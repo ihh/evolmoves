@@ -4004,7 +4004,7 @@ fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, sa_set: &Fx
 /// history + m2 (node_times ±p, clock_rates ±edges@1.0, sampled_ancestors ±f); on reject restores BL.
 #[allow(clippy::too_many_arguments)]
 fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, table: &ObsTable, param_prior: f64) -> (u8, f64, bool) {
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, table: &ObsTable, param_prior_const: f64, bl_rate: Option<f64>) -> (u8, f64, bool) {
     const MT: u8 = 56;
     let root = m2.root;
     // Enumerate fossils = SAs ∪ serial-tips (degree≤1, age>tol), ASCENDING node-id (the pick is rng-indexed).
@@ -4120,8 +4120,10 @@ fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut Mersenn
 
     let (mut hp, m2n, op_log_hr) = built.unwrap();
     derive_branch_lengths_into(&m2n.node_times, &m2n.clock_rates, &hp.tree, root, &mut hp.branch_length);
-    let cur_prior = mode2_log_prior_onto(param_prior, m2, &history.tree);
-    let new_prior = mode2_log_prior_onto(param_prior, &m2n, &hp.tree);
+    // bl-prior FRESH: cur on the base `history` (pre-toggle bl), new on the proposed `hp` (derived bl) —
+    // the SA toggle changes derived lengths, so a baked pre-move bl-prior would be stale (task #83).
+    let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), m2, &history.tree);
+    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(&hp, bl_rate), &m2n, &hp.tree);
     let new_ll = engine_likelihood(&hp, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -13301,7 +13303,7 @@ fn dated_wrapper(times: &FxHashMap<Node, f64>, rates: &FxHashMap<BranchKey, f64>
 /// reverse-reachability guard. Carried-CLV fast paths OFF for dated (scorer=None, use_edge_peel=false);
 /// the dated prior is `mode2_log_prior` (tree-prior + UCLN) over the candidate's re-keyed times/rates.
 #[allow(clippy::too_many_arguments)]
-fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, k_tries: usize, reach: f64, attach_likelihood: Option<f64>, table: &ObsTable, mt: u8, indel_factor: &IndelFactor, param_prior: f64) -> (u8, f64, bool) {
+fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, k_tries: usize, reach: f64, attach_likelihood: Option<f64>, table: &ObsTable, mt: u8, indel_factor: &IndelFactor, param_prior_const: f64, bl_rate: Option<f64>) -> (u8, f64, bool) {
     let base = mode2.clone(); // snapshot for reads (times/rates/root/clock hyper); mutate `mode2` on accept only
     let root = base.root;
     // (1) prune node j — canonical internal non-root degree≥3 — DRAW 1.
@@ -13358,7 +13360,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
         }
     };
     // (4) K forward trials via the dated wrapper.
-    let prior_hist = mode2_log_prior_onto(param_prior, &base, &history.tree);
+    let prior_hist = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), &base, &history.tree);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     let mut fwd_extras: Vec<(FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
@@ -13368,7 +13370,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
             let mut cm = base.clone();
             cm.node_times = nt.clone();
             cm.clock_rates = nr.clone();
-            mode2_log_prior_onto(param_prior, &cm, &bd.h_prime.tree)
+            mode2_log_prior_onto(param_prior_const + log_bl_prior(&bd.h_prime, bl_rate), &cm, &bd.h_prime.tree)
         } else {
             0.0
         };
@@ -13431,7 +13433,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     let mut prior_hp = base.clone();
     prior_hp.node_times = new_times.clone();
     prior_hp.clock_rates = new_rates.clone();
-    let prior_hist_hp = mode2_log_prior_onto(param_prior, &prior_hp, &h_prime.tree);
+    let prior_hist_hp = mode2_log_prior_onto(param_prior_const + log_bl_prior(&h_prime, bl_rate), &prior_hp, &h_prime.tree);
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let (l_lm_r, l_mx_r, l_mn_r, l_ik_r, log_q_r, log_q_tilde_r, ntr, nrr) = dated_wrapper(&new_times, &new_rates, base.clock_log_mean, base.clock_log_sd, ir, j, kr, x, lr, nr, child);
@@ -13440,7 +13442,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
             let mut cm = base.clone();
             cm.node_times = ntr;
             cm.clock_rates = nrr;
-            mode2_log_prior_onto(param_prior, &cm, &bd_r.h_prime.tree)
+            mode2_log_prior_onto(param_prior_const + log_bl_prior(&bd_r.h_prime, bl_rate), &cm, &bd_r.h_prime.tree)
         } else {
             0.0
         };
@@ -14681,12 +14683,23 @@ impl EngineState {
         // ARMS instead fold the (constant) mode2 onto THEIR changing param subtotal via `full_prior_from_param`.
         // Mode-1 (mode2 == None) never reads this.  See `full_prior_from_param` for why the per-family delta
         // diverges ~1e-14 in a combined chain.
-        let param_prior_resident: f64 = {
+        let param_prior_const: f64 = {
             let ga_r = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
             let mixdom_prior_r = mixdom_term.as_ref().map_or(0.0, mixdom_param_prior);
-            // CLI order: substitution/indel (NO bl) + owner + mixdom + bl (bl AFTER the owner slot; task #83).
-            engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga_r, gy94_args) + owner_prior + mixdom_prior_r + log_bl_prior(history, *bl_prior_rate)
+            // CLI order: substitution/indel (NO bl) + owner + mixdom.  The branch-length prior is NOT baked
+            // here: in Mode-2 a dated move DERIVES new branch lengths, so a pre-baked bl-prior would be STALE
+            // for the proposed state (the dated move's bl-prior delta would read 0, where TS's flat sumPrior
+            // sees the fresh derived lengths — a multi-NAT accept error, task #83 stale-bl fix).  Instead the
+            // bl-prior is appended FRESH on the CURRENT history at every dated accept-arm fold below, i.e.
+            // `mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), …)` — which reads
+            // the OLD derived lengths for cur (pre-derive) and the NEW derived lengths for new (post-derive).
+            // Bit-identical to the old baked form for Mode-1 and for every non-bl-changing dated move (history
+            // unchanged ⇒ fresh == baked ⇒ cancels); fixes the bl-changing dated moves.
+            engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga_r, gy94_args) + owner_prior + mixdom_prior_r
         };
+        // The dated HELPERS (time_valid_slide/fbd_sa, codes 54/55/56) take `param_prior_const` + `bl_rate`
+        // directly and fold the bl-prior FRESH on each MTM-candidate history (its own derived lengths), the
+        // same stale-bl fix as the common dated slides.
         // The align/reattach/nni PROPOSAL + attach scorer runs over `params.sub` = TS's
         // `tkf92ParamsFromState(currentExtra, config.params).sub`.  A GY94 factor-OVERRIDE (`codon.omega`)
         // touches the TARGET factor ONLY, so `params.sub` stays the BASE input (`scorer_q`); GTR
@@ -14832,14 +14845,14 @@ impl EngineState {
             let mut child = MersenneTwister::new(seed);
             let m2 = mode2.as_mut().unwrap();
             let (k_tries, reach) = (m2.pendant_tries, m2.slide_reach);
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54, &indel_factor, param_prior_resident);
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54, &indel_factor, param_prior_const, *bl_prior_rate);
         }
         acc_w += m2_tvs;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             let m2 = mode2.as_mut().unwrap();
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_resident);
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_const, *bl_prior_rate);
         }
         // Term-ops, in term-declaration (pool) order: indel slides κ(2)/rate(3)/r(4) [if the indel term
         // is present], then +I pInvSlide(12) [if the invariable term is present], then +Γ alphaSlide(13).
@@ -16127,7 +16140,7 @@ impl EngineState {
                 // cur_prior (old Ne) before the draw; the likelihood is Ne-INDEPENDENT (Ne is a prior
                 // param, the history is unchanged) ⇒ ΔLL = 0 exactly, so the runner's reported logAccept
                 // = op(0) + (newLL−curLL=0) + (newPrior−curPrior) = the coalescent+neHyper prior change.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let (n_leaves, s) = {
                     let m2 = mode2.as_ref().unwrap();
                     coalescent_intervals(&history.tree, &m2.node_times)
@@ -16143,7 +16156,7 @@ impl EngineState {
                 }
                 let x = -logprod / beta;
                 mode2.as_mut().unwrap().ne = 1.0 / x;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 (18, new_prior - cur_prior, true) // gibbs: deterministic accept; report the prior-change logHR
             }
             25 => {
@@ -16152,7 +16165,7 @@ impl EngineState {
                 // neGibbs which draws 1/Ne then inverts).  max(1, N−1) propose draws (+ rare u≤0 retries),
                 // matching TS `drawErlang(Math.max(1, N−1), treeLen + rate)` EXACTLY.  λ is a prior-only
                 // param ⇒ ΔLL = 0 (history unchanged); report the (yule + λ-prior) prior change.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let (n_leaves, beta) = {
                     let m2 = mode2.as_ref().unwrap();
                     let (n, tl, _) = yule_tree_stats(&history.tree, &m2.node_times);
@@ -16169,7 +16182,7 @@ impl EngineState {
                 }
                 let lambda = -logprod / beta;
                 mode2.as_mut().unwrap().yule_lambda = lambda;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 (25, new_prior - cur_prior, true) // gibbs: deterministic accept; prior-change logHR
             }
             27 => {
@@ -16177,7 +16190,7 @@ impl EngineState {
                 // draws x = 1/Ne0 ~ Gamma(N, B(g)+neHyperRate) (Erlang shape N, WITH reciprocal — like
                 // the coalescent neGibbs, but conditioning on the exp-growth kernel B(g) not S).  N
                 // propose draws.  Ne0 is prior-only ⇒ ΔLL=0; report the growth-density prior change.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let (n_leaves, beta) = {
                     let m2 = mode2.as_ref().unwrap();
                     let (n, _internal, intervals) = coalescent_interval_list(&history.tree, &m2.node_times);
@@ -16193,7 +16206,7 @@ impl EngineState {
                 }
                 let x = -logprod / beta;
                 mode2.as_mut().unwrap().growth_ne0 = 1.0 / x;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 (27, new_prior - cur_prior, true)
             }
             28 => {
@@ -16203,12 +16216,12 @@ impl EngineState {
                 // exp(ln(initialSigma)) (the ln→exp round-trip TS does every propose) — the slide's
                 // adapt guards `if(!isBurnIn) return`, so it never fires at the engine's burnIn=0.  g
                 // is tree-prior-only ⇒ ΔLL=0, op_log_hr=0 (symmetric) ⇒ logAccept = Δ mode2_log_prior.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().growth_slide_sigma.dln().dexp();
                 let g_old = mode2.as_ref().unwrap().growth_rate;
                 let z = sample_normal(rng);
                 mode2.as_mut().unwrap().growth_rate = g_old + sigma * z;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = new_prior - cur_prior; // op(0) + ΔLL(0) + Δprior
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16222,7 +16235,7 @@ impl EngineState {
                 // MULTIPLICATIVE log-space RW `x' = x·exp(exp(logSigma)·Z)` (Z = sample_normal), Jacobian
                 // op_log_hr = ln(x') − ln(x); σ FIXED at exp(ln(initialSigma)) (adapt guards isBurnIn).
                 // N0/K are tree-prior-only ⇒ ΔLL=0 ⇒ logAccept = op_log_hr + Δ mode2_log_prior.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().growth_slide_sigma.dln().dexp();
                 let x_old = if axis == 29 { mode2.as_ref().unwrap().growth_n0 } else { mode2.as_ref().unwrap().growth_k };
                 let z = sample_normal(rng);
@@ -16233,7 +16246,7 @@ impl EngineState {
                 } else {
                     mode2.as_mut().unwrap().growth_k = x_new;
                 }
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16250,14 +16263,14 @@ impl EngineState {
                 // bd.diversificationSlide (ts birth-death.ts DiversificationSlideOperator): kind:'mh',
                 // MULTIPLICATIVE log-space RW `d' = d·exp(exp(logSigma)·Z)`, Jacobian op_log_hr =
                 // ln(d')−ln(d); σ FIXED (adapt guards isBurnIn).  d is tree-prior-only ⇒ ΔLL=0.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
                 let d_old = mode2.as_ref().unwrap().bd_diversification;
                 let z = sample_normal(rng);
                 let d_new = d_old * (sigma * z).dexp();
                 let op_log_hr = d_new.dln() - d_old.dln();
                 mode2.as_mut().unwrap().bd_diversification = d_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16271,7 +16284,7 @@ impl EngineState {
                 // `y=logit(ε); y'=y+exp(logSigma)·Z; ε'=σ(y')`; Jacobian op_log_hr = ln(ε'(1−ε')) −
                 // ln(ε(1−ε)).  σ FIXED.  ε tree-prior-only ⇒ ΔLL=0.  Boundary ε∉(0,1): TS returns
                 // logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept draw always rejects (state unchanged).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let eps_old = mode2.as_ref().unwrap().bd_turnover;
                 if !(eps_old > 0.0) || !(eps_old < 1.0) {
                     let accept_draw = rng.random().dln();
@@ -16285,7 +16298,7 @@ impl EngineState {
                     let eps_new = 1.0 / (1.0 + (-y_new).dexp());
                     let op_log_hr = (eps_new * (1.0 - eps_new)).dln() - (eps_old * (1.0 - eps_old)).dln();
                     mode2.as_mut().unwrap().bd_turnover = eps_new;
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16299,14 +16312,14 @@ impl EngineState {
                 // fbd.serialRateSlide (ts fbd.ts SerialRateSlideOperator): kind:'mh', MULTIPLICATIVE
                 // ψ'=ψ·exp(exp(ln σ)·sample_normal), Jacobian op_log_hr=ln(ψ')−ln(ψ); σ FIXED (adapt
                 // guards isBurnIn); uses bd_slide_sigma (= FBD's initialSigma).  ψ tree-prior-only ⇒ ΔLL=0.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
                 let psi_old = mode2.as_ref().unwrap().fbd_serial_rate;
                 let z = sample_normal(rng);
                 let psi_new = psi_old * (sigma * z).dexp();
                 let op_log_hr = psi_new.dln() - psi_old.dln();
                 mode2.as_mut().unwrap().fbd_serial_rate = psi_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16340,9 +16353,9 @@ impl EngineState {
                 } else {
                     let mut m2_new = m2.clone();
                     m2_new.node_times.insert(node, t_new);
-                    let cur_prior = mode2_log_prior_onto(param_prior_resident, &m2, &history.tree);
+                    let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, &m2_new, &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
                     let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                     let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                     let accept_draw = rng.random().dln();
@@ -16361,7 +16374,7 @@ impl EngineState {
                 // (sample_normal = 2 draws), op_log_hr=ln(Re')−ln(Re); σ FIXED (adapt guards isBurnIn).
                 // Re is tree-prior-only ⇒ ΔLL=0.  RNG ORDER: [interval-pick, u1, u2, accept] — the pick
                 // draw comes BEFORE sample_normal (the ONLY tree-prior slide with a pre-normal draw).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
                 let len = mode2.as_ref().unwrap().bdsky_re.len();
                 let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
@@ -16370,7 +16383,7 @@ impl EngineState {
                 let re_new = re_old * (sigma * z).dexp();
                 let op_log_hr = re_new.dln() - re_old.dln();
                 mode2.as_mut().unwrap().bdsky_re[i] = re_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16382,14 +16395,14 @@ impl EngineState {
             36 => {
                 // bdsky.deltaSlide: multiplicative log-space RW δ'=δ·exp(exp(ln σ)·sample_normal),
                 // op_log_hr=ln(δ')−ln(δ); σ FIXED.  δ tree-prior-only ⇒ ΔLL=0.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
                 let d_old = mode2.as_ref().unwrap().bdsky_delta;
                 let z = sample_normal(rng);
                 let d_new = d_old * (sigma * z).dexp();
                 let op_log_hr = d_new.dln() - d_old.dln();
                 mode2.as_mut().unwrap().bdsky_delta = d_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16402,7 +16415,7 @@ impl EngineState {
                 // bdsky.sSlide: LOGIT-space RW on s ∈ (0,1) (like bd.turnoverSlide/arm 32): y=logit(s);
                 // y'=y+σ·Z; s'=σ(y'); op_log_hr=ln(s'(1−s'))−ln(s(1−s)); σ FIXED.  s tree-prior-only ⇒
                 // ΔLL=0.  Boundary s∉(0,1) → logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept-draw rejects.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let s_old = mode2.as_ref().unwrap().bdsky_s;
                 if !(s_old > 0.0) || !(s_old < 1.0) {
                     let accept_draw = rng.random().dln();
@@ -16416,7 +16429,7 @@ impl EngineState {
                     let s_new = 1.0 / (1.0 + (-y_new).dexp());
                     let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
                     mode2.as_mut().unwrap().bdsky_s = s_new;
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16428,14 +16441,14 @@ impl EngineState {
             }
             38 => {
                 // bdsir.R0Slide: multiplicative log-space R0'=R0·exp(exp(ln σ)·sample_normal); σ FIXED.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().bdsir_r0;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().bdsir_r0 = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16446,14 +16459,14 @@ impl EngineState {
             }
             39 => {
                 // bdsir.deltaSlide: multiplicative log-space on bdsir_delta.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().bdsir_delta;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().bdsir_delta = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16464,7 +16477,7 @@ impl EngineState {
             }
             40 => {
                 // bdsir.sSlide: LOGIT-space (mirrors arm 37); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let s_old = mode2.as_ref().unwrap().bdsir_s;
                 if !(s_old > 0.0) || !(s_old < 1.0) {
                     let accept_draw = rng.random().dln();
@@ -16478,7 +16491,7 @@ impl EngineState {
                     let s_new = 1.0 / (1.0 + (-y_new).dexp());
                     let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
                     mode2.as_mut().unwrap().bdsir_s = s_new;
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16490,14 +16503,14 @@ impl EngineState {
             }
             41 => {
                 // bdsir.NSlide: multiplicative log-space on bdsir_n (only pushed when sample_bdsir_n).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().bdsir_n;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().bdsir_n = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16508,14 +16521,14 @@ impl EngineState {
             }
             42 => {
                 // phydyn.R0Slide: multiplicative log-space on phydyn_r0; σ FIXED (adapt guards !isBurnIn).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().phydyn_r0;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().phydyn_r0 = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16526,14 +16539,14 @@ impl EngineState {
             }
             43 => {
                 // phydyn.gammaSlide: multiplicative log-space on phydyn_gamma (recovery rate γ≡δ).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().phydyn_gamma;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().phydyn_gamma = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16545,14 +16558,14 @@ impl EngineState {
             44 => {
                 // phydyn.originSlide: multiplicative log-space on phydyn_origin (the origin>rootAge
                 // constraint enters ONLY through new_prior=−∞, not the proposal — matching TS).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().phydyn_origin;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().phydyn_origin = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16563,14 +16576,14 @@ impl EngineState {
             }
             45 => {
                 // phydyn.NSlide: multiplicative log-space on phydyn_n (only pushed when sample_phydyn_n).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().phydyn_n;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().phydyn_n = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16581,14 +16594,14 @@ impl EngineState {
             }
             46 => {
                 // epiinf.ReSlide: multiplicative log-space on epiinf_re; σ FIXED (adapt guards !isBurnIn).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().epiinf_re;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().epiinf_re = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16599,14 +16612,14 @@ impl EngineState {
             }
             47 => {
                 // epiinf.deltaSlide: multiplicative log-space on epiinf_delta (becoming-uninfectious δ).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
                 let x_old = mode2.as_ref().unwrap().epiinf_delta;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
                 let op_log_hr = x_new.dln() - x_old.dln();
                 mode2.as_mut().unwrap().epiinf_delta = x_new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16617,7 +16630,7 @@ impl EngineState {
             }
             48 => {
                 // epiinf.sSlide: LOGIT-space (mirrors bdsir arm 40); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let s_old = mode2.as_ref().unwrap().epiinf_s;
                 if !(s_old > 0.0) || !(s_old < 1.0) {
                     let accept_draw = rng.random().dln();
@@ -16631,7 +16644,7 @@ impl EngineState {
                     let s_new = 1.0 / (1.0 + (-y_new).dexp());
                     let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
                     mode2.as_mut().unwrap().epiinf_s = s_new;
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16644,7 +16657,7 @@ impl EngineState {
             49 => {
                 // bdmm.ReSlide: multiplicative log-space over the L·K Re vector — ALWAYS draws the
                 // interval-pick (like bdsky arm 35), NO len==1 special-case. σ round-tripped.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
                 let len = mode2.as_ref().unwrap().bdmm_re.len();
                 let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
@@ -16653,7 +16666,7 @@ impl EngineState {
                 let new = old * (sigma * z).dexp();
                 let op_log_hr = new.dln() - old.dln();
                 mode2.as_mut().unwrap().bdmm_re[i] = new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if !accepted {
@@ -16663,7 +16676,7 @@ impl EngineState {
             }
             50 => {
                 // bdmm.deltaSlide: multiplicative log-space; len==1 ⇒ i=0 (NO pick draw) else pick.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
                 let len = mode2.as_ref().unwrap().bdmm_delta.len();
                 let i = if len == 1 { 0 } else { ((rng.random() * len as f64).floor() as usize).min(len - 1) };
@@ -16672,7 +16685,7 @@ impl EngineState {
                 let new = old * (sigma * z).dexp();
                 let op_log_hr = new.dln() - old.dln();
                 mode2.as_mut().unwrap().bdmm_delta[i] = new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if !accepted {
@@ -16682,7 +16695,7 @@ impl EngineState {
             }
             51 => {
                 // bdmm.sSlide: LOGIT-space; len==1 ⇒ i=0 else pick; s∉(0,1) ⇒ −∞ WITHOUT a sample_normal.
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let len = mode2.as_ref().unwrap().bdmm_s.len();
                 let i = if len == 1 { 0 } else { ((rng.random() * len as f64).floor() as usize).min(len - 1) };
                 let s_old = mode2.as_ref().unwrap().bdmm_s[i];
@@ -16697,7 +16710,7 @@ impl EngineState {
                     let s_new = 1.0 / (1.0 + (-y_new).dexp());
                     let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
                     mode2.as_mut().unwrap().bdmm_s[i] = s_new;
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                     if !accepted {
@@ -16709,7 +16722,7 @@ impl EngineState {
             52 => {
                 // bdmm.migSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
                 // new=old·exp(z); op_log_hr=z. Only pushed when n_off>0 (so len>0 here).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().bdmm_mig_sigma; // NO .dln().dexp()
                 let len = mode2.as_ref().unwrap().bdmm_migration.len();
                 let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
@@ -16718,7 +16731,7 @@ impl EngineState {
                 let new = old * z.dexp();
                 let op_log_hr = z;
                 mode2.as_mut().unwrap().bdmm_migration[i] = new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if !accepted {
@@ -16730,7 +16743,7 @@ impl EngineState {
                 // bdmm.originFreqSlide (Dirichlet-RW): reuse block_gibbs::sample_dirichlet + log_dirichlet_density
                 // VERBATIM (a hand-rolled Gamma would desync the rng). Non-finite logHR ⇒ self-reject (draws
                 // already consumed). op_log_hr = logDir(π_old; α_rev) − logDir(π_new; α_fwd).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let conc = mode2.as_ref().unwrap().bdmm_origin_freq_conc;
                 let pi_old = mode2.as_ref().unwrap().bdmm_origin_freq.clone();
                 let alpha_fwd: Vec<f64> = pi_old.iter().map(|p| conc * p).collect();
@@ -16742,7 +16755,7 @@ impl EngineState {
                     (53, f64::NEG_INFINITY, accepted)
                 } else {
                     mode2.as_mut().unwrap().bdmm_origin_freq = pi_new;
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                     if !accepted {
@@ -16901,11 +16914,11 @@ impl EngineState {
                     (axis, 0.0, accepted)
                 } else {
                     // cur_prior on the CURRENT state (borrows history.tree immutably) BEFORE the bl write.
-                    let cur_prior = mode2_log_prior_onto(param_prior_resident, &m2, &history.tree);
+                    let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
                     // Re-derive the proposed branch lengths into the resident history (disjoint field
                     // borrow: history.tree immut + history.branch_length mut).
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
-                    let new_prior = mode2_log_prior_onto(param_prior_resident, &m2_new, &history.tree);
+                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
                     let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
@@ -16925,12 +16938,12 @@ impl EngineState {
                 // observed-internal likelihood).  Its own function (tree/pairwise/seq_len surgery + the full
                 // engine_likelihood ΔLL — unlike the tree-prior-only slides).  Consumes the fossil-pick +
                 // (sa→leaf) t_p + accept draws internally; returns (56, log_accept, accepted).
-                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, caps, obs_table, param_prior_resident)
+                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, caps, obs_table, param_prior_const, *bl_prior_rate)
             }
             57 => {
                 // mascot.NeSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
                 // new=old·exp(z); op_log_hr=z.  Tree-prior-only ⇒ ΔLL=0 (mode2_log_prior carries the density).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().mascot_ne_sigma; // NO .dln().dexp()
                 let len = mode2.as_ref().unwrap().mascot_ne.len();
                 let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
@@ -16939,7 +16952,7 @@ impl EngineState {
                 let new = old * z.dexp();
                 let op_log_hr = z;
                 mode2.as_mut().unwrap().mascot_ne[i] = new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if !accepted {
@@ -16950,7 +16963,7 @@ impl EngineState {
             58 => {
                 // mascot.migSlide (PositiveVectorSlide): identical to arm 57 on the migration vector.  Only
                 // pushed when n_off>0 (so len>0 here).
-                let cur_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let sigma = mode2.as_ref().unwrap().mascot_mig_sigma; // NO .dln().dexp()
                 let len = mode2.as_ref().unwrap().mascot_migration.len();
                 let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
@@ -16959,7 +16972,7 @@ impl EngineState {
                 let new = old * z.dexp();
                 let op_log_hr = z;
                 mode2.as_mut().unwrap().mascot_migration[i] = new;
-                let new_prior = mode2_log_prior_onto(param_prior_resident, mode2.as_ref().unwrap(), &history.tree);
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if !accepted {

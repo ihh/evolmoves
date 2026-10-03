@@ -4625,6 +4625,124 @@ describe('§29 (Mode-2 × indel cross-block) — dated coalescent×strict-clock 
 });
 
 // ============================================================================
+// §29 (Mode-2 × bl-prior) — a dated coalescent×strict-clock chain that ALSO carries an iid-Exp
+// branch-length prior (`--bl-prior-rate`).  In Mode-2 the branch lengths are DERIVED from node ages ×
+// clock rates, so every dated move (nodeHeightSlide/timesScaling/upDown) CHANGES the derived lengths ⇒
+// `exponentialBranchLengthPrior` (which reads `history.branchLength`) changes, and its contribution to the
+// accept must track the NEW derived lengths.  Regression guard for a stale-bl bug: the engine's
+// `param_prior_resident` baked `log_bl_prior` on the PRE-move history and reused it for both cur AND new,
+// so the bl-prior delta was 0 (stale) where TS's flat `sumPrior` sees the fresh derived lengths.  CLI
+// registration order puts `exponentialBranchLength` (1159) BEFORE the dated tree-prior/clock (1188+), so
+// priorTerms = [exponentialBranchLengthPrior, coalescent, strictClock, moves].  Expects maxHRΔ = 0.00e+0.
+// ============================================================================
+describe('§29 (Mode-2 × bl-prior) — dated coalescent×strict-clock + exponential bl-prior == runMCMC (fresh derived-bl prior)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 515151, N = 60, NE0 = 1.0, M = 0.2, SIGMA = 0.5, D = 0.7, NE_RATE = 1.0, BL_RATE = 10;
+  const INDEL2: TKF92IndelParams = { lambda: 0.08, mu: 0.11, r: 0.37 };
+  const alphabet: Alphabet = ['0', '1'];
+  const mapping = createDummyAlphabetMapping(alphabet);
+  const rm = new DenseRateMatrix(mapping);
+  rm.setRate(0, 1, 0.5); rm.setRate(1, 0, 0.5); rm.setNegativeDiagonal();
+
+  test('dated chain + bl-prior matches runMCMC (derived-bl prior fresh at each dated move; node ages + bl bit-identical)', async () => {
+    const h0: History = parseTreeAndMSA(
+      '((A:0.1,B:0.1)P:0.1,C:0.1)R;',
+      new Map<string, string>([['A', '01'], ['B', '01'], ['C', '01'], ['P', '**'], ['R', '**']]),
+      alphabet,
+    ).history;
+    const id = (name: string): number => h0.nodeName.nameToNode.get(name)!;
+    const P = id('P'), R = id('R');
+    const shared = Math.exp(M);
+    const nodeTimes = new Map<number, number>([...h0.nodeName.nodeToName.keys()].map(n => [n, n === P ? 0.3 : n === R ? 1.0 : 0]));
+    const clockRates = new Map([...h0.tree].map(bk => [bk, shared] as const));
+    const slots = new Map<string, StateSlot>([
+      ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+      ['tree.clockRates', clockRatesStateSlot(clockRates)],
+      ['tree.root', rootStateSlot(R)],
+      ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+    ]);
+    const moves: LogTargetTerm = {
+      name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+      operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+      sampleInitial: () => new Map<string, StateSlot>(),
+    };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL2 },
+      betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+      moveWeights: {
+        treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+        pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+      } as Record<string, number>,
+      resumeExtra: slots,
+      // CLI order: the branch-length prior is registered BEFORE the dated tree-prior + clock terms.
+      priorTerms: [exponentialBranchLengthPrior(BL_RATE), constantCoalescentTerm({ neHyperRate: NE_RATE }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect(rec.length).toBe(N);
+    const { q, pi } = qFlatAndPi(rm);
+    const ntArr = [...nodeTimes.entries()].map(([n, t]) => [n, t]);
+    const crArr = [...clockRates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+    const mode2Json = JSON.stringify({
+      root: R, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+      clock_log_mean: M, clock_log_sd: SIGMA,
+      w_node_height: 1, w_times_scaling: 1, w_root_height: 0, w_up_down: 1, w_ne_gibbs: 1,
+      time_log_scale_bound: D, ud_log_scale_bound: D,
+    });
+    // blPrior=BL_RATE (the iid-Exp branch-length prior ON — the stale-bl regression lever).
+    const args = [serializeHistory(h0), q, pi, INDEL2.lambda, INDEL2.mu, INDEL2.r, SEED, N,
+      0, 0, 0.1, BL_RATE, 0, 0, 0, 0,    // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+      0, 0, 0, 0.5,                      // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+      0, 2, Infinity, Infinity,          // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+      0, 4, 1, 0,                        // wReattach,reattachK,pendantSigma,attachBeta
+      0, 0, true,                        // wNni,wNnia,realignOnly
+      '', '', '',                        // sub,gtr,gy94
+      new Uint32Array(0), new Uint32Array(0),
+      mode2Json];
+    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '')) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_node_times: [number, number][] | null;
+    };
+    expect(out.trace.length).toBe(N);
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+    const codeCounts: Record<number, number> = {};
+    for (let i = 0; i < N; i++) {
+      codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      if (out.trace[i].accepted) nAcc++;
+    }
+    const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+    let ntMismatch = 0;
+    for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+    let blMismatch = 0;
+    for (const [lo, hi, len] of out.final_branch_lengths) {
+      if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[Mode2×bl-prior] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} blMismatch=${blMismatch}`);
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);           // dated-move accept bit-identical (bl-prior fresh on derived lengths)
+    expect(ntMismatch).toBe(0);      // final node ages bit-identical
+    expect(blMismatch).toBe(0);      // final derived branch lengths bit-identical
+    expect(nAcc).toBeGreaterThan(0);
+  });
+});
+
+// ============================================================================
 // §29 (Mode-2 × fixture matrix) — the same dated coalescent×strict-clock chain as the foundation gate,
 // but over the 4/6/8-taxon × DNA/protein CASES fixtures (per the review-gate discipline).  The dated
 // moves are topology/alphabet-agnostic, so this exercises the SAME engine paths with multi-candidate
@@ -4899,7 +5017,7 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
-  const SEED = 828282, N = 120, NE0 = 1.0, M = 0.15, SIGMA = 0.6, D = 0.5, NE_RATE = 1.0, GAP = 0.3, STAR = 2;
+  const SEED = 828282, N = 120, NE0 = 1.0, M = 0.15, SIGMA = 0.6, D = 0.5, NE_RATE = 1.0, GAP = 0.3, STAR = 2, BL_RATE = 10;
   function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
     const root = canonicalRoot(h.tree);
     const shared = Math.exp(M);
@@ -4918,7 +5036,7 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
     return { root, times, rates };
   }
   // VARIANTS: MTM (K>1) + single-try (K=1), uniform + likelihood attach, ∞ + finite reach.
-  const VARIANTS: Array<{ label: string; mtm: boolean; K: number; reach: number; beta: number }> = [
+  const VARIANTS: Array<{ label: string; mtm: boolean; K: number; reach: number; beta: number; bl?: boolean }> = [
     { label: 'timeValidSlideMtm K=2 uniform (reach ∞)', mtm: true, K: 2, reach: Infinity, beta: 0 },
     { label: 'timeValidSlide K=1 uniform (reach ∞)', mtm: false, K: 1, reach: Infinity, beta: 0 },
     { label: 'timeValidSlideMtm K=2 likelihood β=1 (reach ∞)', mtm: true, K: 2, reach: Infinity, beta: 1 },
@@ -4928,6 +5046,12 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
     // path); and timeValidSlide (K=1) × likelihood attach (both production-reachable via reattachAttach:'likelihood').
     { label: 'timeValidSlideMtm K=3 likelihood β=1 (reach=2 — likelihood × finite reach)', mtm: true, K: 3, reach: 2, beta: 1 },
     { label: 'timeValidSlide K=1 likelihood β=1 (reach ∞)', mtm: false, K: 1, reach: Infinity, beta: 1 },
+    // bl-prior VARIANT (task #83 stale-bl helper fix): the dated-topology MTM slide + an iid-Exp
+    // branch-length prior.  Each MTM candidate (fwd + reverse) carries DIFFERENT derived branch lengths, so
+    // `time_valid_slide_move` must fold the bl-prior FRESH on each candidate's own history — a baked
+    // pre-move bl-prior would be stale PER CANDIDATE (the helper analogue of the common-dated-slide bug).
+    { label: 'timeValidSlideMtm K=2 uniform + bl-prior (fresh per-candidate derived bl)', mtm: true, K: 2, reach: Infinity, beta: 0, bl: true },
+    { label: 'timeValidSlideMtm K=3 likelihood β=1 + bl-prior (fresh per-candidate derived bl)', mtm: true, K: 3, reach: Infinity, beta: 1, bl: true },
   ];
 
   for (const V of VARIANTS) {
@@ -4965,7 +5089,8 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
           reattachAttach: V.beta > 0 ? 'likelihood' : 'uniform',
           reattachAttachBeta: V.beta > 0 ? V.beta : undefined,
           resumeExtra: slots,
-          priorTerms: [constantCoalescentTerm({ neHyperRate: NE_RATE }), uclnClockTerm({ logMean: M, logSd: SIGMA }), timeMoves, rateMoves],
+          // CLI order: exponentialBranchLength (bl) registers BEFORE the dated tree-prior/clock (task #83).
+          priorTerms: [...(V.bl ? [exponentialBranchLengthPrior(BL_RATE)] : []), constantCoalescentTerm({ neHyperRate: NE_RATE }), uclnClockTerm({ logMean: M, logSd: SIGMA }), timeMoves, rateMoves],
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
             rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
@@ -4993,7 +5118,7 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
         // Positional layout (37 args): …, wReattach(25)=0, reattachK(26)=4, pendantSigma(27)=1,
         // attachBeta(28)=V.beta, wNni(29)=0, wNnia(30)=0, realignOnly(31)=true, then the 3 model JSONs.
         const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
-          0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, attachBeta, 0, 0, true, '', '', '',
+          0, 0, 0.1, (V.bl ? BL_RATE : 0), 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, attachBeta, 0, 0, true, '', '', '',
           new Uint32Array(0), new Uint32Array(0), mode2Json];
         const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
@@ -5227,6 +5352,154 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
       new Uint32Array(0), new Uint32Array(0), strictMode2];
     expect(() => mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '')).toThrow();
   });
+});
+
+// ============================================================================
+// §29 (Mode-2 × substitution OWNER) — the FIRST gate running a substitution-generator owner (RASER) in a
+// DATED chain.  Every existing owner gate is Mode-1, so the owner↔mode2 prior fold + the owner-op vs
+// dated-op selectMove interleaving were previously unexercised end-to-end (the coverage item from #83).
+// A RASER owner (global ν-slide) + sampled indel + dated coalescent×strict-clock chain vs runMCMC exercises:
+//   (a) owner ⊗ mode2:  the raser ν arm folds the (constant) coalescent+clock dated prior onto its param
+//       subtotal via full_prior_from_param (owner-agnostic fold);
+//   (b) owner ⊗ indel ⊗ mode2:  the indel slides carry owner_prior AND the dated fold;
+//   (c) the dated moves (nodeHeight/timesScaling/upDown/neGibbs) carry the (constant) owner in
+//       param_prior_const;
+//   (d) the full 5-family selectMove interleaving [indel 2/3/4, raser-ν 59, neGibbs 18, dated 19/20/22].
+// CLI registration order: indel(624) → raser owner(~720) → coalescent(1326) → strict-clock(1329).
+// betaPower:1, N=120 (>99 so raser-ν's adaptation fires).  Expects maxHRΔ = 0.00e+0 across 4/6/8-taxon.
+// ============================================================================
+describe('§29 (Mode-2 × substitution owner) — RASER owner + indel + dated coalescent×strict-clock == runMCMC (owner×mode2 fold + owner-op interleaving)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 646464, N = 120, NE0 = 1.0, M = 0.15, SIGMA = 0.6, D = 0.5, NE_RATE = 1.0, GAP = 0.3, H = 1, GK = 4, ALPHA0 = 0.5;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: dated RASER+indel chain (owner×mode2) matches runMCMC (final ν/indel/ages/rates/Ne/bl bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const { root, times, rates } = datedSlots(h0);
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+      ]);
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+        } as Record<string, number>,
+        resumeExtra: slots,
+        // CLI order: indel param → substitution OWNER (raser) → dated tree-prior (coalescent) → strict-clock → moves.
+        priorTerms: [
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }),
+          raserPrior(base, { gammaK: GK, gammaAlpha: ALPHA0, sampleAlpha: false, nuWeight: 1, alphaWeight: 0 }),
+          constantCoalescentTerm({ neHyperRate: NE_RATE }),
+          strictClockTerm({ logMean: M, logSd: SIGMA }),
+          moves,
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      const raserJson = raserModelJsonFor(rm, GK, false, ALPHA0);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 0, w_up_down: 1, w_ne_gibbs: 1,
+        time_log_scale_bound: D, ud_log_scale_bound: D,
+      });
+      // args: wts=0,wbs=0 (Mode-2), blPrior=0, indelH=H, wKappa=wRate=wR=1 (indel ON); raserJson is the 2nd plugin JSON.
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        0, 0, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
+        '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', raserJson, '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_ne: number | null;
+        final_indel_rates: [number, number, number];
+        final_raser: [number, number] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, nNu = 0, nIndel = 0, nMode2 = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        const mt = out.trace[i].move_type;
+        if (mt === 59) nNu++; else if (mt >= 2 && mt <= 4) nIndel++; else if (mt === 18 || mt === 19 || mt === 20 || mt === 22) nMode2++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsNe = (result.finalExtra.get('coalescent.Ne') as { value: number[] }).value[0];
+      const tsNu = (result.finalExtra.get('raser.nu')!.value as number[])[0];
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      let ntMismatch = 0;
+      for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0;
+      for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      const neMismatch = out.final_ne !== tsNe ? 1 : 0;
+      const maxNu = Math.abs(out.final_raser![0] - tsNu);
+      const maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      let blMismatch = 0;
+      for (const [lo, hi, len] of out.final_branch_lengths) {
+        if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2×owner(raser) ${cse.name}] N=${N} acc=${nAcc} codes=${JSON.stringify(codeCounts)} nu=${nNu} indel=${nIndel} mode2=${nMode2} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxNuΔ=${maxNu.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)} ntMis=${ntMismatch} crMis=${crMismatch} neMis=${neMismatch} blMis=${blMismatch}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);        // owner×mode2 fold + owner-op interleaving: accept bit-identical
+      expect(ntMismatch).toBe(0);
+      expect(crMismatch).toBe(0);
+      expect(neMismatch).toBe(0);
+      expect(maxNu).toBe(0);        // final raser ν bit-identical
+      expect(maxIndel).toBe(0);     // final indel rates bit-identical
+      expect(blMismatch).toBe(0);   // final derived branch lengths bit-identical
+      // non-vacuous: all three term families fired, and the owner (ν) + indel moved off the start.
+      expect(nNu).toBeGreaterThan(0); expect(nIndel).toBeGreaterThan(0); expect(nMode2).toBeGreaterThan(0);
+    });
+  }
 });
 
 // ============================================================================
