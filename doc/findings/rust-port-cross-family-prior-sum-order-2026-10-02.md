@@ -91,18 +91,40 @@ the gate's `priorTerms` to `[gtr, gamma, invariable]` + add `assertSeriesParity`
 DNA/protein × +Γ/+I+Γ — maxHRΔ = maxLPΔ = 0.00e+0).  Bit-neutral for every ≤2-substitution-family config
 (IEEE addition commutativity).
 
-## DEFERRED-BY-NAME: owner + branch-length-prior registration order (obscure, untested)
+## FIXED (2026-10-03): owner ⊗ indel + owner + bl registration order
 
-The CLI registers `bl` (exponentialBranchLength, 1159) AFTER the substitution owners (cmixture/gy94/
-site-ω/mutsel/mutsel-sites/partition/raser/branch-ω, 685-1134), but the accept arms' `param_prior_resident`
-and the owner-arm `full_prior_from_param` sites fold `bl` INSIDE `engine_prior` (before the owner).  So a
-chain with BOTH an owner plugin AND `--bl-prior-rate` active (e.g. `--sample-cat --sample-indel
---bl-prior-rate`) would diverge ~1e-15 (`((indel+bl)+owner)` vs the CLI's `((indel+owner)+bl)`).  This is
-a REAL, reachable residual — NOT hypothetical — but it needs THREE opt-in features at once and is not in
-the standard 4/6/8-taxon × DNA/protein matrix; adversarial review (2026-10-02) confirmed the 5 existing
-owner+bl gates are all 2-family (owner + exponentialBranchLengthPrior, no 3rd term ⇒ commutative ⇒ exact),
-so no gate exhibits it.  `bl`-before-owner is CONSISTENT across `log_prior_full` + every accept arm (no
-internal divergence).  Fix when prioritized = move `bl` after the owner slot: `param_prior_resident` →
-`engine_prior(bl=None) + owner + mixdom + log_bl_prior(h, rate)`, and the owner-arm `full_prior_from_param`
-pp → `engine_prior(bl=None) + owner` with `bl` folded in the helper after the owner (bit-neutral for every
-config lacking BOTH an owner AND `--bl-prior-rate`).  Tracked in task #83.
+The initial fix (above) covered engine_prior ↔ mode2 but left TWO owner-family residuals, caught by a new
+TDD gate (RASER owner + `--sample-indel` + `--bl-prior-rate`, 3 fixtures — the first owner×bl gate; the 5
+pre-existing owner+bl gates were all 2-family ⇒ commutative ⇒ masked it): **owner ⊗ indel** — the indel
+slide's accept omitted the (constant) substitution-owner prior (so `--sample-raser --sample-indel`, just
+TWO features, diverged); and **owner + bl** — the CLI registers `bl` (exponentialBranchLength) AFTER the
+substitution owner, but the arms folded `bl` INSIDE `engine_prior`, before the owner. The TDD gate
+reproduced 1.78e-15 (DNA-4) / 7.11e-15 (protein-6) / 3.55e-15 (protein-8).
+
+Fix (bit-neutral for every config lacking an active owner, by IEEE-add commutativity + `log_bl_prior(None)=0`):
+`full_prior_from_param(pp_no_bl, bl_rate, h, mode2)` now appends `bl` to `pp_no_bl` (AFTER the owner that is
+already in `pp_no_bl`) before folding mode2; the 21 owner-arm `e_prior` defs are bl-free (`engine_prior(bl=None)`);
+the indel arm adds `+ owner_prior` to its `pp_no_bl`; and `param_prior_resident` / `apply_score_accept` /
+`log_prior_full` assemble `engine_prior(bl=None) + owner + mixdom + log_bl_prior + [mode2]`.  Grep-verified:
+`bl` now appears exactly once, after the owner, in every prior-assembly site; no double-count.  Gate (Mode-1)
+now maxHRΔ = 0.00e+0 on all 3 fixtures; full engine-logsub-parity suite 467/467 (the ~30-site refactor is
+bit-neutral everywhere else); 129 cargo tests green.
+
+A read-only adversarial review (2026-10-03) then caught one more: the DIRECT-DELTA owner arms (site_omega
+65/66, branch_site_omega, mutsel_sites — which compute `cur/new = e_prior + X_log_prior` and take the delta
+manually) hand-rolled `+ log_bl_prior` but did NOT fold the Mode-2 dated terms, unlike their sibling owner
+arms (cat/partition/cmixture/raser/mutsel-scalar/branch_omega) which route through `full_prior_from_param`
+(which folds bl THEN mode2).  In a Mode-2 chain with one of those three owners (reachable — the CLI does not
+refuse an owner + `--time-tree`), their delta would omit the constant dated block ⇒ the ~1e-13…1e-15 the fix
+set out to kill.  FIXED by routing all three through `full_prior_from_param(e_prior + X_log_prior,
+*bl_prior_rate, history, mode2.as_ref())` — identical to the sibling owner arms, bit-identical in Mode-1 (the
+fold is inert when `mode2 == None`), and correct-by-construction in Mode-2 (`full_prior_from_param`'s
+bl+mode2 fold is validated owner-agnostically by the Mode-2×indel gate — the owner is just part of the
+`pp_no_bl` accumulator it folds onto).  So EVERY cross-family prior-order residual the engine can exhibit is
+driven to exactly 0 — nothing deferred.
+
+COVERAGE NOTE (not a residual): no gate yet runs a substitution OWNER in a Mode-2 chain end-to-end (the owner
+family is Mode-1 in every existing gate), so the owner+mode2 fold is validated by construction, not by a
+dedicated owner×Mode-2 chain gate.  Such a gate would ALSO be the first to exercise the owner-op vs
+Mode-2-dated-op `selectMove` interleaving (a separate, pre-existing untested dimension).  Tracked as a
+coverage increment (lesson: a cross-family gate must co-activate the owner with a 2nd sampled family).

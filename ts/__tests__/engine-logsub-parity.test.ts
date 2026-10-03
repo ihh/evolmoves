@@ -2695,6 +2695,103 @@ describe('P2 §A0-Inc3b — RASER ν/α sampling == real runMCMC (treeScale+bran
   }
 });
 
+// §A0 CROSS-FAMILY (owner ⊗ indel ⊗ bl) — a RASER(owner) + sample-indel + bl-prior chain.  This
+// exercises TWO cross-family prior-sum-order residuals the single-family §A0/§29 gates never hit:
+//   (1) owner ⊗ indel — the indel slide's accept must carry the (constant) RASER prior as the
+//       accumulation SEED (`sumPrior(new) − sumPrior(cur)` is flat over [indel, raser, bl]); the engine
+//       indel arm omitted the owner, diverging ~1e-15 for `--sample-raser --sample-indel` (2 features);
+//   (2) owner + bl — the CLI registers bl AFTER the substitution owner (indel 624 → raser 860 →
+//       exponentialBranchLength 1159), so the fold is `((indel + raser) + bl)`, not the engine's old
+//       `((indel + bl) + raser)`.
+// priorTerms are in CLI registration order [indelRatesPrior, raserPrior, exponentialBranchLengthPrior].
+// Task #83 (completing the cross-family fix beyond engine_prior↔mode2).  Expects maxHRΔ = 0.00e+0.
+describe('§A0 cross-family — RASER owner + sample-indel + bl-prior chain == runMCMC (owner⊗indel, owner+bl)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const simH = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      if (BuildMSA(h).filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= 2) return h;
+    }
+    throw new Error(`simH: no multi-residue seed in [${seed0}, ${seed0 + 200})`);
+  };
+  const CASES = [
+    { name: 'sim DNA (4-taxon)', hist: () => simH('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (6-taxon)', hist: () => simH('(((A:0.5,B:0.45)P:0.35,C:0.6)U:0.3,((D:0.5,E:0.55)Q:0.35,F:0.6)V:0.3)R;', protGtr(), 7, 40), rm: protGtr },
+    { name: 'sim protein (8-taxon)', hist: () => simH('(((A:0.4,B:0.45)P:0.3,(C:0.5,D:0.4)U:0.3)X:0.3,((E:0.45,F:0.5)Q:0.3,(G:0.4,H:0.5)V:0.3)Y:0.3)R;', protGtr(), 11, 40), rm: protGtr },
+  ];
+  const SEED = 31337, N = 120, M = 4, ALPHA0 = 0.5, H = 1, RATE = 10; // H = indel λ-prior rate; RATE = bl Exp rate
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+indel+raser-ν chain (owner⊗indel⊗bl) matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        // CLI registration order: indel param term → substitution owner (raser) → branch-length prior.
+        priorTerms: [
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }),
+          raserPrior(base, { gammaK: M, gammaAlpha: ALPHA0, sampleAlpha: false, nuWeight: 1, alphaWeight: 0 }),
+          exponentialBranchLengthPrior(RATE),
+        ],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      const raserJson = raserModelJsonFor(rm, M, false, ALPHA0);
+      // args: wts=1,wbs=1,bound=0.1,blPrior=RATE,indelH=H,wKappa=1,wRate=1,wR=1 (indel sampling + bl prior ON)
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', raserJson, '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_indel_rates: [number, number, number];
+        final_raser: [number, number] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTS = 0, nIndel = 0, nNu = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 0) nTS++; else if (mt >= 2 && mt <= 4) nIndel++; else if (mt === 59) nNu++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const tsNu = (result.finalExtra.get('raser.nu')!.value as number[])[0];
+      const maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      const maxNu = Math.abs(out.final_raser![0] - tsNu);
+      const tsFinalBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      // eslint-disable-next-line no-console
+      console.log(`[owner⊗indel⊗bl ${cse.name}] N=${N} tS=${nTS} indel=${nIndel} nu=${nNu} acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)} maxNuΔ=${maxNu.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);      // owner⊗indel + owner+bl: the accept logHR bit-identical to runMCMC's flat sumPrior
+      expect(maxIndel).toBe(0);   // final indel rates bit-identical
+      expect(maxNu).toBe(0);      // final raser ν bit-identical
+      expect(maxBL).toBe(0);      // final branch lengths bit-identical
+      expect(nIndel).toBeGreaterThan(0); expect(nNu).toBeGreaterThan(0);
+      // non-vacuous: indel + ν moved off the start under the bl prior.
+      expect(Math.abs(tsNu - 1.0) + Math.abs(tsRates[0] - INDEL.lambda) + Math.abs(tsRates[1] - INDEL.mu) + Math.abs(tsRates[2] - INDEL.r)).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
 // B4 (review-gate): a test that drives a length cap to BIND, so the cap machinery's parity is
 // exercised (not just value-matched at ratio=2), AND regression-guards A1 (the indel-slide arm's
 // post-accept respects_length_cap flip).  maxSeqLength=5 is BELOW the 8-taxon fixture's ungapped
