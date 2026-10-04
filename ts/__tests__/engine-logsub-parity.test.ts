@@ -1293,6 +1293,92 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
 // conditionals read the BASE Q/π.  Engine: hr_estep_gated → engine_holmes_rubin_estep_gtrmix when
 // sub.mix is non-trivial.  Mixture FIXED (pInv/alpha weight 0) to isolate the GTR-mixture E-step;
 // mix slots seeded via resumeExtra (no rng), gtr slots via the term's init (no rng) ⇒ streams synced.
+// §89C AUDIT-FIX — the selectMove `total` NORMALIZER must EQUAL TS `totalWeight` bit-for-bit.  TS computes
+// `totalWeight = <builtins left-fold> + wTermOps`, where `wTermOps = termOps.reduce((s,{weight}) => s+w, 0)`
+// is a SEPARATE flat fold from 0 (mcmc-runner.ts:4205/4209).  The engine summed `total` by folding the
+// term-ops INLINE into the builtin fold (`((B + t0) + t1) + …`) — a DIFFERENT f64 value than `B + (0 + t0 +
+// t1 + …)` under FRACTIONAL effective weights (--class-weight-* / calibrate-weights) — plus a `w_bo * c_bo`
+// branch-ω multiply where TS uses repeated adds, plus `(if cond {a+b})` sub-groupings TS's flat reduce lacks.
+// Fix (#89C): build the `term_axes` pool FIRST, then `total = <builtins> + term_axes.sum()` (fold from 0.0)
+// ⇒ structurally IDENTICAL to TS.  The divergence is a <1-ULP `total` mismatch ⇒ a ~1e-16-per-draw selection
+// FLIP (`rng*total` landing in the ULP gap vs TS's `rng*totalWeight`) — real for exact ledger reproducibility
+// over long runs, but a 120-draw chain cannot empirically trigger it, so this gate is a STRUCTURAL GUARD:
+// it confirms fractional-weight bit-neutrality + pins the pool-sum structure against regression (the fix
+// itself is correct-by-construction, `total` now == TS `totalWeight` by reading both).  5 fractional term-ops
+// (gtr exch+freq, indel κ/rate/r); integer weights are grouping-invariant so every integer gate was silent.
+describe('§89C audit-fix — fractional move weights × {gtr freq+exch, indel κ/rate/r} == runMCMC (total normalizer order)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 626262, N = 120, FREQ_K = 4, FREQ_S = 8, EXCH_K = 4, A_PI = 1, A_RHO = 1, B_RHO = 1, H = 1;
+  // FRACTIONAL weights: treeScale/branchSlide + gtr exch/freq + indel κ/rate/r — 5 fractional term-ops ⇒ the
+  // left-associative `total` sum is order-sensitive (gtr-before-indel [CLI] vs indel-before-gtr [old]).
+  const WTS = 2.5, WBS = 1.1, WFREQ = 1.5, WEXCH = 0.9, WK = 0.7, WRATE = 0.3, WR = 1.1;
+  for (const cse of CASES) {
+    test(`${cse.name}: fractional gtr+indel chain matches runMCMC (final exch/freq/indel + BL bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const k = rm.getSize();
+      const nexch = (k * (k - 1)) / 2;
+      const exch = Array.from({ length: nexch }, (_, i) => 1 + ((i * 5) % 9) * 0.3);
+      const raw = Array.from({ length: k }, (_, i) => 1 + ((i * 3) % 7) * 0.4);
+      const fs = raw.reduce((a, b) => a + b, 0);
+      const freq = raw.map((v) => v / fs);
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: WTS, branchSlide: WBS },
+        // CLI order: gtr(589) BEFORE indel(624).  Fractional op weights on both families.
+        priorTerms: [
+          gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: WFREQ, exchWeight: WEXCH, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K }),
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H, kappaWeight: WK, rateWeight: WRATE, rWeight: WR }),
+        ],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: WFREQ, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: WEXCH, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
+      const { q, pi } = qFlatAndPi(rm);
+      // wts=WTS, wbs=WBS, indelH=H, wKappa=WK, wRate=WRATE, wR=WR (all fractional); gtrModelJson 2nd model JSON.
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, 0.1, 0, H, WK, WRATE, WR, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_gtr: [number[], number[]] | null;
+        final_indel_rates: [number, number, number];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTS = 0, nFreq = 0, nIndel = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 0) nTS++; else if (mt === 15) nFreq++; else if (mt >= 2 && mt <= 4) nIndel++;
+      }
+      const tsFreq = result.finalExtra.get('gtr.frequencies')!.value as number[];
+      let maxGtr = 0; for (let i = 0; i < k; i++) maxGtr = Math.max(maxGtr, Math.abs(out.final_gtr![1][i] - tsFreq[i]));
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      const tsFinalBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; const engBL = new Map(out.final_branch_lengths.map(([a, b, l]) => [makeBranchKey(a, b), l]));
+      for (const [a, b, len] of tsFinalBL) { const e = engBL.get(makeBranchKey(a, b)); if (e !== undefined) maxBL = Math.max(maxBL, Math.abs(e - len)); }
+      // eslint-disable-next-line no-console
+      console.log(`[frac-wt ${cse.name}] N=${N} tS=${nTS} freq=${nFreq} indel=${nIndel} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxGtrΔ=${maxGtr.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);     // total == TS totalWeight (builtins + term_axes.sum()) ⇒ fractional-weight chain bit-identical
+      expect(maxGtr).toBe(0);
+      expect(maxIndel).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(nTS).toBeGreaterThan(0); expect(nFreq + nIndel).toBeGreaterThan(0);
+    });
+  }
+});
+
 // §89B AUDIT-FIX — the GTR exch/freq prior must be folded into the reattach/pruneGraft/nni K-trial WEIGHT.
 // reattach_weight ADDS prior_prime/prior_hist into w/w_home; the (constant) GTR prior cancels in the ∝W
 // SELECTION (logSumExp max-subtraction) but NOT in the accept log-ratio (gtr+a)−(gtr+b) ⇒ a ULP under --gtr

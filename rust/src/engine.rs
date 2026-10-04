@@ -14759,130 +14759,25 @@ impl EngineState {
             Some(m2) if m2.ucln => (m2.w_time_valid_slide_mtm, m2.w_time_valid_slide),
             _ => (0.0, 0.0),
         };
-        // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
-        // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
-        // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
-        // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + (if has_cmix { w_weight_cm + w_profile_cm + w_exch_cm } else { 0.0 }) + w_resample + w_mix_freq + w_mix_exch + w_mix_ik + w_mix_ir + w_mix_nu + w_mix_km + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
-        let sel = rng.random() * total;
-        let mut acc_w = *w_align_subtree;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
-        }
-        acc_w += *w_align_branch;
-        if sel < acc_w {
-            // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
-            if let Some(md) = mixdom_term.as_mut() {
-                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table);
-            }
-            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
-        }
-        acc_w += *w_align_node;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
-        }
-        // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
-        // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
-        acc_w += *w_prune_graft;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, attach_likelihood, obs_table, &indel_factor);
-        }
-        // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
-        // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
-        acc_w += w_nnia;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
-        }
-        acc_w += w_nni;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
-        }
-        acc_w += *w_tree_scale;
-        if sel < acc_w {
-            let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
-            // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
-            if let Some(md) = mixdom_term.as_ref() {
-                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
-                *cur_ll = nc;
-                return (0, la, acc);
-            }
-            let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
-            *cur_ll = nc;
-            return (0, la, acc);
-        }
-        acc_w += *w_branch_slide;
-        if sel < acc_w {
-            return match branch_slide(history, rng) {
-                Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
-                    let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
-                    // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
-                    if let Some(md) = mixdom_term.as_ref() {
-                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
-                        *cur_ll = nc;
-                        return (1, la, a);
-                    }
-                    let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
-                    *cur_ll = nc;
-                    (1, la, a)
-                }
-                None => (1, f64::NEG_INFINITY, false),
-            };
-        }
-        // reattachMtm (wSPM) — the DEFAULT topology mover; selectMove order places it AFTER branchSlide
-        // (the intervening sliceBranch/slideNode weights are 0 here).  Forks a child rng (1 chain draw).
-        acc_w += *w_reattach_mtm;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor);
-        }
-        // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
-        // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
-        // (TS core-moves.ts) places them AFTER reattachMtm (wSPM) and the unported wBMTR(0).  Each forks a child
-        // rng (1 chain draw), like reattachMtm.  Both share `attach_likelihood` (reattachAttach/-Beta config).
-        acc_w += m2_tvsm;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            let m2 = mode2.as_mut().unwrap();
-            let (k_tries, reach) = (m2.pendant_tries, m2.slide_reach);
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54, &indel_factor, param_prior_const, *bl_prior_rate);
-        }
-        acc_w += m2_tvs;
-        if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
-            let m2 = mode2.as_mut().unwrap();
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_const, *bl_prior_rate);
-        }
-        // Term-ops, in the CLI priorTerms REGISTRATION order (run-analysis.ts) — NOT the historical port
-        // order.  The CLI registers gtr(589) → gamma/α(595) → invariable/p_inv(600) → indel(624) →
-        // owners(~720), so the TS `selectMove` pool (a flat `for term in priorTerms: for op in
-        // term.operators` sweep) is [gtr.exch(14), gtr.freq(15), alphaSlide(13), pInvSlide(12),
-        // indel κ(2)/rate(3)/r(4), owners…].  The pool order MUST match it: a reversed pool maps the same
-        // RNG draw to a DIFFERENT op ⇒ selection desync ⇒ full divergence whenever ≥2 of
-        // {gtr, gamma, invariable, indel} are co-active (#87 — GTR+indel, GTR+Γ, +I+Γ, GTR+I+G).  (The
-        // prior-SUM fold in engine_prior was already CLI-ordered since #83; this aligns the SELECT pool too
-        // — the two were internally inconsistent before.)  gtr and the OWNERS are mutually exclusive (both
-        // own the generator), so gtr-before-owners here is harmless.
-        // Mirror TS `selectMove`'s term-op pass EXACTLY: accumulate + first `sel < acc` wins, and a
-        // right-edge rounding falls into the LAST pooled term-op (`termOps[termOps.length−1]`).
+        // #89C — build the term-op SELECTION POOL `term_axes` BEFORE `total`, so the normalizer is
+        // `builtins + Σ(term_axes)` with the term-op mass summed as ONE separate left-fold from 0.0 —
+        // STRUCTURALLY identical to TS `selectMove`'s `totalWeight = <builtins fold> + wTermOps`, where
+        // `wTermOps = termOps.reduce((s,{weight}) => s + weight, 0)` (mcmc-runner.ts).  Folding the term-ops
+        // INLINE into the builtin fold (`((B + t0) + t1) + …`) is a DIFFERENT f64 sum than `B + (0 + t0 + t1
+        // + …)` under FRACTIONAL move weights (`--class-weight-*` / calibrate-weights); integer weights are
+        // order/grouping-invariant, so every integer gate passed yet `rng*total` could land in a different
+        // selection bin than TS ⇒ selection desync.  Summing the pool via `.sum()` (fold from 0.0, in the
+        // SAME push order the walk below consumes) ALSO fixes the latent branch-ω `w_bo * c_bo` multiply
+        // (the walk + TS reduce use repeated additions `w_bo + w_bo + …`, which differ for fractional w_bo).
+        // The pool push order IS the CLI priorTerms REGISTRATION order (run-analysis.ts) — NOT the historical
+        // port order: the CLI registers gtr(589) → gamma/α(595) → invariable/p_inv(600) → indel(624) →
+        // owners(~720) → [mode-2 treePrior/clock/tipDate], so the TS `selectMove` pool (a flat `for term in
+        // priorTerms: for op in term.operators` sweep) is [gtr.exch(14), gtr.freq(15), alphaSlide(13),
+        // pInvSlide(12), indel κ(2)/rate(3)/r(4), owners…, mode-2…].  A reversed pool maps the same RNG draw
+        // to a DIFFERENT op ⇒ selection desync whenever ≥2 of {gtr, gamma, invariable, indel} are co-active
+        // (#87).  gtr and the OWNERS are mutually exclusive (both own the generator), so gtr-before-owners is
+        // harmless.  Pooling by WEIGHT>0 (a weight-0 op is never selected, rng ∈ [0,1) ⇒ measure-zero
+        // fall-through) is bit-identical to TS's presence-pooling for the selection SEQUENCE.
         let mut term_axes: Vec<(u8, f64)> = Vec::new();
         if has_gtr {
             // exchBlockGibbs(14) BEFORE freqBlockGibbs(15) — the gtr term's operator[0]/[1] order.
@@ -15038,8 +14933,132 @@ impl EngineState {
                 term_axes.push((34, m2.w_tip_date_slide));
             }
         }
-        // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero,
-        // so `term_axes` is non-empty).
+        // `total` = TS `totalWeight` EXACTLY: the builtin left-fold (alignSubtree → … → reattachMtm →
+        // timeValidSlideMtm/Slide; the engine's unported builtins — alignBranchFull/alignNodeFull/PGA/
+        // tkfdpTopo/sliceBranch/slideNode/slideNodeAlign/BMTR — are 0, and a 0.0-add is an exact no-op, so
+        // skipping them is bit-identical to TS summing them) PLUS the term-op pool summed as ONE addend via
+        // `.sum()` (fold from 0.0, = TS `wTermOps`).
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
+        let sel = rng.random() * total;
+        let mut acc_w = *w_align_subtree;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
+        }
+        acc_w += *w_align_branch;
+        if sel < acc_w {
+            // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
+            if let Some(md) = mixdom_term.as_mut() {
+                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table);
+            }
+            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
+        }
+        acc_w += *w_align_node;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
+        }
+        // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
+        // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
+        acc_w += *w_prune_graft;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, attach_likelihood, obs_table, &indel_factor);
+        }
+        // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
+        // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
+        acc_w += w_nnia;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
+        }
+        acc_w += w_nni;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
+        }
+        acc_w += *w_tree_scale;
+        if sel < acc_w {
+            let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
+            // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
+            if let Some(md) = mixdom_term.as_ref() {
+                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
+                *cur_ll = nc;
+                return (0, la, acc);
+            }
+            let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
+            *cur_ll = nc;
+            return (0, la, acc);
+        }
+        acc_w += *w_branch_slide;
+        if sel < acc_w {
+            return match branch_slide(history, rng) {
+                Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
+                    let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
+                    // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
+                    if let Some(md) = mixdom_term.as_ref() {
+                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
+                        *cur_ll = nc;
+                        return (1, la, a);
+                    }
+                    let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
+                    *cur_ll = nc;
+                    (1, la, a)
+                }
+                // branch_slide returns None ONLY for a degenerate history with no degree-≥2 node (a 2-taxon
+                // Mode-1 tree = a bare edge, both nodes degree-1).  TS's coreMove THROWS here
+                // ("BranchSliding returned null (kernel/state invariant violation)", core-moves.ts) and the
+                // runner dispatch UNCONDITIONALLY re-throws (aborting runMCMC) — so the engine must ABORT too,
+                // not silently reject-and-continue (#89D, faithful-port: match TS's crash on the degenerate
+                // input).  No rng was consumed before this (the empty-internal check precedes any draw), so a
+                // chain that reaches here is pathological either way.
+                None => panic!("BranchSliding returned null (kernel/state invariant violation)"),
+            };
+        }
+        // reattachMtm (wSPM) — the DEFAULT topology mover; selectMove order places it AFTER branchSlide
+        // (the intervening sliceBranch/slideNode weights are 0 here).  Forks a child rng (1 chain draw).
+        acc_w += *w_reattach_mtm;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor);
+        }
+        // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
+        // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
+        // (TS core-moves.ts) places them AFTER reattachMtm (wSPM) and the unported wBMTR(0).  Each forks a child
+        // rng (1 chain draw), like reattachMtm.  Both share `attach_likelihood` (reattachAttach/-Beta config).
+        acc_w += m2_tvsm;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            let m2 = mode2.as_mut().unwrap();
+            let (k_tries, reach) = (m2.pendant_tries, m2.slide_reach);
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54, &indel_factor, param_prior_const, *bl_prior_rate);
+        }
+        acc_w += m2_tvs;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            let m2 = mode2.as_mut().unwrap();
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_const, *bl_prior_rate);
+        }
+        // `term_axes` (the term-op selection pool) was built ABOVE, before `total` (#89C) — mirror TS
+        // `selectMove`'s term-op pass EXACTLY: accumulate + first `sel < acc_w` wins, with a right-edge
+        // rounding falling into the LAST pooled term-op (`termOps[termOps.length−1]`).  `acc_w` already holds
+        // the builtin prefix sum (the builtin walk above accumulated it), so this continues the same fold.
+        // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero, so
+        // `term_axes` is non-empty).
         let mut axis = term_axes.last().map(|&(a, _)| a).unwrap();
         for &(a, w) in &term_axes {
             acc_w += w;
