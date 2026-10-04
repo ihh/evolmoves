@@ -12255,12 +12255,17 @@ fn apply_score_accept_mixdom(
     bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
-    let cur_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, None, sub, None, None);
+    // CLI order: mixdomTrain (owns the sub factor, registered ~975) BEFORE exponentialBranchLength (bl, 1159).
+    // engine_prior(bl=None) is 0 here (MixDom's sub is trivial — no gtr/α/β/indel/gy94), then the OWNER prior
+    // (mixdom_param_prior) seeds the fold, then bl is appended LAST — matching TS's flat sumPrior
+    // (0 + paramPrior) + bl.  Omitting paramPrior left the bl delta seeded by 0, diverging ~1e-13 from TS's
+    // paramPrior-seeded fold on every accepted bl move (#88 — same prior-sum class as #83).
+    let cur_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     let new_ll = mixdom_forward_logz_ordered(h, &md.params, &md.psi, &md.leaf_names, table);
-    let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, None, sub, None, None);
+    let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);

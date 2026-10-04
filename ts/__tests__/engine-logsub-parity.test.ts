@@ -11336,6 +11336,90 @@ describe('P2 §A0-MixDom-3b — engine mixdom E-step == TS holmesRubinMixDomESte
   }
 });
 
+// §88 AUDIT-FIX — MixDom train chain + exponentialBranchLength bl-prior.  The treeScale/branchSlide accept
+// (apply_score_accept_mixdom) assembled its prior via engine_prior(…, bl_prior_rate, …) which OMITTED
+// mixdom_param_prior, so TS's flat sumPrior fold (0 + paramPrior) + bl was seeded by the (hundreds-of-nats)
+// paramPrior where the engine seeded 0 ⇒ ~1e-13 on every accepted bl move (same prior-sum class as #83).
+// This is B/2 + exponentialBranchLengthPrior(RATE) in CLI order [mixdomTrain, bl] + engine blPrior=RATE.
+// Expects maxHRΔ = 0.00e+0 (FAILS pre-fix ~1e-13).
+describe('§88 audit-fix — MixDom train chain + bl-prior == runMCMC (paramPrior fold seed)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 20260603, N = 120, RATE = 10;
+  for (const cse of CASES) {
+    test(`${cse.name}: MixDom train + bl-prior chain matches runMCMC (bl + mixdom.* bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const dense = cse.rm();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+      const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+      const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+        insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+      });
+      const params: MixDomParams = { kappaMain: 0.9, domDist: [0.6, 0.4], domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)] };
+      const base: TKF92Params = { sub: dense, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1 },
+        // CLI order: mixdomTrain (owns the sub factor, ~975) BEFORE exponentialBranchLength (bl, 1159).
+        priorTerms: [mixdomTrainTarget(params, base), exponentialBranchLengthPrior(RATE)],
+        bandWidth: Infinity, maxInternalSeqLenRatio: 2,
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(dense);
+      const names: Array<[number, string]> = [];
+      for (const [n, nm] of h0.nodeName.nodeToName) names.push([n, nm]);
+      const mixdomJson = JSON.stringify({
+        kappa_main: 0.9, dom_dist: [0.6, 0.4],
+        domains: [
+          { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+          { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+        ],
+        leaf_names: names, w_resample: 1,
+        w_freq: 1, w_exch: 1, w_indel_kappa: 1, w_indel_rate: 1, w_nu: 1, w_kappa_main: 1,
+      });
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        1, 1, 0.1, RATE, 0, 0, 0, 0,       // wts,wbs,bound,blPrior=RATE,indelH,wKappa,wRate,wR
+        1, 0, 0, 0,                        // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+        0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
+        '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', mixdomJson];
+      const out = JSON.parse(mod.engine_move_chain!(...args)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_mixdom: [number[], number[], number[], number[], number];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nBl = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].move_type === 0 || out.trace[i].move_type === 1) nBl++;
+      }
+      const tsFinalBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      // eslint-disable-next-line no-console
+      console.log(`[mixdom+bl ${cse.name}] N=${N} bl=${nBl} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);     // bl accept seeds the mixdom paramPrior (CLI order) — no ULP
+      expect(maxBL).toBe(0);
+      expect(nBl).toBeGreaterThan(0);
+    });
+  }
+});
+
 // §A0-MixDom-B/2 — THE FULL MixDom training chain (closes §A0 for MixDom).  treeScale + branchSlide +
 // alignBranch + resampleOrdering + the SIX data-informed parameter-training moves (freq / exch block-Gibbs,
 // the two indel slides, ν / κ_main Gibbs) vs runMCMC {mixdomTrainTarget} — the moves resample the per-domain
