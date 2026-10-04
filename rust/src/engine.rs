@@ -13621,7 +13621,12 @@ fn all_matches_persistent(history: &History, j: Node, x: Node, l: Node, n: Node)
 #[allow(clippy::too_many_arguments)]
 fn nni_move_impl(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    // `q`/`pi` = RESIDENT generator (accept scoring); `prop_q`/`prop_pi` = BASE params.sub (the realign
+    // PROPOSAL emission) — for a factor-OVERRIDE owner (GY94/MutSel) these DIFFER once ω/κ/fitness drift
+    // off the base (#90A: NNIA was the ONE realign mover #89A left un-threaded; the other six movers +
+    // reattach_mtm all already take prop_q/prop_pi and TS pruneGraftAlignForward scores the proposal over
+    // params.sub, mcmc-runner.ts:3160).  For non-override / +I/+Γ chains prop_q == q ⇒ byte-identical.
+    q: &[f64], pi: &[f64], prop_q: &[f64], prop_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, realign: bool,
     realign_only_when_necessary: bool, table: &ObsTable,
     indel_factor: &IndelFactor,
@@ -13648,7 +13653,7 @@ fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor)
     };
@@ -14731,6 +14736,9 @@ impl EngineState {
         // through those fns), so an inline `IndelFactor::Rates{lambda,mu,r:r_frag}` and `&indel_factor` are
         // arithmetically identical ⇒ this threading is bit-neutral.  Owned local (no borrow of λ/μ/r), so the
         // param arms below remain free to mutate them.
+        // #90D — capture mixfrag-active as a plain bool NOW (no borrow held) so the r-slide weight override
+        // below can read it without clashing with the immutable borrow `indel_factor` holds on *mixfrag.
+        let has_mixfrag = mixfrag.is_some();
         let indel_factor = if let Some(mf) = mixfrag {
             IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: mf }
         } else if *indel_off {
@@ -14793,7 +14801,17 @@ impl EngineState {
         if indel.is_some() {
             term_axes.push((2, w_kappa));
             term_axes.push((3, w_rate));
-            term_axes.push((4, w_r));
+            // #90D — MixFrag sets moveWeightOverrides={indelRSlide:0} (ts/substmodels/mixfrag.ts): the base
+            // TKF92 fragment-extension `r` is INERT under the fragment-type mixture, so the r-slide's
+            // EFFECTIVE weight is 0 (collectMoveWeightOverrides → base=0, mcmc-runner.ts:4174).  TS keeps the
+            // op in `termOps` with weight 0 (never selected — rng∈[0,1) ⇒ measure-zero; adds 0 to wTermOps),
+            // so push (4, 0.0) when mixfrag owns the indel factor — bit-identical in BOTH the selection walk
+            // (acc_w += 0.0 is a no-op) and `total`'s `.sum()`.  κ/rate keep their weights (not overridden).
+            // Without this the engine keeps the raw w_r (default 1), so under `--mixfrag --sample-indel` the
+            // engine fires the r-slide TS never selects AND `total` carries an extra w_r ⇒ full selection
+            // desync from iteration 0.
+            let w_r_eff = if has_mixfrag { 0.0 } else { w_r };
+            term_axes.push((4, w_r_eff));
         }
         if has_gy94 {
             // omegaSlide(16) BEFORE kappaSlide(17) — the goldman-yang term's operator[0]/[1] order.
@@ -14977,14 +14995,14 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
@@ -15090,7 +15108,21 @@ impl EngineState {
                 // the owner's per-column mixture (cancels in ΔLL ⇒ ΔLL = logIndel delta, matching TS). Folded{base}
                 // scored the BASE generator ⇒ a nats divergence + carried-ll corruption (#86). For RESIDENT owners
                 // (gtr/gy94/raser/mutsel) sub_factor_core returns Folded ⇒ byte-identical to before.
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr }, obs_table);
+                // new_ll's INDEL factor must be the ACTIVE one with the PROPOSED rates, NOT hardcoded Rates:
+                // for a MixFrag `--mixfrag --sample-indel` chain the resident factor is `IndelFactor::Override`
+                // (the fragment mixture scored over λ/μ), so a κ/rate slide that changes λ/μ must re-score the
+                // mixfrag OVERRIDE with (nlam,nmu) — hardcoded `Rates{nlam,nmu,nr}` scores the BASE TKF92 indel
+                // (which the mixfrag chain never uses) ⇒ new_ll mixes two indel models vs the carried cur_ll
+                // ⇒ a NATS ΔLL divergence + flipped accepts (#90D part 2 — the #86 wrong-factor class, for the
+                // INDEL factor in the indel-slide arm, exposed by the --mixfrag --sample-indel gate).  Rebuild
+                // the current factor with the proposed rates: Override keeps its mixture ref; Rates takes nr too;
+                // ConstantZero is unreachable here (electric-monk refuses --sample-indel ⇒ indel = None).
+                let new_indel: IndelFactor = match &indel_factor {
+                    IndelFactor::Override { mixture, .. } => IndelFactor::Override { lambda: nlam, mu: nmu, mixture },
+                    IndelFactor::ConstantZero => IndelFactor::ConstantZero,
+                    IndelFactor::Rates { .. } => IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr },
+                };
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table);
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
                 // matches TS's full flat `sumPrior(new) − sumPrior(cur)` (combined `--time-tree --sample-indel`).
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.
@@ -16962,6 +16994,19 @@ impl EngineState {
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < 0.0 && respects_length_cap(history, &caps);
                     (axis, 0.0, accepted)
+                } else if !op_log_hr.is_finite() {
+                    // OUT-OF-SUPPORT (timesScaling axis 20 / upDown axis 22 scaled an internal node BELOW a
+                    // fixed dated tip ⇒ time_order_valid failed ⇒ op_log_hr = −∞).  TS short-circuits
+                    // (ts/timetree/moves.ts timesScaling:177 / upDown:335) returning the UNCHANGED state with
+                    // logHR = −∞, so the runner scores newLL/newPrior on the unchanged history (= current)
+                    // ⇒ logAccept = −∞ + 0 + 0 = −∞ and rejects.  The engine must NOT derive the out-of-order
+                    // ages here: derive_branch_lengths_into would write a NEGATIVE pendant length (t_child >
+                    // t_parent) and engine_likelihood would return NaN (log of a negative TKF92 time), so the
+                    // recorded logHR would be NaN — diverging from TS's −∞ (#90C).  State stays unchanged; the
+                    // accept draw is still consumed (MH op), and accept_draw < −∞ is always false ⇒ reject.
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < op_log_hr && respects_length_cap(history, &caps);
+                    (axis, op_log_hr, accepted)
                 } else {
                     // cur_prior on the CURRENT state (borrows history.tree immutably) BEFORE the bl write.
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);

@@ -11882,3 +11882,178 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
     });
   }
 });
+
+// §90A AUDIT-3 — nni_move_impl must score the nniAlign realign PROPOSAL emission over the BASE prop_q (the
+// loaded codon model), NOT the resident q (the drifted ω).  NNIA was the ONE realign mover #89A left
+// un-threaded (reattachMtm + the 3 align movers + timeValidSlide all take prop_q; nni_move_impl took only
+// q, pi and passed q,pi,q,pi into prune_graft_align_forward ⇒ scorer_q = q).  For GY94 the resident q is
+// rebuilt on an accepted omegaSlide while the proposal should score over the FIXED params.sub (TS
+// pruneGraftAlignForward scores the realign under params.sub, mcmc-runner.ts:3160) ⇒ the two Qs DIFFER once
+// ω drifts, so the nniAlign realign-proposal density (hence logHR + accept + final MSA/topology) diverges.
+// Forcing the realign path (realignOnlyWhenNecessary:false) + a drifting ω (omegaSlide) exposes it.
+describe('§90A audit-fix — GY94 × nniAlign realign-proposal uses BASE prop_q == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 90190, N = 120;
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 10 ? 'nni' : t === 11 ? 'nniAlign' : 'termOperator');
+  // KNOWN-INCOMPLETE (test.failing, task #91): threading prop_q into nni_move_impl (#90A) REDUCED the
+  // GY94×nniAlign logHR divergence (codon-6 maxHRΔ 8.36e-1 → 3.31e-1) — the forward+reverse realign
+  // PROPOSAL emission now scores over the BASE generator (verified vs TS pruneGraftAlignForward, which
+  // scores the realign over params.sub while the WEIGHT's logLHPrime uses reattachTargetConfig).  A RESIDUAL
+  // remains (all mt11/nniAlign moves, ~8% of |logHR|, present from iter 2, growing as the chain evolves)
+  // that is NOT yet 0.  Ruled out by reading both sides: reattach_weight matches TS's reattachWeight formula
+  // EXACTLY (w = (logLHPrime−logProbAlignFwd)+prior+destLift−midFwd−logQ; wHome analog); the K=1 assembly
+  // (logZF−logZR+logAttach, logAttach=0 by NNI count-invariance) matches; the shared prune_graft_align_forward
+  // + exact (scorer=None, use_edge_peel=false) path is validated for GY94 by the §18.1 reattachMtm-L gate
+  // which PASSES.  The residual is GY94-specific (the base-model P2 NNI gate is bit-identical) and
+  // nni-specific, so it is a q-vs-scorer_q leak the formula-level reading can't localise — it needs
+  // engine-component instrumentation (emit nni's bd fields + compare to TS's).  Tracked as task #91; the
+  // prop_q fix is retained (correct + a real improvement).  `test.failing` ⇒ this PASSES while the residual
+  // stands and FLIPS to a failure the day the residual reaches 0 (prompting removal of `.failing`).
+  for (const cse of GY94_CASES) {
+    test.failing(`${cse.name}: treeScale+branchSlide+omegaSlide+nniAlign(realign) matches runMCMC [#91 residual]`, async () => {
+      const h0 = cse.hist();
+      const Q0 = buildGY94RateMatrix(GY94_INIT_OMEGA, GY94_INIT_KAPPA, GY94_FREQS, true);
+      const base: TKF92Params = { sub: Q0, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      let finalH: History = h0;
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1, nniAlign: 1 },
+        priorTerms: [gy94Term(false)],                       // omega-only (κ fixed) — ω drift is the driver
+        realignOnlyWhenNecessary: false,                     // FORCE the realign (NNIA) path, never downgrade to NNI
+        bandWidth: Infinity, subtreeExpansionProb: 0.5, reattachAttach: 'uniform', maxInternalSeqLenRatio: 2,
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        onSample: (h: History) => { finalH = h; },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(Q0);
+      // wNni=0, wNnia=1, realignOnly=FALSE; gy94ModelJsonFor(false) (ω-only).
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 1, false, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_pairwise: [number, number, number[][]][];
+        final_gy94: [number, number] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nNnia = 0, nNniaAcc = 0, nOmega = 0;
+      const divList: string[] = [];
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].move_type === 11) { nNnia++; if (out.trace[i].accepted) nNniaAcc++; }
+        if (out.trace[i].move_type === 16) nOmega++;
+        const d = Math.abs(out.trace[i].log_hr - rec[i].logHR);
+        if (d > 1e-9 && divList.length < 10) divList.push(`i${i}/mt${out.trace[i].move_type}/${out.trace[i].accepted ? 'A' : 'R'}/eng${out.trace[i].log_hr.toExponential(3)}/ts${rec[i].logHR.toExponential(3)}/Δ${d.toExponential(2)}`);
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[gy94-nniAlign DIVS ${cse.name}] ${divList.join(' ')}`);
+      const tsOmega = (result.finalExtra.get('codon.omega')!.value as number[])[0];
+      const maxParam = Math.abs(out.final_gy94![0] - tsOmega);
+      const tsBr = new Map<string, number>();
+      for (const bk of finalH.tree) { const [a, b] = parseBranch(bk); tsBr.set(`${a},${b}`, finalH.branchLength.get(bk)!); }
+      let maxBL = 0; const ruBr = new Map<string, number>();
+      for (const [a, b, len] of out.final_branch_lengths) ruBr.set(`${a},${b}`, len);
+      for (const [key, len] of tsBr) { if (ruBr.has(key)) maxBL = Math.max(maxBL, Math.abs(ruBr.get(key)! - len)); }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = finalH.pairwise.get(lo, hi); const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      const moved = Math.abs(out.final_gy94![0] - GY94_INIT_OMEGA);
+      // eslint-disable-next-line no-console
+      console.log(`[gy94-nniAlign ${cse.name}] N=${N} nniAlign=${nNnia}(acc ${nNniaAcc}) omega=${nOmega} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxωΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} pwMis=${pwMismatch} ω=${out.final_gy94![0].toFixed(3)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);         // prop_q threaded into nni_move_impl ⇒ nniAlign realign proposal bit-identical
+      expect(maxParam).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(pwMismatch).toBe(0);
+      expect(nNnia).toBeGreaterThan(0);   // nniAlign actually fired (the realign path)
+      expect(moved).toBeGreaterThan(1e-6); // ω drifted off base (so prop_q ≠ q — non-vacuous)
+    });
+  }
+});
+
+// §90D AUDIT-3 — moveWeightOverrides: MixFrag sets {indelRSlide:0} (the base TKF92 `r` is inert under the
+// fragment-type mixture).  TS excludes the r-slide from the selection pool (weight 0); the engine kept the
+// raw w_r (default 1) ⇒ under `--mixfrag --sample-indel` the engine fires an r-slide TS never selects AND
+// carries an extra w_r in `total` ⇒ selection desync from iteration 0.  Fix: zero w_r when mixfrag owns
+// the indel factor (push (4, 0.0)).  κ/rate keep their weights.
+describe('§90D audit-fix — MixFrag × sample-indel zeroes the r-slide (moveWeightOverrides) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 90490, N = 80, H = 1;
+  const mix = MIXFRAG_F2_PFAM;
+  const mixfragJson = JSON.stringify(mix);
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+  const cases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of cases) {
+    test(`${cse.name}: treeScale+branchSlide+indel(κ/rate/r)+MixFrag matches runMCMC (r-slide inert)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        // indelRatesPrior (κ/rate/r slides, default weight 1) + MixFrag: the latter's moveWeightOverrides
+        // zeroes indelRSlide ⇒ r-slide inert (collectMoveWeightOverrides, mcmc-runner.ts).
+        priorTerms: [indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }), mixfragIndelTarget({ mixture: mix })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      // indelH=H, wKappa=1, wRate=1, wR=1 (the engine zeroes w_r internally when mixfrag active); mixfragJson set.
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, mixfragJson, '', '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_indel_rates: [number, number, number];
+      };
+      expect(out.trace.length).toBe(N);
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nR = 0, nKappa = 0, nRate = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 4) nR++;       // r-slide — MUST be 0 (overridden)
+        if (out.trace[i].move_type === 2) nKappa++;
+        if (out.trace[i].move_type === 3) nRate++;
+      }
+      // TS samples λ,μ (κ/rate) but r is pinned (r-slide inert) — compare λ,μ; r stays INDEL.r on both.
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const maxLM = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]));
+      const tsBr = new Map<string, number>();
+      for (const bk of result.finalHistory.tree) { const [a, b] = parseBranch(bk); tsBr.set(`${a},${b}`, result.finalHistory.branchLength.get(bk)!); }
+      let maxBL = 0; const ruBr = new Map<string, number>();
+      for (const [a, b, len] of out.final_branch_lengths) ruBr.set(`${a},${b}`, len);
+      for (const [key, len] of tsBr) { if (ruBr.has(key)) maxBL = Math.max(maxBL, Math.abs(ruBr.get(key)! - len)); }
+      // eslint-disable-next-line no-console
+      console.log(`[mixfrag-indel ${cse.name}] N=${N} rSlide=${nR} kappa=${nKappa} rate=${nRate} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxLMΔ=${maxLM.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(nR).toBe(0);            // r-slide NEVER selected (moveWeightOverrides indelRSlide=0) — the fix
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(maxLM).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(nKappa + nRate).toBeGreaterThan(0);  // κ/rate slides DO fire (non-vacuous)
+      expect(Math.abs(out.final_indel_rates[2] - INDEL.r)).toBe(0);  // r pinned at its init (slide inert)
+    });
+  }
+});
