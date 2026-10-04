@@ -5243,6 +5243,132 @@ describe('§29 (Mode-2 × UCLN) — dated coalescent×UCLN-clock chain (nodeHeig
 // of the §29 UCLN gate above), so an mtMismatch would flag either the new move OR its interleaving with
 // the shared dated moves.  betaPower:1; N=120 (>99; confirms no spurious adaptation crept into the mix).
 // ============================================================================
+// §89A AUDIT-FIX — GY94 (factor-override sub) × Mode-2 timeValidSlideMtm.  The dated topology mover
+// time_valid_slide_move scored its realign PROPOSAL (SplitAndAlign + log_split_and_align_prob) and its
+// dated attach (score_dated_edge_exact) at the resident `q` — the ω-FOLDED GY94 generator — where TS scores
+// the proposal emission at BASE params.sub ([[align-proposal-base-vs-current-sub]]; a factor-override's ω is
+// NOT folded into the proposal).  The Mode-1 movers thread prop_q (=base for gy94); the DATED mover did not
+// (#89A2a).  Fix: thread scorer_q/scorer_pi (= prop_q) into time_valid_slide_move's scorer positions.  A
+// gy94 + dated coalescent×UCLN + timeValidSlideMtm chain vs runMCMC — nats pre-fix, 0.00e+0 after.
+describe('§89A audit-fix — GY94 × Mode-2 timeValidSlideMtm == runMCMC (dated-topology proposal uses base sub)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 171717, N = 120, NE0 = 1.0, M = 0.15, SIGMA = 0.6, D = 0.5, NE_RATE = 1.0, GAP = 0.3, STAR = 2;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: GY94 + dated UCLN + timeValidSlideMtm chain matches runMCMC (final ω/κ + ages/rates + MSA bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const Q0 = buildGY94RateMatrix(GY94_INIT_OMEGA, GY94_INIT_KAPPA, GY94_FREQS, true);
+      const base: TKF92Params = { sub: Q0, indel: INDEL };
+      const { root, times, rates } = datedSlots(h0);
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+      ]);
+      const timeMoves: LogTargetTerm = {
+        name: 'timeMoves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rateMoves: LogTargetTerm = {
+        name: 'rateMoves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [upDownOp({ logScaleBound: D, strict: false }), clockRateSlideOp({ logScaleBound: D }), clockRateSwapOp()],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+          timeValidSlideMtm: STAR,
+        } as Record<string, number>,
+        slideReach: Infinity, pendantTries: 2,
+        resumeExtra: slots,
+        // CLI order: substitution OWNER (gy94) before the dated tree-prior (coalescent) + UCLN clock.
+        priorTerms: [gy94Term(true), constantCoalescentTerm({ neHyperRate: NE_RATE }), uclnClockTerm({ logMean: M, logSd: SIGMA }), timeMoves, rateMoves],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(Q0);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 1,
+        time_log_scale_bound: D, ud_log_scale_bound: D,
+        ucln: true, clock_rate_log_scale_bound: D, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
+        w_time_valid_slide_mtm: STAR, w_time_valid_slide: 0, pendant_tries: 2,
+      });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
+        '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0), mode2Json, false, '', '', '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_gy94: [number, number] | null;
+      };
+      const mtName = (t: number) => (t === 54 ? 'timeValidSlideMtm' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTvs = 0, nTvsAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].move_type === 54) { nTvs++; if (out.trace[i].accepted) nTvsAcc++; }
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsOmega = (result.finalExtra.get('codon.omega')!.value as number[])[0];
+      let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      const maxOmega = Math.abs(out.final_gy94![0] - tsOmega);
+      let blMismatch = 0;
+      const engBL = new Map(out.final_branch_lengths.map(([a, b, l]) => [makeBranchKey(a, b), l]));
+      for (const bk of result.finalHistory.tree) { const [a, b] = parseBranch(bk); const e = engBL.get(makeBranchKey(a, b)); if (e !== result.finalHistory.branchLength.get(bk)) blMismatch++; }
+      const tsBK = new Set([...result.finalHistory.tree]);
+      let topoMismatch = tsBK.size !== engBL.size ? 1 : 0;
+      for (const bk of engBL.keys()) if (!tsBK.has(bk)) topoMismatch++;
+      // eslint-disable-next-line no-console
+      console.log(`[gy94×tvs ${cse.name}] N=${N} tvs=${nTvs}/${nTvsAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxΩΔ=${maxOmega.toExponential(2)} ntMis=${ntMismatch} crMis=${crMismatch} blMis=${blMismatch} topoMis=${topoMismatch}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);      // dated-topology proposal now scored at BASE sub (prop_q), matching TS
+      expect(ntMismatch).toBe(0);
+      expect(crMismatch).toBe(0);
+      expect(maxOmega).toBe(0);
+      expect(blMismatch).toBe(0);
+      expect(topoMismatch).toBe(0);
+      expect(nTvs).toBeGreaterThan(0);
+    });
+  }
+});
+
 describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCLN chain vs runMCMC (uniform + likelihood attach, K=1/2/3, reach ∞/finite)', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
