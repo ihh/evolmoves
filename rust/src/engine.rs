@@ -13045,7 +13045,7 @@ fn prune_graft_move(
     // prior is threaded (`gy94`) for the SAME reason (GY94 × topology gate). GTR-prior is still None here (a
     // GTR+reattach chain's gtr-prior would also need threading — deferred, no regression: GTR × topology
     // is not yet gated, unlike GY94 × topology which is).
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg, attach_likelihood: Option<f64>, table: &ObsTable,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, attach_likelihood: Option<f64>, table: &ObsTable,
     indel_factor: &IndelFactor,
 ) -> (u8, f64, bool) {
     const MT: u8 = 8; // pruneGraft move-type code
@@ -13075,8 +13075,8 @@ fn prune_graft_move(
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
     // − midFwd − logQ; W̃ = (logLHistory − alignRev) + prior(H) + srcLiftSum − midRev − logQTilde.
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94);
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     // logZF = logSumExp([logW]) (K=1).  Non-finite ⇒ reject with NO select/accept draw.
     let log_zf = log_w; // single-element logSumExp = the element
@@ -13125,7 +13125,7 @@ fn prune_graft_move(
 fn reattach_mtm_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
     k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>, table: &ObsTable,
     indel_factor: &IndelFactor,
 ) -> (u8, f64, bool) {
@@ -13143,7 +13143,7 @@ fn reattach_mtm_move(
         None => return (MT, NEG_INF, false), // rejectP (no forward/select/accept)
     };
     let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94);
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
 
     // useFastLogSub (ts/mcmc-runner.ts): single-class + realign (always here) + K≥kStar(b), b=branch
     // count.  When on, the reattach WEIGHT logLHPrime is scored via the carried-CLV up-down peel — built
@@ -13176,7 +13176,7 @@ fn reattach_mtm_move(
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
         let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor);
-        let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
+        let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
     }
@@ -13224,7 +13224,7 @@ fn reattach_mtm_move(
         None => return (MT, NEG_INF, false), // non-orientable reverse (TS throws→reject): no accept draw
     };
     let (ir, kr, lr, nr) = oriented_r;
-    let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94);
+    let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
     // Reverse scorer: same gate, but the (j,x) prune is on h_prime (j is now the split node m, degree-3).
     let rev_scorer: Option<CarriedClvScorer> =
         if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
@@ -13239,7 +13239,7 @@ fn reattach_mtm_move(
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
         let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor);
-        let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
+        let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
     }
@@ -13616,7 +13616,7 @@ fn all_matches_persistent(history: &History, j: Node, x: Node, l: Node, n: Node)
 fn nni_move_impl(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg, realign: bool,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, realign: bool,
     realign_only_when_necessary: bool, table: &ObsTable,
     indel_factor: &IndelFactor,
 ) -> (u8, f64, bool) {
@@ -13646,8 +13646,8 @@ fn nni_move_impl(
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor)
     };
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94);
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -14681,6 +14681,12 @@ impl EngineState {
         let gy94_args: Gy94PriorArgs = gy94
             .as_ref()
             .map(|gy| (gy.omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
+        // The GTR exch/freq prior args — threaded into the topology movers' reattach-WEIGHT priors so each
+        // K-trial's prior_prime/prior_hist carries the (constant) GTR prior exactly as TS's flat priorLogProb
+        // does.  Dropping it (gtr=None) cancels in the ∝W SELECTION (logSumExp max-subtraction removes the
+        // constant) but NOT in the accept log-ratio `(gtr+a)−(gtr+b)` ⇒ a ULP under --gtr (#89B, prior-sum
+        // class of #83/#88).  None for a non-GTR chain ⇒ byte-identical.
+        let ga: GtrPriorArgs = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
         // The RESIDENT param-family prior subtotal (engine_prior + owner + mixdom) — the accumulation SEED a
         // MODE-2 move folds the dated terms onto (`mode2_log_prior_onto`), so the engine reproduces TS's flat
         // `sumPrior = ((paramPrior + treePrior) + clock + …)` for the dated move's accept (the params are
@@ -14782,7 +14788,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, attach_likelihood, obs_table, &indel_factor);
+            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, attach_likelihood, obs_table, &indel_factor);
         }
         // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
         // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
@@ -14790,14 +14796,14 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
@@ -14838,7 +14844,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor);
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor);
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove

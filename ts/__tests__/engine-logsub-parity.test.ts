@@ -1293,6 +1293,93 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
 // conditionals read the BASE Q/π.  Engine: hr_estep_gated → engine_holmes_rubin_estep_gtrmix when
 // sub.mix is non-trivial.  Mixture FIXED (pInv/alpha weight 0) to isolate the GTR-mixture E-step;
 // mix slots seeded via resumeExtra (no rng), gtr slots via the term's init (no rng) ⇒ streams synced.
+// §89B AUDIT-FIX — the GTR exch/freq prior must be folded into the reattach/pruneGraft/nni K-trial WEIGHT.
+// reattach_weight ADDS prior_prime/prior_hist into w/w_home; the (constant) GTR prior cancels in the ∝W
+// SELECTION (logSumExp max-subtraction) but NOT in the accept log-ratio (gtr+a)−(gtr+b) ⇒ a ULP under --gtr
+// (the prior-sum class of #83/#88). The 3 movers passed gtr=None to engine_prior; fixed by threading ga.
+// GTR + reattachMtm is the production default — this is the first GTR×topology gate. Expects 0.00e+0.
+describe('§89B audit-fix — GTR freq+exch block-Gibbs × topology {reattachMtm, pruneGraft, nni} == runMCMC (reattach-weight GTR prior)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 303030, N = 100, FREQ_K = 4, FREQ_S = 8, EXCH_K = 4, A_PI = 1, A_RHO = 1, B_RHO = 1, STAR = 2;
+  const VARIANTS: Array<{ label: string; topo: 'reattachMtm' | 'pruneGraft' | 'nni'; beta: number }> = [
+    { label: 'reattachMtm uniform', topo: 'reattachMtm', beta: 0 },
+    { label: 'reattachMtm likelihood β=1', topo: 'reattachMtm', beta: 1 },
+    { label: 'pruneGraft', topo: 'pruneGraft', beta: 0 },
+    { label: 'nni', topo: 'nni', beta: 0 },
+  ];
+  for (const V of VARIANTS) {
+    for (const cse of CASES) {
+      test(`${cse.name} [${V.label}]: GTR freq+exch + ${V.topo} chain matches runMCMC (final exch/freq + BL bit-identical)`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const k = rm.getSize();
+        const nexch = (k * (k - 1)) / 2;
+        const exch = Array.from({ length: nexch }, (_, i) => 1 + ((i * 5) % 9) * 0.3);
+        const raw = Array.from({ length: k }, (_, i) => 1 + ((i * 3) % 7) * 0.4);
+        const fs = raw.reduce((a, b) => a + b, 0);
+        const freq = raw.map((v) => v / fs);
+        const base: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1, [V.topo]: STAR } as Record<string, number>,
+          reattachAttach: V.beta > 0 ? 'likelihood' : 'uniform',
+          reattachAttachBeta: V.beta > 0 ? V.beta : undefined,
+          priorTerms: [gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K })],
+          bandWidth: Infinity, maxInternalSeqLenRatio: 2,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+        } as any);
+        expect(rec.length).toBe(N);
+        const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: 1, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
+        const { q, pi } = qFlatAndPi(rm);
+        const wPruneGraft = V.topo === 'pruneGraft' ? STAR : 0;
+        const wReattach = V.topo === 'reattachMtm' ? STAR : 0;
+        const wNni = V.topo === 'nni' ? STAR : 0;
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, wPruneGraft, 2, Infinity, Infinity, wReattach, 4, 1, V.beta, wNni, 0, true,
+          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_gtr: [number[], number[]] | null;
+        };
+        const code = V.topo === 'reattachMtm' ? 9 : V.topo === 'pruneGraft' ? 8 : 10;
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === code ? V.topo : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTopo = 0, nTopoAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === code) { nTopo++; if (out.trace[i].accepted) nTopoAcc++; }
+        }
+        const tsFreq = result.finalExtra.get('gtr.frequencies')!.value as number[];
+        const tsExch = result.finalExtra.get('gtr.exchangeabilities')!.value as number[];
+        let maxGtr = 0;
+        for (let i = 0; i < k; i++) maxGtr = Math.max(maxGtr, Math.abs(out.final_gtr![1][i] - tsFreq[i]));
+        for (let i = 0; i < nexch; i++) maxGtr = Math.max(maxGtr, Math.abs(out.final_gtr![0][i] - tsExch[i]));
+        const tsFinalBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0;
+        const engBL = new Map(out.final_branch_lengths.map(([a, b, l]) => [makeBranchKey(a, b), l]));
+        for (const [a, b, len] of tsFinalBL) { const e = engBL.get(makeBranchKey(a, b)); if (e !== undefined) maxBL = Math.max(maxBL, Math.abs(e - len)); }
+        // eslint-disable-next-line no-console
+        console.log(`[gtr×topo ${cse.name} ${V.label}] N=${N} ${V.topo}=${nTopo}/${nTopoAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxGtrΔ=${maxGtr.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);     // reattach weight now folds the GTR prior ⇒ accept bit-identical
+        expect(maxGtr).toBe(0);
+        expect(maxBL).toBe(0);
+        expect(nTopo).toBeGreaterThan(0);
+      });
+    }
+  }
+});
+
 describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
