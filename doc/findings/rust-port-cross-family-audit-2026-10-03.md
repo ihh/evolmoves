@@ -119,3 +119,49 @@ Same masking class as the first: every one was under-gated because the existing 
 at a time (owner×indel with a RESIDENT owner masked A; GTR-only or indel-only gates never co-activated GTR
 with the topology WEIGHT for B; integer-only weights masked C). The move-space sweep deliberately co-activated
 ≥2 families across the MOVE arms (not just the prior fold) and ran the LIVE CLI defaults.
+
+## Third audit — the DENSITY/ADAPT/FIREWALL/NUMERICAL sweep (2026-10-04): 4 confirmed (8 dimensions)
+
+A 13-agent adversarial workflow over the dimensions the first two audits did NOT sweep (proposal forward/
+reverse DENSITY, adaptation at the iter-99 boundary, Gibbs/block-Gibbs + reverse-E-step accept, numerical-
+space/libm seams, Mode-2 beyond #84, length-cap/throw-vs-reject, selectMove completeness). 5 raw → 4 confirmed
+(1 refuted — a cmixture×Mode-2 guard was already release-active). Three fixed, one partial + a decision.
+
+### #90C — Mode-2 timesScaling/upDown out-of-support: NaN vs −∞ (FIXED 0.00e+0, commit 503bddaf)
+When `time_order_valid` fails (an internal scaled below a fixed dated tip), the engine set `op_log_hr=−∞`
+but left `is_noop=false`, so the shared else-branch derived branch lengths from the out-of-order ages (a
+NEGATIVE pendant) and scored `engine_likelihood` ⇒ recorded logHR = NaN, where TS short-circuits
+(ts/timetree/moves.ts) returning the UNCHANGED state with logHR = −∞. FIX: an out-of-support branch that
+records −∞ and rejects WITHOUT deriving/scoring (rng-neutral — same accept draw). §29 regression bit-identical.
+
+### #90D — MixFrag × --sample-indel (FIXED 0.00e+0, two parts, commit 503bddaf)
+Part 1 (moveWeightOverrides unported): MixFrag sets `{indelRSlide:0}` (base `r` inert under the fragment
+mixture); the engine kept the raw w_r ⇒ it fired an r-slide TS never selects + carried an extra w_r in
+`total` ⇒ selection desync from iter 0 (pre-fix rSlide=15, mtMismatch=52, maxHRΔ up to 35.8 nats). FIX:
+zero w_r when mixfrag owns the indel factor. Part 2 (the #86 wrong-factor class, for the INDEL factor):
+the κ/rate indel-slide `new_ll` hardcoded `IndelFactor::Rates{nlam,nmu,nr}`, scoring the BASE TKF92 indel
+where a mixfrag chain must re-score the OVERRIDE with (nlam,nmu). FIX: rebuild the active indel factor with
+the proposed rates. Gate §90D (DNA-4/protein-6/8) = 0.00e+0.
+
+### #90A — nni_move_impl realign proposal over base prop_q (PARTIAL, residual → task #91, commit 503bddaf)
+NNIA was the ONE realign mover #89A left un-threaded: it took only `q,pi` and passed `q,pi,q,pi` into
+`prune_graft_align_forward` ⇒ scorer_q = resident q (the drifted GY94 ω), where TS scores the realign
+PROPOSAL over params.sub (base). FIX: thread prop_q/prop_pi. This REDUCED the GY94×nniAlign divergence
+(codon-6 maxHRΔ 8.36e-1 → 3.31e-1) but a residual remains (all nniAlign moves, ~8% of |logHR|, GY94-specific,
+present from iter 2). `reattach_weight` matches TS's formula EXACTLY and reattachMtm-L (same machinery) PASSES
+for GY94, so the residual is a q-vs-scorer_q leak localised to the NN (adjacent-edge) attachment that
+formula-reading can't find — it needs engine-component instrumentation (task #91). The §90A gate is
+`test.failing`; the prop_q fix is retained (correct, a real improvement). nniAlign is opt-in (default weight 0).
+
+### #90B — override substitution owner × +Γ/+I rate mixture (DECISION, surfaced to Ian)
+Only `c-mixture` declares `conflictsWith:['gamma-rate-mixture','invariable-sites']`; every other override
+owner (gy94, cat, raser, mutsel, partition, …) does NOT, so `--sample-X --gamma` is a VALID config TS runs.
+TS's subOverride IGNORES params.sub ⇒ single-classes (bypasses +Γ, α inert). The engine has an
+`assert!(sub.mix.is_trivial())` guard for 10 override owners (⇒ PANIC on non-trivial mix) but NOT gy94 (⇒
+nats-diverges, applying the +Γ block-diagonal peel to the gy94 Q). So engine-vs-TS diverges for ALL 11 owners
+× mixture: gy94 nats (run vs run), the other 10 crash-vs-run. This is NOT a one-line wiring fix — it spans
+model semantics + the faithful-port boundary + the spec. Three resolutions: (a) REFUSE (add conflictsWith to
+all override owners + the gy94 guard — both tiers error; consistent with c-mixture, but removes CAT+Γ etc.);
+(b) SINGLE-CLASS (engine bypasses the mixture to match TS's current behaviour — reproduces a TS bug); (c)
+COMPUTE THE MIXTURE (fix TS subOverrides to respect params.sub + implement the +Γ mixture for the 10 panicking
+owners — the "engine correct, fix TS" stance, but a large implementation). Ian's call.
