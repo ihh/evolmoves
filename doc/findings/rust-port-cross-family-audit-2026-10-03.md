@@ -153,7 +153,16 @@ for GY94, so the residual is a q-vs-scorer_q leak localised to the NN (adjacent-
 formula-reading can't find — it needs engine-component instrumentation (task #91). The §90A gate is
 `test.failing`; the prop_q fix is retained (correct, a real improvement). nniAlign is opt-in (default weight 0).
 
-### #90B — override substitution owner × +Γ/+I rate mixture (DECISION, surfaced to Ian)
+### #90B — override substitution owner × +Γ/+I rate mixture (RESOLVED: REFUSE, Ian's decision, commit c2bb730f)
+Ian chose option (a) — refuse the combination (minimal, reversible). Added
+`conflictsWith:['gamma-rate-mixture','invariable-sites']` to the 10 override owners lacking it
+(c-mixture already had it) + the gy94 `is_trivial` backstop guard ⇒ both tiers error at composition
+time ⇒ bit-identical. GTR (resident, folds +Γ correctly) keeps composing. Gate: manifest-builder
+validateComposition (all 11 owners × {+Γ,+I} refused; GTR legal). Proper override+Γ (CAT+Γ etc.) is a
+named future enhancement. Deferred-NAMED: verify tkfdp/dynfield/raser-persite (TS-only / own-rate
+override owners) for the same pattern. Original analysis below.
+
+
 Only `c-mixture` declares `conflictsWith:['gamma-rate-mixture','invariable-sites']`; every other override
 owner (gy94, cat, raser, mutsel, partition, …) does NOT, so `--sample-X --gamma` is a VALID config TS runs.
 TS's subOverride IGNORES params.sub ⇒ single-classes (bypasses +Γ, α inert). The engine has an
