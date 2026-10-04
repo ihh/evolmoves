@@ -48,6 +48,10 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.',
         flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'goldmanYangKaKs',
+        // #90B — refuse +Γ/+I: this substitution factor single-classes a rate mixture in TS (its subOverride
+        // ignores params.sub, where +Γ/+I fold as a blocky matrix), so engine_move_chain diverges (it folds
+        // the mixture).  GTR (the one resident owner) folds +Γ correctly and keeps composing.  Both tiers refuse.
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'],
         alphabetKinds: ['codon'],   // (M9) 61-codon GY94 — codon data only
         outputs: ['scalar-posterior'],
         // `sampleGyKappa` (the boolean master, owned here so M1 clears it on deselect) + the two weights.
@@ -65,6 +69,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'codon-site-omega', displayName: 'Codon site-ω selection mixture', category: 'substitution',
         description: 'Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).',
         flagKey: 'sampleSiteOmega', cliFlag: '--sample-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'codonSiteOmega',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
         alphabetKinds: ['codon'],   // (M9) 61-codon GY94 grid — codon data only
         outputs: ['site-quantity', 'scalar-posterior'],
         parameters: [
@@ -78,6 +83,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'raser', displayName: 'RASER covarion (heterotachy)', category: 'substitution',
         description: 'Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).',
         flagKey: 'sampleRaser', cliFlag: '--sample-raser', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raser',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (RASER's OWN --sample-raser-alpha is unaffected)
         outputs: ['scalar-posterior'],
         optionKeys: ['weightRaserNu', 'weightRaserAlpha'],
         parameters: [
@@ -106,6 +112,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'branch-omega', displayName: 'Branch-site ω (lineage selection)', category: 'substitution',
         description: 'Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).',
         flagKey: 'branchOmega', cliFlag: '--branch-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchOmega',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
         alphabetKinds: ['codon'],   // (M9) 61-codon GY94 — codon data only
         outputs: ['scalar-posterior', 'node-label'],
         optionKeys: ['weightBranchOmega'],
@@ -118,6 +125,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'branch-site-omega', displayName: 'Branch-site ω (Yang-Nielsen model A)', category: 'substitution',
         description: 'Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).',
         flagKey: 'branchSiteOmega', cliFlag: '--branch-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchSiteOmega',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
         alphabetKinds: ['codon'],   // (M9) 61-codon GY94 — codon data only
         outputs: ['site-quantity', 'scalar-posterior', 'node-label'],
         optionKeys: ['weightBranchSiteOmega'],
@@ -134,6 +142,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'mutsel', displayName: 'MutSel (mutation-selection codon model)', category: 'substitution',
         description: 'Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.',
         flagKey: 'sampleMutsel', cliFlag: '--sample-mutsel', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'mutSel',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
         alphabetKinds: ['codon'],   // (M9) 61-codon MutSel — codon data only
         outputs: ['scalar-posterior'],
         optionKeys: ['sampleMutselKappa', 'mutselKappa', 'mutselFitnessSd', 'mutselNucFreqs', 'mutselFitness', 'weightMutselFitness', 'weightMutselKappa'],
@@ -148,6 +157,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'mutsel-sites', displayName: 'MutSel-CAT (site-heterogeneous fitness)', category: 'substitution',
         description: 'Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.',
         flagKey: 'sampleMutselSites', cliFlag: '--sample-mutsel-sites', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'mutSelSites',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
         alphabetKinds: ['codon'],   // (M9) 61-codon MutSel — codon data only
         outputs: ['site-quantity', 'scalar-posterior'],
         optionKeys: ['mutselSitesKappa', 'mutselSitesFitnessSd', 'mutselSitesConc', 'mutselSitesNucFreqs', 'weightMutselSitesFitness', 'weightMutselSitesReassign', 'weightMutselSitesWeights'],
@@ -212,6 +222,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'partition-rate', displayName: 'Partitioned relative rates', category: 'substitution',
         description: 'Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model, OR (unlinked-gtr) its own full GTR model.',
         flagKey: 'partition', cliFlag: '--partition', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'partitionRate',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (partition carries its own per-category rate)
         outputs: ['scalar-posterior'],
         optionKeys: ['partitionConc', 'partitionModel', 'partitionFreqConc', 'partitionExchConc', 'weightPartitionRate', 'weightPartitionFreq', 'weightPartitionExch'],
         parameters: [
@@ -228,6 +239,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'cat', displayName: 'CAT (PhyloBayes DP)', category: 'substitution', description: 'Dirichlet-process site-profile mixture.',
         flagKey: 'sampleCat', cliFlag: '--sample-cat', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'catPoisson',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (CAT-Γ is a named future enhancement)
         outputs: ['site-label'],
         parameters: [
             { name: 'cat.profiles', semanticType: 'simplex', displayName: 'Per-class profiles', description: 'Per-class F81/Poisson equilibrium profiles.' },
@@ -238,6 +250,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'mixdom', displayName: 'MixDom (mixture of TKF92 domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
         flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdom',
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (MixDom owns both factors; per-domain rate structure)
         sampledFlagKey: 'sampleMixdom', sampledParamsLabel: 'the per-domain profiles (equilibria, exchangeabilities)',
         // (M3) MixDom owns BOTH the substitution and the indel factor, so the Indel panel must show a
         // note (not a silent-delete trap) that TKF92-vs-MixDom lives under Substitution.

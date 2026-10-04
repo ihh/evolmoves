@@ -1110,6 +1110,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "category": "substitution",
       "cliFlag": "--sample-gy-omega",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Codon dN/dS (ω) substitution.",
       "displayName": "Goldman-Yang M0 (Ka/Ks)",
       "doc": "**Goldman–Yang M0** codon model — a single genome-wide dN/dS ratio ω. [Goldman & Yang (1994)](https://pubmed.ncbi.nlm.nih.gov/7968486/).",
@@ -1165,6 +1169,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "category": "substitution",
       "cliFlag": "--sample-site-omega",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).",
       "displayName": "Codon site-ω selection mixture",
       "doc": "**Per-site** dN/dS: detect positively-selected sites (FUBAR-style empirical Bayes). [Murrell et al. (2013)](https://pubmed.ncbi.nlm.nih.gov/23420840/).",
@@ -1205,6 +1213,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-raser",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).",
       "displayName": "RASER covarion (heterotachy)",
       "doc": "**Covarion / SSRV** heterotachy — a hidden rate class switches along branches at rate ν. [Tuffley & Steel (1998)](https://pubmed.ncbi.nlm.nih.gov/9401352/); [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
@@ -1300,6 +1312,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "category": "substitution",
       "cliFlag": "--branch-omega",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).",
       "displayName": "Branch-site ω (lineage selection)",
       "doc": "The PAML **two-ratio branch** model — a foreground clade with its own ω (lineage-specific selection). [Yang & Nielsen (1998)](https://pubmed.ncbi.nlm.nih.gov/9541535/).",
@@ -1346,6 +1362,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "category": "substitution",
       "cliFlag": "--branch-site-omega",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).",
       "displayName": "Branch-site ω (Yang-Nielsen model A)",
       "doc": "**Branch-site model A** — site×branch positive selection on a foreground clade. [Zhang, Nielsen & Yang (2005)](https://pubmed.ncbi.nlm.nih.gov/16107592/).",
@@ -1408,6 +1428,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "category": "substitution",
       "cliFlag": "--sample-mutsel",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.",
       "displayName": "MutSel (mutation-selection codon model)",
       "doc": undefined,
@@ -1465,6 +1489,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "category": "substitution",
       "cliFlag": "--sample-mutsel-sites",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.",
       "displayName": "MutSel-CAT (site-heterogeneous fitness)",
       "doc": undefined,
@@ -1678,6 +1706,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--partition",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model, OR (unlinked-gtr) its own full GTR model.",
       "displayName": "Partitioned relative rates",
       "doc": undefined,
@@ -1739,6 +1771,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-cat",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Dirichlet-process site-profile mixture.",
       "displayName": "CAT (PhyloBayes DP)",
       "doc": "**CAT** (PhyloBayes) — a Dirichlet-process mixture of site-specific equilibrium profiles. [Lartillot & Philippe (2004)](https://pubmed.ncbi.nlm.nih.gov/15014145/).",
@@ -1787,6 +1823,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--mixdom",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Domain-wise Phylo-HMM (owns substitution + indel).",
       "displayName": "MixDom (mixture of TKF92 domains)",
       "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",

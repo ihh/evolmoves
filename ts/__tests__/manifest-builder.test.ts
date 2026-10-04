@@ -380,6 +380,26 @@ describe('manifest-builder — validateComposition / assertComposition (S2.2)', 
         expect(() => assertComposition(cfg, PLUGINS)).toThrow(/mutually exclusive|conflictsWith/);
     });
 
+    // #90B — every factor-OVERRIDE substitution owner single-classes a rate mixture in TS (its subOverride
+    // ignores params.sub, where +Γ/+I fold as a blocky matrix), so composing it with --gamma / --invariable
+    // diverges from the engine (which folds the mixture).  The combo is REFUSED at both tiers via
+    // conflictsWith (bit-identical: both error at composition time).  GTR — the one RESIDENT owner that
+    // folds +Γ correctly — is NOT in this set and keeps composing with +Γ/+I.
+    it('#90B — override substitution owners × +Γ/+I are all refused (conflicts-with)', () => {
+        const OVERRIDE_OWNERS = ['goldman-yang', 'codon-site-omega', 'raser', 'branch-omega', 'branch-site-omega',
+            'mutsel', 'mutsel-sites', 'cat', 'partition-rate', 'mixdom', 'c-mixture'];
+        for (const owner of OVERRIDE_OWNERS) {
+            for (const mix of ['gamma-rate-mixture', 'invariable-sites']) {
+                const r = validateComposition({ activePlugins: [owner, mix], alphabet: 'codon', inputPath: '/a' }, PLUGINS);
+                expect(r.ok).toBe(false);
+                expect(r.violations.map((v) => v.code)).toContain('conflicts-with');
+            }
+        }
+        // GTR (resident owner) composes with +Γ/+I (folds the mixture into params.sub) — NOT refused.
+        expect(validateComposition({ activePlugins: ['gtr', 'gamma-rate-mixture'], inputPath: '/a' }, PLUGINS).violations.map((v) => v.code)).not.toContain('conflicts-with');
+        expect(validateComposition({ activePlugins: ['gtr', 'invariable-sites'], inputPath: '/a' }, PLUGINS).violations.map((v) => v.code)).not.toContain('conflicts-with');
+    });
+
     it('missing required option (M8) → ok:false, code missing-required-option (MASCO needs deme-data)', () => {
         const bad = { activePlugins: ['masco-tree-prior'], inputPath: '/a' };
         const r = validateComposition(bad, PLUGINS);

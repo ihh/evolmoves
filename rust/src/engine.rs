@@ -14105,6 +14105,15 @@ impl EngineState {
             assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).");
             assert!(mode2.is_none(), "engine: MixDom × Mode-2 (dated time-tree) is not wired — deferred-by-name.");
         }
+        if gy94.is_some() {
+            // #90B — GY94 single-classes a rate mixture (its subOverride ignores params.sub, where +Γ/+I
+            // fold as a blocky matrix), so a non-trivial sub.mix would make the engine peel the +Γ
+            // block-mixture of the GY94 Q while TS scores single-class ⇒ a nats divergence.  The CLI refuses
+            // `--sample-gy-omega --gamma/--invariable` upfront (factor-registry conflictsWith), so this is an
+            // unreachable BACKSTOP matching the 10 sibling override-owner guards above (gy94 was the one
+            // missing it).  CAT+Γ / GY94+Γ (the proper +Γ-mixture-of-the-override) is a named future item.
+            assert!(sub.mix.is_trivial(), "engine: GY94 owns the substitution factor — sub.mix must be trivial (the CLI refuses --sample-gy-omega × +Γ/+I; a folded mixture would double-score the GY94 Q)");
+        }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
         // truth), overwriting the (redundant) input branch_length so cur_ll + every move score the
