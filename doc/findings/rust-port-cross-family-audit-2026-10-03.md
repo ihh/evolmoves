@@ -49,11 +49,13 @@ CLI-faithful indel-boundary gates (GTR+indel, +I+Γ+indel) that the reorder make
 failed. Confirmed non-vacuous: §1b/2b in CLI order on the old engine = 0.255 nats, final (p_inv,α) off by
 0.955; post-reorder 0.00e+0.
 
-## Root cause 3 — mixdom + bl-prior (prior-sum, ULP) — PENDING
+## Root cause 3 — mixdom + bl-prior (prior-sum seed, ULP — #88, FIXED 0.00e+0, commit 21530fd2)
 
-1 candidate, ULP severity. `--sample-mixdom --bl-prior-rate`: a treeScale/branchSlide accept's prior
-assembly for the mixdom owner may not fold bl in CLI order — the same prior-sum class as #83/#84. To be
-confirmed with a probe + fixed (or refuted) next.
+1 candidate, ULP severity. `--sample-mixdom --bl-prior-rate`: `apply_score_accept_mixdom` assembled the
+treeScale/branchSlide prior via `engine_prior(…, bl_prior_rate, …)` OMITTING `mixdom_param_prior`, so the
+bl delta was seeded 0 vs TS's paramPrior-seeded flat fold ⇒ ~1e-15. FIX: `engine_prior(bl=None) +
+mixdom_param_prior(md) + log_bl_prior(h, bl_rate)` (CLI order, bl last). Plain `--mixdom` immune (ordered
+target logProb=0); only `--sample-mixdom + --bl-prior-rate`.
 
 ## Refuted (6 — do not re-chase)
 
@@ -64,3 +66,56 @@ confirmed with a probe + fixed (or refuted) next.
   + bl-prior — covered by the #84 stale-bl fresh-fold fix (the skeptic verified the fold reaches them).
 - any CLI config with a non-unit class weight (default C_topology=3, `--class-weight-*`) composed with
   term-ops/topology — the engine applies class weights correctly (not a divergence).
+
+## Second audit — the MOVE-SPACE sweep (2026-10-04): 9 confirmed, 4 root causes A/B/C/D — all 0.00e+0
+
+A 25-agent adversarial follow-up, this time hunting the MOVE kernels (not just the prior fold): which move
+arms recompute `new_ll` / fold the prior / select an op in a way that diverges from `runMCMC` under an
+under-gated combination. 9 confirmed, clustering into four root causes, all fixed to 0.00e+0.
+
+### A — dated/less-common movers used a hardcoded `Folded{base q}` + `Rates` instead of the active owner/factor (#89A, commit 88b9a91e)
+The SAME wrong-factor class as #86, in the arms #86 did not touch: (A1) the Mode-2 dated-state `new_ll` arms
+hardcoded `IndelFactor::Rates` instead of the active `indel_factor` (an `electric-monk`/mixfrag override's
+indel was dropped on a dated move); (A2a) `time_valid_slide_move` scored its realign PROPOSAL emission at
+the CURRENT generator rather than the BASE `scorer_q`/`scorer_pi` a factor-override uses ([[align-proposal-base-vs-current-sub]]
+— GY94 ω not folded into the proposal); (A2b) the `fbd_sa_toggle_move` `new_ll` hardcoded `Folded{q} + Rates`,
+dropping an override owner's factor + a non-base indel. FIX: all three dispatch through `sub_factor_core`
+(resident ⇒ Folded, byte-identical; override ⇒ the correct variant) + the active `indel_factor`; the dated
+mover threads `prop_q`/`prop_pi`. Gate: gy94 × timeValidSlideMtm + the §29 owner×Mode-2 chain = 0.00e+0.
+
+### B — the reattach/pruneGraft/nni K-trial WEIGHT omitted the GTR exch/freq prior (#89B, commit 3e7e2d37)
+The MTM weight `logLHPrime` folds a prior per trial; the reattach/pruneGraft/nni movers were passed
+`gtr: None` so a GTR chain's exch/freq prior was dropped from the K-trial weight (the align movers already
+routed it via `engine_full_target`, so only the topology movers diverged, like the #22 mixture bug). FIX:
+thread the live `GtrPriorArgs` into `reattach_mtm_move`/`prune_graft_move`/`nni_move_impl`. Gate: GTR ×
+{reattachMtm, pruneGraft, nni} on DNA-4/protein-6/8 = 0.00e+0 (12 gates).
+
+### C — the selectMove `total` normalizer ≠ TS `totalWeight` under FRACTIONAL weights (#89C, commit e6943b9a)
+TS: `totalWeight = <builtins fold> + wTermOps`, `wTermOps = termOps.reduce((s,{w}) => s+w, 0)` — a SEPARATE
+flat fold from 0 (mcmc-runner.ts:4205/4209). The engine folded term-ops INLINE into the builtin fold (`((B +
+t0) + t1)…` ≠ `B + (0 + t0 + t1…)`), plus a `w_bo * c_bo` branch-ω multiply where TS/the walk use repeated
+adds, plus `(if cond {a+b})` sub-groups TS's flat reduce lacks. The mismatch is <1 ULP ⇒ a ~1e-16/draw
+selection FLIP (matters for exact ledger reproducibility over long runs; invisible to every integer-weight
+gate, which are grouping-invariant). FIX: build the pool `term_axes` BEFORE `total`, then `total =
+<builtins> + term_axes.sum()` — structurally identical to TS, single-source with the walk. Gate (§89C): a
+fractional-weight chain (treeScale/branchSlide + gtr exch/freq + indel κ/rate/r) = 0.00e+0 (STRUCTURAL
+GUARD: correct-by-construction; a 120-draw chain cannot empirically trigger the ULP flip).
+
+### D — a 2-taxon bare-edge branchSlide silently rejected where TS throws (#89D, commit e6943b9a)
+A 2-taxon Mode-1 bare edge (both nodes degree-1, no internal node) makes `branch_slide` return None; TS's
+coreMove THROWS ("BranchSliding returned null (kernel/state invariant violation)") and the runner re-throws,
+aborting runMCMC. The engine silently reject-and-continued. Faithful-port FIX: panic at the identical point.
+Empirical gate deferred-NAMED: the bare-edge input is unreachable via parseTreeAndMSA / the always-rooted CLI
+warm-start (≥2 leaves ⇒ a rooted tree with a degree-≥2 node), so a gate would need a hand-forged serialized
+History; the fix is correct-by-construction (panic ⟺ TS throw) and ≥3-taxon configs never hit the None path
+(full regression bit-neutral). The only remaining `branch_slide`-None reachability is this pathological input.
+
+Validation (all four): full engine-logsub-parity **510/510, 0 non-zero deltas** after each commit — the C
+`term_axes` block MOVE was transcribed correctly (any wrong op-code/weight fails a gate) and C+D are
+bit-neutral for every existing integer-weight gate.
+
+### Meta (second audit)
+Same masking class as the first: every one was under-gated because the existing gates co-activated one family
+at a time (owner×indel with a RESIDENT owner masked A; GTR-only or indel-only gates never co-activated GTR
+with the topology WEIGHT for B; integer-only weights masked C). The move-space sweep deliberately co-activated
+≥2 families across the MOVE arms (not just the prior fold) and ran the LIVE CLI defaults.
