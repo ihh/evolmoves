@@ -15040,7 +15040,13 @@ impl EngineState {
                 // ⇒ cancel.  Recomputing the (cheap) prior on the RESIDENT state matches the runner's carried
                 // `currentPrior` bit-for-bit.  gtr rides in the prior when a GTR chain co-samples indel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr }, obs_table);
+                // new_ll's SUBSTITUTION factor must be the ACTIVE owner's (dispatch via sub_factor_core), NOT a
+                // hardcoded Folded{base q}: an indel slide does not touch the sub factor, so for an OVERRIDE owner
+                // (cat/cmixture/mutsel_sites/site_omega/branch_omega/branch_site_omega/partition) the logSub stays
+                // the owner's per-column mixture (cancels in ΔLL ⇒ ΔLL = logIndel delta, matching TS). Folded{base}
+                // scored the BASE generator ⇒ a nats divergence + carried-ll corruption (#86). For RESIDENT owners
+                // (gtr/gy94/raser/mutsel) sub_factor_core returns Folded ⇒ byte-identical to before.
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr }, obs_table);
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
                 // matches TS's full flat `sumPrior(new) − sumPrior(cur)` (combined `--time-tree --sample-indel`).
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.
@@ -16356,7 +16362,7 @@ impl EngineState {
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                     let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -16919,7 +16925,7 @@ impl EngineState {
                     // borrow: history.tree immut + history.branch_length mut).
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);

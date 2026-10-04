@@ -9577,6 +9577,216 @@ describe('P2 §A0-CAT-B/2 — CAT-Poisson profileSlide chain == real runMCMC', (
   }
 });
 
+// ============================================================================
+// §A0 AUDIT-FIX — OVERRIDE owner + --sample-indel (the WRONG-FACTOR likelihood recompute).  The cross-family
+// audit (2026-10-03) found the indel-slide arm (run_move codes 2/3/4) recomputed new_ll with a HARDCODED
+// SubFactor::Folded{base q}, dropping the override owner's factor.  Correct for RESIDENT-generator owners
+// (gtr/gy94/raser/mutsel — their Q is baked into the resident q/pi, so Folded IS their likelihood), but for
+// an OVERRIDE owner (cat/cmixture/mutsel_sites/site_omega/branch_omega/branch_site_omega/partition — whose
+// factor lives in a SubFactor:: variant via sub_factor_core) it recomputes new_ll on the BASE generator ⇒
+// ΔLL carries a spurious (base_logSub − owner_logSub) term (NATS), and on accept sets cur_ll:=new_ll,
+// corrupting the carried likelihood.  Masked because the only owner×indel gate used RASER (resident).  An
+// indel slide does NOT change the substitution factor ⇒ TS's override subOverride is unchanged ⇒ TS ΔLL =
+// logIndel delta only.  Fix: the 3 shared Folded arms (indel 15043, tipDate 16359, dated-core 16922) dispatch
+// through sub_factor_core (owner-agnostic: resident ⇒ Folded, byte-identical; override ⇒ the variant).
+// CAT is the representative override owner here.  Expects maxHRΔ = 0.00e+0 (FAILS pre-fix, nats).
+// ============================================================================
+describe('§A0 audit-fix — CAT override owner + --sample-indel == runMCMC (wrong-factor recompute)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const N = 120, SEED = 71717, H = 1;
+  for (const cse of CASES) {
+    test(`${cse.name}: CAT + indel chain (treeScale+branchSlide+reassign+profile+alpha+indel κ/rate/r) matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const base: TKF92Params = { sub: cse.rm(), indel: INDEL };
+      const baseEqm = [...cse.rm().getEqmProbs()];
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        // CLI order: indel param term BEFORE the substitution OWNER (catPoisson).
+        priorTerms: [
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }),
+          catPoissonPrior(base, { reassignWeight: 1, alphaWeight: 1, profileWeight: 1, profileKappa: 500 }),
+        ],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const catJson = JSON.stringify({
+        z_map: [], profiles: [baseEqm], alpha_z: 1, rho: [], base_eqm: baseEqm,
+        a_pi: 1, alpha_shape: 1, alpha_rate: 1, a_rho: 1, normalize: true,
+        leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+        aux_classes: 3, subsample: 1, profile_kappa: 500, rho_kappa: 500, slice_width: 1,
+        w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: 0,
+      });
+      const { q, pi } = qFlatAndPi(base.sub);
+      // args: wts=1,wbs=1,bound=0.1,blPrior=0,indelH=H,wKappa=wRate=wR=1 (indel sampling ON) + catJson.
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_cat: [[string, number][], number, number[], number, number[]] | null;
+        final_indel_rates: [number, number, number];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nIndel = 0, nCat = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        if (Number.isFinite(ef) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+        else if (Number.isFinite(ef) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        const mt = out.trace[i].move_type;
+        if (mt >= 2 && mt <= 4) nIndel++; else if (mt === 78 || mt === 79 || mt === 80) nCat++;
+      }
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      const tsFinalBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      // eslint-disable-next-line no-console
+      console.log(`[cat+indel ${cse.name}] N=${N} indel=${nIndel} cat=${nCat} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);       // the wrong-factor bug: nats on every indel slide (pre-fix)
+      expect(maxIndel).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(nIndel).toBeGreaterThan(0); expect(nCat).toBeGreaterThan(0);
+    });
+  }
+});
+
+// §A0 AUDIT-FIX — OVERRIDE owner (CAT) + Mode-2 dated chain (the dated-arm half of the wrong-factor bug,
+// run_move sites 16359 tipDate / 16922 dated-core).  A dated move CHANGES the derived branch lengths, so the
+// override owner's logSub must be recomputed via sub_factor_core on the NEW bl — the hardcoded Folded{base q}
+// scored the BASE generator.  CAT is fixed-alignment (align/topology off) but Mode-2 dated STATE moves
+// (nodeHeight/timesScaling/upDown) are allowed.  CLI order: owner(catPoisson) before tree-prior(coalescent)
+// before clock.  Expects 0.00e+0 (FAILS pre-fix, nats on every dated move).
+describe('§A0 audit-fix — CAT override owner + Mode-2 (dated coalescent×strict-clock) == runMCMC (wrong-factor on derived-bl recompute)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 92929, N = 120, NE0 = 1.0, M = 0.15, SIGMA = 0.6, D = 0.5, NE_RATE = 1.0, GAP = 0.3;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: CAT + dated chain (nodeHeight/timesScaling/upDown + cat reassign/profile/alpha) matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const base: TKF92Params = { sub: cse.rm(), indel: INDEL };
+      const baseEqm = [...cse.rm().getEqmProbs()];
+      const { root, times, rates } = datedSlots(h0);
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+      ]);
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+        } as Record<string, number>,
+        resumeExtra: slots,
+        // CLI order: substitution OWNER (catPoisson) before the dated tree-prior (coalescent) + clock.
+        priorTerms: [
+          catPoissonPrior(base, { reassignWeight: 1, alphaWeight: 1, profileWeight: 1, profileKappa: 500 }),
+          constantCoalescentTerm({ neHyperRate: NE_RATE }),
+          strictClockTerm({ logMean: M, logSd: SIGMA }),
+          moves,
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const catJson = JSON.stringify({
+        z_map: [], profiles: [baseEqm], alpha_z: 1, rho: [], base_eqm: baseEqm,
+        a_pi: 1, alpha_shape: 1, alpha_rate: 1, a_rho: 1, normalize: true,
+        leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+        aux_classes: 3, subsample: 1, profile_kappa: 500, rho_kappa: 500, slice_width: 1,
+        w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: 0,
+      });
+      const { q, pi } = qFlatAndPi(base.sub);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 0, w_up_down: 1, w_ne_gibbs: 1,
+        time_log_scale_bound: D, ud_log_scale_bound: D,
+      });
+      // Mode-2 (wts=wbs=0), no indel (indelH=0), catJson is the 8th plugin JSON, mode2Json set.
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json, false, '', '', '', '', '', '', '', catJson, '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_ne: number | null;
+        final_cat: [[string, number][], number, number[], number, number[]] | null;
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nCat = 0, nMode2 = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        if (Number.isFinite(ef) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+        else if (Number.isFinite(ef) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        const mt = out.trace[i].move_type;
+        if (mt === 78 || mt === 79 || mt === 80) nCat++; else if (mt === 18 || mt === 19 || mt === 20 || mt === 22) nMode2++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsNe = (result.finalExtra.get('coalescent.Ne') as { value: number[] }).value[0];
+      let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      const neMismatch = out.final_ne !== tsNe ? 1 : 0;
+      const tsProfiles = readCatProfiles(result.finalExtra);
+      const engProfiles = out.final_cat![2];
+      let maxProf = 0; for (let k = 0; k < engProfiles.length; k++) maxProf = Math.max(maxProf, Math.abs(engProfiles[k] - tsProfiles.flat()[k]));
+      let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      // eslint-disable-next-line no-console
+      console.log(`[cat×Mode-2 ${cse.name}] N=${N} cat=${nCat} mode2=${nMode2} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxProfΔ=${maxProf.toExponential(2)} ntMis=${ntMismatch} crMis=${crMismatch} neMis=${neMismatch} blMis=${blMismatch}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);        // dated move recomputes the CAT logSub (not base) on the new derived bl
+      expect(ntMismatch).toBe(0);
+      expect(crMismatch).toBe(0);
+      expect(neMismatch).toBe(0);
+      expect(maxProf).toBe(0);
+      expect(blMismatch).toBe(0);
+      expect(nCat).toBeGreaterThan(0); expect(nMode2).toBeGreaterThan(0);
+    });
+  }
+});
+
 describe('P2 §A0-CAT-B/3 — CAT-GTR profileSlide + rhoSlide chain == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
