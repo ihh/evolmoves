@@ -14854,26 +14854,34 @@ impl EngineState {
             let m2 = mode2.as_mut().unwrap();
             return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_const, *bl_prior_rate);
         }
-        // Term-ops, in term-declaration (pool) order: indel slides κ(2)/rate(3)/r(4) [if the indel term
-        // is present], then +I pInvSlide(12) [if the invariable term is present], then +Γ alphaSlide(13).
+        // Term-ops, in the CLI priorTerms REGISTRATION order (run-analysis.ts) — NOT the historical port
+        // order.  The CLI registers gtr(589) → gamma/α(595) → invariable/p_inv(600) → indel(624) →
+        // owners(~720), so the TS `selectMove` pool (a flat `for term in priorTerms: for op in
+        // term.operators` sweep) is [gtr.exch(14), gtr.freq(15), alphaSlide(13), pInvSlide(12),
+        // indel κ(2)/rate(3)/r(4), owners…].  The pool order MUST match it: a reversed pool maps the same
+        // RNG draw to a DIFFERENT op ⇒ selection desync ⇒ full divergence whenever ≥2 of
+        // {gtr, gamma, invariable, indel} are co-active (#87 — GTR+indel, GTR+Γ, +I+Γ, GTR+I+G).  (The
+        // prior-SUM fold in engine_prior was already CLI-ordered since #83; this aligns the SELECT pool too
+        // — the two were internally inconsistent before.)  gtr and the OWNERS are mutually exclusive (both
+        // own the generator), so gtr-before-owners here is harmless.
         // Mirror TS `selectMove`'s term-op pass EXACTLY: accumulate + first `sel < acc` wins, and a
         // right-edge rounding falls into the LAST pooled term-op (`termOps[termOps.length−1]`).
         let mut term_axes: Vec<(u8, f64)> = Vec::new();
-        if indel.is_some() {
-            term_axes.push((2, w_kappa));
-            term_axes.push((3, w_rate));
-            term_axes.push((4, w_r));
-        }
-        if has_pinv {
-            term_axes.push((12, w_pinv));
-        }
-        if has_alpha {
-            term_axes.push((13, w_alpha));
-        }
         if has_gtr {
             // exchBlockGibbs(14) BEFORE freqBlockGibbs(15) — the gtr term's operator[0]/[1] order.
             term_axes.push((14, w_exch));
             term_axes.push((15, w_freq));
+        }
+        if has_alpha {
+            term_axes.push((13, w_alpha));
+        }
+        if has_pinv {
+            term_axes.push((12, w_pinv));
+        }
+        if indel.is_some() {
+            term_axes.push((2, w_kappa));
+            term_axes.push((3, w_rate));
+            term_axes.push((4, w_r));
         }
         if has_gy94 {
             // omegaSlide(16) BEFORE kappaSlide(17) — the goldman-yang term's operator[0]/[1] order.

@@ -677,8 +677,10 @@ describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSl
         numIterations: N,
         params,
         moveWeights: { treeScale: 1, branchSlide: 1 },
-        // term-declaration order = pool order: pInvSlide (invariable) THEN alphaSlide (gamma).
-        priorTerms: [invariableSitesPrior({ pInvSlideSigma: P_SIGMA }), gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA })],
+        // CLI registration order (run-analysis.ts): gamma(595) BEFORE invariable(600) ⇒ TS term-op pool is
+        // [alphaSlide, pInvSlide].  (Was written [invariable, gamma] = engine pool order, which MASKED the
+        // selectMove-pool reversal bug #87 by testing engine-against-engine-order; now CLI-faithful.)
+        priorTerms: [gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA }), invariableSitesPrior({ pInvSlideSigma: P_SIGMA })],
         resumeExtra,
         thinning: 1,
         burnIn: 0,
@@ -740,6 +742,148 @@ describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSl
       // the sampler actually moved (p_inv, α) off the fixed start (not a vacuous match).
       const moved = Math.abs(tsPInv - P_INV) + Math.abs(tsAlpha - ALPHA);
       expect(moved).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
+// §87 AUDIT-FIX — the selectMove term-op POOL order must be the CLI priorTerms registration order
+// (gtr → gamma → invariable → indel), NOT the historical port order (indel → pInv → alpha → gtr).  These
+// gates co-activate a substitution-parameter family {gtr | +Γ | +I} WITH indel — the reorder moved all
+// three BEFORE indel, which §1b/2b (gamma-vs-invariable only) does not exercise.  Pre-reorder these
+// diverged (different op selected per RNG draw ⇒ full chain divergence); post-reorder 0.00e+0.
+describe('§87 audit-fix — GTR freqBlockGibbs + --sample-indel (CLI order [gtr, indel]) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 44441, N = 120, H = 1, FREQ_K = 4, FREQ_S = 8, EXCH_K = 4, A_PI = 1, A_RHO = 1, B_RHO = 1;
+  for (const cse of CASES) {
+    test(`${cse.name}: GTR freq + indel chain (treeScale+branchSlide+freqBlockGibbs+indel κ/rate/r) matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const k = rm.getSize();
+      const nexch = (k * (k - 1)) / 2;
+      const exch = Array.from({ length: nexch }, (_, i) => 1 + ((i * 5) % 9) * 0.3);
+      const raw = Array.from({ length: k }, (_, i) => 1 + ((i * 3) % 7) * 0.4);
+      const fs = raw.reduce((a, b) => a + b, 0);
+      const freq = raw.map((v) => v / fs);
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        // CLI order: gtr(589) BEFORE indel(624).
+        priorTerms: [
+          gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 0, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K }),
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }),
+        ],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: 0, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
+      const { q, pi } = qFlatAndPi(rm);
+      // gtrModelJson is the 2nd model JSON; indelH=H, wKappa=wRate=wR=1 (indel sampling ON).
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_gtr: [number[], number[]] | null;
+        final_indel_rates: [number, number, number];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nFreq = 0, nIndel = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 15) nFreq++; else if (mt >= 2 && mt <= 4) nIndel++;
+      }
+      const tsFreq = result.finalExtra.get('gtr.frequencies')!.value as number[];
+      let maxFreq = 0; for (let i = 0; i < k; i++) maxFreq = Math.max(maxFreq, Math.abs(out.final_gtr![1][i] - tsFreq[i]));
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      // eslint-disable-next-line no-console
+      console.log(`[gtr+indel ${cse.name}] N=${N} freq=${nFreq} indel=${nIndel} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxFreqΔ=${maxFreq.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);     // gtr-before-indel selection order now matches CLI
+      expect(maxFreq).toBe(0);
+      expect(maxIndel).toBe(0);
+      expect(nFreq).toBeGreaterThan(0); expect(nIndel).toBeGreaterThan(0);
+    });
+  }
+});
+
+describe('§87 audit-fix — +I+Γ (αSlide + pInvSlide) + --sample-indel (CLI order [gamma, invariable, indel]) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 55551, N = 120, H = 1, P_INV = 0.2, ALPHA = 0.5, K = 4, P_SIGMA = 0.5, A_SIGMA = 0.3;
+  const subModelJson = JSON.stringify({
+    p_inv: P_INV, gamma_alpha: ALPHA, gamma_k: K,
+    has_invariable: true, w_pinv: 1, p_inv_sigma: P_SIGMA, beta_a: 1, beta_b: 1,
+    has_gamma: true, w_alpha: 1, alpha_sigma: A_SIGMA, alpha_prior_rate: 1,
+  });
+  for (const cse of CASES) {
+    test(`${cse.name}: +I+Γ + indel chain (treeScale+branchSlide+alphaSlide+pInvSlide+indel) matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const resumeExtra = new Map<string, StateSlot>([
+        ['rates.invariantFraction', { kind: 'RealArray', value: [P_INV] }],
+        ['rates.gammaAlpha', { kind: 'RealArray', value: [ALPHA] }],
+        ['rates.gammaK', { kind: 'RealArray', value: [K] }],
+      ]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        // CLI order: gamma(595) → invariable(600) → indel(624).
+        priorTerms: [
+          gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA }),
+          invariableSitesPrior({ pInvSlideSigma: P_SIGMA }),
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }),
+        ],
+        resumeExtra, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      // subModelJson is the 1st model JSON; indelH=H, wKappa=wRate=wR=1.
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_sub_mix: [number, number];
+        final_indel_rates: [number, number, number];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAlpha = 0, nPinv = 0, nIndel = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 13) nAlpha++; else if (mt === 12) nPinv++; else if (mt >= 2 && mt <= 4) nIndel++;
+      }
+      const tsPinv = (result.finalExtra.get('rates.invariantFraction')!.value as number[])[0];
+      const tsAlpha = (result.finalExtra.get('rates.gammaAlpha')!.value as number[])[0];
+      const maxMix = Math.max(Math.abs(out.final_sub_mix[0] - tsPinv), Math.abs(out.final_sub_mix[1] - tsAlpha));
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      // eslint-disable-next-line no-console
+      console.log(`[+I+Γ+indel ${cse.name}] N=${N} alpha=${nAlpha} pInv=${nPinv} indel=${nIndel} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);     // gamma→invariable→indel selection order matches CLI (3-family boundary)
+      expect(maxMix).toBe(0);
+      expect(maxIndel).toBe(0);
+      expect(nAlpha).toBeGreaterThan(0); expect(nPinv).toBeGreaterThan(0); expect(nIndel).toBeGreaterThan(0);
     });
   }
 });
@@ -3629,8 +3773,9 @@ describe('P2 (sampled +I+Γ × reattachMtm) — sample the mixture WHILE topolog
         seed: SEED, numIterations: N, params,
         moveWeights: { treeScale: 1, branchSlide: 1, reattachMtm: 1 },
         reattachAttach: 'likelihood', reattachAttachBeta: BETA,
-        // term-op pool order = declaration order: pInvSlide (invariable) THEN alphaSlide (gamma).
-        priorTerms: [invariableSitesPrior({ pInvSlideSigma: P_SIGMA }), gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA })],
+        // CLI registration order: gamma(595) BEFORE invariable(600) ⇒ [alphaSlide, pInvSlide] (#87; was
+        // [invariable, gamma] = engine pool order, which masked the selectMove-pool reversal).
+        priorTerms: [gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA }), invariableSitesPrior({ pInvSlideSigma: P_SIGMA })],
         resumeExtra, bandWidth: Infinity, maxInternalSeqLenRatio: 2,
         thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
