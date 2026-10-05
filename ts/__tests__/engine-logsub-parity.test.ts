@@ -11899,22 +11899,21 @@ describe('§90A audit-fix — GY94 × nniAlign realign-proposal uses BASE prop_q
   }
   const SEED = 90190, N = 120;
   const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 10 ? 'nni' : t === 11 ? 'nniAlign' : 'termOperator');
-  // KNOWN-INCOMPLETE (test.failing, task #91): threading prop_q into nni_move_impl (#90A) REDUCED the
-  // GY94×nniAlign logHR divergence (codon-6 maxHRΔ 8.36e-1 → 3.31e-1) — the forward+reverse realign
-  // PROPOSAL emission now scores over the BASE generator (verified vs TS pruneGraftAlignForward, which
-  // scores the realign over params.sub while the WEIGHT's logLHPrime uses reattachTargetConfig).  A RESIDUAL
-  // remains (all mt11/nniAlign moves, ~8% of |logHR|, present from iter 2, growing as the chain evolves)
-  // that is NOT yet 0.  Ruled out by reading both sides: reattach_weight matches TS's reattachWeight formula
-  // EXACTLY (w = (logLHPrime−logProbAlignFwd)+prior+destLift−midFwd−logQ; wHome analog); the K=1 assembly
-  // (logZF−logZR+logAttach, logAttach=0 by NNI count-invariance) matches; the shared prune_graft_align_forward
-  // + exact (scorer=None, use_edge_peel=false) path is validated for GY94 by the §18.1 reattachMtm-L gate
-  // which PASSES.  The residual is GY94-specific (the base-model P2 NNI gate is bit-identical) and
-  // nni-specific, so it is a q-vs-scorer_q leak the formula-level reading can't localise — it needs
-  // engine-component instrumentation (emit nni's bd fields + compare to TS's).  Tracked as task #91; the
-  // prop_q fix is retained (correct + a real improvement).  `test.failing` ⇒ this PASSES while the residual
-  // stands and FLIPS to a failure the day the residual reaches 0 (prompting removal of `.failing`).
+  // RESOLVED (task #91) — the residual was a TEST-CONFIG OMISSION, NOT an engine bug (the
+  // retracted-divergence class: bandWidth / subtreeExpansionProb omissions, doc/findings/
+  // rust-port-realign-loghr-inf-divergence-2026-09-25.md).  Component instrumentation (AlignNodes
+  // forward-input bit-checksums, both tiers) proved EVERY input to `build_probspace_forward_matrix`
+  // bit-identical (seqm, seqx, log_trans, log_sub emission, log_ins, log_del, ell) yet logProb/logFwd
+  // diverged 3.4e-3 — because TS's realign ran `ProbspaceBackedForward` over a `minimal-pins` envelope
+  // [[0,0]..[4,4]] while the engine ran the FULL forward.  Root cause: the nniAlign move dispatch
+  // (ts/moves/core-moves.ts) reads `config.minimalRealignEnvelope ?? true`, so a runMCMC config that
+  // OMITS the field resolves it to TRUE and pins the persistent columns — but a real CLI run coerces the
+  // opt-in default to FALSE (run-analysis.ts), and the engine deferred the F2.10 minimal-env port
+  // (CLAUDE.md "Remaining P2").  Pinning `minimalRealignEnvelope: false` (the CLI default) makes TS use the
+  // full WASM forward (envcoords=null) ⇒ bit-identical to the engine.  The #90A prop_q fix is still
+  // exercised (GY94 base≠current, realignOnlyWhenNecessary:false forces the realign).
   for (const cse of GY94_CASES) {
-    test.failing(`${cse.name}: treeScale+branchSlide+omegaSlide+nniAlign(realign) matches runMCMC [#91 residual]`, async () => {
+    test(`${cse.name}: treeScale+branchSlide+omegaSlide+nniAlign(realign) matches runMCMC`, async () => {
       const h0 = cse.hist();
       const Q0 = buildGY94RateMatrix(GY94_INIT_OMEGA, GY94_INIT_KAPPA, GY94_FREQS, true);
       const base: TKF92Params = { sub: Q0, indel: INDEL };
@@ -11925,6 +11924,9 @@ describe('§90A audit-fix — GY94 × nniAlign realign-proposal uses BASE prop_q
         moveWeights: { treeScale: 1, branchSlide: 1, nniAlign: 1 },
         priorTerms: [gy94Term(false)],                       // omega-only (κ fixed) — ω drift is the driver
         realignOnlyWhenNecessary: false,                     // FORCE the realign (NNIA) path, never downgrade to NNI
+        minimalRealignEnvelope: false,                       // #91: the CLI default (run-analysis coerces the opt-in to false);
+                                                             // the nniAlign move dispatch's `?? true` would otherwise pin the
+                                                             // persistent columns, which the engine's (deferred) minimal-env port lacks
         bandWidth: Infinity, subtreeExpansionProb: 0.5, reattachAttach: 'uniform', maxInternalSeqLenRatio: 2,
         thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
