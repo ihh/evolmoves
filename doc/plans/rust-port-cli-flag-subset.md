@@ -11,11 +11,38 @@ precision residual is a canary — diagnose to exact 0, never defer). Every chan
 CLI default** (the default selects the engine's existing hardcoded behavior).
 
 ## Increments
-- **§X1 (#92) — banded envelope (`--band-width <finite>`).** FOUNDATION: threads a guide pair + envelope into
-  the engine's realign/reattach forwards. Unblocks §X2/§X3.
-- **§X2 (#93) — minimalRealignEnvelope (`--minimal-realign-envelope`).** The F2.10 pin machinery
-  (`crossTopologyPersistentPinColumns` + the minimal-pins envelope, symmetric fwd/rev). Reaches the DEFAULT
-  reattachMtm. Builds on §X1 envelope threading.
+- **§X1 (#92) — banded envelope (`--band-width <finite>`). ✓ DONE (commit 59394aee).** Threads `band_width`
+  (default Infinity ⇒ full ⇒ byte-identical) + the per-move guide pair + the reverse membership guard into
+  the realign/reattach forwards (via the in-crate `build_probspace_forward_matrix_enveloped` /
+  `make_alignment_banded_envelope`). Gate: 6 realign moves × 3 fixtures × 2 mixtures (1cls/+Γ) @ bandWidth=8 =
+  36/36 maxHRΔ=0.00e+0 non-vacuous; full suite 552/552 (Infinity no-regression). Adversarial-review-gated.
+  **Deferred-by-name:** dated×band Mode-2 gate (same `prune_graft_align_forward` guide/band code as the
+  Mode-1-validated movers; `l_mn` affects only the unbanded triad midpoint; §29 validates the dated move at
+  Infinity) — close it when the native runner (#82) exists or if a dated finite-band config is prioritized;
+  the `a_mx` Infinity-default perf nit → #32. This is the envelope FOUNDATION for §X2/§X3.
+- **§X2 (#93) — minimalRealignEnvelope (`--minimal-realign-envelope`). ✓ DONE.** The F2.10 pin machinery
+  (`cross_topology_persistent_pin_columns` + the minimal-pins envelope via `make_minimal_realign_band`,
+  resolved PER FRAME fwd/rev off the INVARIANT attachment ⇒ symmetric ⇒ DB-preserving) threaded through
+  `prune_graft_align_forward` + the two new LAST wasm args `minimal_realign_envelope` / `minimal_env_flank_erode`.
+  Reaches reattachMtm (core-moves.ts:259 `?? false`) + nniAlign (:329 `?? true`); SPRA (:187) is §X5.
+  **The DECOUPLING (the crux):** TS forces the realign-proposal edge-peel OFF under minimal
+  (`usePeel`, mcmc-runner.ts:3068, `buildMinimalEnv===undefined` conjunct) but KEEPS the WEIGHT carried-CLV
+  shortcut ON (`useFastLogSub`, :3141, no such conjunct). The engine splits them into independent base gates:
+  `use_edge_peel = single_enough && !minimal_realign_envelope`; `use_fast_logsub = single_enough &&
+  gy94.is_none() && indel_factor.is_rates()`.
+  **Scope note (expansion over this plan):** `minimalEnvFlankErode` — listed above as "defer to #82" — is
+  INTRINSIC to `cross_topology_persistent_pin_columns` (the discriminating-pin erosion), so §X2 PORTED its
+  machinery + validated it (not just deferred the CLI exposure). It stays NOT-CLI-reachable (no flag), so the
+  #82 native runner still owns deciding whether to expose it; the engine side is done. FAITHFUL detail: TS
+  threads `minimalEnvFlankErode` ONLY for reattachMtm (:260), never nniAlign/SPRA — so `nni_move_impl`
+  hardcodes flankErode=0 (the dated `time_valid_slide_move` + the standalone export pass `false, 0`).
+  Gate (`engine-logsub-parity.test.ts` `describe('§X2 (minimal-realign envelope)')` + `§X2 (GY94 × minimal
+  env)`): reattachMtm (uniform + likelihood) + nniAlign × 4/6/8-taxon × DNA/protein × {1cls, +Γ, +I+Γ} =
+  27 parity tests @ 0.00e+0, + NON-VACUITY (minimal on/off differ), + FLANK-ERODE (flank 0-vs-2 differ on
+  reattachMtm), + nniAlign-ignores-flankErode faithfulness, + GY94×minimal (both-fast-paths-OFF + codon
+  ObsTable, 3 tests @ exact 0.00e+0). 33 §X2 tests green; full suite no-regression (Infinity). One
+  faithfulness fix en route (nni flankErode=0). Adversarial-review-gated (no reachable divergence; 2
+  named coverage gaps [+I+Γ, GY94×minimal] CLOSED in-increment). Builds on §X1 envelope threading.
 - **§X3 (#94) — local envelope (`--local-envelope`).** The `uniformAdmissibleProposeEnvCoords` anchor-draw +
   windowed realign + the `log q(env)` HR term, on alignSubtree. Builds on §X1.
 - **§X4 (#95) — adaptMoveWeights (`--adapt-weights`).** ESJD/RF² per-class reweight at the iter boundary.

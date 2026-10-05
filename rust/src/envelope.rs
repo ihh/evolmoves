@@ -82,6 +82,10 @@ pub struct CoordEnvelope {
     pub ly: u32,
     pub params_begin: Vec<u32>,   // length ly+1
     pub params_end: Vec<u32>,     // length ly+1
+    // §X2: per-row trailing-D reach (= TS `reach[y]`, ts/envelope.ts:106-129).  For the §X1 banded/full
+    // envelope every row is `x_max + 1` (⇒ `x < reach[y]` ⟺ the old `x <= x_max`, byte-identical).  A
+    // minimal-pins band caps reach at a feeding row to cut the D→I bypass (a DISCONNECTED band).
+    pub reach: Vec<u32>,          // length ly+1
     pub x_max: u32,               // max over params_end (= TS `xMax`)
     pub n_states: u8,
     pub d_state_index: u8,        // which state code corresponds to D (= 3 for SMIDE)
@@ -90,7 +94,8 @@ pub struct CoordEnvelope {
 impl CoordEnvelope {
     /// Construct from explicit per-row ranges.  The caller is
     /// responsible for the connectivity invariants
-    /// (`params_begin[0] = 0`, `params_end[ly] = lx + 1`).
+    /// (`params_begin[0] = 0`, `params_end[ly] = lx + 1`).  §X1-compatible: every row's trailing-D reach
+    /// defaults to `x_max + 1` (`x < reach[y]` ⟺ the pre-§X2 `x <= x_max`).
     pub fn new(
         lx: SeqLen,
         ly: SeqLen,
@@ -99,14 +104,31 @@ impl CoordEnvelope {
         params_begin: Vec<u32>,
         params_end: Vec<u32>,
     ) -> Self {
+        let x_max = *params_end.iter().max().unwrap_or(&0);
+        let reach = vec![x_max + 1; (ly as usize) + 1];
+        Self::with_reach(lx, ly, n_states, d_state_index, params_begin, params_end, reach)
+    }
+
+    /// §X2: construct with an EXPLICIT per-row trailing-D reach (the minimal-pins disconnected band).
+    pub fn with_reach(
+        lx: SeqLen,
+        ly: SeqLen,
+        n_states: u8,
+        d_state_index: u8,
+        params_begin: Vec<u32>,
+        params_end: Vec<u32>,
+        reach: Vec<u32>,
+    ) -> Self {
         assert_eq!(params_begin.len(), (ly as usize) + 1);
         assert_eq!(params_end.len(), (ly as usize) + 1);
+        assert_eq!(reach.len(), (ly as usize) + 1);
         let x_max = *params_end.iter().max().unwrap_or(&0);
         Self {
             lx,
             ly,
             params_begin,
             params_end,
+            reach,
             x_max,
             n_states,
             d_state_index,
@@ -125,7 +147,8 @@ impl Envelope for CoordEnvelope {
         if x < end {
             x >= begin
         } else {
-            x <= self.x_max && state == self.d_state_index
+            // §X2: trailing-D staircase gated by the per-row reach (ts/envelope.ts:106-129, strict `<`).
+            x < self.reach[y as usize] && state == self.d_state_index
         }
     }
     fn lx(&self) -> u32 {
@@ -208,6 +231,108 @@ pub fn make_alignment_banded_envelope(
     params_end[ly as usize] = lx + 1;
 
     CoordEnvelope::new(lx, ly, n_states, d_state_index, params_begin, params_end)
+}
+
+/// §X2: the F2.10 minimal-realign (minimal-pins) envelope — a DISCONNECTED per-row (begin,end,reach) band
+/// that PINS each cross-topology-persistent column to a width-one match cell, with the feeding row capped so
+/// the only entry to the pin is the diagonal M (the D→I bypass is cut).  Line-for-line port of
+/// `ts/envelope.ts:265-316` onto the Rust `None = full` convention.  `pins` are `[xPos, yPos]` 0-based cells
+/// (m on the x-axis = Lx, x on the y-axis = Ly — the §X1 axis orientation).  On empty/invalid pins it FALLS
+/// BACK to the §X1 banded (finite `band_width`, via `guide_pairs`) / full (`Infinity` ⇒ `None`) envelope, so
+/// an un-pinning frame is byte-identical to §X1.
+pub fn make_minimal_realign_band(
+    lx: SeqLen,
+    ly: SeqLen,
+    n_states: u8,
+    d_state_index: u8,
+    guide_pairs: Option<&[[u32; 2]]>,
+    band_width: f64,
+    pins: &[[u32; 2]],
+) -> Option<CoordEnvelope> {
+    // Fallback = exactly what §X1's band_env would produce (banded when finite, full ⇒ None).
+    let fallback = || -> Option<CoordEnvelope> {
+        if band_width.is_finite() {
+            let g = guide_pairs.unwrap_or(&[]);
+            let pair_xs: Vec<u32> = g.iter().map(|p| p[0]).collect();
+            let pair_ys: Vec<u32> = g.iter().map(|p| p[1]).collect();
+            Some(make_alignment_banded_envelope(lx, ly, n_states, d_state_index, &pair_xs, &pair_ys, band_width.round() as u32))
+        } else {
+            None
+        }
+    };
+    if pins.is_empty() {
+        return fallback();
+    }
+    // VALIDATE (ts:273-277): strictly increasing in BOTH coords + in-range; else demote the whole set.
+    let (mut px, mut py): (i64, i64) = (-1, -1);
+    for p in pins {
+        let (xp, yp) = (p[0] as i64, p[1] as i64);
+        if xp <= px || yp <= py || xp >= lx as i64 || yp >= ly as i64 {
+            return fallback();
+        }
+        px = xp;
+        py = yp;
+    }
+    // CENTERLINE f[y], y=0..=ly, interpolated between [...pins, (lx,ly)] — same arithmetic as the banded build.
+    let mut f: Vec<f64> = vec![0.0];
+    let (mut cx, mut cy): (u32, u32) = (0, 0);
+    let n_pins = pins.len();
+    for k in 0..=n_pins {
+        let (x_next, y_next) = if k < n_pins { (pins[k][0], pins[k][1]) } else { (lx, ly) };
+        let (x_prev, y_prev) = (cx, cy);
+        cx = x_next;
+        while cy < y_next {
+            cy += 1;
+            let dy = (cy - y_prev) as f64;
+            let dy_total = (y_next - y_prev) as f64;
+            let dx_total = (x_next as i64 - x_prev as i64) as f64;
+            f.push((x_prev as f64) + (dy * dx_total) / dy_total);
+        }
+    }
+    // PASS 1 — free rows (band around the centerline; K=Infinity ⇒ full width).
+    let half_bw = band_width / 2.0;
+    let mut begin = Vec::with_capacity((ly as usize) + 1);
+    let mut end = Vec::with_capacity((ly as usize) + 1);
+    let mut reach = Vec::with_capacity((ly as usize) + 1);
+    for yy in 0..=ly {
+        if !band_width.is_finite() {
+            begin.push(0u32);
+            end.push(lx + 1);
+            reach.push(lx + 1);
+        } else {
+            let fy = f[yy as usize];
+            let b = ((fy - half_bw).ceil()).max(0.0) as u32;
+            let upper = (fy + half_bw).floor() + 1.0;
+            let mut e = if upper > (lx + 1) as f64 { lx + 1 } else if upper < 0.0 { 0 } else { upper as u32 };
+            if e <= b {
+                e = b + 1;
+            }
+            begin.push(b);
+            end.push(e);
+            reach.push(lx + 1);
+        }
+    }
+    // PASS 2 — pin rows: width-one band at (a,b) = (xPos+1, yPos+1) (the +1 bridges 0-based seqpos → DP cell).
+    for p in pins {
+        let a = p[0] + 1;
+        let b = (p[1] + 1) as usize;
+        begin[b] = a;
+        end[b] = a + 1;
+        reach[b] = lx + 1;
+    }
+    // PASS 3 — feeding rows (b-1 = yPos): MIN-compose begin≤a-1, end≤a, reach≤a ⇒ cut the D→I bypass so only
+    // the diagonal M from (a-1,b-1) enters the pin.
+    for p in pins {
+        let a = p[0] + 1;
+        let fr = p[1] as usize;
+        begin[fr] = begin[fr].min(a - 1);
+        end[fr] = end[fr].min(a);
+        reach[fr] = reach[fr].min(a);
+    }
+    // CONNECTIVITY (ts:313-314).
+    begin[0] = 0;
+    reach[ly as usize] = lx + 1;
+    Some(CoordEnvelope::with_reach(lx, ly, n_states, d_state_index, begin, end, reach))
 }
 
 /// Envelope built from a state path: the set of `(i, j, state)` cells
