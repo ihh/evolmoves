@@ -66,8 +66,51 @@ CLI default** (the default selects the engine's existing hardcoded behavior).
   reassociation, fixed; 9 other vectors clean). Builds on §X1 envelope threading.
   **Deferred-by-name:** the separate Rust-unit LocalAlignmentEnvelope.visits test from the gate plan (subsumed
   — the now-firing MCMC non-vacuity exercises the same inside/outside dispatch end-to-end at 0.00e+0).
-- **§X4 (#95) — adaptMoveWeights (`--adapt-weights`).** ESJD/RF² per-class reweight at the iter boundary.
-  Independent of envelopes.
+- **§X4 (#95) — adaptMoveWeights (`--adapt-weights`). IN PROGRESS.** Diminishing-adaptation (Roberts &
+  Rosenthal 2007) retuning of the WITHIN-class move weights `m_i` at `(iter+1)%interval==0` boundaries
+  (interval default 200, gain0 0.4, `gain=gain0/(1+0.1·count)`); `C_class` is NEVER adapted. Scoping workflow
+  found §X4 is MATERIALLY LARGER than §X1–§X3 and LOPSIDED, so it is DECOMPOSED (named, not a scope cut):
+  - **§X4a — `objective:'esjd'` (the CLI DEFAULT), `C_class=1`. ✓ DONE.** The self-contained adaptation controller:
+    an `AdaptState` (active moves in mwInitial order, raw `m_i`=mwCur, per-class grouping + fixed class
+    totals, per-move `esjd`/`prop` accumulators), per-step ESJD = `(cur_ll + log_prior_full())` jump² (reuses
+    the EXISTING full-prior — NOT `current_log_target` which is a subset; dT=0 exactly on reject), the
+    boundary trigger + `reweight_moves_by_esjd` port (`floorFrac=0.1, clampLo=0.7, clampHi=1.4`, `factor=
+    clamp(exp(gain·ln(max(ratio,1e-12))),0.7,1.4)`, within-class floor+renormalise; single-member class STILL
+    returns true ⇒ `mwAdaptCount++`), the effective-weight rebuild into the SAME `self.w_*` fields selectMove
+    reads next iter, and `esjd`-objective window reset. NO new rng (weight changes deterministic; a ULP flips
+    a `sel<acc_w` ⇒ selection desync — so sum order / iteration order / `count` timing are the canaries). NO
+    new DP, NO diagnostics subsystem. Threaded as a new `adapt_json` wasm arg (empty ⇒ `adapt=None` ⇒
+    byte-identical) + `final_move_weights`/`move_weight_adapt_count` in MoveChainOut. **DO FIRST.**
+  - **§X4b — `objective:'mixed'` (opt-in, `--adapt-objective mixed`). THE BIG ONE.** Ports a whole
+    trace-diagnostics stack the engine LACKS: RF/bipartitions (leaf-id keyed, RF-invariant vs TS by-name) +
+    `buildStructureSignatures` (historySplits by max-id root + per-leaf-pair aligned-pair sets from BuildMSA)
+    + `distanceTraceESS` (Geyer positive-sequence, strided, byte-order-sensitive) + `windowedStructureESS`
+    (Jaccard aln + integer topo distance) + `mixedAdaptScores` + a bounded History-signature ring (cap 200,
+    CUMULATIVE window — NOT reset) + per-accepted-topology `rf²` accumulation. "Comparable to a medium kernel
+    port, larger than X1–X3 combined." **DO SECOND, on X4a's controller.**
+    GATE (`engine-logsub-parity` `describe('§X4a …')`): a mixed-move chain {alignSubtree,alignBranch,alignNode
+    (alignment), reattachMtm,nni (topology), treeScale,branchSlide (branchLength)} under `adaptMoveWeights:true,
+    objective:'esjd', interval=20, gain0=0.4` × 4/6/8-taxon × DNA/protein, N=120 (>5 adaptations; >99 so the
+    σ-boundary cross-checks decoupled): 0 sel/acc mismatch, maxHRΔ=0.00e+0, final MSA bit-identical,
+    `move_weight_adapt_count === result.moveWeightAdaptCount` (=6), AND `final_move_weights` bit-identical to
+    the runner's adapted `mwCur` (per-move `.toBe`); + NON-VACUITY (adapt on≠off: selection reshaped,
+    weightsMoved, adaptCount>0). 4 §X4a tests green; full engine-logsub-parity no-regression; mcmc.test 24/24.
+    **Adversarial-review-gated: CLEAN on all 10 in-scope vectors** (order/ESJD-dt/trigger/reweight-float/
+    rebuild/no-rng/window-reset/default-off/mixed-refuse). No in-scope divergence.
+  - **§X4c — defer-by-name / thin add (review-named):** (1) **`classWeights ≠ 1 × adapt`** — the engine seeds
+    `raw` from the EFFECTIVE weights (= m_i·C) and renorms to the effective class total; TS renorms the RAW
+    m_i then re-multiplies by C_class. `C` factors out ALGEBRAICALLY but NOT bit-for-bit (float
+    non-distributivity `Σ(C·x) ≠ C·Σx`), so C≠1 diverges by ULPs. The engine CANNOT detect C from the
+    effective weights it receives ⇒ the refuse-or-port lives at the #82 native-runner boundary (which must
+    thread the raw m_i + the `class_weight` map, or refuse adapt×classWeights). NOT CLI-reachable today (the
+    CLI drives TS `runMCMC`, not the engine; the gate uses C=1). (2) **Mode-2 dated-move adaptation** —
+    `timeValidSlide`/`-Mtm` (codes 54/55) are omitted from `parse_adapt` (their weights are derived, not
+    EngineState fields), so a Mode-2 `--adapt-weights` run would adapt the topology class differently than TS;
+    #82 owns refuse-or-port. (3) **Boundary contract:** `AdaptCfg` has NO serde defaults — the bridge MUST
+    emit all four fields (`objective`/`interval`/`gain0`/`count0`) with TS's own defaults (200/0.4/0) when the
+    config omits them. (4) `moveWeightAdaptCount0` continuation across replica blocks; `burnIn>0`
+    multi-adaptation (engine has no `burnIn` param — the standing σ-adapt deferral, §15).
+  Full scope: scoping-agent output (session eeb83292 task a6f11d987). Independent of envelopes.
 - **§X5 (#96) — 4 unported moves (`--weight-{slice-branch,slide-node,slide-node-align,spra}`).** sliceBranch
   (log-slice branch Gibbs), slideNode, slideNodeAlign (realigning), pruneGraftAlign/SPRA (realigning K=1).
   SPRA/slideNodeAlign reuse the §X1 realign forward. selectMove `total` must include their weights.

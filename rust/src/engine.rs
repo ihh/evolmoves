@@ -14302,6 +14302,211 @@ pub struct MoveChainOut {
     /// ndom·2, nu ndom, kappa_main)` — for parity vs the runner's `mixdom.*` slots.  `None` off MixDom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub final_mixdom: Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, f64)>,
+    /// §X4a (`--adapt-weights`): the final within-class RAW move weights `m_i` as `(code, m_i)` — for parity
+    /// vs the runner's `result.finalMoveWeights` (= the adapted `mwCur`).  `None` off `adaptMoveWeights`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_move_weights: Option<Vec<(u8, f64)>>,
+    /// §X4a: the final `mwAdaptCount` (number of boundaries that actually retuned) — parity vs
+    /// `result.moveWeightAdaptCount`.  `None` off `adaptMoveWeights`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub move_weight_adapt_count: Option<usize>,
+}
+
+/// §X4a port of `ts/mcmc-runner.ts reweightMovesByESJD` (L1094-1145), operating on a class's `members`
+/// (indices into the parallel `raw`/`esjd`/`prop` arrays).  Renormalises the within-class RAW weights `m_i`
+/// back to the class's FIXED `active_total` (so `C_class` — hence the user's cross-class balance — is
+/// untouched).  Constants `floor_frac=0.1, clamp_lo=0.7, clamp_hi=1.4`; the det-math `exp`/`ln` match TS
+/// `Util.exp`/`Util.log`.  Returns `true` iff it retuned (⇒ `mwAdaptCount` increments) — INCLUDING the
+/// single-member class (which trivially renorms to its own total but STILL returns true).  All sums iterate
+/// `members` in FIXED order (a bit-identity canary).  Verbatim float formula: do NOT shortcut single-member.
+fn reweight_moves_by_esjd_members(members: &[usize], raw: &mut [f64], esjd: &[f64], prop: &[f64], active_total: f64, gain: f64) -> bool {
+    const FLOOR_FRAC: f64 = 0.1;
+    const CLAMP_LO: f64 = 0.7;
+    const CLAMP_HI: f64 = 1.4;
+    if members.is_empty() || !(active_total > 0.0) {
+        return false;
+    }
+    let mut total_esjd = 0.0f64;
+    for &m in members {
+        total_esjd += esjd[m];
+    }
+    if !(total_esjd > 0.0) {
+        return false;
+    }
+    // Mean ESJD per member actually proposed this window; `None` ⇒ not proposed ⇒ keep weight.
+    let mut means: Vec<Option<f64>> = vec![None; members.len()];
+    let mut mean_sum = 0.0f64;
+    let mut mean_count = 0usize;
+    for (k, &m) in members.iter().enumerate() {
+        let p = prop[m];
+        if p > 0.0 {
+            let mean = esjd[m] / p;
+            means[k] = Some(mean);
+            mean_sum += mean;
+            mean_count += 1;
+        }
+    }
+    let mean_of_means = if mean_count > 0 { mean_sum / mean_count as f64 } else { 0.0 };
+    if !(mean_of_means > 0.0) {
+        return false;
+    }
+    for (k, &m) in members.iter().enumerate() {
+        let mean = match means[k] {
+            Some(v) => v,
+            None => continue,
+        };
+        let ratio = mean / mean_of_means;
+        let mut factor = (gain * ratio.max(1e-12).dln()).dexp(); // Util.exp(gain·Util.log(max(ratio,1e-12)))
+        factor = CLAMP_HI.min(CLAMP_LO.max(factor));
+        raw[m] *= factor;
+    }
+    // Ergodicity floor that survives renormalisation (ts/mcmc-runner.ts:1137-1143).
+    let floor = FLOOR_FRAC * active_total / members.len() as f64;
+    let reserve = active_total - members.len() as f64 * floor;
+    let mut adj_sum = 0.0f64;
+    for &m in members {
+        adj_sum += raw[m];
+    }
+    for &m in members {
+        let share = if adj_sum > 0.0 { raw[m] / adj_sum } else { 1.0 / members.len() as f64 };
+        raw[m] = floor + reserve * share;
+    }
+    true
+}
+
+/// §X4a (`--adapt-weights`, `objective:'esjd'`): the diminishing-adaptation controller over the WITHIN-class
+/// move-weight mix (port of the `adaptMoveWeights` machinery in `ts/mcmc-runner.ts`).  `None` on EngineState
+/// ⇒ no tracking, no reweight ⇒ byte-identical to the fixed-weight engine.  v1 scope: Mode-1 builtin moves
+/// (codes 0/1/5/6/7/8/9/10/11) at `C_class=1` (the CLI default — no `--class-weight-*`), `objective:'esjd'`.
+/// The `'mixed'` objective (§X4b: RF/MSA-signature trace diagnostics) + Mode-2 dated-move adaptation +
+/// `classWeights≠1` (§X4c) are DEFERRED-BY-NAME.
+struct AdaptState {
+    interval: usize,
+    gain0: f64,
+    count: usize,                 // = mwAdaptCount (seedable via count0)
+    active: Vec<u8>,              // move codes in mwInitial-filtered order
+    raw: Vec<f64>,                // = mwCur (within-class m_i; = effective weight since C=1), parallel to active
+    esjd: Vec<f64>,               // windowed Σ(Δlog-target)², parallel to active
+    prop: Vec<f64>,               // windowed proposal counts, parallel to active
+    by_class: Vec<Vec<usize>>,    // member indices into `active`, per class, in class-insertion order
+    class_total: Vec<f64>,        // the FIXED raw per-class total, parallel to by_class
+    idx_of: [i32; 96],            // move-code → index into `active` (-1 if not active)
+}
+
+impl AdaptState {
+    /// Accumulate the chosen builtin move's windowed ESJD (`dt = Δ(logL+logPrior)`): `esjd += dt²`,
+    /// `prop += 1`.  Untracked codes (term-ops, inactive, out-of-scope) are no-ops — matching TS's
+    /// `adaptMoveWeights && sel.kind==='builtin' && mwCur.has(moveType)` gate.
+    fn accumulate(&mut self, code: u8, dt: f64) {
+        if (code as usize) < self.idx_of.len() {
+            let i = self.idx_of[code as usize];
+            if i >= 0 {
+                let i = i as usize;
+                self.esjd[i] += dt * dt;
+                self.prop[i] += 1.0;
+            }
+        }
+    }
+
+    /// Boundary re-tune (`gain = gain0/(1+0.1·count)`, per-class `reweight_moves_by_esjd_members`).  Returns
+    /// `Some((code, new effective weight))` for every active move iff ANY class retuned (⇒ `count++`), else
+    /// `None`.  ALWAYS resets the window (the `objective:'esjd'` branch; `'mixed'` cumulative is §X4b).
+    /// `C_class=1` ⇒ the effective weight IS the retuned raw `m_i`.
+    fn reweight_boundary(&mut self) -> Option<Vec<(u8, f64)>> {
+        let gain = self.gain0 / (1.0 + 0.1 * self.count as f64);
+        let mut changed = false;
+        for ci in 0..self.by_class.len() {
+            // Split the borrow: clone the small member-index list so `raw` can be &mut while we read it.
+            let members = self.by_class[ci].clone();
+            let total = self.class_total[ci];
+            let c = reweight_moves_by_esjd_members(&members, &mut self.raw, &self.esjd, &self.prop, total, gain);
+            changed = changed || c;
+        }
+        let out = if changed {
+            self.count += 1;
+            Some(self.active.iter().copied().zip(self.raw.iter().copied()).collect())
+        } else {
+            None
+        };
+        // objective:'esjd' — reset the window every interval (ts/mcmc-runner.ts:4892-4894).
+        for v in self.esjd.iter_mut() {
+            *v = 0.0;
+        }
+        for v in self.prop.iter_mut() {
+            *v = 0.0;
+        }
+        out
+    }
+}
+
+/// §X4a move-code → move-class (0=alignment, 1=topology, 2=branchLength), for the engine's Mode-1 builtin
+/// moves — the `classOfMove` taxonomy (`ts/moves/move-registry.ts`).  `None` for out-of-scope codes.
+fn adapt_move_class(code: u8) -> Option<u8> {
+    match code {
+        7 | 5 | 6 => Some(0),             // alignSubtree, alignBranch, alignNode
+        8 | 11 | 10 | 9 => Some(1),       // pruneGraft, nniAlign, nni, reattachMtm
+        0 | 1 => Some(2),                 // treeScale, branchSlide
+        _ => None,
+    }
+}
+
+/// §X4a wasm-boundary config for `--adapt-weights` (empty `adapt_json` ⇒ absent ⇒ byte-identical).
+#[derive(serde::Deserialize)]
+struct AdaptCfg {
+    objective: String, // 'esjd' (ported) | 'mixed' (§X4b, deferred — rejected here)
+    interval: usize,
+    gain0: f64,
+    count0: usize,
+}
+
+/// Build the §X4a `AdaptState` from the JSON cfg + the EFFECTIVE move weights (in mwInitial order,
+/// Mode-1 supported subset).  `C_class=1` (CLI default), so the effective weight IS the raw `m_i`.
+/// Empty JSON ⇒ `None` (byte-identical).  `objective:'mixed'` is REJECTED (§X4b not yet ported — a
+/// faithful refuse, not a silent downgrade to esjd).
+fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
+    if adapt_json.is_empty() {
+        return None;
+    }
+    let cfg: AdaptCfg = serde_json::from_str(adapt_json).expect("invalid adapt_json");
+    assert_eq!(cfg.objective, "esjd", "§X4a ports only objective:'esjd'; 'mixed' is §X4b (deferred)");
+    assert!(cfg.interval >= 1, "moveWeightAdaptInterval must be >= 1; got {}", cfg.interval);
+    let mut active: Vec<u8> = Vec::new();
+    let mut raw: Vec<f64> = Vec::new();
+    let mut idx_of = [-1i32; 96];
+    for &(code, w) in weights {
+        if w > 0.0 {
+            idx_of[code as usize] = active.len() as i32;
+            active.push(code);
+            raw.push(w);
+        }
+    }
+    let n = active.len();
+    // Per-class grouping in class-insertion (first-seen in `active`) order = TS mwByClass insertion order.
+    let mut class_order: Vec<u8> = Vec::new();
+    let mut by_class: Vec<Vec<usize>> = Vec::new();
+    for (i, &code) in active.iter().enumerate() {
+        let cls = adapt_move_class(code).expect("adapt-tracked builtin has a move class");
+        match class_order.iter().position(|&c| c == cls) {
+            Some(ci) => by_class[ci].push(i),
+            None => {
+                class_order.push(cls);
+                by_class.push(vec![i]);
+            }
+        }
+    }
+    let class_total: Vec<f64> = by_class.iter().map(|mem| mem.iter().map(|&i| raw[i]).sum()).collect();
+    Some(AdaptState {
+        interval: cfg.interval,
+        gain0: cfg.gain0,
+        count: cfg.count0,
+        active,
+        raw,
+        esjd: vec![0.0; n],
+        prop: vec![0.0; n],
+        by_class,
+        class_total,
+        idx_of,
+    })
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -14372,6 +14577,9 @@ pub struct EngineState {
     /// §X3 `localEnvelope` (CLI `--local-envelope`, default false ⇒ byte-identical).  When true, alignSubtree
     /// draws a uniform 2-anchor env-coord box (F2.10 local realign envelope) + folds its `log q(env)` Hastings.
     local_envelope: bool,
+    /// §X4a `adaptMoveWeights` (CLI `--adapt-weights`, `objective:'esjd'`): the within-class move-weight
+    /// adaptation controller.  `None` ⇒ no tracking, no reweight ⇒ byte-identical to the fixed-weight engine.
+    adapt: Option<AdaptState>,
     /// Electric Monk (`--electric-monk`): the indel model is OFF ⇒ the resident `IndelFactor` is
     /// `ConstantZero` (logIndel ≡ 0) instead of `Rates`.  Chain-constant.  false ⇒ ordinary TKF92 indel.
     indel_off: bool,
@@ -14476,7 +14684,7 @@ impl EngineState {
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
         w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64,
-        minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, sub: SubModel,
+        minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, sub: SubModel,
         gtr: Option<GtrModel>, gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
         indel_off: bool,
         mixfrag: Option<crate::mixfrag::MixFragMixture>,
@@ -14761,6 +14969,12 @@ impl EngineState {
             minimal_realign_envelope,
             minimal_env_flank_erode,
             local_envelope,
+            // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
+            adapt: parse_adapt(adapt_json, &[
+                (7, w_align_subtree), (5, w_align_branch), (6, w_align_node),
+                (8, w_prune_graft), (11, w_nnia), (10, w_nni),
+                (0, w_tree_scale), (1, w_branch_slide), (9, w_reattach_mtm),
+            ]),
             indel_off,
             mixfrag,
             caps,
@@ -14880,8 +15094,29 @@ impl EngineState {
     /// (`sigma = clamp(sigma·exp(accepted/proposed − 0.44), 1e-3, 5)`) and reset its window — the F5.5
     /// extension-F adaptation of `ts/mcmc-runner.ts:4746-4770` + `IndelSlideOperator.adapt`.  Detailed
     /// balance is preserved because adaptation is frozen after this finalise (burn-in-only).
+    /// §X4a: write a re-tuned EFFECTIVE move weight back into the field `run_move`/`selectMove` reads next
+    /// iteration (Mode-1 builtin moves only; Mode-2 dated-move weights are derived, DEFERRED-BY-NAME to §X4c).
+    fn set_move_weight(&mut self, code: u8, w: f64) {
+        match code {
+            0 => self.w_tree_scale = w,
+            1 => self.w_branch_slide = w,
+            5 => self.w_align_branch = w,
+            6 => self.w_align_node = w,
+            7 => self.w_align_subtree = w,
+            8 => self.w_prune_graft = w,
+            9 => self.w_reattach_mtm = w,
+            10 => self.w_nni = w,
+            11 => self.w_nnia = w,
+            _ => {}
+        }
+    }
+
     pub fn step(&mut self) -> (u8, f64, bool) {
         let iter = self.iter;
+        // §X4a: snapshot the log-target (logL + full prior) BEFORE the move, to score its squared jump
+        // (ESJD).  Pure read, no rng/state touched — matches ts/mcmc-runner.ts:4456 `currentLL+currentPrior`
+        // (computed after selectMove, but selectMove doesn't change the state ⇒ computing it here is identical).
+        let adapt_t_before = if self.adapt.is_some() { self.cur_ll + self.log_prior_full() } else { 0.0 };
         let out = self.run_move();
         // Accumulate the per-axis acceptance window (κ=2, rate=3, r=4 ⇒ index 0/1/2).
         if out.0 == 2 || out.0 == 3 || out.0 == 4 {
@@ -14957,6 +15192,29 @@ impl EngineState {
                 md.train_window[wi].0 += 1;
                 if out.2 {
                     md.train_window[wi].1 += 1;
+                }
+            }
+        }
+        // §X4a adaptMoveWeights (objective:'esjd'): accumulate the chosen builtin move's windowed ESJD, then
+        // at the `(iter+1)%interval==0` boundary re-tune the within-class mix (diminishing adaptation, Roberts
+        // & Rosenthal 2007).  Runs in the sampling phase too (NOT burn-gated) — ts/mcmc-runner.ts:4674-4698 +
+        // 4829-4894.  `dt = Δ(logL + full prior)` reuses the EXACT full prior the accept uses; `dt=0` exactly
+        // on reject (history + cur_ll unchanged).  No rng consumed ⇒ the weight change is deterministic; the
+        // retuned weights feed selectMove on the NEXT step.
+        if self.adapt.is_some() {
+            let dt = (self.cur_ll + self.log_prior_full()) - adapt_t_before;
+            let rebuilt = {
+                let adapt = self.adapt.as_mut().unwrap();
+                adapt.accumulate(out.0, dt);
+                if (iter + 1) % adapt.interval == 0 {
+                    adapt.reweight_boundary()
+                } else {
+                    None
+                }
+            };
+            if let Some(ws) = rebuilt {
+                for (code, w) in ws {
+                    self.set_move_weight(code, w);
                 }
             }
         }
@@ -15116,7 +15374,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -17670,7 +17928,7 @@ pub fn engine_move_chain(
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, sub: SubModel, gtr: Option<GtrModel>,
+    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, sub: SubModel, gtr: Option<GtrModel>,
     gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
     indel_off: bool,
     mixfrag: Option<crate::mixfrag::MixFragMixture>,
@@ -17685,7 +17943,7 @@ pub fn engine_move_chain(
     cmixture: Option<CMixtureResident>,
     mixdom_term: Option<MixDomResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);
@@ -17772,7 +18030,9 @@ pub fn engine_move_chain(
         (freq, exch, indel, md.params.dom_dist.clone(), md.params.kappa_main)
     });
     let acceptance = crate::runner::summarize_acceptance(&trace);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom }
+    let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
+    let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
@@ -17978,7 +18238,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -17992,7 +18252,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -18032,7 +18292,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -18079,7 +18339,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

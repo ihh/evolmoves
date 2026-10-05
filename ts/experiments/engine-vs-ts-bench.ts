@@ -64,7 +64,7 @@ async function tsChain(h0: History, rm: DenseRateMatrix, seed: number, N: number
 }
 function rustChain(h0: History, rm: DenseRateMatrix, seed: number, N: number): void {
   const { q, pi } = qFlatAndPi(rm);
-  mod.engine_move_chain(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, seed, N, 1, 1, 0.1, 0, 1, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, 0.1, 1, 1, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false);
+  mod.engine_move_chain(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, seed, N, 1, 1, 0.1, 0, 1, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, 0.1, 1, 1, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '');
 }
 
 async function median(fn: () => Promise<void> | void, reps: number): Promise<number> {
