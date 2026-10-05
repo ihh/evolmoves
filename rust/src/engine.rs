@@ -16,6 +16,7 @@ use crate::felsenstein_probspace::{
     FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
 use crate::envelope::{make_alignment_banded_envelope, make_minimal_realign_band, Envelope, LocalAlignmentEnvelope, StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
+use crate::trace_diag::{mixed_adapt_scores, windowed_structure_ess, HistSig};
 use crate::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
 use crate::matexp::ReversibleExp;
 use crate::rng::MersenneTwister;
@@ -14381,13 +14382,20 @@ fn reweight_moves_by_esjd_members(members: &[usize], raw: &mut [f64], esjd: &[f6
 /// The `'mixed'` objective (§X4b: RF/MSA-signature trace diagnostics) + Mode-2 dated-move adaptation +
 /// `classWeights≠1` (§X4c) are DEFERRED-BY-NAME.
 struct AdaptState {
+    objective: u8,                // 0 = esjd (§X4a), 1 = mixed (§X4b)
     interval: usize,
     gain0: f64,
     count: usize,                 // = mwAdaptCount (seedable via count0)
     active: Vec<u8>,              // move codes in mwInitial-filtered order
     raw: Vec<f64>,                // = mwCur (within-class m_i; = effective weight since C=1), parallel to active
-    esjd: Vec<f64>,               // windowed Σ(Δlog-target)², parallel to active
+    esjd: Vec<f64>,               // windowed Σ(Δlog-target)² (= alignment-ESJD), parallel to active
     prop: Vec<f64>,               // windowed proposal counts, parallel to active
+    // §X4b (mixed): per-move Σ RF² over ACCEPTED topology proposals (the topology-ESJD), parallel to active;
+    // `is_topo[i]` flags whether active[i] is a TOPOLOGY_MOVES member; `hist_window` is the bounded
+    // (cap `MW_HIST_WINDOW`=200) ring of recent chain-state SIGNATURES feeding the windowed trace-ESS.
+    rf2: Vec<f64>,
+    is_topo: Vec<bool>,
+    hist_window: VecDeque<HistSig>,
     by_class: Vec<Vec<usize>>,    // member indices into `active`, per class, in class-insertion order
     class_total: Vec<f64>,        // the FIXED raw per-class total, parallel to by_class
     idx_of: [i32; 96],            // move-code → index into `active` (-1 if not active)
@@ -14408,18 +14416,48 @@ impl AdaptState {
         }
     }
 
-    /// Boundary re-tune (`gain = gain0/(1+0.1·count)`, per-class `reweight_moves_by_esjd_members`).  Returns
-    /// `Some((code, new effective weight))` for every active move iff ANY class retuned (⇒ `count++`), else
-    /// `None`.  ALWAYS resets the window (the `objective:'esjd'` branch; `'mixed'` cumulative is §X4b).
-    /// `C_class=1` ⇒ the effective weight IS the retuned raw `m_i`.
-    fn reweight_boundary(&mut self) -> Option<Vec<(u8, f64)>> {
+    /// §X4b: accumulate `rf²` (topology-ESJD) for an ACCEPTED topology move; no-op for untracked codes.
+    fn accumulate_rf2(&mut self, code: u8, r2: f64) {
+        if (code as usize) < self.idx_of.len() {
+            let i = self.idx_of[code as usize];
+            if i >= 0 {
+                self.rf2[i as usize] += r2;
+            }
+        }
+    }
+
+    /// §X4b: push the current chain-state SIGNATURE onto the bounded (cap `MW_HIST_WINDOW`=200) FIFO ring.
+    fn push_sig(&mut self, sig: HistSig) {
+        self.hist_window.push_back(sig);
+        if self.hist_window.len() > 200 {
+            self.hist_window.pop_front();
+        }
+    }
+
+    /// Is `code` a TOPOLOGY_MOVES member among the active moves?
+    fn is_topo_code(&self, code: u8) -> bool {
+        if (code as usize) < self.idx_of.len() {
+            let i = self.idx_of[code as usize];
+            if i >= 0 {
+                return self.is_topo[i as usize];
+            }
+        }
+        false
+    }
+
+    /// Boundary re-tune (`gain = gain0/(1+0.1·count)`, per-class `reweight_moves_by_esjd_members` against the
+    /// caller-supplied `scores` — `esjd` for objective:'esjd', the share-combined `mixedAdaptScores` for
+    /// 'mixed').  Returns `Some((code, new effective weight))` for every active move iff ANY class retuned
+    /// (⇒ `count++`), else `None`.  objective:'esjd' resets the esjd/prop/rf2 window every interval;
+    /// 'mixed' keeps it CUMULATIVE (ts/mcmc-runner.ts:4892-4894).  `C_class=1` ⇒ effective weight IS raw `m_i`.
+    fn reweight_boundary(&mut self, scores: &[f64]) -> Option<Vec<(u8, f64)>> {
         let gain = self.gain0 / (1.0 + 0.1 * self.count as f64);
         let mut changed = false;
         for ci in 0..self.by_class.len() {
             // Split the borrow: clone the small member-index list so `raw` can be &mut while we read it.
             let members = self.by_class[ci].clone();
             let total = self.class_total[ci];
-            let c = reweight_moves_by_esjd_members(&members, &mut self.raw, &self.esjd, &self.prop, total, gain);
+            let c = reweight_moves_by_esjd_members(&members, &mut self.raw, scores, &self.prop, total, gain);
             changed = changed || c;
         }
         let out = if changed {
@@ -14428,12 +14466,16 @@ impl AdaptState {
         } else {
             None
         };
-        // objective:'esjd' — reset the window every interval (ts/mcmc-runner.ts:4892-4894).
-        for v in self.esjd.iter_mut() {
-            *v = 0.0;
-        }
-        for v in self.prop.iter_mut() {
-            *v = 0.0;
+        if self.objective == 0 {
+            for v in self.esjd.iter_mut() {
+                *v = 0.0;
+            }
+            for v in self.prop.iter_mut() {
+                *v = 0.0;
+            }
+            for v in self.rf2.iter_mut() {
+                *v = 0.0;
+            }
         }
         out
     }
@@ -14468,16 +14510,22 @@ fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
         return None;
     }
     let cfg: AdaptCfg = serde_json::from_str(adapt_json).expect("invalid adapt_json");
-    assert_eq!(cfg.objective, "esjd", "§X4a ports only objective:'esjd'; 'mixed' is §X4b (deferred)");
+    let objective: u8 = match cfg.objective.as_str() {
+        "esjd" => 0,
+        "mixed" => 1,
+        o => panic!("unknown moveWeightAdaptObjective '{o}' (expected 'esjd' or 'mixed')"),
+    };
     assert!(cfg.interval >= 1, "moveWeightAdaptInterval must be >= 1; got {}", cfg.interval);
     let mut active: Vec<u8> = Vec::new();
     let mut raw: Vec<f64> = Vec::new();
+    let mut is_topo: Vec<bool> = Vec::new();
     let mut idx_of = [-1i32; 96];
     for &(code, w) in weights {
         if w > 0.0 {
             idx_of[code as usize] = active.len() as i32;
             active.push(code);
             raw.push(w);
+            is_topo.push(adapt_move_class(code) == Some(1)); // class 1 = TOPOLOGY_MOVES (pruneGraft/nniAlign/nni/reattachMtm)
         }
     }
     let n = active.len();
@@ -14496,6 +14544,7 @@ fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
     }
     let class_total: Vec<f64> = by_class.iter().map(|mem| mem.iter().map(|&i| raw[i]).sum()).collect();
     Some(AdaptState {
+        objective,
         interval: cfg.interval,
         gain0: cfg.gain0,
         count: cfg.count0,
@@ -14503,10 +14552,152 @@ fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
         raw,
         esjd: vec![0.0; n],
         prop: vec![0.0; n],
+        rf2: vec![0.0; n],
+        is_topo,
+        hist_window: VecDeque::new(),
         by_class,
         class_total,
         idx_of,
     })
+}
+
+/// §X4b port of `ts/diagnostics.ts bipartitions` (L32) + `historySplits` (L379), keyed by LEAF-ID instead of
+/// leaf-name.  RF is invariant to the name↔id bijection AND to which canonical side is chosen (both the engine's
+/// two compared trees use this same deterministic keying), so the integer RF matches TS bit-for-bit.  Root =
+/// `canonical_root` (= `Math.max(ids)`, exactly TS `historySplits`'s root).  Each split key = the sorted
+/// leaf-id list of the SMALLER side (balanced ⇒ lex-min of the two sorted-joined id-lists), joined by ','.
+/// Leaf ⟺ `degree ≤ 1`.  Pure integer combinatorics — no float, no sum-order canary.
+fn bipartitions_leaf_id(tree: &Tree) -> FxHashSet<String> {
+    let mut result: FxHashSet<String> = FxHashSet::default();
+    if tree.is_empty() {
+        return result;
+    }
+    let root = canonical_root(tree);
+    let nodes = get_tree_nodes(tree); // Vec<Node>
+    let mut all_leaves: Vec<Node> = nodes.iter().copied().filter(|&n| degree(n, tree) <= 1).collect();
+    all_leaves.sort_unstable();
+    let total = all_leaves.len();
+    if total == 0 {
+        return result;
+    }
+    // Children map rooted at `root` (orientation via directed_topology; order is irrelevant — desc sets are unions).
+    let dir = directed_topology(tree, root);
+    let mut children: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+    for &bk in tree.iter() {
+        let (lo, hi) = parse_branch(bk);
+        let m = anc(lo, hi, &dir);
+        let n = desc(lo, hi, &dir);
+        children.entry(m).or_default().push(n);
+    }
+    // Descendant-leaf-id SETS (sorted Vecs), postorder (children before parents).
+    let post = postorder(tree, root);
+    let mut desc_leaves: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+    for &n in &post {
+        let set: Vec<Node> = match children.get(&n) {
+            None => vec![n],
+            Some(ks) if ks.is_empty() => vec![n],
+            Some(ks) => {
+                let mut acc: Vec<Node> = Vec::new();
+                for &c in ks {
+                    if let Some(cd) = desc_leaves.get(&c) {
+                        acc.extend_from_slice(cd);
+                    }
+                }
+                acc.sort_unstable();
+                acc.dedup();
+                acc
+            }
+        };
+        desc_leaves.insert(n, set);
+    }
+    let join_ids = |v: &[Node]| -> String { v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") };
+    for &n in &nodes {
+        if n == root {
+            continue;
+        }
+        let dl = match desc_leaves.get(&n) {
+            Some(d) => d,
+            None => continue,
+        };
+        let sz = dl.len();
+        if sz == 0 || sz == total {
+            continue;
+        }
+        let half = total - sz;
+        let side: Vec<Node> = if sz < half {
+            dl.clone() // already sorted
+        } else if sz > half {
+            all_leaves.iter().copied().filter(|x| !dl.contains(x)).collect() // sorted (all_leaves sorted)
+        } else {
+            // Balanced: lex-min of own vs complement (both sorted), compared by joined id string — deterministic.
+            let own = dl.clone();
+            let comp: Vec<Node> = all_leaves.iter().copied().filter(|x| !dl.contains(x)).collect();
+            if join_ids(&own) <= join_ids(&comp) { own } else { comp }
+        };
+        result.insert(join_ids(&side));
+    }
+    result
+}
+
+/// §X4b port of `ts/diagnostics.ts robinsonFouldsDistance` (L133): the integer symmetric-difference count of
+/// the two trees' bipartition sets (each rooted at `canonical_root`).  `|bp1∖bp2| + |bp2∖bp1|`.
+fn robinson_foulds(t1: &Tree, t2: &Tree) -> usize {
+    let bp1 = bipartitions_leaf_id(t1);
+    let bp2 = bipartitions_leaf_id(t2);
+    let mut diff = 0usize;
+    for b in &bp1 {
+        if !bp2.contains(b) {
+            diff += 1;
+        }
+    }
+    for b in &bp2 {
+        if !bp1.contains(b) {
+            diff += 1;
+        }
+    }
+    diff
+}
+
+/// §X4b port of `ts/diagnostics.ts buildStructureSignatures` (L842) for ONE history: the topology split-set
+/// (`historySplits` = leaf-id bipartitions) + the aligned-pair set (per leaf-id pair `i<j`, the 1-indexed
+/// aligned residue positions from `BuildMSA`, keyed `"a,b:pa,pb"`).  Leaves = `h.seqs` keys sorted ascending
+/// (= TS `Array.from(h.seqs.keys()).sort()`).  The downstream reads only set membership/cardinality, so the
+/// key format is equivalence-invariant to TS.
+fn history_signature(h: &History) -> HistSig {
+    let topo = bipartitions_leaf_id(&h.tree);
+    let mut aln: FxHashSet<String> = FxHashSet::default();
+    if !h.tree.is_empty() {
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = postorder(&h.tree, root);
+        let msa = build_msa(h, root, &dir, &post);
+        let mut leaves: Vec<Node> = h.seqs.keys().copied().collect();
+        leaves.sort_unstable();
+        for i in 0..leaves.len() {
+            for j in (i + 1)..leaves.len() {
+                let a = leaves[i];
+                let b = leaves[j];
+                // 1-indexed running residue positions (ts extractAlignedPairs L191): posA/posB++ on presence,
+                // emit (posA,posB) when BOTH present in the column.
+                let mut pa = 0usize;
+                let mut pb = 0usize;
+                for col in &msa {
+                    let ha = col_get(col, a).is_some();
+                    let hb = col_get(col, b).is_some();
+                    if ha {
+                        pa += 1;
+                    }
+                    if hb {
+                        pb += 1;
+                    }
+                    if ha && hb {
+                        aln.insert(format!("{},{}:{},{}", a, b, pa, pb));
+                    }
+                }
+            }
+        }
+    }
+    HistSig { topo, aln }
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -15117,6 +15308,10 @@ impl EngineState {
         // (ESJD).  Pure read, no rng/state touched — matches ts/mcmc-runner.ts:4456 `currentLL+currentPrior`
         // (computed after selectMove, but selectMove doesn't change the state ⇒ computing it here is identical).
         let adapt_t_before = if self.adapt.is_some() { self.cur_ll + self.log_prior_full() } else { 0.0 };
+        // §X4b (mixed objective only): snapshot the PRE-move tree, so an accepted topology move's RF jump
+        // (pre vs post) can be scored (ts/mcmc-runner.ts:4621-4624 — `current` is still the old tree there).
+        let adapt_mixed = self.adapt.as_ref().map(|a| a.objective == 1).unwrap_or(false);
+        let adapt_pre_tree: Option<Tree> = if adapt_mixed { Some(self.history.tree.clone()) } else { None };
         let out = self.run_move();
         // Accumulate the per-axis acceptance window (κ=2, rate=3, r=4 ⇒ index 0/1/2).
         if out.0 == 2 || out.0 == 3 || out.0 == 4 {
@@ -15203,18 +15398,45 @@ impl EngineState {
         // retuned weights feed selectMove on the NEXT step.
         if self.adapt.is_some() {
             let dt = (self.cur_ll + self.log_prior_full()) - adapt_t_before;
-            let rebuilt = {
-                let adapt = self.adapt.as_mut().unwrap();
-                adapt.accumulate(out.0, dt);
-                if (iter + 1) % adapt.interval == 0 {
-                    adapt.reweight_boundary()
-                } else {
-                    None
-                }
+            // §X4b (mixed): RF² for an ACCEPTED topology move (pre vs post tree), computed BEFORE borrowing
+            // adapt mutably; + the current chain-state signature for the trace-ESS ring (pushed EVERY iter).
+            let rf_sq: Option<(u8, f64)> = if adapt_mixed && out.2 && self.adapt.as_ref().unwrap().is_topo_code(out.0) {
+                let pre = adapt_pre_tree.as_ref().unwrap();
+                let rf = robinson_foulds(pre, &self.history.tree);
+                Some((out.0, (rf * rf) as f64))
+            } else {
+                None
             };
-            if let Some(ws) = rebuilt {
-                for (code, w) in ws {
-                    self.set_move_weight(code, w);
+            let sig: Option<HistSig> = if adapt_mixed { Some(history_signature(&self.history)) } else { None };
+            {
+                let adapt = self.adapt.as_mut().unwrap();
+                adapt.accumulate(out.0, dt); // alignment-ESJD (both objectives)
+                if let Some((code, r2)) = rf_sq {
+                    adapt.accumulate_rf2(code, r2);
+                }
+                if let Some(s) = sig {
+                    adapt.push_sig(s);
+                }
+            }
+            if (iter + 1) % self.adapt.as_ref().unwrap().interval == 0 {
+                // objective:'esjd' ⇒ scores = the windowed ESJD; 'mixed' ⇒ the share-combined utility from
+                // the windowed trace-ESS (ts/mcmc-runner.ts:4838-4845).
+                let scores: Vec<f64> = if adapt_mixed {
+                    let (align_ess, topo_ess) = {
+                        let adapt = self.adapt.as_mut().unwrap();
+                        let win = adapt.hist_window.make_contiguous();
+                        windowed_structure_ess(win)
+                    };
+                    let adapt = self.adapt.as_ref().unwrap();
+                    mixed_adapt_scores(&adapt.esjd, &adapt.rf2, &adapt.prop, align_ess, topo_ess)
+                } else {
+                    self.adapt.as_ref().unwrap().esjd.clone()
+                };
+                let rebuilt = self.adapt.as_mut().unwrap().reweight_boundary(&scores);
+                if let Some(ws) = rebuilt {
+                    for (code, w) in ws {
+                        self.set_move_weight(code, w);
+                    }
                 }
             }
         }

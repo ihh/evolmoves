@@ -61,6 +61,7 @@ pub mod stockholm_annotations;
 pub mod smide_probspace_traceback;
 pub mod submat;
 pub mod tkf92;
+pub mod trace_diag;
 pub mod tree;
 
 #[cfg(feature = "wasm")]

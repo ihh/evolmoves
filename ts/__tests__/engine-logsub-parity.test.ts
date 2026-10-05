@@ -2325,6 +2325,117 @@ describe('§X4a (adaptive move weights, objective:esjd) — mixed-move chain == 
   });
 });
 
+// §X4b (adaptive move weights, objective:'mixed', task #95) — the SAME mixed-move chain under
+// `--adapt-objective mixed` == real runMCMC.  Unlike esjd (log-target jump² only — alignment-dominated),
+// mixed credits TOPOLOGY moves by their RF² tree-jump and scales each axis by 1/ESS (the windowed trace-ESS
+// bottleneck multiplier).  This exercises the whole §X4b diagnostics stack ported into the engine: leaf-id
+// bipartitions + robinson_foulds (per accepted topology move), build_msa aligned-pair + split signatures
+// (pushed to a 200-entry ring every iter), the Geyer distance_trace_ess, windowed_structure_ess, and
+// mixed_adapt_scores.  Every piece is pure f64/integer (no transcendentals), so a bit-identical chain PROVES
+// the diagnostics port (any ESS/RF ULP ⇒ different weights ⇒ selection desync).  PINS as §X4a; N=120 so the
+// ring fills past the 8-entry floor and ≥5 boundaries fire with a live (non-∞) ESS.
+describe('§X4b (adaptive move weights, objective:mixed) — mixed-move chain == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 8282, N = 120, INTERVAL = 20, GAIN = 0.4, EXP = 0.5;
+  const CODE_NAME: Record<number, string> = { 0: 'treeScale', 1: 'branchSlide', 5: 'alignBranch', 6: 'alignNode', 7: 'alignSubtree', 9: 'reattachMtm', 10: 'nni' };
+  async function runOne(cse: typeof CASES[number], objective: 'esjd' | 'mixed' | null) {
+    const h0 = cse.hist();
+    const rm = cse.rm();
+    const params: TKF92Params = { sub: rm, indel: INDEL };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params,
+      moveWeights: { treeScale: 1, branchSlide: 1, alignSubtree: 1, alignBranch: 1, alignNode: 1, reattachMtm: 1, nni: 1 },
+      reattachAttach: 'uniform',
+      subtreeExpansionProb: EXP,
+      bandWidth: Infinity, minimalRealignEnvelope: false, realignOnlyWhenNecessary: true, maxInternalSeqLenRatio: 2,
+      adaptMoveWeights: objective !== null, moveWeightAdaptObjective: objective ?? 'esjd', moveWeightAdaptInterval: INTERVAL, moveWeightAdaptGain: GAIN, moveWeightAdaptCount0: 0,
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect(rec.length).toBe(N);
+    const { q, pi } = qFlatAndPi(rm);
+    const adaptJson = objective === null ? '' : JSON.stringify({ objective, interval: INTERVAL, gain0: GAIN, count0: 0 });
+    const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+      1, 1, 0.1, 0, 0, 0, 0, 0,
+      1, 1, 1, EXP,
+      0, 2, Infinity, Infinity,
+      1, 4, 1, 0,
+      1, 0, true,
+      '', '', ''];
+    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adaptJson)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_pairwise: [number, number, number[][]][];
+      final_move_weights?: [number, number][];
+      move_weight_adapt_count?: number;
+    };
+    expect(out.trace.length).toBe(N);
+    const mtName = (t: number) => CODE_NAME[t] ?? 'termOperator';
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+    const counts: Record<string, number> = {};
+    for (let i = 0; i < N; i++) {
+      const nm = mtName(out.trace[i].move_type);
+      if (nm !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      counts[nm] = (counts[nm] ?? 0) + 1;
+      if (out.trace[i].accepted) nAcc++;
+    }
+    let pwMismatch = 0;
+    for (const [lo, hi, pairs] of out.final_pairwise) {
+      const al = result.finalHistory.pairwise.get(lo, hi);
+      const tsPairs = al ? al.getPairs() : [];
+      if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+    }
+    const fw = JSON.stringify((out.final_move_weights ?? []).map(([c, w]) => [CODE_NAME[c], w]));
+    return { maxHR, mtMismatch, accMismatch, pwMismatch, nAcc, counts, fw, result, out };
+  }
+  for (const cse of CASES) {
+    test(`adaptMoveWeights=true (mixed): ${cse.name} matches runMCMC (diagnostics + adapted weights bit-identical)`, async () => {
+      const r = await runOne(cse, 'mixed');
+      const adaptCount = r.out.move_weight_adapt_count ?? -1;
+      // eslint-disable-next-line no-console
+      console.log(`[X4b-mixed ${cse.name}] N=${N} acc=${r.nAcc} mtMismatch=${r.mtMismatch} accMismatch=${r.accMismatch} maxHRΔ=${r.maxHR.toExponential(2)} pwMismatch=${r.pwMismatch} adaptCount=${adaptCount} tsAdaptCount=${r.result.moveWeightAdaptCount}`);
+      expect(r.mtMismatch).toBe(0);
+      expect(r.accMismatch).toBe(0);
+      expect(r.maxHR).toBe(0);          // §X4b: the engine's RF/ESS/mixed-score diagnostics match TS bit-for-bit (canary if not)
+      expect(r.pwMismatch).toBe(0);
+      expect(adaptCount).toBe(r.result.moveWeightAdaptCount);
+      const tsW = r.result.finalMoveWeights as Map<string, number> | undefined;
+      expect(tsW).toBeDefined();
+      for (const [code, w] of r.out.final_move_weights ?? []) {
+        expect(tsW!.get(CODE_NAME[code])).toBe(w);   // bit-exact adapted mwCur
+      }
+    });
+  }
+  // NON-VACUITY: 'mixed' DIFFERS from 'esjd' on the SAME seed/fixture (the RF²/ESS credit reshapes the
+  // within-class mix differently than the log-target ESJD) — so the §X4b diagnostics path is actually
+  // exercised, not a dead branch that collapses to esjd.  BOTH objectives match runMCMC bit-for-bit, and
+  // adaptation fired for both.
+  test('NON-VACUITY: objective mixed differs from esjd (and both match runMCMC)', async () => {
+    const cse = CASES[2]; // protein-8 (topology moves accept + change the tree ⇒ RF² fires)
+    const mixed = await runOne(cse, 'mixed');
+    const esjd = await runOne(cse, 'esjd');
+    const mAdapt = mixed.out.move_weight_adapt_count ?? 0, eAdapt = esjd.out.move_weight_adapt_count ?? 0;
+    // eslint-disable-next-line no-console
+    console.log(`[X4b-nonvac protein-8] mixedAdapt=${mAdapt} esjdAdapt=${eAdapt} mixedW=${mixed.fw} esjdW=${esjd.fw} weightsDiffer=${mixed.fw !== esjd.fw}`);
+    expect(mixed.maxHR).toBe(0); expect(esjd.maxHR).toBe(0);
+    expect(mixed.mtMismatch).toBe(0); expect(esjd.mtMismatch).toBe(0);
+    expect(mixed.accMismatch).toBe(0); expect(esjd.accMismatch).toBe(0);
+    expect(mAdapt).toBeGreaterThan(0); expect(eAdapt).toBeGreaterThan(0);
+    expect(mixed.fw).not.toBe(esjd.fw); // the mixed RF²/ESS objective produced a different within-class mix
+  });
+});
+
 // P2 (align-move groundwork) — the per-position log-profile (PSWM) at a node, the
 // emission profile AlignNodes/SplitAndAlign feed to the SMIDE Forward.  gap B in the
 // port plan: the whole-sequence endpoint-profile assembly (logHistoryRootPSWM) — no Rust
