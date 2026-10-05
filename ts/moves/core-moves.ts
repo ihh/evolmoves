@@ -296,7 +296,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: ctx.pendantTries, pendant: 'inherited', attach: 'uniform',
                   dated: { ucln: ctx.uclnHyper!, reach: ctx.slideReach,
-                           attachLikelihood: ctx.config.reattachAttach === 'likelihood' ? { beta: ctx.config.reattachAttachBeta ?? 1 } : undefined } },
+                           attachLikelihood: ctx.config.reattachAttach === 'likelihood' ? { beta: ctx.config.reattachAttachBeta ?? 0.1 } : undefined } },
                 ctx.currentExtra, ctx.terms,
             );
         },
@@ -310,7 +310,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'uniform',
                   dated: { ucln: ctx.uclnHyper!, reach: Infinity,
-                           attachLikelihood: ctx.config.reattachAttach === 'likelihood' ? { beta: ctx.config.reattachAttachBeta ?? 1 } : undefined } },
+                           attachLikelihood: ctx.config.reattachAttach === 'likelihood' ? { beta: ctx.config.reattachAttachBeta ?? 0.1 } : undefined } },
                 ctx.currentExtra, ctx.terms,
             );
         },
