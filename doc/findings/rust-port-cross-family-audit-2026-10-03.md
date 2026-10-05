@@ -153,6 +153,26 @@ for GY94, so the residual is a q-vs-scorer_q leak localised to the NN (adjacent-
 formula-reading can't find — it needs engine-component instrumentation (task #91). The §90A gate is
 `test.failing`; the prop_q fix is retained (correct, a real improvement). nniAlign is opt-in (default weight 0).
 
+**RESOLVED to EXACTLY 0.00e+0 (task #91 DONE, 2026-10-04, commit 739d8fb8) — the residual was a
+TEST-CONFIG OMISSION, NOT an engine bug (the retracted-divergence class, cf. §90A sibling
+`rust-port-realign-loghr-inf-divergence-2026-09-25.md`).** The predicted "q-vs-scorer_q leak" above was
+WRONG. Engine-component instrumentation (AlignNodes forward-INPUT bit-checksums both tiers — ckF64 = the
+rotate-left-XOR of the f64 bits, identical in Rust + TS — since reverted) proved EVERY input to
+`build_probspace_forward_matrix` bit-identical: `seqm`, `seqx`, `log_trans`, the `log_sub` M-emission,
+`log_ins`, `log_del`, AND `ell` — yet `logProb`/`logFwd` diverged 3.37e-3. Printing
+`forwardMatrix.constructor.name` + `JSON.stringify(envcoords)` on the TS side revealed the cause:
+`ProbspaceBackedForward` over `{"kind":"minimal-pins","pins":[[0,0]..[4,4]]}` (all columns pinned to the
+diagonal) — i.e. TS confined the realign forward to an F2.10 minimal-realign envelope while the engine ran
+the FULL forward. Root cause: the nniAlign move dispatch (`ts/moves/core-moves.ts`) reads
+`config.minimalRealignEnvelope ?? true`, so a `runMCMC` config that OMITS the field defaults it TRUE and
+pins; a real CLI run coerces the opt-in to FALSE (`run-analysis.ts`), and the engine deferred the F2.10
+minimal-env port (CLAUDE.md "Remaining P2"). FIX: the §90A gate pins `minimalRealignEnvelope: false` (the
+CLI default) ⇒ TS runs the full WASM forward (`envcoords=null`, `WasmBackedForward`) ⇒ bit-identical. The
+`test.failing` is now `test`; codon-4/6/8 all maxHRΔ=maxωΔ=maxBLΔ=0.00e+0, pwMismatch=0, non-vacuous. The
+#90A prop_q fix is correct and still exercised (base≠current ω; `realignOnlyWhenNecessary:false` forces the
+realign). LESSON (same as §A0 #23): a parity gate MUST pin every MCMCConfig field whose default the move
+dispatch resolves via `?? true/false`, else TS takes a non-CLI-default path the engine never implements.
+
 ### #90B — override substitution owner × +Γ/+I rate mixture (RESOLVED: REFUSE, Ian's decision, commit c2bb730f)
 Ian chose option (a) — refuse the combination (minimal, reversible). Added
 `conflictsWith:['gamma-rate-mixture','invariable-sites']` to the 10 override owners lacking it
