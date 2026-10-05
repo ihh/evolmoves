@@ -15,11 +15,13 @@ use crate::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
     FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
-use crate::envelope::{STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
+use crate::envelope::{make_alignment_banded_envelope, CoordEnvelope, Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
 use crate::matexp::ReversibleExp;
 use crate::rng::MersenneTwister;
-use crate::smide_probspace::build_probspace_forward_matrix;
+use crate::smide_probspace::{
+    build_probspace_forward_matrix, build_probspace_forward_matrix_enveloped, ProbspaceForwardMatrix,
+};
 use crate::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob, tkf92_triad_log_transition};
 use crate::tree::{
     anc, canonical_root, degree, desc, directed_topology, get_tree_nodes, make_branch_key,
@@ -7574,6 +7576,63 @@ fn smide_traceback<R: FnMut() -> f64, F: Fn(usize, usize, u8) -> f64>(
 /// Returns `(state_path, logProb = sampler density, logFwdMarginal = Forward total)`.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
+/// §X1 banded envelope: `Some(CoordEnvelope)` when `band_width` is finite (the AlignmentBandedEnvelope
+/// centered on the `guide_pairs` m→x alignment), `None` at `Infinity` (⇒ the FULL forward, byte-identical
+/// to the pre-§X1 engine).  Mirrors `ts/history.ts MakeEnvelope`'s `K !== Infinity` branch.  The guide
+/// pairs are `[mPos, xPos]` with m on the x-axis (Lx = seqm.len) and x on the y-axis (Ly = seqx.len), so
+/// `pair_xs = m-positions`, `pair_ys = x-positions` (the axis-orientation landmine).
+fn band_env(seqm_len: usize, seqx_len: usize, guide_pairs: Option<&[[usize; 2]]>, band_width: f64) -> Option<CoordEnvelope> {
+    if !band_width.is_finite() {
+        return None;
+    }
+    let guide = guide_pairs.expect("banded realign forward requires a guide pair (band center)");
+    let pair_xs: Vec<u32> = guide.iter().map(|p| p[0] as u32).collect();
+    let pair_ys: Vec<u32> = guide.iter().map(|p| p[1] as u32).collect();
+    Some(make_alignment_banded_envelope(
+        seqm_len as u32, seqx_len as u32, 5, STATE_D, &pair_xs, &pair_ys, band_width.round() as u32,
+    ))
+}
+
+/// Build the SMIDE probspace Forward matrix, banded when `band_env` is `Some` (§X1) else full.  One place
+/// so the `_enveloped` vs full dispatch (and the arg order) can't drift between the sampler and the
+/// reverse-density scorer.
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::ptr_arg)]
+fn build_fwd_matrix(
+    log_trans: &[[f64; 5]; 5], log_sub: &[f64], log_ins: &[f64], log_del: &[f64],
+    seqm: &Vec<Vec<f64>>, seqx: &Vec<Vec<f64>>, aug: usize, a: usize, env: Option<&CoordEnvelope>,
+) -> ProbspaceForwardMatrix {
+    match env {
+        Some(e) => build_probspace_forward_matrix_enveloped(log_trans, log_sub, log_ins, log_del, seqm, seqx, aug, a, e),
+        None => build_probspace_forward_matrix(log_trans, log_sub, log_ins, log_del, seqm, seqx, aug, a),
+    }
+}
+
+/// §X1 reverse-path membership guard (port of `ts/mcmc.ts logAlignNodesProb` L704-714): when a confining
+/// band is active, a matched-reverse path `phi_mx` that EXITS the band must score density 0 (`−∞`) or
+/// detailed balance breaks.  Walk the path advancing (gx,gy) per state (M⇒both, I⇒gy, D⇒gx; S/E skip) and
+/// check `env.visits` AFTER each increment.  Returns `true` iff every visited cell is in-band.  No-op (true)
+/// when `env` is `None` (`band_width = Infinity`) — which is why the full-envelope engine needs no guard.
+fn reverse_path_in_band(env: Option<&CoordEnvelope>, phi_mx: &[u8]) -> bool {
+    let e = match env {
+        Some(e) => e,
+        None => return true,
+    };
+    let (mut gx, mut gy): (u32, u32) = (0, 0);
+    for &st in phi_mx {
+        match st {
+            ST_M => { gx += 1; gy += 1; }
+            ST_I => { gy += 1; }
+            ST_D => { gx += 1; }
+            _ => continue, // S / E carry no cell
+        }
+        if !e.visits(gx, gy, st) {
+            return false;
+        }
+    }
+    true
+}
+
 fn align_nodes<R: FnMut() -> f64>(
     hm: &History, m: Node, hx: &History, x: Node, ell: f64,
     q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
@@ -7582,6 +7641,10 @@ fn align_nodes<R: FnMut() -> f64>(
     // `AlignNodes(...,edgePeel,u)`.  `None` ⇒ the exact peel (every non-reattach caller ⇒ byte-identical).
     seqm_override: Option<&[Vec<f64>]>,
     table: &ObsTable,
+    // §X1: the band center (m→x guide alignment, `[mPos,xPos]`) + `band_width` (Infinity ⇒ full envelope ⇒
+    // byte-identical to pre-§X1).  `guide_pairs` must be `Some` whenever `band_width` is finite.
+    guide_pairs: Option<&[[usize; 2]]>,
+    band_width: f64,
     rng: &mut R,
 ) -> (Vec<u8>, f64, f64) {
     let a = pi.len();
@@ -7602,7 +7665,8 @@ fn align_nodes<R: FnMut() -> f64>(
     // (`smideProbspaceForwardFull`).  The traceback walks it via `get_log_f`, so the sampled
     // path AND its conditional density are bit-identical to TS (was the log-space `new_blocky`,
     // ~1.8e-15 off).  FULL envelope (no `env` needed).  bs=A (single) / bs=A per class (mix).
-    let matrix = build_probspace_forward_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, a);
+    let env = band_env(lm, lxx, guide_pairs, band_width);
+    let matrix = build_fwd_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, a, env.as_ref());
     let (path, log_prob) = smide_traceback(|i, j, s| matrix.get_log_f(i, j, s), lm, lxx, &log_trans, rng);
     let log_fwd = matrix.get_log_forward();
     (path, log_prob, log_fwd)
@@ -7648,6 +7712,9 @@ fn log_align_nodes_prob(
     // `logAlignNodesProb(...,edgePeel,u)`); `None` ⇒ exact peel (byte-identical).
     seqm_override: Option<&[Vec<f64>]>,
     table: &ObsTable,
+    // §X1: SAME band center + band_width as the `align_nodes` sampler (the DB firewall) — Infinity ⇒ full.
+    guide_pairs: Option<&[[usize; 2]]>,
+    band_width: f64,
 ) -> f64 {
     let a = pi.len();
     // Aug alphabet + block size (trivial ⇒ aug=A, bs=A ⇒ the dense single-class path).  The x_odds
@@ -7664,10 +7731,16 @@ fn log_align_nodes_prob(
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
     let lm = seqm.len();
     let lxx = seqx.len();
+    let env = band_env(lm, lxx, guide_pairs, band_width);
+    // §X1 reverse membership guard (ts/mcmc.ts logAlignNodesProb L704-714): a matched-reverse path that
+    // EXITS a confining band scores density 0 (`−∞`) or DB breaks.  No-op at Infinity (env None).
+    if !reverse_path_in_band(env.as_ref(), phi_mx) {
+        return NEG_INF;
+    }
     // PROBSPACE internal Forward (`get_log_f(Lm,Lx,E)` = log_forward_internal) — matches TS's
     // probspace `getLogF(Lm,Lx,E)` bit-for-bit, keeping this reverse-density scorer == the
     // `align_nodes` sampler (the DB firewall) now that BOTH read the probspace matrix.
-    let matrix = build_probspace_forward_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, bs);
+    let matrix = build_fwd_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, bs, env.as_ref());
     let internal_log_fwd = matrix.get_log_f(lm, lxx, STATE_E);
 
     let log_trans_prob = log_path_trans_prob(&log_trans, phi_mx);
@@ -8549,6 +8622,9 @@ fn prune_graft_align_forward(
     // ⇒ Mode-1 free-branch-length (byte-identical to every existing caller: reattachMtm/pruneGraft/nni).
     mode2: Option<(f64, f64)>,
     indel_factor: &IndelFactor,
+    // §X1 finite band (Infinity ⇒ full ⇒ byte-identical).  The realign guide MSA + relay endpoint are
+    // built per direction below (fwd on history_ik, rev on h_prime).
+    band_width: f64,
 ) -> PgaBreakdown {
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
@@ -8616,16 +8692,36 @@ fn prune_graft_align_forward(
     };
     // SplitAndAlign: insert m on (l,n) + re-sample the pendant (m,x).  Returns the two midpoint paths,
     // the pendant path, h', and (logProbSplit=mid+align, logProbMidFwd=mid, logProbAlignFwd=align).
+    // §X1 FWD band: guide MSA = BuildMSA(history) [the BASE history — TS pruneGraftAlignForward's
+    // guideMSA=BuildMSA(history), ts/mcmc.ts:2567; x is present here for GetPair(k,x), unlike history_ik
+    // which has x removed], relay = nearFarEndpoints(history, x, l, n).0.  Built only when banding.
+    let (relay_fwd, guide_msa_fwd): (Option<Node>, Vec<Vec<(Node, usize)>>) = if band_width.is_finite() {
+        let r = canonical_root(&history.tree);
+        let d = directed_topology(&history.tree, r);
+        let p = postorder(&history.tree, r);
+        (Some(near_far_endpoints(&history.tree, x, l, n).0), build_msa(history, r, &d, &p))
+    } else {
+        (None, Vec::new())
+    };
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
-        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), table);
+        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), table, relay_fwd, &guide_msa_fwd, band_width);
 
     // Reverse: phi_ik = compose(i→j, j→k); logSplitAndAlignProbDecomposed on the base history.
     let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
     let psi_jk = sampled.get(&make_branch_key(j, k)).unwrap();
     let psi_jx = sampled.get(&make_branch_key(j, x)).unwrap();
     let phi_ik = compose_smide_state_paths(psi_ij, psi_jk);
+    // §X1 REV band: guide MSA = BuildMSA(h_prime), relay = nearFarEndpoints(h_prime, x, i, k).0.
+    let (relay_rev, guide_msa_rev): (Option<Node>, Vec<Vec<(Node, usize)>>) = if band_width.is_finite() {
+        let r = canonical_root(&h_prime.tree);
+        let d = directed_topology(&h_prime.tree, r);
+        let p = postorder(&h_prime.tree, r);
+        (Some(near_far_endpoints(&h_prime.tree, x, i, k).0), build_msa(&h_prime, r, &d, &p))
+    } else {
+        (None, Vec::new())
+    };
     let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
-        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table);
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table, relay_rev, &guide_msa_rev, band_width);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
     let dir_l = directed_topology(&h_prime.tree, l);
@@ -8801,7 +8897,7 @@ pub fn engine_prune_graft_align_forward(
 ) -> String {
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &IndelFactor::Rates { lambda, mu, r: r_frag });
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &IndelFactor::Rates { lambda, mu, r: r_frag }, f64::INFINITY);
     pga_breakdown_json(&bd)
 }
 
@@ -9396,6 +9492,12 @@ fn split_and_align<R: FnMut() -> f64>(
     // Dated always uses `use_edge_peel=false`, so the `l_lm/t_ln` edge-peel branch never reads this t_ln.
     l_mn_override: Option<f64>,
     table: &ObsTable,
+    // §X1 band (port of MakePairGuide): relay endpoint `k` (None ⇒ the legacy `bl(l,m)<bl(m,n)?l:n` pick),
+    // the guide MSA (BuildMSA of the realign history, for GetPair(k,x)), and band_width (Infinity ⇒ full
+    // ⇒ byte-identical; the guide is only built/used when finite, so callers may pass an empty guide_msa).
+    relay_k: Option<Node>,
+    guide_msa: &[Vec<(Node, usize)>],
+    band_width: f64,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>, History, f64, f64, f64) {
     // Mode-1: `t_ln` = the ORIGINAL (l,n) length; `t_mn = t_ln − l_lm`.  DATED (mode-2): `t_mn = l_mn`
     // DIRECTLY (the independently clock-rated (m,n) half) — NOT `(l_lm+l_mn)−l_lm` (a ULP-lossy round-trip
@@ -9417,7 +9519,15 @@ fn split_and_align<R: FnMut() -> f64>(
     } else {
         None
     };
-    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, rng);
+    // §X1 band center = MakePairGuide's α_mx = (m→k pairwise in h_m) ∘ GetPair(guide_msa, k, x), relay
+    // k = relay_k ?? (bl(l,m)<bl(m,n)?l:n).  Built only when banding (Infinity ⇒ None ⇒ full ⇒ byte-identical).
+    let guide = if band_width.is_finite() {
+        let k_relay = relay_k.unwrap_or(if l_lm < t_mn { l } else { n });
+        Some(compose_pairwise(&oriented_pairs(&h_m, make_branch_key(m, k_relay), m), &get_pair(guide_msa, k_relay, x)))
+    } else {
+        None
+    };
+    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, guide.as_deref(), band_width, rng);
     let a_mx = state_path_to_pair_align(&phi_mx); // m→x
     let h_mx = add_branch(m, x, &h_m, h_x, l_mx, a_mx);
     (phi_lm, phi_mn, phi_mx, h_mx, log_mid + log_align, log_mid, log_align)
@@ -9438,11 +9548,23 @@ fn log_split_and_align_prob(
     // `logSplitAndAlignProbDecomposed(...,revPeel,uRev)`.  false ⇒ exact peel ⇒ byte-identical.
     use_edge_peel: bool,
     table: &ObsTable,
+    // §X1 band: SAME MakePairGuide relay recipe as the forward, on this (reverse) frame — see split_and_align.
+    relay_k: Option<Node>,
+    guide_msa: &[Vec<(Node, usize)>],
+    band_width: f64,
 ) -> (f64, f64, f64) {
     let t_lm = *history_0.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
     let t_mn = *history_0.branch_length.get(&make_branch_key(m, n)).unwrap_or(&0.0);
     let log_mid = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, psi_lm, psi_mn);
     let (hm, hx, l_mx) = delete_branch(history_0, m, x);
+    // §X1 reverse band center = (m→k pairwise in history_0) ∘ GetPair(guide_msa, k, x), k = relay_k ??
+    // (bl(l,m)<bl(m,n)?l:n).  Only when banding (Infinity ⇒ None ⇒ full ⇒ byte-identical).
+    let guide = if band_width.is_finite() {
+        let k_relay = relay_k.unwrap_or(if t_lm < t_mn { l } else { n });
+        Some(compose_pairwise(&oriented_pairs(history_0, make_branch_key(m, k_relay), m), &get_pair(guide_msa, k_relay, x)))
+    } else {
+        None
+    };
     // usePeel: m's seqm from the edge peel of (l,n) on the contracted tree (m merged out of `hm`), at
     // u = t_lm/(t_lm+t_mn).  Applied to `hm` (the pendant-deleted history) exactly as TS applies
     // midpointColumnPSWMForSplitFromPeel to `history_m` (DeleteBranch(m,x,history)).
@@ -9457,7 +9579,7 @@ fn log_split_and_align_prob(
     } else {
         None
     };
-    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table);
+    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, guide.as_deref(), band_width);
     (log_mid + log_align, log_mid, log_align)
 }
 
@@ -9599,6 +9721,7 @@ fn align_branch_move(
     // the prior args are inert (kept for a uniform move-fn signature).  cur_ll is the LIKELIHOOD.
     _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
+    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
     let branches = canonical_sorted_branches(history);
@@ -9625,12 +9748,15 @@ fn align_branch_move(
         return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
     }
     // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).
+    // §X1 DEG band center: fwd = the pre-delete (u,v) pairwise (u→v); rev = the just-sampled fwd path.
+    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
     let (hm, hx, ell) = delete_branch(history, u, v);
     // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).  Proposal density
     // uses the BASE generator (scorer_q) = TS's params.sub (see the fn-doc note).
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, &mut || child.random());
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, guide_fwd.as_deref(), band_width, &mut || child.random());
     // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table);
+    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, guide_rev.as_deref(), band_width);
     // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
@@ -9672,6 +9798,7 @@ fn align_branch_move_mixdom(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     md: &mut MixDomResident, q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
     caps: CapCfg, table: &ObsTable,
+    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
     let branches = canonical_sorted_branches(history);
@@ -9689,10 +9816,12 @@ fn align_branch_move_mixdom(
     {
         return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
     }
+    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
     let (hm, hx, ell) = delete_branch(history, u, v);
     // AlignNodes fwd/rev — the DECOUPLED base generator (q/pi, trivial mix); scores the realign proposal.
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, &mut || child.random());
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table);
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, guide_fwd.as_deref(), band_width, &mut || child.random());
+    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table, guide_rev.as_deref(), band_width);
     let new_pairs = state_path_to_pair_align(&phi_mx);
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, new_pairs.clone());
@@ -9755,8 +9884,16 @@ fn align_node_move(
     // unchanged ⇒ `newPrior − curPrior = 0` exactly; the prior args are inert.  cur_ll = LIKELIHOOD.
     _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
+    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
+    // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
+    let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
+        let r = canonical_root(&h.tree);
+        let d = directed_topology(&h.tree, r);
+        let p = postorder(&h.tree, r);
+        build_msa(h, r, &d, &p)
+    };
     // 1. Pick a degree-3 node m (canonical ascending), 1 child draw.
     let mut internal: Vec<Node> =
         get_tree_nodes(&history.tree).into_iter().filter(|&n| degree(n, &history.tree) == 3).collect();
@@ -9803,14 +9940,21 @@ fn align_node_move(
     let history_ln = merge_branches(a, m, bn, &h_after_del_mc); // (a,m)+(m,b) → (a,b)
     let (history_flat, hx_b, l_ab) = delete_branch(&history_ln, a, bn); // a-side + b-side
     // 4a. Rewind DEG (x=b, m'=a): AlignNodes(a, b) on the flat history.
-    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, &mut || child.random());
-    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table);
+    // §X1 DEG band center: fwd = the OLD (a,b) composed path; rev = the just-sampled fwd path.
+    let g_deg_fwd = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_ab)) } else { None };
+    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, g_deg_fwd.as_deref(), band_width, &mut || child.random());
+    let g_deg_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_ab_new)) } else { None };
+    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, g_deg_rev.as_deref(), band_width);
     let history_prime1 = add_branch(a, bn, &history_flat, &hx_b, l_ab, state_path_to_pair_align(&phi_ab_new));
     // 4b. Rewind STD (x=c, l=a,m,n=b): SplitAndAlign inserts m on (a,b), attaches c.  Proposal density
     // over the BASE generator (scorer_q); target (new_ll) over the current q.
+    // §X1 STD band: relay_k None (rewindIterStd's legacy bl pick); fwd guide_msa = BuildMSA(original
+    // history), rev guide_msa = BuildMSA(h_mx) [the fwd-realigned history] — TS's per-direction guideMSA.
+    let g_std_fwd = if band_width.is_finite() { bmsa(history) } else { Vec::new() };
     let (_phi_am_new, _phi_mb_new, _phi_mc_new, h_mx, log_h1_std, _, _) =
-        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, None, table);
-    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, table);
+        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, None, table, None, &g_std_fwd, band_width);
+    let g_std_rev = if band_width.is_finite() { bmsa(&h_mx) } else { Vec::new() };
+    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, table, None, &g_std_rev, band_width);
     // 5. Reverse SamplePaths density on the rebuilt history, using the post-rebuild paths.
     let post_rebuild: Vec<(BranchKey, Vec<u8>)> = vec![
         (make_branch_key(a, m), _phi_am_new),
@@ -9851,6 +9995,9 @@ struct AsSplit {
     history_x: History,
     l_lm: f64,
     l_mx: f64,
+    // §X1 DEG band center: the (m,x) pairwise captured at delete time (TS DeleteBranch's a_mx), used as the
+    // DEG-rewind forward guide.  Unused by STD iters + at Infinity.
+    a_mx: Vec<[usize; 2]>,
 }
 
 /// Port of `ts/mcmc.ts AlignSubtreeRecordSplits` (general N-iter peel): pop each ordered leaf `x`,
@@ -9877,6 +10024,7 @@ fn align_subtree_record_splits(
             .into_iter()
             .filter(|&c| c != x && region.contains(&c))
             .collect();
+        let a_mx = oriented_pairs(&cur, make_branch_key(m, x), m); // §X1 DEG band center (pre-delete m→x)
         let (h_post_del, hx, l_mx) = delete_branch(&cur, m, x);
         if sibs.len() == 1 {
             let n = sibs[0];
@@ -9890,10 +10038,10 @@ fn align_subtree_record_splits(
             let phi_mn = sampled.get(&make_branch_key(m, n)).cloned().unwrap_or_default();
             let phi_ln = compose_smide_state_paths(&phi_lm, &phi_mn);
             sampled.insert(make_branch_key(l, n), phi_ln);
-            splits.push(AsSplit { l, m, n, x, history_0: cur.clone(), history_x: hx, l_lm: llm, l_mx });
+            splits.push(AsSplit { l, m, n, x, history_0: cur.clone(), history_x: hx, l_lm: llm, l_mx, a_mx });
             cur = history_ln;
         } else if sibs.is_empty() {
-            splits.push(AsSplit { l: AS_BOT, m, n: AS_BOT, x, history_0: cur.clone(), history_x: hx, l_lm: 0.0, l_mx });
+            splits.push(AsSplit { l: AS_BOT, m, n: AS_BOT, x, history_0: cur.clone(), history_x: hx, l_lm: 0.0, l_mx, a_mx });
             cur = h_post_del;
         } else {
             return (splits, cur); // non-peripheral root — unsupported (SampleSubtree never does this)
@@ -9912,7 +10060,18 @@ fn align_subtree_rewind_splits(
     // `q`/`pi` here score the align PROPOSAL density — so the caller passes the BASE `scorer_q`/`scorer_pi`
     // (= TS `params.sub`), NOT the resident/current generator.  See the note on `align_branch_move`.
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, child: &mut MersenneTwister, table: &ObsTable,
+    // §X1: the SHARED fwd guide MSA = BuildMSA(move-input history) [TS AlignSubtree's guideMSA, used for
+    // every STD fwd iter], + band_width (Infinity ⇒ full ⇒ byte-identical; empty guide_msa_shared then).
+    guide_msa_shared: &[Vec<(Node, usize)>],
+    band_width: f64,
 ) -> (History, f64, f64, FxHashMap<BranchKey, Vec<u8>>) {
+    // §X1 per-iter guide-MSA builder (canonical root): rev STD uses BuildMSA(h_mx) per TS.
+    let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
+        let r = canonical_root(&h.tree);
+        let d = directed_topology(&h.tree, r);
+        let p = postorder(&h.tree, r);
+        build_msa(h, r, &d, &p)
+    };
     let mut history_prime = history_flat;
     let mut post_rebuild: FxHashMap<BranchKey, Vec<u8>> = sampled.clone();
     let mut log_hr = 0.0f64;
@@ -9924,12 +10083,15 @@ fn align_subtree_rewind_splits(
             let (phi_lm, phi_mn, phi_mx, h_mx, log_h1, _, _) = split_and_align(
                 &mut || child.random(), split.l, split.m, split.n, split.x, &history_prime, &split.history_x,
                 &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag, mix, false, None, table,
+                None, guide_msa_shared, band_width, // §X1 STD fwd: legacy relay + shared guide MSA
             );
             let psi_lm = sampled.get(&make_branch_key(split.l, split.m)).cloned().unwrap_or_default();
             let psi_mn = sampled.get(&make_branch_key(split.m, split.n)).cloned().unwrap_or_default();
             let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
+            let g_std_rev = if band_width.is_finite() { bmsa(&h_mx) } else { Vec::new() }; // §X1 rev: BuildMSA(h_mx)
             let (log_h2, _, _) = log_split_and_align_prob(
                 split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag, mix, false, table,
+                None, &g_std_rev, band_width,
             );
             log_hr += log_h2 - log_h1;
             sum_log_h1 += log_h1;
@@ -9940,12 +10102,15 @@ fn align_subtree_rewind_splits(
         } else {
             // DEG
             let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
+            // §X1 DEG band center: fwd = the stored a_mx (pre-delete m→x); rev = the just-sampled fwd path.
+            let g_deg_fwd = if band_width.is_finite() { Some(split.a_mx.clone()) } else { None };
             let (phi_mx, log_h1, _) = align_nodes(
                 &history_prime, split.m, &split.history_x, split.x, split.l_mx, q, pi, lambda, mu, r_frag, mix,
-                None, table, &mut || child.random(),
+                None, table, g_deg_fwd.as_deref(), band_width, &mut || child.random(),
             );
             let (hm0, hx0, _) = delete_branch(&split.history_0, split.m, split.x);
-            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag, mix, None, table);
+            let g_deg_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag, mix, None, table, g_deg_rev.as_deref(), band_width);
             log_hr += log_h2 - log_h1;
             sum_log_h1 += log_h1;
             let a_mx = state_path_to_pair_align(&phi_mx);
@@ -9967,6 +10132,7 @@ fn align_subtree_move(
     // Realign preserves tree/branch-lengths/params ⇒ `newPrior − curPrior = 0` exactly; prior args inert.
     q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
+    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
@@ -9996,8 +10162,17 @@ fn align_subtree_move(
     }
     let mut sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
     let (splits, history_flat) = align_subtree_record_splits(&region, filtered, root, history, &mut sampled);
+    // §X1 shared fwd guide MSA = BuildMSA(move-input history) [TS AlignSubtree guideMSA]; empty at Infinity.
+    let guide_msa_shared: Vec<Vec<(Node, usize)>> = if band_width.is_finite() {
+        let r = canonical_root(&history.tree);
+        let d = directed_topology(&history.tree, r);
+        let p = postorder(&history.tree, r);
+        build_msa(history, r, &d, &p)
+    } else {
+        Vec::new()
+    };
     let (history_prime, log_proposal_ratio, sum_log_h1, post_rebuild) =
-        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, child, table);
+        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, child, table, &guide_msa_shared, band_width);
     // Reverse SamplePaths density on the rebuilt history for the region branches.
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
@@ -10174,7 +10349,7 @@ pub fn engine_log_align_nodes_prob(
         Ok(d) => History::from_data(&d),
         Err(_) => return f64::NAN,
     };
-    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default())
+    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), None, f64::INFINITY)
 }
 
 /// WASM/native entry: run `align_nodes` on two serialized sub-histories with a fresh
@@ -10195,7 +10370,7 @@ pub fn engine_align_nodes(
     };
     let mut rng = MersenneTwister::new(seed);
     let (path, log_prob, log_fwd) =
-        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), &mut || rng.random());
+        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), None, f64::INFINITY, &mut || rng.random());
     #[derive(Serialize)]
     struct Out {
         path: Vec<u8>,
@@ -13134,6 +13309,7 @@ fn reattach_mtm_move(
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
     k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>, table: &ObsTable,
     indel_factor: &IndelFactor,
+    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     const MT: u8 = 9; // reattachMtm move-type code
     // Attachment selection: uniform (config default) or likelihood-weighted ∝exp(β·carried-logSub)
@@ -13181,7 +13357,7 @@ fn reattach_mtm_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width);
         let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
@@ -13244,7 +13420,7 @@ fn reattach_mtm_move(
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width);
         let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
@@ -13314,7 +13490,8 @@ fn dated_wrapper(times: &FxHashMap<Node, f64>, rates: &FxHashMap<BranchKey, f64>
 /// reverse-reachability guard. Carried-CLV fast paths OFF for dated (scorer=None, use_edge_peel=false);
 /// the dated prior is `mode2_log_prior` (tree-prior + UCLN) over the candidate's re-keyed times/rates.
 #[allow(clippy::too_many_arguments)]
-fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, k_tries: usize, reach: f64, attach_likelihood: Option<f64>, table: &ObsTable, mt: u8, indel_factor: &IndelFactor, param_prior_const: f64, bl_rate: Option<f64>) -> (u8, f64, bool) {
+#[allow(clippy::too_many_arguments)]
+fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, k_tries: usize, reach: f64, attach_likelihood: Option<f64>, table: &ObsTable, mt: u8, indel_factor: &IndelFactor, param_prior_const: f64, bl_rate: Option<f64>, band_width: f64) -> (u8, f64, bool) {
     let base = mode2.clone(); // snapshot for reads (times/rates/root/clock hyper); mutate `mode2` on accept only
     let root = base.root;
     // (1) prune node j — canonical internal non-root degree≥3 — DRAW 1.
@@ -13376,7 +13553,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     let mut fwd_extras: Vec<(FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
         let (l_lm, l_mx, l_mn, l_ik, log_q, log_q_tilde, nt, nr) = dated_wrapper(&base.node_times, &base.clock_rates, base.clock_log_mean, base.clock_log_sd, i, j, k, x, l, n, child);
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)), indel_factor);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)), indel_factor, band_width);
         let prior_prime = if bd.valid {
             let mut cm = base.clone();
             cm.node_times = nt.clone();
@@ -13448,7 +13625,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let (l_lm_r, l_mx_r, l_mn_r, l_ik_r, log_q_r, log_q_tilde_r, ntr, nrr) = dated_wrapper(&new_times, &new_rates, base.clock_log_mean, base.clock_log_sd, ir, j, kr, x, lr, nr, child);
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)), indel_factor);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)), indel_factor, band_width);
         let prior_prime_r = if bd_r.valid {
             let mut cm = base.clone();
             cm.node_times = ntr;
@@ -13630,6 +13807,7 @@ fn nni_move_impl(
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, realign: bool,
     realign_only_when_necessary: bool, table: &ObsTable,
     indel_factor: &IndelFactor,
+    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
@@ -13653,7 +13831,7 @@ fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor)
     };
@@ -13832,6 +14010,9 @@ pub struct EngineState {
     /// pendant homology is fully cross-topology-persistent.  (minimalRealignEnvelope Part-2 is still
     /// DEFERRED-BY-NAME — §15 NNI; its CLI default is false ⇒ full envelope, which is what we run.)
     realign_only_when_necessary: bool,
+    /// §X1 `bandWidth` (CLI `--band-width`, default Infinity ⇒ full envelope ⇒ byte-identical).  Finite ⇒
+    /// the realign/reattach SMIDE Forward runs an AlignmentBandedEnvelope centered on the per-move guide.
+    band_width: f64,
     /// Electric Monk (`--electric-monk`): the indel model is OFF ⇒ the resident `IndelFactor` is
     /// `ConstantZero` (logIndel ≡ 0) instead of `Rates`.  Chain-constant.  false ⇒ ordinary TKF92 indel.
     indel_off: bool,
@@ -13935,7 +14116,7 @@ impl EngineState {
         w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-        w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel,
+        w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, sub: SubModel,
         gtr: Option<GtrModel>, gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
         indel_off: bool,
         mixfrag: Option<crate::mixfrag::MixFragMixture>,
@@ -14216,6 +14397,7 @@ impl EngineState {
             w_nni,
             w_nnia,
             realign_only_when_necessary,
+            band_width,
             indel_off,
             mixfrag,
             caps,
@@ -14571,13 +14753,14 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
         let attach_likelihood = *attach_likelihood;
         let (w_nni, w_nnia) = (*w_nni, *w_nnia);
         let realign_only_when_necessary = *realign_only_when_necessary;
+        let band_width = *band_width;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
@@ -14971,7 +15154,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor, band_width);
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -14980,15 +15163,15 @@ impl EngineState {
             let mut child = MersenneTwister::new(seed);
             // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
             if let Some(md) = mixdom_term.as_mut() {
-                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table);
+                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, band_width);
             }
-            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
+            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor, band_width);
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor, band_width);
         }
         // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
         // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
@@ -15004,14 +15187,14 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor, band_width);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor, band_width);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
@@ -15059,7 +15242,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor);
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor, band_width);
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
@@ -15071,14 +15254,14 @@ impl EngineState {
             let mut child = MersenneTwister::new(seed);
             let m2 = mode2.as_mut().unwrap();
             let (k_tries, reach) = (m2.pendant_tries, m2.slide_reach);
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54, &indel_factor, param_prior_const, *bl_prior_rate);
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54, &indel_factor, param_prior_const, *bl_prior_rate, band_width);
         }
         acc_w += m2_tvs;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             let m2 = mode2.as_mut().unwrap();
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_const, *bl_prior_rate);
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_const, *bl_prior_rate, band_width);
         }
         // `term_axes` (the term-op selection pool) was built ABOVE, before `total` (#89C) — mirror TS
         // `selectMove`'s term-op pass EXACTLY: accumulate + first `sel < acc_w` wins, with a right-edge
@@ -17121,7 +17304,7 @@ pub fn engine_move_chain(
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel, gtr: Option<GtrModel>,
+    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, sub: SubModel, gtr: Option<GtrModel>,
     gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
     indel_off: bool,
     mixfrag: Option<crate::mixfrag::MixFragMixture>,
@@ -17136,7 +17319,7 @@ pub fn engine_move_chain(
     cmixture: Option<CMixtureResident>,
     mixdom_term: Option<MixDomResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);
