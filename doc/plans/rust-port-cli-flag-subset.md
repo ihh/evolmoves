@@ -43,8 +43,29 @@ CLI default** (the default selects the engine's existing hardcoded behavior).
   ObsTable, 3 tests @ exact 0.00e+0). 33 §X2 tests green; full suite no-regression (Infinity). One
   faithfulness fix en route (nni flankErode=0). Adversarial-review-gated (no reachable divergence; 2
   named coverage gaps [+I+Γ, GY94×minimal] CLOSED in-increment). Builds on §X1 envelope threading.
-- **§X3 (#94) — local envelope (`--local-envelope`).** The `uniformAdmissibleProposeEnvCoords` anchor-draw +
-  windowed realign + the `log q(env)` HR term, on alignSubtree. Builds on §X1.
+- **§X3 (#94) — local envelope (`--local-envelope`). ✓ DONE.** The F2.10 uniform-2-anchor env-coord
+  proposal on alignSubtree. A new LAST wasm arg `local_envelope` (false ⇒ byte-identical §X2). engine.rs:
+  `band_env` gains a `box_coords` BOX ARM (a `LocalAlignmentEnvelope` = inner `AlignmentBandedEnvelope` on the
+  sub-box + outer `StatePathEnvelope(MostProbableStatePath)`, built EVEN at bandWidth=Infinity ⇒ confinement
+  is the MPSP), so `band_env` now returns `Option<Box<dyn Envelope>>` and `build_fwd_matrix`/
+  `reverse_path_in_band` take `Option<&dyn Envelope>`. `align_subtree_move`: the conditional single-rng anchor
+  draw (port of `uniformAdmissibleProposeEnvCoords` — ONE `child.random()` iff ≥2 admissible columns, else
+  ZERO) + the `log q(env)` Hastings fold (port of `uniformAdmissibleLogEnvCoordsProposalProb`, `.dln()`).
+  `split_and_align`/`log_split_and_align_prob` resolve the box PER FRAME via the relay proxy (STD, port of
+  MakePairGuide L1062-1064); the rewind DEG arm resolves it frame-independently (port of
+  GetPairwiseEnvelopeCoordinates). **★ THE FOLD-ORDER CANARY (adversarial-review finding, fixed):** TS folds
+  `(envRev − envFwd)` into logHR BEFORE the SamplePaths+target term (ts/mcmc.ts:2377 then :2398); IEEE
+  addition is non-associative, so the engine MUST fold in the same order `(P + E) + RFT` or the iters where the
+  admissible count differs between the guide and h' (`E ≠ 0`) diverge by ~1 ULP. Gate
+  (`engine-logsub-parity.test.ts` `describe('§X3 (local envelope)')`): alignSubtree localEnvelope=true × 4/6/8-taxon
+  × DNA/protein × {1cls, +Γ} = 6 parity tests @ 0.00e+0 (final MSA bit-identical, the draw fires 13×/chain) +
+  a NON-VACUITY test on a SIMULATED (populated-internal) history (`parseTreeAndMSA` gives empty internals ⇒ the
+  admissible draw is vacuous on the CASES fixtures; a simulated history populates internals ⇒ the box FIRES +
+  confines) asserting localEnvelope true ≠ false (seed sweep-picked so ≥1 iter has `E ≠ 0`, exercising the
+  fold-order canary) AND both match runMCMC @ 0.00e+0. Adversarial-review-gated (1 real find = the fold-order
+  reassociation, fixed; 9 other vectors clean). Builds on §X1 envelope threading.
+  **Deferred-by-name:** the separate Rust-unit LocalAlignmentEnvelope.visits test from the gate plan (subsumed
+  — the now-firing MCMC non-vacuity exercises the same inside/outside dispatch end-to-end at 0.00e+0).
 - **§X4 (#95) — adaptMoveWeights (`--adapt-weights`).** ESJD/RF² per-class reweight at the iter boundary.
   Independent of envelopes.
 - **§X5 (#96) — 4 unported moves (`--weight-{slice-branch,slide-node,slide-node-align,spra}`).** sliceBranch
