@@ -16,6 +16,9 @@
 
 ---
 
+
+> **Inc 4 SHIPPED 0.00e+0 (reassign-Gibbs sweep, code 109):** `tkfdp_reassign_sweep` (per-column free→weigh→`draw_categorical_log`→seat; ⊥=logα_z+pSmarg(i), open-singleton j=log|B|+pPmarg(i,j)−pSmarg(j); subsample filter, zero draws at subsample=1) + the 109 gibbs arm (always-accept, Δll+Δprior) + `subsample_fraction` + `final_tkfdp_partition`. Gate §A1-TkfDp-d (treeScale+branchSlide+reassign, subsample=1, pairWasm-disabled, H≠0 AND H≡0 × DNA-4/-6): final partition+bl bit-identical, non-vacuous (partition reassigned). Landmines L8/L9/L10/L11/L2 all 0.00e+0 first run. Next: Inc 5 alphaZSlice (code 111).
+
 ## 1. Gated sub-increments (smallest-first)
 
 Each gate must hit **exactly 0.00e+0** vs TS `runMCMC`. Standard gate matrix: 4/6/8-taxon × protein, **profile-mixture model** (`-m lg-c*.json`, C>1, to exercise the pPmarg C² sum), N>99 (adaptation fires at iter 99), fixed alignment / fixed topology.

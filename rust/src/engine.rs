@@ -13404,6 +13404,121 @@ fn tkfdp_one() -> f64 {
     1.0
 }
 
+/// Cap-2/n-ary block cluster-id = `sorted(member coord-keys).join(':')` (TS `blockClusterId` / `pairClusterId`).
+fn tkfdp_block_cluster_id(members: &[String]) -> String {
+    let mut m: Vec<&str> = members.iter().map(|s| s.as_str()).collect();
+    m.sort_unstable();
+    m.join(":")
+}
+
+/// §A1 Inc-4 reassign-Gibbs sweep (port of TS `ReassignColumnsOperator.propose` + `seatColumn`/
+/// `freeAndWeighColumn`, cap-2).  MUTATES `partition` in place.  For each swept column (the subsample
+/// filter: ALL at `subsample>=1` with ZERO rng draws — L9; `flagged` is empty under fixed alignment and
+/// omitted, rng-identically since the `||` short-circuit evaluates the always-false disjunct for free),
+/// free the column (re-singleton its cap-2 partner), weigh `⊥=logα_z+pSmarg(i)` + each OPEN singleton
+/// `j` (first-encounter BuildMSA order, L10) at `log|B|+pPmarg(i,j)−pSmarg(j)` (cold, L11; `log|B|=log 1=0`
+/// at cap-2), draw via `draw_categorical_log` (TS `drawCategoricalLog` convention, L8), and seat.
+/// `p_smarg` + `pPmarg` are partition-INVARIANT (precomputed once / on demand).
+#[allow(clippy::too_many_arguments)]
+fn tkfdp_reassign_sweep(
+    h: &History, cmix: &CMixtureResident, partition: &mut FxHashMap<String, String>, potts_slot: &[f64],
+    alpha_z: f64, leaf_names: Option<&FxHashMap<Node, String>>, subsample: f64, rng: &mut MersenneTwister,
+) {
+    if h.tree.is_empty() || cmix.weights.is_empty() {
+        return;
+    }
+    let k = cmix.a;
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    let class_q = cmix.class_qs();
+    let h_full = tkfdp_slot_to_potts(potts_slot, k);
+    let log_w: Vec<f64> = (0..cmix.c()).map(|c| tkfdp_class_weight(cmix, c).dln()).collect();
+    // Precompute per-column pSmarg (profile-mixture per-column Felsenstein) + the lossless coord-keys.
+    let empty = ObsTable::default();
+    let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &cmix.frequencies, &cmix.weights, &empty);
+    let aug = cmix.c() * cmix.a;
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, aug);
+    let mut p_smarg: Vec<f64> = Vec::with_capacity(msa.len());
+    let mut col_key: Vec<String> = Vec::with_capacity(msa.len());
+    for col in &msa {
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        p_smarg.push(column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch));
+        col_key.push(column_coords_key(col, &canon));
+    }
+    // Sweep set (the ONLY rng before the seating loop): subsample filter, zero draws at subsample>=1.
+    let mut sweep: Vec<usize> = Vec::new();
+    for ci in 0..msa.len() {
+        if subsample >= 1.0 || rng.random() < subsample {
+            sweep.push(ci);
+        }
+    }
+    let log_alpha_z = alpha_z.dln();
+    for &ci in &sweep {
+        let h_i = col_key[ci].clone();
+        // FREE colI: its cap-2 partner (if any) becomes a singleton; colI becomes a singleton.
+        let cid_i = partition.get(&h_i).cloned().unwrap_or_else(|| h_i.clone());
+        if cid_i != h_i {
+            let remaining: Vec<String> = tkfdp_block_members(&cid_i).into_iter().filter(|m| *m != h_i.as_str()).map(|s| s.to_string()).collect();
+            if remaining.len() == 1 {
+                partition.insert(remaining[0].clone(), remaining[0].clone());
+            } else {
+                let nc = tkfdp_block_cluster_id(&remaining); // n-ary (cap-2 never reaches this)
+                for m in &remaining {
+                    partition.insert(m.clone(), nc.clone());
+                }
+            }
+            partition.insert(h_i.clone(), h_i.clone());
+        }
+        // WEIGH: ⊥ (open a new block) then each distinct OPEN singleton block (first-encounter msa order).
+        let p_si = p_smarg[ci];
+        let mut logw: Vec<f64> = vec![log_alpha_z + p_si];
+        let mut cand: Vec<Option<Vec<String>>> = vec![None];
+        let mut seen: FxHashSet<String> = FxHashSet::default();
+        for cj in 0..msa.len() {
+            if cj == ci {
+                continue;
+            }
+            let h_j = &col_key[cj];
+            let cid_j = partition.get(h_j).cloned().unwrap_or_else(|| h_j.clone());
+            if seen.contains(&cid_j) {
+                continue;
+            }
+            seen.insert(cid_j.clone());
+            let members: Vec<String> = tkfdp_block_members(&cid_j).into_iter().map(|s| s.to_string()).collect();
+            if members.len() >= 2 {
+                continue; // block already at cap-2 ⇒ cannot grow
+            }
+            let blk_b = p_smarg[cj]; // |B|=1 ⇒ pSmarg(j)
+            let blk_bi = tkfdp_ppmarg(h, root, &dir, &msa[ci], &msa[cj], cmix, &class_q, &log_w, &h_full); // pPmarg(i,j)
+            let log_size = (members.len() as f64).dln(); // log 1 = 0 at cap-2
+            logw.push(log_size + blk_bi - blk_b);
+            cand.push(Some(members));
+        }
+        let idx = draw_categorical_log(&logw, rng);
+        if let Some(members) = &cand[idx] {
+            let mut new_members: Vec<String> = members.clone();
+            new_members.push(h_i.clone());
+            let nc = tkfdp_block_cluster_id(&new_members);
+            for m in &new_members {
+                partition.insert(m.clone(), nc.clone());
+            }
+        }
+    }
+}
+
 /// Wasm wire for the TKF-DP cap-2 value gate (§A1 Inc 1).  `partition` = (coord-key → cluster-id) pairs
 /// (pairs list BOTH member keys → the sorted `"a:b"` id; singletons omitted); `potts_slot` = the packed
 /// upper-tri-incl-diag Potts slot (len k(k+1)/2); `leaf_names` = node→name for the canonical coord-key
@@ -13465,6 +13580,9 @@ pub struct TkfDpResident {
     // trait/SEIR/indel slides): `σ ← clamp(σ·exp(accepted/proposed − 0.44), 1e-3, 10)`.
     pub potts_sigma: f64,
     pub potts_win: (usize, usize),
+    /// §A1 Inc 4 reassign-Gibbs sweep: the UNFLAGGED-column subsample fraction (TS `subsampleFraction`,
+    /// default 0.01; the DB/parity gate uses 1.0 = a full systematic Gibbs sweep with ZERO filter draws).
+    pub subsample_fraction: f64,
 }
 impl TkfDpResident {
     /// The cluster-aware substitution log-likelihood (the Inc-1 kernel) on the CURRENT history — so
@@ -13506,8 +13624,11 @@ struct X5TkfDp {
     w_alphaz: f64,
     #[serde(default = "tkfdp_potts_sigma")]
     potts_sigma: f64,
+    #[serde(default = "tkfdp_subsample")]
+    subsample_fraction: f64,
 }
 fn tkfdp_potts_sigma() -> f64 { 0.3 } // TS `opts.pottsSlideSigma ?? 0.3`
+fn tkfdp_subsample() -> f64 { 0.01 } // TS `ReassignConfig.subsampleFraction ?? 0.01`
 fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
     let cmix = parse_cmixture_json(&t.cmixture_json)?;
     Some(TkfDpResident {
@@ -13525,6 +13646,7 @@ fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
         w_alphaz: t.w_alphaz,
         potts_sigma: t.potts_sigma,
         potts_win: (0, 0),
+        subsample_fraction: t.subsample_fraction,
     })
 }
 
@@ -16175,6 +16297,9 @@ pub struct MoveChainOut {
     /// §A1 the final resident TKF-DP cap-2 packed Potts-H slot (mutated by pottsSlide; `None` when off) —
     /// for parity vs the runner's `cluster.pottsMatrix` slot.
     pub final_tkfdp_potts: Option<Vec<f64>>,
+    /// §A1 Inc 4 the final resident TKF-DP partition (coord-key → cluster-id), sorted, for parity vs the
+    /// runner's `column.partition` slot after a reassign sweep.  `None` when the TkfDp factor is off.
+    pub final_tkfdp_partition: Option<Vec<(String, String)>>,
     /// The final resident partition `(rate-mass q, flattened K·A freqs-or-empty, flattened K·E exch-or-empty)`
     /// (mutated by rateSlide/freqSlide/exchSlide; `None` when off) — for parity vs the runner's
     /// `partition.rates` / `partition.freqs` / `partition.exch` slots.
@@ -20522,6 +20647,24 @@ impl EngineState {
                 *ancestral_resident = Some(anc);
                 (108, 0.0, true)
             }
+            109 => {
+                // §A1 reassignColumns Gibbs sweep (TS `ReassignColumnsOperator`, kind:'gibbs'): resample
+                // each swept column's cap-2 block from the exact f_β conditional via `tkfdp_reassign_sweep`
+                // (⊥/pair weights + `draw_categorical_log`).  MUTATES the partition; ALWAYS-ACCEPT (gibbs);
+                // the runner reports Δll+Δprior (pSmarg is partition-invariant ⇒ fSub cancels, only
+                // fCoupExcess + the crp prior move).  rng: the subsample filter (ZERO draws at subsample>=1)
+                // then one `draw_categorical_log` per swept column.  Mirrors the CAT reassignGibbs arm (78).
+                let rs = tkfdp.as_mut().unwrap();
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
+                let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, history, mode2.as_ref());
+                tkfdp_reassign_sweep(history, &rs.cmix, &mut rs.partition, &rs.potts_slot, rs.alpha_z, rs.leaf_names.as_ref(), rs.subsample_fraction, rng);
+                let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, history, mode2.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
+                let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior);
+                *cur_ll = new_ll; // gibbs ⇒ deterministic accept
+                (109, log_accept, true)
+            }
             110 => {
                 // §A1 pottsSlide (TS `PottsSlideOperator`): RW-Metropolis slide of ONE packed Potts-H slot
                 // entry (upper-tri incl diagonal; the (b,a) reflection is implicit in the slot).  idx =
@@ -20658,6 +20801,11 @@ pub fn engine_move_chain(
         (zm, cr.profiles.len(), flat, cr.alpha_z, cr.rho.clone().unwrap_or_default())
     });
     let final_tkfdp_potts = s.tkfdp.as_ref().map(|rs| rs.potts_slot.clone());
+    let final_tkfdp_partition = s.tkfdp.as_ref().map(|rs| {
+        let mut v: Vec<(String, String)> = rs.partition.iter().map(|(k, c)| (k.clone(), c.clone())).collect();
+        v.sort(); // deterministic read-out from the FxHashMap
+        v
+    });
     let final_partition = s.partition.as_ref().map(|pr| {
         let freqs_flat: Vec<f64> = pr.freqs.iter().flatten().copied().collect();
         let exch_flat: Vec<f64> = pr.exch.iter().flatten().copied().collect();
@@ -20699,7 +20847,7 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
