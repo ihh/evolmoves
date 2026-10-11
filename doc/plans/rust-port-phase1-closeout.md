@@ -65,12 +65,22 @@ Design: `doc/plans/rust-port-a0-engine-seams.md`.
   re-seat (needs `onHistoryProposed`).
 - **C-mixture / LG+C / CAT-GTR empirical profile mixture** — **L** (`ts/substmodels/cmixture.ts`). C different
   per-class generators/π — the explicitly-REJECTED "step 10" (see B5).
-- **TKF-DP cap>2 dynamic latent field (archetype-DP)** — **XL**, `partial` (kernel-only,
-  `ts/cluster/column-dynfield.ts` + ~12 `dynfield-*.ts`). Archetype-DP indirection, tempered block HR-Gibbs,
-  Jain-Neal split-merge, ~59 field-move sites, Γ+I axes — all un-ported.
-- **TKF-DP cap-2 Potts column-clustering** (`--sample-tkfdp`) — **L** (`ts/cluster/column-crp.ts` + siblings).
-  Ewens + cap-2 Potts covariation (batched Qpair eigendecomp) + reassign-Gibbs + born-only repair + `T_coup`
-  replica axis + `tkfdpTopology` move.
+- **TKF-DP cap>2 dynamic latent field (archetype-DP)** — ❌ **DROPPED FROM THE PORT (Ian, 2026-10-11).** No
+  dynfield. (`ts/cluster/column-dynfield.ts` + the ~12 `dynfield-*.ts` + `rust/src/dynfield.rs` stay TS/
+  standalone-kernel-only; not an engine term-op, not ported.)
+- **TKF-DP cap-2 Potts column-clustering** (`--sample-tkfdp`) — ✅ **SHIPPED bit-identical (2026-10-11, #105,
+  Inc 1-5 + #106).** `pair_column_log_prob_partial` (union-set partial-presence pair kernel) + `tkfdp_ppmarg`
+  (C² pPmarg) + `SubFactor::TkfDp`/`TkfDpResident` + the 3 term-ops (reassign-Gibbs code 109 `draw_categorical_log`
+  / pottsSlide 110 σ-adapt / alphaZSlice 111 slice) — all EXACTLY 0.00e+0 vs runMCMC. Gate `engine-logsub-parity`
+  §A1-TkfDp-a..e: DNA-4/-6 + a gapped CROSS-presence DNA-4 + a **protein-6 k=20 (400-STATE pair CTMC) C=2
+  mixture** (Ian: "cap-2 ... 400x400 ... or mixtures over those" — the real use case), reduction anchors
+  (all-singleton ⇒ plain ColumnLogProb; H≡0 ⇒ fCoupExcess=0). ★ #106 was an f64 ASSOCIATION bug in the owner
+  prior (`crp+(potts+az)` vs `(crp+potts)+az`) exposed by the alphaZSlice logHR — FIXED to 0.00e+0 (no floor).
+  DEFERRED-BY-NAME: `T_coup` replica tempering, `tkfdpTopology`, born-repair/moving-align, the WASM
+  same-presence-prune sweep path, SBC/flux-DB. **REFERENCE for an "if and when" productionization (Ian):
+  `~/tkf-dp` + the MBE paper 2 — the real substitution model is a MIXTURE OF METROPOLIS (mutation-selection)
+  models over the 400×400 pair CTMC; the shipped kernel is substitution-model-agnostic (per-class Q1/Q2), so a
+  Metropolis-model mixture is the same kernel fed MutSel-derived generators — no kernel change.**
 
 ### A2. Indel-factor + owned-both-factor plugins (blocked on the A0 indel seam)
 - **MixFrag fragment-mixture indel** (`--mixfrag`) — **XL** (`ts/substmodels/mixfrag.ts`). 3F+2 phase-type

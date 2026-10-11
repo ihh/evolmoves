@@ -10092,6 +10092,55 @@ describe('P2 §A1-TkfDp-a — Rust engine_tkfdp_sub_logl/log_prior == TS cluster
       expect(Math.abs(engSub - engSingleton)).toBeGreaterThan(1e-3);
     });
   }
+  // ★ PROTEIN k=20 ⇒ the 400-STATE pair CTMC (Q_pair is 400×400) — the real TKF-DP cap-2 use case (Ian,
+  // 2026-10-11: "cap-2 ... 400x400 substitution rate matrices ... or mixtures over those").  Confirms the
+  // partial-presence kernel + pPmarg + build_pair_rate_matrix (Sinkhorn/IPF on a 20×20 kernel) are
+  // bit-identical at protein scale (the DNA fixtures only exercised k²=16); satisfies the DNA/protein
+  // review discipline.  Programmatic C=2 protein mixture (190 exch + 2 profiles) + a 20×20 Potts H.
+  test('protein k=20 (400-state pair CTMC), C=2 mixture: sub_logl + log_prior bit-identical + non-vacuous', async () => {
+    const A = 20;
+    const nE = (A * (A - 1)) / 2; // 190
+    const pExch = Array.from({ length: nE }, (_u, i) => 0.1 + ((i * 7 + 3) % 23) * 0.03);
+    const norm = (v: number[]): number[] => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+    const pF0 = norm(Array.from({ length: A }, (_u, i) => 0.5 + ((i * 5 + 1) % 13) * 0.1));
+    const pF1 = norm(Array.from({ length: A }, (_u, i) => 0.4 + ((i * 3 + 7) % 11) * 0.12));
+    const pWts = [0.45, 0.55];
+    const H20: number[][] = Array.from({ length: A }, () => new Array<number>(A).fill(0));
+    for (let i = 0; i < A; i++) for (let j = i; j < A; j++) { const v = 0.35 * Math.sin(i * 0.5 + j * 0.3); H20[i][j] = v; H20[j][i] = v; }
+    const h0 = gappedProt();
+    const dense = new DenseRateMatrix(createDummyAlphabetMapping(protAlpha), pF0);
+    const sub = mixtureRateMatrixFromSlots(pWts, [...pF0, ...pF1], pExch, dense, true);
+    const base: TKF92Params = { sub, indel: INDEL };
+    const leafNames: [number, string][] = [...(h0.nodeName?.nodeToName ?? new Map())].map(([n, nm]) => [n as number, nm as string]);
+    const cmixJson = JSON.stringify({ weights: pWts, frequencies: [pF0, pF1], exchangeabilities: pExch, normalize: true, a: A, alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 2, profile_s: 2, exch_k: 1 });
+    const ctx = buildClusterContext(h0);
+    const hj = serializeHistory(h0);
+    const h0key = ctx.colHash.get(ctx.msa[0])!, h1key = ctx.colHash.get(ctx.msa[1])!;
+    const cid = pairClusterId(h0key, h1key);
+    const pairP = new Map<string, string>([[h0key, cid], [h1key, cid]]);
+    const singP = new Map<string, string>();
+    const mkT = (p: Map<string, string>, H: number[][]): string => JSON.stringify({ partition: [...p.entries()], potts_slot: pottsToSlot(H), alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames });
+    const tsX = (p: Map<string, string>, H: number[][]) => new Map<string, StateSlot>([
+      ['column.partition', { kind: 'StringMap', value: p }],
+      ['cluster.pottsMatrix', { kind: 'RealArray', value: pottsToSlot(H) }],
+      ['cluster.alphaZ', { kind: 'RealArray', value: [ALPHAZ] }],
+    ]);
+    const term = columnCRPCap2Prior(base, { initH: H20, alphaZ: ALPHAZ, sigmaH: SIGMA_H });
+    const subOv = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+    const engSub = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkT(pairP, H20));
+    const tsSub = await subOv(h0, base, tsX(pairP, H20));
+    const engPrior = mod.engine_tkfdp_log_prior!(hj, mkT(pairP, H20));
+    const tsPrior = term.logProb({ history: h0, extra: tsX(pairP, H20) });
+    const engSingleton = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkT(singP, H20));
+    const tsSingleton = await subOv(h0, base, tsX(singP, H20));
+    // eslint-disable-next-line no-console
+    console.log(`[tkfdp-a protein-6 k=20/400-state] subΔ=${Math.abs(engSub - tsSub).toExponential(2)} priorΔ=${Math.abs(engPrior - tsPrior).toExponential(2)} singletonΔ=${Math.abs(engSingleton - tsSingleton).toExponential(2)} coupling=${(engSub - engSingleton).toExponential(2)}`);
+    expect(Number.isFinite(engSub)).toBe(true);
+    expect(Math.abs(engSub - tsSub)).toBe(0);                 // 400-state pair CTMC, paired, H≠0
+    expect(Math.abs(engPrior - tsPrior)).toBe(0);
+    expect(Math.abs(engSingleton - tsSingleton)).toBe(0);     // all-singleton
+    expect(Math.abs(engSub - engSingleton)).toBeGreaterThan(1e-3); // non-vacuous 400-state coupling
+  });
 });
 
 // ============================================================================
