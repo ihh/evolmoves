@@ -2060,6 +2060,12 @@ pub enum TreePriorKind {
     /// approximation propagates a per-lineage deme-PROBABILITY vector through `exp(Gᵀ·dt)` (the shared Padé
     /// expm). K=1 ⇒ Kingman coalescent. Leaf demes carried across the wasm boundary.
     Masco,
+    /// SEIR-PhyDyn structured-SIR coalescent (`ts/timetree/seir-phydyn.ts`, `\secref{seirphydyn}`): the
+    /// multi-deme generalisation of PhyDyn — INDEPENDENT per-deme SIR epidemics pin each deme's
+    /// `Ne_k(t)=N_k·I_k/(2 β_k S_k)`; the genealogy is the MASCO structured coalescent (per-lineage deme-prob
+    /// through `exp(Gᵀ·dt)`) with that per-deme time-varying Ne + a total-prevalence feasibility guard. K=1 ⇒
+    /// PhyDyn (to integration precision); constant Ne ⇒ MASCO. Sampled: R0-vec/γ/origin/migration[/N].
+    Seir,
 }
 
 /// serde default for `bdsir_substeps`: −1 ⇒ None (TS `undefined` ⇒ `20·L`); any ≥0 ⇒ Some(v).  A plain
@@ -2099,6 +2105,14 @@ fn mascot_rate_default() -> f64 {
 fn phydyn_substeps_default() -> i64 {
     -1
 }
+
+// SEIR-PhyDyn serde defaults (ts/timetree/seir-phydyn.ts SeirPhydynOpts) — the gate passes these
+// explicitly (resolved off the TS term); the defaults match TS for an omitted field.
+fn seir_substeps_default() -> i64 { -1 } // −1 ⇒ seir_sir_substeps (TS `undefined`)
+fn seir_initial_sigma_default() -> f64 { 0.3 } // R0/γ/origin/N slide σ (TS initialSigma)
+fn seir_r0_logmean_default() -> f64 { 2.0_f64.ln() } // TS r0PriorLogMean = Util.log(2)
+fn seir_r0_logsd_default() -> f64 { 0.5 } // TS r0PriorLogSd
+fn seir_i0_default() -> f64 { 1.0 }
 
 /// A leaf-age prior family (AGE units) — port of `ts/timetree/tip-dates.ts LeafAgePriorFamily`.
 #[derive(Clone, Copy)]
@@ -2957,6 +2971,60 @@ pub struct Mode2Wire {
     pub w_mascot_ne_slide: f64,
     #[serde(default)]
     pub w_mascot_mig_slide: f64,
+    // --- SEIR-PhyDyn structured-SIR coalescent (tree_prior_kind = "seir"); per-deme SIR-pinned Ne +
+    // BACKWARD migration; shares MASCO's deme-prob/expm core + PhyDyn's per-deme SIR trajectory. ---
+    #[serde(default)]
+    pub seir_k: usize, // K = #demes
+    #[serde(default)]
+    pub seir_r0: Vec<f64>, // (K,) per-deme R0_i
+    #[serde(default)]
+    pub seir_gamma: f64, // shared recovery γ
+    #[serde(default)]
+    pub seir_origin: f64, // shared epidemic origin (>rootAge)
+    #[serde(default)]
+    pub seir_n: Vec<f64>, // (K,) per-deme population N_i
+    #[serde(default)]
+    pub seir_migration: Vec<f64>, // K(K−1) off-diagonal BACKWARD migration rates
+    #[serde(default)]
+    pub seir_leaf_demes: Vec<(Node, i64)>, // TS-resolved integer deme per leaf (node-keyed, like mascot)
+    #[serde(default = "seir_i0_default")]
+    pub seir_i0: f64, // I(0) seed (default 1)
+    #[serde(default = "seir_substeps_default")]
+    pub seir_substeps: i64, // per-deme SIR RK4 substeps; −1 ⇒ seir_sir_substeps
+    #[serde(default = "mascot_nsub_default")]
+    pub seir_nsub: usize, // no-coalescence integral sub-steps (default 16)
+    #[serde(default)]
+    pub sample_seir: bool, // sampled (R0/γ/origin/mig priors + N>#leaves guard) vs fixed (density + origin prior)
+    #[serde(default)]
+    pub sample_seir_n: bool, // sample N (opt-in)
+    #[serde(default = "seir_r0_logmean_default")]
+    pub seir_r0_log_mean: f64,
+    #[serde(default = "seir_r0_logsd_default")]
+    pub seir_r0_log_sd: f64,
+    #[serde(default = "mascot_rate_default")]
+    pub seir_gamma_prior_rate: f64,
+    #[serde(default = "mascot_rate_default")]
+    pub seir_origin_prior_rate: f64,
+    #[serde(default = "mascot_rate_default")]
+    pub seir_mig_prior_rate: f64,
+    #[serde(default)]
+    pub seir_n_log_mean: f64, // TS default ln(fixedN[i]); the harness passes it explicitly
+    #[serde(default = "mascot_rate_default")]
+    pub seir_n_log_sd: f64, // TS default 1
+    #[serde(default = "seir_initial_sigma_default")]
+    pub seir_initial_sigma: f64, // R0/γ/origin/N slide σ (NOT round-tripped; adapts at iter 99)
+    #[serde(default = "mascot_sigma_default")]
+    pub seir_mig_sigma: f64, // migSlide σ (default 0.4)
+    #[serde(default)]
+    pub w_seir_r0_slide: f64,
+    #[serde(default)]
+    pub w_seir_gamma_slide: f64,
+    #[serde(default)]
+    pub w_seir_origin_slide: f64,
+    #[serde(default)]
+    pub w_seir_mig_slide: f64,
+    #[serde(default)]
+    pub w_seir_n_slide: f64,
     // --- dated-topology moves (timeValidSlide / timeValidSlideMtm; require UCLN). BUILTIN CoreMoves. ---
     #[serde(default)]
     pub w_time_valid_slide: f64,
@@ -3157,6 +3225,44 @@ pub struct Mode2State {
     /// sigma at iter 99 (no isBurnIn guard, clamp max 10). Runtime state, not wired.
     pub mascot_ne_win: (u64, u64),
     pub mascot_mig_win: (u64, u64),
+    // --- SEIR-PhyDyn structured-SIR coalescent ---
+    pub seir_k: usize,
+    pub seir_r0: Vec<f64>,
+    pub seir_gamma: f64,
+    pub seir_origin: f64,
+    pub seir_n: Vec<f64>,
+    pub seir_migration: Vec<f64>,
+    pub seir_leaf_demes: FxHashMap<Node, usize>,
+    pub seir_i0: f64,
+    pub seir_substeps: i64,
+    pub seir_nsub: usize,
+    pub sample_seir: bool,
+    pub sample_seir_n: bool,
+    pub seir_r0_log_mean: f64,
+    pub seir_r0_log_sd: f64,
+    pub seir_gamma_prior_rate: f64,
+    pub seir_origin_prior_rate: f64,
+    pub seir_mig_prior_rate: f64,
+    pub seir_n_log_mean: f64,
+    pub seir_n_log_sd: f64,
+    /// Per-slide PositiveVectorSlide σ (R0/γ/origin/N start at `initialSigma`, mig at `migSigma`); each
+    /// adapts INDEPENDENTLY at iter 99 (no isBurnIn guard, clamp max 10). NOT round-tripped.
+    pub seir_r0_sigma: f64,
+    pub seir_gamma_sigma: f64,
+    pub seir_origin_sigma: f64,
+    pub seir_mig_sigma: f64,
+    pub seir_n_sigma: f64,
+    pub w_seir_r0_slide: f64,
+    pub w_seir_gamma_slide: f64,
+    pub w_seir_origin_slide: f64,
+    pub w_seir_mig_slide: f64,
+    pub w_seir_n_slide: f64,
+    /// Per-slide acceptance windows (proposed, accepted) since the last adapt (ops 99-103).
+    pub seir_r0_win: (u64, u64),
+    pub seir_gamma_win: (u64, u64),
+    pub seir_origin_win: (u64, u64),
+    pub seir_mig_win: (u64, u64),
+    pub seir_n_win: (u64, u64),
     pub w_time_valid_slide: f64,
     pub w_time_valid_slide_mtm: f64,
     pub slide_reach: f64,
@@ -3389,6 +3495,41 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_mascot_mig_slide: w.w_mascot_mig_slide,
         mascot_ne_win: (0, 0),
         mascot_mig_win: (0, 0),
+        seir_k: w.seir_k,
+        seir_r0: w.seir_r0,
+        seir_gamma: w.seir_gamma,
+        seir_origin: w.seir_origin,
+        seir_n: w.seir_n,
+        seir_migration: w.seir_migration,
+        seir_leaf_demes: w.seir_leaf_demes.iter().map(|&(n, d)| (n, d as usize)).collect(),
+        seir_i0: w.seir_i0,
+        seir_substeps: w.seir_substeps,
+        seir_nsub: w.seir_nsub,
+        sample_seir: w.sample_seir,
+        sample_seir_n: w.sample_seir_n,
+        seir_r0_log_mean: w.seir_r0_log_mean,
+        seir_r0_log_sd: w.seir_r0_log_sd,
+        seir_gamma_prior_rate: w.seir_gamma_prior_rate,
+        seir_origin_prior_rate: w.seir_origin_prior_rate,
+        seir_mig_prior_rate: w.seir_mig_prior_rate,
+        seir_n_log_mean: w.seir_n_log_mean,
+        seir_n_log_sd: w.seir_n_log_sd,
+        // The 4 non-mig slides start at initialSigma; mig at migSigma. Each adapts independently.
+        seir_r0_sigma: w.seir_initial_sigma,
+        seir_gamma_sigma: w.seir_initial_sigma,
+        seir_origin_sigma: w.seir_initial_sigma,
+        seir_mig_sigma: w.seir_mig_sigma,
+        seir_n_sigma: w.seir_initial_sigma,
+        w_seir_r0_slide: w.w_seir_r0_slide,
+        w_seir_gamma_slide: w.w_seir_gamma_slide,
+        w_seir_origin_slide: w.w_seir_origin_slide,
+        w_seir_mig_slide: w.w_seir_mig_slide,
+        w_seir_n_slide: w.w_seir_n_slide,
+        seir_r0_win: (0, 0),
+        seir_gamma_win: (0, 0),
+        seir_origin_win: (0, 0),
+        seir_mig_win: (0, 0),
+        seir_n_win: (0, 0),
         w_time_valid_slide: w.w_time_valid_slide,
         w_time_valid_slide_mtm: w.w_time_valid_slide_mtm,
         slide_reach: w.slide_reach,
@@ -5548,6 +5689,247 @@ fn masco_log_density(
     log_d
 }
 
+// ── SEIR-PhyDyn structured-coalescent (multi-deme SIR; ts/timetree/seir-phydyn.ts, §A5) ──────────────
+// The structured-coalescent CORE is MASCO's (events / ORDER-PRESERVING extant Vec / nSub substeps /
+// left-point Ne / expm-Padé deme-prob propagation / coalescence λ=Σ invNe·pa·pb) with FOUR differences
+// vs `masco_log_density`: (1) `inv_ne_at(age)` is CONTINUOUS per-deme (1/Ne_k(age) from the per-deme SIR
+// trajectory), not a per-interval constant; (2) a total-prevalence feasibility guard fires on a substep
+// interval (TS L143); (3) the substep rate must be finite (TS L159 — invNe can be +∞ when S/I degenerate);
+// (4) the coalescence λ must be finite (TS L179, stricter than masco's `!(λ>0)`).  The event/extant/substep
+// machinery is CLONED from the proven masco body so it stays bit-identical by construction.
+
+/// Max SIR sub-steps (ts seir-phydyn.ts MAX_SIR_SUBSTEPS) so a huge-origin seed can't request an
+/// unallocatable grid.
+const MAX_SIR_SUBSTEPS: usize = 200000;
+
+/// Port of `seirSirSubSteps` (ts:243): `min(MAX, max_k phydyn_substeps_for(R0_k, γ, origin))`.
+fn seir_sir_substeps(r0: &[f64], gamma: f64, origin: f64) -> usize {
+    let mut mx = 0usize;
+    for &r in r0 {
+        let s = phydyn_substeps_for(r, gamma, origin);
+        if s > mx {
+            mx = s;
+        }
+    }
+    std::cmp::min(MAX_SIR_SUBSTEPS, mx)
+}
+
+/// Port of `structuredCoalescentLogDensity` (ts seir-phydyn.ts:108-189).  `inv_ne_at(age)` returns the
+/// per-deme `1/Ne_k(age)` K-vector; `feasible_at(age, extant_count)` is the prevalence guard (true ⇒ OK).
+#[allow(clippy::too_many_arguments)]
+fn seir_structured_coalescent_log_density(
+    tree: &Tree,
+    node_times: &FxHashMap<Node, f64>,
+    deme_of: &FxHashMap<Node, usize>,
+    k: usize,
+    inv_ne_at: impl Fn(f64) -> Vec<f64>,
+    mig_offdiag: &[f64],
+    feasible_at: impl Fn(f64, usize) -> bool,
+    nsub: usize,
+) -> f64 {
+    if k < 1 {
+        return f64::NEG_INFINITY;
+    }
+    let g = bdmm_migration_generator(mig_offdiag, k);
+    let gt = crate::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
+    // Events in ASCENDING node-id order (TS GetTreeNodes), then a STABLE sort by (age, sample-first) —
+    // the extant-Vec canary depends on this exact build+sort order (same as masco_log_density).
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut events: Vec<MascoEvent> = Vec::with_capacity(nodes.len());
+    let mut root: Option<Node> = None;
+    let mut root_age = f64::NEG_INFINITY;
+    for &n in &nodes {
+        let t = *node_times.get(&n).expect("seirPhydyn: missing age for node");
+        if degree(n, tree) <= 1 {
+            let d = *deme_of.get(&n).unwrap_or_else(|| panic!("seirPhydyn: leaf {n} has no valid deme"));
+            if d >= k {
+                panic!("seirPhydyn: leaf {n} deme {d} out of range (K={k})");
+            }
+            events.push(MascoEvent { node: n, age: t, sample: true });
+        } else {
+            events.push(MascoEvent { node: n, age: t, sample: false });
+            if t > root_age {
+                root_age = t;
+                root = Some(n);
+            }
+        }
+    }
+    let root = match root {
+        Some(r) => r,
+        None => return 0.0, // single leaf (no coalescences)
+    };
+    events.sort_by(|a, b| {
+        a.age.partial_cmp(&b.age).unwrap_or(std::cmp::Ordering::Equal).then_with(|| match (a.sample, b.sample) {
+            (x, y) if x == y => std::cmp::Ordering::Equal,
+            (true, _) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        })
+    });
+    let dir = directed_topology(tree, root);
+    let mut p: FxHashMap<Node, Vec<f64>> = FxHashMap::default();
+    let mut extant: Vec<Node> = Vec::new(); // ORDER-PRESERVING (the #1 canary)
+    let mut log_d = 0.0f64;
+    let mut prev_age = events[0].age;
+    for ev in &events {
+        let w = ev.age - prev_age;
+        if w < 0.0 {
+            return f64::NEG_INFINITY; // time-order violation
+        }
+        if w > 0.0 && !extant.is_empty() {
+            let substep = extant.len() >= 2;
+            // Prevalence feasibility (older edge) — only on substep intervals (TS L143).
+            if substep && !feasible_at(ev.age, extant.len()) {
+                return f64::NEG_INFINITY;
+            }
+            let steps = if substep { nsub } else { 1 };
+            let dt = w / steps as f64;
+            let pstep = crate::matexp_pade::expm_pade13(&crate::matexp_pade::scale_mat(&gt, dt));
+            let ext = extant.clone();
+            for s in 0..steps {
+                if substep {
+                    let inv_ne = inv_ne_at(prev_age + s as f64 * dt); // LEFT-point age
+                    let mut rate = 0.0f64;
+                    for i in 0..ext.len() {
+                        for j in (i + 1)..ext.len() {
+                            let pa = p.get(&ext[i]).unwrap();
+                            let pb = p.get(&ext[j]).unwrap();
+                            let mut r = 0.0f64;
+                            for kk in 0..k {
+                                r += inv_ne[kk] * pa[kk] * pb[kk];
+                            }
+                            rate += r;
+                        }
+                    }
+                    if !(rate >= 0.0) || !rate.is_finite() {
+                        return f64::NEG_INFINITY; // invNe can be +∞ (degenerate S/I) — TS L159
+                    }
+                    log_d -= rate * dt;
+                }
+                for n in &ext {
+                    let nv = crate::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
+                    p.insert(*n, nv);
+                }
+            }
+        }
+        if ev.sample {
+            let d = *deme_of.get(&ev.node).unwrap();
+            let mut v = vec![0.0f64; k];
+            v[d] = 1.0;
+            p.insert(ev.node, v);
+            extant.push(ev.node);
+        } else {
+            let kids = dir.children.get(&ev.node).cloned().unwrap_or_default();
+            if kids.len() != 2 {
+                return f64::NEG_INFINITY;
+            }
+            let (c1, c2) = (kids[0], kids[1]);
+            let pa = p.get(&c1).unwrap().clone();
+            let pb = p.get(&c2).unwrap().clone();
+            let inv_ne = inv_ne_at(ev.age);
+            let mut lambda = 0.0f64;
+            let mut merged = vec![0.0f64; k];
+            for kk in 0..k {
+                let m = inv_ne[kk] * pa[kk] * pb[kk];
+                merged[kk] = m;
+                lambda += m;
+            }
+            if !(lambda > 0.0) || !lambda.is_finite() {
+                return f64::NEG_INFINITY; // no shared-deme support / degenerate Ne — TS L179
+            }
+            log_d += lambda.dln();
+            for kk in 0..k {
+                merged[kk] /= lambda;
+            }
+            extant.retain(|&x| x != c1 && x != c2);
+            p.insert(ev.node, merged);
+            extant.push(ev.node);
+        }
+        prev_age = ev.age;
+    }
+    if !log_d.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    log_d
+}
+
+/// Port of `seirPhydynLogDensity` (ts:201-238): K per-deme SIR solves → the structured coalescent with
+/// `Ne_k(age)=N_k·I_k(origin−age)/(2·β_k·S_k(origin−age))` (β_k=R0_k·γ) + a total-prevalence guard.  WITHOUT
+/// the parameter hyperpriors (the dispatch arm adds those).  `i0`=1.  Reuses `sir_phydyn_trajectory`
+/// (PhyDyn, bit-identical) per deme on the SHARED `sub_steps` grid.
+#[allow(clippy::too_many_arguments)]
+fn seir_phydyn_log_density(
+    tree: &Tree, node_times: &FxHashMap<Node, f64>, deme_of: &FxHashMap<Node, usize>, k: usize,
+    r0: &[f64], gamma: f64, n: &[f64], i0: f64, origin: f64, mig_offdiag: &[f64], sub_steps: usize, nsub: usize,
+) -> f64 {
+    if !(origin > 0.0) || !origin.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(gamma > 0.0) || !gamma.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    for i in 0..k {
+        if !(r0[i] > 0.0) || !r0[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if !(n[i] > 0.0) || !n[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    for &m in mig_offdiag {
+        if !(m >= 0.0) || !m.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    // origin strictly above the oldest coalescence (root).
+    let mut root_age = 0.0f64;
+    for &nd in &get_tree_nodes(tree) {
+        if degree(nd, tree) > 1 {
+            let t = *node_times.get(&nd).unwrap();
+            if t > root_age {
+                root_age = t;
+            }
+        }
+    }
+    if !(origin > root_age) {
+        return f64::NEG_INFINITY;
+    }
+    // K per-deme SIR trajectories on the shared grid (same sub_steps for all demes, as TS sirDemeTrajectories).
+    let mut trajs: Vec<PhydynTraj> = Vec::with_capacity(k);
+    for i in 0..k {
+        match sir_phydyn_trajectory(r0[i], gamma, n[i], i0, origin, sub_steps) {
+            Some(t) => trajs.push(t),
+            None => return f64::NEG_INFINITY,
+        }
+    }
+    let inv_ne_at = |age: f64| -> Vec<f64> {
+        let f = origin - age;
+        (0..k)
+            .map(|kk| {
+                let tr = &trajs[kk];
+                let s = interp_grid(&tr.s_grid, f, tr.h, tr.m);
+                let i = interp_grid(&tr.i_grid, f, tr.h, tr.m);
+                let beta = r0[kk] * gamma;
+                let ne = n[kk] * i / (2.0 * beta * s);
+                if ne > 0.0 && ne.is_finite() {
+                    1.0 / ne
+                } else {
+                    f64::INFINITY // ⇒ the core's rate/λ finite-guards reject
+                }
+            })
+            .collect()
+    };
+    let feasible_at = |age: f64, extant_count: usize| -> bool {
+        let f = origin - age;
+        let mut total_i = 0.0f64;
+        for tr in &trajs {
+            total_i += interp_grid(&tr.i_grid, f, tr.h, tr.m);
+        }
+        total_i >= extant_count as f64
+    };
+    seir_structured_coalescent_log_density(tree, node_times, deme_of, k, inv_ne_at, mig_offdiag, feasible_at, nsub)
+}
+
 /// The full Mode-2 prior = the runner's `sumPrior` for a coalescent + strict-clock chain:
 /// `coalescentLogDensityFromS(S,N,Ne) + [neHyperLogPrior(Ne) if sampled] + lognormal(ρ,M,σ)`.
 /// (timeTreeMovesTerm.logProb = 0.) Order matches TS priorTerms = [coalescent, strictClock, moves].
@@ -5974,6 +6356,75 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
             let density = masco_log_density(tree, &m2.node_times, deme_of, &ne_by_interval[0], &m2.mascot_migration, m2.mascot_nsub, Some((&change_times, &ne_by_interval)));
             prior + density
         }
+        TreePriorKind::Seir => {
+            // seirPhydynTerm.logProb (sampled) / seirPhydynTermFixed: K per-deme SIR → structured-coalescent
+            // density + hyperpriors.  origin = a SAMPLED scalar (>rootAge); I0 = seir_i0 (=1). (ts/timetree/seir-phydyn.ts)
+            let k = m2.seir_k;
+            let r0 = &m2.seir_r0;
+            let gamma = m2.seir_gamma;
+            let origin = m2.seir_origin;
+            let n = &m2.seir_n;
+            let mig = &m2.seir_migration;
+            let sub = if m2.seir_substeps < 0 { seir_sir_substeps(r0, gamma, origin) } else { m2.seir_substeps as usize };
+            if m2.sample_seir {
+                if !(gamma > 0.0) || !gamma.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(origin > 0.0) || !origin.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if r0.len() != k || n.len() != k {
+                    return f64::NEG_INFINITY;
+                }
+                for i in 0..k {
+                    if !(r0[i] > 0.0) || !r0[i].is_finite() {
+                        return f64::NEG_INFINITY;
+                    }
+                    if !(n[i] > 0.0) || !n[i].is_finite() {
+                        return f64::NEG_INFINITY;
+                    }
+                }
+                // ΣN > nLeaves (sampled term only — seirPhydynTerm, not the fixed variant).
+                let n_leaves = get_tree_nodes(tree).iter().filter(|&&nd| degree(nd, tree) <= 1).count();
+                let total_n: f64 = n.iter().sum();
+                if !(total_n > n_leaves as f64) {
+                    return f64::NEG_INFINITY;
+                }
+            }
+            // migration prior (= guard on any m<0), computed BEFORE the density, matching TS migLogPrior.
+            let mut mig_prior = 0.0f64;
+            for &mv in mig {
+                if mv < 0.0 || !mv.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                mig_prior += m2.seir_mig_prior_rate.dln() - m2.seir_mig_prior_rate * mv;
+            }
+            let density = seir_phydyn_log_density(tree, &m2.node_times, &m2.seir_leaf_demes, k, r0, gamma, n, m2.seir_i0, origin, mig, sub, m2.seir_nsub);
+            if density == f64::NEG_INFINITY {
+                return f64::NEG_INFINITY;
+            }
+            if m2.sample_seir {
+                // TS fold order (seirPhydynTerm): density + Σ_i R0~LogNormal + γ~Exp + origin~Exp + migPrior + [N~LogNormal].
+                let mut re_prior = 0.0f64;
+                for i in 0..k {
+                    re_prior += bdsky_log_normal_log_pdf(r0[i], m2.seir_r0_log_mean, m2.seir_r0_log_sd);
+                }
+                let mut n_prior = 0.0f64;
+                if m2.sample_seir_n {
+                    for i in 0..k {
+                        n_prior += bdsky_log_normal_log_pdf(n[i], m2.seir_n_log_mean, m2.seir_n_log_sd);
+                    }
+                }
+                density
+                    + re_prior
+                    + (m2.seir_gamma_prior_rate.dln() - m2.seir_gamma_prior_rate * gamma)
+                    + root_age_log_prior(origin, m2.seir_origin_prior_rate)
+                    + mig_prior
+                    + n_prior
+            } else {
+                density + root_age_log_prior(origin, m2.seir_origin_prior_rate)
+            }
+        }
     }
 }
 
@@ -6084,6 +6535,15 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             // NeSlide always present; migSlide only when K≥2 (n_off>0).  No sample gate (Ne/mig always sampled).
             let n_off = m2.mascot_k * (m2.mascot_k - 1);
             m2.w_mascot_ne_slide + (if n_off > 0 { m2.w_mascot_mig_slide } else { 0.0 })
+        }
+        TreePriorKind::Seir => {
+            // R0/γ/origin slides always; migSlide only when K≥2 (n_off>0); NSlide only when sample_seir_n.
+            let n_off = m2.seir_k * (m2.seir_k - 1);
+            m2.w_seir_r0_slide
+                + m2.w_seir_gamma_slide
+                + m2.w_seir_origin_slide
+                + (if n_off > 0 { m2.w_seir_mig_slide } else { 0.0 })
+                + (if m2.sample_seir_n { m2.w_seir_n_slide } else { 0.0 })
         }
     }
 }
@@ -6258,6 +6718,26 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 axes.push((58, m2.w_mascot_mig_slide));
             }
         }
+        TreePriorKind::Seir => {
+            // seirPhydynTerm.operators = [R0Slide, gammaSlide, originSlide, migSlide?, NSlide?] — ops
+            // 99,100,101,102,103 in TS operator order.  migSlide only when K≥2; NSlide only when sampleN.
+            if m2.w_seir_r0_slide > 0.0 {
+                axes.push((99, m2.w_seir_r0_slide));
+            }
+            if m2.w_seir_gamma_slide > 0.0 {
+                axes.push((100, m2.w_seir_gamma_slide));
+            }
+            if m2.w_seir_origin_slide > 0.0 {
+                axes.push((101, m2.w_seir_origin_slide));
+            }
+            let n_off = m2.seir_k * (m2.seir_k - 1);
+            if n_off > 0 && m2.w_seir_mig_slide > 0.0 {
+                axes.push((102, m2.w_seir_mig_slide));
+            }
+            if m2.sample_seir_n && m2.w_seir_n_slide > 0.0 {
+                axes.push((103, m2.w_seir_n_slide));
+            }
+        }
     }
 }
 
@@ -6307,6 +6787,18 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
             let mut v = Vec::new();
             v.extend_from_slice(&m2.mascot_ne);
             v.extend_from_slice(&m2.mascot_migration);
+            v
+        }
+        TreePriorKind::Seir => {
+            // Flatten [R0…, γ, origin, migration…, N…?] in TS operator order (NSlide only if sampled).
+            let mut v = Vec::new();
+            v.extend_from_slice(&m2.seir_r0);
+            v.push(m2.seir_gamma);
+            v.push(m2.seir_origin);
+            v.extend_from_slice(&m2.seir_migration);
+            if m2.sample_seir_n {
+                v.extend_from_slice(&m2.seir_n);
+            }
             v
         }
     }
@@ -15857,6 +16349,23 @@ impl EngineState {
                 }
             }
         }
+        // Accumulate the SEIR-PhyDyn slide windows (ops 99-103: R0/γ/origin/mig/N) — all PositiveVectorSlides
+        // that adapt independently at iter 99 (no isBurnIn guard, clamp max 10), like MASCO.
+        if (99..=103).contains(&out.0) {
+            if let Some(m2) = self.mode2.as_mut() {
+                let w = match out.0 {
+                    99 => &mut m2.seir_r0_win,
+                    100 => &mut m2.seir_gamma_win,
+                    101 => &mut m2.seir_origin_win,
+                    102 => &mut m2.seir_mig_win,
+                    _ => &mut m2.seir_n_win,
+                };
+                w.0 += 1;
+                if out.2 {
+                    w.1 += 1;
+                }
+            }
+        }
         // Accumulate the C-mixture mixProfileGibbs(86) / mixExchGibbs(87) windows — both adapt at iter 99
         // (MixProfileOperator / MixExchOperator have no isBurnIn guard; mixWeightGibbs does NOT adapt).
         if out.0 == 86 {
@@ -16006,6 +16515,30 @@ impl EngineState {
                     let rate = a as f64 / p as f64;
                     m2.mascot_mig_sigma = (m2.mascot_mig_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
                     m2.mascot_mig_win = (0, 0);
+                }
+            }
+            // SEIR-PhyDyn R0/γ/origin/mig/N slide σ adaptation (PositiveVectorSlide.adapt): each adapts
+            // independently at iter 99 (no isBurnIn guard; clamp max 10), like MASCO.
+            if let Some(m2) = self.mode2.as_mut() {
+                for (win, sig) in [
+                    (m2.seir_r0_win, 0usize),
+                    (m2.seir_gamma_win, 1),
+                    (m2.seir_origin_win, 2),
+                    (m2.seir_mig_win, 3),
+                    (m2.seir_n_win, 4),
+                ] {
+                    let (p, a) = win;
+                    if p > 0 {
+                        let rate = a as f64 / p as f64;
+                        let f = (rate - 0.44).dexp();
+                        match sig {
+                            0 => { m2.seir_r0_sigma = (m2.seir_r0_sigma * f).clamp(1e-3, 10.0); m2.seir_r0_win = (0, 0); }
+                            1 => { m2.seir_gamma_sigma = (m2.seir_gamma_sigma * f).clamp(1e-3, 10.0); m2.seir_gamma_win = (0, 0); }
+                            2 => { m2.seir_origin_sigma = (m2.seir_origin_sigma * f).clamp(1e-3, 10.0); m2.seir_origin_win = (0, 0); }
+                            3 => { m2.seir_mig_sigma = (m2.seir_mig_sigma * f).clamp(1e-3, 10.0); m2.seir_mig_win = (0, 0); }
+                            _ => { m2.seir_n_sigma = (m2.seir_n_sigma * f).clamp(1e-3, 10.0); m2.seir_n_win = (0, 0); }
+                        }
+                    }
                 }
             }
             // C-mixture profileGibbs K/S + exchGibbs K adaptation (ports of MixProfileOperator.adapt /
@@ -18644,7 +19177,93 @@ impl EngineState {
                 }
                 (58, log_accept, accepted)
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), 57/58 (MASCO Ne/mig slide), or 88 (MixDom resampleOrdering)"),
+            // SEIR-PhyDyn PositiveVectorSlides (ops 99-103): R0(Vec)/γ(scalar)/origin(scalar)/mig(Vec)/N(Vec).
+            // Each clones arm 57: σ stored DIRECTLY; draw the index (even a len-1 scalar draws one rng for
+            // sync, floor→0), z=σ·N, new=old·exp(z), op_log_hr=z; tree-prior-only ⇒ ΔLL=0.
+            99 => {
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().seir_r0_sigma;
+                let len = mode2.as_ref().unwrap().seir_r0.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = mode2.as_ref().unwrap().seir_r0[i];
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                mode2.as_mut().unwrap().seir_r0[i] = new;
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = z + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().seir_r0[i] = old;
+                }
+                (99, log_accept, accepted)
+            }
+            100 => {
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().seir_gamma_sigma;
+                let _ = (rng.random() * 1.0_f64).floor(); // len-1 slot: draw the index (→0) for rng sync
+                let old = mode2.as_ref().unwrap().seir_gamma;
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                mode2.as_mut().unwrap().seir_gamma = new;
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = z + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().seir_gamma = old;
+                }
+                (100, log_accept, accepted)
+            }
+            101 => {
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().seir_origin_sigma;
+                let _ = (rng.random() * 1.0_f64).floor();
+                let old = mode2.as_ref().unwrap().seir_origin;
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                mode2.as_mut().unwrap().seir_origin = new;
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = z + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().seir_origin = old;
+                }
+                (101, log_accept, accepted)
+            }
+            102 => {
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().seir_mig_sigma;
+                let len = mode2.as_ref().unwrap().seir_migration.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = mode2.as_ref().unwrap().seir_migration[i];
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                mode2.as_mut().unwrap().seir_migration[i] = new;
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = z + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().seir_migration[i] = old;
+                }
+                (102, log_accept, accepted)
+            }
+            103 => {
+                let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().seir_n_sigma;
+                let len = mode2.as_ref().unwrap().seir_n.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = mode2.as_ref().unwrap().seir_n[i];
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                mode2.as_mut().unwrap().seir_n[i] = new;
+                let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = z + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().seir_n[i] = old;
+                }
+                (103, log_accept, accepted)
+            }
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), 57/58 (MASCO Ne/mig slide), 88 (MixDom resampleOrdering), or 99-103 (SEIR R0/γ/origin/mig/N slide)"),
         }
     }
 
