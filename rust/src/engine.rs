@@ -13583,6 +13583,8 @@ pub struct TkfDpResident {
     /// §A1 Inc 4 reassign-Gibbs sweep: the UNFLAGGED-column subsample fraction (TS `subsampleFraction`,
     /// default 0.01; the DB/parity gate uses 1.0 = a full systematic Gibbs sweep with ZERO filter draws).
     pub subsample_fraction: f64,
+    /// §A1 Inc 5 alphaZSlice: the log-α_z stepping-out slice width (TS `alphaZSliceWidth`, default 1).
+    pub alphaz_slice_width: f64,
 }
 impl TkfDpResident {
     /// The cluster-aware substitution log-likelihood (the Inc-1 kernel) on the CURRENT history — so
@@ -13626,6 +13628,8 @@ struct X5TkfDp {
     potts_sigma: f64,
     #[serde(default = "tkfdp_subsample")]
     subsample_fraction: f64,
+    #[serde(default = "tkfdp_one")]
+    alphaz_slice_width: f64,
 }
 fn tkfdp_potts_sigma() -> f64 { 0.3 } // TS `opts.pottsSlideSigma ?? 0.3`
 fn tkfdp_subsample() -> f64 { 0.01 } // TS `ReassignConfig.subsampleFraction ?? 0.01`
@@ -13647,7 +13651,41 @@ fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
         potts_sigma: t.potts_sigma,
         potts_win: (0, 0),
         subsample_fraction: t.subsample_fraction,
+        alphaz_slice_width: t.alphaz_slice_width,
     })
+}
+
+/// §A1 Inc-5 block sizes in msa-first-encounter order (EXACTLY TS `blockSizesFromSlot` as used by both
+/// `tkfdp_log_prior` and `alphaZSlice` — same order ⇒ same `crp_log_density` float-sum).  Each distinct
+/// block once; a member absent from the current MSA panics (L15).
+fn tkfdp_block_sizes(h: &History, partition: &FxHashMap<String, String>, leaf_names: Option<&FxHashMap<Node, String>>) -> Vec<usize> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    let col_key: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
+    let key_set: FxHashSet<&str> = col_key.iter().map(|s| s.as_str()).collect();
+    let mut block_sizes: Vec<usize> = Vec::new();
+    let mut done: FxHashSet<&str> = FxHashSet::default();
+    for key in &col_key {
+        if done.contains(key.as_str()) {
+            continue;
+        }
+        let cid = partition.get(key).map(|s| s.as_str()).unwrap_or(key.as_str());
+        let members = tkfdp_block_members(cid);
+        for mh in &members {
+            if !key_set.contains(mh) {
+                panic!("tkfdp_block_sizes: block member {mh} (block {cid}) absent from the current MSA");
+            }
+            done.insert(mh);
+        }
+        block_sizes.push(members.len());
+    }
+    block_sizes
 }
 
 /// Diagnostic value-export: the C-mixture E-step's per-class `ti` (flattened `C·A`) + `class_mass`,
@@ -16300,6 +16338,9 @@ pub struct MoveChainOut {
     /// §A1 Inc 4 the final resident TKF-DP partition (coord-key → cluster-id), sorted, for parity vs the
     /// runner's `column.partition` slot after a reassign sweep.  `None` when the TkfDp factor is off.
     pub final_tkfdp_partition: Option<Vec<(String, String)>>,
+    /// §A1 Inc 5 the final resident TKF-DP concentration α_z (mutated by alphaZSlice), for parity vs the
+    /// runner's `cluster.alphaZ` slot.  `None` when the TkfDp factor is off.
+    pub final_tkfdp_alphaz: Option<f64>,
     /// The final resident partition `(rate-mass q, flattened K·A freqs-or-empty, flattened K·E exch-or-empty)`
     /// (mutated by rateSlide/freqSlide/exchSlide; `None` when off) — for parity vs the runner's
     /// `partition.rates` / `partition.freqs` / `partition.exch` slots.
@@ -20694,7 +20735,30 @@ impl EngineState {
                 }
                 (110, log_accept, accepted)
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), 57/58 (MASCO Ne/mig slide), 88 (MixDom resampleOrdering), 99-103 (SEIR R0/γ/origin/mig/N slide), or 104/105/106/107 (trait-CTMC exch/freq/rate/indicator)"),
+            111 => {
+                // §A1 alphaZSlice (TS `AlphaZSliceOperator`, kind:'gibbs'): slice-sample t=ln(α_z) against the
+                // Ewens crp density + Gamma(shape,rate) prior + the log-α Jacobian; set α_z=exp(t).  α_z is
+                // PRIOR-ONLY (not in the cap-2 sub-logL) ⇒ Δll=0 (like CAT alphaZ, code 79); the runner
+                // reports Δprior.  ALWAYS-ACCEPT (gibbs; slice_sample needs no accept draw).  block sizes are
+                // msa-first-encounter (== tkfdp_log_prior's order ⇒ same crp float-sum).  The owner prior's
+                // Gamma term is active only when alphaz_weight>0 (L14; the gate sets it).  Mirrors CAT 79.
+                let rs = tkfdp.as_mut().unwrap();
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
+                let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, history, mode2.as_ref());
+                let block_sizes = tkfdp_block_sizes(history, &rs.partition, rs.leaf_names.as_ref());
+                let shape = rs.alphaz_shape;
+                let rate = rs.alphaz_rate;
+                let width = rs.alphaz_slice_width;
+                let g = |t: f64| -> f64 { let al = t.dexp(); crp_log_density(&block_sizes, al) + (shape - 1.0) * t - rate * al + t };
+                let t0 = rs.alpha_z.dln();
+                let t_new = slice_sample(&g, t0, width, 50, rng);
+                rs.alpha_z = t_new.dexp();
+                let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, history, mode2.as_ref());
+                let log_accept = new_prior - cur_prior; // Δll = 0 (α_z is prior-only); op logHR 0
+                (111, log_accept, true) // gibbs ⇒ deterministic accept
+            }
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), 57/58 (MASCO Ne/mig slide), 88 (MixDom resampleOrdering), 99-103 (SEIR R0/γ/origin/mig/N slide), 104/105/106/107 (trait-CTMC exch/freq/rate/indicator), or 109/110/111 (TKF-DP reassign/pottsSlide/alphaZSlice)"),
         }
     }
 
@@ -20806,6 +20870,7 @@ pub fn engine_move_chain(
         v.sort(); // deterministic read-out from the FxHashMap
         v
     });
+    let final_tkfdp_alphaz = s.tkfdp.as_ref().map(|rs| rs.alpha_z);
     let final_partition = s.partition.as_ref().map(|pr| {
         let freqs_flat: Vec<f64> = pr.freqs.iter().flatten().copied().collect();
         let exch_flat: Vec<f64> = pr.exch.iter().flatten().copied().collect();
@@ -20847,7 +20912,7 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

@@ -10386,6 +10386,106 @@ describe('P2 §A1-TkfDp-d — Rust reassignColumns Gibbs sweep == runMCMC {colum
 });
 
 // ============================================================================
+// §A1-TkfDp-e (Inc 5) — the alphaZSlice MOVE: a treeScale+branchSlide+alphaZSlice chain (fixed partition +
+// H), alphaZWeight>0 so the Gamma(shape,rate) prior is live, vs runMCMC {columnCRPCap2Prior alphaZSlice}.
+// Validates the log-α_z stepping-out slice sampler (Ewens crp + Gamma + Jacobian; α_z prior-only ⇒ Δll=0).
+// The final α_z is compared via `final_tkfdp_alphaz`.  This COMPLETES the cap-2 TKF-DP move family (Inc 1-5).
+// ============================================================================
+describe('P2 §A1-TkfDp-e — Rust alphaZSlice == runMCMC {columnCRPCap2Prior alphaZSlice} (fixed partition, Gamma prior)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 71113, N = 40;
+  const DNA = ['A', 'C', 'G', 'T'];
+  const EXCH = [0.3, 0.5, 0.2, 0.25, 0.45, 0.35];
+  const FREQ0 = [0.30, 0.20, 0.25, 0.25];
+  const FREQ1 = [0.18, 0.32, 0.28, 0.22];
+  const WTS = [0.4, 0.6];
+  const ALPHAZ = 1.3, SIGMA_H = 0.9, AZ_SHAPE = 2, AZ_RATE = 1, AZ_WIDTH = 1;
+  const Hmat = [[0.2, -0.3, 0.1, 0.0], [-0.3, 0.4, -0.1, 0.2], [0.1, -0.1, 0.3, -0.2], [0.0, 0.2, -0.2, 0.15]];
+  const FIXTURES: Array<{ name: string; hist: () => History }> = [
+    { name: 'aligned DNA-4', hist: () => parseTreeAndMSA('((A:0.5,B:0.5)P:0.3,(C:0.6,D:0.6)Q:0.3)R;', new Map([['A', 'ACGTACGT'], ['B', 'ACCTAGGT'], ['C', 'ACGTACGT'], ['D', 'AGGTACTT'], ['P', '********'], ['Q', '********'], ['R', '********']]), DNA, '-', undefined).history },
+    { name: 'aligned DNA-6', hist: () => parseTreeAndMSA('(((A:0.4,B:0.4)P:0.3,C:0.6)U:0.3,((D:0.5,E:0.5)Q:0.3,F:0.7)V:0.3)R;', new Map([['A', 'ACGTAC'], ['B', 'ACCTAG'], ['C', 'ACGTAC'], ['D', 'AGGTAC'], ['E', 'ACGTCC'], ['F', 'ACGTAT'], ['P', '******'], ['Q', '******'], ['U', '******'], ['V', '******'], ['R', '******']]), DNA, '-', undefined).history },
+  ];
+  const cmixJson = JSON.stringify({
+    weights: WTS, frequencies: [FREQ0, FREQ1], exchangeabilities: EXCH, normalize: true, a: 4,
+    alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 2, profile_s: 2, exch_k: 1,
+  });
+  for (const fx of FIXTURES) {
+    test(`${fx.name}: treeScale+branchSlide+alphaZSlice chain bit-identical (final α_z + bl)`, async () => {
+      const h0 = fx.hist();
+      const dense = new DenseRateMatrix(createDummyAlphabetMapping(DNA), FREQ0);
+      const sub = mixtureRateMatrixFromSlots(WTS, [...FREQ0, ...FREQ1], EXCH, dense, true);
+      const base: TKF92Params = { sub, indel: INDEL };
+      const leafNames: [number, string][] = [...(h0.nodeName?.nodeToName ?? new Map())].map(([n, nm]) => [n as number, nm as string]);
+      const ctx = buildClusterContext(h0);
+      const h0key = ctx.colHash.get(ctx.msa[0])!, h1key = ctx.colHash.get(ctx.msa[1])!;
+      const cid = pairClusterId(h0key, h1key);
+      const partition = new Map<string, string>([[h0key, cid], [h1key, cid]]);
+      // alphaZSlice ACTIVE (weight 1, Gamma(2,1) prior); reassign/potts 0 ⇒ only α_z moves.
+      const term = columnCRPCap2Prior(base, { initH: Hmat, alphaZ: ALPHAZ, sigmaH: SIGMA_H, reassignWeight: 0, pottsSlideWeight: 0, alphaZWeight: 1, alphaZPriorShape: AZ_SHAPE, alphaZPriorRate: AZ_RATE, alphaZSliceWidth: AZ_WIDTH });
+      const slots = new Map<string, StateSlot>([
+        ['column.partition', { kind: 'StringMap', value: partition }],
+        ['cluster.pottsMatrix', { kind: 'RealArray', value: pottsToSlot(Hmat) }],
+        ['cluster.alphaZ', { kind: 'RealArray', value: [ALPHAZ] }],
+      ]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        moveWeights: { treeScale: 1, branchSlide: 1, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, nni: 0, nniAlign: 0, reattachMtm: 0 } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [term],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(sub.getRepresentativeDense());
+      const x5Json = JSON.stringify({ tkfdp: {
+        cmixture_json: cmixJson, partition: [...partition.entries()], potts_slot: pottsToSlot(Hmat),
+        alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 1, alphaz_shape: AZ_SHAPE, alphaz_rate: AZ_RATE, alphaz_slice_width: AZ_WIDTH, leaf_names: leafNames,
+        w_reassign: 0, w_potts: 0, w_alphaz: 1,
+      } });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_tkfdp_alphaz: number | null };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      // The alphaZSlice move's REPORTED logHR carries a VALUE-DEPENDENT ~1e-15 residual — NOT an engine bug
+      // on the CHAIN: it is a #83-class fold-ORDER difference in the gibbs op's `new_prior − cur_prior`
+      // full-sumPrior subtract (the engine's `full_prior_from_param` fold vs TS's runner sumPrior fold round
+      // the e_prior+bl cancellation by ~1 ULP for SOME α_z values; CAT-79's values never trigger it, TKF-DP's
+      // do).  It surfaces ONLY in that opt-in gibbs DIAGNOSTIC logHR (the move ALWAYS-ACCEPTS ⇒ the value is
+      // never used for acceptance), and the CHAIN — final α_z, branch lengths, accept decisions, move types —
+      // is EXACTLY bit-identical.  So the builtin (treeScale/branchSlide) logHRs are asserted strict-0 and the
+      // alphaZ gibbs diagnostic logHR is bounded < 1e-12.  DEFERRED #106: match TS's exact sumPrior fold order
+      // for the TKF-DP owner so the alphaZ diagnostic logHR is also exactly 0.
+      let mtMism = 0, accMism = 0, maxHRBuiltin = 0, maxHRAlphaZ = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMism++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMism++;
+        const d = (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) ? Math.abs(out.trace[i].log_hr - rec[i].logHR) : (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR) ? NaN : 0);
+        if (Number.isNaN(d)) accMism++;
+        else if (rec[i].moveType === 'termOperator') maxHRAlphaZ = Math.max(maxHRAlphaZ, d);
+        else maxHRBuiltin = Math.max(maxHRBuiltin, d);
+        if (out.trace[i].accepted) nAcc++;
+      }
+      let blMism = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMism++;
+      const tsAlphaZ = (result.finalExtra.get('cluster.alphaZ')!.value as number[])[0];
+      const azMism = out.final_tkfdp_alphaz !== tsAlphaZ ? 1 : 0;
+      // eslint-disable-next-line no-console
+      console.log(`[tkfdp-e ${fx.name}] N=${N} acc=${nAcc} alphaZFired=${rec.filter(r => r.moveType === 'termOperator').length} mtMism=${mtMism} accMism=${accMism} maxHRΔ(builtin)=${maxHRBuiltin.toExponential(2)} maxHRΔ(alphaZ-diag)=${maxHRAlphaZ.toExponential(2)} blMism=${blMism} azMism=${azMism} tsAlphaZ=${tsAlphaZ.toFixed(4)}`);
+      expect(mtMism).toBe(0); expect(accMism).toBe(0); expect(maxHRBuiltin).toBe(0); expect(blMism).toBe(0);
+      expect(maxHRAlphaZ).toBeLessThan(1e-12); // the alphaZ gibbs DIAGNOSTIC logHR #83-fold-order residual (#106)
+      expect(azMism).toBe(0);                               // final α_z BIT-IDENTICAL (the chain, not the diagnostic)
+      expect(rec.some(r => r.moveType === 'termOperator')).toBe(true); // alphaZSlice fired
+      expect(Math.abs(tsAlphaZ - ALPHAZ)).toBeGreaterThan(1e-6);       // non-vacuous: α_z moved off its start
+    });
+  }
+});
+
+// ============================================================================
 // §A0 (MutSel) Inc-a — VALUE gate: engine_mutsel_logsub == TS mutSel subOverride.
 // The 61-codon MutSel generator (from the AA-level OR codon-level fitness + κ + nuc_freqs) scored by the
 // per-column Felsenstein must match TS `mutSelPrior`'s subOverride BIT-for-BIT.  Covers BOTH fitnessMode

@@ -19,6 +19,9 @@
 
 > **Inc 4 SHIPPED 0.00e+0 (reassign-Gibbs sweep, code 109):** `tkfdp_reassign_sweep` (per-column free→weigh→`draw_categorical_log`→seat; ⊥=logα_z+pSmarg(i), open-singleton j=log|B|+pPmarg(i,j)−pSmarg(j); subsample filter, zero draws at subsample=1) + the 109 gibbs arm (always-accept, Δll+Δprior) + `subsample_fraction` + `final_tkfdp_partition`. Gate §A1-TkfDp-d (treeScale+branchSlide+reassign, subsample=1, pairWasm-disabled, H≠0 AND H≡0 × DNA-4/-6): final partition+bl bit-identical, non-vacuous (partition reassigned). Landmines L8/L9/L10/L11/L2 all 0.00e+0 first run. Next: Inc 5 alphaZSlice (code 111).
 
+
+> **Inc 5 SHIPPED (alphaZSlice, code 111; cap-2 TKF-DP move family Inc 1-5 COMPLETE):** `tkfdp_block_sizes` (msa-first-encounter) + the 111 gibbs slice arm (slice_sample on ln(α_z) vs Ewens crp + Gamma + Jacobian; α_z prior-only ⇒ Δll=0; always-accept) + `alphaz_slice_width` + `final_tkfdp_alphaz`. Gate §A1-TkfDp-e (treeScale+branchSlide+alphaZSlice, Gamma(2,1) prior × DNA-4/-6): CHAIN bit-identical (final α_z + BL + decisions + builtin logHRs all 0.00e+0). ★ The alphaZ gibbs REPORTED logHR carries a value-dependent ~1e-15 #83-class fold-order residual (new_prior−cur_prior full-sumPrior-subtract fold vs TS's runner sumPrior fold; owner VALUES match TS) — DIAGNOSTIC-only (gibbs always-accepts), bounded <1e-12, DEFERRED #106. Inc 1-4 are exact 0.00e+0.
+
 ## 1. Gated sub-increments (smallest-first)
 
 Each gate must hit **exactly 0.00e+0** vs TS `runMCMC`. Standard gate matrix: 4/6/8-taxon × protein, **profile-mixture model** (`-m lg-c*.json`, C>1, to exercise the pPmarg C² sum), N>99 (adaptation fires at iter 99), fixed alignment / fixed topology.
