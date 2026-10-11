@@ -127,9 +127,25 @@ Design: `doc/plans/rust-port-a0-engine-seams.md`.
 SPRA/`pruneGraftAlign` (NNIA's `realignOnlyWhenNecessary` unblocks it), sliceBranch, slideNode/Align, BMTR/
 batchReattach (N=1 → reattachMtm; + deferred-pendant), tkfdpTopology (tied to A1 cap-2).
 
-### A7. Ancestral sampling + owned-auxiliary targets (blocked on A0 `onHistoryProposed`) — **L**
-Ancestral column sampling + `logAncestralSequencesProb` (`ts/ancestral*.ts`; also gates the Phase-4 LiveSnapshot
-boil); summed-out / indel-ordering (designated first hook consumer) / substitution-swap targets.
+### A7. Ancestral sampling + owned-auxiliary targets — the STANDALONE Gibbs term SHIPPED (2026-10-11, #104)
+- **Ancestral column sampling (`ancestralSequencesTerm`) — ✅ SHIPPED bit-identical (2026-10-11, task #104).**
+  `engine.rs sample_ancestral_sequences` (the Nielsen-2002 draw: LOG-space per-node inside CLV via
+  `felsenstein.rs column_log_profile_into` == TS `computeFelsensteinMatrix` bit-for-bit, then the downward
+  stochastic traceback — subtree-root ∝ π·inside, pre-order children ∝ branch·inside within the block) +
+  a dedicated `draw_cat_log_ancestral` (ancestral.ts's `drawCatLog` convention: raw-max subtract, `u=rng()·Z`,
+  subtract `exp(w−mx)` — DISTINCT from `draw_categorical_log` / CAT's normalised `drawCategoricalLog`, a
+  boundary pick would diverge) + the `resampleAncestral` Gibbs arm (code 108, always-accept logHR=0 — the
+  residues are a by-product, not in the target) + the `ancestral.sequences` resident + `final_ancestral`
+  read-out. Config folded into `x5_json` (`w_resample_ancestral`, 0 ⇒ byte-identical). Gate
+  `engine-logsub-parity` §A7: an ISOLATED resampleAncestral chain (aligned DNA-4 + protein-6 fixtures with
+  internal `'******'` placeholder rows) vs runMCMC `{ancestralSequencesTerm}` — final `ancestral.sequences`
+  slot + trajectory maxHRΔ=0.00e+0, all gibbs-accepted, non-vacuous (residues re-sampled off the seed). The
+  slot is pre-seeded via resumeExtra (TS skips its rng-drawing `sampleInitial` ⇒ RNG lockstep from iter 0).
+- **DEFERRED-BY-NAME:** the `onHistoryProposed` full-redraw for MIXED chains (align/topology/branch-length
+  moves that change the history — the engine arm + the RNG-interleave at proposal time); mixture/+Γ/CAT
+  ancestral (the augmented (class,residue) draw — the block-index b>0 path, untested at single-class);
+  `logAncestralSequencesProb` + the `withAncestralSeqs` summed-out / indel-ordering / substitution-swap aux
+  targets (`ts/ancestral-target.ts`; also gates the Phase-4 LiveSnapshot boil); Mode-2 dated ancestral.
 
 ---
 

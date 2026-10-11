@@ -10,7 +10,7 @@
 //! `logIndel` and the moves follow in later slices.
 
 use crate::detm::DetMath;
-use crate::felsenstein::FelsensteinParams;
+use crate::felsenstein::{column_log_profile_into, FelsensteinParams, FelsensteinScratch};
 use crate::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
     FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
@@ -7061,6 +7061,117 @@ fn rate4site_band(grid: &[f64], p: &[f64], q: f64) -> (f64, f64) {
         }
     }
     (lo, hi)
+}
+
+/// Draw an index from unnormalised LOG-weights, TS `ts/ancestral.ts drawCatLog` convention — DISTINCT from
+/// `draw_categorical_log` (which ports CAT's `drawCategoricalLog`): subtract the RAW max `mx`, form
+/// `Z=Σexp(w-mx)`, draw `u = rng()·Z`, subtract `exp(w-mx)` until `u<=0`.  Same distribution + ONE rng
+/// draw as the normalised variant, but a DIFFERENT float path (u scaled by the raw Z, partial sums of
+/// `exp(w-mx)`) ⇒ a boundary pick can diverge ⇒ a dedicated fn is bit-REQUIRED.  det-math `.dexp()`.
+fn draw_cat_log_ancestral(log_w: &[f64], rng: &mut MersenneTwister) -> usize {
+    let mut mx = f64::NEG_INFINITY;
+    for &w in log_w {
+        if w > mx {
+            mx = w;
+        }
+    }
+    let mut z = 0.0f64;
+    for &w in log_w {
+        z += (w - mx).dexp();
+    }
+    let mut u = rng.random() * z;
+    for (i, &w) in log_w.iter().enumerate() {
+        u -= (w - mx).dexp();
+        if u <= 0.0 {
+            return i;
+        }
+    }
+    log_w.len() - 1
+}
+
+/// Sample internal-node ancestral residues for a history from the EXACT joint posterior given the leaf
+/// observations + tree + (single-class) substitution model: Felsenstein peel (the LOG-space per-node
+/// inside CLV via `column_log_profile_into`, bit-identical to TS `computeFelsensteinMatrix`) + downward
+/// stochastic traceback (TS `sampleAncestralColumn`: the column's subtree-root ∝ `π·inside`, then
+/// pre-order each present child ∝ `branch·inside` WITHIN the parent's block).  Returns node → residue per
+/// present column (INTERNAL nodes only; leaf residues are observed).  Port of TS `sampleAncestralSequences`
+/// (`ts/ancestral.ts`); SINGLE-class base Q only (mixture/+Γ ancestral DEFERRED-BY-NAME — needs the
+/// augmented (class,residue) draw + the mixture params).  Consumes rng in the exact TS draw order
+/// (root draw, then the stack-LIFO pre-order, children in canonical `children_of` order, each sampled
+/// BEFORE push) via `draw_cat_log_ancestral`.
+fn sample_ancestral_sequences(
+    h: &History, q_row_major: &[f64], pi: &[f64], table: &ObsTable, rng: &mut MersenneTwister,
+) -> FxHashMap<Node, Vec<u32>> {
+    let mut cols: FxHashMap<Node, Vec<u32>> = FxHashMap::default();
+    if h.tree.is_empty() {
+        return cols;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let (params, _branch) = build_felsenstein_params(h, root, q_row_major, pi, table);
+    let a = params.alphabet_size; // full augmented dim (= A for single-class)
+    let bs = params.block_size; // per-class block (= A for single-class)
+    let mut scratch = FelsensteinScratch::new(params.n_nodes, a);
+    let leaf_set: FxHashSet<Node> = h.seqs.keys().copied().collect();
+    for col in &msa {
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sub_root = subtree_root(&present, root, &dir);
+        // Per-node LOG inside CLV into scratch.matrix[node*a + s] (== TS computeFelsensteinMatrix).
+        column_log_profile_into(&params, &column_nodes, &leaf_residues, sub_root, &mut scratch);
+        // Subtree-root draw ∝ logPi[s] + fels[subRoot][s] over all augmented symbols.
+        let root_base = sub_root as usize * a;
+        let mut root_w: Vec<f64> = Vec::with_capacity(a);
+        for s in 0..a {
+            root_w.push(params.log_pi[s] + scratch.matrix[root_base + s]);
+        }
+        let mut sampled: FxHashMap<Node, usize> = FxHashMap::default();
+        sampled.insert(sub_root, draw_cat_log_ancestral(&root_w, rng));
+        // Pre-order downward: stack-LIFO; children in canonical `children_of` order; each child SAMPLED
+        // (within the parent's block — block-diagonal ⇒ same site-class) BEFORE being pushed.
+        let mut stack = vec![sub_root];
+        while let Some(node) = stack.pop() {
+            let parent_sym = sampled[&node];
+            let b = parent_sym / bs;
+            let p_local = parent_sym - b * bs;
+            for &child in &params.children_of[node as usize] {
+                if !present.contains(&child) {
+                    continue;
+                }
+                let lbm = &params.log_branch_matrix_per_child[child as usize];
+                let child_base = child as usize * a;
+                let row_base = b * bs * bs + p_local * bs; // block-packed row for parent p_local in block b
+                let mut w: Vec<f64> = Vec::with_capacity(bs);
+                for k in 0..bs {
+                    w.push(lbm[row_base + k] + scratch.matrix[child_base + b * bs + k]);
+                }
+                let cs = b * bs + draw_cat_log_ancestral(&w, rng);
+                sampled.insert(child, cs);
+                stack.push(child);
+            }
+        }
+        // Collect internal-node residues (aug % block_size) in build_msa column order — iterate the
+        // column's present nodes in a DETERMINISTIC order (column_nodes), skipping observed leaves.
+        for &node in &column_nodes {
+            if leaf_set.contains(&node) {
+                continue;
+            }
+            if let Some(&aug) = sampled.get(&node) {
+                cols.entry(node).or_default().push((aug % bs) as u32);
+            }
+        }
+    }
+    cols
 }
 
 // ============================================================================
@@ -15511,6 +15622,10 @@ pub struct MoveChainOut {
     /// §A5 the final resident trait-CTMC `(exch, freq, rate, indicators)` (mutated by the exch/freq/rate/
     /// indicator moves; `None` when no trait model) — parity vs `trait.exch`/`.freq`/`.rate`/`.indicators`.
     pub final_trait: Option<(Vec<f64>, Vec<f64>, f64, Option<Vec<u8>>)>,
+    /// §A7 the final resident ancestral residues `(node, residue-per-present-column)` for INTERNAL nodes
+    /// (mutated by resampleAncestral; `None` when the ancestral term is off) — for parity vs the runner's
+    /// `ancestral.sequences` slot.  Node order is ascending (deterministic read-out).
+    pub final_ancestral: Option<Vec<(Node, Vec<u32>)>>,
     /// The final resident MutSel `(fitness vector, kappa)` (mutated by fitnessSlide/kappaSlide; `None`
     /// when the MutSel sampler is off) — for parity vs the runner's `mutsel.fitness` / `mutsel.kappa`.
     pub final_mutsel: Option<(Vec<f64>, f64)>,
@@ -15852,6 +15967,10 @@ struct X5Cfg {
     #[serde(default)] w_slice_branch: f64,
     #[serde(default = "x5_one")] slice_width: f64,
     #[serde(default = "x5_ten")] slice_steps: usize,
+    // §A7 ancestral-sequence Gibbs term (`ancestralSequencesTerm`): the `resampleAncestral` op weight
+    // (0 ⇒ term absent ⇒ byte-identical to the current chain).  Folded into x5_json to avoid a new
+    // positional wasm arg.
+    #[serde(default)] w_resample_ancestral: f64,
 }
 impl Default for X5Cfg {
     fn default() -> Self {
@@ -15860,6 +15979,7 @@ impl Default for X5Cfg {
             slide_reach: f64::INFINITY, slide_decay: 1.0,
             spra_realign_only: true, spra_minimal_env: true,
             w_slice_branch: 0.0, slice_width: 1.0, slice_steps: 10,
+            w_resample_ancestral: 0.0,
         }
     }
 }
@@ -16093,6 +16213,12 @@ pub struct EngineState {
     w_slice_branch: f64,
     slice_width: f64,
     slice_steps: usize,
+    /// §A7 ancestral-sequence Gibbs term (`ancestralSequencesTerm`).  `w_resample_ancestral` = the
+    /// `resampleAncestral` op weight (0 ⇒ term absent ⇒ byte-identical).  `ancestral_resident` = the
+    /// per-internal-node residues (filled on the first `resampleAncestral` redraw; the op ignores the
+    /// current value ⇒ no setup seed needed).  Single-class only (mixtures DEFERRED-BY-NAME).
+    w_resample_ancestral: f64,
+    ancestral_resident: Option<FxHashMap<Node, Vec<u32>>>,
     /// §X3 `localEnvelope` (CLI `--local-envelope`, default false ⇒ byte-identical).  When true, alignSubtree
     /// draws a uniform 2-anchor env-coord box (F2.10 local realign envelope) + folds its `log q(env)` Hastings.
     local_envelope: bool,
@@ -16528,6 +16654,8 @@ impl EngineState {
             w_slice_branch: x5.w_slice_branch,
             slice_width: x5.slice_width,
             slice_steps: x5.slice_steps,
+            w_resample_ancestral: x5.w_resample_ancestral,
+            ancestral_resident: None, // filled on the first resampleAncestral redraw (op ignores current value)
             local_envelope,
             // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
             adapt: parse_adapt(adapt_json, &[
@@ -17051,7 +17179,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -17066,6 +17194,7 @@ impl EngineState {
         let (spra_realign_only, spra_minimal_env) = (*spra_realign_only, *spra_minimal_env);
         let (slide_reach, slide_decay) = (*slide_reach, *slide_decay);
         let (w_slice_branch, slice_width, slice_steps) = (*w_slice_branch, *slice_width, *slice_steps);
+        let w_resample_ancestral = *w_resample_ancestral; // §A7 ancestral Gibbs weight (ancestral_resident stays &mut)
         let local_envelope = *local_envelope;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
@@ -17468,6 +17597,13 @@ impl EngineState {
             if tm.indicators.is_some() && tm.w_bssvs > 0.0 {
                 term_axes.push((107, tm.w_bssvs));
             }
+        }
+        // §A7 ancestral-sequence Gibbs term (`ancestralSequencesTerm`): resampleAncestral(108).  Pooled LAST
+        // (the standalone term registers after the substitution/indel/tree-prior terms in the CLI priorTerms
+        // order; the gate runs it as the SOLE term family ⇒ its pool position is exact).  The sampled
+        // residues are a Gibbs by-product (logProb=0, NOT in the target) ⇒ the op always-accepts, logHR=0.
+        if w_resample_ancestral > 0.0 {
+            term_axes.push((108, w_resample_ancestral));
         }
         // `total` = TS `totalWeight` EXACTLY: the builtin left-fold (alignSubtree → … → reattachMtm →
         // timeValidSlideMtm/Slide; the engine's unported builtins — alignBranchFull/alignNodeFull/PGA/
@@ -19798,6 +19934,18 @@ impl EngineState {
                 }
                 (107, log_accept, accepted)
             }
+            108 => {
+                // §A7 resampleAncestral (`ancestralSequencesTerm`, kind:'gibbs'): a FULL fresh ancestral
+                // draw.  The sampled residues are a by-product — the term's logProb=0 AND they do NOT feed
+                // the likelihood — and the op returns the SAME history (only the ancestral slot changes),
+                // so Δll=0 ∧ Δprior=0 ⇒ logHR=0, always-accept (TS `resampleAncestral` returns logHR 0 for
+                // the Gibbs op).  Consumes rng in the exact TS `sampleAncestralSequences` order (root draw →
+                // stack-LIFO pre-order) via `draw_cat_log_ancestral`.  Uses the CURRENT `q`/`pi` (TS
+                // `liveParams.sub` — for a fixed-model chain this is the base model).
+                let anc = sample_ancestral_sequences(history, q, pi, obs_table, rng);
+                *ancestral_resident = Some(anc);
+                (108, 0.0, true)
+            }
             _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), 57/58 (MASCO Ne/mig slide), 88 (MixDom resampleOrdering), 99-103 (SEIR R0/γ/origin/mig/N slide), or 104/105/106/107 (trait-CTMC exch/freq/rate/indicator)"),
         }
     }
@@ -19875,6 +20023,11 @@ pub fn engine_move_chain(
     let final_gy94 = s.gy94.as_ref().map(|gy| (gy.omega, gy.kappa));
     let final_raser = s.raser.as_ref().map(|rs| (rs.nu, rs.alpha));
     let final_trait = s.trait_model.as_ref().map(|tm| (tm.exch.clone(), tm.freq.clone(), tm.rate, tm.indicators.clone()));
+    let final_ancestral = s.ancestral_resident.as_ref().map(|anc| {
+        let mut v: Vec<(Node, Vec<u32>)> = anc.iter().map(|(&n, seq)| (n, seq.clone())).collect();
+        v.sort_by_key(|&(n, _)| n); // ascending node order (deterministic read-out from the FxHashMap)
+        v
+    });
     let final_mutsel = s.mutsel.as_ref().map(|ms| (ms.fitness.clone(), ms.kappa));
     let final_site_omega = s.site_omega.as_ref().map(|so| {
         let mut zm: Vec<(String, usize)> = so.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
@@ -19940,7 +20093,7 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

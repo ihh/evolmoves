@@ -41,6 +41,7 @@ import { orderingFromExtra } from '../indel-ordering';
 import { holmesRubinMixtureEStep, holmesRubinMixDomEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { buildRate4SiteConfig, rate4SitePosterior } from '../substmodels/rate4site';
+import { ancestralSequencesTerm, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND, drawAncestralSeqs } from '../ancestral-sampling';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
 import { branchSiteOmegaPrior, BRANCH_SITE_OMEGA_CLASS_SLOT, BRANCH_SITE_OMEGA_WEIGHT_SLOT, BRANCH_SITE_OMEGA_PARAMS_SLOT } from '../substmodels/branch-site-omega';
@@ -9871,6 +9872,109 @@ describe('P2 §A4-Rate4Site — Rust engine_rate4site == TS rate4SitePosterior (
     // α enters: a different Γ grid shifts at least one site's posterior mean (α=1.0 vs α=0.5).
     expect(k4a.some((t, i) => Math.abs(t[0] - k4b[i][0]) > 1e-6)).toBe(true);
   });
+});
+
+// ============================================================================
+// §A7 (Ancestral sampling) — the `resampleAncestral` Gibbs term (ancestralSequencesTerm) bit-identical to
+// runMCMC.  Validates the LOG-space per-node CLV (engine `column_log_profile_into` == TS
+// `computeFelsensteinMatrix`) + the downward stochastic traceback with ancestral.ts's `drawCatLog`
+// convention (DISTINCT from `draw_categorical_log`).  ISOLATED Gibbs chain (resampleAncestral w=1, all
+// builtins 0 ⇒ the history never changes ⇒ no onHistoryProposed): the final `ancestral.sequences` slot +
+// the trajectory are bit-identical.  The slot is pre-seeded via resumeExtra — the VALUE is overwritten on
+// the iter-0 redraw, but its PRESENCE makes runMCMC SKIP its rng-drawing `sampleInitial`, so the RNG aligns
+// from iter 0 (the engine seeds nothing; the first redraw fills the resident).  ALIGNED fixtures (internal
+// `'******'` placeholder rows ⇒ internal nodes present in columns ⇒ latent residues drawn; the CASES
+// fixtures are unaligned single-residue columns ⇒ no internal nodes).  DEFERRED-BY-NAME: mixed chains
+// (onHistoryProposed redraw on align/topology/bl moves), the density `logAncestralSequencesProb` +
+// `withAncestralSeqs` aux target, mixtures (+Γ/CAT ancestral), Mode-2.
+// ============================================================================
+describe('P2 §A7-Ancestral — Rust resampleAncestral == runMCMC {ancestralSequencesTerm} (final ancestral slot bit-identical)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 54321, N = 40;
+  const DNA = ['A', 'C', 'G', 'T'];
+  const dnaJc = (): DenseRateMatrix => {
+    const Q = new DenseRateMatrix(createDummyAlphabetMapping(DNA), [0.25, 0.25, 0.25, 0.25]);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, 1 / 3);
+    Q.setNegativeDiagonal();
+    return Q;
+  };
+  // ALIGNED fixtures (internal '******' placeholder rows ⇒ latent internal nodes present in columns).
+  const FIXTURES: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    {
+      name: 'aligned DNA-4', rm: dnaJc, hist: () => parseTreeAndMSA(
+        '((A:0.5,B:0.5)P:0.3,(C:0.6,D:0.6)Q:0.3)R;',
+        new Map([['A', 'AAAACGTC'], ['B', 'AAACGTCA'], ['C', 'AAAGTCAG'], ['D', 'AAATCAGT'], ['P', '********'], ['Q', '********'], ['R', '********']]),
+        DNA, '-', undefined).history,
+    },
+    {
+      name: 'aligned protein-6', rm: protGtr, hist: () => parseTreeAndMSA(
+        '(((A:0.4,B:0.4)P:0.3,C:0.6)U:0.3,((D:0.5,E:0.5)Q:0.3,F:0.7)V:0.3)R;',
+        new Map([['A', 'MKVALSTI'], ['B', 'MRVALNTI'], ['C', 'MKIALSTL'], ['D', 'LKVAMSTI'], ['E', 'MKVGLSTV'], ['F', 'MKVALSYI'], ['P', '********'], ['Q', '********'], ['U', '********'], ['V', '********'], ['R', '********']]),
+        protAlpha, '-', undefined).history,
+    },
+  ];
+  for (const fx of FIXTURES) {
+    test(`${fx.name}: isolated resampleAncestral Gibbs chain — final ancestral slot + trajectory bit-identical`, async () => {
+      const h0 = fx.hist(); const rm = fx.rm();
+      const { q, pi } = qFlatAndPi(rm);
+      const term = ancestralSequencesTerm(rm);
+      // Pre-seed the slot (value overwritten iter-0; presence ⇒ runMCMC skips its rng-drawing sampleInitial).
+      const slots = new Map<string, StateSlot>([[ANCESTRAL_SEQS_SLOT, { kind: ANCESTRAL_SEQS_KIND, value: drawAncestralSeqs(h0, rm, seededRNG(999)) }]]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, nni: 0, nniAlign: 0, reattachMtm: 0 } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [term],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const x5Json = JSON.stringify({ w_resample_ancestral: 1 });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_ancestral: [number, number[]][] | null };
+      expect(out.trace.length).toBe(N);
+      let mtMism = 0, accMism = 0, maxHR = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        const mt = out.trace[i].move_type === 0 ? 'treeScale' : out.trace[i].move_type === 1 ? 'branchSlide' : 'termOperator';
+        if (mt !== rec[i].moveType) mtMism++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMism++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].accepted) nAcc++;
+      }
+      // Final ancestral slot: TS Map<Node, residue[]> vs engine [[node,[residues]]], both node-sorted.
+      const tsAnc = result.finalExtra.get(ANCESTRAL_SEQS_SLOT)!.value as Map<number, number[]>;
+      const tsArr: [number, number[]][] = [...tsAnc.entries()].sort((a, b) => a[0] - b[0]);
+      const engArr = (out.final_ancestral ?? []).slice().sort((a, b) => a[0] - b[0]);
+      expect(engArr.length).toBe(tsArr.length);
+      let ancMism = 0, totalRes = 0, changed = 0;
+      const seed0 = drawAncestralSeqs(h0, rm, seededRNG(999)); // the pre-seed, to confirm the chain actually moved residues
+      for (let i = 0; i < tsArr.length; i++) {
+        expect(engArr[i][0]).toBe(tsArr[i][0]);
+        expect(engArr[i][1].length).toBe(tsArr[i][1].length);
+        const seedSeq = seed0.get(tsArr[i][0]) ?? [];
+        for (let j = 0; j < tsArr[i][1].length; j++) {
+          totalRes++;
+          if (engArr[i][1][j] !== tsArr[i][1][j]) ancMism++;
+          if (seedSeq[j] !== tsArr[i][1][j]) changed++;
+        }
+      }
+      let blMism = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMism++;
+      // eslint-disable-next-line no-console
+      console.log(`[ancestral ${fx.name}] N=${N} acc=${nAcc} mtMism=${mtMism} accMism=${accMism} maxHRΔ=${maxHR.toExponential(2)} internalNodes=${tsArr.length} residues=${totalRes} ancMism=${ancMism} changedVsSeed=${changed} blMism=${blMism}`);
+      expect(mtMism).toBe(0); expect(accMism).toBe(0); expect(maxHR).toBe(0);
+      expect(ancMism).toBe(0); expect(blMism).toBe(0);
+      expect(nAcc).toBe(N);                       // gibbs ⇒ always accept
+      expect(tsArr.length).toBeGreaterThan(0);    // non-vacuous: latent internal nodes present
+      expect(totalRes).toBeGreaterThan(0);
+      expect(changed).toBeGreaterThan(0);         // the chain actually re-sampled residues (live draw)
+    });
+  }
 });
 
 // ============================================================================
