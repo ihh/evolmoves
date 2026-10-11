@@ -13397,7 +13397,13 @@ fn tkfdp_log_prior(
     } else {
         0.0
     };
-    crp + potts + az
+    // ★ #106 fix — match TS `columnCRPCap2Prior.logProb` ASSOCIATION EXACTLY: TS is
+    // `crpDensity + pottsAlphaZPrior` with `pottsAlphaZPrior = pottsHPrior + alphaZGammaPrior`, i.e.
+    // `crp + (potts + az)`.  f64 `+` is NON-associative, and BOTH crp(α_z) and az(α_z) are α_z-dependent,
+    // so `(crp + potts) + az` vs `crp + (potts + az)` rounds differently per α_z — the ~3.55e-15 the
+    // alphaZSlice diagnostic logHR exposed (it happened to coincide at α_z=1.3, diverge at 5.2887).  The
+    // associated form makes the owner prior bit-identical to TS at EVERY α_z (no floor — a real fold bug).
+    crp + (potts + az)
 }
 
 fn tkfdp_one() -> f64 {

@@ -10477,7 +10477,7 @@ describe('P2 §A1-TkfDp-e — Rust alphaZSlice == runMCMC {columnCRPCap2Prior al
       // eslint-disable-next-line no-console
       console.log(`[tkfdp-e ${fx.name}] N=${N} acc=${nAcc} alphaZFired=${rec.filter(r => r.moveType === 'termOperator').length} mtMism=${mtMism} accMism=${accMism} maxHRΔ(builtin)=${maxHRBuiltin.toExponential(2)} maxHRΔ(alphaZ-diag)=${maxHRAlphaZ.toExponential(2)} blMism=${blMism} azMism=${azMism} tsAlphaZ=${tsAlphaZ.toFixed(4)}`);
       expect(mtMism).toBe(0); expect(accMism).toBe(0); expect(maxHRBuiltin).toBe(0); expect(blMism).toBe(0);
-      expect(maxHRAlphaZ).toBeLessThan(1e-12); // the alphaZ gibbs DIAGNOSTIC logHR #83-fold-order residual (#106)
+      expect(maxHRAlphaZ).toBe(0);              // #106 FIXED: owner-prior association crp+(potts+az) matches TS exactly ⇒ 0.00e+0
       expect(azMism).toBe(0);                               // final α_z BIT-IDENTICAL (the chain, not the diagnostic)
       expect(rec.some(r => r.moveType === 'termOperator')).toBe(true); // alphaZSlice fired
       expect(Math.abs(tsAlphaZ - ALPHAZ)).toBeGreaterThan(1e-6);       // non-vacuous: α_z moved off its start
