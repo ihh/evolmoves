@@ -3008,9 +3008,9 @@ pub struct Mode2Wire {
     #[serde(default = "mascot_rate_default")]
     pub seir_mig_prior_rate: f64,
     #[serde(default)]
-    pub seir_n_log_mean: f64, // TS default ln(fixedN[i]); the harness passes it explicitly
+    pub seir_n_log_mean: Vec<f64>, // PER-DEME (TS nPriorLogMean ?? ln(N_i)); empty ⇒ parse fills ln(seir_n[i])
     #[serde(default = "mascot_rate_default")]
-    pub seir_n_log_sd: f64, // TS default 1
+    pub seir_n_log_sd: f64, // TS default 1 (single scalar — TS uses one nLogSd)
     #[serde(default = "seir_initial_sigma_default")]
     pub seir_initial_sigma: f64, // R0/γ/origin/N slide σ (NOT round-tripped; adapts at iter 99)
     #[serde(default = "mascot_sigma_default")]
@@ -3243,7 +3243,7 @@ pub struct Mode2State {
     pub seir_gamma_prior_rate: f64,
     pub seir_origin_prior_rate: f64,
     pub seir_mig_prior_rate: f64,
-    pub seir_n_log_mean: f64,
+    pub seir_n_log_mean: Vec<f64>, // per-deme N~LogNormal log-mean (TS nPriorLogMean ?? ln(N_i))
     pub seir_n_log_sd: f64,
     /// Per-slide PositiveVectorSlide σ (R0/γ/origin/N start at `initialSigma`, mig at `migSigma`); each
     /// adapts INDEPENDENTLY at iter 99 (no isBurnIn guard, clamp max 10). NOT round-tripped.
@@ -3499,7 +3499,7 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         seir_r0: w.seir_r0,
         seir_gamma: w.seir_gamma,
         seir_origin: w.seir_origin,
-        seir_n: w.seir_n,
+        seir_n: w.seir_n.clone(),
         seir_migration: w.seir_migration,
         seir_leaf_demes: w.seir_leaf_demes.iter().map(|&(n, d)| (n, d as usize)).collect(),
         seir_i0: w.seir_i0,
@@ -3512,7 +3512,12 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         seir_gamma_prior_rate: w.seir_gamma_prior_rate,
         seir_origin_prior_rate: w.seir_origin_prior_rate,
         seir_mig_prior_rate: w.seir_mig_prior_rate,
-        seir_n_log_mean: w.seir_n_log_mean,
+        // Per-deme N-prior log-mean: empty wire ⇒ TS default nPriorLogMean ?? ln(fixedN[i]) = ln(seir_n[i]).
+        seir_n_log_mean: if w.seir_n_log_mean.is_empty() {
+            w.seir_n.iter().map(|&n| n.dln()).collect()
+        } else {
+            w.seir_n_log_mean
+        },
         seir_n_log_sd: w.seir_n_log_sd,
         // The 4 non-mig slides start at initialSigma; mig at migSigma. Each adapts independently.
         seir_r0_sigma: w.seir_initial_sigma,
@@ -6412,7 +6417,7 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 let mut n_prior = 0.0f64;
                 if m2.sample_seir_n {
                     for i in 0..k {
-                        n_prior += bdsky_log_normal_log_pdf(n[i], m2.seir_n_log_mean, m2.seir_n_log_sd);
+                        n_prior += bdsky_log_normal_log_pdf(n[i], m2.seir_n_log_mean[i], m2.seir_n_log_sd);
                     }
                 }
                 density

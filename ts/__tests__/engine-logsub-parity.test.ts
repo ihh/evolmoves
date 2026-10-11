@@ -9660,7 +9660,11 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
     // K=3 asymmetric: the Σ_{j≠i} migration accumulation + K(K−1)=6 row-major skip-diag packing + the 3-deme
     // LU solve in the shared-Padé expm + the pairwise penalty over 3-deme p vectors (the MASCO K=3 structure).
     { label: 'K=3 asymmetric migration, serial', K: 3, demes: ['A', 'B', 'C'], r0: [2.5, 2.2, 2.0], mig: [0.3, 0.1, 0.15, 0.05, 0.2, 0.08], serial: true },
-  ];
+    // sampleN + NON-UNIFORM per-deme populationSize: exercises the per-deme N~LogNormal(log N_i, σ) prior (the
+    // #99 fix — the prior log-mean must be ln(fixedN[i]) per deme, NOT a single scalar) with the NSlide active
+    // (N=120>99 ⇒ its σ adapts).  Non-uniform [800,5000] ⇒ a single-scalar log-mean would diverge here.
+    { label: 'K=2 sampleN non-uniform N, serial', K: 2, demes: ['A', 'B'], r0: [2.5, 2.2], mig: [0.3, 0.1], serial: true, sampleN: true, pop: [800, 5000] },
+  ] as { label: string; K: number; demes: string[]; r0: number[]; mig: number[]; serial: boolean; sampleN?: boolean; pop?: number[] }[];
   for (const V of VARIANTS) {
   for (const cse of CASES) {
     test(`${cse.name} [${V.label}]: dated SEIR-PhyDyn chain matches runMCMC (final R0[]/γ/origin${V.K >= 2 ? '/mig' : ''} + ages/rates + branch lengths bit-identical)`, async () => {
@@ -9672,7 +9676,8 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
       const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
       const leafDemeMap = leafDemes(h0, 'phylogeography.deme', DEMES); // Map<Node,number>
       const nLeaves = leaves.length;
-      const R0 = [...V.r0]; const MIG = [...V.mig]; const NPOP = new Array<number>(K).fill(NPOP_EACH);
+      const R0 = [...V.r0]; const MIG = [...V.mig]; const NPOP = V.pop ? [...V.pop] : new Array<number>(K).fill(NPOP_EACH);
+      const sampleN = V.sampleN ?? false;
       // Valid-BY-CONSTRUCTION origin (the TS sampleInitial formula, with a safety margin): above rootAge
       // AND large enough that the SIR prevalence ≥ the sampled lineage count across the whole tree window.
       const gMin = GAMMA * (Math.min(...R0) - 1);
@@ -9694,6 +9699,7 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
         ['seirphydyn.origin', { kind: 'RealArray', value: [ORIGIN] }],
       ]);
       if (nOff > 0) slots.set('seirphydyn.migration', { kind: 'RealArray', value: [...MIG] });
+      if (sampleN) slots.set('seirphydyn.N', { kind: 'RealArray', value: [...NPOP] });
       const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
       const result = await runMCMC(h0, {
         seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
@@ -9702,7 +9708,7 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
         resumeExtra: slots,
         priorTerms: [
           seirPhydynTerm({
-            demes: DEMES, populationSize: NPOP, sampleN: false,
+            demes: DEMES, populationSize: NPOP, sampleN,
             r0PriorLogMean: R0_LOGMEAN, r0PriorLogSd: R0_LOGSD, gammaPriorRate: GAMMA_RATE,
             originPriorRate: ORIGIN_RATE, migPriorRate: MIG_RATE, nPriorLogSd: N_LOGSD,
             initialSigma: INIT_SIGMA, migSigma: MIG_SIGMA, nSub: NSUB,
@@ -9726,12 +9732,13 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
         tree_prior_kind: 'seir',
         seir_k: K, seir_r0: [...R0], seir_gamma: GAMMA, seir_origin: ORIGIN, seir_n: [...NPOP], seir_migration: [...MIG],
         seir_leaf_demes: leafDemeArr, seir_i0: 1, seir_substeps: -1, seir_nsub: NSUB,
-        sample_seir: true, sample_seir_n: false,
+        sample_seir: true, sample_seir_n: sampleN,
         seir_r0_log_mean: R0_LOGMEAN, seir_r0_log_sd: R0_LOGSD, seir_gamma_prior_rate: GAMMA_RATE,
         seir_origin_prior_rate: ORIGIN_RATE, seir_mig_prior_rate: MIG_RATE,
-        seir_n_log_mean: Math.log(NPOP_EACH), seir_n_log_sd: N_LOGSD,
+        // Empty ⇒ engine fills per-deme ln(seir_n[i]) = TS nLogMean(i)=log(fixedN[i]).  The #99 fix.
+        seir_n_log_mean: [], seir_n_log_sd: N_LOGSD,
         seir_initial_sigma: INIT_SIGMA, seir_mig_sigma: MIG_SIGMA,
-        w_seir_r0_slide: 1, w_seir_gamma_slide: 1, w_seir_origin_slide: 1, w_seir_mig_slide: nOff > 0 ? 1 : 0, w_seir_n_slide: 0,
+        w_seir_r0_slide: 1, w_seir_gamma_slide: 1, w_seir_origin_slide: 1, w_seir_mig_slide: nOff > 0 ? 1 : 0, w_seir_n_slide: sampleN ? 1 : 0,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
       const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
@@ -9753,25 +9760,28 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
       const tsGamma = (result.finalExtra.get('seirphydyn.gamma') as { value: number[] }).value[0];
       const tsOrigin = (result.finalExtra.get('seirphydyn.origin') as { value: number[] }).value[0];
       const tsMig = nOff > 0 ? (result.finalExtra.get('seirphydyn.migration') as { value: number[] }).value : [];
+      const tsN = sampleN ? (result.finalExtra.get('seirphydyn.N') as { value: number[] }).value : [];
       let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
       let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
-      // final_tree_prior_params = [R0…, γ, origin, mig…] (TS operator order; NSlide off ⇒ no N).
-      const expected = [...tsR0, tsGamma, tsOrigin, ...tsMig];
+      // final_tree_prior_params = [R0…, γ, origin, mig…, N…?] (TS operator order; N only when sampled).
+      const expected = [...tsR0, tsGamma, tsOrigin, ...tsMig, ...tsN];
       let paramMismatch = 0;
       for (let k = 0; k < expected.length; k++) if (out.final_tree_prior_params[k] !== expected[k]) paramMismatch++;
       if (out.final_tree_prior_params.length !== expected.length) paramMismatch++;
       let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
       const r0Moved = tsR0.some((v, k) => v !== R0[k]); const gammaMoved = tsGamma !== GAMMA; const originMoved = tsOrigin !== ORIGIN;
       const migMoved = nOff > 0 && tsMig.some((v, k) => v !== MIG[k]);
-      const code99 = (codeCounts[99] ?? 0) > 0, code100 = (codeCounts[100] ?? 0) > 0, code101 = (codeCounts[101] ?? 0) > 0, code102 = (codeCounts[102] ?? 0) > 0;
+      const nMoved = sampleN && tsN.some((v, k) => v !== NPOP[k]);
+      const code99 = (codeCounts[99] ?? 0) > 0, code100 = (codeCounts[100] ?? 0) > 0, code101 = (codeCounts[101] ?? 0) > 0, code102 = (codeCounts[102] ?? 0) > 0, code103 = (codeCounts[103] ?? 0) > 0;
       // eslint-disable-next-line no-console
-      console.log(`[Mode2 SEIR ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} r0Moved=${r0Moved} gammaMoved=${gammaMoved} originMoved=${originMoved}${nOff > 0 ? ` migMoved=${migMoved} code102=${code102}` : ''} codes99-101=${code99}/${code100}/${code101} origin=${ORIGIN.toFixed(3)} rootAge=${rootAge.toFixed(3)} tsR0=${JSON.stringify(tsR0.map(v => +v.toFixed(3)))} tsGamma=${tsGamma.toFixed(3)} tsOrigin=${tsOrigin.toFixed(3)} tsMig=${JSON.stringify(tsMig.map(v => +v.toFixed(3)))}`);
+      console.log(`[Mode2 SEIR ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} r0Moved=${r0Moved} gammaMoved=${gammaMoved} originMoved=${originMoved}${nOff > 0 ? ` migMoved=${migMoved} code102=${code102}` : ''}${sampleN ? ` nMoved=${nMoved} code103=${code103} tsN=${JSON.stringify(tsN.map(v => +v.toFixed(1)))}` : ''} codes99-101=${code99}/${code100}/${code101} origin=${ORIGIN.toFixed(3)} rootAge=${rootAge.toFixed(3)} tsR0=${JSON.stringify(tsR0.map(v => +v.toFixed(3)))} tsGamma=${tsGamma.toFixed(3)} tsOrigin=${tsOrigin.toFixed(3)} tsMig=${JSON.stringify(tsMig.map(v => +v.toFixed(3)))}`);
       expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0);
       expect(code99).toBe(true); expect(code100).toBe(true); expect(code101).toBe(true);
       expect(r0Moved || gammaMoved || originMoved).toBe(true);
       if (nOff > 0) { expect(code102).toBe(true); expect(migMoved).toBe(true); }
+      if (sampleN) { expect(code103).toBe(true); expect(nMoved).toBe(true); }
     });
   }
   }
