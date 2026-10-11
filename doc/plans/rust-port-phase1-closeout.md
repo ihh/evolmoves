@@ -94,9 +94,17 @@ Design: `doc/plans/rust-port-a0-engine-seams.md`.
 - **tabulated-likelihood + geometric-gap (GGI) target** — **S/M**.
 
 ### A5. Phylogeography / the last Mode-2 prior
-- **Lemey discrete-trait CTMC + BSSVS** — **M** (`ts/phylogeo/trait-ctmc.ts`). Non-reversible K×K CTMC ⇒ the
-  `ReversibleExp` reject-assert applies; needs the shared Padé/expm (already authored for MASCO) wired into a
-  NEW factor. (Now parity-covered on the parallel replica path via the name-keyed annotation channel, task #69.)
+- **Lemey discrete-trait CTMC + BSSVS** — ✅ **SHIPPED bit-identical (2026-10-11, task #100).** CORRECTION: the
+  trait CTMC is REVERSIBLE (Λ=δ·S·π, unit-rate-normalised) ⇒ `ReversibleExp`/the probspace peel apply (no Padé
+  needed; the "non-reversible" note here was WRONG). Shipped as a THIRD additive likelihood factor
+  (`trait_json` wasm arg → `TraitModel`; `engine_likelihood = sub+indel+trait`) + 4 term-ops (exch/freq
+  Dirichlet κ-adapt 104/105, rate log-slide σ-adapt 106, BSSVS flip 107). Gates `engine-logsub-parity`
+  §A5 (treeScale+branchSlide+4 moves = exactly 0.00e+0) + §A5b (+reattachMtm: topology/MSA/BL/params exactly 0,
+  logHR <1e-9 reattach-chain floor). ★ The reattach/SPR/nni WEIGHT `log_lh_prime` needed the trait factor
+  added (3–18 nat divergence, review M3 — the #86 wrong-factor class for an ADDITIVE factor). DEFERRED-BY-NAME
+  (tasks #101/#102): `engine_prior` trait-fold (trait × bl-prior/Mode-2/2nd-family); engine-wide Dirichlet
+  +∞ op_hr boundary semantics. (Parity-covered on the parallel replica path via the name-keyed annotation
+  channel, task #69.) [[rust-port-trait-ctmc]]
 - **SEIR-PhyDyn structured-SIR coalescent** — **M** (`ts/timetree/seir-phydyn.ts`). The ONE Mode-2 tree prior
   still TS-only in the engine (no `Seir` `TreePriorKind`). Its expm is already on the shared Padé (task #69).
 

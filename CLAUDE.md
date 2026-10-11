@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-09-28)
+## Current state (last updated 2026-10-11)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3091 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -369,6 +369,41 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   engine `prop_q = gy94.is_some()?scorer_q(base):q(current)` for the proposal, current `q` for the target.
   Phase-2 (Ian-approved, deferred): unify on sampled-params proposals via `override.proposalSub`
   ([[align-proposal-base-vs-current-sub]]; `doc/findings/align-proposal-emission-matrix-override-vs-folded-2026-09-28.md`).
+- **★ §A5 trait-CTMC (Lemey discrete-trait phylogeography) engine port — SHIPPED bit-identical (2026-10-11,
+  task #100).** The trait DATA likelihood is a THIRD additive likelihood factor (`engine_likelihood =
+  sub.log_sub + indel.log_indel + trait_log_likelihood`, matching TS `makeTargetLogLikelihood =
+  logSub+logIndel+logTrait`), wired via a dedicated `trait_json` wasm arg (LAST positional; empty ⇒
+  byte-identical) → a `TraitModel` resident (`parse_trait`), threaded through all 40 `engine_likelihood`
+  sites + the 12 move-fn signatures as `trait_ref: Option<&TraitModel>`. The trait CTMC is REVERSIBLE
+  (Λ=δ·S·π unit-rate-normalised ⇒ the probspace peel/`ReversibleExp` apply — no Padé; the closeout plan's
+  "non-reversible" note was wrong). 4 term-ops: exchMove(104)/freqMove(105) SimplexDirichlet (κ·max(x,**1e-12**)
+  floor — distinct from CAT's raw κ·p; κ adapt `exp(0.44−acc)` clamp[1,1e4]), rateSlide(106) log-RW (σ adapt
+  `exp(acc−0.44)` clamp[1e-3,10], OPPOSITE sign), indicatorFlip(107) BSSVS single-bit (logHR 0, no adapt);
+  the trait prior (Dir+Dir+Gamma[+BSSVS]) lives in the arms + `log_prior_full`. **★ trait × reattachMtm took
+  THREE faithful-port fixes to reach EXACTLY 0.00e+0** (adversarial-review M3; chased per the canary rule — an
+  earlier "move-class floor" read was WRONG). The align/slide moves score via `engine_likelihood` (already
+  trait-aware); the reattach/SPR/nni moves run a DIFFERENT path (the `log_lh_prime` WEIGHT + a separate weight
+  PRIOR, both omitting trait): (1) the WEIGHT likelihood (`prune_graft_forward` + `prune_graft_align_forward`)
+  missed the trait factor — TS's weight = full `makeTargetLogLikelihood` incl. logTrait ⇒ 3–18 NATS; FIX
+  `+ trait_log_likelihood(h')`; (2) `use_fast_logsub` must DROP the carried-CLV weight fast-path when trait is
+  present — TS gates `useFastLogSub` on `factorOverrides.size===0` and the 'trait-ctmc' override lives in
+  `factorOverrides`, so TS falls to the full `logTarget` peel (the engine stayed on the ~1-ULP-off fast peel ⇒
+  ~1e-14); FIX `&& trait_ref.is_none()`; (3) the reattach WEIGHT PRIOR (4 `engine_prior` calls) omitted
+  `trait_prior` — TS's weight prior is the full `priorLogProb(H')`, CONSTANT across a reattach but
+  non-cancelling through the K-trial `logSumExp` (the **Class-E** pattern) ⇒ ~2.8e-14; FIX `+ trait_prior_const`
+  (K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it). All three byte-neutral for non-trait
+  (`None`⇒`+0.0`, `trait_ref.is_none()`⇒`&& true`; 651-test suite unchanged). Gates `engine-logsub-parity`
+  §A5 (treeScale+branchSlide+4 trait moves) + §A5b (+reattachMtm: topology/MSA/BL/trait-params + logHR) =
+  **ALL exactly 0.00e+0**; §A5c = a direct-value gate (NEW `engine_trait_loglik` export) == TS
+  `traitLogLikelihood` on EVOLVED/spliced topologies = 0.00e+0 (bisected the residual: proved the trait PEEL
+  is exact); §A5d (+reattachMtm LIKELIHOOD-attach β=0.1, the CLI PRODUCTION default — §A5b/D5.3 use the
+  uniform corner) = 0.00e+0 (the D3 carried-CLV SELECTION scorer is substitution-only ⇒ needs no trait fold;
+  the 3 fixes cover it). N=120 (>99 ⇒ κ/σ adapt fires), D=3 (BSSVS flip non-vacuous), 4/8-taxon × DNA/protein.
+  Lesson: a NEW additive likelihood factor + its prior must enter EVERY scoring path (`engine_likelihood`, the
+  reattach WEIGHT likelihood AND the weight PRIOR) and honour TS's fast-path gates (the #86 wrong-factor class
+  generalised to an additive factor). Adversarial-review-gated (M4 TS-default reproduction + L5 D≥2 guard
+  fixed; DEFERRED-BY-NAME: #101 accept-prior fold for trait × bl-prior/Mode-2/2nd-family; #102 engine-wide
+  Dirichlet +∞ op_hr). [[rust-port-trait-ctmc]]
 - **Remaining P2:** the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
   perf-recovery — Class F makes the ENGINE bit-identical by ALSO disabling the peel on degenerate hosts,
   matching TS; the peel-repair-so-the-fallback-isn't-needed is the deferred perf item); non-default
