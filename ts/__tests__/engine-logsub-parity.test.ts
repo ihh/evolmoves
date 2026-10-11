@@ -540,6 +540,60 @@ describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real 
   }
 });
 
+// ============================================================================
+// §I1-runner-R1+R2 — the Rust RUNNER's recording layer: thinning + burn-in classification over the
+// already-bit-identical per-iter series.  The engine_move_chain loop now emits `log_likelihood_thinned` /
+// `log_prior_thinned` (the per-iter ll/lp SELECTED at `(iter+1)%thinning==0 && iter>=burnIn` — L1
+// store-don't-recompute, so bit-identical BY CONSTRUCTION) + `burn_in_records`, vs TS runMCMC's
+// `logLikelihoodThinned` / `logPriorThinned` / `burnInRecords`.  thinning/burn_in fold into x5_json (default
+// 1/0 ⇒ thinned == per-iter ⇒ byte-identical).  treeScale+branchSlide+Exp(10) bl-prior (NON-adapting ⇒
+// burnIn>0 safe; burnIn>0 × ADAPTATION is DEFERRED — the engine hardcodes BURN_IN=0).  DEFERRED-BY-NAME:
+// R3 sampled-history accumulator, R4 aux counters, R5 ESS stack, R6 adapt/classWeights, R7 target-ess stop,
+// R8 trace projection + finalRngState/finalMoveState; replica (I2); checkpoint (I3).
+// ============================================================================
+describe('P2 §I1-runner-R1R2 — Rust runner thinning+burn-in == runMCMC (logLikelihoodThinned/logPriorThinned/burnInRecords)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 1234, N = 120, RATE = 10, THIN = 3, BURN = 15;
+  for (const cse of CASES) {
+    test(`${cse.name}: N=${N} thinning=${THIN} burnIn=${BURN} — thinned series + burnInRecords bit-identical`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [exponentialBranchLengthPrior(RATE)],
+        thinning: THIN, burnIn: BURN, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1,
+        skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { logLikelihoodThinned: number[]; logPriorThinned: number[]; burnInRecords: number };
+      const { q, pi } = qFlatAndPi(rm);
+      const x5Json = JSON.stringify({ thinning: THIN, burn_in: BURN });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        trace: { move_type: number }[]; log_likelihood_thinned: number[]; log_prior_thinned: number[]; burn_in_records: number;
+      };
+      expect(out.trace.length).toBe(N);                                          // iterations
+      expect(out.burn_in_records).toBe(result.burnInRecords);                    // burnInRecords
+      expect(out.log_likelihood_thinned.length).toBe(result.logLikelihoodThinned.length);
+      expect(out.log_prior_thinned.length).toBe(result.logPriorThinned.length);
+      let maxLL = 0, maxLP = 0;
+      for (let i = 0; i < result.logLikelihoodThinned.length; i++) {
+        maxLL = Math.max(maxLL, Math.abs(out.log_likelihood_thinned[i] - result.logLikelihoodThinned[i]));
+        maxLP = Math.max(maxLP, Math.abs(out.log_prior_thinned[i] - result.logPriorThinned[i]));
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[I1-R1R2 ${cse.name}] N=${N} thin=${THIN} burn=${BURN} thinnedLen=${out.log_likelihood_thinned.length} burnInRec=${out.burn_in_records} maxThinLLΔ=${maxLL.toExponential(2)} maxThinLPΔ=${maxLP.toExponential(2)}`);
+      expect(maxLL).toBe(0);                                                     // thinned logL bit-identical
+      expect(maxLP).toBe(0);                                                     // thinned logPrior bit-identical
+      expect(out.log_likelihood_thinned.length).toBeLessThan(N);                // thinning actually subsampled
+      expect(out.burn_in_records).toBeGreaterThan(0);                           // burn-in actually discarded
+    });
+  }
+});
+
 // P2 slice 4 — the Rust engine SAMPLES the TKF92 indel parameters (`--sample-indel`).
 // Three scalar Metropolis slides on [λ,μ,r] (κ=λ/μ holding μ; scale λ,μ; r) join the
 // selection as TERM operators AFTER the core moves, in declaration order (κ, rate, r).

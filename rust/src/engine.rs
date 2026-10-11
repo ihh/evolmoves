@@ -16290,6 +16290,13 @@ pub struct MoveChainOut {
     /// post-step) and `result.logPriors[]` (the full absolute prior `log_prior_full`), one entry per iter.
     pub log_likelihoods: Vec<f64>,
     pub log_priors: Vec<f64>,
+    /// §I1 runner R2 — the THINNED series (TS `result.logLikelihoodThinned`/`logPriorThinned` = `trace.
+    /// logLikelihood` + `logPriorThinned`): the per-iter ll/lp at `(iter+1)%thinning==0 && iter>=burnIn`
+    /// (a pure selection of `log_likelihoods`/`log_priors`), + `burn_in_records` (TS `result.burnInRecords`
+    /// = count of thinned records with `iter<burnIn`).  thinning=1/burnIn=0 ⇒ thinned == per-iter.
+    pub log_likelihood_thinned: Vec<f64>,
+    pub log_prior_thinned: Vec<f64>,
+    pub burn_in_records: usize,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
@@ -16673,7 +16680,15 @@ struct X5Cfg {
     #[serde(default)] w_resample_ancestral: f64,
     // §A1 Inc 2 cap-2 TKF-DP sub-object (partition + Potts + α_z + C-mixture base); absent ⇒ no TkfDp resident.
     #[serde(default)] tkfdp: Option<X5TkfDp>,
+    // §I1 runner R2 — thinning + burn-in (TS `config.thinning ?? 1` / `config.burnIn ?? 0`, in ITERATIONS).
+    // Folded into x5_json to avoid a new positional wasm arg; default (1, 0) ⇒ thinned == per-iter, 0 burn-in
+    // ⇒ byte-identical.  The engine_move_chain loop reads these to emit log_likelihood_thinned/_prior_thinned
+    // + burn_in_records (the runner's recording layer; a pure selection of the already-bit-identical per-iter
+    // series — L1 store-don't-recompute).
+    #[serde(default = "x5_one_usize")] thinning: usize,
+    #[serde(default)] burn_in: usize,
 }
+fn x5_one_usize() -> usize { 1 } // runner thinning default 1 (no thinning)
 impl Default for X5Cfg {
     fn default() -> Self {
         X5Cfg {
@@ -16683,6 +16698,8 @@ impl Default for X5Cfg {
             w_slice_branch: 0.0, slice_width: 1.0, slice_steps: 10,
             w_resample_ancestral: 0.0,
             tkfdp: None,
+            thinning: 1,
+            burn_in: 0,
         }
     }
 }
@@ -17007,6 +17024,11 @@ pub struct EngineState {
     /// the `tkfdp` sub-object of x5_json.  `None` ⇒ no TkfDp factor ⇒ byte-identical.  Mutually exclusive with
     /// the other substitution owners.
     tkfdp: Option<TkfDpResident>,
+    /// §I1 runner R2 — thinning interval (TS `config.thinning ?? 1`, iterations) + burn-in (TS
+    /// `config.burnIn ?? 0`, iterations).  Read by the `engine_move_chain` recording loop to emit the
+    /// thinned LL/prior series + burn_in_records.  (1, 0) ⇒ thinned == per-iter ⇒ byte-identical.
+    thinning: usize,
+    burn_in_iters: usize,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -17365,6 +17387,8 @@ impl EngineState {
             slice_steps: x5.slice_steps,
             w_resample_ancestral: x5.w_resample_ancestral,
             ancestral_resident: None, // filled on the first resampleAncestral redraw (op ignores current value)
+            thinning: x5.thinning, // §I1 R2 runner recording config (folded into x5_json; default 1/0 ⇒ byte-identical)
+            burn_in_iters: x5.burn_in,
             local_envelope,
             // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
             adapt: parse_adapt(adapt_json, &[
@@ -17910,7 +17934,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -20820,12 +20844,30 @@ pub fn engine_move_chain(
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);
-    for _ in 0..n {
+    // §I1 runner R2 — thinning + burn-in (TS runMCMC: emit a thinned record at `(iter+1)%thinning==0`,
+    // discarding the first `burnIn` ITERATIONS' thinned records).  A pure SELECTION of the already-
+    // bit-identical per-iter series (L1 store-don't-recompute — push the cached ll/lp, never re-eval).
+    // thinning/burn_in come via x5_json (default 1/0 ⇒ thinned == per-iter ⇒ byte-identical).
+    let (thinning, burn_in) = (s.thinning.max(1), s.burn_in_iters);
+    let mut log_likelihood_thinned: Vec<f64> = Vec::new();
+    let mut log_prior_thinned: Vec<f64> = Vec::new();
+    let mut burn_in_records: usize = 0;
+    for iter in 0..n {
         let (move_type, log_hr, accepted) = s.step();
         trace.push(MoveTraceRecord { move_type, log_hr, accepted });
         // §P3 inc2 — per-iteration series (TS pushes currentLL/currentPrior EVERY iter, post-move).
-        log_likelihoods.push(s.cur_ll);
-        log_priors.push(s.log_prior_full());
+        let ll = s.cur_ll;
+        let lp = s.log_prior_full();
+        log_likelihoods.push(ll);
+        log_priors.push(lp);
+        if (iter + 1) % thinning == 0 {
+            if iter < burn_in {
+                burn_in_records += 1;
+            } else {
+                log_likelihood_thinned.push(ll);
+                log_prior_thinned.push(lp);
+            }
+        }
     }
     let mut final_pairwise: Vec<(Node, Node, Vec<[usize; 2]>)> = s
         .history
@@ -20918,7 +20960,7 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
