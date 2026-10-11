@@ -81,7 +81,7 @@ CLI default** (the default selects the engine's existing hardcoded behavior).
     a `sel<acc_w` ⇒ selection desync — so sum order / iteration order / `count` timing are the canaries). NO
     new DP, NO diagnostics subsystem. Threaded as a new `adapt_json` wasm arg (empty ⇒ `adapt=None` ⇒
     byte-identical) + `final_move_weights`/`move_weight_adapt_count` in MoveChainOut. **DO FIRST.**
-  - **§X4b — `objective:'mixed'` (opt-in, `--adapt-objective mixed`). THE BIG ONE.** Ports a whole
+  - **§X4b — `objective:'mixed'` (opt-in, `--adapt-objective mixed`). ✓ DONE.** Ports a whole
     trace-diagnostics stack the engine LACKS: RF/bipartitions (leaf-id keyed, RF-invariant vs TS by-name) +
     `buildStructureSignatures` (historySplits by max-id root + per-leaf-pair aligned-pair sets from BuildMSA)
     + `distanceTraceESS` (Geyer positive-sequence, strided, byte-order-sensitive) + `windowedStructureESS`
@@ -114,6 +114,33 @@ CLI default** (the default selects the engine's existing hardcoded behavior).
 - **§X5 (#96) — 4 unported moves (`--weight-{slice-branch,slide-node,slide-node-align,spra}`).** sliceBranch
   (log-slice branch Gibbs), slideNode, slideNodeAlign (realigning), pruneGraftAlign/SPRA (realigning K=1).
   SPRA/slideNodeAlign reuse the §X1 realign forward. selectMove `total` must include their weights.
+  - **§X5a — SPRA (pruneGraftAlign, MT=95) + slideNode (96) + slideNodeAlign (97). ✓ DONE (bit-identical).**
+    All route through `reattachMTMProposal {K:1, pendant:'inherited'}`. SPRA = `nni_move_impl` with NN-attach
+    swapped for the SHARED cfgAttach (uniform/likelihood D3) + its OWN `spra_realign_only`/`spra_minimal_env`
+    (TS `config.X ?? true`, serde-default TRUE; flank_erode hardcoded 0 — TS SPRA never threads it).
+    slideNode/slideNodeAlign = pruneGraft/pruneGraftAlign under the DISTANCE-WEIGHTED attach
+    (`propose_attachment_point_distance` + `distance_attach_log_hr` = TS `distanceWeightedAttachmentProposal`,
+    `log Z_fwd − log Z_rev`; slideNodeAlign threads NEITHER realign flag ⇒ both off). Config arrives as ONE
+    trailing wasm JSON arg `x5_json` (empty ⇒ byte-identical; `X5Cfg`/`parse_x5`), mirroring `adapt_json`.
+    selectMove fold + cascade insert at TS BUILTIN_MOVE_TYPES positions (PGA after alignNode/before PG;
+    slice/slide after branchSlide/before reattachMtm). GATES (`engine-logsub-parity` 2 describes): the
+    isolated-move gate (4 variants: SPRA likelihood+CLI-default, SPRA uniform+full-env, slideNode reach=2,
+    slideNodeAlign reach=2) × 4/6/8-taxon DNA/protein = 12 tests, maxHRΔ=0.00e+0, selection+accept+MSA+BL
+    bit-identical, non-vacuous (14–26 accepts/60); PLUS a GTR×{SPRA-L,slideNodeAlign} gate (9 tests, N=100)
+    that SAMPLES the generator so the likelihood-attach + realign emission must track the CURRENT folded Q —
+    0.00e+0, the adversarial-review Finding-1 regression. **Adversarial-review-gated:** Finding-1 (SPRA
+    likelihood attach scored at frozen base `scorer_q` not current `prop_q` → GTR divergence) FIXED (collapse
+    to `prop_q` for attach+emission, matching `reattach_mtm`); Finding-2 (serde default false vs TS `?? true`)
+    FIXED (default TRUE); Finding-3 (crash-vs-reject on unreachable binary-tree paths) deferred-by-name (same
+    as the shipped `prune_graft_move`). mcmc.test 43/43, cargo engine 26/26, full parity no-regression.
+    DEFERRED-BY-NAME: the 3 new topology moves are not in the §X4 adapt move-list (idx_of[96] sizing; not
+    CLI-reachable for the engine + ungated).
+  - **§X5b — sliceBranch (MT=98, branch-length log-slice Gibbs). PENDING.** Neal stepping-out slice sampler
+    (`sliceSample`/`stepOut`/`exponential1`, slice.ts) over `log ℓ_b` + `makePeeledLogSub` (single-edge
+    incremental Felsenstein peel, felsenstein.ts:536). `g̃(t)=peel.evaluate(eᵗ)+computeLogIndel(untempered)+
+    priorLogProb+t`. Gibbs (no accept draw). Config already threaded (`w_slice_branch`/`slice_width`/
+    `slice_steps` in `x5_json`); the cascade arm currently panics loudly if `w_slice_branch>0` (replaced in
+    §X5b). All primitives (`delete_branch`/`log_history_root_pswm`/`precompute`/`build_msa`) exist in-crate.
 
 ## §X1 implementation plan (from the scoping workflow `wf_f6525bf9-8d2`)
 The enveloped forward + banded-envelope builder ALREADY exist in the crate

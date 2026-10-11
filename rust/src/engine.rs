@@ -8375,6 +8375,90 @@ fn attach_log_hr_likelihood(
     log_q_rev - log_q_fwd
 }
 
+// ── §X5a distance-weighted attachment proposal (ts/mcmc-runner.ts:548-666) ──────────────────────────
+// The SlideNode family's attach seam: a non-uniform target density over the SAME `(j,x)` prune as the
+// uniform policy, so slideNode/slideNodeAlign are literally pruneGraft/pruneGraftAlign under this proposal.
+
+/// `weight(dist)` (ts/mcmc-runner.ts:591): `decay^(d-1)` for `1 ≤ d ≤ reach`, else 0.  det-math `pow`
+/// (= TS `Util.pow`) ⇒ native⇔wasm bit-identical (NOT `powi`).
+#[inline]
+fn slide_weight(d: f64, reach: f64, decay: f64) -> f64 {
+    if d >= 1.0 && d <= reach { decay.dpowf(d - 1.0) } else { 0.0 }
+}
+
+/// `normalizer` (ts/mcmc-runner.ts:596): Σ over the canonical candidate set of `weight(dist(node, c.l))`,
+/// `c.l` the candidate's NEAR endpoint, distances = BFS hop-depths from `node`.
+fn slide_normalizer(tree: &Tree, node: Node, x: Node, neighbours: &[Node], reach: f64, decay: f64) -> f64 {
+    let cands = enumerate_attachment_candidates(tree, node, x, neighbours);
+    let depths = bfs_node_depths(tree, node);
+    let mut z = 0.0;
+    for c in &cands {
+        z += slide_weight(*depths.get(&c.l).unwrap(), reach, decay);
+    }
+    z
+}
+
+/// Port of `distanceWeightedAttachmentProposal.sample` (ts/mcmc-runner.ts:607): j(1 draw) + x(1 draw)
+/// uniform over the CANONICAL sorted internal nodes / neighbours (identical to the uniform policy's first
+/// two draws), then the target `∝ weight(dist)` (1 draw) via the cumulative pick.  Returns None (with the
+/// matching partial rng budget) on a degenerate tree or when no candidate falls within `reach` (Z ≤ 0).
+fn propose_attachment_point_distance<R: FnMut() -> f64>(rng: &mut R, history: &History, reach: f64, decay: f64) -> Option<AttachmentPoint> {
+    let nodes = get_tree_nodes(&history.tree);
+    let mut internal_nodes: Vec<Node> = nodes.iter().copied().filter(|&n| degree(n, &history.tree) >= 3).collect();
+    internal_nodes.sort_unstable();
+    if internal_nodes.is_empty() {
+        return None;
+    }
+    let j = internal_nodes[(rng() * internal_nodes.len() as f64).floor() as usize];
+    let mut neighbours = neighbours_of(j, &history.tree);
+    neighbours.sort_unstable();
+    if neighbours.len() < 3 {
+        return None;
+    }
+    let x = neighbours[(rng() * neighbours.len() as f64).floor() as usize];
+    let candidates = enumerate_attachment_candidates(&history.tree, j, x, &neighbours);
+    if candidates.is_empty() {
+        return None;
+    }
+    let depths = bfs_node_depths(&history.tree, j);
+    let weights: Vec<f64> = candidates.iter().map(|c| slide_weight(*depths.get(&c.l).unwrap(), reach, decay)).collect();
+    let z: f64 = weights.iter().sum();
+    if !(z > 0.0) {
+        return None; // no candidate within reach
+    }
+    // Cumulative ∝-weight pick (ts:633-638): the loop skips zero-weight candidates and always lands on a
+    // positive one; the subtraction order IS the TS order (ascending candidate index).
+    let mut u = rng() * z;
+    let mut idx = 0usize;
+    while idx < weights.len() - 1 && u >= weights[idx] {
+        u -= weights[idx];
+        idx += 1;
+    }
+    let c = candidates[idx];
+    Some(AttachmentPoint { j, x, i: c.i, k: c.k, l: c.l, n: c.n, target_branch: c.target_branch })
+}
+
+/// Port of `distanceWeightedAttachmentProposal.logHRContribution` (ts/mcmc-runner.ts:645): `log Z_fwd −
+/// log Z_rev` (the chosen-target weights + uniform node/neighbour factors all cancel).  The reverse pendant
+/// `(m=j, x)` MUST exist in `h_prime` (TS throws there → reject).  `−∞` if either normaliser is ≤ 0.
+/// Deterministic (no rng).
+fn distance_attach_log_hr(history: &History, h_prime: &History, j: Node, x: Node, reach: f64, decay: f64) -> f64 {
+    let m = j; // the slid node reuses j's index in h'
+    if !h_prime.tree.contains(&make_branch_key(m, x)) {
+        return f64::NEG_INFINITY; // TS throws → reject
+    }
+    let mut neigh_f = neighbours_of(j, &history.tree);
+    neigh_f.sort_unstable();
+    let z_fwd = slide_normalizer(&history.tree, j, x, &neigh_f, reach, decay);
+    let mut neigh_r = neighbours_of(m, &h_prime.tree);
+    neigh_r.sort_unstable();
+    let z_rev = slide_normalizer(&h_prime.tree, m, x, &neigh_r, reach, decay);
+    if !(z_fwd > 0.0) || !(z_rev > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    z_fwd.dln() - z_rev.dln()
+}
+
 /// Port of `ts/smide.ts TransposeSmideStatePath`: swap I↔D (order preserved — a transposed
 /// alignment relabels insert↔delete but reads the same columns left→right).
 fn transpose_smide_state_path(path: &[u8]) -> Vec<u8> {
@@ -14218,6 +14302,163 @@ fn nni_move_impl(
     (mt, log_a, accepted)
 }
 
+/// §X5a SPRA (pruneGraftAlign, MT=95) — `reattachMTMProposal {realign:true, K:1, pendant:'inherited',
+/// attach:cfgAttach, realignOnlyWhenNecessary:config??true, minimalRealignEnvelope:config??true}`
+/// (ts/moves/core-moves.ts:171).  Structurally `nni_move_impl` with the NN attach swapped for the SHARED
+/// cfgAttach policy (uniform / likelihood-weighted D3) — so it shares `prune_graft_align_forward` /
+/// `reattach_weight` / `all_matches_persistent` verbatim (NO new numerics).  The realign forward's PROPOSAL
+/// EMISSION is `prop_q`/`prop_pi` (= TS `params.sub`: base for a factor-override, current for folded — the
+/// #90A-correct choice, matching the fixed `nni_move_impl`); the likelihood attach's carried-homology score
+/// is `scorer_q`/`scorer_pi` (base `params.sub`).  SPRA carries its OWN `realign_only_when_necessary` /
+/// `minimal_realign_envelope` (TS `config.X ?? true`, resolved harness-side), decoupled from reattachMtm's
+/// `?? false`; `flank_erode` is HARDCODED 0 (TS SPRA threads `minimalRealignEnvelope` but NEVER
+/// `minimalEnvFlankErode`, core-moves.ts:187).  Child-rng: attachment (uniform 3 / likelihood 2 + reject)
+/// → wrapper l_lm (1) → forward SamplePaths/SplitAndAlign → MTM select (1) → accept (1).
+#[allow(clippy::too_many_arguments)]
+fn prune_graft_align_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    // `q`/`pi` = RESIDENT (accept scoring).  `prop_q`/`prop_pi` = TS `params.sub` (base for a factor-override
+    // like GY94/MutSel, CURRENT folded Q for GTR/+Γ) — used for BOTH the likelihood-attach carried-homology
+    // SELECTION score AND the realign PROPOSAL emission, exactly as TS `reattachMTMProposal` scores both at
+    // `params.sub` and as the engine's `reattach_mtm_move` does (its `scorer_q` param is bound to `prop_q`
+    // at the call site).  (Adversarial-review Finding-1: the earlier split — base `scorer_q` for the attach,
+    // `prop_q` for the emission — diverged from runMCMC on a GTR-SAMPLED chain, where base ≠ current; the
+    // static-matrix gate couldn't see it.)
+    q: &[f64], pi: &[f64], prop_q: &[f64], prop_pi: &[f64],
+    lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
+    attach_likelihood: Option<f64>,
+    realign_only_when_necessary: bool, minimal_realign_envelope: bool,
+    table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+) -> (u8, f64, bool) {
+    const MT: u8 = 95; // pruneGraftAlign (SPRA) move-type code
+    // 1. attachment — cfgAttach (uniform 3 draws, likelihood 2 + reject-if-unscorable).  null ⇒ reject.
+    let att = match match attach_likelihood {
+        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, prop_q, prop_pi, sub.mix, table),
+        None => propose_attachment_point(&mut || child.random(), history),
+    } {
+        Some(a) => a,
+        None => return (MT, NEG_INF, false),
+    };
+    let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
+    // F2.10 Part 1 downgrade (no rng): SPRA→PG when the realign is unnecessary (SPRA is realign=true).
+    let use_realign = !(realign_only_when_necessary && all_matches_persistent(history, j, x, l, n));
+    // 2. undated wrapper, inherited pendant.
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_jx = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
+    let len_ik = *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+        + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let l_lm = child.random() * len_ln;
+    let l_mx = len_jx;
+    let log_q = -(len_ln.dln());
+    let log_q_tilde = -(len_ik.dln());
+    // 3. forward breakdown — realigning (SPRA) vs downgraded non-realigning (PG).  K=1 ⇒ never ≥ kStar ⇒
+    //    useFastLogSub off ⇒ exact peel (scorer None, use_edge_peel false); minimalRealignEnvelope threaded,
+    //    flank_erode 0 (TS SPRA never threads minimalEnvFlankErode).
+    let bd = if use_realign {
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0)
+    } else {
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor)
+    };
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
+    let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
+    let log_zf = log_w;
+    if !log_zf.is_finite() {
+        return (MT, NEG_INF, false);
+    }
+    // 4. MTM select k* ∝ W (K=1 ⇒ index 0) — 1 draw (consumed even though forced).
+    let _target_sel = child.random().dln() + log_zf;
+    let log_zr = log_w_home;
+    if !log_zr.is_finite() {
+        return (MT, NEG_INF, false);
+    }
+    // 4b. logAttach — 0 (uniform) or `log q(rev) − log q(fwd)` (likelihood D3).  No rng; −∞ ⇒ reject.
+    let log_attach = match attach_likelihood {
+        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, prop_q, prop_pi, sub.mix, table),
+        None => 0.0,
+    };
+    if log_attach == f64::NEG_INFINITY {
+        return (MT, NEG_INF, false);
+    }
+    let log_a = log_zf - log_zr + log_attach; // + hook(=0)
+    // 5. accept — 1 draw, then the post-accept length-cap flip.
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    if accepted {
+        *history = bd.h_prime;
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table);
+    }
+    (MT, log_a, accepted)
+}
+
+/// §X5a slideNode (MT=96, `realign:false`) / slideNodeAlign (MT=97, `realign:true`) — `reattachMTMProposal
+/// {realign, K:1, pendant:'inherited', attach:{reach,decay}}` (ts/moves/core-moves.ts:211/224).  The
+/// pruneGraft / pruneGraftAlign engine under the DISTANCE-WEIGHTED attach (`propose_attachment_point_distance`
+/// + `distance_attach_log_hr`'s `log Z_fwd − log Z_rev`).  slideNodeAlign threads NEITHER
+/// realignOnlyWhenNecessary NOR minimalRealignEnvelope in TS ⇒ both off (full-envelope realign); slideNode
+/// is non-realigning.  Realign forward emission = `prop_q`/`prop_pi` (TS `params.sub`).  Child-rng:
+/// attachment (3) → wrapper l_lm (1) → forward → MTM select (1) → accept (1).
+#[allow(clippy::too_many_arguments)]
+fn slide_node_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], prop_q: &[f64], prop_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
+    realign: bool, slide_reach: f64, slide_decay: f64,
+    table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+) -> (u8, f64, bool) {
+    let mt: u8 = if realign { 97 } else { 96 };
+    // 1. distance-weighted attachment — j(1)+x(1)+target(1).  null ⇒ reject.
+    let att = match propose_attachment_point_distance(&mut || child.random(), history, slide_reach, slide_decay) {
+        Some(a) => a,
+        None => return (mt, NEG_INF, false),
+    };
+    let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
+    // 2. undated wrapper, inherited pendant.
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_jx = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
+    let len_ik = *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+        + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let l_lm = child.random() * len_ln;
+    let l_mx = len_jx;
+    let log_q = -(len_ln.dln());
+    let log_q_tilde = -(len_ik.dln());
+    // 3. forward breakdown — slideNodeAlign (realign, full envelope, no downgrade / minimal-env) vs slideNode.
+    let bd = if realign {
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, false, 0)
+    } else {
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor)
+    };
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
+    let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
+    let log_zf = log_w;
+    if !log_zf.is_finite() {
+        return (mt, NEG_INF, false);
+    }
+    // 4. MTM select k* ∝ W (K=1) — 1 draw.
+    let _target_sel = child.random().dln() + log_zf;
+    let log_zr = log_w_home;
+    if !log_zr.is_finite() {
+        return (mt, NEG_INF, false);
+    }
+    // 4b. logAttach = log Z_fwd − log Z_rev (distance proposal).  No rng; −∞ (reverse pendant absent /
+    //     empty normaliser — TS throws/returns −∞) ⇒ reject before the accept draw.
+    let log_attach = distance_attach_log_hr(history, &bd.h_prime, j, x, slide_reach, slide_decay);
+    if log_attach == f64::NEG_INFINITY {
+        return (mt, NEG_INF, false);
+    }
+    let log_a = log_zf - log_zr + log_attach;
+    // 5. accept.
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    if accepted {
+        *history = bd.h_prime;
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table);
+    }
+    (mt, log_a, accepted)
+}
+
 #[derive(Serialize)]
 pub struct MoveChainOut {
     pub trace: Vec<MoveTraceRecord>,
@@ -14561,6 +14802,52 @@ fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
     })
 }
 
+// ── §X5 (the four CLI-flag moves reattachMTMProposal/sliceBranchMoveProposal reach) ──────────────────
+// SPRA (pruneGraftAlign), slideNode, slideNodeAlign, sliceBranch arrive as ONE trailing JSON arg
+// `x5_json` (empty ⇒ all weights 0 ⇒ byte-identical; the single-string channel mirrors `adapt_json`,
+// avoiding a five-scalar fan-out across the ~96 harness call sites).  SPRA carries its OWN resolved
+// realignOnlyWhenNecessary / minimalRealignEnvelope (TS `config.X ?? true`, decoupled from reattachMtm's
+// `?? false`); the harness resolves them.  slideNodeAlign threads NEITHER in TS (⇒ both false) so the
+// slide mover hardcodes them off.  slide_reach/slide_decay drive the distance-weighted attach; slice_*
+// drive the §X5b branch-length slice sampler (threaded now so §X5b needs no re-threading).
+fn x5_inf() -> f64 { f64::INFINITY }
+fn x5_one() -> f64 { 1.0 }
+fn x5_ten() -> usize { 10 }
+fn x5_true() -> bool { true } // SPRA's F2.10 flags default TRUE (TS `config.X ?? true`, core-moves.ts:186-187)
+#[derive(serde::Deserialize)]
+struct X5Cfg {
+    #[serde(default)] w_prune_graft_align: f64,
+    #[serde(default)] w_slide_node: f64,
+    #[serde(default)] w_slide_node_align: f64,
+    #[serde(default = "x5_inf")] slide_reach: f64,
+    #[serde(default = "x5_one")] slide_decay: f64,
+    // SPRA's realignOnlyWhenNecessary / minimalRealignEnvelope default to TRUE — the TS SPRA dispatch resolves
+    // `config.X ?? true` (NOT reattachMtm's `?? false`).  So an x5_json that sets `w_prune_graft_align` but
+    // OMITS these runs the CLI-default SPRA (both F2.10 features ON), matching a default runMCMC SPRA
+    // (adversarial-review Finding-2: a serde-false default would silently disable both).
+    #[serde(default = "x5_true")] spra_realign_only: bool,
+    #[serde(default = "x5_true")] spra_minimal_env: bool,
+    #[serde(default)] w_slice_branch: f64,
+    #[serde(default = "x5_one")] slice_width: f64,
+    #[serde(default = "x5_ten")] slice_steps: usize,
+}
+impl Default for X5Cfg {
+    fn default() -> Self {
+        X5Cfg {
+            w_prune_graft_align: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
+            slide_reach: f64::INFINITY, slide_decay: 1.0,
+            spra_realign_only: true, spra_minimal_env: true,
+            w_slice_branch: 0.0, slice_width: 1.0, slice_steps: 10,
+        }
+    }
+}
+fn parse_x5(x5_json: &str) -> X5Cfg {
+    if x5_json.is_empty() {
+        return X5Cfg::default();
+    }
+    serde_json::from_str(x5_json).expect("invalid x5_json")
+}
+
 /// §X4b port of `ts/diagnostics.ts bipartitions` (L32) + `historySplits` (L379), keyed by LEAF-ID instead of
 /// leaf-name.  RF is invariant to the name↔id bijection AND to which canonical side is chosen (both the engine's
 /// two compared trees use this same deterministic keying), so the integer RF matches TS bit-for-bit.  Root =
@@ -14765,6 +15052,25 @@ pub struct EngineState {
     /// When true, the reattach-family realign pins the cross-topology-persistent columns (F2.10 Part-2).
     minimal_realign_envelope: bool,
     minimal_env_flank_erode: usize,
+    /// §X5a SPRA (pruneGraftAlign): realigning K=1 inherited-pendant reattach under the SHARED cfgAttach
+    /// policy (`attach_likelihood`).  0 ⇒ absent.  Carries its OWN `spra_realign_only` / `spra_minimal_env`
+    /// (TS `config.X ?? true`, resolved harness-side), decoupled from reattachMtm's `?? false`.
+    w_prune_graft_align: f64,
+    spra_realign_only: bool,
+    spra_minimal_env: bool,
+    /// §X5a slideNode (non-realigning) / slideNodeAlign (realigning) — K=1 inherited-pendant reattach under
+    /// the distance-weighted attach (`slide_reach` hop-reach, ∞ ⇒ whole reduced tree; `slide_decay`
+    /// geometric per extra edge, 1 ⇒ uniform within reach).  0 ⇒ absent.  slideNodeAlign threads NEITHER
+    /// realignOnly nor minimalEnv in TS ⇒ both off (full-envelope realign).
+    w_slide_node: f64,
+    w_slide_node_align: f64,
+    slide_reach: f64,
+    slide_decay: f64,
+    /// §X5b sliceBranch: branch-length Gibbs log-slice sampler.  0 ⇒ absent.  `slice_width` = initial slice
+    /// width (default 1); `slice_steps` = Neal stepping-out cap (default 10).
+    w_slice_branch: f64,
+    slice_width: f64,
+    slice_steps: usize,
     /// §X3 `localEnvelope` (CLI `--local-envelope`, default false ⇒ byte-identical).  When true, alignSubtree
     /// draws a uniform 2-anchor env-coord box (F2.10 local realign envelope) + folds its `log q(env)` Hastings.
     local_envelope: bool,
@@ -14875,7 +15181,7 @@ impl EngineState {
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
         w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64,
-        minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, sub: SubModel,
+        minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, x5_json: &str, sub: SubModel,
         gtr: Option<GtrModel>, gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
         indel_off: bool,
         mixfrag: Option<crate::mixfrag::MixFragMixture>,
@@ -14890,6 +15196,8 @@ impl EngineState {
         cmixture: Option<CMixtureResident>,
         mut mixdom_term: Option<MixDomResident>,
     ) -> Self {
+        // §X5: SPRA / slideNode / slideNodeAlign / sliceBranch config (empty JSON ⇒ all 0 / defaults).
+        let x5 = parse_x5(x5_json);
         let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some(), mixdom_term.is_some()].iter().filter(|&&b| b).count();
         assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture / mixdom are mutually exclusive (all own the substitution generator)");
         if branch_site_omega.is_some() {
@@ -14899,7 +15207,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: branch-site-ω × align/topology moves not yet wired (column-keyed z + topology-keyed fg_set + align-proposal emission) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides."
             );
@@ -14915,7 +15223,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: branch-ω × align/topology moves not yet wired (align-proposal emission scores the per-branch generator; topology re-keys the foreground set) — deferred-by-name (rust-port-branch-omega.md). Use treeScale/branchSlide + the ω-class slides."
             );
@@ -14928,7 +15236,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: codon-site-ω is FIXED-alignment — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteOmega.reassignGibbs/weightGibbs."
             );
@@ -14942,7 +15250,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: RASER × align/topology moves not yet wired (compound-alphabet proposal obs-table) — deferred-by-name (rust-port-raser-port-spec §3b), INCLUDING the Mode-2 dated-topology moves (timeValidSlide/-Mtm). Use treeScale/branchSlide/nuSlide/alphaSlide (+ Mode-2 node-time/rate/clock moves)."
             );
@@ -14956,7 +15264,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: MutSel × align/topology moves not yet wired (the factorOverride reattach/nni fast-path gate + proposal base-sub threading) — deferred-by-name (Inc-c), INCLUDING the Mode-2 dated-topology moves (timeValidSlide/-Mtm). Use treeScale/branchSlide/fitnessSlide/kappaSlide (+ Mode-2 node-time/rate/clock moves)."
             );
@@ -14970,7 +15278,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: MutSel-sites is FIXED-alignment (per-column z-map) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteMutsel.reassignGibbs/weightGibbs/fitnessSlide."
             );
@@ -14985,7 +15293,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: CAT is FIXED-alignment (per-column DP z-map) — align/topology moves (incl. Mode-2 dated-topology) + the moving-alignment column repair are not yet wired (deferred-by-name). Use treeScale/branchSlide + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide)."
             );
@@ -14999,7 +15307,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: partitions are FIXED-alignment (per-column labels) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + partition.rateSlide (+ unlinked-gtr freq/exch slides)."
             );
@@ -15013,7 +15321,7 @@ impl EngineState {
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
                 "engine: C-mixture × align/topology moves not yet wired (the profile-mixture proposal-emission seam) — deferred-by-name. Use treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs."
             );
@@ -15029,7 +15337,7 @@ impl EngineState {
             // mixture); it owns the indel factor so indel_off / mixfrag / base-indel-sampling are refused.
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
+                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
                 "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering."
             );
             // Slice 2b wires the MixDom hook (ψ reconcile + telescoped ordered target) for alignBranch ONLY
@@ -15159,6 +15467,17 @@ impl EngineState {
             band_width,
             minimal_realign_envelope,
             minimal_env_flank_erode,
+            // §X5: the four CLI-flag moves (empty x5_json ⇒ all 0 / defaults ⇒ byte-identical).
+            w_prune_graft_align: x5.w_prune_graft_align,
+            spra_realign_only: x5.spra_realign_only,
+            spra_minimal_env: x5.spra_minimal_env,
+            w_slide_node: x5.w_slide_node,
+            w_slide_node_align: x5.w_slide_node_align,
+            slide_reach: x5.slide_reach,
+            slide_decay: x5.slide_decay,
+            w_slice_branch: x5.w_slice_branch,
+            slice_width: x5.slice_width,
+            slice_steps: x5.slice_steps,
             local_envelope,
             // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
             adapt: parse_adapt(adapt_json, &[
@@ -15298,6 +15617,10 @@ impl EngineState {
             9 => self.w_reattach_mtm = w,
             10 => self.w_nni = w,
             11 => self.w_nnia = w,
+            95 => self.w_prune_graft_align = w, // §X5a SPRA
+            96 => self.w_slide_node = w,        // §X5a slideNode
+            97 => self.w_slide_node_align = w,  // §X5a slideNodeAlign
+            98 => self.w_slice_branch = w,      // §X5b sliceBranch
             _ => {}
         }
     }
@@ -15596,7 +15919,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -15606,6 +15929,12 @@ impl EngineState {
         let band_width = *band_width;
         let minimal_realign_envelope = *minimal_realign_envelope;
         let minimal_env_flank_erode = *minimal_env_flank_erode;
+        // §X5 (the four CLI-flag moves): weights + SPRA's own flags + the distance-attach + slice params.
+        let (w_prune_graft_align, w_slide_node, w_slide_node_align) = (*w_prune_graft_align, *w_slide_node, *w_slide_node_align);
+        let (spra_realign_only, spra_minimal_env) = (*spra_realign_only, *spra_minimal_env);
+        let (slide_reach, slide_decay) = (*slide_reach, *slide_decay);
+        // slice_width/slice_steps are threaded for §X5b (the sliceBranch body); unused until then.
+        let (w_slice_branch, _slice_width, _slice_steps) = (*w_slice_branch, *slice_width, *slice_steps);
         let local_envelope = *local_envelope;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
@@ -15994,7 +16323,10 @@ impl EngineState {
         // tkfdpTopo/sliceBranch/slideNode/slideNodeAlign/BMTR — are 0, and a 0.0-add is an exact no-op, so
         // skipping them is bit-identical to TS summing them) PLUS the term-op pool summed as ONE addend via
         // `.sum()` (fold from 0.0, = TS `wTermOps`).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
+        // §X5: the four CLI-flag moves fold in at their TS BUILTIN_MOVE_TYPES positions (pruneGraftAlign
+        // AFTER alignNode/before pruneGraft; sliceBranch/slideNode/slideNodeAlign AFTER branchSlide/before
+        // reattachMtm).  Zero weights are exact-no-op adds ⇒ byte-identical to the pre-§X5 fold when off.
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + w_prune_graft_align + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + w_slice_branch + w_slide_node + w_slide_node_align + *w_reattach_mtm + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -16018,6 +16350,14 @@ impl EngineState {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor, band_width);
+        }
+        // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
+        // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
+        acc_w += w_prune_graft_align;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return prune_graft_align_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, attach_likelihood, spra_realign_only, spra_minimal_env, obs_table, &indel_factor, band_width);
         }
         // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
         // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
@@ -16082,8 +16422,28 @@ impl EngineState {
                 None => panic!("BranchSliding returned null (kernel/state invariant violation)"),
             };
         }
+        // §X5 sliceBranch / slideNode / slideNodeAlign (selectMove order: AFTER branchSlide, BEFORE
+        // reattachMtm — the TS BUILTIN_MOVE_TYPES order).  Each forks a child rng (1 chain draw).
+        acc_w += w_slice_branch;
+        if sel < acc_w {
+            // §X5b: sliceBranch (branch-length Gibbs log-slice sampler) is threaded (total/acc_w position)
+            // but its move body lands in §X5b.  Loud rather than silently mis-dispatching to slideNode.
+            panic!("engine: sliceBranch (w_slice_branch>0) not yet wired — §X5b");
+        }
+        acc_w += w_slide_node;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return slide_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, slide_reach, slide_decay, obs_table, &indel_factor, band_width);
+        }
+        acc_w += w_slide_node_align;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return slide_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, slide_reach, slide_decay, obs_table, &indel_factor, band_width);
+        }
         // reattachMtm (wSPM) — the DEFAULT topology mover; selectMove order places it AFTER branchSlide
-        // (the intervening sliceBranch/slideNode weights are 0 here).  Forks a child rng (1 chain draw).
+        // and the §X5 slice/slide moves.  Forks a child rng (1 chain draw).
         acc_w += *w_reattach_mtm;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
@@ -18150,7 +18510,7 @@ pub fn engine_move_chain(
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, sub: SubModel, gtr: Option<GtrModel>,
+    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, x5_json: &str, sub: SubModel, gtr: Option<GtrModel>,
     gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
     indel_off: bool,
     mixfrag: Option<crate::mixfrag::MixFragMixture>,
@@ -18165,7 +18525,7 @@ pub fn engine_move_chain(
     cmixture: Option<CMixtureResident>,
     mixdom_term: Option<MixDomResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);
@@ -18460,7 +18820,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -18474,7 +18834,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -18514,7 +18874,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -18561,7 +18921,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

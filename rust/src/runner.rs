@@ -22,8 +22,10 @@ use std::collections::BTreeMap;
 
 /// The builtin MoveType name for an engine move-code, or `None` if the code is a term-op (→ lumped
 /// `termOperator`). Only the ENGINE-IMPLEMENTED builtins appear; the other TS acceptanceCounts keys
-/// (alignBranchFull/alignNodeFull/pruneGraftAlign/sliceBranch/slideNode/slideNodeAlign/batchReattach/
-/// tkfdpTopology) are unported ⇒ never fire ⇒ stay 0 (the gate 0-initialises the full key set).
+/// (alignBranchFull/alignNodeFull/batchReattach/tkfdpTopology) are unported ⇒ never fire ⇒ stay 0 (the
+/// gate 0-initialises the full key set).  §X5 adds pruneGraftAlign(95)/slideNode(96)/slideNodeAlign(97)/
+/// sliceBranch(98) — free codes ≥95 (2/3/4 are indel slides); the gate's `mtName` maps them to the TS
+/// move names.
 pub fn builtin_move_name(code: u8) -> Option<&'static str> {
     Some(match code {
         0 => "treeScale",
@@ -37,6 +39,10 @@ pub fn builtin_move_name(code: u8) -> Option<&'static str> {
         11 => "nniAlign",
         54 => "timeValidSlideMtm",
         55 => "timeValidSlide",
+        95 => "pruneGraftAlign", // §X5a SPRA
+        96 => "slideNode",       // §X5a
+        97 => "slideNodeAlign",  // §X5a
+        98 => "sliceBranch",     // §X5b
         _ => return None,
     })
 }
