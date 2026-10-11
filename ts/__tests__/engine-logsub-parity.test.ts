@@ -4681,6 +4681,119 @@ describe('§X5a (GTR × SPRA/slideNodeAlign) — likelihood-attach + realign emi
   }
 });
 
+// §X5b (sliceBranch) — the branch-length Gibbs log-slice sampler == real runMCMC.  sliceBranch draws from
+// the CHAIN rng directly (like treeScale/branchSlide); it is Gibbs (logHR=0, always accept), so the gate's
+// discriminating check is the final BRANCH LENGTHS (the slice-sampled ℓ values) bit-identical to runMCMC.
+// g̃(t) = peel.evaluate(eᵗ) + logIndel(hT) + priorLogProb(hT) + t — the peel (make_peeled_log_sub) is the
+// single-edge Felsenstein fast path, NOT the full re-score (they differ ~1e-13 per ℓ, which the slice
+// sampler's shrink comparisons would see).  Variants: no-prior, Exp(rate) bl-prior (exercises log_bl_prior
+// inside g̃), and GTR-sampled (the peel must track the CURRENT folded generator each move).
+describe('§X5b (sliceBranch) — branch-length Gibbs log-slice sampler == real runMCMC (final BL bit-identical)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (...a: unknown[]) => string;
+  } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const N = 60;
+  const x5bCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  const variants: Array<{ label: string; seed: number; blPrior: number; gtr: boolean }> = [
+    { label: 'no prior', seed: 0x5B1111, blPrior: 0, gtr: false },
+    { label: 'Exp(10) bl-prior', seed: 0x5B2222, blPrior: 10, gtr: false },
+    { label: 'GTR freq+exch sampled', seed: 0x5B3333, blPrior: 0, gtr: true },
+  ];
+  const FREQ_K = 4, FREQ_S = 8, EXCH_K = 4, A_PI = 1, A_RHO = 1, B_RHO = 1;
+  for (const v of variants) {
+    for (const cse of x5bCases) {
+      test(`${v.label}: ${cse.name}: ${N}-iter sliceBranch matches runMCMC (moveType + accept + final BL)`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        let finalH: History = h0;
+        const cfg: Record<string, unknown> = {
+          seed: v.seed, numIterations: N, params,
+          moveWeights: { sliceBranch: 1 },
+          maxInternalSeqLenRatio: 2,
+          bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.1,
+          skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, mt: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted });
+          },
+          onSample: (h: History) => { finalH = h; },
+        };
+        const priorTerms: unknown[] = [];
+        if (v.blPrior > 0) priorTerms.push(exponentialBranchLengthPrior(v.blPrior));
+        let gtrModelJson = '';
+        if (v.gtr) {
+          const k = rm.getSize();
+          const nexch = (k * (k - 1)) / 2;
+          const exch = Array.from({ length: nexch }, (_, i) => 1 + ((i * 5) % 9) * 0.3);
+          const raw = Array.from({ length: k }, (_, i) => 1 + ((i * 3) % 7) * 0.4);
+          const fs = raw.reduce((a, b) => a + b, 0);
+          const freq = raw.map((x) => x / fs);
+          priorTerms.push(gtrBlockGibbsPrior(params, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K }));
+          gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: 1, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
+        }
+        if (priorTerms.length > 0) cfg.priorTerms = priorTerms;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const result = await runMCMC(h0, cfg as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const x5Json = JSON.stringify({ w_slice_branch: 1 });
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N,
+          0, 0, 0.1, v.blPrior, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
+          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json)) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_gtr: [number[], number[]] | null;
+        };
+        const mtName = (t: number) => (t === 98 ? 'sliceBranch' : 'termOperator');
+        let mtMismatch = 0, accMismatch = 0, nSlice = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (out.trace[i].move_type === 98) nSlice++;
+        }
+        // Final branch lengths — sliceBranch's output; the discriminating bit-identity check.
+        const rustBL = new Map<string, number>();
+        for (const [a, b, val] of out.final_branch_lengths) rustBL.set(`${a},${b}`, val);
+        let branchMismatch = 0, maxBL = 0, anyChanged = false;
+        for (const bk of finalH.tree) {
+          const [a, b] = parseBranch(bk);
+          const rv = rustBL.get(`${a},${b}`);
+          const tv = finalH.branchLength.get(bk)!;
+          if (rv === undefined) branchMismatch++; else maxBL = Math.max(maxBL, Math.abs(rv - tv));
+          if (h0.branchLength.get(bk) !== tv) anyChanged = true;
+        }
+        let maxGtr = 0;
+        if (v.gtr) {
+          const tsFreq = result.finalExtra.get('gtr.frequencies')!.value as number[];
+          const tsExch = result.finalExtra.get('gtr.exchangeabilities')!.value as number[];
+          const k = rm.getSize();
+          for (let i = 0; i < k; i++) maxGtr = Math.max(maxGtr, Math.abs(out.final_gtr![1][i] - tsFreq[i]));
+          for (let i = 0; i < (k * (k - 1)) / 2; i++) maxGtr = Math.max(maxGtr, Math.abs(out.final_gtr![0][i] - tsExch[i]));
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[engine-sliceBranch ${cse.name} ${v.label}] N=${N} slice=${nSlice} mtMis=${mtMismatch} accMis=${accMismatch} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} maxGtrΔ=${maxGtr.toExponential(2)} changed=${anyChanged}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(branchMismatch).toBe(0);
+        expect(maxBL).toBe(0);            // ★ slice-sampled branch lengths bit-identical
+        if (v.gtr) expect(maxGtr).toBe(0);
+        expect(nSlice).toBeGreaterThan(0);
+        expect(anyChanged).toBe(true);    // non-vacuity: sliceBranch actually moved a branch length
+      });
+    }
+  }
+});
+
 // P2 (MIXED) — the WHOLE ported move set interleaved in ONE chain == real runMCMC.  Every move above is
 // validated in ISOLATION (moveWeights {oneMove:1}); this exercises the selectMove CUMULATIVE-ORDER + the
 // rng-budget interleaving across move types — a single move-selection draw per iter must pick the SAME

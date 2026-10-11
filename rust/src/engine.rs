@@ -14459,6 +14459,159 @@ fn slide_node_move(
     (mt, log_a, accepted)
 }
 
+// ── §X5b sliceBranch (branch-length Gibbs log-slice sampler) ─────────────────────────────────────────
+// Port of ts/mcmc-runner.ts `sliceBranchMoveProposal` + `ts/felsenstein.ts makePeeledLogSub` + `ts/slice.ts`.
+// v1 is SINGLE-CLASS (the peel's per-length combine is single-class; guarded in EngineState::new so a
+// rate-mixture sliceBranch refuses loudly — deferred-by-name).
+
+/// Port of `makePeeledLogSub` (ts/felsenstein.ts:536): the substitution log-likelihood as a function of
+/// ONE branch `(u,v)` length, with everything else precomputed.  Endpoint CLV profiles `Wu`/`Wv` (constant
+/// across candidate lengths) + the static-column sum (columns missing `u` or `v` — length-independent) are
+/// computed once; `evaluate(ℓ)` does only the length-dependent per-dynamic-column combine
+/// `logSumExp_a[logπ_a + Wu_a + logSumExp_c(logP(a→c|ℓ) + Wv_c)]`.  This is TS's PEEL, NOT the full
+/// re-score — they differ ~1e-13 per ℓ, and the slice sampler's shrink comparisons are sensitive to it, so
+/// the engine must replicate the peel exactly for bit-identity.
+struct PeeledLogSub {
+    static_sum: f64,
+    dyn_cols: Vec<(usize, usize)>, // (u-pos, v-pos) per dynamic column, in BuildMSA order
+    wu: Vec<Vec<f64>>,            // CLV at u over u's side (looking away from v), per u-position; len A
+    wv: Vec<Vec<f64>>,            // CLV at v over v's side; per v-position; len A
+    log_pi: Vec<f64>,             // ln(eqm), len A
+    rev: ReversibleExp,           // reversible exp handle for the (u,v) generator
+    a: usize,
+}
+impl PeeledLogSub {
+    fn evaluate(&self, ell: f64) -> f64 {
+        // P = ln(max(exp(Q·ℓ), 0)) — the SAME `log_exp_at` P0.3 proved bit-identical to TS
+        // `math.map(sub.exp(ℓ), log)`.
+        let p = self.rev.log_exp_at(ell);
+        let a = self.a;
+        let mut total = self.static_sum;
+        let mut acc = vec![0.0f64; a];
+        let mut terms = vec![0.0f64; a];
+        for &(pu, pv) in &self.dyn_cols {
+            let clv_u = &self.wu[pu];
+            let clv_v = &self.wv[pv];
+            for ai in 0..a {
+                for (c, t) in terms.iter_mut().enumerate() {
+                    *t = p[(ai, c)] + clv_v[c];
+                }
+                acc[ai] = self.log_pi[ai] + clv_u[ai] + log_sum_exp(&terms);
+            }
+            total += log_sum_exp(&acc);
+        }
+        total
+    }
+}
+
+fn make_peeled_log_sub(h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable, u: Node, v: Node, root: Node) -> PeeledLogSub {
+    debug_assert!(mix.is_trivial(), "make_peeled_log_sub is single-class (§X5b v1)");
+    let a = pi.len();
+    // (1) endpoint CLV profiles with branch (u,v) removed (TS: [, uSide]=DeleteBranch(v,u); [, vSide]=DeleteBranch(u,v)).
+    //     Rust `delete_branch(h,x,y).1` (=hx) is the component containing `y` ⇒ delete_branch(h,v,u).1 = u-side.
+    let (_, u_side, _) = delete_branch(h, v, u);
+    let (_, v_side, _) = delete_branch(h, u, v);
+    let wu = log_history_root_pswm(&u_side, u, q, pi, mix, table);
+    let wv = log_history_root_pswm(&v_side, v, q, pi, mix, table);
+    // (2) split columns (BuildMSA order): dynamic = both u,v present (keep the two residue positions);
+    //     static = u or v absent (summed once, length-independent).
+    let msa_root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, msa_root);
+    let post = postorder(&h.tree, msa_root);
+    let msa = build_msa(h, msa_root, &dir, &post);
+    let mut static_cols: Vec<(Vec<Node>, Vec<(Node, u8)>)> = Vec::new();
+    let mut dyn_cols: Vec<(usize, usize)> = Vec::new();
+    for col in &msa {
+        let has_u = col.iter().find(|&&(n, _)| n == u).map(|&(_, p)| p);
+        let has_v = col.iter().find(|&&(n, _)| n == v).map(|&(_, p)| p);
+        match (has_u, has_v) {
+            (Some(pu), Some(pv)) => dyn_cols.push((pu, pv)),
+            _ => {
+                let nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+                let mut residues: Vec<(Node, u8)> = Vec::new();
+                for &(n, pos) in col {
+                    if let Some(seq) = h.seqs.get(&n) {
+                        if pos < seq.len() {
+                            residues.push((n, seq[pos] as u8));
+                        }
+                    }
+                }
+                static_cols.push((nodes, residues));
+            }
+        }
+    }
+    // (3) static sum via the probspace column kernel rooted at `root` — the SAME fn the TS shim's
+    //     `felsensteinMSALogLikelihood` dispatches to (the `if !nodes.contains(root) continue` skip is
+    //     inside that fn and is replicated here), so it is bit-identical to TS's staticSum.
+    let mut static_sum = 0.0;
+    if !static_cols.is_empty() {
+        let (params, branch) = build_felsenstein_params(h, root, q, pi, table);
+        let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+        for (nodes, residues) in &static_cols {
+            if !nodes.contains(&root) {
+                continue;
+            }
+            static_sum += column_log_prob_probspace(&params, &branch, nodes, residues, root, &mut scratch);
+        }
+    }
+    let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q), pi);
+    let log_pi: Vec<f64> = pi.iter().map(|&p| p.dln()).collect();
+    PeeledLogSub { static_sum, dyn_cols, wu, wv, log_pi, rev, a }
+}
+
+// §X5b reuses the slice sampler the CAT α-slice already validated bit-identical to ts/slice.ts:
+// `slice_exponential1` / `slice_step_out` (m:i64, lower/upper — unbounded here) / `slice_sample(g, x0, w, m, rng)`.
+
+/// §X5b sliceBranch (MT=98) — Gibbs log-slice-sample ONE branch length (ts/moves/core-moves.ts:202 →
+/// `sliceBranchMoveProposal`).  Draws from the CHAIN rng DIRECTLY (like treeScale/branchSlide, NOT a forked
+/// child): branch pick (1) → `sliceSample` on `log ℓ_b`.  `g̃(t) = peel.evaluate(eᵗ) + logIndel(hT) +
+/// priorLogProb(hT) + t` (the `+t` log-length Jacobian; hT = history with ℓ_b=eᵗ).  Gibbs ⇒ logHR=0, always
+/// accept; the constant param-priors cancel in the slice's offset-invariant comparisons, so only the
+/// ℓ-dependent peel + logIndel + log_bl_prior matter for bit-identity.
+#[allow(clippy::too_many_arguments)]
+fn slice_branch_move(
+    history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs,
+    indel_factor: &IndelFactor, slice_width: f64, slice_steps: usize, table: &ObsTable,
+) -> (u8, f64, bool) {
+    const MT: u8 = 98;
+    // 1. canonical-sorted branch pick — 1 CHAIN draw (content-determined, resume-safe; ts:2562).
+    let mut branches: Vec<BranchKey> = history.tree.iter().copied().collect();
+    branches.sort_unstable();
+    if branches.is_empty() {
+        return (MT, NEG_INF, false); // rejectP (no draw) — TS acceptDraw undefined
+    }
+    let bk = branches[(rng.random() * branches.len() as f64).floor() as usize];
+    let ell0 = *history.branch_length.get(&bk).unwrap_or(&0.0);
+    if !(ell0 > 0.0) {
+        return (MT, NEG_INF, false); // rejectP (branch pick consumed, no further draw)
+    }
+    let (bu, bv) = parse_branch(bk);
+    let root = canonical_root(&history.tree);
+    let peel = make_peeled_log_sub(history, q, pi, sub.mix, table, bu, bv, root);
+    let base = history.clone();
+    let gtilde = |t: f64| -> f64 {
+        let ell = t.dexp();
+        if !(ell > 0.0) || !ell.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let mut ht = base.clone();
+        ht.branch_length.insert(bk, ell);
+        let score = peel.evaluate(ell)
+            + indel_factor.log_indel(&ht)
+            + engine_prior(&ht, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94)
+            + t;
+        if score.is_finite() { score } else { f64::NEG_INFINITY }
+    };
+    let t_new = slice_sample(&gtilde, ell0.dln(), slice_width, slice_steps as i64, rng);
+    let ell_new = t_new.dexp();
+    history.branch_length.insert(bk, ell_new);
+    // Gibbs: adopt unconditionally; refresh the carried likelihood at the new branch length.
+    *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table);
+    (MT, 0.0, true)
+}
+
 #[derive(Serialize)]
 pub struct MoveChainOut {
     pub trace: Vec<MoveTraceRecord>,
@@ -15198,6 +15351,25 @@ impl EngineState {
     ) -> Self {
         // §X5: SPRA / slideNode / slideNodeAlign / sliceBranch config (empty JSON ⇒ all 0 / defaults).
         let x5 = parse_x5(x5_json);
+        // §X5b scope: sliceBranch's peel (make_peeled_log_sub) is SINGLE-CLASS + FOLDED-generator v1.  It
+        // peels the RESIDENT `q` + scores the resident `indel_factor` in `g̃`; that is bit-identical to TS's
+        // `makePeeledLogSub(params.sub)` + `computeLogIndel` ONLY when the model is FOLDED (base / GTR / +Γ
+        // fold into `params.sub` ⇒ engine `q` == TS `params.sub`).  A factor-OVERRIDE owner keeps `params.sub`
+        // = the BASE (GY94/MutSel/RASER substitution) and `computeLogIndel` = base TKF92 (MixFrag indel
+        // override), while the engine folds them into `q`/`indel_factor` — so TS's peel/indel would use the
+        // base and the engine the override ⇒ a SILENT branch-length divergence (adversarial-review §X5b
+        // Findings 1-2).  A rate MIXTURE (+Γ/+I, non-trivial `sub.mix`) additionally needs the block-confined
+        // per-length combine (Finding 3).  Refuse ALL of these LOUDLY (deferred-by-name) rather than run the
+        // single-class folded peel and diverge; matches the RASER/MutSel align-move refusals (same seam).
+        assert!(
+            x5.w_slice_branch == 0.0
+                || (sub.mix.is_trivial() && gy94.is_none() && mutsel.is_none() && raser.is_none() && mixfrag.is_none()),
+            "engine: sliceBranch is SINGLE-CLASS + FOLDED-generator v1 — refused under a rate-mixture (+Γ/+I) \
+             OR a factor-override owner (GY94/MutSel/RASER substitution, or MixFrag indel), whose TS peel/indel \
+             uses the BASE params.sub / base TKF92 while the engine folds them into q/indel_factor (would \
+             diverge). Deferred-by-name (§X5b); GTR/base/codon-base are folded ⇒ supported. Use \
+             treeScale/branchSlide for branch-length moves under those models."
+        );
         let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some(), mixdom_term.is_some()].iter().filter(|&&b| b).count();
         assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture / mixdom are mutually exclusive (all own the substitution generator)");
         if branch_site_omega.is_some() {
@@ -15933,8 +16105,7 @@ impl EngineState {
         let (w_prune_graft_align, w_slide_node, w_slide_node_align) = (*w_prune_graft_align, *w_slide_node, *w_slide_node_align);
         let (spra_realign_only, spra_minimal_env) = (*spra_realign_only, *spra_minimal_env);
         let (slide_reach, slide_decay) = (*slide_reach, *slide_decay);
-        // slice_width/slice_steps are threaded for §X5b (the sliceBranch body); unused until then.
-        let (w_slice_branch, _slice_width, _slice_steps) = (*w_slice_branch, *slice_width, *slice_steps);
+        let (w_slice_branch, slice_width, slice_steps) = (*w_slice_branch, *slice_width, *slice_steps);
         let local_envelope = *local_envelope;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
@@ -16424,11 +16595,11 @@ impl EngineState {
         }
         // §X5 sliceBranch / slideNode / slideNodeAlign (selectMove order: AFTER branchSlide, BEFORE
         // reattachMtm — the TS BUILTIN_MOVE_TYPES order).  Each forks a child rng (1 chain draw).
+        // §X5b sliceBranch (wSlice) — branch-length Gibbs; draws from the CHAIN rng DIRECTLY (like
+        // treeScale/branchSlide, NOT a forked child).
         acc_w += w_slice_branch;
         if sel < acc_w {
-            // §X5b: sliceBranch (branch-length Gibbs log-slice sampler) is threaded (total/acc_w position)
-            // but its move body lands in §X5b.  Loud rather than silently mis-dispatching to slideNode.
-            panic!("engine: sliceBranch (w_slice_branch>0) not yet wired — §X5b");
+            return slice_branch_move(history, cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, &indel_factor, slice_width, slice_steps, obs_table);
         }
         acc_w += w_slide_node;
         if sel < acc_w {
@@ -18788,6 +18959,33 @@ mod tests {
         let v = engine_log_sub(&d, &q, &pi, &ObsTable::default());
         assert!(v.is_finite(), "logSub not finite: {v}");
         assert!(v < 0.0, "logSub should be negative: {v}");
+    }
+
+    /// §X5b guard (adversarial-review Findings 1-2): sliceBranch is SINGLE-CLASS + FOLDED-generator v1, so it
+    /// must REFUSE LOUDLY under a factor-override (here a MixFrag indel override) that TS peels/scores at the
+    /// BASE while the engine folds it into `q`/`indel_factor` — converting a SILENT branch-length divergence
+    /// into a clear panic.  `w_slice_branch>0` + `mixfrag=Some` ⇒ the `EngineState::new` guard fires.
+    #[test]
+    #[should_panic(expected = "sliceBranch")]
+    fn slice_branch_refuses_factor_override() {
+        let d = HistoryData {
+            edges: vec![[0, 1]],
+            branch_length: vec![(0, 1, 0.3)],
+            seq_len: vec![(0, 1), (1, 1)],
+            seqs: vec![(0, vec![0]), (1, vec![0])],
+            pairwise: vec![PairwiseData { lo: 0, hi: 1, pairs: vec![[0, 0]] }],
+        };
+        let a = 4usize;
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25; a];
+        let mixfrag = Some(crate::mixfrag::MixFragMixture { exts: vec![0.5], weights: vec![1.0] });
+        // x5_json enables sliceBranch (w_slice_branch=1); MixFrag is an indel override ⇒ the new() guard panics.
+        let _ = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 1, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "{\"w_slice_branch\":1}", SubModel::none(), None, None, ObsTable::default(), None, false, mixfrag, None, None, None, None, None, None, None, None, None, None);
     }
 
     /// The whole engine runs a real multi-move MCMC chain NATIVELY — no WASM, no

@@ -135,12 +135,28 @@ CLI default** (the default selects the engine's existing hardcoded behavior).
     as the shipped `prune_graft_move`). mcmc.test 43/43, cargo engine 26/26, full parity no-regression.
     DEFERRED-BY-NAME: the 3 new topology moves are not in the §X4 adapt move-list (idx_of[96] sizing; not
     CLI-reachable for the engine + ungated).
-  - **§X5b — sliceBranch (MT=98, branch-length log-slice Gibbs). PENDING.** Neal stepping-out slice sampler
-    (`sliceSample`/`stepOut`/`exponential1`, slice.ts) over `log ℓ_b` + `makePeeledLogSub` (single-edge
-    incremental Felsenstein peel, felsenstein.ts:536). `g̃(t)=peel.evaluate(eᵗ)+computeLogIndel(untempered)+
-    priorLogProb+t`. Gibbs (no accept draw). Config already threaded (`w_slice_branch`/`slice_width`/
-    `slice_steps` in `x5_json`); the cascade arm currently panics loudly if `w_slice_branch>0` (replaced in
-    §X5b). All primitives (`delete_branch`/`log_history_root_pswm`/`precompute`/`build_msa`) exist in-crate.
+  - **§X5b — sliceBranch (MT=98, branch-length log-slice Gibbs). ✓ DONE (bit-identical).** Reuses the slice
+    sampler the CAT α-slice already validated (`slice_exponential1`/`slice_step_out`/`slice_sample`, engine.rs
+    :11941, = ts/slice.ts; `f64::from_bits(1)` = Number.MIN_VALUE). `make_peeled_log_sub` = port of
+    `makePeeledLogSub` (felsenstein.ts:536): Wu/Wv via `log_history_root_pswm` (gap-B-validated), static-column
+    sum via `column_log_prob_probspace` rooted at `canonical_root` (the SAME kernel TS's shim calls), per-length
+    combine via `ReversibleExp::log_exp_at` (P0.3 bit-identical) — the PEEL, not the full re-score (they differ
+    ~1e-13 per ℓ, which the slice shrink comparisons would see). `slice_branch_move` draws from the CHAIN rng
+    DIRECTLY (like treeScale/branchSlide, NOT a forked child): branch pick (1) → slice_sample on `log ℓ_b`;
+    `g̃(t)=peel.evaluate(eᵗ)+indel_factor.log_indel(hT)+engine_prior(hT)+t` (constant param-priors cancel in the
+    slice's offset-invariant comparisons ⇒ only the ℓ-dependent peel+logIndel+log_bl_prior matter). Gibbs
+    (logHR=0, always accept). SINGLE-CLASS + FOLDED-generator v1: `EngineState::new` REFUSES sliceBranch (loud
+    assert `w_slice_branch==0 || (sub.mix.is_trivial() && gy94/mutsel/raser/mixfrag all none)`) under a
+    rate-mixture (+Γ/+I) OR a factor-override owner (GY94/MutSel/RASER sub, MixFrag indel) — whose TS
+    peel/indel uses the BASE params.sub/base-TKF92 while the engine folds them into q/indel_factor (a SILENT
+    branch-length divergence; adversarial-review Findings 1-2, run-analysis leaves these enabled ⇒ reachable;
+    the widened guard converts silent-wrong → loud refuse, matching the RASER/MutSel align-move refusals).
+    GTR/base/codon-base are FOLDED ⇒ supported; cargo `slice_branch_refuses_factor_override` (#[should_panic])
+    locks the refuse. GATE (`§X5b (sliceBranch)`): 3 variants
+    (no-prior, Exp(10) bl-prior [exercises log_bl_prior in g̃], GTR-sampled [the peel tracks the CURRENT folded
+    generator]) × 4/6/8-taxon DNA/protein = 9 @ maxBLΔ=0.00e+0 (+ maxGtrΔ=0.00e+0), moveType+accept bit-identical,
+    non-vacuous (branch lengths change). Full suite green; mcmc 43/43; cargo 26/26. Adversarial-review-gated.
+    **§X5 (the CLI-flag-subset) is COMPLETE** — all four moves ported bit-identical.
 
 ## §X1 implementation plan (from the scoping workflow `wf_f6525bf9-8d2`)
 The enveloped forward + banded-envelope builder ALREADY exist in the crate
