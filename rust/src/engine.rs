@@ -13460,6 +13460,11 @@ pub struct TkfDpResident {
     pub w_reassign: f64,
     pub w_potts: f64,
     pub w_alphaz: f64,
+    // §A1 Inc 3 pottsSlide: the RW step σ (init 0.3 = TS `opts.pottsSlideSigma ?? 0.3`) + its (proposed,
+    // accepted) adaptation window.  σ adapts at the hundred-boundary (iter 99 even burnIn=0, like the
+    // trait/SEIR/indel slides): `σ ← clamp(σ·exp(accepted/proposed − 0.44), 1e-3, 10)`.
+    pub potts_sigma: f64,
+    pub potts_win: (usize, usize),
 }
 impl TkfDpResident {
     /// The cluster-aware substitution log-likelihood (the Inc-1 kernel) on the CURRENT history — so
@@ -13499,7 +13504,10 @@ struct X5TkfDp {
     w_potts: f64,
     #[serde(default)]
     w_alphaz: f64,
+    #[serde(default = "tkfdp_potts_sigma")]
+    potts_sigma: f64,
 }
+fn tkfdp_potts_sigma() -> f64 { 0.3 } // TS `opts.pottsSlideSigma ?? 0.3`
 fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
     let cmix = parse_cmixture_json(&t.cmixture_json)?;
     Some(TkfDpResident {
@@ -13515,6 +13523,8 @@ fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
         w_reassign: t.w_reassign,
         w_potts: t.w_potts,
         w_alphaz: t.w_alphaz,
+        potts_sigma: t.potts_sigma,
+        potts_win: (0, 0),
     })
 }
 
@@ -16162,6 +16172,9 @@ pub struct MoveChainOut {
     /// (mutated by reassignGibbs/alphaZSlice/profileSlide/rhoSlide; `None` when off) — for parity vs the
     /// runner's `column.catClass` / `cat.profiles` / `cat.alphaZ` / `cat.rho` slots.
     pub final_cat: Option<(Vec<(String, usize)>, usize, Vec<f64>, f64, Vec<f64>)>,
+    /// §A1 the final resident TKF-DP cap-2 packed Potts-H slot (mutated by pottsSlide; `None` when off) —
+    /// for parity vs the runner's `cluster.pottsMatrix` slot.
+    pub final_tkfdp_potts: Option<Vec<f64>>,
     /// The final resident partition `(rate-mass q, flattened K·A freqs-or-empty, flattened K·E exch-or-empty)`
     /// (mutated by rateSlide/freqSlide/exchSlide; `None` when off) — for parity vs the runner's
     /// `partition.rates` / `partition.freqs` / `partition.exch` slots.
@@ -17424,6 +17437,15 @@ impl EngineState {
                 }
             }
         }
+        // §A1 pottsSlide(110): accumulate the (proposed, accepted) window for the σ-adapt at iter 99.
+        if out.0 == 110 {
+            if let Some(rs) = self.tkfdp.as_mut() {
+                rs.potts_win.0 += 1;
+                if out.2 {
+                    rs.potts_win.1 += 1;
+                }
+            }
+        }
         // Accumulate the C-mixture mixProfileGibbs(86) / mixExchGibbs(87) windows — both adapt at iter 99
         // (MixProfileOperator / MixExchOperator have no isBurnIn guard; mixWeightGibbs does NOT adapt).
         if out.0 == 86 {
@@ -17621,6 +17643,16 @@ impl EngineState {
                     let rate = ra as f64 / rp as f64;
                     tm.rate_sigma = (tm.rate_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
                     tm.rate_win = (0, 0);
+                }
+            }
+            // §A1 pottsSlide σ-adapt (TS `PottsSlideOperator.adapt`): `σ=clamp(σ·exp(acc−0.44), 1e-3, 10)`,
+            // fired at the hundred-boundary (iter 99 even burnIn=0, like the trait rate-slide).
+            if let Some(rs) = self.tkfdp.as_mut() {
+                let (pp, pa) = rs.potts_win;
+                if pp > 0 {
+                    let rate = pa as f64 / pp as f64;
+                    rs.potts_sigma = (rs.potts_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
+                    rs.potts_win = (0, 0);
                 }
             }
             // C-mixture profileGibbs K/S + exchGibbs K adaptation (ports of MixProfileOperator.adapt /
@@ -18133,6 +18165,21 @@ impl EngineState {
         // residues are a Gibbs by-product (logProb=0, NOT in the target) ⇒ the op always-accepts, logHR=0.
         if w_resample_ancestral > 0.0 {
             term_axes.push((108, w_resample_ancestral));
+        }
+        // §A1 TKF-DP cap-2 term-ops, in the columnCRPCap2Prior operator[] order: reassignColumns(109) →
+        // pottsSlide(110) → alphaZSlice(111).  Inc 3 ships ONLY pottsSlide(110); 109/111 are added in Inc 4/5
+        // (their arms are unported ⇒ a weight>0 selection would hit the `_` unreachable — the gate holds them
+        // at 0).  The push ORDER (109 before 110 before 111) is set here for Inc 4/5 to slot into.
+        if let Some(rs) = tkfdp.as_ref() {
+            if rs.w_reassign > 0.0 {
+                term_axes.push((109, rs.w_reassign));
+            }
+            if rs.w_potts > 0.0 {
+                term_axes.push((110, rs.w_potts));
+            }
+            if rs.w_alphaz > 0.0 {
+                term_axes.push((111, rs.w_alphaz));
+            }
         }
         // `total` = TS `totalWeight` EXACTLY: the builtin left-fold (alignSubtree → … → reattachMtm →
         // timeValidSlideMtm/Slide; the engine's unported builtins — alignBranchFull/alignNodeFull/PGA/
@@ -20475,6 +20522,35 @@ impl EngineState {
                 *ancestral_resident = Some(anc);
                 (108, 0.0, true)
             }
+            110 => {
+                // §A1 pottsSlide (TS `PottsSlideOperator`): RW-Metropolis slide of ONE packed Potts-H slot
+                // entry (upper-tri incl diagonal; the (b,a) reflection is implicit in the slot).  idx =
+                // min(len−1, floor(rng·len)); `H_slot[idx] += σ·N(0,1)`; op logHR 0 (SYMMETRIC).  rng order:
+                // idx(1) → sample_normal(2) → accept(1).  The slide changes potts_slot ⇒ BOTH the cap-2
+                // sub-logL (SubFactor::TkfDp) AND the owner prior (the Potts-H iid-normal term) move; both
+                // are re-scored into the accept (the CAT-owner-move pattern — e_prior is the NON-owner prior,
+                // constant across the slide).  σ adapts at the hundred-boundary in step() (exp(acc−0.44),
+                // clamp [1e-3,10]); the window accumulates there.
+                let rs = tkfdp.as_mut().unwrap();
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
+                let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, history, mode2.as_ref());
+                let len = rs.potts_slot.len();
+                let idx = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = rs.potts_slot[idx];
+                let z = rs.potts_sigma * sample_normal(rng);
+                rs.potts_slot[idx] = old + z;
+                let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, history, mode2.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
+                let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    rs.potts_slot[idx] = old;
+                }
+                (110, log_accept, accepted)
+            }
             _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), 57/58 (MASCO Ne/mig slide), 88 (MixDom resampleOrdering), 99-103 (SEIR R0/γ/origin/mig/N slide), or 104/105/106/107 (trait-CTMC exch/freq/rate/indicator)"),
         }
     }
@@ -20581,6 +20657,7 @@ pub fn engine_move_chain(
         let flat: Vec<f64> = cr.profiles.iter().flatten().copied().collect();
         (zm, cr.profiles.len(), flat, cr.alpha_z, cr.rho.clone().unwrap_or_default())
     });
+    let final_tkfdp_potts = s.tkfdp.as_ref().map(|rs| rs.potts_slot.clone());
     let final_partition = s.partition.as_ref().map(|pr| {
         let freqs_flat: Vec<f64> = pr.freqs.iter().flatten().copied().collect();
         let exch_flat: Vec<f64> = pr.exch.iter().flatten().copied().collect();
@@ -20622,7 +20699,7 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
