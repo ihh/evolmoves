@@ -4279,7 +4279,7 @@ fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut Mersenn
     // owner's SubFactor:: variant, NOT Folded{base q}; #86/#89A) + the resident indel_factor (ConstantZero for
     // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner
     // (gy94/gtr/raser/mutsel, q folded) + base TKF92 indel this is byte-identical to the old Folded{q}+Rates.
-    let new_ll = engine_likelihood(&hp, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll = engine_likelihood(&hp, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, q, pi, sub.mix), indel_factor, table, trait_ref);
     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
@@ -13268,10 +13268,9 @@ fn tkfdp_block_members(cluster_id: &str) -> Vec<&str> {
 /// PAIR {i,j} (cap-2), fCoupExcess += pPmarg(i,j) − pSmarg(i) − pSmarg(j) (current-first, L5).  `partition`
 /// = coord-key→cluster-id (singletons absent ⇒ their own key); `h_slot` = the packed Potts slot.
 fn tkfdp_sub_logl(
-    d: &HistoryData, rs: &CMixtureResident, partition: &FxHashMap<String, String>, h_slot: &[f64],
+    h: &History, rs: &CMixtureResident, partition: &FxHashMap<String, String>, h_slot: &[f64],
     leaf_names: Option<&FxHashMap<Node, String>>,
 ) -> f64 {
-    let h = History::from_data(d);
     if h.tree.is_empty() || rs.weights.is_empty() {
         return 0.0;
     }
@@ -13355,11 +13354,10 @@ fn tkfdp_sub_logl(
 /// packed Potts slot.  blockSizes in msa-first-encounter order (L13); singletons ⇒ 1.
 #[allow(clippy::too_many_arguments)]
 fn tkfdp_log_prior(
-    d: &HistoryData, partition: &FxHashMap<String, String>, h_slot: &[f64],
+    h: &History, partition: &FxHashMap<String, String>, h_slot: &[f64],
     alpha_z: f64, sigma_h: f64, alphaz_weight: f64, alphaz_shape: f64, alphaz_rate: f64,
     leaf_names: Option<&FxHashMap<Node, String>>,
 ) -> f64 {
-    let h = History::from_data(d);
     if h.tree.is_empty() {
         return 0.0;
     }
@@ -13434,7 +13432,7 @@ pub fn tkfdp_sub_logl_from_data(d: &HistoryData, cmix: &CMixtureResident, w: &Tk
     let partition: FxHashMap<String, String> = w.partition.iter().cloned().collect();
     let leaf_names: Option<FxHashMap<Node, String>> =
         if w.leaf_names.is_empty() { None } else { Some(w.leaf_names.iter().cloned().collect()) };
-    tkfdp_sub_logl(d, cmix, &partition, &w.potts_slot, leaf_names.as_ref())
+    tkfdp_sub_logl(&History::from_data(d), cmix, &partition, &w.potts_slot, leaf_names.as_ref())
 }
 
 /// §A1 value-gate entry: the cap-2 CRP + Potts + α_z prior (== TS `columnCRPCap2Prior.logProb`).
@@ -13442,7 +13440,82 @@ pub fn tkfdp_log_prior_from_data(d: &HistoryData, w: &TkfDpWire) -> f64 {
     let partition: FxHashMap<String, String> = w.partition.iter().cloned().collect();
     let leaf_names: Option<FxHashMap<Node, String>> =
         if w.leaf_names.is_empty() { None } else { Some(w.leaf_names.iter().cloned().collect()) };
-    tkfdp_log_prior(d, &partition, &w.potts_slot, w.alpha_z, w.sigma_h, w.alphaz_weight, w.alphaz_shape, w.alphaz_rate, leaf_names.as_ref())
+    tkfdp_log_prior(&History::from_data(d), &partition, &w.potts_slot, w.alpha_z, w.sigma_h, w.alphaz_weight, w.alphaz_shape, w.alphaz_rate, leaf_names.as_ref())
+}
+
+/// §A1 Inc-2 resident: the cap-2 TKF-DP state the `SubFactor::TkfDp` + owner-prior read — the C-mixture base
+/// (reused `CMixtureResident`), the FIXED partition (coord-key→cluster-id), the packed Potts slot, α_z +
+/// its Gamma hyperparams + σ_H, and the canonical leaf-names (L16).  `w_reassign`/`w_potts`/`w_alphaz` are
+/// parsed but UNUSED in Inc 2 (the reassign/pottsSlide/alphaZSlice MOVES are Inc 3-5 — DEFERRED-BY-NAME).
+pub struct TkfDpResident {
+    pub cmix: CMixtureResident,
+    pub partition: FxHashMap<String, String>,
+    pub potts_slot: Vec<f64>,
+    pub alpha_z: f64,
+    pub sigma_h: f64,
+    pub alphaz_weight: f64,
+    pub alphaz_shape: f64,
+    pub alphaz_rate: f64,
+    pub leaf_names: Option<FxHashMap<Node, String>>,
+    pub w_reassign: f64,
+    pub w_potts: f64,
+    pub w_alphaz: f64,
+}
+impl TkfDpResident {
+    /// The cluster-aware substitution log-likelihood (the Inc-1 kernel) on the CURRENT history — so
+    /// treeScale/branchSlide re-score through the cap-2 factor as the branch lengths change.
+    fn log_sub(&self, h: &History) -> f64 {
+        tkfdp_sub_logl(h, &self.cmix, &self.partition, &self.potts_slot, self.leaf_names.as_ref())
+    }
+    /// The owner prior (crp + Potts-normal + α_z-Gamma = TS `columnCRPCap2Prior.logProb`).
+    fn owner_log_prior(&self, h: &History) -> f64 {
+        tkfdp_log_prior(h, &self.partition, &self.potts_slot, self.alpha_z, self.sigma_h, self.alphaz_weight, self.alphaz_shape, self.alphaz_rate, self.leaf_names.as_ref())
+    }
+}
+
+/// x5_json `tkfdp` sub-object (Inc 2): the C-mixture base as a nested JSON string (parsed by
+/// `parse_cmixture_json`) + the TkfDpWire fields + the move weights.  Absent ⇒ no TkfDp resident ⇒
+/// byte-identical to the current engine.
+#[derive(serde::Deserialize)]
+struct X5TkfDp {
+    cmixture_json: String,
+    partition: Vec<(String, String)>,
+    potts_slot: Vec<f64>,
+    #[serde(default = "tkfdp_one")]
+    alpha_z: f64,
+    #[serde(default = "tkfdp_one")]
+    sigma_h: f64,
+    #[serde(default)]
+    alphaz_weight: f64,
+    #[serde(default = "tkfdp_one")]
+    alphaz_shape: f64,
+    #[serde(default = "tkfdp_one")]
+    alphaz_rate: f64,
+    #[serde(default)]
+    leaf_names: Vec<(Node, String)>,
+    #[serde(default)]
+    w_reassign: f64,
+    #[serde(default)]
+    w_potts: f64,
+    #[serde(default)]
+    w_alphaz: f64,
+}
+fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
+    let cmix = parse_cmixture_json(&t.cmixture_json)?;
+    Some(TkfDpResident {
+        cmix,
+        partition: t.partition.into_iter().collect(),
+        potts_slot: t.potts_slot,
+        alpha_z: t.alpha_z,
+        sigma_h: t.sigma_h,
+        alphaz_weight: t.alphaz_weight,
+        alphaz_shape: t.alphaz_shape,
+        alphaz_rate: t.alphaz_rate,
+        leaf_names: if t.leaf_names.is_empty() { None } else { Some(t.leaf_names.into_iter().collect()) },
+        w_reassign: t.w_reassign,
+        w_potts: t.w_potts,
+        w_alphaz: t.w_alphaz,
+    })
 }
 
 /// Diagnostic value-export: the C-mixture E-step's per-class `ti` (flattened `C·A`) + `class_mass`,
@@ -13737,6 +13810,10 @@ enum SubFactor<'a> {
     /// C-mixture (`--sample-cmixture`): the immutable site-class PROFILE mixture (LG+C) — the C-block
     /// augmented peel `Σ_col log Σ_c w_c·f_c` over per-class Q_c=ρ·π^c (the TS folded BlockyRateMatrix).
     CMixture(&'a CMixtureResident),
+    /// TKF-DP cap-2 (`--sample-tkfdp`): the Potts column-clustering cluster-aware sub likelihood — per cluster
+    /// `fSub` (profile-mixture singleton peel) + `fCoupExcess` (pair pPmarg − Σ singletons) under the FIXED
+    /// partition (the TS `clusterAwareSubstitutionLogL`; §A1 Inc 2).
+    TkfDp(&'a TkfDpResident),
 }
 impl SubFactor<'_> {
     #[inline]
@@ -13750,6 +13827,7 @@ impl SubFactor<'_> {
             SubFactor::Cat(rs) => rs.log_sub(h, table),
             SubFactor::Partition(rs) => rs.log_sub(h, table),
             SubFactor::CMixture(rs) => rs.log_sub(h, table),
+            SubFactor::TkfDp(rs) => rs.log_sub(h), // cap-2 cluster-aware sub (table unused — profile mixture, canonical residues)
         }
     }
 }
@@ -13760,16 +13838,17 @@ impl SubFactor<'_> {
 #[inline]
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, cmix: Option<&'a CMixtureResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
-    match (so, bo, bso, mss, cat, part, cmix) {
-        (Some(rs), _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
-        (_, Some(rs), _, _, _, _, _) => SubFactor::BranchOmega(rs),
-        (_, _, Some(rs), _, _, _, _) => SubFactor::BranchSiteOmega(rs),
-        (_, _, _, Some(rs), _, _, _) => SubFactor::MutSelSites(rs),
-        (_, _, _, _, Some(rs), _, _) => SubFactor::Cat(rs),
-        (_, _, _, _, _, Some(rs), _) => SubFactor::Partition(rs),
-        (_, _, _, _, _, _, Some(rs)) => SubFactor::CMixture(rs),
-        (None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
+fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, cmix: Option<&'a CMixtureResident>, tkfdp: Option<&'a TkfDpResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
+    match (so, bo, bso, mss, cat, part, cmix, tkfdp) {
+        (Some(rs), _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
+        (_, Some(rs), _, _, _, _, _, _) => SubFactor::BranchOmega(rs),
+        (_, _, Some(rs), _, _, _, _, _) => SubFactor::BranchSiteOmega(rs),
+        (_, _, _, Some(rs), _, _, _, _) => SubFactor::MutSelSites(rs),
+        (_, _, _, _, Some(rs), _, _, _) => SubFactor::Cat(rs),
+        (_, _, _, _, _, Some(rs), _, _) => SubFactor::Partition(rs),
+        (_, _, _, _, _, _, Some(rs), _) => SubFactor::CMixture(rs),
+        (_, _, _, _, _, _, _, Some(rs)) => SubFactor::TkfDp(rs),
+        (None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
     }
 }
 
@@ -14205,7 +14284,7 @@ fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, owner_prior: f64,
+    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, tkfdp: Option<&TkfDpResident>, owner_prior: f64,
     trait_ref: Option<&TraitModel>) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
@@ -14221,7 +14300,7 @@ fn apply_score_accept(
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
-    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, cmix, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, cmix, tkfdp, q, pi, sub.mix), indel_factor, table, trait_ref);
     let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -16407,6 +16486,8 @@ struct X5Cfg {
     // (0 ⇒ term absent ⇒ byte-identical to the current chain).  Folded into x5_json to avoid a new
     // positional wasm arg.
     #[serde(default)] w_resample_ancestral: f64,
+    // §A1 Inc 2 cap-2 TKF-DP sub-object (partition + Potts + α_z + C-mixture base); absent ⇒ no TkfDp resident.
+    #[serde(default)] tkfdp: Option<X5TkfDp>,
 }
 impl Default for X5Cfg {
     fn default() -> Self {
@@ -16416,6 +16497,7 @@ impl Default for X5Cfg {
             spra_realign_only: true, spra_minimal_env: true,
             w_slice_branch: 0.0, slice_width: 1.0, slice_steps: 10,
             w_resample_ancestral: 0.0,
+            tkfdp: None,
         }
     }
 }
@@ -16735,6 +16817,11 @@ pub struct EngineState {
     /// profileGibbs + (opt-in) exchGibbs block-Gibbs via the Holmes-Rubin mixture E-step.  FIXED-alignment ⇒
     /// align/topology guarded off.  Mutually exclusive with the other substitution owners.  `None` ⇒ pre-C-mixture.
     cmixture: Option<CMixtureResident>,
+    /// TKF-DP cap-2 Potts column-clustering (`--sample-tkfdp`, §A1 Inc 2): the cluster-aware substitution
+    /// OWNER (FIXED partition in Inc 2 — the reassign/pottsSlide/alphaZSlice MOVES are Inc 3-5).  Built from
+    /// the `tkfdp` sub-object of x5_json.  `None` ⇒ no TkfDp factor ⇒ byte-identical.  Mutually exclusive with
+    /// the other substitution owners.
+    tkfdp: Option<TkfDpResident>,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -16786,7 +16873,8 @@ impl EngineState {
         mut mixdom_term: Option<MixDomResident>,
     ) -> Self {
         // §X5: SPRA / slideNode / slideNodeAlign / sliceBranch config (empty JSON ⇒ all 0 / defaults).
-        let x5 = parse_x5(x5_json);
+        let mut x5 = parse_x5(x5_json);
+        let tkfdp = x5.tkfdp.take().and_then(build_tkfdp_resident); // §A1 Inc 2: cap-2 TkfDp resident from x5_json
         // §X5b scope: sliceBranch's peel (make_peeled_log_sub) is SINGLE-CLASS + FOLDED-generator v1.  It
         // peels the RESIDENT `q` + scores the resident `indel_factor` in `g̃`; that is bit-identical to TS's
         // `makePeeledLogSub(params.sub)` + `computeLogIndel` ONLY when the model is FOLDED (base / GTR / +Γ
@@ -17042,7 +17130,7 @@ impl EngineState {
             } else {
                 IndelFactor::Rates { lambda, mu, r }
             };
-            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), &q_res, &pi_res, sub.mix);
+            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),&q_res, &pi_res, sub.mix);
             engine_likelihood(&history, &sf, &init_indel, &obs_table, trait_ref)
         };
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
@@ -17117,6 +17205,7 @@ impl EngineState {
             cat,
             partition,
             cmixture,
+            tkfdp,
             obs_table,
             mode2,
             mixdom_term,
@@ -17186,6 +17275,8 @@ impl EngineState {
             partition_log_prior(rs)
         } else if let Some(rs) = self.cmixture.as_ref() {
             cmixture_log_prior(rs)
+        } else if let Some(rs) = self.tkfdp.as_ref() {
+            rs.owner_log_prior(&self.history) // cap-2 crp + Potts + α_z prior (the substitution-owner prior)
         } else if let Some(ms) = self.mutsel.as_ref() {
             mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
         } else if let Some(rs) = self.raser.as_ref() {
@@ -17615,7 +17706,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -17743,6 +17834,8 @@ impl EngineState {
             partition_log_prior(rs)
         } else if let Some(rs) = cmixture.as_ref() {
             cmixture_log_prior(rs)
+        } else if let Some(rs) = tkfdp.as_ref() {
+            rs.owner_log_prior(history) // cap-2 crp + Potts + α_z prior (the substitution-owner prior)
         } else if let Some(ms) = mutsel.as_ref() {
             mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
         } else if let Some(rs) = raser.as_ref() {
@@ -18115,7 +18208,7 @@ impl EngineState {
                 return (0, la, acc);
             }
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior, trait_model.as_ref());
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),owner_prior, trait_model.as_ref());
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -18131,7 +18224,7 @@ impl EngineState {
                         return (1, la, a);
                     }
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior, trait_model.as_ref());
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),owner_prior, trait_model.as_ref());
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -18243,7 +18336,7 @@ impl EngineState {
                     IndelFactor::ConstantZero => IndelFactor::ConstantZero,
                     IndelFactor::Rates { .. } => IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr },
                 };
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
                 // matches TS's full flat `sumPrior(new) − sumPrior(cur)` (combined `--time-tree --sample-indel`).
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.
@@ -19559,7 +19652,7 @@ impl EngineState {
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                     let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -20135,7 +20228,7 @@ impl EngineState {
                     // borrow: history.tree immut + history.branch_length mut).
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -20313,7 +20406,7 @@ impl EngineState {
                     let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                     if is_exch { tm.exch = new_vec; } else { tm.freq = new_vec; }
                     let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                     if accepted {
@@ -20337,7 +20430,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                 tm.rate = old * z.dexp();
                 let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = z + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -20360,7 +20453,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                 tm.indicators.as_mut().unwrap()[i] = if old_bit > 0 { 0 } else { 1 };
                 let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {

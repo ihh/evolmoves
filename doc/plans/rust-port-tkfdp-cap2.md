@@ -4,6 +4,8 @@
 
 > **STATUS (2026-10-11): Inc 1 SHIPPED bit-identical 0.00e+0.** `pair_column_log_prob_partial` (union-set partial-presence kernel) + `tkfdp_ppmarg` (C² pPmarg) + `tkfdp_sub_logl` (fSub+fCoupExcess) + `tkfdp_log_prior` (crp+Potts-normal+α_z-Gamma) + wasm value-gate exports `engine_tkfdp_sub_logl`/`engine_tkfdp_log_prior`. Gate `engine-logsub-parity` §A1-TkfDp-a (3 fixtures: same-presence DNA-4/-6 + a gapped CROSS-presence DNA-4 exercising the inserted/deleted birth factors + SubtreeRoot(union) root): all engine-vs-TS deltas (sub/prior/singleton/H≡0) EXACTLY 0.00e+0, non-vacuous coupling 0.70-1.20 nats. Reuses build_pair_rate_matrix + build_felsenstein_params(_profile_mixture) + crp_log_density + CMixtureResident. Next: Inc 2 (SubFactor::TkfDp + TkfDpResident + engine_move_chain wiring + fixed-partition chain gate).
 
+> **STATUS (2026-10-11): Inc 2 SHIPPED bit-identical 0.00e+0.** `SubFactor::TkfDp(&TkfDpResident)` + `TkfDpResident` (C-mixture base + fixed partition + Potts slot + α_z) wired into `sub_factor_core` (+ `apply_score_accept` + the 2 owner_prior if-else chains, run_move + step); config folded into x5_json (`tkfdp` sub-object, absent ⇒ byte-identical). The Inc-1 `tkfdp_sub_logl`/`tkfdp_log_prior` refactored to take `&History` (the `_from_data` wrappers kept). Gate §A1-TkfDp-b: a FIXED-partition treeScale+branchSlide chain (reassign/potts/alphaZ weights 0) vs runMCMC {columnCRPCap2Prior} on aligned DNA-4/-6 — maxHRΔ=0.00e+0, 0 sel/acc mismatch, final BL bit-identical, non-vacuous (31/35 accepts); default byte-identical (slice-2 + §A0-CAT 0.00e+0). Next: Inc 3 (pottsSlide term-op).
+
 
 # TKF-DP cap-2 (Potts column-clustering) — Bit-Identical Rust Engine Port Plan
 
