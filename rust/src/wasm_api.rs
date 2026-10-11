@@ -2003,6 +2003,41 @@ pub fn engine_mutsel_logsub(history_json: &str, fitness: &[f64], kappa: f64, nuc
     }
 }
 
+/// TKF-DP cap-2 (§A1 Inc 1) VALUE gate: the cluster-aware substitution log-likelihood (== TS
+/// `clusterAwareSubstitutionLogL`) for a serialized HistoryData + a C-mixture base (`cmixture_json`, a
+/// `CMixtureWire`; C≥1) + the TKF-DP partition/Potts wire (`tkfdp_json`, a `TkfDpWire`).  NaN on bad input.
+#[wasm_bindgen]
+pub fn engine_tkfdp_sub_logl(history_json: &str, cmixture_json: &str, tkfdp_json: &str) -> f64 {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(_) => return f64::NAN,
+    };
+    let cmix = match crate::engine::parse_cmixture_json(cmixture_json) {
+        Some(c) => c,
+        None => return f64::NAN,
+    };
+    let w = match serde_json::from_str::<crate::engine::TkfDpWire>(tkfdp_json) {
+        Ok(w) => w,
+        Err(_) => return f64::NAN,
+    };
+    crate::engine::tkfdp_sub_logl_from_data(&d, &cmix, &w)
+}
+
+/// TKF-DP cap-2 (§A1 Inc 1) VALUE gate: the cap-2 CRP + Potts + α_z prior (== TS
+/// `columnCRPCap2Prior.logProb`) for a serialized HistoryData + the `tkfdp_json` wire.  NaN on bad input.
+#[wasm_bindgen]
+pub fn engine_tkfdp_log_prior(history_json: &str, tkfdp_json: &str) -> f64 {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(_) => return f64::NAN,
+    };
+    let w = match serde_json::from_str::<crate::engine::TkfDpWire>(tkfdp_json) {
+        Ok(w) => w,
+        Err(_) => return f64::NAN,
+    };
+    crate::engine::tkfdp_log_prior_from_data(&d, &w)
+}
+
 /// Rate4Site (`--rate4site`) VALUE gate: the per-site posterior readout from a serialized single-class
 /// HistoryData + base generator (`q` row-major, `pi`) + `(gamma_k, gamma_alpha)`.  Returns a JSON array
 /// of `[mean, lo, hi]` triples, one per MSA column IN `build_msa` ORDER, for a direct bit-identity check

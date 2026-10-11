@@ -42,6 +42,8 @@ import { holmesRubinMixtureEStep, holmesRubinMixDomEStep } from '../substmodels/
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { buildRate4SiteConfig, rate4SitePosterior } from '../substmodels/rate4site';
 import { ancestralSequencesTerm, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND, drawAncestralSeqs } from '../ancestral-sampling';
+import { columnCRPCap2Prior } from '../cluster/column-crp';
+import { buildClusterContext, pairClusterId, pottsToSlot } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
 import { branchSiteOmegaPrior, BRANCH_SITE_OMEGA_CLASS_SLOT, BRANCH_SITE_OMEGA_WEIGHT_SLOT, BRANCH_SITE_OMEGA_PARAMS_SLOT } from '../substmodels/branch-site-omega';
@@ -9973,6 +9975,120 @@ describe('P2 §A7-Ancestral — Rust resampleAncestral == runMCMC {ancestralSequ
       expect(tsArr.length).toBeGreaterThan(0);    // non-vacuous: latent internal nodes present
       expect(totalRes).toBeGreaterThan(0);
       expect(changed).toBeGreaterThan(0);         // the chain actually re-sampled residues (live draw)
+    });
+  }
+});
+
+// ============================================================================
+// §A1 (TKF-DP cap-2) Inc 1 — VALUE gate: engine_tkfdp_sub_logl == TS clusterAwareSubstitutionLogL AND
+// engine_tkfdp_log_prior == TS columnCRPCap2Prior.logProb, both EXACTLY 0.00e+0.  The RNG-free likelihood
+// (fSub + fCoupExcess via the union-set partial-presence pair kernel + the C² pPmarg marginal) + the
+// crpCap2 + Potts + α_z prior.  C=2 profile-mixture base (shared-ρ, per-class π).  Reduction anchors:
+// all-singleton partition ⇒ fSub only; H≡0 ⇒ fCoupExcess≡0 (factorable null).  Non-vacuous: a size-2
+// block under H≠0 moves the likelihood off the all-singleton value.  Aligned fixtures (internal '******'
+// rows) so columns are present at the internal nodes (coupled peel).  DEFERRED (Inc 2-5): the reassign/
+// pottsSlide/alphaZSlice MOVES, SubFactor::TkfDp + engine_move_chain wiring, T_coup, born-repair.
+// ============================================================================
+describe('P2 §A1-TkfDp-a — Rust engine_tkfdp_sub_logl/log_prior == TS clusterAwareSubstitutionLogL / columnCRPCap2Prior.logProb', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_tkfdp_sub_logl?: (j: string, cmix: string, tkfdp: string) => number;
+    engine_tkfdp_log_prior?: (j: string, tkfdp: string) => number;
+  } | null;
+  if (!mod || typeof mod.engine_tkfdp_sub_logl !== 'function' || typeof mod.engine_tkfdp_log_prior !== 'function') {
+    test.skip('WASM engine_tkfdp_* unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const DNA = ['A', 'C', 'G', 'T'];
+  const EXCH = [0.3, 0.5, 0.2, 0.25, 0.45, 0.35]; // A(A-1)/2 = 6 (ac,ag,at,cg,ct,gt)
+  const FREQ0 = [0.30, 0.20, 0.25, 0.25];
+  const FREQ1 = [0.18, 0.32, 0.28, 0.22];
+  const WTS = [0.4, 0.6];
+  const ALPHAZ = 1.3, SIGMA_H = 0.9;
+  // Non-trivial symmetric 4×4 Potts H.
+  const Hmat = [
+    [0.2, -0.3, 0.1, 0.0],
+    [-0.3, 0.4, -0.1, 0.2],
+    [0.1, -0.1, 0.3, -0.2],
+    [0.0, 0.2, -0.2, 0.15],
+  ];
+  const Hzero = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  const FIXTURES: Array<{ name: string; hist: () => History }> = [
+    {
+      name: 'aligned DNA-4', hist: () => parseTreeAndMSA(
+        '((A:0.5,B:0.5)P:0.3,(C:0.6,D:0.6)Q:0.3)R;',
+        new Map([['A', 'ACGTACGT'], ['B', 'ACCTAGGT'], ['C', 'ACGTACGT'], ['D', 'AGGTACTT'], ['P', '********'], ['Q', '********'], ['R', '********']]),
+        DNA, '-', undefined).history,
+    },
+    {
+      name: 'aligned DNA-6', hist: () => parseTreeAndMSA(
+        '(((A:0.4,B:0.4)P:0.3,C:0.6)U:0.3,((D:0.5,E:0.5)Q:0.3,F:0.7)V:0.3)R;',
+        new Map([['A', 'ACGTAC'], ['B', 'ACCTAG'], ['C', 'ACGTAC'], ['D', 'AGGTAC'], ['E', 'ACGTCC'], ['F', 'ACGTAT'], ['P', '******'], ['Q', '******'], ['U', '******'], ['V', '******'], ['R', '******']]),
+        DNA, '-', undefined).history,
+    },
+    {
+      // CROSS-PRESENCE pair: cols 0 and 1 have DIFFERENT present-sets (col0 absent C, col1 absent B) ⇒ the
+      // paired block exercises the partial kernel's INSERTED/DELETED birth factors + the SubtreeRoot(P_i∪P_j)
+      // root (landmines L1/L6), not just the doubly-matched coupled path.  Overlap {A,D}; col0-only {B}; col1-only {C}.
+      name: 'gapped cross-presence DNA-4', hist: () => parseTreeAndMSA(
+        '((A:0.5,B:0.5)P:0.3,(C:0.6,D:0.6)Q:0.3)R;',
+        new Map([['A', 'ACGTAC'], ['B', 'A-GTAC'], ['C', '-CGTAC'], ['D', 'ACGTAC'], ['P', '******'], ['Q', '******'], ['R', '******']]),
+        DNA, '-', undefined).history,
+    },
+  ];
+  for (const fx of FIXTURES) {
+    test(`${fx.name}: sub_logl + log_prior bit-identical + factorable-null + non-vacuous`, async () => {
+      const h0 = fx.hist();
+      const dense = new DenseRateMatrix(createDummyAlphabetMapping(DNA), FREQ0);
+      const sub = mixtureRateMatrixFromSlots(WTS, [...FREQ0, ...FREQ1], EXCH, dense, true);
+      const base: TKF92Params = { sub, indel: INDEL };
+      const leafNames: [number, string][] = [...(h0.nodeName?.nodeToName ?? new Map())].map(([n, nm]) => [n as number, nm as string]);
+      const cmixJson = JSON.stringify({
+        weights: WTS, frequencies: [FREQ0, FREQ1], exchangeabilities: EXCH, normalize: true, a: 4,
+        alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 2, profile_s: 2, exch_k: 1,
+      });
+      const ctx = buildClusterContext(h0);
+      const hj = serializeHistory(h0);
+      // Build a partition (coord-keys of the first two MSA columns) + its tkfdp_json.
+      const h0key = ctx.colHash.get(ctx.msa[0])!, h1key = ctx.colHash.get(ctx.msa[1])!;
+      const cid = pairClusterId(h0key, h1key);
+      const pairPartition = new Map<string, string>([[h0key, cid], [h1key, cid]]);
+      const singletonPartition = new Map<string, string>();
+      const mkTkfdp = (partition: Map<string, string>, H: number[][]): string => JSON.stringify({
+        partition: [...partition.entries()], potts_slot: pottsToSlot(H), alpha_z: ALPHAZ, sigma_h: SIGMA_H,
+        alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames,
+      });
+      // TS references.
+      const tsExtra = (partition: Map<string, string>, H: number[][]) => new Map<string, StateSlot>([
+        ['column.partition', { kind: 'StringMap', value: partition }],
+        ['cluster.pottsMatrix', { kind: 'RealArray', value: pottsToSlot(H) }],
+        ['cluster.alphaZ', { kind: 'RealArray', value: [ALPHAZ] }],
+      ]);
+      const term = columnCRPCap2Prior(base, { initH: Hmat, alphaZ: ALPHAZ, sigmaH: SIGMA_H });
+      const subOv = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+      // MAIN parity: paired, H≠0.
+      const tsSub = await subOv(h0, base, tsExtra(pairPartition, Hmat));
+      const engSub = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkTkfdp(pairPartition, Hmat));
+      const tsPrior = term.logProb({ history: h0, extra: tsExtra(pairPartition, Hmat) });
+      const engPrior = mod.engine_tkfdp_log_prior!(hj, mkTkfdp(pairPartition, Hmat));
+      // Reduction anchors (engine).
+      const engSingleton = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkTkfdp(singletonPartition, Hmat));
+      const tsSingleton = await subOv(h0, base, tsExtra(singletonPartition, Hmat));
+      const engPairH0 = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkTkfdp(pairPartition, Hzero));
+      const tsPairH0 = await subOv(h0, base, tsExtra(pairPartition, Hzero));
+      // eslint-disable-next-line no-console
+      console.log(`[tkfdp-a ${fx.name}] subΔ=${Math.abs(engSub - tsSub).toExponential(2)} priorΔ=${Math.abs(engPrior - tsPrior).toExponential(2)} singletonΔ=${Math.abs(engSingleton - tsSingleton).toExponential(2)} H0Δ=${Math.abs(engPairH0 - tsPairH0).toExponential(2)} coupling=${(engSub - engSingleton).toExponential(2)} factNull=${Math.abs(engPairH0 - engSingleton).toExponential(2)}`);
+      expect(Number.isFinite(engSub)).toBe(true);
+      // ENGINE==TS bit-identity (the Inc-1 goal) — EXACTLY 0.00e+0 on every partition/H config:
+      expect(Math.abs(engSub - tsSub)).toBe(0);              // paired, H≠0
+      expect(Math.abs(engPrior - tsPrior)).toBe(0);          // crp + Potts + α_z prior
+      expect(Math.abs(engSingleton - tsSingleton)).toBe(0);  // all-singleton (⇒ fSub only)
+      expect(Math.abs(engPairH0 - tsPairH0)).toBe(0);        // paired, H≡0
+      // Factorable-null REDUCTION (mathematical, machine-precision — the coupled k²-peel vs the two k-peels
+      // differ at ULP; TS exhibits the SAME, so this is NOT an engine-vs-TS residual but a property of the
+      // reduction): at H≡0, fCoupExcess → 0.
+      expect(Math.abs(engPairH0 - engSingleton)).toBeLessThan(1e-12);
+      // Non-vacuous: a size-2 block under H≠0 moves the likelihood off the all-singleton value (real coupling).
+      expect(Math.abs(engSub - engSingleton)).toBeGreaterThan(1e-3);
     });
   }
 });

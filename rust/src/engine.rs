@@ -13009,6 +13009,442 @@ pub fn cmixture_logsub_from_data(d: &HistoryData, rs: &CMixtureResident) -> f64 
     cmixture_log_sub_h(&History::from_data(d), rs, &ObsTable::default())
 }
 
+// ============================================================================
+// §A1 TKF-DP cap-2 (Potts column-clustering) — Inc 1: the RNG-FREE likelihood + prior VALUE kernels.
+// Port of ts/felsenstein-paired.ts `pairColumnLogProbPartial` (the union-set partial-presence pair kernel),
+// ts/cluster/pair-marginal.ts `pPmarg` (C² class-pair marginal), ts/cluster/cluster-likelihood.ts
+// `clusterAwareSubstitutionLogL` (= fSub + fCoupExcess), and ts/cluster/column-crp.ts
+// `columnCRPCap2Prior.logProb` (crpLogDensity + Σ normalLogPdf(H;0,σ_H) + optional logGammaPdf(α_z)).
+// Reuses build_pair_rate_matrix (felsenstein_paired), build_felsenstein_params(_profile_mixture),
+// column_log_prob_probspace, crp_log_density, block_gibbs::log_gamma_pdf, and the CMixtureResident base
+// (C≥1 profile mixture; getClassWeight = Σ_i w_c·π_c[i]).  The reassign/pottsSlide/alphaZSlice MOVES +
+// the SubFactor::TkfDp + engine_move_chain wiring + T_coup are Inc 2-5 (DEFERRED-BY-NAME).
+// ============================================================================
+
+/// Row-major flatten of a DenseRateMatrix's rate matrix (to feed build_felsenstein_params).
+fn dense_q_row_major(m: &crate::submat::DenseRateMatrix) -> Vec<f64> {
+    let n = crate::submat::RateMatrix::size(m);
+    let mat = m.matrix();
+    let mut q = vec![0.0f64; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            q[i * n + j] = mat[(i, j)];
+        }
+    }
+    q
+}
+
+/// One single-class column log-prob — the no-overlap leg of the partial kernel (== TS `ColumnLogProb`).
+fn tkfdp_col_log_prob_one(
+    params: &FelsensteinParams, branch: &ProbspaceBranchMatrices, col: &[(Node, usize)], h: &History, root: Node, dir: &Directed,
+) -> f64 {
+    let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+    let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+    let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+    for &(n, pos) in col {
+        if let Some(s) = h.seqs.get(&n) {
+            if pos < s.len() {
+                leaf_residues.push((n, s[pos] as u8));
+            }
+        }
+    }
+    let sroot = subtree_root(&present, root, dir);
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, params.alphabet_size);
+    column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch)
+}
+
+/// Port of TS `pairColumnLogProbPartial` (ts/felsenstein-paired.ts:179-292): the union-set
+/// partial-presence pair log-likelihood.  Peels over U = P_i ∪ P_j with per-node CLV of length k² (both
+/// present) or k (one present), the coupled Q_pair transition on doubly-matched branches, else a
+/// per-column factorised birth transition (matched⇒Q_x, inserted⇒pair-stationary conditional/joint,
+/// deleted⇒no-op).  LOG-space peel, bit-identical to TS; the root prior is read at SubtreeRoot(U) (L6).
+/// `col_i`/`col_j` are the two columns' (node, pos) lists; `h_full` = the symmetric k×k Potts H (flat).
+#[allow(clippy::too_many_arguments)]
+fn pair_column_log_prob_partial(
+    h: &History, root: Node, dir: &Directed, col_i: &[(Node, usize)], col_j: &[(Node, usize)],
+    q1: &[f64], pi1: &[f64], q2: &[f64], pi2: &[f64], h_full: &[f64], k: usize,
+) -> f64 {
+    let empty = ObsTable::default();
+    let k2 = k * k;
+    let p_i: FxHashSet<Node> = col_i.iter().map(|&(n, _)| n).collect();
+    let p_j: FxHashSet<Node> = col_j.iter().map(|&(n, _)| n).collect();
+    let res_of = |col: &[(Node, usize)]| -> FxHashMap<Node, usize> {
+        let mut m = FxHashMap::default();
+        for &(n, pos) in col {
+            if let Some(s) = h.seqs.get(&n) {
+                if pos < s.len() {
+                    m.insert(n, s[pos] as usize);
+                }
+            }
+        }
+        m
+    };
+    let res_i = res_of(col_i);
+    let res_j = res_of(col_j);
+    let (p1, b1) = build_felsenstein_params(h, root, q1, pi1, &empty);
+    let (p2, b2) = build_felsenstein_params(h, root, q2, pi2, &empty);
+    // No shared present node ⇒ no doubly-matched branch ⇒ independent (== TS fast path).
+    let overlap = p_i.iter().any(|n| p_j.contains(n));
+    if !overlap {
+        return tkfdp_col_log_prob_one(&p1, &b1, col_i, h, root, dir)
+            + tkfdp_col_log_prob_one(&p2, &b2, col_j, h, root, dir);
+    }
+    let qpair = crate::felsenstein_paired::build_pair_rate_matrix(q1, pi1, q2, pi2, h_full, k);
+    let qpair_q = dense_q_row_major(&qpair);
+    let qpair_pi = crate::submat::RateMatrix::eqm(&qpair);
+    let (pp, _bp) = build_felsenstein_params(h, root, &qpair_q, &qpair_pi, &empty);
+    let log_pi1 = &p1.log_pi;
+    let log_pi2 = &p2.log_pi;
+    let log_pi_pair = &pp.log_pi;
+    let mut u: FxHashSet<Node> = p_i.clone();
+    for &n in &p_j {
+        u.insert(n);
+    }
+    let pair_root = subtree_root(&u, root, dir);
+    let mut clv: FxHashMap<Node, Vec<f64>> = FxHashMap::default();
+    for &node in &pp.postorder {
+        if !u.contains(&node) {
+            continue;
+        }
+        let bi = p_i.contains(&node);
+        let bj = p_j.contains(&node);
+        let dim = if bi && bj { k2 } else { k };
+        let mut vec = vec![0.0f64; dim];
+        let ri = res_i.get(&node).copied();
+        let rj = res_j.get(&node).copied();
+        if ri.is_some() || rj.is_some() {
+            for x in vec.iter_mut() {
+                *x = f64::NEG_INFINITY;
+            }
+            if bi && bj {
+                vec[ri.unwrap() * k + rj.unwrap()] = 0.0;
+            } else if bi {
+                vec[ri.unwrap()] = 0.0;
+            } else {
+                vec[rj.unwrap()] = 0.0;
+            }
+        }
+        for &child in &pp.children_of[node as usize] {
+            if !u.contains(&child) {
+                continue;
+            }
+            let ci = p_i.contains(&child);
+            let cj = p_j.contains(&child);
+            let child_vec = clv.get(&child).unwrap();
+            let mut contrib = vec![f64::NEG_INFINITY; dim];
+            if bi && bj && ci && cj {
+                let log_qp = &pp.log_branch_matrix_per_child[child as usize]; // k²×k² flat
+                let mut terms = vec![0.0f64; k2];
+                for s in 0..dim {
+                    for t in 0..k2 {
+                        terms[t] = log_qp[s * k2 + t] + child_vec[t];
+                    }
+                    contrib[s] = crate::math::log_sum_exp(&terms);
+                }
+            } else {
+                let i_matched = bi && ci;
+                let j_matched = bj && cj;
+                let i_inserted = !bi && ci;
+                let j_inserted = !bj && cj;
+                let log_q1b = if i_matched { Some(&p1.log_branch_matrix_per_child[child as usize]) } else { None };
+                let log_q2b = if j_matched { Some(&p2.log_branch_matrix_per_child[child as usize]) } else { None };
+                let c_dim_j = if cj { k } else { 1 };
+                let ac_n = if ci { k } else { 1 };
+                let bc_n = if cj { k } else { 1 };
+                for s in 0..dim {
+                    // i/j states at `node` (−1 ⇒ absent; only read when the matching column is present ⇒ ≥0).
+                    let an = if bi && bj { s / k } else { s }; // valid iff bi
+                    let bn = if bi && bj { s % k } else { s }; // valid iff bj
+                    let mut terms: Vec<f64> = Vec::with_capacity(ac_n * bc_n);
+                    for ac in 0..ac_n {
+                        for bc in 0..bc_n {
+                            let birth: f64 = if ci && cj {
+                                let log_j = log_pi_pair[ac * k + bc];
+                                if i_inserted && j_inserted {
+                                    log_j
+                                } else if i_inserted {
+                                    (log_j - log_pi2[bc]) + log_q2b.unwrap()[bn * k + bc]
+                                } else if j_inserted {
+                                    log_q1b.unwrap()[an * k + ac] + (log_j - log_pi1[ac])
+                                } else {
+                                    log_q1b.unwrap()[an * k + ac] + log_q2b.unwrap()[bn * k + bc]
+                                }
+                            } else if ci {
+                                if i_matched {
+                                    log_q1b.unwrap()[an * k + ac]
+                                } else if i_inserted {
+                                    log_pi1[ac]
+                                } else {
+                                    0.0
+                                }
+                            } else if cj {
+                                if j_matched {
+                                    log_q2b.unwrap()[bn * k + bc]
+                                } else if j_inserted {
+                                    log_pi2[bc]
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                0.0
+                            };
+                            terms.push(birth + child_vec[ac * c_dim_j + bc]);
+                        }
+                    }
+                    contrib[s] = crate::math::log_sum_exp(&terms);
+                }
+            }
+            for s in 0..dim {
+                vec[s] += contrib[s];
+            }
+        }
+        clv.insert(node, vec);
+    }
+    let root_vec = clv.get(&pair_root).unwrap();
+    let ri = p_i.contains(&pair_root);
+    let rj = p_j.contains(&pair_root);
+    let terms: Vec<f64> = if ri && rj {
+        (0..k2).map(|s| log_pi_pair[s] + root_vec[s]).collect()
+    } else if ri {
+        (0..k).map(|a| log_pi1[a] + root_vec[a]).collect()
+    } else {
+        (0..k).map(|b| log_pi2[b] + root_vec[b]).collect()
+    };
+    crate::math::log_sum_exp(&terms)
+}
+
+/// getClassWeight recompute (TS `BlockyRateMatrix.getClassWeight(c)` = Σ_i w_c·π_c[i], i-order mult-first).
+fn tkfdp_class_weight(rs: &CMixtureResident, c: usize) -> f64 {
+    let mut s = 0.0f64;
+    for i in 0..rs.a {
+        s += rs.weights[c] * rs.frequencies[c][i];
+    }
+    s
+}
+
+/// Port of TS `pPmarg`: `logSumExp_{n1,n2} [logW[n1] + logW[n2] + pair_column_log_prob_partial(...)]`,
+/// n1-major (L4).  `logW[c] = ln(getClassWeight(c))` (L3).  `class_q[n]` = the n-th class dense Q.
+#[allow(clippy::too_many_arguments)]
+fn tkfdp_ppmarg(
+    h: &History, root: Node, dir: &Directed, col_i: &[(Node, usize)], col_j: &[(Node, usize)],
+    rs: &CMixtureResident, class_q: &[Vec<f64>], log_w: &[f64], h_full: &[f64],
+) -> f64 {
+    let c = rs.c();
+    let k = rs.a;
+    let mut terms: Vec<f64> = Vec::with_capacity(c * c);
+    for n1 in 0..c {
+        for n2 in 0..c {
+            let p = pair_column_log_prob_partial(
+                h, root, dir, col_i, col_j, &class_q[n1], &rs.frequencies[n1], &class_q[n2], &rs.frequencies[n2], h_full, k,
+            );
+            terms.push(log_w[n1] + log_w[n2] + p);
+        }
+    }
+    crate::math::log_sum_exp(&terms)
+}
+
+/// Unpack the `cluster.pottsMatrix` slot (upper-tri incl diagonal, row-major, len k(k+1)/2) to a symmetric
+/// k×k H (flat row-major) — port of TS `slotToPotts`.
+fn tkfdp_slot_to_potts(slot: &[f64], k: usize) -> Vec<f64> {
+    let mut h_full = vec![0.0f64; k * k];
+    let mut idx = 0usize;
+    for i in 0..k {
+        for j in i..k {
+            h_full[i * k + j] = slot[idx];
+            h_full[j * k + i] = slot[idx];
+            idx += 1;
+        }
+    }
+    h_full
+}
+
+/// Split a block cluster id `sorted(h_1…h_n).join(':')` into member coord-keys (TS `blockMembersOf`).
+fn tkfdp_block_members(cluster_id: &str) -> Vec<&str> {
+    cluster_id.split(':').collect()
+}
+
+/// Port of TS `clusterAwareSubstitutionLogL` (= `fSub + fCoupExcess`): fSub = Σ_col pSmarg (the profile-
+/// mixture per-column Felsenstein, == the engine's cmixture per-column sum, msa-order left-fold); for each
+/// PAIR {i,j} (cap-2), fCoupExcess += pPmarg(i,j) − pSmarg(i) − pSmarg(j) (current-first, L5).  `partition`
+/// = coord-key→cluster-id (singletons absent ⇒ their own key); `h_slot` = the packed Potts slot.
+fn tkfdp_sub_logl(
+    d: &HistoryData, rs: &CMixtureResident, partition: &FxHashMap<String, String>, h_slot: &[f64],
+    leaf_names: Option<&FxHashMap<Node, String>>,
+) -> f64 {
+    let h = History::from_data(d);
+    if h.tree.is_empty() || rs.weights.is_empty() {
+        return 0.0;
+    }
+    let k = rs.a;
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    let empty = ObsTable::default();
+    let class_q = rs.class_qs();
+    let h_full = tkfdp_slot_to_potts(h_slot, k);
+    let log_w: Vec<f64> = (0..rs.c()).map(|c| tkfdp_class_weight(rs, c).dln()).collect();
+    // fSub + per-column pSmarg (profile-mixture per-column Felsenstein; identical to cmixture_log_sub_h).
+    let (params, branch) = build_felsenstein_params_profile_mixture(&h, root, &class_q, &rs.frequencies, &rs.weights, &empty);
+    let aug = rs.c() * rs.a;
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, aug);
+    let mut p_smarg = vec![0.0f64; msa.len()];
+    let mut f_sub = 0.0f64;
+    let mut col_key: Vec<String> = Vec::with_capacity(msa.len());
+    for (ci, col) in msa.iter().enumerate() {
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let v = column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        p_smarg[ci] = v;
+        f_sub += v;
+        col_key.push(column_coords_key(col, &canon));
+    }
+    let key_to_idx: FxHashMap<&str, usize> = col_key.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
+    // fCoupExcess over pairs: msa-first-encounter, current-first subtraction (L5).
+    let mut f_coup = 0.0f64;
+    let mut done: Vec<bool> = vec![false; msa.len()];
+    for ci in 0..msa.len() {
+        if done[ci] {
+            continue;
+        }
+        let h_key = &col_key[ci];
+        let cid = partition.get(h_key).map(|s| s.as_str()).unwrap_or(h_key.as_str());
+        if cid == h_key.as_str() {
+            done[ci] = true;
+            continue; // singleton
+        }
+        // cap-2 pair: cluster id = sorted(key_i, key_j).  Current col first, then the other members.
+        let members = tkfdp_block_members(cid);
+        let mut block_idx: Vec<usize> = vec![ci];
+        for mh in &members {
+            if *mh == h_key.as_str() {
+                continue;
+            }
+            match key_to_idx.get(mh) {
+                Some(&j) => block_idx.push(j),
+                None => panic!("tkfdp_sub_logl: block member {mh} (block {cid}) absent from the current MSA"),
+            }
+        }
+        let col0 = &msa[block_idx[0]];
+        let col1 = &msa[block_idx[1]];
+        let ppm = tkfdp_ppmarg(&h, root, &dir, col0, col1, rs, &class_q, &log_w, &h_full);
+        let mut e = ppm;
+        for &bi in &block_idx {
+            e -= p_smarg[bi];
+        }
+        f_coup += e;
+        for &bi in &block_idx {
+            done[bi] = true;
+        }
+    }
+    f_sub + f_coup
+}
+
+/// Port of TS `columnCRPCap2Prior.logProb` = `crpLogDensity(blockSizes, α_z) + Σ_slot normalLogPdf(x;0,σ_H)
+/// + (α_z_weight>0 ? logGammaPdf(α_z;shape,rate) : 0)`.  `partition` = coord-key→cluster; `h_slot` = the
+/// packed Potts slot.  blockSizes in msa-first-encounter order (L13); singletons ⇒ 1.
+#[allow(clippy::too_many_arguments)]
+fn tkfdp_log_prior(
+    d: &HistoryData, partition: &FxHashMap<String, String>, h_slot: &[f64],
+    alpha_z: f64, sigma_h: f64, alphaz_weight: f64, alphaz_shape: f64, alphaz_rate: f64,
+    leaf_names: Option<&FxHashMap<Node, String>>,
+) -> f64 {
+    let h = History::from_data(d);
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    let col_key: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
+    let key_set: FxHashSet<&str> = col_key.iter().map(|s| s.as_str()).collect();
+    // blockSizesFromSlot: msa-first-encounter, each distinct block once; member-present throw (L15).
+    let mut block_sizes: Vec<usize> = Vec::new();
+    let mut done: FxHashSet<&str> = FxHashSet::default();
+    for key in &col_key {
+        if done.contains(key.as_str()) {
+            continue;
+        }
+        let cid = partition.get(key).map(|s| s.as_str()).unwrap_or(key.as_str());
+        let members = tkfdp_block_members(cid);
+        for mh in &members {
+            if !key_set.contains(mh) {
+                panic!("tkfdp_log_prior: block member {mh} (block {cid}) absent from the current MSA");
+            }
+            done.insert(mh);
+        }
+        block_sizes.push(members.len());
+    }
+    let crp = crp_log_density(&block_sizes, alpha_z);
+    let mut potts = 0.0f64;
+    let ln_2pi = (2.0 * std::f64::consts::PI).dln();
+    for &x in h_slot {
+        let z = (x - 0.0) / sigma_h;
+        potts += -0.5 * ln_2pi - sigma_h.dln() - 0.5 * z * z;
+    }
+    let az = if alphaz_weight > 0.0 {
+        crate::block_gibbs::log_gamma_pdf(alpha_z, alphaz_shape, alphaz_rate)
+    } else {
+        0.0
+    };
+    crp + potts + az
+}
+
+fn tkfdp_one() -> f64 {
+    1.0
+}
+
+/// Wasm wire for the TKF-DP cap-2 value gate (§A1 Inc 1).  `partition` = (coord-key → cluster-id) pairs
+/// (pairs list BOTH member keys → the sorted `"a:b"` id; singletons omitted); `potts_slot` = the packed
+/// upper-tri-incl-diag Potts slot (len k(k+1)/2); `leaf_names` = node→name for the canonical coord-key
+/// (empty ⇒ id-order canonicalization).
+#[derive(serde::Deserialize)]
+pub struct TkfDpWire {
+    pub partition: Vec<(String, String)>,
+    pub potts_slot: Vec<f64>,
+    #[serde(default = "tkfdp_one")]
+    pub alpha_z: f64,
+    #[serde(default = "tkfdp_one")]
+    pub sigma_h: f64,
+    #[serde(default)]
+    pub alphaz_weight: f64,
+    #[serde(default = "tkfdp_one")]
+    pub alphaz_shape: f64,
+    #[serde(default = "tkfdp_one")]
+    pub alphaz_rate: f64,
+    #[serde(default)]
+    pub leaf_names: Vec<(Node, String)>,
+}
+
+/// §A1 value-gate entry: the cluster-aware substitution log-likelihood (== TS `clusterAwareSubstitutionLogL`)
+/// for a serialized HistoryData + the C-mixture base (CMixtureResident) + the TKF-DP partition/Potts wire.
+pub fn tkfdp_sub_logl_from_data(d: &HistoryData, cmix: &CMixtureResident, w: &TkfDpWire) -> f64 {
+    let partition: FxHashMap<String, String> = w.partition.iter().cloned().collect();
+    let leaf_names: Option<FxHashMap<Node, String>> =
+        if w.leaf_names.is_empty() { None } else { Some(w.leaf_names.iter().cloned().collect()) };
+    tkfdp_sub_logl(d, cmix, &partition, &w.potts_slot, leaf_names.as_ref())
+}
+
+/// §A1 value-gate entry: the cap-2 CRP + Potts + α_z prior (== TS `columnCRPCap2Prior.logProb`).
+pub fn tkfdp_log_prior_from_data(d: &HistoryData, w: &TkfDpWire) -> f64 {
+    let partition: FxHashMap<String, String> = w.partition.iter().cloned().collect();
+    let leaf_names: Option<FxHashMap<Node, String>> =
+        if w.leaf_names.is_empty() { None } else { Some(w.leaf_names.iter().cloned().collect()) };
+    tkfdp_log_prior(d, &partition, &w.potts_slot, w.alpha_z, w.sigma_h, w.alphaz_weight, w.alphaz_shape, w.alphaz_rate, leaf_names.as_ref())
+}
+
 /// Diagnostic value-export: the C-mixture E-step's per-class `ti` (flattened `C·A`) + `class_mass`,
 /// for a bit-identity check of the per-class-π Holmes–Rubin E-step vs TS `holmesRubinMixtureEStep`.
 pub fn cmixture_estep_diag_from_data(d: &HistoryData, rs: &CMixtureResident) -> (Vec<f64>, Vec<f64>) {
