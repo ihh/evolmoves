@@ -40,6 +40,7 @@ import { mixdomColumnOrder } from '../substmodels/mixdom-colorder';
 import { orderingFromExtra } from '../indel-ordering';
 import { holmesRubinMixtureEStep, holmesRubinMixDomEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
+import { buildRate4SiteConfig, rate4SitePosterior } from '../substmodels/rate4site';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
 import { branchSiteOmegaPrior, BRANCH_SITE_OMEGA_CLASS_SLOT, BRANCH_SITE_OMEGA_WEIGHT_SLOT, BRANCH_SITE_OMEGA_PARAMS_SLOT } from '../substmodels/branch-site-omega';
@@ -9785,6 +9786,91 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
     });
   }
   }
+});
+
+// ============================================================================
+// §A4 (Rate4Site) — VALUE gate: engine_rate4site == TS rate4SitePosterior (--rate4site).
+// The per-site empirical-Bayes posterior-mean RELATIVE rate (+ central-95% band) over the discretised-Γ
+// grid, computed with BRANCH-LENGTHS scaled by r_k per category (the TS path; distinct from the generator-
+// scaling +Γ path — `exp(λ·(t·r_k))` vs `exp((r_k·λ)·t)` round differently).  Matched per column by index
+// (both iterate the canonical BuildMSA order).  K=1 ANCHOR (every site r̄=1 exactly, band [1,1]); K=4 at
+// α=1.0 AND α=0.5 (recovery: rates spread off 1; α matters).  All three CASES fixtures (DNA-4/protein-6/-8).
+// ============================================================================
+describe('P2 §A4-Rate4Site — Rust engine_rate4site == TS rate4SitePosterior (--rate4site)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_rate4site?: (j: string, q: Float64Array, pi: Float64Array, gammaK: number, gammaAlpha: number, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+  } | null;
+  if (!mod || typeof mod.engine_rate4site !== 'function') {
+    test.skip('WASM engine_rate4site unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  // The shared bit-identity check: TS `rate4SitePosterior` per column (SAME canonical BuildMSA order the
+  // engine returns), matched by index.  Returns the TS triples (for downstream recovery assertions).
+  const r4sCheck = (label: string, h0: History, rm: DenseRateMatrix, K: number, alpha: number): [number, number, number][] => {
+    const { q, pi } = qFlatAndPi(rm);
+    const cfg = buildRate4SiteConfig({ sub: rm, indel: INDEL }, { gammaK: K, gammaAlpha: alpha });
+    const post = rate4SitePosterior(cfg, h0, new Map());
+    const ctx = buildClusterContext(h0);
+    const tsArr: [number, number, number][] = ctx.msa.map((col) => {
+      const key = ctx.colHash.get(col)!;
+      return [post.rateMean.get(key)!, post.rateLo.get(key)!, post.rateHi.get(key)!];
+    });
+    const eng = JSON.parse(mod.engine_rate4site!(serializeHistory(h0), q, pi, K, alpha, new Uint32Array(0), new Uint32Array(0))) as [number, number, number][];
+    expect(eng.length).toBe(tsArr.length);
+    let maxD = 0, mism = 0;
+    for (let i = 0; i < tsArr.length; i++) {
+      for (let j = 0; j < 3; j++) {
+        if (eng[i][j] !== tsArr[i][j]) mism++;
+        maxD = Math.max(maxD, Math.abs(eng[i][j] - tsArr[i][j]));
+      }
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[rate4site ${label} K=${K} α=${alpha}] cols=${tsArr.length} mism=${mism} maxΔ=${maxD.toExponential(2)} means[0:4]=${JSON.stringify(tsArr.slice(0, 4).map((t) => +t[0].toFixed(3)))}`);
+    expect(mism).toBe(0);
+    return tsArr;
+  };
+  // PARITY over the 4/6/8-taxon × DNA/protein matrix (K=1 anchor + K=4 at α=1.0/0.5).  These fixtures have
+  // short branches ⇒ rate-uninformative columns (flat posterior ⇒ means ≈ 1); they prove BIT-IDENTITY, not
+  // spread (the dedicated informative fixture below exercises the recovery/non-vacuity).
+  for (const cse of CASES) {
+    test(`${cse.name}: Rate4Site per-site posterior bit-identical (K=1 anchor + K=4 α=1.0/0.5)`, () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      const k1 = r4sCheck(cse.name, h0, rm, 1, 1.0);
+      for (const t of k1) { expect(t[0]).toBe(1); expect(t[1]).toBe(1); expect(t[2]).toBe(1); } // single grid point
+      r4sCheck(cse.name, h0, rm, 4, 1.0);
+      r4sCheck(cse.name, h0, rm, 4, 0.5);
+    });
+  }
+  // RECOVERY + the MULTI-RESIDUE parity (the load-bearing per-category branch-scaled peel) on an ALIGNED
+  // INFORMATIVE fixture — reuses `ts/__tests__/rate4site.test.ts`'s proven conserved/variable history (the
+  // internal-node `'******'` placeholder rows + the `'-'` gap arg make parseTreeAndMSA build a HOMOLOGOUS-
+  // column history, unlike the CASES fixtures which are unaligned single-residue columns).  3 conserved cols
+  // (all 'A' ⇒ r̄<1) + 3 variable cols ({A,C,G} across leaves ⇒ r̄>1), JC69 (reversible, uniform π).
+  test('informative aligned DNA fixture: multi-residue bit-identical + recovers conserved<1<variable + α-sensitive', () => {
+    const DNA = ['A', 'C', 'G', 'T'];
+    const jc69 = (): DenseRateMatrix => {
+      const Q = new DenseRateMatrix(createDummyAlphabetMapping(DNA), [0.25, 0.25, 0.25, 0.25]);
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, 1 / 3);
+      Q.setNegativeDiagonal();
+      return Q;
+    };
+    const h0 = parseTreeAndMSA('((A:0.4,B:0.4)P:0.2,C:0.5)R;', new Map([
+      ['A', 'AAAACG'], ['B', 'AAACGA'], ['C', 'AAAGAC'], ['P', '******'], ['R', '******'],
+    ]), DNA, '-', undefined).history;
+    const rm = jc69();
+    const k4a = r4sCheck('informative', h0, rm, 4, 1.0);   // engine==TS (multi-residue peel) asserted inside
+    const k4b = r4sCheck('informative', h0, rm, 4, 0.5);
+    const means = k4a.map((t) => t[0]);
+    const conserved = means.slice(0, 3);   // columns 0..2 (all 'A')
+    const variable = means.slice(3, 6);    // columns 3..5 ({A,C,G} across the 3 leaves)
+    // eslint-disable-next-line no-console
+    console.log(`[rate4site informative] conserved means=${JSON.stringify(conserved.map((m) => +m.toFixed(3)))} variable means=${JSON.stringify(variable.map((m) => +m.toFixed(3)))}`);
+    for (const m of conserved) expect(m).toBeLessThan(1);          // slow / conserved
+    for (const m of variable) expect(m).toBeGreaterThan(1);        // fast / variable
+    expect(Math.max(...conserved)).toBeLessThan(Math.min(...variable)); // full separation
+    // α enters: a different Γ grid shifts at least one site's posterior mean (α=1.0 vs α=0.5).
+    expect(k4a.some((t, i) => Math.abs(t[0] - k4b[i][0]) > 1e-6)).toBe(true);
+  });
 });
 
 // ============================================================================

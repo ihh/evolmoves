@@ -2003,6 +2003,24 @@ pub fn engine_mutsel_logsub(history_json: &str, fitness: &[f64], kappa: f64, nuc
     }
 }
 
+/// Rate4Site (`--rate4site`) VALUE gate: the per-site posterior readout from a serialized single-class
+/// HistoryData + base generator (`q` row-major, `pi`) + `(gamma_k, gamma_alpha)`.  Returns a JSON array
+/// of `[mean, lo, hi]` triples, one per MSA column IN `build_msa` ORDER, for a direct bit-identity check
+/// vs TS `rate4SitePosterior` (column-matched by index).  `obs_offsets`/`obs_flat` = the §27 CSR IUPAC
+/// observation table (empty ⇒ canonical residues).  `"null"` on a bad history.
+#[wasm_bindgen]
+pub fn engine_rate4site(history_json: &str, q_row_major: &[f64], pi: &[f64], gamma_k: usize, gamma_alpha: f64, obs_offsets: &[u32], obs_flat: &[u32]) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => {
+            let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
+            let out = crate::engine::engine_rate4site(&d, q_row_major, pi, gamma_k, gamma_alpha, &table);
+            let triples: Vec<[f64; 3]> = out.into_iter().map(|(m, lo, hi)| [m, lo, hi]).collect();
+            serde_json::to_string(&triples).unwrap_or_else(|_| "null".to_string())
+        }
+        Err(_) => "null".to_string(),
+    }
+}
+
 /// MutSel-sites value gate: the per-column K-class profile-mixture substitution score (`Σ_col ColumnLogProb(col
 /// | Q(F^{(z_col)}))`) for a serialized codon HistoryData + the K fitness profiles (`profiles_flat` = the K×20
 /// AA fitnesses row-major, `num_classes` = K) + the per-column class z (build_msa order), vs the TS

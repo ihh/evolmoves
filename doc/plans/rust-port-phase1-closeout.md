@@ -89,8 +89,17 @@ Design: `doc/plans/rust-port-a0-engine-seams.md`.
 - **MutSel** (`--sample-mutsel`) — **L**; **MutSel-CAT sites** — **L**.
 
 ### A4. Partitions + readouts
-- **Within-locus partitions** (linked-rate + unlinked-GTR, `--partition`) — **M**.
-- **Rate4Site** (`--rate4site`) — **S** (pure trace readout; +Γ column primitives already in `gamma.rs`).
+- **Within-locus partitions** (linked-rate + unlinked-GTR, `--partition`) — ✅ **SHIPPED** (task #78).
+- **Rate4Site** (`--rate4site`) — ✅ **SHIPPED bit-identical (2026-10-11, task #103).** `engine_rate4site`
+  (per-category BRANCH-LENGTH-scaled single-class Felsenstein → per-site posterior-mean relative rate +
+  central-95% band; branch-scaled NOT generator-scaled, matching TS `precomputeFelsensteinParams(baseQ,
+  scaleBranchLengths(bl,r_k))` bit-for-bit) + wasm `engine_rate4site` value export. Gate `engine-logsub-parity`
+  §A4: CASES 4/6/8×DNA/protein parity (K=1 anchor + K=4 α=1.0/0.5, all 0.00e+0) + an ALIGNED informative
+  fixture (3 conserved + 3 variable cols, JC69) proving the MULTI-RESIDUE peel bit-identical (0.00e+0) AND
+  recovery (conserved r̄=0.519<1<1.642=variable, α-sensitive). DEFERRED-BY-NAME: IUPAC-wildcard leaves
+  (the §27 CSR path is wired through the export but ungated here — canonical fixed-alignment is the TS use)
+  + the sampled-α-per-trace-sample integration (same `engine_rate4site` with the sampled α — an I7/trace-
+  averaging concern).
 - **tabulated-likelihood + geometric-gap (GGI) target** — **S/M**.
 
 ### A5. Phylogeography / the last Mode-2 prior
@@ -105,8 +114,14 @@ Design: `doc/plans/rust-port-a0-engine-seams.md`.
   (tasks #101/#102): `engine_prior` trait-fold (trait × bl-prior/Mode-2/2nd-family); engine-wide Dirichlet
   +∞ op_hr boundary semantics. (Parity-covered on the parallel replica path via the name-keyed annotation
   channel, task #69.) [[rust-port-trait-ctmc]]
-- **SEIR-PhyDyn structured-SIR coalescent** — **M** (`ts/timetree/seir-phydyn.ts`). The ONE Mode-2 tree prior
-  still TS-only in the engine (no `Seir` `TreePriorKind`). Its expm is already on the shared Padé (task #69).
+- **SEIR-PhyDyn structured-SIR coalescent** — ✅ **SHIPPED bit-identical (2026-09-29, task #98; per-deme
+  N-prior fix 2026-10-11, task #99).** `TreePriorKind::Seir` + the structured-SIR coalescent density +
+  5 PositiveVectorSlide term-ops (R0/γ/origin/mig/N, codes 99–103). ★ #99: the N~LogNormal prior log-mean
+  is PER-DEME (`Vec<f64>`, default `ln(fixedN[i])` — the empty-wire default), not a single scalar (would
+  diverge under `sampleN` + non-uniform `populationSize`). Gate §29 (Mode-2 × SEIR) over 4/6/8-taxon ×
+  DNA/protein, K=1/2/3 + the K=2 sampleN non-uniform-N variant (pop [800,5000], NSlide active, N=120>99 ⇒
+  σ adapts): maxHRΔ=0.00e+0, final R0/γ/origin/mig/N + ages/rates/branch-lengths bit-identical. So ALL 13
+  Mode-2 tree priors are now in the engine. Its expm is on the shared Padé (task #69).
 
 ### A6. Remaining Mode-1 moves — **L** (`ts/moves/core-moves.ts`, `slice.ts`, `reattach-marginal.ts`)
 SPRA/`pruneGraftAlign` (NNIA's `realignOnlyWhenNecessary` unblocks it), sliceBranch, slideNode/Align, BMTR/

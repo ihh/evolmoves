@@ -6970,6 +6970,99 @@ fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], table: &ObsTabl
     total
 }
 
+/// Rate4Site (`\secref{rate4site}`) per-site posterior readout — PURE + DETERMINISTIC given the history +
+/// `(K, α)`.  For each MSA column `c` and discretised-Γ rate category `k` (grid `yang_gamma_rates(K,α)`,
+/// mean 1), `f_c(k) = ColumnLogProb(c | baseQ, BRANCH-LENGTHS·r_k)`: the per-category peel with the branch
+/// lengths SCALED by `r_k` — NOT the generator.  This matches TS `rate4SitePosterior`'s path
+/// (`precomputeFelsensteinParams(baseQ, scaleBranchLengths(bl, r_k))`) bit-for-bit — DISTINCT from the
+/// generator-scaling +Γ path (`exp(λ·(t·r_k))` vs `exp((r_k·λ)·t)` round differently).  The per-column
+/// empirical-Bayes posterior `p(k|c) ∝ (1/K)·f_c(k)` gives the posterior-mean relative rate
+/// `r̄_c = Σ_k r_k p(k|c)` + the discrete central-95% band (`q=0.025`).  Returns one `(mean, lo, hi)` per
+/// column IN `build_msa` ORDER (the TS readout is keyed by `colHash`; the gate matches by column index,
+/// both iterating the same canonical BuildMSA order).  Single-class base Q only (the K categories ARE the
+/// Γ grid), like TS `buildRate4SiteConfig`'s `getRepresentativeDense`.
+pub fn engine_rate4site(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], gamma_k: usize, gamma_alpha: f64, table: &ObsTable,
+) -> Vec<(f64, f64, f64)> {
+    let h = History::from_data(d);
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let a = pi.len();
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    let grid = crate::gamma::yang_gamma_rates(gamma_k, gamma_alpha); // length K, mean 1 (bit-identical to TS)
+    let k = grid.len();
+    let n_cols = msa.len();
+    // f[col][k] = ColumnLogProb(col | baseQ, bl·r_k) — the per-category branch-scaled single-class peel.
+    let mut f: Vec<Vec<f64>> = vec![vec![0.0; k]; n_cols];
+    for (ki, &rk) in grid.iter().enumerate() {
+        // Scaled-bl History clone (topology/pairwise/seqs unchanged — only branch_length scales by r_k, so
+        // `build_felsenstein_params` eigensolves baseQ then computes `exp(λ·(t·r_k))`, matching TS).
+        let mut hk = h.clone();
+        for v in hk.branch_length.values_mut() {
+            *v *= rk;
+        }
+        let (params, branch) = build_felsenstein_params(&hk, root, q_row_major, pi, table);
+        let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+        for (ci, col) in msa.iter().enumerate() {
+            let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+            let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+            let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+            for &(n, pos) in col {
+                if let Some(seq) = h.seqs.get(&n) {
+                    if pos < seq.len() {
+                        leaf_residues.push((n, seq[pos] as u8));
+                    }
+                }
+            }
+            let sroot = subtree_root(&present, root, &dir);
+            f[ci][ki] =
+                column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+    }
+    // Per-column empirical-Bayes posterior-mean rate + central-95% band (uniform equal-area weights 1/K).
+    let logw0 = (1.0 / k as f64).dln(); // ln(1/K) via det-math == TS Util.log(1/K)
+    let mut out: Vec<(f64, f64, f64)> = Vec::with_capacity(n_cols);
+    for fc in f.iter().take(n_cols) {
+        let lp: Vec<f64> = fc.iter().map(|&x| logw0 + x).collect();
+        let z = crate::math::log_sum_exp(&lp); // == TS mathutil.logSumExp (max-subtract, in-order reduce)
+        let p: Vec<f64> = lp.iter().map(|&l| (l - z).dexp()).collect();
+        let mut mean = 0.0f64;
+        for kk in 0..k {
+            mean += grid[kk] * p[kk];
+        }
+        let (lo, hi) = rate4site_band(&grid, &p, 0.025);
+        out.push((mean, lo, hi));
+    }
+    out
+}
+
+/// The discrete central-(1−2q) credibility band of a category posterior `p` over ASCENDING `grid` (port of
+/// TS `rate4site.ts rateBand`): `lo` = the smallest rate whose cumulative mass ≥ `q`, `hi` = the smallest
+/// ≥ `1−q`; defaults `grid[0]`/`grid[last]`.  At `K=1` both collapse to the single rate.
+fn rate4site_band(grid: &[f64], p: &[f64], q: f64) -> (f64, f64) {
+    let q_hi = 1.0 - q;
+    let mut cum = 0.0f64;
+    let mut lo = grid[0];
+    let mut hi = grid[grid.len() - 1];
+    let (mut lo_set, mut hi_set) = (false, false);
+    for kk in 0..grid.len() {
+        cum += p[kk];
+        if !lo_set && cum >= q {
+            lo = grid[kk];
+            lo_set = true;
+        }
+        if !hi_set && cum >= q_hi {
+            hi = grid[kk];
+            hi_set = true;
+        }
+    }
+    (lo, hi)
+}
+
 // ============================================================================
 // MixDom — the generalised Phylo-HMM O(L²) partition Forward (§A0, `\secref{mixdom}`).  Owns BOTH
 // likelihood factors.  The pure DP is `crate::mixdom::mixdom_forward_log_z`; this builds the precompute
