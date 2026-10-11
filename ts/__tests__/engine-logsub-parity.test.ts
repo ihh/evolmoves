@@ -594,6 +594,56 @@ describe('P2 §I1-runner-R1R2 — Rust runner thinning+burn-in == runMCMC (logLi
   }
 });
 
+// §I1 runner R3 — the thinned sampled-HISTORY accumulator.  At each thinned post-burn-in iter the engine
+// deep-clones the resident History into sampled_histories[] (the first in-loop snapshot).  Gate: each record
+// byte-identical to TS runMCMC's result.sampledHistories[i] (topology edges + per-branch lengths + per-branch
+// pairwise MSA + per-node seqs).  JSON.stringify of an f64 is its unique shortest round-tripping decimal ⇒
+// string-equality ⟺ bit-equality.  Mode-1 (treeScale+branchSlide+bl-prior), thinning>1, burnIn>0 (non-adapting).
+describe('P2 §I1-runner-R3 — Rust runner sampledHistories == runMCMC (per-record MSA/topology/branch-lengths bit-identical)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM engine_move_chain unavailable', () => {}); return; }
+  const SEED = 1234, N = 120, RATE = 10, THIN = 4, BURN = 20;
+  // Canonical sorted record (edges/branch_length/pairwise/seqs) from a TS History — matches the engine's
+  // HistoryRecord field order/sort so JSON.stringify compares byte-for-byte.
+  const tsRec = (h: History) => {
+    const bks = [...h.tree].map((bk) => [bk, ...parseBranch(bk)] as [import('../tree').BranchKey, number, number]);
+    const edges = bks.map(([, lo, hi]) => [lo, hi]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const branch_length = bks.map(([bk, lo, hi]) => [lo, hi, h.branchLength.get(bk)!]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const pairwise = bks.map(([, lo, hi]) => { const al = h.pairwise.get(lo, hi); return [lo, hi, al ? al.getPairs().map(([x, y]) => [x, y]) : []]; }).sort((a, b) => (a[0] as number) - (b[0] as number) || (a[1] as number) - (b[1] as number));
+    const seqs = [...h.seqs.entries()].map(([n, s]) => [n, [...s]]).sort((a, b) => (a[0] as number) - (b[0] as number));
+    return JSON.stringify({ edges, branch_length, pairwise, seqs });
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const engRec = (r: any) => JSON.stringify({ edges: r.edges, branch_length: r.branch_length, pairwise: r.pairwise, seqs: r.seqs });
+  for (const cse of CASES) {
+    test(`${cse.name}: N=${N} thin=${THIN} burn=${BURN} recordSampled — each sampled History byte-identical`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [exponentialBranchLengthPrior(RATE)],
+        thinning: THIN, burnIn: BURN, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1,
+        skipSampledHistoriesStorage: false,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { sampledHistories: History[] };
+      const { q, pi } = qFlatAndPi(rm);
+      const x5Json = JSON.stringify({ thinning: THIN, burn_in: BURN, record_sampled: true });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { sampled_histories: any[] };
+      expect(out.sampled_histories.length).toBe(result.sampledHistories.length); // record count == thinnedLen
+      let mism = 0;
+      for (let i = 0; i < result.sampledHistories.length; i++) if (engRec(out.sampled_histories[i]) !== tsRec(result.sampledHistories[i])) mism++;
+      // Non-vacuity: the sampled histories actually MOVE across the chain (some branch length differs between records).
+      const distinct = new Set(out.sampled_histories.map((r) => engRec(r))).size;
+      // eslint-disable-next-line no-console
+      console.log(`[I1-R3 ${cse.name}] records=${out.sampled_histories.length} mism=${mism} distinct=${distinct}`);
+      expect(result.sampledHistories.length).toBeGreaterThan(0);
+      expect(mism).toBe(0);                                      // every record byte-identical
+      expect(distinct).toBeGreaterThan(1);                       // the chain moved (records differ)
+    });
+  }
+});
+
 // P2 slice 4 — the Rust engine SAMPLES the TKF92 indel parameters (`--sample-indel`).
 // Three scalar Metropolis slides on [λ,μ,r] (κ=λ/μ holding μ; scale λ,μ; r) join the
 // selection as TERM operators AFTER the core moves, in declaration order (κ, rate, r).
