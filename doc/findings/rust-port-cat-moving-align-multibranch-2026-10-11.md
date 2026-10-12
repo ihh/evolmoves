@@ -56,10 +56,44 @@ code wasn't validated), but the lesson stands: **commit engine.rs edits immediat
 before launching background workflows or long gates.** Don't leave large uncommitted engine work in a tree
 shared with background agents.
 
-## Next steps (the deferred follow-up)
+## ★ ROOT CAUSE — PRECISELY LOCALIZED (2026-10-11, update): internal-node canonical-id divergence in the multi-branch realign surgery
 
-1. Native cargo repro dumping `cat_realign_fold` components for alignNode + alignSubtree CAT.
-2. Localize: does the engine's multi-branch h_prime match TS (full pairwise, incl. internals)? Does the
-   born-persisting coord-key split match?
-3. Fix to 0.00e+0, with a STRONGER gate that forces alignNode/alignSubtree moves to exercise a real born-seat
-   correction (nonzero hook, accepts), not just ~0-hook rejects.
+The "~6.8-nat hook under-correction" framing was imprecise. A WASM-readable breakdown channel (thread-local +
+getter) over the re-added alignSubtree-CAT divert established, with evidence:
+
+- **The hook / fold / born-seat are CORRECT for multi-branch too** — the FIRST alignSubtree repair is
+  bit-identical to TS (`hook=−1.479403, lCatNew=−33.591259, lBaseNew=−31.358084, lCatOld=lBaseOld=−33.374497,
+  repairR=2.545531, fwdD=1.791759, revD=0, nPersist=12, nBorn=6, nOccNew=2`). So `cat_realign_fold` +
+  `cat_column_changing_repair` + `draw_by_weights` are exact for multi-branch, not just alignBranch.
+- **The divergence is in the rebuilt h_prime's INTERNAL node id.** Diffing the full repair sequence
+  (CAT-Poisson DNA, tri-move): repairs 0, 1, 3 match exactly; **only repair 2's NEW coord-keys differ** —
+  TS `K3,1.0,2.0,6.0…` vs engine `K3,1.0,2.0,5.0…`: identical column CONTENT + seqPos, but ONE internal node
+  is labelled **canonical 6 (TS) vs 5 (engine)**. The OLD keys match (input state synced).
+- `canonicalize_tree` + `column_coords_key` are correctly ported (alignBranch-CAT, TKF-DP, §A7, reattach all
+  pass bit-identically using them). So the divergence means **the engine's multi-branch realign surgery
+  (`split_branch` / `add_branch` / `merge_branches` in the alignNode 3-star / alignSubtree general rebuild)
+  rebuilds that h_prime with a different internal-node raw-id / local topology than TS**, which
+  `canonicalize_tree` (post-order from the max-id root) then renders as 5 vs 6.
+- It is **LIKELIHOOD-INVARIANT** (a node relabel) ⇒ the hook, lCat/lBase, counts, AND every non-CAT leaf-MSA
+  gate (mix-align, base alignSubtree) stayed bit-identical — so it was invisible EVERYWHERE except the CAT
+  coord-key's born/persist accounting. The relabel at repair 2 → a silent state divergence → the first TRACE
+  divergence at iter 26 (an alignBranch samples a carried path, logHR 0.0, where TS realigns, logHR −1.9768).
+
+So #109 is a genuine **Phase-1 bit-identity bug in the engine's multi-branch realign node-id assignment**
+(currently surfaced ONLY by CAT coord-keys — leaf-observable likelihoods don't care about internal ids). It
+gates ALL multi-branch reconcile work (CAT alignNode/subtree, INC-3 alignNode, INC-2 alignNode/subtree — see
+`doc/plans/rust-port-onhistoryproposed-consumers.md` §2 risk matrix).
+
+## Next steps (the deferred follow-up — now well-understood)
+
+1. Dump h_prime's **raw** node-id set (engine vs TS — a native cargo repro or a `history_json` export) at the
+   divergent multi-branch move; confirm surgery-vs-canonicalize and identify the exact `split`/`add`/`merge`
+   that assigns the differing raw id.
+2. Align the engine's multi-branch realign node-id assignment to TS's convention. This is SHARED surgery also
+   feeding the committed alignBranch-CAT / TKF-DP / §A7 / reattach coord-key gates ⇒ a carefully-revalidated
+   increment (re-run ALL those gates + the non-CAT align gates), NOT a quick patch.
+3. Then the multi-branch CAT (INC-1b) + the multi-branch variants of INC-2/INC-3 unblock at once, with a
+   STRONGER gate forcing nonzero-hook alignNode/alignSubtree accepts (not ~0-hook rejects — the weak-validation trap).
+
+**The independent (non-multi-branch) onHistoryProposed consumers do NOT need this fix** and are done first per
+the consumers plan: INC-4 standalone ancestral (logHR≡0), INC-3 alignBranch, INC-2 generic-seam refactor.
