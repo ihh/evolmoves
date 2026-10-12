@@ -410,6 +410,40 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0
   adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
+### Rust-port §I1 — the runMCMC RUNNER orchestration in Rust: ladder R1–R8 COMPLETE, bit-identical 0.00e+0 (2026-10-11)
+- Plan `doc/plans/rust-port-runner-i1.md`; memory [[rust-port-runner]]. The runner is a DETERMINISTIC
+  recording/reduction layer OVER the already-bit-identical `engine_move_chain` trajectory — it adds ZERO rng,
+  so every rung is a readout proven byte-neutral when its recording flag is off. Independently backstop-verified
+  (`engine-logsub-parity` §I1-runner: **35 tests, 0 failures, every maxHRΔ=0.00e+0**; slice/align spot-check 18/0).
+  R1 bare-trace → R2 thinning/burn-in → R3 sampled-History accumulator → R4 `lengthCapRejections` + per-iter
+  move-type/accept arrays → R5a logL ESS/R-hat (`traceStopESS`) → R5a-2 `--target-ess` loop-stop (logL) → R5b
+  alignment/topology/mixed structure-metric stop → R6 `classWeights`≠1 × `adaptMoveWeights` (raw/effective split)
+  → R7 `result.iterations` + `stoppedReason` (targetESS vs iterations) → R8 trace projection + `finalRngState`
+  (all 624 MT words + mti bit-identical — the finest whole-run canary). **Two canaries chased to EXACTLY 0 en
+  route:** R4's 2⁻⁴⁷ realign bl-prior-delta (the 3 realign moves omitted the `priorLogProb(h')−priorLogProb(h)`
+  fold TS's `buildAlignProposal` adds; `realign_prior_delta` folds the full `engine_prior` delta, provably 0.0
+  with no prior) and R6's L6 `classWeights` non-associativity (`(C+bl')−(C+bl) ≠ bl'−bl` — pass RAW `m_i`+`C`,
+  reweight RAW, `·C` in TS's order). **DEFERRED-BY-NAME (P3 #82):** populated `finalMoveState` per-op serialize +
+  resume fs/store + MTState hex codec (I3); the config-struct `engine_run_mcmc` native-binary entry (I6); replica
+  MC³ (I2); native I/O (I5, #71).
+
+### Rust-port §A2 — onHistoryProposed reconcile hook: CAT moving-align alignBranch SHIPPED 0.00e+0 (2026-10-11)
+- Plan `doc/plans/rust-port-onhistoryproposed.md`; memory [[rust-port-onhistoryproposed-cat]]. The reconcile
+  +Hastings hook ported as BESPOKE align arms (mirror `align_branch_move_mixdom`; NOT the generic-seam-first — DRY
+  unification → Phase-2 #32). CAT (F2.5) moving-alignment born-only column repair (port of `cat-repair.ts`) for
+  **alignBranch**: `draw_by_weights` (linear subtractive CRP sampler), `cat_column_changing_repair`, `cat_realign_fold`
+  (the exact `buildAlignProposal` fold, acceptDraw LAST; the base substitution logL is NOT telescoped — computed
+  twice so it cancels in float the SAME way TS does, else a ~1e-14 canary). Gate §A2-CAT 9/9 **0.00e+0** (CAT-Poisson
+  + CAT-GTR + bl-prior, N=120, K up to 5 real born-seat corrections). **DEFERRED-BY-NAME (#109):** alignNode +
+  alignSubtree CAT — a ~6.8-nat hook UNDER-CORRECTION on the multi-branch realign (rng stays synced via the discarded
+  per-move child fork); needs a NATIVE cargo repro (WASM has no stdout, loses panic messages). INC-2/3/4 (indel-
+  ordering / branch-site-ω / ancestral) remain. `doc/findings/rust-port-cat-moving-align-multibranch-2026-10-11.md`.
+- **Phase-2 OPTIMIZATION plan prepped (`doc/plans/rust-port-optimization-phase.md`, 2026-10-11)** — the perf +
+  more-native-patterns roadmap (ExecMode audit/throughput gate; resident ReversibleExp; MoveCtx/SubOwner refactors;
+  align-reconcile-seam dedup; GPU-resident engine). Phase 2 starts only after the port is bit-identically COMPLETE
+  (incl. the native binary) + the main-merge close-out; numerics reordering goes behind `ExecMode::throughput` so
+  the audit build stays 0.00e+0.
+
 ### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–19 (COMPLETE) SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
 - Plan/live tracker: `doc/plans/rust-port-mode2.md` (19-increment dependency-ordered); memory
   [[rust-port-mode2-foundation]]. The engine's dated time-tree: `EngineState.mode2` (node ages + per-edge
