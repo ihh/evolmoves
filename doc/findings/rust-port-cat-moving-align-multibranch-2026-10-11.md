@@ -1,4 +1,16 @@
-# CAT moving-alignment repair (§A2 INC-1): alignBranch SHIPPED; alignNode + alignSubtree DEFERRED-BY-NAME
+# CAT moving-alignment repair (§A2 INC-1): alignBranch + alignNode + alignSubtree ALL SHIPPED (#109 CLOSED)
+
+> **RESOLVED 2026-10-12 (commits `68f255c7` + `8b067163`).** The root cause was NOT a hook under-correction
+> but a latent TS **`canonicalizeTree` ledger-reproducibility bug** (it iterated the `Tree` Set in insertion
+> order, not content order — the #12 class). Fixed in one line (`68f255c7`, full fast suite 342/0 bit-neutral);
+> with it, the alignNode/alignSubtree-CAT diverts wire BIT-IDENTICALLY (`8b067163`, §A2-CAT-NS 6/6 0.00e+0,
+> non-vacuous: alignNode 7 + alignSubtree 9 nonzero-hook accepts, K→4/7; independently re-verified 56/0).
+> The whole CAT realign-move family (alignBranch + alignNode + alignSubtree) is now bit-identical to runMCMC.
+> The original deferral narrative below is retained for the debugging record.
+
+---
+
+# (ORIGINAL, superseded by the resolution above) CAT moving-alignment repair — alignBranch SHIPPED; alignNode + alignSubtree DEFERRED-BY-NAME
 
 **Date:** 2026-10-11. **Status:** alignBranch-CAT bit-identical + committed (`979f616e`); the multi-branch
 realign CAT repair (alignNode, alignSubtree) is deferred pending a native-repro debug of a hook under-correction.

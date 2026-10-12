@@ -434,10 +434,16 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   **alignBranch**: `draw_by_weights` (linear subtractive CRP sampler), `cat_column_changing_repair`, `cat_realign_fold`
   (the exact `buildAlignProposal` fold, acceptDraw LAST; the base substitution logL is NOT telescoped — computed
   twice so it cancels in float the SAME way TS does, else a ~1e-14 canary). Gate §A2-CAT 9/9 **0.00e+0** (CAT-Poisson
-  + CAT-GTR + bl-prior, N=120, K up to 5 real born-seat corrections). **DEFERRED-BY-NAME (#109):** alignNode +
-  alignSubtree CAT — a ~6.8-nat hook UNDER-CORRECTION on the multi-branch realign (rng stays synced via the discarded
-  per-move child fork); needs a NATIVE cargo repro (WASM has no stdout, loses panic messages). INC-2/3/4 (indel-
-  ordering / branch-site-ω / ancestral) remain. `doc/findings/rust-port-cat-moving-align-multibranch-2026-10-11.md`.
+  + CAT-GTR + bl-prior, N=120, K up to 5 real born-seat corrections). **★ alignNode + alignSubtree CAT SHIPPED
+  too (#109 CLOSED, `8b067163`, 2026-10-12)** — §A2-CAT-NS 6/6 **0.00e+0** (non-vacuous: alignNode 7 +
+  alignSubtree 9 nonzero-hook accepts, K→4/7); the full CAT realign family is bit-identical. **#109's root
+  cause was a latent TS `canonicalizeTree` LEDGER-REPRODUCIBILITY bug** — it built adjacency from the `Tree`
+  Set's INSERTION order, so internal-node canonical ids were build-history-dependent not content-derived (the
+  #12 `computeDirectedTopology` class, MISSED by the 2026-09-26 canonical-order audit; the engine already
+  sorted ⇒ was correct). FIX `68f255c7`: sort BranchKeys (`[...tree].sort`), full fast suite 342 suites/0 fail,
+  bit-neutral (NO re-baseline — every passing history's Set order already == sorted). Remaining: INC-2
+  (indel-ordering) / INC-3 (branch-site-ω) / INC-4 (standalone ancestral) — plan
+  `doc/plans/rust-port-onhistoryproposed-consumers.md`. `doc/findings/rust-port-cat-moving-align-multibranch-2026-10-11.md`.
 - **Phase-2 OPTIMIZATION plan prepped (`doc/plans/rust-port-optimization-phase.md`, 2026-10-11)** — the perf +
   more-native-patterns roadmap (ExecMode audit/throughput gate; resident ReversibleExp; MoveCtx/SubOwner refactors;
   align-reconcile-seam dedup; GPU-resident engine). Phase 2 starts only after the port is bit-identically COMPLETE

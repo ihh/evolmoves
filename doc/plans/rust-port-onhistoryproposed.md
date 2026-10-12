@@ -4,14 +4,16 @@ All five load-bearing references confirmed against source (buildAlignProposal fo
 
 # Rust-engine port plan: the `onHistoryProposed` reconcile hook + its consumers (Phase-1, every gate EXACTLY 0.00e+0)
 
-> **STATUS (2026-10-11):** INC-1a SHIPPED — CAT moving-alignment repair for **alignBranch** (bespoke
-> `align_branch_move_cat` + `cat_realign_fold` + `cat_column_changing_repair`), committed `979f616e`,
-> gate §A2-CAT 9/9 at 0.00e+0 (CAT-Poisson + CAT-GTR + bl-prior). The plan's generic-seam-first was
-> replaced by bespoke arms (matches the engine's `align_branch_move_mixdom` pattern; DRY unification →
-> Phase-2 #32). **INC-1b (alignNode + alignSubtree CAT) is DEFERRED-BY-NAME** — a confirmed ~6.8-nat hook
-> under-correction on the multi-branch realign, needs a native cargo repro to debug (WASM has no stdout +
-> loses panic messages). See `doc/findings/rust-port-cat-moving-align-multibranch-2026-10-11.md`. INC-2
-> (indel-ordering generalize), INC-3 (branch-site-ω), INC-4 (ancestral) remain.
+> **STATUS (2026-10-12):** INC-1 FULLY SHIPPED — CAT moving-alignment repair for **alignBranch + alignNode
+> + alignSubtree** (bespoke arms + `cat_realign_fold` + `cat_column_changing_repair`), commits `979f616e`
+> (alignBranch) + `8b067163` (alignNode/alignSubtree, #109 CLOSED), gates §A2-CAT 9/9 + §A2-CAT-NS 6/6 at
+> 0.00e+0 (CAT-Poisson + CAT-GTR, non-vacuous). The plan's generic-seam-first was replaced by bespoke arms
+> (DRY unification → Phase-2 #32). **#109 root cause was a latent `canonicalizeTree` ledger-reproducibility
+> bug** (TS iterated the Tree Set in insertion order, not content; the #12 class), fixed `68f255c7` — NOT
+> the multi-branch realign surgery (the engine was correct). See the finding doc.
+> **Remaining: INC-2 (indel-ordering generalize), INC-3 (branch-site-ω), INC-4 (standalone ancestral)** —
+> see `doc/plans/rust-port-onhistoryproposed-consumers.md` for their precise port plans (all now portable,
+> single- AND multi-branch, since the multi-branch coord-key divergence is fixed).
 
 ## 0. Thesis
 
