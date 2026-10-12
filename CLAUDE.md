@@ -441,9 +441,20 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   Set's INSERTION order, so internal-node canonical ids were build-history-dependent not content-derived (the
   #12 `computeDirectedTopology` class, MISSED by the 2026-09-26 canonical-order audit; the engine already
   sorted ⇒ was correct). FIX `68f255c7`: sort BranchKeys (`[...tree].sort`), full fast suite 342 suites/0 fail,
-  bit-neutral (NO re-baseline — every passing history's Set order already == sorted). Remaining: INC-2
-  (indel-ordering) / INC-3 (branch-site-ω) / INC-4 (standalone ancestral) — plan
-  `doc/plans/rust-port-onhistoryproposed-consumers.md`. `doc/findings/rust-port-cat-moving-align-multibranch-2026-10-11.md`.
+  bit-neutral (NO re-baseline — every passing history's Set order already == sorted).
+  `doc/findings/rust-port-cat-moving-align-multibranch-2026-10-11.md`.
+- **★ INC-4 (standalone ancestral) + INC-3 (branch-site-ω) SHIPPED too (2026-10-12).** INC-4 (`3cef5f9d`): the
+  standalone `ancestralSequencesTerm` plain hook fires ONLY on reattachMtm (no realignDecoupledFactors ⇒ not
+  the align `repair` path) and ONLY at K=1 (TS throws MTM+hook at K>1); engine `reattach_mtm_move` panics
+  k_tries>1+hook + fires `sample_ancestral_sequences` at K=1 behind `ancestral_onhp` — §A2-Ancestral-OnHP 5/5
+  0.00e+0.  INC-3 (`28421037`): branch-site-ω finite-mixture born-repair (Cat(w), no G₀; bespoke
+  `branch_site_realign_fold` + `branch_site_column_changing_repair`), alignBranch + alignNode — direct-value
+  probe gate vs TS `branchSiteColumnChangingRepair` 0.00e+0/10 seeds (a LIVE chain gate is blocked by the
+  pre-existing TS gapped-codon realign crash [[codon-alignment-rewind-bug]], so a synthetic-toggle probe, like
+  the TS DB gate).  **Remaining §A2: INC-2 (indel-ordering MixDom generalize to alignNode/subtree,
+  `--sample-mixdom`)**; DEFERRED-BY-NAME: the other K=1 reattach-family ancestral hooks + BMTR batched,
+  branch-site alignSubtree + the CLI→engine `moving` wire (#82), DEFER-c `withAncestralSeqs`.
+  Plan `doc/plans/rust-port-onhistoryproposed-consumers.md`.
 - **Phase-2 OPTIMIZATION plan prepped (`doc/plans/rust-port-optimization-phase.md`, 2026-10-11)** — the perf +
   more-native-patterns roadmap (ExecMode audit/throughput gate; resident ReversibleExp; MoveCtx/SubOwner refactors;
   align-reconcile-seam dedup; GPU-resident engine). Phase 2 starts only after the port is bit-identically COMPLETE
