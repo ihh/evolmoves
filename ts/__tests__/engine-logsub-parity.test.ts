@@ -13180,6 +13180,104 @@ describe('P2 §A0-CAT-B/7 — CAT-GTR full chain (reassign+α+profile+rho) == re
 // base-cancellation is computed NOT telescoped (landmine #3) so the whole fold reproduces TS to 0.00e+0.
 // NON-codon, bandWidth Infinity, maxInternalSeqLenRatio 2 (matched both sides), N=120.
 // ============================================================================
+// ============================================================================
+// §A2-CAT-NS (INC-1b) — the CAT moving-alignment repair under alignNode + alignSubtree (the full CAT align
+// family, with alignBranch).  Same bespoke cat_realign_fold, exercised by the MULTI-branch realign proposals
+// (3-star alignNode, random-subtree alignSubtree) ⇒ the born-seat fires under multi-column column changes.
+// The #109 divergence (internal-node canonical-id, repair-2) is fixed at the source: TS canonicalizeTree now
+// sorts BranchKeys (content-derived, commit 68f255c7), matching the engine.  treeScale+branchSlide+alignBranch
+// +alignNode+alignSubtree + reassign/profile/alpha, full envelope, N=120, DNA-4/protein-6/-8 (NON-codon).
+// ============================================================================
+describe('P2 §A2-CAT-NS — Rust CAT moving-align repair (alignBranch+alignNode+alignSubtree) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable', () => {});
+    return;
+  }
+  const N = 120, RATIO = 2;
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree' : 'termOperator');
+  const VARIANTS = [
+    { tag: 'CAT-Poisson', gtr: false, SEED: 3414 },
+    { tag: 'CAT-GTR', gtr: true, SEED: 3425 },
+  ];
+  // Aggregate non-vacuity across the whole gate: the born-seat CAT correction must be genuinely exercised by
+  // alignNode AND alignSubtree (accepted moves with a nonzero |hook|), not just ~0-hook rejects.  Asserted
+  // over the gate as a whole (a given seed×fixture may not open a class — e.g. CAT-GTR DNA stays K=1).
+  let totalANaccHook = 0, totalASaccHook = 0;
+  for (const V of VARIANTS) {
+    for (const cse of CASES) {
+      test(`${cse.name} [${V.tag}]: CAT align{Branch,Node,Subtree} moving chain bit-identical`, async () => {
+        const h0 = cse.hist();
+        const base: TKF92Params = { sub: cse.rm(), indel: INDEL };
+        const baseEqm = [...cse.rm().getEqmProbs()];
+        const A = baseEqm.length;
+        const nExch = (A * (A - 1)) / 2;
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const catTerm = catPoissonPrior(base, { gtr: V.gtr, reassignWeight: 1, alphaWeight: 1, profileWeight: 1, rhoWeight: V.gtr ? 1 : 0, auxClasses: 3, dirichletConc: 1, alphaZ: 1, profileKappa: 500, rhoKappa: 500, alphaSliceWidth: 1 });
+        const result = await runMCMC(h0, {
+          seed: V.SEED, numIterations: N, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1, alignNode: 1, alignSubtree: 1 },
+          priorTerms: [catTerm], bandWidth: Infinity, subtreeExpansionProb: 0.5, maxInternalSeqLenRatio: RATIO,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+        } as any);
+        expect(rec.length).toBe(N);
+        const catJson = JSON.stringify({ z_map: [], profiles: [baseEqm], alpha_z: 1, rho: V.gtr ? new Array(nExch).fill(1) : [], base_eqm: baseEqm, a_pi: 1, alpha_shape: 1, alpha_rate: 1, a_rho: 1, normalize: true, leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])], aux_classes: 3, subsample: 1, profile_kappa: 500, rho_kappa: 500, slice_width: 1, w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: V.gtr ? 1 : 0 });
+        const { q, pi } = qFlatAndPi(base.sub);
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, V.SEED, N,
+          1, 1, 0.1, 0, 0, 0, 0, 0,
+          1, 1, 1, 0.5,                          // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+          0, RATIO, Infinity, Infinity,
+          0, 4, 1, 0, 0, 0, true,
+          '', '', '', new Uint32Array(0), new Uint32Array(0), '', false,
+          '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_cat: [[string, number][], number, number[], number, number[]] | null;
+        };
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nANaccHook = 0, nASaccHook = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+          if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+          const nonzeroHook = Number.isFinite(ef) && Math.abs(ef) > 0.5;
+          if (out.trace[i].move_type === 6 && out.trace[i].accepted && nonzeroHook) nANaccHook++;
+          if (out.trace[i].move_type === 7 && out.trace[i].accepted && nonzeroHook) nASaccHook++;
+        }
+        const tsZ = result.finalExtra.get(CAT_CLASS_SLOT)!.value as Map<string, string>;
+        const zMis = catZMismatch(out.final_cat![0], tsZ);
+        const tsProfiles = readCatProfiles(result.finalExtra).flat();
+        const engProfiles = out.final_cat![2];
+        let maxProf = 0; for (let k = 0; k < Math.max(engProfiles.length, tsProfiles.length); k++) maxProf = Math.max(maxProf, Math.abs((engProfiles[k] ?? 0) - (tsProfiles[k] ?? 0)));
+        const engK = out.final_cat![1], tsK = readCatProfiles(result.finalExtra).length;
+        const tsFinalBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+        // eslint-disable-next-line no-console
+        console.log(`[A2-CAT-NS ${cse.name} ${V.tag}] N=${N} AN(acc,hook)=${nANaccHook} AS(acc,hook)=${nASaccHook} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMis=${zMis} maxProfΔ=${maxProf.toExponential(2)} K=${engK}/${tsK} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(zMis).toBe(0);
+        expect(engK).toBe(tsK);
+        expect(maxProf).toBe(0);
+        expect(maxBL).toBe(0);
+        totalANaccHook += nANaccHook; totalASaccHook += nASaccHook; // accumulate for the aggregate non-vacuity check
+      });
+    }
+  }
+  // NON-VACUITY (the weak-validation trap): over the whole gate, ≥1 alignNode AND ≥1 alignSubtree move was
+  // ACCEPTED with a nonzero (real-CAT-correction) |hook|>0.5 — so the multi-branch born-seat correction is
+  // genuinely exercised, not just ~0-hook carries/rejects.
+  test('non-vacuity: alignNode AND alignSubtree each accepted ≥1 nonzero-hook CAT move across the gate', () => {
+    // eslint-disable-next-line no-console
+    console.log(`[A2-CAT-NS non-vacuity] alignNode accepted-nonzero-hook total=${totalANaccHook}  alignSubtree total=${totalASaccHook}`);
+    expect(totalANaccHook).toBeGreaterThan(0);
+    expect(totalASaccHook).toBeGreaterThan(0);
+  });
+});
+
 describe('P2 §A2-CAT — Rust CAT moving-align repair (alignBranch) == runMCMC {catPoissonPrior moving}', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {

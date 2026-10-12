@@ -10963,7 +10963,7 @@ fn align_branch_move_mixdom(
 #[allow(clippy::too_many_arguments)]
 fn cat_realign_fold(
     history: &mut History, cur_ll: &mut f64, rs: &mut CatResident, child: &mut MersenneTwister,
-    h_prime: History, log_h1: f64, log_h2: f64, log_fwd: f64, log_rev: f64,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
@@ -10972,9 +10972,11 @@ fn cat_realign_fold(
     let base_fac = SubFactor::Folded { q, pi, mix: sub_snap.mix };
     let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
     let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, None);
-    // Kernel logHR — the base align_branch_move grouping with new_ll/cur_ll the BASE target of h'/h.
-    let mut kernel_log_hr = (log_h2 - log_h1) + (((log_rev - log_fwd) + new_ll_base) - cur_ll_base);
-    if !log_h1.is_finite() || !log_fwd.is_finite() {
+    // Kernel logHR — the base realign-arm grouping.  `rewind_hr` = Σ(log_h2−log_h1): one AlignNodes pair
+    // for alignBranch; the DEG+STD / subtree-rewind sum (= the base arm's `log_proposal_ratio`) for the
+    // multi-branch arms.  `proposal_finite` = the forward-density underflow guard.
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + new_ll_base) - cur_ll_base);
+    if !proposal_finite {
         kernel_log_hr = f64::NEG_INFINITY;
     }
     // Base-only substitution logL for the hook cancellation (SAME bits as new_ll_base's sub component).
@@ -11041,7 +11043,7 @@ fn align_branch_move_cat(
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
     let (log_hr, accepted) = cat_realign_fold(
-        history, cur_ll, rs, child, h_prime, log_h1, log_h2, log_fwd, log_rev,
+        history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
         q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
     );
     (MT_ALIGN_BRANCH, log_hr, accepted)
@@ -11067,7 +11069,10 @@ fn align_node_move(
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
-    trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+    trait_ref: Option<&TraitModel>,
+    // §A2 INC-1b: Some ⇒ a CAT chain — divert the fold to `cat_realign_fold` (the moving-alignment born-only
+    // column repair) at the fold point.  None ⇒ the ordinary base fold runs ⇒ byte-identical.
+    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
     let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
@@ -11146,6 +11151,16 @@ fn align_node_move(
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag);
     let new_ll = engine_likelihood(&h_mx, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
+    // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio,
+    // the DEG+STD rewind Hastings; underflow guard = the same three-density finiteness check).
+    if let Some(rs) = cat_arm {
+        let (hr, acc) = cat_realign_fold(
+            history, cur_ll, rs, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
     // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move): TS assembles
     // `logProposalRatio + (((logRev − logFwd) + logTargetPrime) − logTargetHistory)`.
     let mut log_hr = log_proposal_ratio + (((log_rev - log_fwd) + new_ll) - *cur_ll);
@@ -11360,7 +11375,9 @@ fn align_subtree_move(
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
-    trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+    trait_ref: Option<&TraitModel>,
+    // §A2 INC-1b: Some ⇒ a CAT chain — divert to `cat_realign_fold`.  None ⇒ base fold ⇒ byte-identical.
+    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
     if leaves.len() < 2 {
@@ -11433,6 +11450,18 @@ fn align_subtree_move(
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
     let new_ll = engine_likelihood(&history_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+    // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio).
+    // CAT + local-envelope is DEFERRED-BY-NAME (the §X3 env-coord Hastings is not folded into cat_realign_fold);
+    // the CAT CLI default + the §A2-CAT-NS gate use the full envelope.
+    if let Some(rs) = cat_arm {
+        assert!(!local_envelope, "engine: CAT alignSubtree + --local-envelope is deferred-by-name (use the full envelope)");
+        let (hr, acc) = cat_realign_fold(
+            history, cur_ll, rs, child, history_prime, log_proposal_ratio,
+            sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_SUBTREE, hr, acc);
+    }
     // logHR ASSOCIATION matched to TS AlignSubtree EXACTLY (the add ORDER is bit-load-bearing — IEEE addition
     // is non-associative).  TS: `logHR = logProposalRatio` (ts/mcmc.ts:2372); then `+= (envRev − envFwd)`
     // (L2377, BEFORE the target); then `+= (rev − fwd) + (targetPrime − target)` (L2398).  So the env-coord
@@ -17617,10 +17646,9 @@ impl EngineState {
             // must be trivial (a folded +Γ/+I would double-count — TS catPoissonPrior's subOverride discards params.sub).
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
-                "engine: CAT alignNode/alignSubtree + topology moves (incl. Mode-2 dated-topology) are not yet wired (deferred-by-name; alignBranch IS wired via the moving-alignment column repair). Use treeScale/branchSlide/alignBranch + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide)."
+                "engine: CAT TOPOLOGY moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) are not yet wired (deferred-by-name). alignBranch/alignNode/alignSubtree ARE wired via the moving-alignment column repair. Use treeScale/branchSlide/alignBranch/alignNode/alignSubtree + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide)."
             );
             assert!(sub.mix.is_trivial(), "engine: CAT owns the substitution factor — sub.mix must be trivial (the mixture is the per-column DP profile classes, not +Γ)");
         }
@@ -18820,7 +18848,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), cat.as_mut(), mode2.as_ref());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -18844,7 +18872,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), cat.as_mut(), mode2.as_ref());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
