@@ -255,9 +255,9 @@ describe('P2 — Rust engine target log-likelihood == TS (computeLogSub + comput
         `logIndel Δ=${dIndel.toExponential(2)} (TS=${tsLogIndel.toFixed(6)}) logTarget Δ=${dTarget.toExponential(2)}`);
       expect(Number.isFinite(rustLogSub)).toBe(true);
       expect(Number.isFinite(rustLogIndel)).toBe(true);
-      expect(dSub).toBeLessThan(1e-9);
-      expect(dIndel).toBeLessThan(1e-9);
-      expect(dTarget).toBeLessThan(1e-9);
+      expect(dSub).toBe(0);
+      expect(dIndel).toBe(0);
+      expect(dTarget).toBe(0);
     });
   }
 });
@@ -325,8 +325,8 @@ describe('P2 slice 1b — Rust engine branch-slide chain == TS branchSlide traje
       // eslint-disable-next-line no-console
       console.log(`[engine-chain ${cse.name}] N=${N} accepted=${nAccepted} maxHRΔ=${maxHR.toExponential(2)} acceptMismatch=${acceptMismatch} maxBLΔ=${maxBL.toExponential(2)}`);
       expect(acceptMismatch).toBe(0);          // every accept decision matches
-      expect(maxHR).toBeLessThan(1e-9);        // logHR matches to machine precision
-      expect(maxBL).toBeLessThan(1e-9);        // resulting state matches
+      expect(maxHR).toBe(0);        // logHR matches to machine precision
+      expect(maxBL).toBe(0);        // resulting state matches
       expect(nAccepted).toBeGreaterThan(0);    // the chain actually moves
       expect(nAccepted).toBeLessThan(N);       // and actually rejects too (real trajectory)
     });
@@ -401,8 +401,8 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
       console.log(`[engine-movechain ${cse.name}] N=${N} treeScale=${nTS} branchSlide=${nBS} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
       expect(mtMismatch).toBe(0);        // move SELECTION matches the runner exactly
       expect(accMismatch).toBe(0);       // every accept decision matches
-      expect(maxHR).toBeLessThan(1e-9);  // logHR (incl. the Jacobian) matches
-      expect(maxBL).toBeLessThan(1e-9);  // final state matches
+      expect(maxHR).toBe(0);  // logHR (incl. the Jacobian) matches
+      expect(maxBL).toBe(0);  // final state matches
       expect(nTS).toBeGreaterThan(0);    // both move types actually fired
       expect(nBS).toBeGreaterThan(0);
       expect(nAcc).toBeGreaterThan(0);   // NON-VACUITY (B2): accepts happen, so accMismatch/maxBL
@@ -534,8 +534,8 @@ describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real 
       console.log(`[engine-blprior ${cse.name}] N=${N} rate=${RATE} mtMismatch=${mtMismatch} accMismatch=${accMismatch} priorChangedAccepts=${priorEffect} maxHRΔ=${maxHR.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
       expect(mtMismatch).toBe(0);        // prior draws no rng ⇒ selection unchanged
       expect(accMismatch).toBe(0);       // Rust folds the prior exactly like the runner
-      expect(maxHR).toBeLessThan(1e-9);
-      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
+      expect(maxBL).toBe(0);
       expect(priorEffect).toBeGreaterThan(0); // the prior actually changed the trajectory
       expect(nAcc).toBeGreaterThan(0);        // NON-VACUITY (B3): the WITH-prior chain actually accepts
                                               // (priorEffect>0 alone can hold via the no-prior chain).
@@ -1101,8 +1101,8 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
         `TS[λ,μ,r]=[${tsRates.map((x) => x.toFixed(4)).join(',')}]`);
       expect(mtMismatch).toBe(0);        // the rng stream stays synced ⇒ selection is bit-identical
       expect(accMismatch).toBe(0);       // every accept decision matches the runner
-      expect(maxHR).toBeLessThan(1e-9);  // per-move logHR (incl. the slide Jacobian) matches
-      expect(maxRate).toBeLessThan(1e-9);// final sampled [λ,μ,r] matches
+      expect(maxHR).toBe(0);  // per-move logHR (incl. the slide Jacobian) matches
+      expect(maxRate).toBe(0);// final sampled [λ,μ,r] matches
       expect(nIndel).toBeGreaterThan(0); // the indel slides actually fired
       expect(nTS).toBeGreaterThan(0);
       expect(nBS).toBeGreaterThan(0);
@@ -1219,9 +1219,9 @@ describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSl
         `TS[p_inv,α]=[${tsPInv.toFixed(4)},${tsAlpha.toFixed(4)}]`);
       expect(mtMismatch).toBe(0);         // the rng stream stays synced ⇒ selection is bit-identical
       expect(accMismatch).toBe(0);        // every accept decision matches the runner
-      expect(maxHR).toBeLessThan(1e-9);   // per-move logHR (Jacobian + mixture-logSub + prior delta) matches
-      expect(maxMix).toBeLessThan(1e-9);  // final sampled (p_inv, α) matches
-      expect(maxBL).toBeLessThan(1e-9);   // final branch lengths match
+      expect(maxHR).toBe(0);   // per-move logHR (Jacobian + mixture-logSub + prior delta) matches
+      expect(maxMix).toBe(0);  // final sampled (p_inv, α) matches
+      expect(maxBL).toBe(0);   // final branch lengths match
       expect(nPInv).toBeGreaterThan(0);   // pInvSlide fired
       expect(nAlpha).toBeGreaterThan(0);  // alphaSlide fired
       expect(nTS).toBeGreaterThan(0);
@@ -1586,9 +1586,9 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
         `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxFreqΔ=${maxFreq.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
       expect(mtMismatch).toBe(0);         // the rng stream stays synced ⇒ selection is bit-identical
       expect(accMismatch).toBe(0);        // every accept decision matches the runner
-      expect(maxHR).toBeLessThan(1e-9);   // per-move logHR (reverse-E-step firewall) matches
-      expect(maxFreq).toBeLessThan(1e-9); // final sampled frequencies match
-      expect(maxBL).toBeLessThan(1e-9);   // final branch lengths match
+      expect(maxHR).toBe(0);   // per-move logHR (reverse-E-step firewall) matches
+      expect(maxFreq).toBe(0); // final sampled frequencies match
+      expect(maxBL).toBe(0);   // final branch lengths match
       expect(nFreq).toBeGreaterThan(0);   // freqBlockGibbs actually fired
       expect(nTS).toBeGreaterThan(0);
       expect(nBS).toBeGreaterThan(0);
@@ -1660,9 +1660,9 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
       console.log(`[engine-gtr-align ${cse.name}] N=${N} alignBranch=${nAB} freq=${nFreq} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch} maxFreqΔ=${maxFreq.toExponential(2)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(pwMismatch).toBe(0);         // final MSA bit-identical (GTR Q drives the align profile correctly)
-      expect(maxFreq).toBeLessThan(1e-9);
+      expect(maxFreq).toBe(0);
       expect(nAB).toBeGreaterThan(0);     // alignBranch fired
       expect(nFreq).toBeGreaterThan(0);   // freqBlockGibbs fired
     });
@@ -1762,9 +1762,9 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
         `maxHRΔ=${maxHR.toExponential(2)} maxExchΔ=${maxExch.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
-      expect(maxExch).toBeLessThan(1e-9);
-      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
+      expect(maxExch).toBe(0);
+      expect(maxBL).toBe(0);
       expect(nExch).toBeGreaterThan(0);
       // exchangeabilities moved off the fixed start (non-vacuous).
       let moved = 0;
@@ -2225,7 +2225,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
         console.log(`[mix-align ${mv.name} ${mix.tag} ${cse.name}] N=${N} ${mv.name}=${nMove} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
         expect(mtMismatch).toBe(0);        // rng stream synced ⇒ selection bit-identical
         expect(accMismatch).toBe(0);       // every accept decision matches (mixture-aware proposal)
-        expect(maxHR).toBeLessThan(1e-9);  // per-move logHR (block-confined odds firewall) matches
+        expect(maxHR).toBe(0);  // per-move logHR (block-confined odds firewall) matches
         expect(pwMismatch).toBe(0);        // final MSA bit-identical under the mixture
         expect(nMove).toBeGreaterThan(0);  // the realign move actually fired
         // §P3 inc1 — acceptance aggregation parity (validates the builtin move-code→name map; this gate
@@ -3071,7 +3071,7 @@ describe('P2 — Rust engine_log_history_root_pswm == TS logHistoryRootPSWM (per
       console.log(`[engine-pswm ${cse.name}] nodes=${checkedNodes} rows=${checkedRows} maxΔ=${maxDelta.toExponential(2)}`);
       expect(checkedNodes).toBeGreaterThan(0);
       expect(checkedRows).toBeGreaterThan(0);
-      expect(maxDelta).toBeLessThan(1e-9);
+      expect(maxDelta).toBe(0);
     });
   }
 });
@@ -3137,10 +3137,10 @@ describe('P2 — Rust engine_align_nodes == TS AlignNodes (per branch, both orie
       console.log(`[engine-alignnodes ${cse.name}] branches×2=${checked} pathMismatch=${pathMismatch} maxProbΔ=${maxProbΔ.toExponential(2)} maxFwdΔ=${maxFwdΔ.toExponential(2)} revΔ(vsTS)=${maxRevΔ.toExponential(2)} selfΔ(rev==sampler)=${maxSelfΔ.toExponential(2)}`);
       expect(checked).toBeGreaterThan(0);
       expect(pathMismatch).toBe(0);          // identical sampled state path (rng convention matches)
-      expect(maxProbΔ).toBeLessThan(1e-9);   // identical sampler density
-      expect(maxFwdΔ).toBeLessThan(1e-9);    // identical Forward marginal
-      expect(maxRevΔ).toBeLessThan(1e-9);    // reverse density matches TS logAlignNodesProb
-      expect(maxSelfΔ).toBeLessThan(1e-9);   // reverse density == sampler density (DB firewall)
+      expect(maxProbΔ).toBe(0);   // identical sampler density
+      expect(maxFwdΔ).toBe(0);    // identical Forward marginal
+      expect(maxRevΔ).toBe(0);    // reverse density matches TS logAlignNodesProb
+      expect(maxSelfΔ).toBeLessThan(1e-9);   // reverse density == sampler density (DB firewall) — inverse-transform identity (~1e-15, NOT bit-identical)
     });
   }
 });
@@ -3196,8 +3196,8 @@ describe('P2 — Rust engine_sample_paths == TS SamplePaths (+ reverse density)'
       console.log(`[engine-samplepaths ${cse.name}] branches=${out.paths.length} pathMismatch=${pathMismatch} logProbΔ=${logProbΔ.toExponential(2)} revΔ(vsTS)=${revΔ.toExponential(2)} selfΔ=${selfΔ.toExponential(2)}`);
       expect(out.paths.length).toBe(subtree.size);
       expect(pathMismatch).toBe(0);        // identical sampled state paths (GapTraceback rng convention)
-      expect(logProbΔ).toBeLessThan(1e-9); // identical total sampler density
-      expect(revΔ).toBeLessThan(1e-9);     // reverse density matches TS logSampledPathsProb
+      expect(logProbΔ).toBe(0); // identical total sampler density
+      expect(revΔ).toBe(0);     // reverse density matches TS logSampledPathsProb
       expect(selfΔ).toBeLessThan(1e-9);    // reverse density == sampler density
     });
   }
@@ -3268,7 +3268,7 @@ describe('P2 — Rust engine alignBranch chain == real runMCMC (--weight-branch)
       console.log(`[engine-alignbranch ${cse.name}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);        // every move is alignBranch (matches the runner)
       expect(accMismatch).toBe(0);       // every accept decision matches
-      expect(maxHR).toBeLessThan(1e-9);  // the augmented-MH logHR matches to ULP
+      expect(maxHR).toBe(0);  // the augmented-MH logHR matches to ULP
       expect(pwMismatch).toBe(0);        // the final MSA (every branch's pairwise) is identical
       expect(nAcc).toBeGreaterThan(0);   // the Gibbs move actually fires + accepts
     });
@@ -3326,7 +3326,7 @@ describe('P2 — Rust triad kernel == TS (TriadElim / Forward-traceback / Restor
     // eslint-disable-next-line no-console
     console.log(`[triad-fwd-tb] tsPath=[${ts.path}] rustPath=[${rust.path}] logProbΔ=${Math.abs(ts.logProb - rust.logProb).toExponential(2)}`);
     expect(rust.path).toEqual(ts.path);                       // identical reduced triad path
-    expect(Math.abs(rust.logProb - ts.logProb)).toBeLessThan(1e-9);
+    expect(Math.abs(rust.logProb - ts.logProb)).toBe(0);
   });
 
   test('D: triad_restore_null_state path + logProb bit-identical to TS (same seed)', () => {
@@ -3341,7 +3341,7 @@ describe('P2 — Rust triad kernel == TS (TriadElim / Forward-traceback / Restor
     // eslint-disable-next-line no-console
     console.log(`[triad-restore] tsLen=${ts.path.length} rustLen=${rust.path.length} logProbΔ=${Math.abs(ts.logProb - rust.logProb).toExponential(2)}`);
     expect(rust.path).toEqual(ts.path);
-    expect(Math.abs(rust.logProb - ts.logProb)).toBeLessThan(1e-9);
+    expect(Math.abs(rust.logProb - ts.logProb)).toBe(0);
   });
 });
 
@@ -3397,9 +3397,9 @@ describe('P2 — Rust sample_midpoint_core == TS SampleMidpoint (per branch, + r
       expect(branches).toBeGreaterThan(0);
       expect(phiMismatch).toBe(0);       // identical split paths (triad-then-restore draw order matches)
       expect(seqMismatch).toBe(0);
-      expect(maxLogΔ).toBeLessThan(1e-9);
-      expect(maxRevΔ).toBeLessThan(1e-9); // reverse density matches TS logSampledMidpointPathProb
-      expect(maxSelfΔ).toBeLessThan(1e-9);// reverse density == sampler density (inverse identity)
+      expect(maxLogΔ).toBe(0);
+      expect(maxRevΔ).toBe(0); // reverse density matches TS logSampledMidpointPathProb
+      expect(maxSelfΔ).toBeLessThan(1e-9);// reverse density == sampler density (inverse identity) — ~1e-15, NOT bit-identical
     });
   }
 });
@@ -3469,7 +3469,7 @@ describe('P2 — Rust engine alignNode chain == real runMCMC (--weight-node)', (
       console.log(`[engine-alignnode ${cse.name}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);        // every move is alignNode
       expect(accMismatch).toBe(0);       // every accept decision matches the runner (incl. rejections)
-      expect(maxHR).toBeLessThan(1e-9);  // the augmented-MH logHR matches to ULP
+      expect(maxHR).toBe(0);  // the augmented-MH logHR matches to ULP
       expect(pwMismatch).toBe(0);        // the final MSA (every branch's pairwise) is identical
       // Accepts are a property of the fixture+seed, not the parity: the small DNA fixture rejects
       // all 40 (TS agrees — accMismatch=0), while the protein fixture accepts some — proving the
@@ -3593,7 +3593,7 @@ describe('P2 — Rust engine alignSubtree chain == real runMCMC (--weight-subtre
       console.log(`[engine-alignsubtree ${cse.name}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} finiteHR=${finiteHR} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(pwMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0);   // NON-VACUITY guard: the move must actually ACCEPT (else
                                          // accMismatch=0 is trivially met by both sides rejecting).
@@ -3742,7 +3742,7 @@ describe('P2 — Rust prune_graft_forward == TS pruneGraftForward (SPR breakdown
       console.log(`[engine-pgforward ${cse.name}] valid=${nValid} invalid=${nInvalid} mismatch=${mismatch} maxDensityΔ=${maxDensityD.toExponential(2)} maxLLΔ=${maxLLD.toExponential(2)} maxLenΔ=${maxLenD.toExponential(2)} branchMismatch=${branchMismatch} pwMismatch=${pwMismatch}`);
       expect(mismatch).toBe(0);
       expect(nValid).toBeGreaterThan(0);
-      expect(maxDensityD).toBeLessThan(1e-9);
+      expect(maxDensityD).toBe(0);
       expect(maxLLD).toBeLessThan(1e-6);
       expect(maxLenD).toBeLessThan(1e-12);
       expect(branchMismatch).toBe(0);
@@ -3832,9 +3832,9 @@ describe('P2 — Rust engine pruneGraft chain == real runMCMC (--weight-pg, cap 
       console.log(`[engine-prunegraft ${cse.name}] N=${N} pg=${nPG} pgAccepted=${nAccPG} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-6);          // logSub ~1e-9 propagated through the MTM weights
+      expect(maxHR).toBe(0);          // logSub ~1e-9 propagated through the MTM weights
       expect(branchMismatch).toBe(0);            // final topology (branch-key SET) identical
-      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxBL).toBe(0);
       expect(pwMismatch).toBe(0);                // final MSA identical
       expect(nPG).toBeGreaterThan(0);            // pruneGraft actually fired
       // NON-VACUITY (B1): pruneGraft must actually ACCEPT (else the surgery + final-state parity
@@ -4427,7 +4427,7 @@ describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for
     console.log(`[engine-capbind] N=${N} lengthCapRejections=${result.lengthCapRejections} accMismatch=${accMismatch} tsAccepted=${nAcc} maxRateΔ=${maxRate.toExponential(2)} finalRates(rust)=${out.final_indel_rates.map(x=>x.toFixed(4))} (ts)=${tsRates.map(x=>x.toFixed(4))}`);
     expect(result.lengthCapRejections).toBeGreaterThan(0);  // the cap ACTUALLY bound in runMCMC
     expect(accMismatch).toBe(0);                            // Rust freezes the SAME moves (incl. indel — A1)
-    expect(maxRate).toBeLessThan(1e-9);                     // A1: [λ,μ,r] frozen on BOTH (not just TS)
+    expect(maxRate).toBe(0);                     // A1: [λ,μ,r] frozen on BOTH (not just TS)
   });
 
   // B4-reattach (review-gate): the SAME binding-cap discipline for reattachMtm specifically — the
@@ -4550,7 +4550,7 @@ describe('P2 (D5.2) — Rust prune_graft_align_forward == TS pruneGraftAlignForw
       console.log(`[engine-pgaforward ${cse.name}] valid=${nValid} invalid=${nInvalid} mismatch=${mismatch} maxDensityΔ=${maxDensityD.toExponential(2)} maxLLΔ=${maxLLD.toExponential(2)} maxLenΔ=${maxLenD.toExponential(2)} branchMismatch=${branchMismatch} pwMismatch=${pwMismatch}`);
       expect(mismatch).toBe(0);
       expect(nValid).toBeGreaterThan(0);
-      expect(maxDensityD).toBeLessThan(1e-9);
+      expect(maxDensityD).toBe(0);
       expect(maxLLD).toBeLessThan(1e-6);
       expect(maxLenD).toBeLessThan(1e-12);
       expect(branchMismatch).toBe(0);
@@ -4675,9 +4675,9 @@ describe('P2 (D5.3) — Rust reattachMtm chain == real runMCMC (UNIFORM-attach c
       console.log(`[engine-reattachmtm ${cse.name}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-6);
+      expect(maxHR).toBe(0);
       expect(branchMismatch).toBe(0);
-      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxBL).toBe(0);
       expect(pwMismatch).toBe(0);
       // NON-VACUITY: protein accepts (>0) AND rejects (<N) both happen ⇒ accMismatch=0 pins BOTH the
       // accept and the reject decision.  DNA-4 rejects heavily (few edges / weak signal) — the reject
@@ -4745,7 +4745,7 @@ describe('P2 (D3) — Rust engine_carried_clv_score_edge == TS scoreEdge (likeli
       // eslint-disable-next-line no-console
       console.log(`[engine-carried-clv ${cse.name}] nFinite=${nFinite} nBothInf=${nBothInf} maxAbsErr=${maxAbsErr.toExponential(2)}`);
       expect(nFinite).toBeGreaterThan(5);      // the fixture actually exercises the scorer
-      expect(maxAbsErr).toBeLessThan(1e-9);    // exact peel; 0 where all rooted nodes ≤2 children
+      expect(maxAbsErr).toBe(0);    // exact peel; 0 where all rooted nodes ≤2 children
     });
   }
 });
@@ -4825,7 +4825,7 @@ describe('P2 (D3 × mixture) — Rust engine_carried_clv_score_edge_mix == TS sc
         // eslint-disable-next-line no-console
         console.log(`[engine-carried-clv-mix ${mc.label} ${cse.name}] nFinite=${nFinite} nBothInf=${nBothInf} maxAbsErr=${maxAbsErr.toExponential(2)}`);
         expect(nFinite).toBeGreaterThan(5);
-        expect(maxAbsErr).toBeLessThan(1e-9);    // block-aware carried peel matches TS's blocky scoreEdge
+        expect(maxAbsErr).toBe(0);    // block-aware carried peel matches TS's blocky scoreEdge
       });
     }
   }
@@ -4905,9 +4905,9 @@ describe('P2 (D3) — Rust reattachMtm LIKELIHOOD-attach chain == real runMCMC (
       console.log(`[engine-reattach-likelihood ${cse.name}] N=${N} β=${BETA} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHRΔ.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);       // likelihood SELECTION + accept decision bit-match (incl. finite-XOR)
-      expect(maxHRΔ).toBeLessThan(1e-6);  // logHR (selection density + w_z + logAttach) machine-precision, no sub-flip bias
+      expect(maxHRΔ).toBe(0);  // logHR (selection density + w_z + logAttach) machine-precision, no sub-flip bias
       expect(branchMismatch).toBe(0);
-      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxBL).toBe(0);
       expect(pwMismatch).toBe(0);        // final MSA bit-identical
       if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);
       expect(nAcc).toBeLessThan(N);
@@ -4980,9 +4980,9 @@ describe('P2 (D3) — Rust pruneGraft LIKELIHOOD-attach chain == real runMCMC', 
       console.log(`[engine-pg-likelihood ${cse.name}] N=${N} β=${BETA} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHRΔ.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHRΔ).toBeLessThan(1e-6);   // logHR machine-precision, no sub-flip bias (D5.3 rigor)
+      expect(maxHRΔ).toBe(0);   // logHR machine-precision, no sub-flip bias (D5.3 rigor)
       expect(branchMismatch).toBe(0);
-      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxBL).toBe(0);
       expect(pwMismatch).toBe(0);
       if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);   // non-vacuity: likelihood PG accepts
       expect(nAcc).toBeLessThan(N);
@@ -5071,9 +5071,9 @@ describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=
         console.log(`[engine-${v.move} ${cse.name}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHRΔ.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch}`);
         expect(mtMismatch).toBe(0);
         expect(accMismatch).toBe(0);
-        expect(maxHRΔ).toBeLessThan(1e-6);
+        expect(maxHRΔ).toBe(0);
         expect(branchMismatch).toBe(0);
-        expect(maxBL).toBeLessThan(1e-9);
+        expect(maxBL).toBe(0);
         expect(pwMismatch).toBe(0);
         if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);   // real interchanges accept
       });
@@ -5171,9 +5171,9 @@ describe('§X5a (reattach-family CLI moves) — SPRA / slideNode / slideNodeAlig
         console.log(`[engine-${v.move} ${cse.name}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHRΔ.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch}`);
         expect(mtMismatch).toBe(0);
         expect(accMismatch).toBe(0);
-        expect(maxHRΔ).toBeLessThan(1e-6);
+        expect(maxHRΔ).toBe(0);
         expect(branchMismatch).toBe(0);
-        expect(maxBL).toBeLessThan(1e-9);
+        expect(maxBL).toBe(0);
         expect(pwMismatch).toBe(0);
         if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);   // non-vacuity: the move accepts
       });
@@ -5471,10 +5471,10 @@ describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selec
       console.log(`[engine-mixed ${cse.name}] N=${N} accepted=${nAcc} distinctMoves=${seen.size} [${[...seen].sort().join(',')}] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHRΔ.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} maxRateΔ=${maxRate.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);        // ★ selectMove interleaving bit-identical: SAME move each iter
       expect(accMismatch).toBe(0);
-      expect(maxHRΔ).toBeLessThan(1e-6);
+      expect(maxHRΔ).toBe(0);
       expect(branchMismatch).toBe(0);
-      expect(maxBL).toBeLessThan(1e-9);
-      expect(maxRate).toBeLessThan(1e-9); // indel [λ,μ,r] bit-identical (term-ops interleaved)
+      expect(maxBL).toBe(0);
+      expect(maxRate).toBe(0); // indel [λ,μ,r] bit-identical (term-ops interleaved)
       expect(pwMismatch).toBe(0);        // final MSA bit-identical
       expect(seen.size).toBeGreaterThanOrEqual(5);   // non-vacuity: many move types actually fired
       expect(nAcc).toBeGreaterThan(0);
@@ -5567,9 +5567,9 @@ describe('P2 (sampled +I+Γ × reattachMtm) — sample the mixture WHILE topolog
       console.log(`[engine-sampled-mix-topo ${cse.name}] N=${N} reattach=${nReattach} pInv=${nPInv} alpha=${nAlpha} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch} TS[p_inv,α]=[${tsPInv.toFixed(4)},${tsAlpha.toFixed(4)}]`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
-      expect(maxMix).toBeLessThan(1e-9);   // final sampled (p_inv, α) bit-identical
-      expect(maxBL).toBeLessThan(1e-9);    // final branch lengths bit-identical
+      expect(maxHR).toBe(0);
+      expect(maxMix).toBe(0);   // final sampled (p_inv, α) bit-identical
+      expect(maxBL).toBe(0);    // final branch lengths bit-identical
       expect(pwMismatch).toBe(0);          // final MSA bit-identical
       expect(nReattach).toBeGreaterThan(0);
       expect(nPInv).toBeGreaterThan(0);
@@ -5614,7 +5614,7 @@ describe('P2 (+I) — engine_log_sub_invariable == TS computeLogSub with +I (fix
       }
       // eslint-disable-next-line no-console
       console.log(`[engine-invariable ${cse.name}] maxErr=${maxErr.toExponential(2)}`);
-      expect(maxErr).toBeLessThan(1e-9);
+      expect(maxErr).toBe(0);
     });
   }
 });
@@ -5657,7 +5657,7 @@ describe('P2 (+Γ) — engine_log_sub_gamma == TS computeLogSub with +Γ / +I+G 
       }
       // eslint-disable-next-line no-console
       console.log(`[engine-gamma ${cse.name}] maxErr=${maxErr.toExponential(2)}`);
-      expect(maxErr).toBeLessThan(1e-9);
+      expect(maxErr).toBe(0);
     });
   }
 });
@@ -5845,9 +5845,9 @@ describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale
         `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} (ω,κ)=(${out.final_gy94![0].toFixed(3)},${out.final_gy94![1].toFixed(3)})`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
-      expect(maxParam).toBeLessThan(1e-9);
-      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
+      expect(maxParam).toBe(0);
+      expect(maxBL).toBe(0);
       expect(moved).toBeGreaterThan(1e-6); // ω/κ actually moved off the start (non-vacuous)
     });
   }
@@ -5935,10 +5935,10 @@ describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sam
         `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch} maxOmegaΔ=${maxOmega.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
       expect(mtMismatch).toBe(0);        // rng synced ⇒ selection bit-identical (carried-CLV attach scorer uses the codon Q)
       expect(accMismatch).toBe(0);       // every accept matches (edge-peel + realign-forward under the codon Q)
-      expect(maxHR).toBeLessThan(1e-9);  // per-move logHR bit-identical
+      expect(maxHR).toBe(0);  // per-move logHR bit-identical
       expect(pwMismatch).toBe(0);        // final MSA bit-identical (codon Q drives the align profile)
-      expect(maxBL).toBeLessThan(1e-9);
-      expect(maxOmega).toBeLessThan(1e-9);
+      expect(maxBL).toBe(0);
+      expect(maxOmega).toBe(0);
       expect(nReattach).toBeGreaterThan(0);
     });
   }
@@ -6019,7 +6019,7 @@ describe('§X2 (GY94 × minimal env) — reattachMtm(likelihood)+alignBranch co-
       expect(accMismatch).toBe(0);
       expect(maxHR).toBe(0);               // both fast paths OFF ⇒ exact peel; codon+minimal must be exact 0 (canary)
       expect(pwMismatch).toBe(0);
-      expect(maxOmega).toBeLessThan(1e-9);
+      expect(maxOmega).toBe(0);
       expect(nReattach).toBeGreaterThan(0);
     });
   }
@@ -6319,7 +6319,7 @@ describe('§27 (IUPAC chain) — reattachMtm(likelihood) / alignBranch on IUPAC 
       console.log(`[IUPAC-chain ${mv.name}] N=${N} ${mv.name}=${nMove} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(pwMismatch).toBe(0);
       expect(nMove).toBeGreaterThan(0);
     });
@@ -6450,7 +6450,7 @@ describe('§29 (Mode-2 foundation) — coalescent×strict-clock dated chain == r
     console.log(`[Mode2 chain] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} blMismatch=${blMismatch} tsNe=${tsNe.toFixed(6)} rustNe=${out.final_ne!.toFixed(6)}`);
     expect(mtMismatch).toBe(0);      // all term-ops ⇒ 'termOperator'
     expect(accMismatch).toBe(0);     // every accept decision matches (selection synced transitively)
-    expect(maxHR).toBeLessThan(1e-9);
+    expect(maxHR).toBe(0);
     expect(ntMismatch).toBe(0);      // final node ages bit-identical
     expect(crMismatch).toBe(0);      // final clock rates bit-identical
     expect(neMismatch).toBe(0);      // final Ne bit-identical (the Erlang neGibbs draw)
@@ -6826,7 +6826,7 @@ describe('§29 (Mode-2 × fixture matrix) — dated coalescent×strict-clock cha
       console.log(`[Mode2 matrix ${cse.name}] N=${N} internal=${nInternal} accepted=${nAcc} nodeHeight=${nNodeHeight} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} blMismatch=${blMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(neMismatch).toBe(0);
@@ -6956,7 +6956,7 @@ describe('§29 (Mode-2 × UCLN) — dated coalescent×UCLN-clock chain (nodeHeig
       console.log(`[Mode2 UCLN ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} distinctRates=${crVaried} neMismatch=${neMismatch} blMismatch=${blMismatch}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(neMismatch).toBe(0);
@@ -7892,7 +7892,7 @@ describe('§29 (Mode-2 × Yule) — dated Yule×strict-clock chain over 4/6/8-ta
       console.log(`[Mode2 Yule ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} lambdaMismatch=${lambdaMismatch} blMismatch=${blMismatch} tsLambda=${tsLambda.toFixed(6)} rustLambda=${out.final_tree_prior_params[0].toFixed(6)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(lambdaMismatch).toBe(0); // the Erlang λ-Gibbs draw bit-identical
@@ -8026,7 +8026,7 @@ describe('§29 (Mode-2 × growth-exp) — dated exp-growth-coalescent×strict ch
       console.log(`[Mode2 growthExp ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} ne0Mismatch=${ne0Mismatch} gMismatch=${gMismatch} blMismatch=${blMismatch} tsNe0=${tsNe0.toFixed(6)} tsG=${tsG.toFixed(6)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(ne0Mismatch).toBe(0); // the exp-growth Ne0-Gibbs (Erlang, conditions on B(g)) bit-identical
@@ -8164,7 +8164,7 @@ describe('§29 (Mode-2 × growth-logistic) — dated logistic-growth-coalescent�
       console.log(`[Mode2 growthLog ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} n0Mismatch=${n0Mismatch} kMismatch=${kMismatch} gMismatch=${gMismatch} blMismatch=${blMismatch} tsN0=${tsN0.toFixed(6)} tsK=${tsK.toFixed(6)} tsG=${tsG.toFixed(6)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(n0Mismatch).toBe(0); // the N0 multiplicative slide bit-identical
@@ -8299,7 +8299,7 @@ describe('§29 (Mode-2 × crBD) — dated constant-rate-birth-death×strict chai
       console.log(`[Mode2 crBD ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} dMismatch=${dMismatch} epsMismatch=${epsMismatch} blMismatch=${blMismatch} tsD=${tsD.toFixed(6)} tsEps=${tsEps.toFixed(6)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(dMismatch).toBe(0);   // the multiplicative d-slide bit-identical
@@ -8448,7 +8448,7 @@ describe('§29 (Mode-2 × FBD) — dated fossilised-birth-death×strict chain (S
       console.log(`[Mode2 FBD ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} dMismatch=${dMismatch} epsMismatch=${epsMismatch} psiMismatch=${psiMismatch} blMismatch=${blMismatch} tsD=${tsD.toFixed(6)} tsEps=${tsEps.toFixed(6)} tsPsi=${tsPsi.toFixed(6)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(dMismatch).toBe(0);
@@ -8907,7 +8907,7 @@ describe('§29 (Mode-2 × tip-date) — dated coalescent×strict + tip-date-unce
       console.log(`[Mode2 tipDate ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} blMismatch=${blMismatch} tipDateFires=${tsCode34} leafMoved=${leafMoved}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);   // final node ages (incl. moved leaf ages) bit-identical
       expect(crMismatch).toBe(0);
       expect(neMismatch).toBe(0);
@@ -9041,7 +9041,7 @@ describe('§29 (Mode-2 × calibration) — dated coalescent×strict + node-age c
       console.log(`[Mode2 calib ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} blMismatch=${blMismatch} rootMoved=${rootFinal !== rootInit}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(neMismatch).toBe(0);
@@ -9187,7 +9187,7 @@ describe('§29 (Mode-2 × HD calibration) — fixed-Ne coalescent×strict + root
       console.log(`[Mode2 HDcalib ${cse.name}] N=${N} accepted=${nAcc} cherry=${JSON.stringify(cherryNames)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} blMismatch=${blMismatch} rootMoved=${rootMoved}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(blMismatch).toBe(0);
@@ -9337,7 +9337,7 @@ describe('§29 (Mode-2 × BDSKY) — dated birth-death-skyline×strict chain (L=
       console.log(`[Mode2 BDSKY ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} reMoved=${reMoved} tsRe=${JSON.stringify(tsRe.map(v => +v.toFixed(4)))} tsDelta=${tsDelta.toFixed(4)} tsS=${tsS.toFixed(4)}`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0);
       expect(crMismatch).toBe(0);
       expect(paramMismatch).toBe(0); // final Re[]/δ/s bit-identical
@@ -9453,7 +9453,7 @@ describe('§29 (Mode-2 × BDSKY ρ=0 + explicit-CT) — pure-serial dated BDSKY�
       let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
       // eslint-disable-next-line no-console
       console.log(`[Mode2 BDSKY ρ=0 ${cse.name}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch}`);
-      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBeLessThan(1e-9);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0);
     });
@@ -15079,7 +15079,7 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
       console.log(`[mixdom-B/2 ${cse.name}] N=${N} train=${nTrain} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch} psiMismatch=${psiMismatch} maxBLΔ=${maxBL.toExponential(2)} slotΔ[f=${maxFreq.toExponential(1)} e=${maxExch.toExponential(1)} i=${maxIndel.toExponential(1)} ν=${maxNu.toExponential(1)} κ=${maxKap.toExponential(1)}]`);
       expect(mtMismatch).toBe(0);
       expect(accMismatch).toBe(0);
-      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxHR).toBe(0);
       expect(pwMismatch).toBe(0);
       expect(psiMismatch).toBe(0);
       expect(maxBL).toBe(0);
