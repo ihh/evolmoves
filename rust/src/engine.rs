@@ -1472,6 +1472,93 @@ pub fn parse_site_omega_json(s: &str) -> Option<SiteOmegaResident> {
     serde_json::from_str::<SiteOmegaWire>(s).ok().map(|w| w.to_resident())
 }
 
+/// RASER per-site ν (FUBAR-on-ν) resident state (`--sample-raser-persite`).  The per-COLUMN-latent covarion
+/// override: owns a coord-key→ν-grid-cell map (`z_map`, resampled by reassignGibbs) + the grid mixture
+/// weights (`weights`, resampled by weightGibbs); the substitution factor is `Σ_col ColumnLogProb(col |
+/// Q^(z_col))` over a FIXED ν-grid of m·A COMPOUND (rate-class × residue) generators
+/// ([`crate::raser::build_raser_compound_q`]; cell 0 = ν=0 = static-rate).  The structural TWIN of
+/// [`SiteOmegaResident`] — the ONLY difference is the per-cell generator (compound vs GY94) + the m·A
+/// leaf-broadcast obs-table.  ν AND α are FIXED (NOT sampled) ⇒ the grid is static ⇒ only the two Gibbs
+/// ops (reassign + weight), NO slides (contrast the global `RaserModel`).  FIXED-alignment (z is
+/// column-keyed) — mutually exclusive with align/topology (guarded in `new`); the m rate classes live
+/// INSIDE the compound ⇒ a folded +Γ sub-mixture would double-count (asserted trivial in `new`, like RASER).
+/// NOT `Copy` (Vec/map fields).
+#[derive(Clone)]
+pub struct SiteNuResident {
+    pub grid_q: Vec<(Vec<f64>, Vec<f64>)>, // G precomputed compound (q [m·A² row-major], pi [m·A]) pairs
+    pub a: usize,                          // BASE alphabet size A (= base_pi.len()); drives the m·A obs-table
+    pub m: usize,                          // # Γ rate classes (compound size = m·A)
+    pub z_map: FxHashMap<String, usize>,   // coord-key → ν-grid cell (mutated by reassignGibbs); absent ⇒ 0
+    pub weights: Vec<f64>,                 // length G mixture weights (mutated by weightGibbs)
+    pub delta: f64,                        // Dirichlet prior concentration δ
+    pub leaf_names: Option<FxHashMap<Node, String>>, // name-primary coord-key canonicalization
+    pub w_reassign: f64,                   // reassignGibbs selection weight
+    pub w_weight: f64,                     // weightGibbs selection weight
+    pub subsample: f64,                    // reassign per-sweep column subsample (>=1 ⇒ all, no filter rng)
+}
+
+impl SiteNuResident {
+    /// The per-column ν-mixture log-sub reading the resident z-map (the SubFactor::SiteNu dispatch).  The
+    /// `obs_table` MUST be the m·A leaf-broadcast CSR (set in `EngineState::new`) so each leaf residue x
+    /// lights up `{k·A+x}` for all m rate classes — the compound peel (== the global RASER peel path).
+    fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
+        site_nu_log_sub_h(h, &self.grid_q, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
+    }
+    #[allow(dead_code)]
+    fn g(&self) -> usize {
+        self.grid_q.len()
+    }
+}
+
+/// JSON wire form of the RASER per-site config at the wasm boundary.  Empty string ⇒ `None`.  Carries the
+/// BASE (single-class) `base_q`/`base_pi` + `m`/`alpha`/`nu_grid`; `to_resident` builds the G compound
+/// generators ONCE via `build_raser_compound_q(base_q, base_pi, yang_gamma_rates(m,alpha), ν, [1/m;m])` —
+/// the EXACT pattern `RaserModel::compound` uses (uniform switch weights 1/m; α fixed, used only here).
+#[derive(serde::Deserialize)]
+pub struct SiteNuWire {
+    pub base_q: Vec<f64>,
+    pub base_pi: Vec<f64>,
+    pub m: usize,
+    pub alpha: f64,
+    pub nu_grid: Vec<f64>,
+    #[serde(default)]
+    pub z_map: Vec<(String, usize)>,       // seed (usually empty ⇒ all cell 0)
+    pub weights: Vec<f64>,                 // length G (usually uniform 1/G)
+    pub delta: f64,
+    #[serde(default)]
+    pub leaf_names: Vec<(Node, String)>,   // node→name (empty ⇒ id-order canonicalization)
+    pub w_reassign: f64,
+    pub w_weight: f64,
+    pub subsample: f64,
+}
+impl SiteNuWire {
+    pub fn to_resident(self) -> SiteNuResident {
+        let a = self.base_pi.len();
+        let rates = crate::gamma::yang_gamma_rates(self.m, self.alpha);
+        let sw = vec![1.0 / self.m as f64; self.m];
+        let grid_q: Vec<(Vec<f64>, Vec<f64>)> = self
+            .nu_grid
+            .iter()
+            .map(|&nu| crate::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, nu, &sw))
+            .collect();
+        SiteNuResident {
+            grid_q, a, m: self.m,
+            z_map: self.z_map.into_iter().collect(),
+            weights: self.weights, delta: self.delta,
+            leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
+            w_reassign: self.w_reassign, w_weight: self.w_weight, subsample: self.subsample,
+        }
+    }
+}
+
+/// Parse the wasm RASER-per-site JSON (`""` ⇒ `None`; malformed ⇒ also `None`).
+pub fn parse_site_nu_json(s: &str) -> Option<SiteNuResident> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<SiteNuWire>(s).ok().map(|w| w.to_resident())
+}
+
 /// branch-ω (PAML two-ratio branch model) resident state (`--branch-omega`).  The per-BRANCH
 /// generator-dispatch override (distinct from codon-site-ω's per-COLUMN latent): each branch is assigned
 /// to an ω-class — `fg_set` members ⇒ class 1 (foreground), all others ⇒ class 0 (background) — and that
@@ -4283,7 +4370,7 @@ fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut Mersenn
     // owner's SubFactor:: variant, NOT Folded{base q}; #86/#89A) + the resident indel_factor (ConstantZero for
     // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner
     // (gy94/gtr/raser/mutsel, q folded) + base TKF92 indel this is byte-identical to the old Folded{q}+Rates.
-    let new_ll = engine_likelihood(&hp, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll = engine_likelihood(&hp, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, None, q, pi, sub.mix), indel_factor, table, trait_ref);
     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
@@ -12763,6 +12850,174 @@ fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident, rng: &mut 
     }
 }
 
+// ============================ RASER per-site ν (`--sample-raser-persite`) ============================
+// Structural TWIN of codon-site-ω: the per-column ν-grid mixture + reassign/weight Gibbs, overriding the
+// substitution factor.  ONLY difference vs SiteOmega: the per-cell generator is the m·A COMPOUND
+// (rate-class × residue) `build_raser_compound_q(...)` (precomputed in the resident) instead of a GY94 Q,
+// and the peel uses the m·A leaf-broadcast obs-table.  ν/α are FIXED ⇒ only the two Gibbs ops.
+
+/// Per-column ν-mixture log-sub — the SiteNu analogue of `site_omega_log_sub_h`.  Reads the precomputed
+/// COMPOUND `grid_q` (`(q [m·A² row-major], pi [m·A])` per ν-cell); the `table` MUST be the m·A
+/// leaf-broadcast CSR so each leaf residue x lights `{k·A+x}` for all m rate classes (the compound peel).
+fn site_nu_log_sub_h(
+    h: &History, grid_q: &[(Vec<f64>, Vec<f64>)],
+    leaf_names: Option<&FxHashMap<Node, String>>, z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>,
+    table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() || grid_q.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    // Resolve the per-column grid cell (build_msa order).
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
+    // One Felsenstein-params set per grid cell from the precomputed COMPOUND (q, pi); all cells share
+    // n_nodes + the m·A compound size.
+    let mut grids = Vec::with_capacity(grid_q.len());
+    let mut a = 0usize;
+    for (q, pi) in grid_q {
+        a = pi.len(); // compound size m·A
+        grids.push(build_felsenstein_params(h, root, q, pi, table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let g = z_classes.get(i).copied().unwrap_or(0).min(grids.len() - 1);
+        let (params, branch) = &grids[g];
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// Value-gate entry (RASER-per-site): build the G compound generators from the BASE `base_q`/`base_pi` +
+/// `m`/`alpha`/`nu_grid`, peel over the m·A leaf-broadcast CSR with a z-ARRAY (build_msa order) — for a
+/// bit-identity check vs the TS `raserPerSitePrior` `subOverride`.
+pub fn site_nu_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], m: usize, alpha: f64, nu_grid: &[f64], z_classes: &[usize]) -> f64 {
+    let rates = crate::gamma::yang_gamma_rates(m, alpha);
+    let sw = vec![1.0 / m as f64; m];
+    let grid_q: Vec<(Vec<f64>, Vec<f64>)> = nu_grid.iter().map(|&nu| crate::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw)).collect();
+    let (offsets, flat) = crate::raser::raser_obs_expansion_csr(m, base_pi.len());
+    let obs = ObsTable { offsets, flat };
+    site_nu_log_sub_h(&History::from_data(d), &grid_q, None, None, Some(z_classes), &obs)
+}
+
+/// RASER-per-site full-length-G occupancy counts `n_g` — port of `raser-persite.ts nuBlockSizes` (== the
+/// `omega_block_sizes` shape: build_msa order, coord-key → cell absent⇒0, INCLUDES zero-count cells for the
+/// Dirichlet posterior + the `Σ n_g·ln w_g` prior, drops `cell >= G`).
+fn nu_block_sizes(rs: &SiteNuResident, h: &History) -> Vec<usize> {
+    let g = rs.grid_q.len();
+    let mut n = vec![0usize; g];
+    if h.tree.is_empty() || g == 0 {
+        return n;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    for col in &msa {
+        let cell = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if cell < g {
+            n[cell] += 1;
+        }
+    }
+    n
+}
+
+/// RASER-per-site prior — port of `raserPerSitePrior` `logProb`: the Dirichlet(δ) density on the grid
+/// weights + the multinomial allocation `Σ_g n_g·ln w_g` (skip `n_g==0`).  Identical to `site_omega_log_prior`.
+/// Computed as the FULL sum (the #74 full-sumPrior rule) so a co-registered constant term cancels bit-exactly.
+fn site_nu_log_prior(rs: &SiteNuResident, h: &History) -> f64 {
+    let g = rs.grid_q.len();
+    let n = nu_block_sizes(rs, h);
+    let alpha = vec![rs.delta; g];
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    for gi in 0..g {
+        if n[gi] > 0 {
+            lp += n[gi] as f64 * rs.weights[gi].dln();
+        }
+    }
+    lp
+}
+
+/// RASER-per-site per-column reassignment sweep — port of `SiteNuReassignGibbsOperator.propose` (== the
+/// `site_omega_reassign_sweep` two-PHASE rng structure).  PHASE 1 subsample filter over ALL columns
+/// (build_msa order) FIRST (NO rng at `subsample >= 1`), PHASE 2 one `draw_categorical_log` per swept column
+/// (`logW_g = ln w_g + f_c(g)`); `f_c(g)` is the per-column per-cell Felsenstein log-prob over the COMPOUND
+/// ν-grid (precomputed grid_q + the m·A leaf-broadcast obs_table — MUST match the SubFactor::SiteNu peel).
+fn site_nu_reassign_sweep(h: &History, rs: &mut SiteNuResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() || rs.grid_q.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST, exactly as TS `ctx.msa.filter`.
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()] // subsample≥1 ⇒ TS `||` short-circuits ⇒ NO filter rng, sweep = all columns
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect() // 1 rng/col over ALL columns
+    };
+    // One Felsenstein-params set per grid cell from the precomputed COMPOUND pairs + the m·A obs_table.
+    let mut grids = Vec::with_capacity(rs.grid_q.len());
+    let mut a = 0usize;
+    for (q, pi) in &rs.grid_q {
+        a = pi.len();
+        grids.push(build_felsenstein_params(h, root, q, pi, obs_table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let log_w0: Vec<f64> = rs.weights.iter().map(|&w| w.dln()).collect();
+    let g_count = rs.grid_q.len();
+    // PHASE 2 — one categorical draw per swept column (build_msa order).
+    for (i, col) in msa.iter().enumerate() {
+        if !swept[i] {
+            continue;
+        }
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let mut log_w = vec![0.0f64; g_count];
+        for (g, gp) in grids.iter().enumerate() {
+            let (params, branch) = gp;
+            log_w[g] = log_w0[g] + column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        let cell = draw_categorical_log(&log_w, rng);
+        rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}
+
 /// Categorical draw from LOG-weights — port of `codon-site-omega.ts drawCategoricalLog` (the
 /// reassign-Gibbs full-conditional sampler; the #1 rng-desync risk for codon-site-ω).  Normalise via
 /// `log_sum_exp`, then subtract each probability from ONE uniform draw, returning the first index whose
@@ -14661,6 +14916,10 @@ enum SubFactor<'a> {
     /// `fSub` (profile-mixture singleton peel) + `fCoupExcess` (pair pPmarg − Σ singletons) under the FIXED
     /// partition (the TS `clusterAwareSubstitutionLogL`; §A1 Inc 2).
     TkfDp(&'a TkfDpResident),
+    /// RASER per-site ν (`--sample-raser-persite`): the per-COLUMN ν-mixture override — `Σ_col ColumnLogProb(col |
+    /// Q^(z_col))` over the FIXED ν-grid of m·A COMPOUND generators, reading the resident's coord-key→cell z-map
+    /// (the TS `raserPerSitePrior` subOverride).  Twin of SiteOmega; `table` is the m·A leaf-broadcast CSR.
+    SiteNu(&'a SiteNuResident),
 }
 impl SubFactor<'_> {
     #[inline]
@@ -14675,6 +14934,7 @@ impl SubFactor<'_> {
             SubFactor::Partition(rs) => rs.log_sub(h, table),
             SubFactor::CMixture(rs) => rs.log_sub(h, table),
             SubFactor::TkfDp(rs) => rs.log_sub(h), // cap-2 cluster-aware sub (table unused — profile mixture, canonical residues)
+            SubFactor::SiteNu(rs) => rs.log_sub(h, table),
         }
     }
 }
@@ -14685,17 +14945,18 @@ impl SubFactor<'_> {
 #[inline]
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, cmix: Option<&'a CMixtureResident>, tkfdp: Option<&'a TkfDpResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
-    match (so, bo, bso, mss, cat, part, cmix, tkfdp) {
-        (Some(rs), _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
-        (_, Some(rs), _, _, _, _, _, _) => SubFactor::BranchOmega(rs),
-        (_, _, Some(rs), _, _, _, _, _) => SubFactor::BranchSiteOmega(rs),
-        (_, _, _, Some(rs), _, _, _, _) => SubFactor::MutSelSites(rs),
-        (_, _, _, _, Some(rs), _, _, _) => SubFactor::Cat(rs),
-        (_, _, _, _, _, Some(rs), _, _) => SubFactor::Partition(rs),
-        (_, _, _, _, _, _, Some(rs), _) => SubFactor::CMixture(rs),
-        (_, _, _, _, _, _, _, Some(rs)) => SubFactor::TkfDp(rs),
-        (None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
+fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, cmix: Option<&'a CMixtureResident>, tkfdp: Option<&'a TkfDpResident>, sn: Option<&'a SiteNuResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
+    match (so, bo, bso, mss, cat, part, cmix, tkfdp, sn) {
+        (Some(rs), _, _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
+        (_, Some(rs), _, _, _, _, _, _, _) => SubFactor::BranchOmega(rs),
+        (_, _, Some(rs), _, _, _, _, _, _) => SubFactor::BranchSiteOmega(rs),
+        (_, _, _, Some(rs), _, _, _, _, _) => SubFactor::MutSelSites(rs),
+        (_, _, _, _, Some(rs), _, _, _, _) => SubFactor::Cat(rs),
+        (_, _, _, _, _, Some(rs), _, _, _) => SubFactor::Partition(rs),
+        (_, _, _, _, _, _, Some(rs), _, _) => SubFactor::CMixture(rs),
+        (_, _, _, _, _, _, _, Some(rs), _) => SubFactor::TkfDp(rs),
+        (_, _, _, _, _, _, _, _, Some(rs)) => SubFactor::SiteNu(rs),
+        (None, None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
     }
 }
 
@@ -15167,7 +15428,7 @@ fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, tkfdp: Option<&TkfDpResident>, owner_prior: f64,
+    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, tkfdp: Option<&TkfDpResident>, site_nu: Option<&SiteNuResident>, owner_prior: f64,
     trait_ref: Option<&TraitModel>) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
@@ -15183,7 +15444,7 @@ fn apply_score_accept(
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
-    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, cmix, tkfdp, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, cmix, tkfdp, site_nu, q, pi, sub.mix), indel_factor, table, trait_ref);
     let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -17103,6 +17364,9 @@ pub struct MoveChainOut {
     /// reassign/weight Gibbs; `None` when the site-ω sampler is off) — for parity vs the runner's
     /// `site.omegaClass` StringMap + `siteOmega.weights`.
     pub final_site_omega: Option<(Vec<(String, usize)>, Vec<f64>)>,
+    /// The final resident RASER-per-site ν z-map (sorted coord-key→cell) + grid weights (`None` when the
+    /// raserPerSite sampler is off) — for parity vs the runner's `site.nuClass` StringMap + `siteNu.weights`.
+    pub final_site_nu: Option<(Vec<(String, usize)>, Vec<f64>)>,
     /// The final resident branch-ω per-class ω vector (mutated by the ClassOmegaSlide ops; `None` when the
     /// branch-ω sampler is off) — for parity vs the runner's `branchSub.classParams` slot.
     pub final_branch_omega: Option<Vec<f64>>,
@@ -17860,6 +18124,12 @@ pub struct EngineState {
     /// the `tkfdp` sub-object of x5_json.  `None` ⇒ no TkfDp factor ⇒ byte-identical.  Mutually exclusive with
     /// the other substitution owners.
     tkfdp: Option<TkfDpResident>,
+    /// RASER per-site ν (`--sample-raser-persite`): the per-COLUMN ν-grid mixture OWNER (twin of
+    /// codon-site-ω); the compound ν-grid is static (ν/α fixed), only reassignGibbs(112) + weightGibbs(113)
+    /// run.  FIXED-alignment ⇒ align/topology guarded off; the m rate classes live INSIDE the compound ⇒
+    /// a folded +Γ sub-mixture is refused.  Mutually exclusive with the other substitution owners; drives
+    /// the m·A leaf-broadcast obs_table.  `None` ⇒ pre-RASER-per-site (byte-identical).
+    site_nu: Option<SiteNuResident>,
     /// §I1 runner R2 — thinning interval (TS `config.thinning ?? 1`, iterations) + burn-in (TS
     /// `config.burnIn ?? 0`, iterations).  Read by the `engine_move_chain` recording loop to emit the
     /// thinned LL/prior series + burn_in_records.  (1, 0) ⇒ thinned == per-iter ⇒ byte-identical.
@@ -17926,6 +18196,7 @@ impl EngineState {
         partition: Option<PartitionResident>,
         cmixture: Option<CMixtureResident>,
         mut mixdom_term: Option<MixDomResident>,
+        site_nu: Option<SiteNuResident>,
     ) -> Self {
         // §X5: SPRA / slideNode / slideNodeAlign / sliceBranch config (empty JSON ⇒ all 0 / defaults).
         let mut x5 = parse_x5(x5_json);
@@ -17949,8 +18220,22 @@ impl EngineState {
              diverge). Deferred-by-name (§X5b); GTR/base/codon-base are folded ⇒ supported. Use \
              treeScale/branchSlide for branch-length moves under those models."
         );
-        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some(), mixdom_term.is_some()].iter().filter(|&&b| b).count();
-        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture / mixdom are mutually exclusive (all own the substitution generator)");
+        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some(), mixdom_term.is_some(), site_nu.is_some()].iter().filter(|&&b| b).count();
+        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture / mixdom / site_nu are mutually exclusive (all own the substitution generator)");
+        if site_nu.is_some() {
+            // RASER per-site ν is FIXED-alignment (the per-column z is coord-keyed) ⇒ align/topology refused
+            // (loud, not silent) — exactly the codon-site-ω / MutSel-sites guard.  The m rate classes live
+            // INSIDE the m·A compound, so a folded +Γ sub-mixture would double-count ⇒ `sub.mix` must be trivial
+            // (the RASER guard).
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
+            assert!(
+                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && !m2_dated_topo,
+                "engine: RASER per-site ν is FIXED-alignment (column-keyed z-map) — align/topology moves not wired. Use treeScale/branchSlide + siteNu.reassignGibbs/weightGibbs."
+            );
+            assert!(sub.mix.is_trivial(), "engine: RASER per-site ν owns the substitution factor — sub.mix must be trivial (the m rate classes are the compound rate-class axis, not a folded +Γ)");
+        }
         if let Some(bs) = branch_site_omega.as_ref() {
             // branch-site-ω is FIXED-topology (fg_set is topology-keyed).  By default it is ALSO FIXED-alignment
             // (the per-column z is coord-keyed); align/topology moves are refused (loud).  With --branch-site-
@@ -18131,6 +18416,10 @@ impl EngineState {
         let obs_table = if let Some(rs) = &raser {
             let (o, f) = crate::raser::raser_obs_expansion_csr(rs.m, rs.base_pi.len());
             ObsTable { offsets: o, flat: f }
+        } else if let Some(rs) = &site_nu {
+            // RASER per-site ν peels over the SAME m·A compound alphabet ⇒ the SAME m·A leaf-broadcast CSR.
+            let (o, f) = crate::raser::raser_obs_expansion_csr(rs.m, rs.a);
+            ObsTable { offsets: o, flat: f }
         } else {
             obs_table
         };
@@ -18191,7 +18480,7 @@ impl EngineState {
             } else {
                 IndelFactor::Rates { lambda, mu, r }
             };
-            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),&q_res, &pi_res, sub.mix);
+            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), &q_res, &pi_res, sub.mix);
             engine_likelihood(&history, &sf, &init_indel, &obs_table, trait_ref)
         };
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
@@ -18277,6 +18566,7 @@ impl EngineState {
             partition,
             cmixture,
             tkfdp,
+            site_nu,
             obs_table,
             mode2,
             mixdom_term,
@@ -18348,6 +18638,8 @@ impl EngineState {
             cmixture_log_prior(rs)
         } else if let Some(rs) = self.tkfdp.as_ref() {
             rs.owner_log_prior(&self.history) // cap-2 crp + Potts + α_z prior (the substitution-owner prior)
+        } else if let Some(rs) = self.site_nu.as_ref() {
+            site_nu_log_prior(rs, &self.history) // raserPerSite Dir(δ) weights + Σ n_g·ln w_g
         } else if let Some(ms) = self.mutsel.as_ref() {
             mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
         } else if let Some(rs) = self.raser.as_ref() {
@@ -18796,7 +19088,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -18858,6 +19150,13 @@ impl EngineState {
         // are `kind:'gibbs'`, but the runner reports `logHR = Δll + Δprior` in the trace (mcmc-runner.ts:4503
         // sets `p.logHR = logAccept` before the deterministic-accept kernelAccept).  Codes 65/66.
         let (has_site_omega, w_reassign_so, w_weight_so) = match site_omega {
+            Some(rs) => (true, rs.w_reassign, rs.w_weight),
+            None => (false, 0.0, 0.0),
+        };
+        // RASER per-site ν term-ops (`--sample-raser-persite`, subst owner, twin of codon-site-ω): reassignGibbs
+        // (pool order FIRST — the raserPerSitePrior term's operator[0]) then weightGibbs.  Both `kind:'gibbs'`;
+        // the runner reports `logHR = Δll + Δprior` in the trace.  Codes 112 (reassignGibbs) / 113 (weightGibbs).
+        let (has_site_nu, w_reassign_sn, w_weight_sn) = match site_nu {
             Some(rs) => (true, rs.w_reassign, rs.w_weight),
             None => (false, 0.0, 0.0),
         };
@@ -18926,6 +19225,8 @@ impl EngineState {
             cmixture_log_prior(rs)
         } else if let Some(rs) = tkfdp.as_ref() {
             rs.owner_log_prior(history) // cap-2 crp + Potts + α_z prior (the substitution-owner prior)
+        } else if let Some(rs) = site_nu.as_ref() {
+            site_nu_log_prior(rs, history) // raserPerSite Dir(δ) weights + Σ n_g·ln w_g (KEEP IN SYNC with log_prior_full)
         } else if let Some(ms) = mutsel.as_ref() {
             mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
         } else if let Some(rs) = raser.as_ref() {
@@ -19087,6 +19388,13 @@ impl EngineState {
             // (subst owner, mutually exclusive with GY94/GTR/RASER/MutSel; pooling after them is harmless).
             term_axes.push((65, w_reassign_so));
             term_axes.push((66, w_weight_so));
+        }
+        if has_site_nu {
+            // reassignGibbs(112) BEFORE weightGibbs(113) — the raserPerSite term's operator[0]/[1] order
+            // (subst owner, mutually exclusive with all others; pooling position is harmless).  Pushing into
+            // term_axes folds these into `total` automatically (#74 — a new term-op needs BOTH arm + push).
+            term_axes.push((112, w_reassign_sn));
+            term_axes.push((113, w_weight_sn));
         }
         if has_branch_omega {
             // ClassOmegaSlide 0..C-1 — the branchOmega term's operator[0..C-1] order (one slide per ω-class,
@@ -19325,7 +19633,7 @@ impl EngineState {
                 return (0, la, acc);
             }
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),owner_prior, trait_model.as_ref());
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), owner_prior, trait_model.as_ref());
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -19341,7 +19649,7 @@ impl EngineState {
                         return (1, la, a);
                     }
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),owner_prior, trait_model.as_ref());
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), owner_prior, trait_model.as_ref());
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -19454,7 +19762,7 @@ impl EngineState {
                     IndelFactor::ConstantZero => IndelFactor::ConstantZero,
                     IndelFactor::Rates { .. } => IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr },
                 };
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
                 // matches TS's full flat `sumPrior(new) − sumPrior(cur)` (combined `--time-tree --sample-indel`).
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.
@@ -19828,6 +20136,36 @@ impl EngineState {
                 rs.weights = crate::block_gibbs::sample_dirichlet(&post, rng);
                 let new_prior_so = full_prior_from_param(e_prior + site_omega_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
                 (66, new_prior_so - cur_prior_so, true) // ΔLL=0 (w doesn't enter the sub override); cur_ll unchanged
+            }
+            112 => {
+                // reassignGibbs (raserPerSite SiteNuReassignGibbsOperator): per-column exact full-conditional
+                // `p(z_c=g) ∝ w_g·f_c(g)` over the FIXED ν-grid (m·A COMPOUND generators).  kind:'gibbs' ⇒
+                // deterministic accept; the runner reports `logHR = (newLL−curLL)+(newPrior−curPrior)`.  TWIN of
+                // arm 65 (site_omega) — the compound grid + the m·A leaf-broadcast obs_table are the only diff.
+                let rs = site_nu.as_mut().unwrap();
+                // FULL sumPrior (engine_prior[bl/indel] + own raserPerSite prior) — #74; engine_prior is
+                // z-INDEPENDENT (bl unchanged by the sweep) ⇒ cancels ⇒ byte-identical when bl/indel off.
+                let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner (task #83)
+                let cur_prior_sn = full_prior_from_param(e_prior + site_nu_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
+                site_nu_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
+                let new_ll = engine_likelihood(history, &SubFactor::SiteNu(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_prior_sn = full_prior_from_param(e_prior + site_nu_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
+                let log_hr = (new_ll - *cur_ll) + (new_prior_sn - cur_prior_sn);
+                *cur_ll = new_ll;
+                (112, log_hr, true)
+            }
+            113 => {
+                // weightGibbs (raserPerSite SiteNuWeightGibbsOperator): conjugate `w | z ~ Dir(δ + n)` (n =
+                // nu_block_sizes, full-G).  kind:'gibbs' ⇒ deterministic accept; the sub override is
+                // w-INDEPENDENT ⇒ ΔLL=0 exactly ⇒ reported logHR = Δ(raserPerSite prior).  TWIN of arm 66.
+                let rs = site_nu.as_mut().unwrap();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner (task #83)
+                let cur_prior_sn = full_prior_from_param(e_prior + site_nu_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
+                let n = nu_block_sizes(rs, history);
+                let post: Vec<f64> = n.iter().map(|&ng| rs.delta + ng as f64).collect();
+                rs.weights = crate::block_gibbs::sample_dirichlet(&post, rng);
+                let new_prior_sn = full_prior_from_param(e_prior + site_nu_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
+                (113, new_prior_sn - cur_prior_sn, true) // ΔLL=0 (w doesn't enter the sub override); cur_ll unchanged
             }
             bo_code if bo_code >= 67 && has_branch_omega => {
                 // branch-ω ClassOmegaSlide (code 67+c): multiplicative log-space RW MH on ω-class `c`:
@@ -20770,7 +21108,7 @@ impl EngineState {
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                     let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -21346,7 +21684,7 @@ impl EngineState {
                     // borrow: history.tree immut + history.branch_length mut).
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -21524,7 +21862,7 @@ impl EngineState {
                     let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                     if is_exch { tm.exch = new_vec; } else { tm.freq = new_vec; }
                     let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                     if accepted {
@@ -21548,7 +21886,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                 tm.rate = old * z.dexp();
                 let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = z + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -21571,7 +21909,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                 tm.indicators.as_mut().unwrap()[i] = if old_bit > 0 { 0 } else { 1 };
                 let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(),q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -21760,8 +22098,9 @@ pub fn engine_move_chain(
     partition: Option<PartitionResident>,
     cmixture: Option<CMixtureResident>,
     mixdom_term: Option<MixDomResident>,
+    site_nu: Option<SiteNuResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu);
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);
@@ -21880,6 +22219,11 @@ pub fn engine_move_chain(
         zm.sort_unstable();
         (zm, so.weights.clone())
     });
+    let final_site_nu = s.site_nu.as_ref().map(|sn| {
+        let mut zm: Vec<(String, usize)> = sn.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        zm.sort_unstable();
+        (zm, sn.weights.clone())
+    });
     let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.grid_omegas.clone());
     let final_branch_site_omega = s.branch_site_omega.as_ref().map(|bs| {
         let mut zm: Vec<(String, usize)> = bs.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
@@ -21949,7 +22293,7 @@ pub fn engine_move_chain(
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
