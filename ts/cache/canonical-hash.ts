@@ -148,7 +148,17 @@ export function canonicalizeTree(
     leafNames?: Map<Node, string>,
 ): Map<Node, number> {
     const adjacency = new Map<Node, Node[]>();
-    for (const bk of tree) {
+    // CANONICAL (content-derived) adjacency order: iterate the branches in SORTED BranchKey order, NOT the
+    // `Tree` Set's INSERTION order.  The post-order walk below pushes each node's children in adjacency-build
+    // order, so a Set-insertion-order build makes the canonical node numbering depend on HOW the history was
+    // built (the move sequence), not on its CONTENT — two runs reaching the same tree via different move orders
+    // then get different canonical ids ⇒ different coord-keys / cache hashes (a LEDGER-reproducibility bug).
+    // This is the SAME non-canonical-order class the #12 fix gave `computeDirectedTopology` (sort adjacency
+    // ascending); `canonicalizeTree` was never given the same treatment.  BranchKey = min·2²⁶+max sorts
+    // min-major/max-minor, matching the Rust engine's `canonicalize_tree` (which already sorts) ⇒ the engine
+    // was already content-derived, and sorting here makes TS match it (the #109 alignNode/alignSubtree-CAT
+    // multi-branch-realign divergence: the rebuilt history re-inserted edges in a different Set order).
+    for (const bk of [...tree].sort((a, b) => a - b)) {
         const [u, v] = parseBranch(bk);
         if (!adjacency.has(u)) adjacency.set(u, []);
         if (!adjacency.has(v)) adjacency.set(v, []);
