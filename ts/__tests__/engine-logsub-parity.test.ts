@@ -11832,6 +11832,63 @@ describe('P2 §A0-SiteNu — Rust engine full chain (treeScale+branchSlide+reass
       expect(wMoved).toBeGreaterThan(1e-6);  // weightGibbs moved the weights off uniform
     });
   }
+
+  // subsample < 1 — the reassign sweep's TWO-PHASE rng order (PHASE 1: one filter draw per column over ALL
+  // columns in build_msa order [TS `ctx.msa.filter(() => rng() < subsample)`]; PHASE 2: one categorical draw
+  // per surviving column).  This path consumes DIFFERENT rng than subsample=1 (which draws no filter rng), so
+  // it must be exercised to prove the engine's `swept` collection matches TS bit-for-bit (the codon-site-ω
+  // sibling has the same test).
+  test(`sim protein (6-taxon): reassignSubsample=0.5 (two-phase filter rng) matches runMCMC`, async () => {
+    const cse = SN_CASES[1];
+    const h0 = cse.hist();
+    const rm = cse.rm();
+    const base: TKF92Params = { sub: rm, indel: INDEL };
+    const nuGrid = defaultNuGrid(M);
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [raserPerSitePrior(base, { gammaK: M, gammaAlpha: ALPHA0, gridSize: M, reassignWeight: 1, weightUpdateWeight: 1, reassignSubsample: 0.5 })],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const { q, pi } = qFlatAndPi(rm);
+    const siteNuJson = JSON.stringify({
+      base_q: Array.from(q), base_pi: Array.from(pi), m: M, alpha: ALPHA0, nu_grid: nuGrid,
+      z_map: [], weights: new Array(M).fill(1 / M), delta: 1,
+      leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+      w_reassign: 1, w_weight: 1, subsample: 0.5,
+    });
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', siteNuJson)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_site_nu: [[string, number][], number[]] | null;
+    };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+    }
+    const tsZ = result.finalExtra.get(SITE_NU_CLASS_SLOT)!.value as Map<string, string>;
+    const engZ = new Map<string, number>(out.final_site_nu![0]);
+    let zMismatch = 0;
+    for (const k of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+      const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+      const ev = engZ.has(k) ? engZ.get(k)! : 0;
+      if (tv !== ev) zMismatch++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[engine-site-nu-sub0.5 ${cse.name}] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMismatch=${zMismatch}`);
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);       // two-phase filter rng bit-identical
+    expect(zMismatch).toBe(0);   // final z-map bit-identical under the subsampled sweep
+  });
 });
 
 // ============================================================================
