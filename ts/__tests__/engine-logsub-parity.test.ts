@@ -785,20 +785,20 @@ describe('P2 §I1-runner-R5a-2 — Rust --target-ess loop-stop (logL metric) == 
     test(`${cse.name}: targetEss stop + onDiagnostic snapshots bit-identical`, async () => {
       const h0 = cse.hist(); const rm = cse.rm();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const snaps: { samples: number; essLL: number; rHatLL: number; burnIn: number; postBurnIn: number }[] = [];
+      const snaps: { samples: number; essLL: number; rHatLL: number; essAlignment: number; essTopology: number; burnIn: number; postBurnIn: number }[] = [];
       const result = await runMCMC(h0, {
         seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
         moveWeights: { treeScale: 1, branchSlide: 1 }, priorTerms: [exponentialBranchLengthPrior(RATE)],
         thinning: 1, burnIn: 0, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1, skipSampledHistoriesStorage: true,
         targetESS: TARGET, essMetric: 'logL', essCheckIntervalSamples: CADENCE, essMinSamples: MINS,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        onDiagnostic: (s: any) => snaps.push({ samples: s.samples, essLL: s.essLL, rHatLL: s.rHatLL, burnIn: s.burnIn, postBurnIn: s.postBurnIn }),
+        onDiagnostic: (s: any) => snaps.push({ samples: s.samples, essLL: s.essLL, rHatLL: s.rHatLL, essAlignment: s.essAlignment, essTopology: s.essTopology, burnIn: s.burnIn, postBurnIn: s.postBurnIn }),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any) as unknown as { logLikelihoodThinned: number[]; stoppedReason?: string };
       const { q, pi } = qFlatAndPi(rm);
       const x5Json = JSON.stringify({ target_ess: TARGET, ess_metric: 'logL', ess_check_interval: CADENCE, ess_min_samples: MINS });
       const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
-        trace: { move_type: number }[]; log_likelihood_thinned: number[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number, number][];
+        trace: { move_type: number }[]; log_likelihood_thinned: number[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
       };
       // eslint-disable-next-line no-console
       console.log(`[I1-R5a2 ${cse.name}] eng stop=${out.stopped_reason} trace=${out.trace.length} thinned=${out.log_likelihood_thinned.length} checks=${out.ess_checks.length} | ts stop=${result.stoppedReason} thinned=${result.logLikelihoodThinned.length} snaps=${snaps.length}`);
@@ -810,11 +810,110 @@ describe('P2 §I1-runner-R5a-2 — Rust --target-ess loop-stop (logL metric) == 
       // The onDiagnostic snapshot series (the ESS checks up to + incl. the stop) bit-identical.
       expect(snaps.length).toBeGreaterThan(0);
       expect(out.ess_checks.length).toBe(snaps.length);
+      const nn = (v: number) => (Number.isNaN(v) ? null : v); // serde NaN → null
       for (let i = 0; i < snaps.length; i++) {
-        const [samples, essLL, rHatLL, burnIn, postBurnIn] = out.ess_checks[i];
+        const [samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn] = out.ess_checks[i];
         expect(samples).toBe(snaps[i].samples);
         expect(essLL).toBe(snaps[i].essLL);                                    // lugsail ESS bit-identical
-        expect(rHatLL).toBe(Number.isNaN(snaps[i].rHatLL) ? null : snaps[i].rHatLL);
+        expect(rHatLL).toBe(nn(snaps[i].rHatLL));
+        expect(essAlignment).toBe(nn(snaps[i].essAlignment));                  // null here (logL metric, no records)
+        expect(essTopology).toBe(nn(snaps[i].essTopology));
+        expect(burnIn).toBe(snaps[i].burnIn);
+        expect(postBurnIn).toBe(snaps[i].postBurnIn);
+      }
+    });
+  }
+});
+
+// §I1-runner-R5b — the STRUCTURE-metric `--target-ess` stop (essMetric:'alignment', the CLI DEFAULT) +
+// the structure-ESS snapshot.  alignBranch (Gibbs, ~100% accept) VARIES the alignment ⇒ essAlignment is a
+// real mixing signal; recordSampled on ⇒ the engine accumulates the per-sample HistSig feeding
+// `alignment_trace_ess` (= TS `alignmentTraceESS`, the §X4-validated distance_trace_ess over the Jaccard
+// aln distance).  Gate: engine's `ess_checks` (now the FULL snapshot incl. essAlignment/essTopology) +
+// stopped_reason + stop sample BIT-IDENTICAL to runMCMC {targetESS, essMetric:'alignment'}; the alignment
+// ESS path is non-vacuous (essAlignment finite at every check) and the stop fired early (trace.length < N).
+describe('P2 §I1-runner-R5b — Rust --target-ess loop-stop (alignment metric) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM engine_move_chain unavailable', () => {}); return; }
+  const SEED = 1234, RATE = 10, TARGET = 10, CADENCE = 20, MINS = 20, N = 600;
+  for (const cse of CASES) {
+    test(`${cse.name}: alignment-metric targetEss stop + structure-ESS snapshots bit-identical`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const snaps: { samples: number; essLL: number; rHatLL: number; essAlignment: number; essTopology: number; burnIn: number; postBurnIn: number }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1 }, priorTerms: [exponentialBranchLengthPrior(RATE)],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1, skipSampledHistoriesStorage: false,
+        targetESS: TARGET, essMetric: 'alignment', essCheckIntervalSamples: CADENCE, essMinSamples: MINS,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onDiagnostic: (s: any) => snaps.push({ samples: s.samples, essLL: s.essLL, rHatLL: s.rHatLL, essAlignment: s.essAlignment, essTopology: s.essTopology, burnIn: s.burnIn, postBurnIn: s.postBurnIn }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { logLikelihoodThinned: number[]; stoppedReason?: string };
+      const { q, pi } = qFlatAndPi(rm);
+      // onDiagnostic ⇒ TS alsoComputeAlignment=true ⇒ ess_also_compute_alignment:true (inert for the alignment metric).
+      const x5Json = JSON.stringify({ target_ess: TARGET, ess_metric: 'alignment', ess_check_interval: CADENCE, ess_min_samples: MINS, record_sampled: true, ess_also_compute_alignment: true });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        trace: { move_type: number }[]; log_likelihood_thinned: number[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
+      };
+      const nn = (v: number) => (Number.isNaN(v) ? null : v);
+      // eslint-disable-next-line no-console
+      console.log(`[I1-R5b ${cse.name}] eng stop=${out.stopped_reason} trace=${out.trace.length} checks=${out.ess_checks.length} essAln[0]=${out.ess_checks[0]?.[3]} | ts stop=${result.stoppedReason} snaps=${snaps.length} tsEssAln[0]=${snaps[0]?.essAlignment}`);
+      expect(out.stopped_reason).toBe(result.stoppedReason ?? null);          // stoppedReason matches
+      expect(out.ess_checks.length).toBe(snaps.length);
+      expect(snaps.length).toBeGreaterThan(0);
+      for (let i = 0; i < snaps.length; i++) {
+        const [samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn] = out.ess_checks[i];
+        expect(samples).toBe(snaps[i].samples);
+        expect(essLL).toBe(snaps[i].essLL);                                    // logL lugsail ESS bit-identical
+        expect(rHatLL).toBe(nn(snaps[i].rHatLL));
+        expect(essAlignment).toBe(nn(snaps[i].essAlignment));                  // ★ alignment trace-ESS bit-identical
+        expect(essTopology).toBe(nn(snaps[i].essTopology));                    // null (topology not tracked)
+        expect(burnIn).toBe(snaps[i].burnIn);
+        expect(postBurnIn).toBe(snaps[i].postBurnIn);
+      }
+      // Non-vacuity: the alignment-ESS path actually ran (essAlignment finite at the last check).
+      const lastAln = out.ess_checks[out.ess_checks.length - 1][3];
+      expect(lastAln).not.toBeNull();
+      expect(Number.isFinite(lastAln as number)).toBe(true);
+      // The stop fired early and at the SAME sample as TS.
+      expect(out.stopped_reason).toBe('targetESS');
+      expect(out.trace.length).toBeLessThan(N);
+      expect(out.log_likelihood_thinned.length).toBe(result.logLikelihoodThinned.length);
+    });
+    // Harden: an UNREACHABLE target (ESS is bounded by N) ⇒ NO stop ⇒ the FULL ~N/cadence check series runs,
+    // validating essAlignment bit-identity across MANY cadence points (a sample-count-dependent residual would
+    // surface here, where the single-check stop test can't see it).
+    test(`${cse.name}: no-stop full essAlignment series (unreachable target) bit-identical`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      const SERIES_N = 400, HIGH = 1e9;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const snaps: { samples: number; essAlignment: number; essLL: number; burnIn: number; postBurnIn: number }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: SERIES_N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1 }, priorTerms: [exponentialBranchLengthPrior(RATE)],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1, skipSampledHistoriesStorage: false,
+        targetESS: HIGH, essMetric: 'alignment', essCheckIntervalSamples: CADENCE, essMinSamples: MINS,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onDiagnostic: (s: any) => snaps.push({ samples: s.samples, essAlignment: s.essAlignment, essLL: s.essLL, burnIn: s.burnIn, postBurnIn: s.postBurnIn }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { stoppedReason?: string };
+      const { q, pi } = qFlatAndPi(rm);
+      const x5Json = JSON.stringify({ target_ess: HIGH, ess_metric: 'alignment', ess_check_interval: CADENCE, ess_min_samples: MINS, record_sampled: true, ess_also_compute_alignment: true });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, SERIES_N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        trace: { move_type: number }[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
+      };
+      // eslint-disable-next-line no-console
+      console.log(`[I1-R5b-series ${cse.name}] checks=${out.ess_checks.length}/${snaps.length} stop=${out.stopped_reason} ran=${out.trace.length}`);
+      expect(out.stopped_reason).toBe(null);                  // never reached ⇒ no stop
+      expect(out.trace.length).toBe(SERIES_N);                // ran the full N
+      expect(out.ess_checks.length).toBe(snaps.length);
+      expect(snaps.length).toBeGreaterThan(5);                // many cadence points
+      for (let i = 0; i < snaps.length; i++) {
+        const [samples, essLL, , essAlignment, , burnIn, postBurnIn] = out.ess_checks[i];
+        expect(samples).toBe(snaps[i].samples);
+        expect(essAlignment).toBe(Number.isNaN(snaps[i].essAlignment) ? null : snaps[i].essAlignment); // ★ alignment ESS bit-identical at every cadence
+        expect(essLL).toBe(snaps[i].essLL);
         expect(burnIn).toBe(snaps[i].burnIn);
         expect(postBurnIn).toBe(snaps[i].postBurnIn);
       }

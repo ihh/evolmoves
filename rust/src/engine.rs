@@ -16632,9 +16632,11 @@ pub struct MoveChainOut {
     /// (`Some("targetESS")` when the trace ESS reached the target and the chain broke early; `None` = ran
     /// the full N).  `ess_checks` = the per-cadence ESS snapshots (TS `onDiagnostic`): each
     /// `(samples, essLL, rHatLL, burnIn, postBurnIn)` from `trace_stop_ess_logl` (R5a-2 logL metric).
-    /// Empty + `None` unless `target_ess` is set ⇒ byte-identical by default.
+    /// Empty + `None` unless `target_ess` is set ⇒ byte-identical by default.  §I1 R5b: each snapshot is
+    /// `(samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn)` — the full TS onDiagnostic
+    /// snapshot (essAlignment/essTopology are NaN→null unless the metric or `alsoComputeAlignment` needs them).
     pub stopped_reason: Option<String>,
-    pub ess_checks: Vec<(usize, f64, f64, usize, usize)>,
+    pub ess_checks: Vec<(usize, f64, f64, f64, f64, usize, usize)>,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
@@ -17043,6 +17045,10 @@ struct X5Cfg {
     #[serde(default = "x5_alignment")] ess_metric: String,
     #[serde(default = "x5_fifty")] ess_check_interval: usize,
     #[serde(default = "x5_fifty")] ess_min_samples: usize,
+    // §I1 R5b — TS `alsoComputeAlignment: !!config.onDiagnostic`: force essAlignment into the ESS snapshot
+    // (for the onDiagnostic display) even when the stop tracks logL/topology.  Default false ⇒ essAlignment
+    // only computed when the METRIC needs it.
+    #[serde(default)] ess_also_compute_alignment: bool,
 }
 fn x5_one_usize() -> usize { 1 } // runner thinning default 1 (no thinning)
 fn x5_fifty() -> usize { 50 } // §I1 R5a-2 essCheckIntervalSamples / essMinSamples default (TS ?? 50)
@@ -17064,6 +17070,7 @@ impl Default for X5Cfg {
             ess_metric: "alignment".to_string(),
             ess_check_interval: 50,
             ess_min_samples: 50,
+            ess_also_compute_alignment: false,
         }
     }
 }
@@ -17403,6 +17410,8 @@ pub struct EngineState {
     ess_metric: String,
     ess_check_interval: usize,
     ess_min_samples: usize,
+    /// §I1 R5b — TS `alsoComputeAlignment` (= `!!onDiagnostic`): force essAlignment into the snapshot.
+    ess_also_compute_alignment: bool,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -17770,6 +17779,7 @@ impl EngineState {
             ess_metric: x5.ess_metric.clone(),
             ess_check_interval: x5.ess_check_interval,
             ess_min_samples: x5.ess_min_samples,
+            ess_also_compute_alignment: x5.ess_also_compute_alignment, // §I1 R5b
             local_envelope,
             // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
             adapt: parse_adapt(adapt_json, &[
@@ -18315,7 +18325,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -21293,9 +21303,17 @@ pub fn engine_move_chain(
     // (reset to 0; respects_length_cap increments it on each cap-caused rejection during the chain below).
     let mut per_iter_move_type: Vec<u8> = Vec::new();
     let mut per_iter_accepted: Vec<bool> = Vec::new();
-    // §I1 R5a-2 — hands-free --target-ess stop + the per-cadence ESS snapshot series.
+    // §I1 R5a-2/R5b — hands-free --target-ess stop + the per-cadence ESS snapshot series (full snapshot:
+    // samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn).
     let mut stopped_reason: Option<String> = None;
-    let mut ess_checks: Vec<(usize, f64, f64, usize, usize)> = Vec::new();
+    let mut ess_checks: Vec<(usize, f64, f64, f64, f64, usize, usize)> = Vec::new();
+    // §I1 R5b — the per-thinned-sample structure signatures (parallel to log_likelihood_thinned), accumulated
+    // ONLY when the ESS stop needs structure info (a structure metric, or TS alsoComputeAlignment) AND records
+    // are kept — mirroring TS `recordSampled ? sampledHistories : undefined`.  Empty ⇒ histPost empty ⇒ the
+    // structure metrics are NaN (the logL-only path, byte-identical to R5a-2).  Run-constant gate ⇒ sigs stay
+    // index-parallel to the thinned logL.
+    let need_ess_sigs = s.target_ess.is_some() && record_sampled && (s.ess_metric != "logL" || s.ess_also_compute_alignment);
+    let mut sampled_sigs: Vec<crate::trace_diag::HistSig> = Vec::new();
     LENGTH_CAP_REJ.with(|c| c.set(0));
     for iter in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -21321,17 +21339,25 @@ pub fn engine_move_chain(
                 if record_sampled {
                     sampled_histories.push(serialize_history_record(&s));
                 }
-                // §I1 R5a-2 — hands-free ESS check (TS mcmc-runner.ts:4725-4755, INSIDE the post-burn-in else,
-                // AFTER pushing the thinned sample).  Fires at `n >= ess_min_samples && n % ess_check_interval
-                // == 0` over the (bit-identical) thinned logL.  R5a-2 handles ess_metric == "logL" (essTarget =
-                // essLL via trace_stop_ess_logl); the alignment/topology/mixed structure metrics are R5b.
+                // §I1 R5b — the parallel structure signature (TS sampledHistories feeding the structure ESS),
+                // pushed BEFORE the ESS check so it includes the current thinned sample (TS pushes
+                // sampledHistories at mcmc-runner.ts:4714, before the check at :4725).
+                if need_ess_sigs {
+                    sampled_sigs.push(history_signature(&s.history));
+                }
+                // §I1 R5a-2/R5b — hands-free ESS check (TS mcmc-runner.ts:4725-4755, INSIDE the post-burn-in
+                // else, AFTER pushing the thinned sample).  Fires at `n >= ess_min_samples && n %
+                // ess_check_interval == 0` over the (bit-identical) thinned logL + sigs.  All four metrics
+                // (logL/alignment/topology/mixed) via trace_stop_ess; essTarget per metric drives the stop.
                 if let Some(target) = s.target_ess {
                     let nthin = log_likelihood_thinned.len();
-                    if nthin >= s.ess_min_samples && nthin % s.ess_check_interval == 0 && s.ess_metric == "logL" {
-                        let (ess_ll, r_hat_ll, b_in, p_bin) = crate::trace_diag::trace_stop_ess_logl(&log_likelihood_thinned);
-                        ess_checks.push((nthin, ess_ll, r_hat_ll, b_in, p_bin)); // TS onDiagnostic snapshot (logL)
-                        // essTarget = essLL; stop when finite && >= target (TS: Number.isFinite(essTarget) && >=).
-                        if ess_ll.is_finite() && ess_ll >= target {
+                    if nthin >= s.ess_min_samples && nthin % s.ess_check_interval == 0 {
+                        let (ess_ll, r_hat_ll, ess_aln, ess_topo, ess_target, b_in, p_bin) = crate::trace_diag::trace_stop_ess(
+                            &log_likelihood_thinned, &sampled_sigs, &s.ess_metric, s.ess_also_compute_alignment, 200,
+                        );
+                        ess_checks.push((nthin, ess_ll, r_hat_ll, ess_aln, ess_topo, b_in, p_bin)); // TS onDiagnostic snapshot
+                        // Stop when essTarget finite && >= target (TS: Number.isFinite(essTarget) && >=).
+                        if ess_target.is_finite() && ess_target >= target {
                             stopped_reason = Some("targetESS".to_string());
                             ess_stop = true;
                         }

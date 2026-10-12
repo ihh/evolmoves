@@ -290,17 +290,98 @@ fn auto_burn_in(samples: &[f64]) -> usize {
     (n as f64 * 0.1).floor() as usize
 }
 
-/// `traceStopESS` (ts/diagnostics.ts:938-968), the logL-metric path (`essMetric:'logL'` ⇒ essTarget = essLL).
-/// Returns `(essLL, rHatLL, burnIn, postBurnIn)` — the alignment/topology-trace metrics are R5b (reuse
-/// `distance_trace_ess`).  `cut = min(autoBurnIn, max(0, len−8))`; essLL/rHatLL over the post-cut suffix iff
-/// `postBurnIn ≥ 8` (else 0 / NaN).
-pub fn trace_stop_ess_logl(logl: &[f64]) -> (f64, f64, usize, usize) {
+// ============================================================================
+// §I1-runner R5b — the STRUCTURE-trace ESS metrics (ports of ts/diagnostics.ts alignmentTraceESS /
+// topologyTraceESS / distinctTopologyCount / distinctAlignmentCount / mixedTraceESS), over per-history
+// HistSigs (precomputed — VALUE-IDENTICAL to the raw-history alignmentDistance/rfDistance path, the §X4
+// windowed_structure_ess guarantee).  `aln_dist` matches `alignmentDistance` (Jaccard), `topo_dist` matches
+// `rfDistance` (split symmetric-difference count).
+// ============================================================================
+
+/// `alignmentTraceESS` (ts/diagnostics.ts:749) — distanceTraceESS over the Jaccard aligned-pair distance.
+pub fn alignment_trace_ess(sigs: &[HistSig], max_lag: usize) -> f64 {
+    distance_trace_ess(sigs, |a, b| aln_dist(&a.aln, &b.aln), max_lag)
+}
+/// `topologyTraceESS` (ts/diagnostics.ts:763) — distanceTraceESS over the RF split-symdiff distance.
+pub fn topology_trace_ess(sigs: &[HistSig], max_lag: usize) -> f64 {
+    distance_trace_ess(sigs, |a, b| topo_dist(&a.topo, &b.topo), max_lag)
+}
+/// `distinctTopologyCount` (ts/diagnostics.ts:769) — distinct split-sets.
+pub fn distinct_topology_count_sigs(sigs: &[HistSig]) -> usize {
+    distinct_count(sigs.iter().map(|s| &s.topo))
+}
+/// `distinctAlignmentCount` (ts/diagnostics.ts:803) — distinct aligned-pair-sets.
+pub fn distinct_alignment_count_sigs(sigs: &[HistSig]) -> usize {
+    distinct_count(sigs.iter().map(|s| &s.aln))
+}
+/// `mixedTraceESS` (ts/diagnostics.ts:893): `<8 ⇒ len`; else `min` over the present-AND-varying parts
+/// (alignment iff distinctAln>1, topology iff distinctTopo>1); empty ⇒ NaN.  `Math.min` order-independent
+/// for the finite distanceTraceESS parts ⇒ the fold is value-identical.
+pub fn mixed_trace_ess(sigs: &[HistSig], max_lag: usize) -> f64 {
+    if sigs.len() < 8 {
+        return sigs.len() as f64;
+    }
+    let mut parts: Vec<f64> = Vec::new();
+    if distinct_alignment_count_sigs(sigs) > 1 {
+        parts.push(alignment_trace_ess(sigs, max_lag));
+    }
+    if distinct_topology_count_sigs(sigs) > 1 {
+        parts.push(topology_trace_ess(sigs, max_lag));
+    }
+    if parts.is_empty() {
+        f64::NAN
+    } else {
+        parts.iter().copied().fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// `traceStopESS` (ts/diagnostics.ts:938-968) — the FULL path.  `logl` = the thinned logL series; `sigs` =
+/// the parallel per-thinned-sample HistSigs (EMPTY when records aren't kept, mirroring TS `recordSampled ?
+/// sampledHistories : undefined` ⇒ histPost = []).  `metric` ∈ {logL, alignment, topology, mixed};
+/// `also_compute_alignment` = TS `!!config.onDiagnostic` (forces essAlignment for the display snapshot even
+/// when the stop tracks logL/topology).  Returns `(essLL, rHatLL, essAlignment, essTopology, essTarget,
+/// burnIn, postBurnIn)`.  cut = min(autoBurnIn(logL), max(0, len−8)); the structure metrics are over
+/// `sigs[cut..]` iff `sigs` is parallel to `logl` (records kept) AND postBurnIn ≥ 8.
+pub fn trace_stop_ess(logl: &[f64], sigs: &[HistSig], metric: &str, also_compute_alignment: bool, max_lag: usize)
+    -> (f64, f64, f64, f64, f64, usize, usize) {
     let burn = auto_burn_in(logl);
     let cut = burn.min(logl.len().saturating_sub(8));
     let post = &logl[cut..];
     let ess_ll = if post.len() >= 8 { lugsail_ess(&[post], None) } else { 0.0 };
     let r_hat_ll = if post.len() >= 8 { vats_knudson_r_hat(&[post], None) } else { f64::NAN };
-    (ess_ll, r_hat_ll, cut, post.len())
+    // histPost = sigs[cut..] iff sigs parallel to logl (records kept); else [] (TS `undefined` path).
+    let hist_post: &[HistSig] = if sigs.len() == logl.len() { &sigs[cut..] } else { &[] };
+    let enough = hist_post.len() >= 8;
+    let need_aln = metric == "alignment" || metric == "mixed" || also_compute_alignment;
+    let need_topo = metric == "topology" || metric == "mixed";
+    let ess_alignment = if need_aln && enough { alignment_trace_ess(hist_post, max_lag) } else { f64::NAN };
+    let ess_topology = if need_topo && enough { topology_trace_ess(hist_post, max_lag) } else { f64::NAN };
+    let ess_target = match metric {
+        "alignment" => ess_alignment,
+        "topology" => {
+            if enough && distinct_topology_count_sigs(hist_post) <= 1 {
+                f64::NAN // frozen single-topology ⇒ the artifact N must NOT satisfy the target
+            } else {
+                ess_topology
+            }
+        }
+        "mixed" => {
+            if enough {
+                mixed_trace_ess(hist_post, max_lag)
+            } else {
+                f64::NAN
+            }
+        }
+        _ => ess_ll, // 'logL'
+    };
+    (ess_ll, r_hat_ll, ess_alignment, ess_topology, ess_target, cut, post.len())
+}
+
+/// The logL-metric `traceStopESS` convenience (R5a-1 value export): essTarget = essLL.  Delegates to
+/// `trace_stop_ess` with no sigs ⇒ the structure metrics are NaN.  Returns `(essLL, rHatLL, burnIn, postBurnIn)`.
+pub fn trace_stop_ess_logl(logl: &[f64]) -> (f64, f64, usize, usize) {
+    let (ess_ll, r_hat_ll, _, _, _, burn_in, post_burn_in) = trace_stop_ess(logl, &[], "logL", false, 200);
+    (ess_ll, r_hat_ll, burn_in, post_burn_in)
 }
 
 /// `mixedAdaptScores` (ts/mcmc-runner.ts:1074-1092): `sumA/sumT` summed in `active` (= index) order;
