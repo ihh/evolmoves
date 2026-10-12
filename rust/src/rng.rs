@@ -46,6 +46,15 @@ impl MersenneTwister {
         self.mti = N; // after the loop the JS `mti` equals N
     }
 
+    /// §I1 R8 — the exact MT19937 stream position as TS `rng.ts saveState()` captures it: the 624-word
+    /// state vector + the `mti` index (`{ mt: number[], mti }`).  Byte-compatible with the npm
+    /// `mersennetwister` (the P2 foundation), so after an identical draw sequence this equals TS's
+    /// `cp.saveState()` word-for-word — the engine's `result.finalRngState` (the ledger-epoch seedOut +
+    /// resume payload; the fs/store resume threading is I3, DEFER-BY-NAME).
+    pub fn save_state(&self) -> (Vec<u32>, usize) {
+        (self.mt.to_vec(), self.mti)
+    }
+
     /// A random unsigned 32-bit integer (`int()` / `genrand_int32`).
     pub fn next_u32(&mut self) -> u32 {
         let mag01 = [0u32, MATRIX_A];

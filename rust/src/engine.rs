@@ -16640,6 +16640,17 @@ pub struct MoveChainOut {
     /// §I1 R7 — `result.iterations` = the ACTUAL count of committed iterations (= `trace.len()`; < N iff the
     /// target-ess stop fired early, else N).  TS increments it per committed iter (mcmc-runner.ts:4435).
     pub iterations: usize,
+    /// §I1 R8 — MCMCTrace projection fields (TS `result.trace`, mcmc-runner.ts:4938-4955).  `total_seq_length`
+    /// / `max_seq_length` = per-sampled-history Σ / max over ALL nodes' seqLen (integer reductions, order-free;
+    /// empty unless record_sampled — parallel to sampled_histories, matching TS `sampledHistories.map(...)`).
+    /// `wall_clock_ms` = zeros, length = thinned count (TS `logLikelihoodThinned.map(()=>0)`; host wall-clock
+    /// EXCLUDED).  `final_rng_state` = `(mt[624], mti)` — the exact MT stream position (TS result.finalRngState).
+    /// (errorCounts all-0 [strictMoves is a no-op], treeDistance/alignmentDistance [] [default path], and
+    /// finalMoveState {} [no adapting term-op] are structural constants the gate checks on the TS side.)
+    pub total_seq_length: Vec<usize>,
+    pub max_seq_length: Vec<usize>,
+    pub wall_clock_ms: Vec<f64>,
+    pub final_rng_state: (Vec<u32>, usize),
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
@@ -21326,6 +21337,9 @@ pub fn engine_move_chain(
     let mut log_prior_thinned: Vec<f64> = Vec::new();
     let mut burn_in_records: usize = 0;
     let mut sampled_histories: Vec<HistoryRecord> = Vec::new(); // §I1 R3 (empty unless record_sampled)
+    // §I1 R8 — per-sampled-history seqLen Σ/max (parallel to sampled_histories; TS trace.totalSeqLength/maxSeqLength).
+    let mut total_seq_length: Vec<usize> = Vec::new();
+    let mut max_seq_length: Vec<usize> = Vec::new();
     // §I1 R4 — per-iter move-type/accept (empty unless record_per_iter) + the lengthCapRejections counter
     // (reset to 0; respects_length_cap increments it on each cap-caused rejection during the chain below).
     let mut per_iter_move_type: Vec<u8> = Vec::new();
@@ -21367,6 +21381,9 @@ pub fn engine_move_chain(
                 // as the thinned scalar series; a standalone deep copy via serialize_history_record — L-clone).
                 if record_sampled {
                     sampled_histories.push(serialize_history_record(&s));
+                    // §I1 R8 — per-sampled-history seqLen Σ/max over ALL nodes (integer ⇒ order-independent).
+                    total_seq_length.push(s.history.seq_len.values().map(|&v| v as usize).sum());
+                    max_seq_length.push(s.history.seq_len.values().map(|&v| v as usize).max().unwrap_or(0));
                 }
                 // §I1 R5b — the parallel structure signature (TS sampledHistories feeding the structure ESS),
                 // pushed BEFORE the ESS check so it includes the current thinned sample (TS pushes
@@ -21491,7 +21508,9 @@ pub fn engine_move_chain(
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
+    let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

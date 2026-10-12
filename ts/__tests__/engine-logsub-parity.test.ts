@@ -963,6 +963,59 @@ describe('P2 §I1-runner-R7 — result.iterations + stoppedReason (targetESS vs 
   }
 });
 
+// §I1-runner-R8 — the MCMCTrace projection + final assembly (MCMCResult shape completion).  The trace's
+// per-sample arrays (totalSeqLength/maxSeqLength over ALL nodes' seqLen; wallClockMs=zeros), the all-zero
+// errorCounts (strictMoves is a no-op), the empty treeDistance/alignmentDistance (default path), and — the
+// resume PAYLOAD — finalRngState (the exact MT19937 stream position, 624 words + mti) + finalMoveState ({}
+// for a no-adapting-op config).  finalRngState is the FINEST whole-run canary: it pins the TOTAL rng
+// consumption (count + values) to the last draw.  thinning>1 + burnIn>0 + record_sampled exercise the full
+// projection.  DEFER-BY-NAME: the POPULATED finalMoveState (per-op serializeState format) + the resume
+// fs/store threading (I3).
+describe('P2 §I1-runner-R8 — MCMCResult/trace projection + finalRngState == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM engine_move_chain unavailable', () => {}); return; }
+  const SEED = 1234, N = 120, RATE = 10, THIN = 4, BURN = 16;
+  for (const cse of CASES) {
+    test(`${cse.name}: trace projection + finalRngState bit-identical`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1 }, priorTerms: [exponentialBranchLengthPrior(RATE)],
+        thinning: THIN, burnIn: BURN, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1,
+        skipSampledHistoriesStorage: false, // record sampled histories ⇒ totalSeqLength/maxSeqLength populated
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { trace: { totalSeqLength: number[]; maxSeqLength: number[]; wallClockMs: number[]; errorCounts: Map<string, number>; treeDistance: number[]; alignmentDistance: number[]; sampledHistories: unknown[] }; finalRngState: { mt: number[]; mti: number }; finalMoveState: Record<string, unknown> };
+      const { q, pi } = qFlatAndPi(rm);
+      const x5Json = JSON.stringify({ thinning: THIN, burn_in: BURN, record_sampled: true });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        total_seq_length: number[]; max_seq_length: number[]; wall_clock_ms: number[]; final_rng_state: [number[], number]; log_likelihood_thinned: number[];
+      };
+      // eslint-disable-next-line no-console
+      console.log(`[I1-R8 ${cse.name}] samples=${out.total_seq_length.length} thinned=${out.log_likelihood_thinned.length} mtLen=${out.final_rng_state[0].length} mti=${out.final_rng_state[1]} finalMoveState={${Object.keys(result.finalMoveState).join(',')}}`);
+      // Trace-projection arrays bit-identical.
+      expect(out.total_seq_length).toEqual(result.trace.totalSeqLength);      // per-sampled-history ΣseqLen
+      expect(out.max_seq_length).toEqual(result.trace.maxSeqLength);          // per-sampled-history max seqLen
+      expect(out.wall_clock_ms).toEqual(result.trace.wallClockMs);            // zeros, len = thinned count
+      expect(out.wall_clock_ms.length).toBe(out.log_likelihood_thinned.length);
+      expect(out.wall_clock_ms.every((x) => x === 0)).toBe(true);
+      // TS-side structural invariants on the default path.
+      expect([...result.trace.errorCounts.values()].every((v) => v === 0)).toBe(true); // strictMoves no-op
+      expect(result.trace.treeDistance).toEqual([]);
+      expect(result.trace.alignmentDistance).toEqual([]);
+      expect(result.finalMoveState).toEqual({});                              // no adapting term-op ⇒ empty
+      // finalRngState — the exact MT stream position (pins the WHOLE run's rng consumption to the last draw).
+      const [mt, mti] = out.final_rng_state;
+      expect(mti).toBe(result.finalRngState.mti);
+      expect(mt.length).toBe(624);
+      expect(mt).toEqual(result.finalRngState.mt);                            // all 624 words bit-identical
+      // Non-vacuity: thinning/burn-in actually sliced + sampled histories recorded.
+      expect(out.total_seq_length.length).toBe(result.trace.sampledHistories.length);
+      expect(out.total_seq_length.length).toBeGreaterThan(0);
+      expect(out.total_seq_length.length).toBeLessThan(N); // thinning+burnIn reduced the record count
+    });
+  }
+});
+
 // P2 slice 4 — the Rust engine SAMPLES the TKF92 indel parameters (`--sample-indel`).
 // Three scalar Metropolis slides on [λ,μ,r] (κ=λ/μ holding μ; scale λ,μ; r) join the
 // selection as TERM operators AFTER the core moves, in declaration order (κ, rate, r).
