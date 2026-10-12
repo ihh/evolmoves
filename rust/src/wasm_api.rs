@@ -1516,6 +1516,25 @@ pub fn engine_trait_loglik(history_json: &str, trait_json: &str) -> f64 {
     }
 }
 
+/// §A2 INC-3 diagnostic VALUE export: the branch-site-ω moving-alignment born-only column repair's
+/// Hastings correction + repaired z-patch on a GIVEN (old,new) history pair — the direct value gate vs
+/// TS `branchSiteColumnChangingRepair` (the live chain gate is blocked by the TS gapped-codon rewind
+/// crash).  Returns `{"log_hr": <f64>, "z_patch": [[coordKey, "class"], ...]}` (or `{"err":...}`).
+#[wasm_bindgen]
+pub fn engine_branch_site_repair_probe(
+    old_json: &str, new_json: &str, bs_wire_json: &str, base_q: &[f64], base_pi: &[f64], seed: u32,
+) -> String {
+    let old = match serde_json::from_str::<crate::engine::HistoryData>(old_json) {
+        Ok(d) => d,
+        Err(_) => return "{\"err\":\"bad old\"}".to_string(),
+    };
+    let newd = match serde_json::from_str::<crate::engine::HistoryData>(new_json) {
+        Ok(d) => d,
+        Err(_) => return "{\"err\":\"bad new\"}".to_string(),
+    };
+    crate::engine::engine_branch_site_repair_probe_impl(&old, &newd, bs_wire_json, base_q, base_pi, seed)
+}
+
 /// P2 (+I) — `logSub` under the invariable-sites 2-class mixture at a FIXED `p_inv`
 /// (`[Invariant(p_inv), Scaled(1/(1−p_inv), 1−p_inv)]`, the augmented-alphabet Felsenstein).  The
 /// first step of the rate-mixture likelihood extension (+Γ/+I lift `build_felsenstein_params` to C

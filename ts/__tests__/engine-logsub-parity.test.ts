@@ -47,7 +47,9 @@ import { buildClusterContext, pairClusterId, pottsToSlot } from '../cluster/clus
 import { setPairWasmDisabled } from '../wasm/felsenstein-paired-wasm';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
-import { branchSiteOmegaPrior, BRANCH_SITE_OMEGA_CLASS_SLOT, BRANCH_SITE_OMEGA_WEIGHT_SLOT, BRANCH_SITE_OMEGA_PARAMS_SLOT } from '../substmodels/branch-site-omega';
+import { branchSiteOmegaPrior, buildBranchSiteOmegaConfig, BRANCH_SITE_OMEGA_CLASS_SLOT, BRANCH_SITE_OMEGA_WEIGHT_SLOT, BRANCH_SITE_OMEGA_PARAMS_SLOT } from '../substmodels/branch-site-omega';
+import { branchSiteColumnChangingRepair } from '../substmodels/branch-site-omega-repair';
+import { chainStateFromHistory } from '../priors';
 import { resolveClades } from '../timetree/monophyly';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
@@ -15420,5 +15422,101 @@ describe('P2 §A2-Ancestral-OnHP — Rust reattachMtm(K=1) fires the ancestral o
     expect(() => mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ w_resample_ancestral: 0, ancestral_onhp: true }), '')).toThrow();
     // eslint-disable-next-line no-console
     console.log(`[A2-ancestral-onhp K>1-refusal ${cse.name}] both tiers refused reattachMtm(K=4)+hook`);
+  });
+});
+
+// ============================================================================
+// §A2 INC-3 — branch-site-ω (F2.12) moving-alignment born-only column repair: the DIRECT VALUE gate.
+// The engine `engine_branch_site_repair_probe` (= `branch_site_column_changing_repair` + the hook
+// assembly, INCLUDING the ℓ_base subtraction) == TS `branchSiteColumnChangingRepair` {logHR, extraPatch}
+// on born + destroyed synthetic codon toggles, BIT-IDENTICAL (0.00e+0).  The §A5c-style bisection — the
+// non-vacuous proof of record, independent of the TS gapped-codon realign crash ([[codon-alignment-rewind-bug]])
+// that blocks a live chain gate for alignBranch/alignNode born-column realigns.  The engine arms
+// (align_branch_move_branchsite + the alignNode bs divert) reuse the SAME repair + the cat_realign_fold
+// structure (live-gated for CAT) + the align_branch_move proposal (live-gated), so this proves the one
+// branch-site-specific piece (the finite-mixture repair).  Plus a byte-neutral no-column-change check.
+// ============================================================================
+describe('P2 §A2-BranchSite-Repair — engine born-only repair == TS branchSiteColumnChangingRepair (direct value)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_branch_site_repair_probe?: (oldJson: string, newJson: string, bsWire: string, q: Float64Array, pi: Float64Array, seed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_branch_site_repair_probe !== 'function') {
+    test.skip('WASM engine_branch_site_repair_probe unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const probe = mod.engine_branch_site_repair_probe; // narrowed non-null for the helper closures
+  const uniformCod = () => new Array(N_SENSE_CODONS).fill(1 / N_SENSE_CODONS);
+  const BKAPPA = 2, BO0 = 0.3, BO2 = 2.5, BDELTA = 1;
+  const BWEIGHTS = [0.4, 0.3, 0.2, 0.1];   // non-uniform ⇒ born/destroyed seat densities differ
+  const bbase: TKF92Params = { sub: buildGY94RateMatrix(1, BKAPPA, uniformCod(), true), indel: { lambda: 0.02, mu: 0.025, r: 0.5 } };
+  const bcfg = buildBranchSiteOmegaConfig({ codonFreqs: uniformCod(), kappa: BKAPPA, foregroundTaxa: ['A'], mode: 'stem', initialOmegas: [BO0, BO2], dirichletConc: BDELTA });
+  const codHist = (rows: [string, string][]): History =>
+    parseTreeAndMSA('((A:0.4,B:0.5)P:0.3,C:0.6)R;', new Map(rows), codonAlphabet(), '-', undefined, (r) => tokenizeCodonRow(r)).history;
+
+  function oldStateWithClasses(h: History, classOf: (i: number) => number) {
+    const st = chainStateFromHistory(h);
+    const ctx = buildClusterContext(h);
+    const assign = new Map<string, string>();
+    ctx.msa.forEach((col, i) => assign.set(ctx.colHash.get(col)!, String(classOf(i))));
+    st.extra.set(BRANCH_SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: assign });
+    st.extra.set(BRANCH_SITE_OMEGA_WEIGHT_SLOT, { kind: 'RealArray', value: [...BWEIGHTS] });
+    st.extra.set(BRANCH_SITE_OMEGA_PARAMS_SLOT, { kind: 'RealArray', value: [BO0, BO2] });
+    return st;
+  }
+  function bsWireFor(h: History, classOf: (i: number) => number): string {
+    const ctx = buildClusterContext(h);
+    const zPairs: [string, number][] = ctx.msa.map((col, i) => [ctx.colHash.get(col)!, classOf(i)]);
+    const fgPairs = resolveBranchOmegaFgPairs(h, ['A'], 'stem');
+    return JSON.stringify({
+      kappa: BKAPPA, codon_freqs: uniformCod(), normalize: true, fg_set: fgPairs, omega0: BO0, omega2: BO2,
+      z_map: zPairs, weights: BWEIGHTS, delta: BDELTA,
+      omega0_shape: 1, omega0_rate: 1, omega2_shape: 1, omega2_rate: 1,
+      leaf_names: [...(h.nodeName?.nodeToName.entries() ?? [])],
+      sigma0: 0.3, sigma2: 0.3, w_reassign: 0, w_weight: 0, w_omega0: 0, w_omega2: 0, subsample: 1, moving: true,
+    });
+  }
+  const { q: bq, pi: bpi } = qFlatAndPi(bbase.sub as DenseRateMatrix);
+
+  function assertEngineMatchesTS(h: History, hPrime: History, classOf: (i: number) => number, seed: number, tag: string): void {
+    const oldState = oldStateWithClasses(h, classOf);
+    const ts = branchSiteColumnChangingRepair(oldState, hPrime, mersenneTwisterRNG(seed), { cfg: bcfg, base: bbase });
+    const out = JSON.parse(probe(serializeHistory(h), serializeHistory(hPrime), bsWireFor(h, classOf), bq, bpi, seed)) as { log_hr: number; z_patch: [string, string][]; err?: string };
+    expect(out.err).toBeUndefined();
+    const dHR = Math.abs(out.log_hr - ts.logHR);
+    const tsZ = ts.extraPatch.get(BRANCH_SITE_OMEGA_CLASS_SLOT)!.value as Map<string, string>;
+    const engMap = new Map<string, string>(out.z_patch);
+    let zMis = 0;
+    for (const k of new Set<string>([...tsZ.keys(), ...engMap.keys()])) {
+      if ((tsZ.get(k) ?? '0') !== (engMap.get(k) ?? '0')) zMis++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[A2-branch-site-repair ${tag} seed=${seed}] dHR=${dHR.toExponential(2)} tsLogHR=${ts.logHR.toFixed(6)} engLogHR=${out.log_hr.toFixed(6)} zPatch=${out.z_patch.length} zMis=${zMis}`);
+    expect(Number.isFinite(out.log_hr)).toBe(true);
+    expect(dHR).toBe(0);
+    expect(zMis).toBe(0);
+  }
+
+  test('born-column fixture: H adds one codon column (persisting + born) — engine == TS, 0.00e+0', () => {
+    const h = codHist([['A', 'ACGACG'], ['B', 'ACGACG'], ['C', 'ACGACG'], ['P', '******'], ['R', '******']]);
+    const hPrime = codHist([['A', 'ACGACGACG'], ['B', 'ACGACGACG'], ['C', 'ACGACGACG'], ['P', '*********'], ['R', '*********']]);
+    for (const seed of [11, 22, 33, 44, 55, 66]) assertEngineMatchesTS(h, hPrime, (i) => (i === 0 ? 2 : 0), seed, 'born');
+  });
+
+  test('destroyed-column fixture: H drops a column (its class un-seated) — engine == TS, 0.00e+0', () => {
+    const h = codHist([['A', 'ACGACGACG'], ['B', 'ACGACGACG'], ['C', 'ACGACGACG'], ['P', '*********'], ['R', '*********']]);
+    const hPrime = codHist([['A', 'ACGACG'], ['B', 'ACGACG'], ['C', 'ACGACG'], ['P', '******'], ['R', '******']]);
+    for (const seed of [7, 13, 21, 34]) assertEngineMatchesTS(h, hPrime, (i) => (i === 2 ? 3 : 1), seed, 'destroyed');
+  });
+
+  test('no-column-change ⇒ logHR == 0 in BOTH tiers (byte-neutral seam)', () => {
+    const h = codHist([['A', 'ACGACG'], ['B', 'ACGACG'], ['C', 'ACGACG'], ['P', '******'], ['R', '******']]);
+    const classOf = (i: number) => (i === 0 ? 2 : 1);
+    const oldState = oldStateWithClasses(h, classOf);
+    const ts = branchSiteColumnChangingRepair(oldState, h, mersenneTwisterRNG(99), { cfg: bcfg, base: bbase });
+    const out = JSON.parse(probe(serializeHistory(h), serializeHistory(h), bsWireFor(h, classOf), bq, bpi, 99)) as { log_hr: number; z_patch: [string, string][] };
+    // eslint-disable-next-line no-console
+    console.log(`[A2-branch-site-repair no-change] tsLogHR=${ts.logHR.toExponential(2)} engLogHR=${out.log_hr.toExponential(2)}`);
+    expect(Math.abs(ts.logHR)).toBeLessThan(1e-12);
+    expect(out.log_hr).toBe(0); // no born/destroyed ⇒ l_bs_new==l_bs_old, seat==0 ⇒ EXACTLY 0
   });
 });

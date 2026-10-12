@@ -1569,6 +1569,7 @@ pub struct BranchSiteOmegaResident {
     pub w_omega0: f64,
     pub w_omega2: f64,
     pub subsample: f64,
+    pub moving: bool,                   // §A2 INC-3: --branch-site-omega-moving (alignBranch/alignNode LIVE)
 }
 
 /// The per-branch gridQ index (into `[Q(ω0)=0, Q(1)=1, Q(ω2)=2]`) for site-class `k` (0/1/2a/2b) on a branch
@@ -1617,6 +1618,8 @@ pub struct BranchSiteOmegaWire {
     pub w_omega0: f64,
     pub w_omega2: f64,
     pub subsample: f64,
+    #[serde(default)]
+    pub moving: bool,
 }
 impl BranchSiteOmegaWire {
     pub fn to_resident(self) -> BranchSiteOmegaResident {
@@ -1629,6 +1632,7 @@ impl BranchSiteOmegaWire {
             leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
             sigma0: self.sigma0, sigma2: self.sigma2,
             w_reassign: self.w_reassign, w_weight: self.w_weight, w_omega0: self.w_omega0, w_omega2: self.w_omega2, subsample: self.subsample,
+            moving: self.moving,
         }
     }
 }
@@ -11049,6 +11053,168 @@ fn align_branch_move_cat(
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
 
+/// branch-site-ω (F2.12, Yang-Nielsen model A) moving-alignment born-only column repair (§A2 INC-3) — the
+/// engine port of `branchSiteColumnChangingRepair` (branch-site-omega-repair.ts:102,
+/// `\secref{branchsite-moving-align}`).  The FINITE-mixture sibling of [`cat_column_changing_repair`]: 4
+/// FIXED site-classes with an explicit length-4 weight vector `w` — NO CRP, NO `G₀` profile draw (the 4
+/// generators are fixed by the current (ω0,ω2)).  Diffs old/new columns by the lossless coord key
+/// ([`cat_coord_keys`], shared), carries persisting columns' site-classes, seats BORN columns from the
+/// categorical prior predictive `z ~ Cat(w)` (one `draw_by_weights(w)` per born, in `born.sort()` order),
+/// and returns the assigned-class masked branch-site logL of h'/h + the fwd/reverse seat densities + the
+/// repaired class map — WITHOUT the base `ℓ_base` subtraction (the fold recomputes it at the SAME bits so
+/// it cancels in float, plan landmine #3).  `w` is UNCHANGED by a column move (the Dirichlet + Gamma
+/// factors are column-independent); the multinomial allocation `Σ_k n_k log w_k` changes by exactly
+/// `Σ_born log w_{z'} − Σ_destroyed log w_{z}`, which the born-seat `(rev_seat − fwd_seat)` cancels.
+struct BranchSiteRepairOut {
+    new_z_map: FxHashMap<String, usize>, // coord-key → site-class 0..3 over the NEW columns
+    l_bs_new: f64,                       // assigned-class masked branch-site logL of h' under z'
+    l_bs_old: f64,                       // assigned-class masked branch-site logL of h under z
+    fwd_seat: f64,                       // Σ_born log w_{z'} (forward born-seat density)
+    rev_seat: f64,                       // Σ_destroyed log w_{z} (reverse un-birth density)
+}
+
+fn branch_site_column_changing_repair(
+    history: &History, rs: &BranchSiteOmegaResident, h_prime: &History, child: &mut MersenneTwister, table: &ObsTable,
+) -> BranchSiteRepairOut {
+    let w = &rs.weights; // length-4 weights; UNCHANGED by a column-changing move
+    let log_w: Vec<f64> = w.iter().map(|x| x.max(1e-300).dln()).collect(); // TS Util.log(max(x,1e-300))
+    let z = &rs.z_map;
+
+    let old_keys = cat_coord_keys(history, rs.leaf_names.as_ref());
+    let new_keys = cat_coord_keys(h_prime, rs.leaf_names.as_ref());
+    let old_set: FxHashSet<&String> = old_keys.iter().collect();
+    let new_set: FxHashSet<&String> = new_keys.iter().collect();
+
+    // born = new keys not in old (TS `for (h of newKeys) if (!oldKeys.has(h)) born.push(h)` THEN born.sort()).
+    let mut born: Vec<String> = new_keys.iter().filter(|h| !old_set.contains(*h)).cloned().collect();
+    born.sort(); // String lexicographic (= JS born.sort() byte order for the ASCII coord keys)
+
+    // z' over the NEW columns: persisting carry their class; born seat from Cat(w).
+    let mut z_prime: FxHashMap<String, usize> = FxHashMap::default();
+    for h in &new_keys {
+        if old_set.contains(h) {
+            z_prime.insert(h.clone(), *z.get(h).unwrap_or(&0));
+        }
+    }
+    let mut fwd_seat = 0.0f64;
+    for b in &born {
+        let k = draw_by_weights(w, child);
+        z_prime.insert(b.clone(), k);
+        fwd_seat += log_w[k]; // forward born-seat density Σ_born log w_{z'}
+    }
+
+    // reverse born-seat: destroyed (old not in new) would be re-seated from Cat(w) on the reverse move.
+    let mut rev_seat = 0.0f64;
+    for h in &old_keys {
+        if !new_set.contains(h) {
+            rev_seat += log_w[*z.get(h).unwrap_or(&0)]; // Σ_destroyed log w_{z}
+        }
+    }
+
+    // assigned-class masked branch-site substitution logL (TS branchSiteSubLogL; the §A0-validated override).
+    let l_bs_new = branch_site_omega_log_sub_h(
+        h_prime, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2,
+        rs.leaf_names.as_ref(), Some(&z_prime), None, table,
+    );
+    let l_bs_old = branch_site_omega_log_sub_h(
+        history, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2,
+        rs.leaf_names.as_ref(), Some(z), None, table,
+    );
+
+    BranchSiteRepairOut { new_z_map: z_prime, l_bs_new, l_bs_old, fwd_seat, rev_seat }
+}
+
+/// The shared branch-site-ω moving-alignment accept fold (§A2 INC-3) — the branch-site analogue of
+/// [`cat_realign_fold`].  Takes a DECOUPLED realign proposal (`h_prime` + its base-generator densities),
+/// fires the born-only [`branch_site_column_changing_repair`] in the mid-move rng slot, and assembles the
+/// EXACT TS `buildAlignProposal` fold `logAccept = (kernel_log_hr + prior_delta) + hook_log_hr`, accept
+/// draw LAST.  The base substitution logL is computed by BOTH the kernel target (`new_ll_base`) AND the
+/// hook (`l_base_new` via `log_sub_history`) at the SAME bits ⇒ cancels in float EXACTLY as TS's two
+/// equal evaluations do (plan landmine #3, no telescoping residual).  Mutates `history`/`cur_ll`/`rs` on
+/// accept; `cur_ll` tracks the branch-site likelihood (`L_bs(h',z') + indel(h')`).
+#[allow(clippy::too_many_arguments)]
+fn branch_site_realign_fold(
+    history: &mut History, cur_ll: &mut f64, rs: &mut BranchSiteOmegaResident, child: &mut MersenneTwister,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base target (realign scored on the BASE generator q/pi = GY94(ω=1); mix trivial for branch-site).
+    let base_fac = SubFactor::Folded { q, pi, mix: sub_snap.mix };
+    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + new_ll_base) - cur_ll_base);
+    if !proposal_finite {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Base-only substitution logL for the hook cancellation (SAME bits as new_ll_base's sub component).
+    let l_base_new = log_sub_history(&h_prime, q, pi, table);
+    let l_base_old = log_sub_history(history, q, pi, table);
+    // Born-only repair (mid-move rng: draw_by_weights per born over the 4 fixed classes; NO G₀).
+    let rep = branch_site_column_changing_repair(history, rs, &h_prime, child, table);
+    let hook_log_hr = (rep.l_bs_new - l_base_new) - (rep.l_bs_old - l_base_old) + (rep.rev_seat - rep.fwd_seat);
+    // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the full_prior_from_param fold the branch-site
+    // reassign/weight/ω arms use (e_prior[indel, NO bl] + branch_site prior, then bl via CLI order; task #83).
+    let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
+    let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, history, mode2);
+    let mut patched = rs.clone();
+    patched.z_map = rep.new_z_map.clone();
+    let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let prior_delta = new_prior - cur_prior;
+    let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched), indel_factor, table, None);
+        *history = h_prime;
+        *cur_ll = new_bs_ll;
+        rs.z_map = rep.new_z_map;
+    }
+    (log_accept, accepted)
+}
+
+/// branch-site-ω alignBranch (§A2 INC-3): Holmes-Bruno single-branch realign under the branch-site
+/// `onHistoryProposed` seam.  The realign PROPOSAL uses the BASE generator `q`/`pi` (= GY94(ω=1), the
+/// decoupled realign scorer), exactly `align_branch_move`/`align_branch_move_cat`, then
+/// `branch_site_realign_fold` fires the repair + assembles the fold.
+#[allow(clippy::too_many_arguments)]
+fn align_branch_move_branchsite(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut BranchSiteOmegaResident,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+) -> (u8, f64, bool) {
+    const MT_ALIGN_BRANCH: u8 = 5;
+    let branches = canonical_sorted_branches(history);
+    if branches.is_empty() {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    let (u, v) = parse_branch(branches[idx]);
+    let bk = branches[idx];
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let psi_uv = fwd_paths[0].1.clone();
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
+    let (hm, hx, ell) = delete_branch(history, u, v);
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
+    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
+    let mut h_prime = history.clone();
+    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    let (log_hr, accepted) = branch_site_realign_fold(
+        history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
+    );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
 /// The alignNode move (Redelings-Suchard 3-star realign) — port of the runner's
 /// `tryAlignNodeProposal` → `AlignSubtree` on region `{m,a,b,c}` (root `a`, ordered leaves
 /// `[b,c]`).  The peel is exactly one STD + one DEG iter, so it is specialised here (vs the
@@ -11072,7 +11238,9 @@ fn align_node_move(
     trait_ref: Option<&TraitModel>,
     // §A2 INC-1b: Some ⇒ a CAT chain — divert the fold to `cat_realign_fold` (the moving-alignment born-only
     // column repair) at the fold point.  None ⇒ the ordinary base fold runs ⇒ byte-identical.
-    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>) -> (u8, f64, bool) {
+    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
+    // §A2 INC-3: Some ⇒ a branch-site-ω moving chain — divert to `branch_site_realign_fold`.
+    bs_arm: Option<&mut BranchSiteOmegaResident>) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
     let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
@@ -11155,6 +11323,15 @@ fn align_node_move(
     // the DEG+STD rewind Hastings; underflow guard = the same three-density finiteness check).
     if let Some(rs) = cat_arm {
         let (hr, acc) = cat_realign_fold(
+            history, cur_ll, rs, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
+    // §A2 INC-3: a branch-site-ω moving chain diverts to the finite-mixture born-only repair fold.
+    if let Some(rs) = bs_arm {
+        let (hr, acc) = branch_site_realign_fold(
             history, cur_ll, rs, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
             q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
@@ -14666,6 +14843,42 @@ pub fn engine_trait_loglik_impl(d: &HistoryData, trait_json: &str) -> f64 {
     }
 }
 
+/// §A2 INC-3 diagnostic VALUE export: run the branch-site-ω born-only column repair (the
+/// `onHistoryProposed` hook) on a GIVEN (old,new) history pair + branch-site wire + base generator q/pi
+/// + seed, returning a JSON `{"log_hr": <f64>, "z_patch": [[coordKey, "class"], ...]}` where `log_hr` is
+/// the FULL repair Hastings correction INCLUDING the `ℓ_base` subtraction (= TS
+/// `branchSiteColumnChangingRepair.logHR`) and `z_patch` is the serialized repaired class map (coord-key →
+/// class, sorted by key).  The direct value gate vs TS — the non-vacuous proof of record, independent of
+/// the crashing gapped-codon realign kernel (the §A5c-style bisection).  `base_q`/`base_pi` = GY94(ω=1).
+pub fn engine_branch_site_repair_probe_impl(
+    old: &HistoryData, newd: &HistoryData, bs_wire_json: &str, base_q: &[f64], base_pi: &[f64], seed: u32,
+) -> String {
+    let rs = match parse_branch_site_omega_json(bs_wire_json) {
+        Some(r) => r,
+        None => return "{\"err\":\"bad bs wire\"}".to_string(),
+    };
+    let h = History::from_data(old);
+    let h_prime = History::from_data(newd);
+    let table = ObsTable::default();
+    let mut child = MersenneTwister::new(seed);
+    let rep = branch_site_column_changing_repair(&h, &rs, &h_prime, &mut child, &table);
+    let l_base_new = log_sub_history(&h_prime, base_q, base_pi, &table);
+    let l_base_old = log_sub_history(&h, base_q, base_pi, &table);
+    let hook = (rep.l_bs_new - l_base_new) - (rep.l_bs_old - l_base_old) + (rep.rev_seat - rep.fwd_seat);
+    let mut pairs: Vec<(&String, usize)> = rep.new_z_map.iter().map(|(k, v)| (k, *v)).collect();
+    pairs.sort_by(|a, b| a.0.cmp(b.0)); // deterministic (sorted by coord key)
+    let mut z_items = String::new();
+    for (i, (k, v)) in pairs.iter().enumerate() {
+        if i > 0 {
+            z_items.push(',');
+        }
+        // serde_json::to_string(k) quotes the key (handles escaping); the class as a JSON string.
+        z_items.push_str(&format!("[{},\"{}\"]", serde_json::to_string(k).unwrap(), v));
+    }
+    let hr_json = if hook.is_finite() { format!("{}", hook) } else { "null".to_string() };
+    format!("{{\"log_hr\":{},\"z_patch\":[{}]}}", hr_json, z_items)
+}
+
 /// §A0 Seam 1: dispatches through [`SubFactor`]/[`IndelFactor`] so a plugin can override either half.
 /// The `sub + indel` association (sub first) is the bit-identity contract; preserve it.
 fn engine_likelihood(h: &History, sub: &SubFactor, indel: &IndelFactor, table: &ObsTable, trait_model: Option<&TraitModel>) -> f64 {
@@ -17594,17 +17807,28 @@ impl EngineState {
         );
         let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some(), mixdom_term.is_some()].iter().filter(|&&b| b).count();
         assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture / mixdom are mutually exclusive (all own the substitution generator)");
-        if branch_site_omega.is_some() {
-            // branch-site-ω is FIXED-alignment (z is column-keyed) AND FIXED-topology (fg_set is topology-keyed)
-            // ⇒ align/topology moves (incl. Mode-2 dated-topology) are refused (loud); sub.mix must be trivial
-            // (the mixture is the 4 site-classes, not +Γ).  × align/topology deferred-by-name like branch-ω.
+        if let Some(bs) = branch_site_omega.as_ref() {
+            // branch-site-ω is FIXED-topology (fg_set is topology-keyed).  By default it is ALSO FIXED-alignment
+            // (the per-column z is coord-keyed); align/topology moves are refused (loud).  With --branch-site-
+            // omega-moving (§A2 INC-3) the `onHistoryProposed` born-only repair makes alignBranch + alignNode
+            // LIVE (the z re-seats from Cat(w) on born columns); alignSubtree is still refused (gapped-codon
+            // rewind crash [[codon-alignment-rewind-bug]]) and topology re-keys fg_set ⇒ always refused.
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: branch-site-ω × align/topology moves not yet wired (column-keyed z + topology-keyed fg_set + align-proposal emission) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides."
-            );
+            if bs.moving {
+                assert!(
+                    w_align_subtree == 0.0
+                        && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                        && !m2_dated_topo,
+                    "engine: branch-site-ω moving-align supports alignBranch + alignNode only; alignSubtree (gapped-codon rewind) + topology (re-keys the topology-keyed fg_set) are not wired — deferred-by-name (rust-port-branch-site-omega.md)."
+                );
+            } else {
+                assert!(
+                    w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                        && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                        && !m2_dated_topo,
+                    "engine: branch-site-ω × align/topology moves not wired without --branch-site-omega-moving (column-keyed z + topology-keyed fg_set) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides."
+                );
+            }
             assert!(sub.mix.is_trivial(), "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)");
         }
         if branch_omega.is_some() {
@@ -18908,13 +19132,18 @@ impl EngineState {
             if let Some(rs) = cat.as_mut() {
                 return align_branch_move_cat(history, cur_ll, &mut child, rs, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, mode2.as_ref(), caps, obs_table, &indel_factor, band_width);
             }
+            // §A2 INC-3: a branch-site-ω moving chain (--branch-site-omega-moving) routes alignBranch through
+            // the finite-mixture born-only repair fold (base generator q/pi = GY94(ω=1), the decoupled scorer).
+            if let Some(rs) = branch_site_omega.as_mut() {
+                return align_branch_move_branchsite(history, cur_ll, &mut child, rs, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, mode2.as_ref(), caps, obs_table, &indel_factor, band_width);
+            }
             return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), cat.as_mut(), mode2.as_ref());
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
