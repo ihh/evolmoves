@@ -1,5 +1,30 @@
 # `onHistoryProposed` reconcile-hook port — INC-2/3/4 implementation plan
 
+> **CORRECTION (2026-10-12):** §3 below mis-scoped INC-4. The standalone `ancestralSequencesTerm`
+> (`ts/ancestral-sampling.ts`) has **no `realignDecoupledFactors`**, so its `onHistoryProposed` does NOT
+> fire on align moves — `buildAlignProposal` only fires hooks when `repair` is set (requires a
+> `realignDecoupledFactors` term). It fires **ONLY on reattachMtm** (the plain-hook sites
+> `mcmc-runner.ts:3600` K=1 / `:3473` batched, inside `reattachMTMProposal`). So INC-4's real scope is the
+> engine's `reattach_mtm_move` `// + hook(=0)` placeholder, NOT the align arms. The term is CLI-unreachable
+> (synthetic gate only; `--summed-out-msa` installs the DEFER-c `withAncestralSeqs`, which DOES fire via the
+> repair path on align moves — a separate, unported port). The §3 `cat_realign_fold`/`sample_ancestral_sequences`
+> reuse analysis is otherwise correct. INC-2/INC-3 (CLI-reachable) are unaffected by this correction.
+>
+> **CORRECTION-2 (2026-10-12, during INC-4 implementation):** The directed site — `reattach_mtm_move`'s
+> `// + hook(=0)` placeholder — is the K>1 **REFUSAL** site, not the firing site. TS `reattachMTMProposal`
+> THROWS when a hook term is present and `K>1` (`mcmc-runner.ts:2810` — the MTM+hook composition is NOT
+> DB-validated); the hook fires ONLY at **K=1**. The production reattachMtm uses `K=pendantTries` (default
+> **4**), so with a hook term the DEFAULT reattachMtm is a refusal in both tiers. **SHIPPED (this commit):**
+> (a) `reattach_mtm_move` now PANICS at `k_tries>1` + hook (mirroring the TS throw, pre-rng) and fires the
+> hook at `k_tries==1`; (b) gate `§A2-Ancestral-OnHP` drives reattachMtm with `pendantTries:1` →
+> **0.00e+0** (DNA-4/protein-6/-8), plus an OFF-reduction byte-identity anchor and a K>1 refusal test
+> (both tiers refuse). **REMAINING INC-4 (DEFERRED-BY-NAME):** TS fires the SAME plain hook on the OTHER
+> K=1 reattach-family moves — all `reattachMTMProposal(K:1, …, ctx.terms)` in `core-moves.ts`
+> (182 SPRA / 196 pruneGraft / 218 slideNode / 228 slideNodeAlign / 309+324+337 NNI/NNIA) — which are
+> SEPARATE engine fns (`prune_graft_align_move`, `prune_graft_move`, `slide_node_move`, `nni_move_impl`).
+> Each needs the same `ancestral_hook` param + redraw-on-`h'` + adopt-on-accept insert, and a gate.
+> (BMTR's batched hook, `:3473`, is also unported.)
+
 Synthesis of the four scoping surveys (inc2-indel-ordering, inc3-branch-site-omega, inc4-ancestral, seam-and-sequencing). INC-1 (CAT moving-align, alignBranch) is SHIPPED (commit `979f616e`, 0.00e+0). This plan sequences the remaining three consumers and flags what stays deferred.
 
 ---

@@ -15737,8 +15737,26 @@ fn reattach_mtm_move(
     // (pruneGraftAlign, K=1) is ported it will ALSO route through this fn, but TS SPRA (core-moves.ts:187)
     // threads minimalRealignEnvelope WITHOUT minimalEnvFlankErode ⇒ the SPRA caller MUST pass 0 here.
     minimal_env_flank_erode: usize,
-    trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+    trait_ref: Option<&TraitModel>,
+    // §A2 INC-4: the standalone ancestral `onHistoryProposed` plain-hook.  `Some` ⇒ redraw the ancestral
+    // residues on the SELECTED candidate h_prime (the TS `applyHistoryProposedHooks` fire at
+    // mcmc-runner.ts:3600 — after logZR's finite check, before the accept draw; logHR 0), adopt on accept.
+    // `None` ⇒ no draw ⇒ byte-identical.
+    ancestral_hook: Option<&mut Option<FxHashMap<Node, Vec<u32>>>>) -> (u8, f64, bool) {
     const MT: u8 = 9; // reattachMtm move-type code
+    // §A2 INC-4 — mirror TS `reattachMTMProposal`'s K>1 + hook REFUSAL (mcmc-runner.ts:2810: the MTM +
+    // onHistoryProposed composition is NOT DB-validated ⇒ TS throws).  TS fires the hook ONLY at K=1 (the
+    // rerouted PG/PGA/slide/nni moves).  The production reattachMtm uses K=pendantTries (default 4), so a
+    // hook term + the default K is a REFUSAL in both tiers; only an explicit pendantTries=1 reaches the
+    // single-try path below.  Panic BEFORE any rng is consumed, matching TS's early throw.
+    if ancestral_hook.is_some() && k_tries > 1 {
+        panic!(
+            "reattachMTM: onHistoryProposed hook + K={}>1 (multiple-try) is not DB-validated.  Use K=1 \
+             (the rerouted PG/PGA/slide moves), route the term through a dated/Mode-2 move, or DB-validate \
+             the MTM+hook composition first.",
+            k_tries,
+        );
+    }
     // Attachment selection: uniform (config default) or likelihood-weighted ∝exp(β·carried-logSub)
     // (`--reattach-attach likelihood`, the CLI/production default — D3).  On the reachable path both
     // consume 3 child draws (j, x, candidate) ⇒ identical downstream rng; likelihood consumes only 2
@@ -15876,13 +15894,27 @@ fn reattach_mtm_move(
     if !log_zr.is_finite() {
         return (MT, NEG_INF, false); // select consumed, no accept draw
     }
-    let log_a = log_zf - log_zr + log_attach; // + hook(=0)
+    let log_a = log_zf - log_zr + log_attach; // + hook.logHR (= 0 for the ancestral plain-hook, below)
+    // §A2 INC-4: the standalone ancestral `onHistoryProposed` plain-hook — fire on the SELECTED candidate
+    // `h_prime`, AFTER logZR's finite check (reject-before-hook, matching TS reattachMTMProposal
+    // mcmc-runner.ts:3595→3600) and BEFORE the accept draw.  Only reachable here at K=1 (the early refusal
+    // above panics on K>1 + hook, matching TS).  Consumes the SAME child rng TS's drawAncestralSeqs draws
+    // (`sample_ancestral_sequences` = op-108's exact order), with current-model q/pi; hook.logHR = 0 ⇒
+    // `log_a` unchanged.  `None` ⇒ no draw ⇒ byte-identical.  Adopt into the resident on accept.
+    let anc_drawn = if ancestral_hook.is_some() {
+        Some(sample_ancestral_sequences(&h_prime, q, pi, table, child))
+    } else {
+        None
+    };
     let accept_draw = child.random().dln();
     let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
     if accepted {
         *history = h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
         *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        if let (Some(slot), Some(drawn)) = (ancestral_hook, anc_drawn) {
+            *slot = Some(drawn); // §A2 INC-4: adopt the redrawn ancestral slot
+        }
     }
     (MT, log_a, accepted)
 }
@@ -17085,6 +17117,12 @@ struct X5Cfg {
     // (0 ⇒ term absent ⇒ byte-identical to the current chain).  Folded into x5_json to avoid a new
     // positional wasm arg.
     #[serde(default)] w_resample_ancestral: f64,
+    // §A2 INC-4 — activate the ancestral term's `onHistoryProposed` plain-hook on reattachMtm (the ONLY
+    // move TS fires it on for the standalone `ancestralSequencesTerm`: `reattachMTMProposal` fires
+    // `applyHistoryProposedHooks(terms,…)` on the selected candidate; align moves are repair-gated ⇒ no fire).
+    // Default false ⇒ the hook never fires ⇒ byte-identical.  (The op-108 standalone redraw is separate,
+    // gated by `w_resample_ancestral`.)
+    #[serde(default)] ancestral_onhp: bool,
     // §A1 Inc 2 cap-2 TKF-DP sub-object (partition + Potts + α_z + C-mixture base); absent ⇒ no TkfDp resident.
     #[serde(default)] tkfdp: Option<X5TkfDp>,
     // §I1 runner R2 — thinning + burn-in (TS `config.thinning ?? 1` / `config.burnIn ?? 0`, in ITERATIONS).
@@ -17128,6 +17166,7 @@ impl Default for X5Cfg {
             spra_realign_only: true, spra_minimal_env: true,
             w_slice_branch: 0.0, slice_width: 1.0, slice_steps: 10,
             w_resample_ancestral: 0.0,
+            ancestral_onhp: false,
             tkfdp: None,
             thinning: 1,
             burn_in: 0,
@@ -17377,6 +17416,8 @@ pub struct EngineState {
     /// current value ⇒ no setup seed needed).  Single-class only (mixtures DEFERRED-BY-NAME).
     w_resample_ancestral: f64,
     ancestral_resident: Option<FxHashMap<Node, Vec<u32>>>,
+    /// §A2 INC-4 — fire the ancestral `onHistoryProposed` plain-hook on reattachMtm (false ⇒ never ⇒ byte-identical).
+    ancestral_onhp: bool,
     /// §X3 `localEnvelope` (CLI `--local-envelope`, default false ⇒ byte-identical).  When true, alignSubtree
     /// draws a uniform 2-anchor env-coord box (F2.10 local realign envelope) + folds its `log q(env)` Hastings.
     local_envelope: bool,
@@ -17837,6 +17878,7 @@ impl EngineState {
             slice_steps: x5.slice_steps,
             w_resample_ancestral: x5.w_resample_ancestral,
             ancestral_resident: None, // filled on the first resampleAncestral redraw (op ignores current value)
+            ancestral_onhp: x5.ancestral_onhp, // §A2 INC-4 (default false ⇒ byte-identical)
             thinning: x5.thinning, // §I1 R2 runner recording config (folded into x5_json; default 1/0 ⇒ byte-identical)
             burn_in_iters: x5.burn_in,
             record_sampled: x5.record_sampled, // §I1 R3 (default false ⇒ byte-identical)
@@ -18391,7 +18433,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -18971,7 +19013,8 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref());
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref(),
+                if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None });
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove

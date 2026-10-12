@@ -15233,3 +15233,192 @@ describe('P2 §A5d — Rust engine trait-CTMC × reattachMtm LIKELIHOOD-attach (
     });
   }
 });
+
+// ============================================================================
+// §A2-Ancestral-OnHP (INC-4) — the STANDALONE ancestral `onHistoryProposed` plain-hook on the reattachMtm
+// MTM move, at the DB-validated SINGLE-TRY (K=1) corner.  The §A7 gate runs an ISOLATED resampleAncestral
+// Gibbs chain (all builtins 0 ⇒ the history never changes ⇒ the hook never fires).  This gate drives a REAL
+// topology-changing chain (treeScale+branchSlide+reattachMtm) with the ancestral term LOADED but its Gibbs op
+// DISABLED (`resampleWeight: 0`), so the ONLY ancestral activity is the term's `onHistoryProposed` plain-hook
+// — which TS fires for the standalone `ancestralSequencesTerm` ONLY via `applyHistoryProposedHooks(terms,…)`
+// inside `reattachMTMProposal` (mcmc-runner.ts:3600 — AFTER logZR's finite check, BEFORE the accept draw;
+// align moves are repair-gated ⇒ no fire; treeScale/branchSlide never fire a plain hook).
+//   ★ FAITHFUL-SITE FINDING (the directed `reattach_mtm_move` placeholder): TS `reattachMTMProposal` REFUSES
+// the hook at K>1 (mcmc-runner.ts:2810 — the MTM + hook composition is NOT DB-validated ⇒ it THROWS); the hook
+// is valid only at K=1.  The production reattachMtm uses `K=pendantTries` (default 4), so with a hook term the
+// default K is a REFUSAL in BOTH tiers (TS throws, the engine `reattach_mtm_move` panics — the 2nd test).  Only
+// an explicit `pendantTries:1` reaches the single-try path where the hook fires — which this PRIMARY test
+// drives.  The engine fires `sample_ancestral_sequences` on the SELECTED candidate `h_prime` behind the
+// `ancestral_onhp` flag at K=1, consuming the same child rng at the same slot; the draw SHIFTS the accept
+// decision even though hook.logHR = 0 (the child rng is a discarded fork, so the draw is trajectory-relevant),
+// so the whole chain — trajectory + final topology + MSA + branch lengths + the final ancestral slot — must be
+// bit-identical to runMCMC with the term loaded and `pendantTries:1`.
+//   Non-vacuity: reattachMtm(K=1) FIRES and ACCEPTS (so the hook adopted the redrawn slot ≥ once), and the
+// final ancestral residues differ from the pre-seed (the hook actually re-sampled).  OFF-reduction anchor
+// (3rd test): the engine with `ancestral_onhp:false` (and the op off) is BYTE-IDENTICAL to a plain reattach
+// chain (empty x5_json) — the flag is inert by default.
+//   DEFERRED-BY-NAME (remaining faithful hook-firing scope): TS fires the SAME plain hook on the OTHER K=1
+// reattach-family moves, which are SEPARATE engine fns — pruneGraft (`prune_graft_move`), SPRA
+// (`prune_graft_align_move`), slideNode/slideNodeAlign (`slide_node_move`), NNI/NNIA (`nni_move_impl`) — all
+// `reattachMTMProposal(K:1, …, ctx.terms)` in core-moves.ts (182/196/218/228/309/324/337).  Each needs the
+// same `ancestral_hook` insert; this gate covers only the reattachMtm(K=1) corner.  Also DEFERRED: the hook
+// under align moves (repair-gated, needs realignDecoupledFactors — the CAT/TKF-DP §A2-CAT path),
+// BMTR (unported), mixtures/Mode-2.
+// ============================================================================
+describe('P2 §A2-Ancestral-OnHP — Rust reattachMtm(K=1) fires the ancestral onHistoryProposed plain-hook == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 4517, N = 120;
+  // x5_json: the Gibbs op OFF (w_resample_ancestral 0 ⇒ op-108 never selected, byte-identical move pool) +
+  // the hook ON (ancestral_onhp true ⇒ reattachMtm redraws on accept).
+  const X5_HOOK_ON = JSON.stringify({ w_resample_ancestral: 0, ancestral_onhp: true });
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+reattachMtm(K=1) + ancestral onHistoryProposed hook matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { q, pi } = qFlatAndPi(rm);
+      // Pre-seed the slot (value overwritten by hook redraws on reattach accepts; presence ⇒ runMCMC SKIPs its
+      // rng-drawing sampleInitial ⇒ the RNG aligns from iter 0, matching the engine which seeds nothing).
+      const seed0 = drawAncestralSeqs(h0, rm, seededRNG(999));
+      // Independent second draw (same seed ⇒ identical content, no aliasing with seed0 for the changedVsSeed check).
+      const slots = new Map<string, StateSlot>([[ANCESTRAL_SEQS_SLOT, { kind: ANCESTRAL_SEQS_KIND, value: drawAncestralSeqs(h0, rm, seededRNG(999)) }]]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1, reattachMtm: 1 },
+        // pendantTries:1 ⇒ the single-try corner — the ONLY K at which TS allows the onHistoryProposed hook
+        // on reattachMTMProposal (K>1 + hook throws, mcmc-runner.ts:2810).
+        bandWidth: Infinity, pendantSigma: 1, reattachAttach: 'uniform', pendantTries: 1,
+        priorTerms: [ancestralSequencesTerm(rm, { resampleWeight: 0 })],
+        resumeExtra: slots, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      // §A5b positional pattern (treeScale=1, branchSlide=1, reattachMtm uniform β=0, pendantσ=1), but
+      // reattachK=1 (the single-try corner, matching TS pendantTries:1 — the only K that allows the hook),
+      // traitJson='' and x5Json carrying the hook-on config.
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 1, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', X5_HOOK_ON, '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_pairwise: [number, number, number[][]][];
+        final_ancestral: [number, number[]][] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 9 ? 'reattachMtm' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, nReattachAcc = 0, nReattachSel = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+        if (out.trace[i].move_type === 9) { nReattachSel++; if (out.trace[i].accepted) nReattachAcc++; }
+      }
+      // final branch lengths keyed by (lo,hi) — topology (key set) + lengths together.
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0, blKeyMismatch = 0;
+      if (out.final_branch_lengths.length !== tsFinalBL.length) blKeyMismatch++;
+      for (let i = 0; i < Math.min(out.final_branch_lengths.length, tsFinalBL.length); i++) {
+        if (out.final_branch_lengths[i][0] !== tsFinalBL[i][0] || out.final_branch_lengths[i][1] !== tsFinalBL[i][1]) blKeyMismatch++;
+        maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      }
+      // final MSA (every branch's pairwise) vs the runner (reattachMtm realigns).
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = result.finalHistory.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      // final ancestral slot: TS Map<Node,residue[]> vs engine [[node,[residues]]], both node-sorted.
+      const tsAnc = result.finalExtra.get(ANCESTRAL_SEQS_SLOT)!.value as Map<number, number[]>;
+      const tsArr: [number, number[]][] = [...tsAnc.entries()].sort((a, b) => a[0] - b[0]);
+      const engArr = (out.final_ancestral ?? []).slice().sort((a, b) => a[0] - b[0]);
+      let ancMismatch = 0, totalRes = 0, changedVsSeed = 0;
+      if (engArr.length !== tsArr.length) ancMismatch++;
+      for (let i = 0; i < Math.min(engArr.length, tsArr.length); i++) {
+        if (engArr[i][0] !== tsArr[i][0] || engArr[i][1].length !== tsArr[i][1].length) { ancMismatch++; continue; }
+        const seedSeq = seed0.get(tsArr[i][0]) ?? [];
+        for (let j = 0; j < tsArr[i][1].length; j++) {
+          totalRes++;
+          if (engArr[i][1][j] !== tsArr[i][1][j]) ancMismatch++;
+          if (seedSeq[j] !== tsArr[i][1][j]) changedVsSeed++;
+        }
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[A2-ancestral-onhp ${cse.name}] N=${N} accepted=${nAcc} reattach(sel,acc)=(${nReattachSel},${nReattachAcc}) mtMism=${mtMismatch} accMism=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} blKeyMism=${blKeyMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMism=${pwMismatch} ancNodes=${tsArr.length} residues=${totalRes} ancMism=${ancMismatch} changedVsSeed=${changedVsSeed}`);
+      // Bit-identity — the reattach × ancestral-hook trajectory + final state are EXACTLY 0.00e+0.
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(blKeyMismatch).toBe(0); expect(maxBL).toBe(0); expect(pwMismatch).toBe(0);
+      expect(ancMismatch).toBe(0);
+      // Non-vacuity: reattachMtm FIRED + ACCEPTED (so the hook adopted the redrawn slot ≥once), and the hook
+      // actually re-sampled residues off the pre-seed.
+      expect(nAcc).toBeGreaterThan(0);
+      expect(nReattachSel).toBeGreaterThan(0);
+      expect(nReattachAcc).toBeGreaterThan(0);
+      expect(tsArr.length).toBeGreaterThan(0);
+      expect(totalRes).toBeGreaterThan(0);
+      expect(changedVsSeed).toBeGreaterThan(0);
+    });
+  }
+
+  // OFF-reduction anchor: with the hook OFF (ancestral_onhp:false) and the op off, the engine chain is
+  // BYTE-IDENTICAL to a plain reattach chain (empty x5_json) ⇒ the ancestral x5 fields are inert by default.
+  test('OFF-reduction: ancestral_onhp:false (op off) == empty x5_json (byte-identical plain reattach chain)', () => {
+    const cse = CASES[0];
+    const h0 = cse.hist();
+    const rm = cse.rm();
+    const { q, pi } = qFlatAndPi(rm);
+    const call = (x5: string) => JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5, '')) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+    };
+    const base = call('');
+    const off = call(JSON.stringify({ w_resample_ancestral: 0, ancestral_onhp: false }));
+    let mism = 0;
+    for (let i = 0; i < N; i++) {
+      if (base.trace[i].move_type !== off.trace[i].move_type) mism++;
+      if (base.trace[i].accepted !== off.trace[i].accepted) mism++;
+      if (!Object.is(base.trace[i].log_hr, off.trace[i].log_hr)) mism++;
+    }
+    let blMism = 0;
+    for (let i = 0; i < base.final_branch_lengths.length; i++) {
+      const b = base.final_branch_lengths[i], o = off.final_branch_lengths[i];
+      if (b[0] !== o[0] || b[1] !== o[1] || !Object.is(b[2], o[2])) blMism++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[A2-ancestral-onhp OFF-reduction ${cse.name}] traceMism=${mism} blMism=${blMism}`);
+    expect(mism).toBe(0); expect(blMism).toBe(0);
+  });
+
+  // K>1 REFUSAL (faithful-port): TS reattachMTMProposal THROWS for a hook term at K>1 (the default
+  // reattachMtm K=pendantTries=4), and the engine `reattach_mtm_move` PANICS (→ wasm RuntimeError) — both
+  // tiers REFUSE the non-DB-validated MTM+hook composition.  Reproducing the reject is part of a faithful
+  // port ([[faithful-port-no-narrowed-scope]]).
+  test('K>1 refusal: reattachMtm(K=4) + ancestral hook is REFUSED by both tiers (TS throws, engine panics)', async () => {
+    const cse = CASES[0];
+    const h0 = cse.hist();
+    const rm = cse.rm();
+    const { q, pi } = qFlatAndPi(rm);
+    const slots = new Map<string, StateSlot>([[ANCESTRAL_SEQS_SLOT, { kind: ANCESTRAL_SEQS_KIND, value: drawAncestralSeqs(h0, rm, seededRNG(999)) }]]);
+    // TS: default pendantTries (4) + the hook term ⇒ reattachMTMProposal throws on the first reattachMtm pick.
+    await expect(runMCMC(h0, {
+      seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+      moveWeights: { treeScale: 1, branchSlide: 1, reattachMtm: 1 },
+      bandWidth: Infinity, pendantSigma: 1, reattachAttach: 'uniform', // pendantTries defaults to 4 (>1)
+      priorTerms: [ancestralSequencesTerm(rm, { resampleWeight: 0 })],
+      resumeExtra: slots, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any)).rejects.toThrow(/DB-validated|K=\d+>1/);
+    // Engine: reattachK=4 (positional) + ancestral_onhp:true ⇒ reattach_mtm_move panics (→ RuntimeError).
+    expect(() => mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ w_resample_ancestral: 0, ancestral_onhp: true }), '')).toThrow();
+    // eslint-disable-next-line no-console
+    console.log(`[A2-ancestral-onhp K>1-refusal ${cse.name}] both tiers refused reattachMtm(K=4)+hook`);
+  });
+});
