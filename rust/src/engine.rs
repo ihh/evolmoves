@@ -16812,7 +16812,8 @@ struct AdaptState {
     gain0: f64,
     count: usize,                 // = mwAdaptCount (seedable via count0)
     active: Vec<u8>,              // move codes in mwInitial-filtered order
-    raw: Vec<f64>,                // = mwCur (within-class m_i; = effective weight since C=1), parallel to active
+    raw: Vec<f64>,                // = mwCur (within-class RAW m_i; reweighted to the RAW class_total), parallel to active
+    c_class: Vec<f64>,            // §X4c per-move C_class, parallel to active; SELECTION weight = raw[i]·c_class[i]
     esjd: Vec<f64>,               // windowed Σ(Δlog-target)² (= alignment-ESJD), parallel to active
     prop: Vec<f64>,               // windowed proposal counts, parallel to active
     // §X4b (mixed): per-move Σ RF² over ACCEPTED topology proposals (the topology-ESJD), parallel to active;
@@ -16872,9 +16873,12 @@ impl AdaptState {
 
     /// Boundary re-tune (`gain = gain0/(1+0.1·count)`, per-class `reweight_moves_by_esjd_members` against the
     /// caller-supplied `scores` — `esjd` for objective:'esjd', the share-combined `mixedAdaptScores` for
-    /// 'mixed').  Returns `Some((code, new effective weight))` for every active move iff ANY class retuned
+    /// 'mixed').  Returns `Some((code, new SELECTION weight))` for every active move iff ANY class retuned
     /// (⇒ `count++`), else `None`.  objective:'esjd' resets the esjd/prop/rf2 window every interval;
-    /// 'mixed' keeps it CUMULATIVE (ts/mcmc-runner.ts:4892-4894).  `C_class=1` ⇒ effective weight IS raw `m_i`.
+    /// 'mixed' keeps it CUMULATIVE (ts/mcmc-runner.ts:4892-4894).  The reweight runs on RAW `m_i` (to the RAW
+    /// `class_total`); the SELECTION weight is then `raw[i]·c_class[i]` — the `·C_class` AFTER the
+    /// floor+reserve·share (TS `mwCur[X]·classWeightOf(X)`, mcmc-runner.ts:4862; the L6 op order).  `raw`
+    /// itself (reported as `final_move_weights`) stays the RAW `m_i`.
     fn reweight_boundary(&mut self, scores: &[f64]) -> Option<Vec<(u8, f64)>> {
         let gain = self.gain0 / (1.0 + 0.1 * self.count as f64);
         let mut changed = false;
@@ -16887,7 +16891,7 @@ impl AdaptState {
         }
         let out = if changed {
             self.count += 1;
-            Some(self.active.iter().copied().zip(self.raw.iter().copied()).collect())
+            Some((0..self.active.len()).map(|i| (self.active[i], self.raw[i] * self.c_class[i])).collect())
         } else {
             None
         };
@@ -16924,12 +16928,22 @@ struct AdaptCfg {
     interval: usize,
     gain0: f64,
     count0: usize,
+    // §X4c (R6) classWeights≠1 raw/effective split.  TS keeps `mwCur` = RAW `m_i` (reweighted to the RAW
+    // per-class total) and forms the SELECTION weight as `mwCur[X]·classWeightOf(X)` — the `·C_class` applied
+    // AFTER the floor+reserve·share.  Seeding `raw` with EFFECTIVE weights and reweighting those (the §X4a/b
+    // path) agrees in exact arithmetic (positive homogeneity) but is a DIFFERENT f64 op sequence ⇒ ULP ⇒
+    // eventual selection desync (landmine L6).  So pass the RAW `m_i` (code→m, NOT derived by effective/C —
+    // that division is itself lossy) + per-move C_class (code→C) HERE; empty ⇒ fall back to the `weights`
+    // arg as raw with C=1 (the CLI-default §X4a/b path ⇒ byte-identical).
+    #[serde(default)] raw_weights: Vec<(u8, f64)>,
+    #[serde(default)] class_weights: Vec<(u8, f64)>,
 }
 
-/// Build the §X4a `AdaptState` from the JSON cfg + the EFFECTIVE move weights (in mwInitial order,
-/// Mode-1 supported subset).  `C_class=1` (CLI default), so the effective weight IS the raw `m_i`.
-/// Empty JSON ⇒ `None` (byte-identical).  `objective:'mixed'` is REJECTED (§X4b not yet ported — a
-/// faithful refuse, not a silent downgrade to esjd).
+/// Build the `AdaptState` from the JSON cfg + the EFFECTIVE move weights (in mwInitial order, Mode-1 subset).
+/// §X4c: the RAW `m_i` + per-move C_class come from `adapt_json` (`raw_weights`/`class_weights` code-keyed
+/// maps); the `weights` arg supplies the mwInitial ITERATION ORDER (and the effective fallback when the maps
+/// are empty ⇒ raw = effective, C = 1 ⇒ the §X4a/b path, byte-identical).  Empty JSON ⇒ `None` (byte-identical).
+/// `objective:'mixed'` is REJECTED (§X4b not yet ported — a faithful refuse, not a silent downgrade to esjd).
 fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
     if adapt_json.is_empty() {
         return None;
@@ -16941,15 +16955,24 @@ fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
         o => panic!("unknown moveWeightAdaptObjective '{o}' (expected 'esjd' or 'mixed')"),
     };
     assert!(cfg.interval >= 1, "moveWeightAdaptInterval must be >= 1; got {}", cfg.interval);
+    // §X4c: RAW m_i (code→m) + per-move C_class (code→C) from adapt_json; empty ⇒ fall back to the effective
+    // `weights` as raw with C=1.  Looked up (NOT derived by effective/C — that division is lossy).
+    let raw_map: std::collections::HashMap<u8, f64> = cfg.raw_weights.iter().copied().collect();
+    let c_map: std::collections::HashMap<u8, f64> = cfg.class_weights.iter().copied().collect();
     let mut active: Vec<u8> = Vec::new();
     let mut raw: Vec<f64> = Vec::new();
+    let mut c_class: Vec<f64> = Vec::new();
     let mut is_topo: Vec<bool> = Vec::new();
     let mut idx_of = [-1i32; 96];
     for &(code, w) in weights {
-        if w > 0.0 {
+        // Iterate in the `weights` (mwInitial) order; take RAW m_i + C from the maps (fallback: eff / C=1).
+        let raw_m = *raw_map.get(&code).unwrap_or(&w);
+        let c = *c_map.get(&code).unwrap_or(&1.0);
+        if raw_m > 0.0 {
             idx_of[code as usize] = active.len() as i32;
             active.push(code);
-            raw.push(w);
+            raw.push(raw_m);
+            c_class.push(c);
             is_topo.push(adapt_move_class(code) == Some(1)); // class 1 = TOPOLOGY_MOVES (pruneGraft/nniAlign/nni/reattachMtm)
         }
     }
@@ -16975,6 +16998,7 @@ fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
         count: cfg.count0,
         active,
         raw,
+        c_class,
         esjd: vec![0.0; n],
         prop: vec![0.0; n],
         rf2: vec![0.0; n],

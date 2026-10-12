@@ -2713,6 +2713,107 @@ describe('§X4a (adaptive move weights, objective:esjd) — mixed-move chain == 
   });
 });
 
+// §I1-runner-R6 (classWeights≠1 × adaptMoveWeights — the CLI-DEFAULT path) — the L6 raw/effective split.
+// The CLI default is classWeightTopology=3; TS selects on `mwCur[X]·classWeightOf(X)` (the `·C_class` AFTER
+// the within-class floor+reserve·share) and reports `finalMoveWeights` = RAW `mwCur`.  Seeding the engine's
+// adapt `raw` with EFFECTIVE weights + reweighting those agrees in exact arithmetic but is a DIFFERENT f64 op
+// sequence ⇒ ULP ⇒ eventual selection desync.  R6 passes RAW m_i + per-move C_class in `adapt_json`, reweights
+// RAW, multiplies by C in TS's order for selection, reports RAW.  Gate: with classWeights={topology:3} the
+// FULL per-iter trace (mt/accept/logHR — a 1-ULP weight error flips a selection threshold, the finest canary)
+// + adaptCount + RAW finalMoveWeights + final MSA BIT-IDENTICAL to runMCMC; non-vacuous (C=3 enriches topology
+// vs C=1, and both match runMCMC).
+describe('§I1-runner-R6 (classWeights≠1 × adaptMoveWeights) — the raw/effective split == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM engine_move_chain unavailable', () => {}); return; }
+  const SEED = 8282, N = 120, INTERVAL = 20, GAIN = 0.4, EXP = 0;
+  // Active moves: alignBranch(5)=alignment, reattachMtm(9)+nni(10)=topology, treeScale(0)+branchSlide(1)=branchLength.
+  const CODE_NAME: Record<number, string> = { 0: 'treeScale', 1: 'branchSlide', 5: 'alignBranch', 9: 'reattachMtm', 10: 'nni' };
+  async function runR6(cse: typeof CASES[number], cTopo: number) {
+    const h0 = cse.hist(); const rm = cse.rm();
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+      moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1, reattachMtm: 1, nni: 1 },
+      classWeights: { topology: cTopo },
+      reattachAttach: 'uniform', subtreeExpansionProb: EXP,
+      bandWidth: Infinity, minimalRealignEnvelope: false, realignOnlyWhenNecessary: true, maxInternalSeqLenRatio: 2,
+      adaptMoveWeights: true, moveWeightAdaptObjective: 'esjd', moveWeightAdaptInterval: INTERVAL, moveWeightAdaptGain: GAIN, moveWeightAdaptCount0: 0,
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _it: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect(rec.length).toBe(N);
+    const { q, pi } = qFlatAndPi(rm);
+    // adapt_json: RAW m_i (all 1) + per-move C_class (topology codes 9/10 → cTopo, else 1).
+    const adaptJson = JSON.stringify({ objective: 'esjd', interval: INTERVAL, gain0: GAIN, count0: 0,
+      raw_weights: [[5, 1], [9, 1], [10, 1], [0, 1], [1, 1]], class_weights: [[5, 1], [9, cTopo], [10, cTopo], [0, 1], [1, 1]] });
+    // Positional selection weights = EFFECTIVE (C·m): topology (reattach/nni) ×cTopo, others ×1.
+    const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+      1, 1, 0.1, 0, 0, 0, 0, 0,                       // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+      1, 0, 0, EXP,                                   // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+      0, 2, Infinity, Infinity,                       // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+      cTopo, 4, 1, 0,                                 // wReattach(uniform)=C·1,reattachK,pendantSigma,attachBeta
+      cTopo, 0, true,                                 // wNni=C·1,wNnia,realignOnly
+      '', '', ''];
+    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adaptJson, '', '')) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_pairwise: [number, number, number[][]][];
+      final_move_weights?: [number, number][]; move_weight_adapt_count?: number;
+    };
+    expect(out.trace.length).toBe(N);
+    const mtName = (t: number) => CODE_NAME[t] ?? 'termOperator';
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTopo = 0;
+    for (let i = 0; i < N; i++) {
+      const nm = mtName(out.trace[i].move_type);
+      if (nm !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      if (nm === 'reattachMtm' || nm === 'nni') nTopo++;
+    }
+    let pwMismatch = 0;
+    for (const [lo, hi, pairs] of out.final_pairwise) {
+      const al = result.finalHistory.pairwise.get(lo, hi);
+      const tsPairs = al ? al.getPairs() : [];
+      if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+    }
+    return { maxHR, mtMismatch, accMismatch, pwMismatch, nTopo, result, out };
+  }
+  for (const cse of CASES) {
+    test(`classWeights={topology:3} × adapt: ${cse.name} matches runMCMC (trace + RAW weights bit-identical)`, async () => {
+      const r = await runR6(cse, 3);
+      const adaptCount = r.out.move_weight_adapt_count ?? -1;
+      // eslint-disable-next-line no-console
+      console.log(`[R6 ${cse.name}] N=${N} nTopo=${r.nTopo} mtMismatch=${r.mtMismatch} accMismatch=${r.accMismatch} maxHRΔ=${r.maxHR.toExponential(2)} pwMismatch=${r.pwMismatch} adaptCount=${adaptCount}/${r.result.moveWeightAdaptCount}`);
+      expect(r.mtMismatch).toBe(0);       // selection bit-identical (the raw/effective ULP canary)
+      expect(r.accMismatch).toBe(0);
+      expect(r.maxHR).toBe(0);
+      expect(r.pwMismatch).toBe(0);
+      expect(adaptCount).toBe(r.result.moveWeightAdaptCount);
+      // RAW finalMoveWeights (mwCur) bit-identical (NOT the effective C·m).
+      const tsW = r.result.finalMoveWeights as Map<string, number> | undefined;
+      expect(tsW).toBeDefined();
+      for (const [code, w] of r.out.final_move_weights ?? []) expect(tsW!.get(CODE_NAME[code])).toBe(w);
+    });
+  }
+  // NON-VACUITY: C_topology=3 enriches topology selection vs C=1 (the classWeights lever actually bites), and
+  // both match runMCMC bit-for-bit.
+  test('NON-VACUITY: classWeights topology=3 enriches topology vs =1 (both match runMCMC)', async () => {
+    const cse = CASES[2]; // protein-8
+    const c3 = await runR6(cse, 3);
+    const c1 = await runR6(cse, 1);
+    // eslint-disable-next-line no-console
+    console.log(`[R6-nonvac protein-8] nTopo C=3:${c3.nTopo} C=1:${c1.nTopo}`);
+    expect(c3.mtMismatch).toBe(0); expect(c1.mtMismatch).toBe(0);
+    expect(c3.maxHR).toBe(0); expect(c1.maxHR).toBe(0);
+    expect(c3.accMismatch).toBe(0); expect(c1.accMismatch).toBe(0);
+    expect(c3.nTopo).toBeGreaterThan(c1.nTopo);   // C=3 selects topology more (the lever bites)
+  });
+});
+
 // §X4b (adaptive move weights, objective:'mixed', task #95) — the SAME mixed-move chain under
 // `--adapt-objective mixed` == real runMCMC.  Unlike esjd (log-target jump² only — alignment-dominated),
 // mixed credits TOPOLOGY moves by their RF² tree-jump and scales each axis by 1/ESS (the windowed trace-ESS
