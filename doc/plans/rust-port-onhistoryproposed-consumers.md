@@ -154,7 +154,12 @@ Construct `ancestralSequencesTerm` directly on both sides (synthetic — no CLI 
 
 ## 5. INC-2 — indel-ordering (MixDom `withIndelOrdering`) generalize
 
-### Status
+### Status — ✅ SHIPPED (commit `fa9ae3e7`, EXACTLY 0.00e+0)
+Both halves done: (a) `reconcile_ordering` helper (general multi-branch; alignBranch collapses to it bit-for-bit), (b) alignNode + alignSubtree wired via the shared `mixdom_realign_fold` + `md_arm` diverts, deferral lifted. #109 was localized+closed as the `canonicalizeTree` ledger-reproducibility fix (TS, not an engine bug), so the multi-branch blocker was removed. The Set-order TS edit (sort `reconcileOrdering`'s two loops) landed. Gate §A2-MixDom-NS (treeScale+branchSlide+alignNode+alignSubtree+resampleOrdering, DNA-4/protein-6/-8): maxHRΔ=**0.00e+0**, final MSA+ψ+BL bit-identical, non-vacuous (alignNode/alignSubtree accepts). §A0-MixDom-B/1 tightened `<1e-9`→`toBe(0)`.
+
+> **★ Plan deviation (canary rule):** the fold table below (and the §1 seam row) spec the **TELESCOPED** form `mixdom_new − cur_ll`. Empirically that is bit-exact ONLY for single-branch alignBranch — for the MULTI-branch alignNode/alignSubtree reconcile it left a **~5e-15–1.4e-14 logHR canary** (the decoupled base `logSub+logIndel` and `withIndelOrdering`'s `−baseOwnedLL` don't cancel at the ULP once `psiHR` has ≥2 fresh-draw terms). The shipped `mixdom_realign_fold` is therefore **NON-telescoped**: it reproduces TS `buildAlignProposal`'s exact float sites (`kernel = rewind_hr + (((log_rev−log_fwd)+base_new)−base_old)`, `hook = psiHR + ((mixdom_new−base_new)−(mixdom_old−base_old))`, `logAccept = kernel + hook`), with `base_new/base_old = engine_likelihood(Folded base)` ONE eval serving both the kernel target and the hook's baseOwnedLL (MixDom owns both factors). **DEFERRED-BY-NAME:** MixDom × bl-prior ~1-ULP realign priorDelta (fixed-topology, no prior threaded into the fold — shared with the alignBranch arm).
+
+### Original plan (historical — the multi-branch blocker is now resolved)
 **alignBranch SHIPPED** (`align_branch_move_mixdom`, exact 0.00e+0, §A0-MixDom-B/1). INC-2 = (a) a **byte-neutral refactor** that lifts the single-branch reconcile into a reusable helper (portable NOW), and (b) the **multi-branch generalization** to alignNode/alignSubtree (blocked on #109).
 
 ### What to port
