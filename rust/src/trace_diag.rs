@@ -127,6 +127,182 @@ pub fn windowed_structure_ess(win: &[HistSig]) -> (f64, f64) {
     (align_ess, topo_ess)
 }
 
+// ============================================================================
+// §I1-runner R5 — the SCALAR logL trace estimators (ports of ts/diagnostics.ts).  Pure f64 + integer
+// arithmetic + `sqrt` (IEEE-754 CORRECTLY-ROUNDED — NOT a transcendental, so JS `Math.sqrt` == Rust
+// `f64::sqrt` bit-for-bit, no DetMath seam) + the `f += step` float loop (same IEEE accumulation as JS).
+// BIT-IDENTITY CANARIES (flagged inline): the LEFT-FOLD accumulation orders — grand-sum (chain-major then
+// ascending index), the batch inner sum, the within-variance two-pass fold, the geweke window means — must
+// match ts/diagnostics.ts exactly.  Chains are `&[&[f64]]` (TS `number[][]`).
+// ============================================================================
+
+/// `pooledWithinVariance` (ts/diagnostics.ts:599-608): average over chains of the within-chain sample
+/// variance s² = Σ(x−μ)²/(n−1), μ = Σx/n; each a LEFT-fold over the first `n` elements; `W/m` at the end.
+fn pooled_within_variance(chains: &[&[f64]], n: usize) -> f64 {
+    let m = chains.len();
+    let mut w = 0.0f64;
+    for c in chains {
+        let cc = &c[0..n];
+        let mu = cc.iter().fold(0.0f64, |s, &x| s + x) / n as f64;
+        w += cc.iter().fold(0.0f64, |s, &x| s + (x - mu) * (x - mu)) / (n - 1) as f64;
+    }
+    w / m as f64
+}
+
+/// `lugsailBatchMeansVariance` (ts/diagnostics.ts:560-596): τ̂²_L = 2·τ̂²(b₁) − τ̂²(b₂), b₁=⌊√n⌋, b₂=⌊b₁/3⌋.
+/// `grand` summed chain-major ascending; `muHat = grand/(m·n)`; per batch `bs` summed ascending, `ybar=bs/b`,
+/// `ss += (ybar−muHat)²`; `τ̂²(b) = (b/(a·m−1))·ss`.  `lug>0 && finite ? lug : τ̂²(b₁)`.
+fn lugsail_batch_means_variance(chains: &[&[f64]], batch_size: Option<usize>) -> f64 {
+    let m = chains.len();
+    if m == 0 {
+        return f64::NAN;
+    }
+    let n = chains.iter().map(|c| c.len()).min().unwrap();
+    if n < 4 {
+        return f64::NAN;
+    }
+    let trunc: Vec<&[f64]> = chains.iter().map(|c| &c[0..n]).collect();
+    let mut grand = 0.0f64;
+    for c in &trunc {
+        for &x in *c {
+            grand += x; // chain-major, ascending index (ts: nested for..for)
+        }
+    }
+    let mu_hat = grand / (m * n) as f64;
+    let tau_b = |b: usize| -> f64 {
+        if b < 1 {
+            return f64::NAN;
+        }
+        let a = n / b; // ⌊n/b⌋ batches per chain
+        if a < 1 {
+            return f64::NAN;
+        }
+        let mut ss = 0.0f64;
+        for c in &trunc {
+            for k in 0..a {
+                let mut bs = 0.0f64;
+                for t in 0..b {
+                    bs += c[k * b + t]; // ascending within batch
+                }
+                let ybar = bs / b as f64;
+                ss += (ybar - mu_hat) * (ybar - mu_hat);
+            }
+        }
+        let am = a * m;
+        if am <= 1 {
+            return f64::NAN; // denom = a·m − 1 ≤ 0 ⇒ NaN (ts)
+        }
+        (b as f64 / (am - 1) as f64) * ss
+    };
+    let b1 = batch_size.unwrap_or((n as f64).sqrt().floor() as usize).max(1);
+    let b2 = (b1 / 3).max(1);
+    let t1 = tau_b(b1);
+    let t2 = tau_b(b2);
+    let lug = 2.0 * t1 - t2;
+    if lug.is_finite() && lug > 0.0 {
+        lug
+    } else {
+        t1
+    }
+}
+
+/// `vatsKnudsonRHat` (ts/diagnostics.ts:620-631): √max((n−1)/n + τ̂²_L/(n·s²), 0); `s²==0 ⇒ 1`.
+pub fn vats_knudson_r_hat(chains: &[&[f64]], batch_size: Option<usize>) -> f64 {
+    let m = chains.len();
+    if m < 1 {
+        return f64::NAN;
+    }
+    let n = chains.iter().map(|c| c.len()).min().unwrap();
+    if n < 4 {
+        return f64::NAN;
+    }
+    let trunc: Vec<&[f64]> = chains.iter().map(|c| &c[0..n]).collect();
+    let s2 = pooled_within_variance(&trunc, n);
+    if s2 == 0.0 {
+        return 1.0;
+    }
+    let tau_l = lugsail_batch_means_variance(&trunc, batch_size);
+    if !tau_l.is_finite() {
+        return f64::NAN;
+    }
+    ((n - 1) as f64 / n as f64 + tau_l / (n as f64 * s2)).max(0.0).sqrt()
+}
+
+/// `lugsailESS` (ts/diagnostics.ts:638-649): max(1, (m·n·s²)/τ̂²_L); degenerate fallbacks → m·n (or n·m if n<4).
+pub fn lugsail_ess(chains: &[&[f64]], batch_size: Option<usize>) -> f64 {
+    let m = chains.len();
+    if m < 1 {
+        return f64::NAN;
+    }
+    let n = chains.iter().map(|c| c.len()).min().unwrap();
+    if n < 4 {
+        return (n * m) as f64;
+    }
+    let trunc: Vec<&[f64]> = chains.iter().map(|c| &c[0..n]).collect();
+    let s2 = pooled_within_variance(&trunc, n);
+    if s2 == 0.0 {
+        return (m * n) as f64;
+    }
+    let tau_l = lugsail_batch_means_variance(&trunc, batch_size);
+    if !tau_l.is_finite() || tau_l <= 0.0 {
+        return (m * n) as f64;
+    }
+    (1.0f64).max((m * n) as f64 * s2 / tau_l)
+}
+
+/// `geweke` (ts/diagnostics.ts:660-677): z = (x̄_A − x̄_B)/√(τ̂²_A/n_A + τ̂²_B/n_B), windows first 10% vs last
+/// 50%; returns `(z, stationary=|z|<2)`.  `n<8 || n_A+n_B>n ⇒ (NaN, true)`; `se==0 ⇒ (0, true)`.
+fn geweke(samples: &[f64]) -> (f64, bool) {
+    let n = samples.len();
+    let n_a = ((n as f64 * 0.1).floor() as usize).max(2);
+    let n_b = ((n as f64 * 0.5).floor() as usize).max(2);
+    if n < 8 || n_a + n_b > n {
+        return (f64::NAN, true);
+    }
+    let a = &samples[0..n_a];
+    let b = &samples[n - n_b..];
+    let mean_a = a.iter().fold(0.0f64, |s, &x| s + x) / n_a as f64;
+    let mean_b = b.iter().fold(0.0f64, |s, &x| s + x) / n_b as f64;
+    let s_a = lugsail_batch_means_variance(&[a], None);
+    let s_b = lugsail_batch_means_variance(&[b], None);
+    let var_a = if s_a.is_finite() { s_a } else { 0.0 };
+    let var_b = if s_b.is_finite() { s_b } else { 0.0 };
+    let se = (var_a / n_a as f64 + var_b / n_b as f64).sqrt();
+    if se == 0.0 {
+        return (0.0, true);
+    }
+    let z = (mean_a - mean_b) / se;
+    (z, z.abs() < 2.0)
+}
+
+/// `autoBurnIn` (ts/diagnostics.ts:686-696): smallest prefix cut (fractions 0,0.05,…,0.5) whose suffix is
+/// Geweke-stationary; else the "drop first 10%" fallback.  The `f += 0.05` float loop matches JS accumulation.
+fn auto_burn_in(samples: &[f64]) -> usize {
+    let n = samples.len();
+    let mut f = 0.0f64;
+    while f <= 0.5 + 1e-9 {
+        let cut = (n as f64 * f).floor() as usize;
+        if geweke(&samples[cut..]).1 {
+            return cut;
+        }
+        f += 0.05;
+    }
+    (n as f64 * 0.1).floor() as usize
+}
+
+/// `traceStopESS` (ts/diagnostics.ts:938-968), the logL-metric path (`essMetric:'logL'` ⇒ essTarget = essLL).
+/// Returns `(essLL, rHatLL, burnIn, postBurnIn)` — the alignment/topology-trace metrics are R5b (reuse
+/// `distance_trace_ess`).  `cut = min(autoBurnIn, max(0, len−8))`; essLL/rHatLL over the post-cut suffix iff
+/// `postBurnIn ≥ 8` (else 0 / NaN).
+pub fn trace_stop_ess_logl(logl: &[f64]) -> (f64, f64, usize, usize) {
+    let burn = auto_burn_in(logl);
+    let cut = burn.min(logl.len().saturating_sub(8));
+    let post = &logl[cut..];
+    let ess_ll = if post.len() >= 8 { lugsail_ess(&[post], None) } else { 0.0 };
+    let r_hat_ll = if post.len() >= 8 { vats_knudson_r_hat(&[post], None) } else { f64::NAN };
+    (ess_ll, r_hat_ll, cut, post.len())
+}
+
 /// `mixedAdaptScores` (ts/mcmc-runner.ts:1074-1092): `sumA/sumT` summed in `active` (= index) order;
 /// `invA = 1/max(alignESS,1)`, `invT = 1/max(topoESS,1)` (`alignESS=+∞ ⇒ invA = 1/∞ = 0`); per-move
 /// `out = (aShare·invA + tShare·invT)·prop`, `aShare = sumA>0 ? align[i]/sumA : 0`.  `align_esjd`/`topo_esjd`/

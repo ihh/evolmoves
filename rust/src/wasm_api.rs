@@ -1968,6 +1968,16 @@ pub fn engine_build_gy94_q(omega: f64, kappa: f64, codon_freqs: &[f64], normaliz
     }
 }
 
+/// §I1-runner R5a value gate: the logL-metric `traceStopESS` (lugsail ESS + Vats-Knudson R̂ over the
+/// auto-burn-in suffix) on a thinned logL series, for a direct bit-identity check vs the TS
+/// `traceStopESS(logl, undefined, 'logL')`.  Returns JSON `[essLL, rHatLL, burnIn, postBurnIn]` (rHatLL
+/// serializes `NaN`→`null`).  Pure f64 + IEEE sqrt ⇒ no DetMath seam.
+#[wasm_bindgen]
+pub fn engine_trace_stop_ess_logl(logl: &[f64]) -> String {
+    let (ess_ll, r_hat_ll, burn_in, post_burn_in) = crate::trace_diag::trace_stop_ess_logl(logl);
+    serde_json::to_string(&(ess_ll, r_hat_ll, burn_in, post_burn_in)).unwrap_or_else(|_| "null".to_string())
+}
+
 /// §A0 Seam-1b Inc 2a value gate: the MixFrag indel score (`--mixfrag` `IndelOverride`) from a
 /// serialized HistoryData + λ/μ + the fragment mixture (`exts`/`weights`), for a direct bit-identity
 /// check vs the TS `mixfragIndelScore`.  UNTEMPERED (the framework applies 1/T_indel result-level).

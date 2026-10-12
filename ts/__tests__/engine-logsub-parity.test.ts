@@ -724,6 +724,53 @@ describe('P2 §I1-runner-R4 — Rust runner lengthCapRejections + perIterMoveTyp
   }
 });
 
+// §I1-runner-R5a — the Rust runner's logL-metric ESS/R-hat estimator == TS `traceStopESS(·, undefined, 'logL')`.
+// A DIRECT value gate (the §A5c pattern that bisected the trait peel): `engine_trace_stop_ess_logl(series)`
+// (lugsail batch-means ESS + Vats-Knudson R̂ over the auto-burn-in suffix, all pure f64 + IEEE `sqrt` ⇒ no
+// DetMath seam) vs TS, comparing essLL / rHatLL / burnIn / postBurnIn BIT-IDENTICAL.  Exercised on REAL thinned
+// logL from short chains (per fixture) + synthetic edge arrays (constant ⇒ s²=0 fallback, short ⇒ n<8 path,
+// noisy ⇒ a real auto-burn-in cut).  (R5b: the alignment/topology-trace metrics + the --target-ess loop stop.)
+describe('P2 §I1-runner-R5a — Rust logL ESS/R-hat (traceStopESS logL path) == TS, bit-identical', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_trace_stop_ess_logl?: (l: Float64Array) => string } | null;
+  if (!mod || typeof mod.engine_trace_stop_ess_logl !== 'function') { test.skip('WASM engine_trace_stop_ess_logl unavailable', () => {}); return; }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cmp = (label: string, series: number[], ts: any) => {
+    const out = JSON.parse(mod.engine_trace_stop_ess_logl!(new Float64Array(series))) as [number, number | null, number, number];
+    const [essLL, rHatLL, burnIn, postBurnIn] = out;
+    const rhatTS = Number.isNaN(ts.rHatLL) ? null : ts.rHatLL;    // serde serializes NaN → null
+    // eslint-disable-next-line no-console
+    console.log(`[I1-R5a ${label}] n=${series.length} essLL eng=${essLL} ts=${ts.essLL} rHat eng=${rHatLL} ts=${rhatTS} burn eng=${burnIn}/${ts.burnIn} post eng=${postBurnIn}/${ts.postBurnIn}`);
+    expect(essLL).toBe(ts.essLL);           // lugsail ESS bit-identical
+    expect(rHatLL).toBe(rhatTS);            // Vats-Knudson R̂ bit-identical (both null, or bit-equal)
+    expect(burnIn).toBe(ts.burnIn);         // auto-burn-in cut
+    expect(postBurnIn).toBe(ts.postBurnIn); // post-cut suffix length
+  };
+  for (const cse of CASES) {
+    test(`${cse.name}: real thinned-logL series — essLL/rHatLL/burnIn bit-identical`, async () => {
+      const { traceStopESS } = await import('../diagnostics');
+      const h0 = cse.hist(); const rm = cse.rm();
+      const result = await runMCMC(h0, {
+        seed: 1234, numIterations: 200, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1 }, priorTerms: [exponentialBranchLengthPrior(10)],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { logLikelihoodThinned: number[] };
+      const series = result.logLikelihoodThinned;
+      expect(series.length).toBeGreaterThanOrEqual(8);
+      cmp(cse.name, series, traceStopESS(series, undefined, 'logL'));
+    });
+  }
+  test('synthetic edge arrays (constant / short / noisy) bit-identical', async () => {
+    const { traceStopESS } = await import('../diagnostics');
+    const constant = Array.from({ length: 120 }, () => -42.5);                                  // s²=0 fallback
+    const short = [-1, -2, -3, -1.5, -2.5];                                                      // n<8 path
+    const noisy = Array.from({ length: 150 }, (_v, i) => Math.sin(i * 0.37) * 3 - 0.001 * i - 50); // real burn-in cut
+    cmp('constant', constant, traceStopESS(constant, undefined, 'logL'));
+    cmp('short', short, traceStopESS(short, undefined, 'logL'));
+    cmp('noisy', noisy, traceStopESS(noisy, undefined, 'logL'));
+  });
+});
+
 // P2 slice 4 — the Rust engine SAMPLES the TKF92 indel parameters (`--sample-indel`).
 // Three scalar Metropolis slides on [λ,μ,r] (κ=λ/μ holding μ; scale λ,μ; r) join the
 // selection as TERM operators AFTER the core moves, in declaration order (κ, rate, r).
