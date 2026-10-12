@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-10-11)
+## Current state (last updated 2026-10-12)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3091 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -427,7 +427,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   resume fs/store + MTState hex codec (I3); the config-struct `engine_run_mcmc` native-binary entry (I6); replica
   MC³ (I2); native I/O (I5, #71).
 
-### Rust-port §A2 — onHistoryProposed reconcile hook: CAT moving-align alignBranch SHIPPED 0.00e+0 (2026-10-11)
+### Rust-port §A2 — onHistoryProposed reconcile hook: COMPLETE for every CLI-reachable consumer, all 0.00e+0 (2026-10-12)
 - Plan `doc/plans/rust-port-onhistoryproposed.md`; memory [[rust-port-onhistoryproposed-cat]]. The reconcile
   +Hastings hook ported as BESPOKE align arms (mirror `align_branch_move_mixdom`; NOT the generic-seam-first — DRY
   unification → Phase-2 #32). CAT (F2.5) moving-alignment born-only column repair (port of `cat-repair.ts`) for
@@ -451,9 +451,24 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `branch_site_realign_fold` + `branch_site_column_changing_repair`), alignBranch + alignNode — direct-value
   probe gate vs TS `branchSiteColumnChangingRepair` 0.00e+0/10 seeds (a LIVE chain gate is blocked by the
   pre-existing TS gapped-codon realign crash [[codon-alignment-rewind-bug]], so a synthetic-toggle probe, like
-  the TS DB gate).  **Remaining §A2: INC-2 (indel-ordering MixDom generalize to alignNode/subtree,
-  `--sample-mixdom`)**; DEFERRED-BY-NAME: the other K=1 reattach-family ancestral hooks + BMTR batched,
-  branch-site alignSubtree + the CLI→engine `moving` wire (#82), DEFER-c `withAncestralSeqs`.
+  the TS DB gate).  **★ INC-2 (MixDom ψ-reconcile alignNode + alignSubtree) SHIPPED too — §A2 is now COMPLETE
+  for every CLI-reachable consumer (2026-10-12, `fa9ae3e7`).** Generalized `withIndelOrdering`'s ψ-reconcile from
+  alignBranch to all three realign moves: `reconcile_ordering` (general multi-branch port, CANONICAL sorted-BranchKey
+  order; alignBranch collapses to it as the singleton case) + the shared `mixdom_realign_fold` + `md_arm` diverts on
+  `align_node_move`/`align_subtree_move` (alignSubtree folds §X3 env into rewind_hr first). ★ The TELESCOPED fold
+  (which omits the decoupled base logSub+logIndel) was bit-exact for single-branch alignBranch but left a ~5e-15–1.4e-14
+  **multi-branch** logHR canary (base terms don't cancel at the ULP once psiHR has ≥2 fresh-draw terms) — FIX = the
+  NON-telescoped fold reproducing `buildAlignProposal`'s exact float sites (one `engine_likelihood(Folded base)` eval
+  serving both the kernel target AND the hook's baseOwnedLL, since MixDom owns both factors). Also a 2nd TS
+  ledger-reproducibility fix: `reconcileOrdering`'s fwd(rng)/rev(float-sum) loops now iterate sorted-BranchKey (the
+  `canonicalizeTree`/#12 class; byte-neutral for the singleton alignBranch, load-bearing for ≥2 non-carried branches)
+  — recorded in [[canonical-enumeration-ledger-reproducibility]] as a 2nd instance the 2026-09-26 audit missed.
+  Gate §A2-MixDom-NS (treeScale+branchSlide+alignNode+alignSubtree+resampleOrdering, N=60, DNA-4/protein-6/-8) 3/3
+  **maxHRΔ=0.00e+0** (non-vacuous: alignNode 18-20 fires, alignSubtree 9-13 fires w/ accepts, resampleOrdering 10-12,
+  final MSA+ψ+BL bit-identical); tightened §A0-MixDom-B/1 from `<1e-9` to `toBe(0)` (it was always exact — a loose
+  bound that hid the canary distinction). DEFERRED-BY-NAME: the other K=1 reattach-family ancestral hooks + BMTR batched,
+  branch-site alignSubtree + the CLI→engine `moving` wire (#82), DEFER-c `withAncestralSeqs`, MixDom × bl-prior ~1-ULP
+  realign priorDelta (fixed-topology — shared with the alignBranch arm).
   Plan `doc/plans/rust-port-onhistoryproposed-consumers.md`.
 - **Phase-2 OPTIMIZATION plan prepped (`doc/plans/rust-port-optimization-phase.md`, 2026-10-11)** — the perf +
   more-native-patterns roadmap (ExecMode audit/throughput gate; resident ReversibleExp; MoveCtx/SubOwner refactors;
