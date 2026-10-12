@@ -25,7 +25,7 @@ import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
-import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
+import { mixfragIndelTarget, mixfragSamplingTarget, MIXFRAG_F2_PFAM, MIXFRAG_SLOT } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
 import { raserPerSitePrior, defaultNuGrid, SITE_NU_CLASS_SLOT, SITE_NU_WEIGHT_SLOT } from '../substmodels/raser-persite';
 import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon, AA_ORDER, N_AMINO_ACIDS } from '../substmodels/mutsel';
@@ -4085,6 +4085,105 @@ describe('P2 §A0-Inc2b — Rust engine MixFrag (indel Override) chain == real r
       expect(nMove).toBeGreaterThan(0);   // realigning/reattach moves actually fired
       if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);  // non-vacuity
     });
+  }
+});
+
+// ============================================================================
+// §A0-MixFragSample — MixFrag param SAMPLING (`--sample-mixfrag`): the two MH logit-slides mixfragExtSlide(114)
+// / mixfragWeightSlide(115) over the now-MUTABLE resident mixture vs real runMCMC {mixfragSamplingTarget}.
+// N=120 (>99 ⇒ the iter-99 σ-adapt fires, clamp [1e-3,5] = mfClampSigma).  The `sample` cfg rides in the
+// EXISTING mixfrag_json schema (no new wasm arg).  withIndel variant composes `--sample-indel` (λ,μ sampled,
+// fed to the MixFrag Override; the r-slide zeroed by #90D on both tiers).  final mixture {exts,weights} + BL
+// bit-identical, maxHRΔ=0.00e+0, non-vacuous (slides fire + accept, mixture moves off the F2-Pfam init).
+// ============================================================================
+describe('P2 §A0-MixFragSample — Rust engine MixFrag param-sampling chain == real runMCMC {mixfragSamplingTarget}', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 13579, N = 120, H = 10;
+  const mix = MIXFRAG_F2_PFAM;
+  const mixfragSampleJson = JSON.stringify({ ...mix, sample: { ext_weight: 1, weight_weight: 1, ext_sigma: 0.3, weight_sigma: 0.3, weight_conc: 1 } });
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+  const cases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of cases) {
+    for (const withIndel of [false, true]) {
+      test(`${cse.name}: ${N}-iter MixFrag param-sampling${withIndel ? ' + --sample-indel' : ''} matches runMCMC`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const priorTerms: any[] = withIndel
+          ? [indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }), mixfragSamplingTarget({ mixture: mix })]
+          : [mixfragSamplingTarget({ mixture: mix })];
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        let finalH: History = h0;
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          onSample: (h: History) => { finalH = h; },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const indelH = withIndel ? H : 0;
+        const [wK, wRt, wRr] = withIndel ? [1, 1, 1] : [0, 0, 0]; // r-slide (wRr) zeroed internally by #90D under mixfrag
+        const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0.1, 0, indelH, wK, wRt, wRr,  // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+          0, 0, 0, 0.5,                         // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp (focused: slides only)
+          0, 2, Infinity, Infinity,             // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+          0, 4, 1, 0,                           // wReattach,reattachK,pendantSigma,attachBeta
+          0, 0, true,                           // wNni,wNnia,realignOnly
+          '', '', ''];                          // subModelJson,gtrModelJson,gy94ModelJson
+        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, mixfragSampleJson, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_mixfrag: [number[], number[]] | null;
+        };
+        expect(out.trace.length).toBe(N);
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nSlide = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === 114 || out.trace[i].move_type === 115) { nSlide++; if (out.trace[i].accepted) nAcc++; }
+        }
+        // final mixture: engine (exts, weights) vs TS MIXFRAG_SLOT RealArray [r1..rF, w1..wF].
+        const tsSlot = result.finalExtra.get(MIXFRAG_SLOT)!.value as number[];
+        const F = mix.exts.length;
+        let maxMix = 0;
+        for (let f = 0; f < F; f++) {
+          maxMix = Math.max(maxMix, Math.abs(out.final_mixfrag![0][f] - tsSlot[f]));
+          maxMix = Math.max(maxMix, Math.abs(out.final_mixfrag![1][f] - tsSlot[F + f]));
+        }
+        const tsBr = new Map<string, number>();
+        for (const bk of finalH.tree) { const [a, b] = parseBranch(bk); tsBr.set(`${a},${b}`, finalH.branchLength.get(bk)!); }
+        let maxBL = 0;
+        for (const [a, b, len] of out.final_branch_lengths) { const k = `${a},${b}`; if (tsBr.has(k)) maxBL = Math.max(maxBL, Math.abs(tsBr.get(k)! - len)); }
+        const mixMoved = Math.abs(out.final_mixfrag![0][0] - mix.exts[0]) + Math.abs(out.final_mixfrag![1][0] - mix.weights[0]);
+        // eslint-disable-next-line no-console
+        console.log(`[engine-mixfrag-sample ${cse.name}${withIndel ? '+indel' : ''}] N=${N} slides=${nSlide} slideAcc=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} mixMoved=${mixMoved.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);              // per-move logHR bit-identical (Jacobian + logIndel + mixfrag prior)
+        expect(maxMix).toBe(0);             // final (exts, weights) bit-identical
+        expect(maxBL).toBe(0);
+        expect(nSlide).toBeGreaterThan(0);  // the two slides fired
+        expect(nAcc).toBeGreaterThan(0);    // and accepted
+        expect(mixMoved).toBeGreaterThan(1e-6); // mixture genuinely moved off the F2-Pfam init
+      });
+    }
   }
 });
 
