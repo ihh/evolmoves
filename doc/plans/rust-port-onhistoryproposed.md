@@ -4,6 +4,15 @@ All five load-bearing references confirmed against source (buildAlignProposal fo
 
 # Rust-engine port plan: the `onHistoryProposed` reconcile hook + its consumers (Phase-1, every gate EXACTLY 0.00e+0)
 
+> **STATUS (2026-10-11):** INC-1a SHIPPED — CAT moving-alignment repair for **alignBranch** (bespoke
+> `align_branch_move_cat` + `cat_realign_fold` + `cat_column_changing_repair`), committed `979f616e`,
+> gate §A2-CAT 9/9 at 0.00e+0 (CAT-Poisson + CAT-GTR + bl-prior). The plan's generic-seam-first was
+> replaced by bespoke arms (matches the engine's `align_branch_move_mixdom` pattern; DRY unification →
+> Phase-2 #32). **INC-1b (alignNode + alignSubtree CAT) is DEFERRED-BY-NAME** — a confirmed ~6.8-nat hook
+> under-correction on the multi-branch realign, needs a native cargo repro to debug (WASM has no stdout +
+> loses panic messages). See `doc/findings/rust-port-cat-moving-align-multibranch-2026-10-11.md`. INC-2
+> (indel-ordering generalize), INC-3 (branch-site-ω), INC-4 (ancestral) remain.
+
 ## 0. Thesis
 
 The TS seam has three separable pieces: **(A)** a generic registration-order hook walk (`applyHistoryProposedHooks`, priors.ts:1203-1225) that merges `extraPatch` copy-on-write and sums `logHR`; **(B)** the decoupled-realign scoring (`stripFactorOverrides` + `RepairAccept`, mcmc-runner.ts:2155-2164 / 2124-2126) where the align kernel scores base Felsenstein and the owner re-adds its class-aware likelihood inside the hook; **(C)** the exact fold `logAccept = logHR + priorDelta(on PATCHED extra) + hookLogHR` with `acceptDraw = log(rng())` taken LAST (buildAlignProposal, mcmc-runner.ts:2127-2128).
