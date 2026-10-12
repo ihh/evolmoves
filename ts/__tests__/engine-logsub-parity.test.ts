@@ -11701,6 +11701,73 @@ describe('P2 §A0-CodonSiteω-C — Rust engine full chain (treeScale+branchSlid
 });
 
 // ============================================================================
+// §A0-SiteNu-A2 — RASER per-site ν VALUE gate: engine_site_nu_logsub == TS raserPerSitePrior subOverride
+// (the per-column compound ν-mixture `Σ_col ColumnLogProb(col | compound Q^(z_col))` over the m·A
+// leaf-broadcast obs_table).  Score-only (no rng/moves) — a direct bisection anchor on the compound peel,
+// the sibling of §A0-CodonSiteω-A2 (adversarial-review §A0-SiteNu Finding 2: the value-gate entry
+// `site_nu_logsub_from_data` was dead; this wires it via `engine_site_nu_logsub`).  z in build_msa order.
+// ============================================================================
+describe('P2 §A0-SiteNu-A2 — Rust engine_site_nu_logsub == TS subOverride (ν-mixture compound peel)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_site_nu_logsub?: (j: string, bq: Float64Array, bpi: Float64Array, m: number, alpha: number, grid: Float64Array, z: Uint32Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_site_nu_logsub !== 'function') {
+    test.skip('WASM engine_site_nu_logsub unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const M = 4, ALPHA = 0.5;
+  const simH = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      if (BuildMSA(h).filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= 2) return h;
+    }
+    throw new Error('simH: no multi-residue seed');
+  };
+  const CASES = [
+    { name: 'sim DNA (4-taxon)', hist: () => simH('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (6-taxon)', hist: () => simH('(((A:0.5,B:0.45)P:0.35,C:0.6)U:0.3,((D:0.5,E:0.55)Q:0.35,F:0.6)V:0.3)R;', protGtr(), 7, 40), rm: protGtr },
+  ];
+  for (const cse of CASES) {
+    test(`${cse.name}: ν-mixture compound logSub bit-identical (z0 + hand-z) + z-sensitive`, async () => {
+      const h = cse.hist();
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const { q, pi } = qFlatAndPi(rm);
+      const nuGrid = defaultNuGrid(M);
+      const ctx = buildClusterContext(h);
+      const keys = ctx.msa.map((c) => ctx.colHash.get(c)!); // build_msa order
+      const nCols = keys.length;
+      const scoreEng = (z: number[]) => mod.engine_site_nu_logsub!(serializeHistory(h), q, pi, M, ALPHA, Float64Array.from(nuGrid), Uint32Array.from(z));
+      const scoreTs = async (z: number[]) => {
+        const term = raserPerSitePrior(base, { gammaK: M, gammaAlpha: ALPHA, gridSize: M });
+        const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const strMap = new Map<string, string>();
+        for (let i = 0; i < nCols; i++) strMap.set(keys[i], String(z[i]));
+        const extra = new Map<string, StateSlot>([[SITE_NU_CLASS_SLOT, { kind: 'StringMap', value: strMap }]]);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return ov(h, {} as any, extra);
+      };
+      const z0 = new Array(nCols).fill(0);              // all cell 0 (ν=0 = +Γ-over-m-classes static)
+      const engZ0 = scoreEng(z0); const tsZ0 = await scoreTs(z0);
+      const zMix = Array.from({ length: nCols }, (_, i) => i % M);
+      const engMix = scoreEng(zMix); const tsMix = await scoreTs(zMix);
+      const zHi = new Array(nCols).fill(M - 1);         // all the highest-ν cell
+      const engHi = scoreEng(zHi); const tsHi = await scoreTs(zHi);
+      // eslint-disable-next-line no-console
+      console.log(`[site-nu-A2 ${cse.name}] z0 Δ=${Math.abs(engZ0 - tsZ0).toExponential(3)} mix Δ=${Math.abs(engMix - tsMix).toExponential(3)} hi Δ=${Math.abs(engHi - tsHi).toExponential(3)}`);
+      expect(Math.abs(engZ0 - tsZ0)).toBe(0);
+      expect(Math.abs(engMix - tsMix)).toBe(0);
+      expect(Math.abs(engHi - tsHi)).toBe(0);
+      expect(Math.abs(engMix - engHi)).toBeGreaterThan(1e-6); // z genuinely moves the compound score
+    });
+  }
+});
+
+// ============================================================================
 // §A0-SiteNu (RASER per-site ν, FUBAR-on-ν) — the per-COLUMN ν-grid mixture override, the structural TWIN of
 // codon-site-ω with the per-cell generator = the m·A COMPOUND (rate-class × residue) `build_raser_compound_q`
 // (cell 0 = ν=0 = static-rate) + the m·A leaf-broadcast obs_table.  ν AND α are FIXED (static grid) ⇒ only the
@@ -11830,6 +11897,10 @@ describe('P2 §A0-SiteNu — Rust engine full chain (treeScale+branchSlide+reass
       expect(nWeight).toBeGreaterThan(0);    // weightGibbs fired
       expect(engZ.size).toBeGreaterThan(0);  // reassign populated the z-map (empty init → filled)
       expect(wMoved).toBeGreaterThan(1e-6);  // weightGibbs moved the weights off uniform
+      // ★ the ν>0 compound generator enters new_ll via the override ONLY when a column lands on a ν>0 cell —
+      // assert a MIX (cell 0=ν=0 static PLUS ≥1 ν>0 cell) so the compound-ν>0 peel is genuinely exercised
+      // (adversarial-review §A0-SiteNu Finding 3 — was logged but unasserted).
+      expect(distinctCells.size).toBeGreaterThan(1);
     });
   }
 
@@ -11888,6 +11959,70 @@ describe('P2 §A0-SiteNu — Rust engine full chain (treeScale+branchSlide+reass
     expect(accMismatch).toBe(0);
     expect(maxHR).toBe(0);       // two-phase filter rng bit-identical
     expect(zMismatch).toBe(0);   // final z-map bit-identical under the subsampled sweep
+  });
+
+  // bl-prior co-active (#74 full-sumPrior fold) — a co-registered Exp(RATE) branch-length prior must fold
+  // into BOTH cur/new of arms 112/113 via `full_prior_from_param` and cancel bit-exactly (the z/w change is
+  // orthogonal to branch lengths).  Validates the fold is non-trivially exercised for SiteNu, not just by
+  // structural identity to the other §A0 owners (adversarial-review §A0-SiteNu Finding 4).
+  test(`sim protein (6-taxon): + Exp(10) bl-prior (full-sumPrior fold) matches runMCMC`, async () => {
+    const cse = SN_CASES[1];
+    const h0 = cse.hist();
+    const rm = cse.rm();
+    const base: TKF92Params = { sub: rm, indel: INDEL };
+    const nuGrid = defaultNuGrid(M);
+    const RATE = 10;
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [raserPerSitePrior(base, { gammaK: M, gammaAlpha: ALPHA0, gridSize: M, reassignWeight: 1, weightUpdateWeight: 1 }), exponentialBranchLengthPrior(RATE)],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const { q, pi } = qFlatAndPi(rm);
+    const siteNuJson = JSON.stringify({
+      base_q: Array.from(q), base_pi: Array.from(pi), m: M, alpha: ALPHA0, nu_grid: nuGrid,
+      z_map: [], weights: new Array(M).fill(1 / M), delta: 1,
+      leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+      w_reassign: 1, w_weight: 1, subsample: 1,
+    });
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', siteNuJson)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_site_nu: [[string, number][], number[]] | null;
+    };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+    }
+    const tsZ = result.finalExtra.get(SITE_NU_CLASS_SLOT)!.value as Map<string, string>;
+    const engZ = new Map<string, number>(out.final_site_nu![0]);
+    let zMismatch = 0;
+    for (const k of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+      const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+      const ev = engZ.has(k) ? engZ.get(k)! : 0;
+      if (tv !== ev) zMismatch++;
+    }
+    const tsFinalBL = [...result.finalHistory.tree]
+      .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+      .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+    let maxBL = 0;
+    for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+    // eslint-disable-next-line no-console
+    console.log(`[engine-site-nu-blprior ${cse.name}] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMismatch=${zMismatch} maxBLΔ=${maxBL.toExponential(2)}`);
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);       // the bl-prior folds + cancels bit-exactly in arms 112/113
+    expect(zMismatch).toBe(0);
+    expect(maxBL).toBe(0);
   });
 });
 

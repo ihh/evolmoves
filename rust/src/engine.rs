@@ -18213,9 +18213,20 @@ impl EngineState {
         // single-class folded peel and diverge; matches the RASER/MutSel align-move refusals (same seam).
         assert!(
             x5.w_slice_branch == 0.0
-                || (sub.mix.is_trivial() && gy94.is_none() && mutsel.is_none() && raser.is_none() && mixfrag.is_none()),
+                || (sub.mix.is_trivial() && gy94.is_none() && mutsel.is_none() && raser.is_none() && mixfrag.is_none()
+                    // Per-column / cluster / MixDom substitution OWNERS also install a `'substitution-felsenstein'`
+                    // override (OR own both factors) that sliceBranch's `make_peeled_log_sub` base-q fast-path
+                    // BYPASSES — so they diverge (per-column: wrong per-column generator; site_nu/raser-per-site:
+                    // ALSO a base-A×A-q vs m·A-obs_table dimension mismatch).  TS zeros sliceBranch for all of them
+                    // (FIXED_ALIGNMENT_DISABLED_MOVES).  Refuse the WHOLE family (adversarial-review §A0-SiteNu
+                    // Finding 1 — the site_omega..cmixture siblings shared the latent gap; guarded pre-emptively).
+                    && site_omega.is_none() && branch_omega.is_none() && branch_site_omega.is_none()
+                    && mutsel_sites.is_none() && cat.is_none() && partition.is_none() && cmixture.is_none()
+                    && tkfdp.is_none() && mixdom_term.is_none() && site_nu.is_none()),
             "engine: sliceBranch is SINGLE-CLASS + FOLDED-generator v1 — refused under a rate-mixture (+Γ/+I) \
-             OR a factor-override owner (GY94/MutSel/RASER substitution, or MixFrag indel), whose TS peel/indel \
+             OR a factor-override owner (GY94/MutSel/RASER substitution, MixFrag indel, or any per-column/cluster/\
+             MixDom override: site-ω / branch-ω / branch-site-ω / MutSel-sites / CAT / partition / C-mixture / \
+             TKF-DP / MixDom / RASER-per-site), whose TS peel/indel \
              uses the BASE params.sub / base TKF92 while the engine folds them into q/indel_factor (would \
              diverge). Deferred-by-name (§X5b); GTR/base/codon-base are folded ⇒ supported. Use \
              treeScale/branchSlide for branch-length moves under those models."

@@ -2313,6 +2313,18 @@ pub fn engine_site_omega_logsub(history_json: &str, grid_omegas: &[f64], kappa: 
     }
 }
 
+/// RASER per-site ν value gate: the per-column ν-mixture log-sub (`Σ_col ColumnLogProb(col | compound
+/// Q^(z_col))` over the m·A leaf-broadcast obs_table) for a serialized HistoryData + the BASE q/π + m/α +
+/// ν-grid + a z-ARRAY (build_msa order), vs the TS `raserPerSitePrior` subOverride.  NaN on a bad build.
+#[wasm_bindgen]
+pub fn engine_site_nu_logsub(history_json: &str, base_q: &[f64], base_pi: &[f64], m: usize, alpha: f64, nu_grid: &[f64], z_classes: &[u32]) -> f64 {
+    let z: Vec<usize> = z_classes.iter().map(|&z| z as usize).collect();
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::site_nu_logsub_from_data(&d, base_q, base_pi, m, alpha, nu_grid, &z),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// branch-ω value gate: the per-branch masked ω-model log-sub (`computeLogSubBranchwise`) for a serialized
 /// codon HistoryData + a hand ω vector + foreground branch set, vs the TS `branchOmegaPrior` subOverride.
 /// `fg_pairs` = a flat `[lo0, hi0, lo1, hi1, …]` of the foreground BranchKey node pairs.  NaN on a bad build.
