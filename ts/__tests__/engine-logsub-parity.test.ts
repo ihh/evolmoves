@@ -901,11 +901,13 @@ describe('P2 §I1-runner-R5b — Rust --target-ess loop-stop (alignment metric) 
       const { q, pi } = qFlatAndPi(rm);
       const x5Json = JSON.stringify({ target_ess: HIGH, ess_metric: 'alignment', ess_check_interval: CADENCE, ess_min_samples: MINS, record_sampled: true, ess_also_compute_alignment: true });
       const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, SERIES_N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
-        trace: { move_type: number }[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
+        trace: { move_type: number }[]; stopped_reason: string | null; iterations: number; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
       };
       // eslint-disable-next-line no-console
       console.log(`[I1-R5b-series ${cse.name}] checks=${out.ess_checks.length}/${snaps.length} stop=${out.stopped_reason} ran=${out.trace.length}`);
-      expect(out.stopped_reason).toBe(null);                  // never reached ⇒ no stop
+      expect(out.stopped_reason).toBe('iterations');          // never reached ⇒ ran full N ⇒ TS default 'iterations' (R7)
+      expect((result as unknown as { stoppedReason?: string }).stoppedReason).toBe('iterations');
+      expect(out.iterations).toBe(SERIES_N);                  // R7: actual committed-iteration count
       expect(out.trace.length).toBe(SERIES_N);                // ran the full N
       expect(out.ess_checks.length).toBe(snaps.length);
       expect(snaps.length).toBeGreaterThan(5);                // many cadence points
@@ -918,6 +920,46 @@ describe('P2 §I1-runner-R5b — Rust --target-ess loop-stop (alignment metric) 
         expect(postBurnIn).toBe(snaps[i].postBurnIn);
       }
     });
+  }
+});
+
+// §I1-runner-R7 — `result.iterations` (the ACTUAL committed-iteration count) + `stoppedReason`
+// ('targetESS' when the hands-free ESS stop fired early, else the TS default 'iterations' for a full N run).
+// The stop machinery is R5a-2/R5b; R7 pins the two control-flow READOUTS bit-identical to runMCMC, on BOTH
+// a reachable target (early stop, iterations < N) and an unreachable one (full run, iterations == N).
+describe('P2 §I1-runner-R7 — result.iterations + stoppedReason (targetESS vs iterations) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM engine_move_chain unavailable', () => {}); return; }
+  const SEED = 1234, RATE = 10, CADENCE = 20, MINS = 20;
+  const SCENARIOS: Array<{ tag: string; target: number; n: number; stop: boolean }> = [
+    { tag: 'stop', target: 5, n: 400, stop: true },     // reachable ⇒ early stop
+    { tag: 'full', target: 1e9, n: 150, stop: false },  // unreachable ⇒ full N
+  ];
+  for (const cse of CASES) {
+    for (const sc of SCENARIOS) {
+      test(`${cse.name} [${sc.tag}]: result.iterations + stoppedReason bit-identical`, async () => {
+        const h0 = cse.hist(); const rm = cse.rm();
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: sc.n, params: { sub: rm, indel: INDEL },
+          moveWeights: { treeScale: 1, branchSlide: 1 }, priorTerms: [exponentialBranchLengthPrior(RATE)],
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1, skipSampledHistoriesStorage: true,
+          targetESS: sc.target, essMetric: 'logL', essCheckIntervalSamples: CADENCE, essMinSamples: MINS,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any) as unknown as { iterations: number; stoppedReason: string };
+        const { q, pi } = qFlatAndPi(rm);
+        const x5Json = JSON.stringify({ target_ess: sc.target, ess_metric: 'logL', ess_check_interval: CADENCE, ess_min_samples: MINS });
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, sc.n, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+          trace: { move_type: number }[]; iterations: number; stopped_reason: string | null;
+        };
+        // eslint-disable-next-line no-console
+        console.log(`[I1-R7 ${cse.name} ${sc.tag}] eng iters=${out.iterations} reason=${out.stopped_reason} | ts iters=${result.iterations} reason=${result.stoppedReason}`);
+        expect(out.stopped_reason).toBe(result.stoppedReason);                      // 'targetESS' | 'iterations'
+        expect(out.stopped_reason).toBe(sc.stop ? 'targetESS' : 'iterations');      // non-vacuous
+        expect(out.iterations).toBe(result.iterations);                             // the EXACT committed count
+        expect(out.iterations).toBe(out.trace.length);                              // == trace length (1 push/iter)
+        if (sc.stop) expect(out.iterations).toBeLessThan(sc.n); else expect(out.iterations).toBe(sc.n);
+      });
+    }
   }
 });
 

@@ -16637,6 +16637,9 @@ pub struct MoveChainOut {
     /// snapshot (essAlignment/essTopology are NaN→null unless the metric or `alsoComputeAlignment` needs them).
     pub stopped_reason: Option<String>,
     pub ess_checks: Vec<(usize, f64, f64, f64, f64, usize, usize)>,
+    /// §I1 R7 — `result.iterations` = the ACTUAL count of committed iterations (= `trace.len()`; < N iff the
+    /// target-ess stop fired early, else N).  TS increments it per committed iter (mcmc-runner.ts:4435).
+    pub iterations: usize,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
@@ -21327,9 +21330,11 @@ pub fn engine_move_chain(
     // (reset to 0; respects_length_cap increments it on each cap-caused rejection during the chain below).
     let mut per_iter_move_type: Vec<u8> = Vec::new();
     let mut per_iter_accepted: Vec<bool> = Vec::new();
-    // §I1 R5a-2/R5b — hands-free --target-ess stop + the per-cadence ESS snapshot series (full snapshot:
-    // samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn).
-    let mut stopped_reason: Option<String> = None;
+    // §I1 R5a-2/R5b/R7 — hands-free --target-ess stop + the per-cadence ESS snapshot series (full snapshot:
+    // samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn).  R7: `stopped_reason` defaults
+    // to "iterations" (TS `result.stoppedReason` init, mcmc-runner.ts:4023 — the chain ran its full N), set
+    // to "targetESS" iff the ESS stop fires.  ('cancelled'/'asdsf' are DEFER-BY-NAME — not single-chain.)
+    let mut stopped_reason: Option<String> = Some("iterations".to_string());
     let mut ess_checks: Vec<(usize, f64, f64, f64, f64, usize, usize)> = Vec::new();
     // §I1 R5b — the per-thinned-sample structure signatures (parallel to log_likelihood_thinned), accumulated
     // ONLY when the ESS stop needs structure info (a structure metric, or TS alsoComputeAlignment) AND records
@@ -21485,7 +21490,8 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
