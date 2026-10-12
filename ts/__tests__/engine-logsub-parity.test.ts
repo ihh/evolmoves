@@ -12822,6 +12822,119 @@ describe('P2 §A0-CAT-B/7 — CAT-GTR full chain (reassign+α+profile+rho) == re
 });
 
 // ============================================================================
+// §A2-CAT — the CAT (F2.5) MOVING-ALIGNMENT column repair (onHistoryProposed), INC-1 of the reconcile-hook
+// port (doc/plans/rust-port-onhistoryproposed.md).  A CAT chain with alignBranch active routes the realign
+// through the born-only column repair (cat-repair.ts `catColumnChangingRepair`): the realign is scored
+// DECOUPLED on the base generator, persisting columns carry their class by lossless coord key, BORN columns
+// seat from the CRP prior predictive (`draw_by_weights` linear; open ⇒ a G₀ Dirichlet profile), and the
+// Hastings correction `(lCatNew−lBaseNew)−(lCatOld−lBaseOld) + (crpOld−crpNew) + (rev−fwd)` cancels the
+// runner's Ewens/Dirichlet priorDelta on the PATCHED extra.  This gates engine == runMCMC BIT-IDENTICALLY
+// (the DB proof is TS-side: cat-repair.test.ts + _stat_db_cat_moving_align).  treeScale+branchSlide+
+// alignBranch + reassign/profile/alpha ⇒ K>1 and columns are born/destroyed (non-vacuous born-seat).  The
+// base-cancellation is computed NOT telescoped (landmine #3) so the whole fold reproduces TS to 0.00e+0.
+// NON-codon, bandWidth Infinity, maxInternalSeqLenRatio 2 (matched both sides), N=120.
+// ============================================================================
+describe('P2 §A2-CAT — Rust CAT moving-align repair (alignBranch) == runMCMC {catPoissonPrior moving}', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const N = 120, RATIO = 2;
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : 'termOperator');
+  // variants: CAT-Poisson (rho off), CAT-GTR (shared rho), CAT-Poisson + Exp(10) bl-prior (priorDelta bl fold).
+  const VARIANTS = [
+    { tag: 'CAT-Poisson', gtr: false, blRate: 0, SEED: 2414 },
+    { tag: 'CAT-GTR', gtr: true, blRate: 0, SEED: 2425 },
+    { tag: 'CAT-Poisson+blPrior', gtr: false, blRate: 10, SEED: 2436 },
+  ];
+  for (const V of VARIANTS) {
+    for (const cse of CASES) {
+      test(`${cse.name} [${V.tag}]: CAT moving-align chain bit-identical (z-map + profiles + K + α${V.gtr ? ' + ρ' : ''} + BL)`, async () => {
+        const h0 = cse.hist();
+        const base: TKF92Params = { sub: cse.rm(), indel: INDEL };
+        const baseEqm = [...cse.rm().getEqmProbs()];
+        const A = baseEqm.length;
+        const nExch = (A * (A - 1)) / 2;
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const catTerm = catPoissonPrior(base, {
+          gtr: V.gtr, reassignWeight: 1, alphaWeight: 1, profileWeight: 1, rhoWeight: V.gtr ? 1 : 0,
+          auxClasses: 3, dirichletConc: 1, alphaZ: 1, profileKappa: 500, rhoKappa: 500, alphaSliceWidth: 1,
+        });
+        const priorTerms = V.blRate > 0 ? [catTerm, exponentialBranchLengthPrior(V.blRate)] : [catTerm];
+        const result = await runMCMC(h0, {
+          seed: V.SEED, numIterations: N, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1 },
+          priorTerms, bandWidth: Infinity, subtreeExpansionProb: 0.5, maxInternalSeqLenRatio: RATIO,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+        } as any);
+        expect(rec.length).toBe(N);
+        const catJson = JSON.stringify({
+          z_map: [], profiles: [baseEqm], alpha_z: 1, rho: V.gtr ? new Array(nExch).fill(1) : [], base_eqm: baseEqm,
+          a_pi: 1, alpha_shape: 1, alpha_rate: 1, a_rho: 1, normalize: true,
+          leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+          aux_classes: 3, subsample: 1, profile_kappa: 500, rho_kappa: 500, slice_width: 1,
+          w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: V.gtr ? 1 : 0,
+        });
+        const { q, pi } = qFlatAndPi(base.sub);
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, V.SEED, N,
+          1, 1, 0.1, V.blRate, 0, 0, 0, 0,         // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+          1, 0, 0, 0.5,                            // wAlignBranch=1,wAlignNode,wAlignSubtree,subtreeExp
+          0, RATIO, Infinity, Infinity,            // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+          0, 4, 1, 0, 0, 0, true,                  // wReattach,reattachK,pendantSigma,attachBeta,wNni,wNnia,realignOnly
+          '', '', '', new Uint32Array(0), new Uint32Array(0), '', false,
+          '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_cat: [[string, number][], number, number[], number, number[]] | null;
+        };
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAB = 0, nABacc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+          if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+          if (out.trace[i].move_type === 5) { nAB++; if (out.trace[i].accepted) nABacc++; }
+        }
+        const tsZ = result.finalExtra.get(CAT_CLASS_SLOT)!.value as Map<string, string>;
+        const zMis = catZMismatch(out.final_cat![0], tsZ);
+        const tsProfiles = readCatProfiles(result.finalExtra).flat();
+        const engProfiles = out.final_cat![2];
+        let maxProf = 0; for (let k = 0; k < Math.max(engProfiles.length, tsProfiles.length); k++) maxProf = Math.max(maxProf, Math.abs((engProfiles[k] ?? 0) - (tsProfiles[k] ?? 0)));
+        const engK = out.final_cat![1], tsK = readCatProfiles(result.finalExtra).length;
+        const tsAlpha = (result.finalExtra.get(CAT_ALPHA_SLOT)!.value as number[])[0];
+        const engAlpha = out.final_cat![3];
+        let maxRho = 0;
+        if (V.gtr) {
+          const tsRho = result.finalExtra.get(CAT_RHO_SLOT)!.value as number[];
+          const engRho = out.final_cat![4];
+          for (let k = 0; k < Math.max(engRho.length, tsRho.length); k++) maxRho = Math.max(maxRho, Math.abs((engRho[k] ?? 0) - (tsRho[k] ?? 0)));
+        }
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+        // eslint-disable-next-line no-console
+        console.log(`[A2-CAT ${cse.name} ${V.tag}] N=${N} alignBranch=${nAB}(${nABacc} acc) mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMis=${zMis} maxProfΔ=${maxProf.toExponential(2)} K=${engK}/${tsK} αΔ=${Math.abs(engAlpha - tsAlpha).toExponential(2)} maxRhoΔ=${maxRho.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);                 // ★ the born-seat + fold reproduce TS bit-for-bit
+        expect(zMis).toBe(0);
+        expect(engK).toBe(tsK);
+        expect(maxProf).toBe(0);
+        expect(Math.abs(engAlpha - tsAlpha)).toBe(0);
+        if (V.gtr) expect(maxRho).toBe(0);
+        expect(maxBL).toBe(0);
+        expect(nAB).toBeGreaterThan(0);        // non-vacuity: alignBranch actually fired
+        expect(nABacc).toBeGreaterThan(0);     //   and was accepted ⇒ the repair re-keyed columns
+      });
+    }
+  }
+});
+
+// ============================================================================
 // §A0-Partitions — the GIVEN-label per-column category selector (`--partition`).  SLICE 1: the likelihood
 // + prior + bl-move (the rate / freq / exch Dirichlet-RW slides land in slice 2).  A: engine_partition_logsub
 // == TS partitionedLogSub, with the q=p (r=1) reduction == the base single-Q computeLogSub + a genuine q≠p

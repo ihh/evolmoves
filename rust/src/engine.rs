@@ -10947,6 +10947,106 @@ fn align_branch_move_mixdom(
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
 
+/// The shared CAT moving-alignment accept fold (§A2 INC-1) — the engine analogue of TS `buildAlignProposal`
+/// for a CAT chain: takes a DECOUPLED realign proposal (`h_prime` + its base-generator proposal densities)
+/// produced by a CAT align arm, fires the born-only `cat_column_changing_repair` in the mid-move rng slot,
+/// and assembles the EXACT TS fold `logAccept = (logHR_kernel + priorDelta) + hookLogHR`, accept draw LAST.
+/// Mutates `history`/`cur_ll`/`rs` on accept.  Returns `(log_accept, accepted)`.
+///
+/// CAT does NOT telescope the base (unlike the MixDom arm's `mixdom_new − *cur_ll`): the base substitution
+/// logL is computed by BOTH the kernel target (`new_ll_base`'s sub component via `log_sub_history`) AND the
+/// hook (`l_base_new` via `log_sub_history`) at the SAME bits, so `(…+lBaseNew+…) + (…−lBaseNew+…)` cancels
+/// in float EXACTLY as TS's two-independent-but-equal evaluations do — reproducing TS to 0.00e+0 rather
+/// than leaving a ~1e-14 telescoping residual (plan landmine #3).  `cur_ll` tracks the CAT likelihood:
+/// `new_ll_base`/`cur_ll_base` are the BASE target of h'/h (NOT the CAT resident cur_ll); on accept
+/// `cur_ll = L_CAT(h',z') + indel(h')`.
+#[allow(clippy::too_many_arguments)]
+fn cat_realign_fold(
+    history: &mut History, cur_ll: &mut f64, rs: &mut CatResident, child: &mut MersenneTwister,
+    h_prime: History, log_h1: f64, log_h2: f64, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base target (realign scored on the base generator; mix trivial for CAT).
+    let base_fac = SubFactor::Folded { q, pi, mix: sub_snap.mix };
+    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    // Kernel logHR — the base align_branch_move grouping with new_ll/cur_ll the BASE target of h'/h.
+    let mut kernel_log_hr = (log_h2 - log_h1) + (((log_rev - log_fwd) + new_ll_base) - cur_ll_base);
+    if !log_h1.is_finite() || !log_fwd.is_finite() {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Base-only substitution logL for the hook cancellation (SAME bits as new_ll_base's sub component).
+    let l_base_new = log_sub_history(&h_prime, q, pi, table);
+    let l_base_old = log_sub_history(history, q, pi, table);
+    // Born-only repair (mid-move rng: draw_by_weights + G₀ sample_dirichlet per open).
+    let rep = cat_column_changing_repair(history, rs, &h_prime, child, table);
+    let hook_log_hr = (rep.l_cat_new - l_base_new) - (rep.l_cat_old - l_base_old) + rep.repair_ratio + (rep.rev_draws - rep.fwd_draws);
+    // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the SAME full_prior_from_param fold the CAT
+    // reassign/alpha arms use (e_prior[indel, NO bl] + cat_log_prior, then bl via CLI order; task #83).
+    let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
+    let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, history, mode2);
+    let mut patched = rs.clone();
+    patched.z_map = rep.new_z_map.clone();
+    patched.profiles = rep.new_profiles.clone();
+    let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let prior_delta = new_prior - cur_prior;
+    // TS buildAlignProposal fold: logAccept = (logHR + priorDelta) + hookLogHR; accept draw LAST.
+    let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched), indel_factor, table, None);
+        *history = h_prime;
+        *cur_ll = new_cat_ll;
+        rs.z_map = rep.new_z_map;
+        rs.profiles = rep.new_profiles;
+    }
+    (log_accept, accepted)
+}
+
+/// CAT alignBranch (§A2 INC-1): Holmes-Bruno single-branch realign under the CAT `onHistoryProposed` seam.
+/// The realign PROPOSAL (SamplePaths + AlignNodes fwd/rev) uses the BASE generator `q`/`pi` (CAT's resident
+/// generator IS base — the per-column mixture lives in the z-map/profiles, not the folded Q), exactly the
+/// `align_branch_move` proposal, then `cat_realign_fold` fires the repair + assembles the fold.
+#[allow(clippy::too_many_arguments)]
+fn align_branch_move_cat(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut CatResident,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+) -> (u8, f64, bool) {
+    const MT_ALIGN_BRANCH: u8 = 5;
+    let branches = canonical_sorted_branches(history);
+    if branches.is_empty() {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    let (u, v) = parse_branch(branches[idx]);
+    let bk = branches[idx];
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let psi_uv = fwd_paths[0].1.clone();
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
+    let (hm, hx, ell) = delete_branch(history, u, v);
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
+    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
+    let mut h_prime = history.clone();
+    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    let (log_hr, accepted) = cat_realign_fold(
+        history, cur_ll, rs, child, h_prime, log_h1, log_h2, log_fwd, log_rev,
+        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
+    );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
 /// The alignNode move (Redelings-Suchard 3-star realign) — port of the runner's
 /// `tryAlignNodeProposal` → `AlignSubtree` on region `{m,a,b,c}` (root `a`, ordered leaves
 /// `[b,c]`).  The peel is exactly one STD + one DEG iter, so it is specialised here (vs the
@@ -12757,6 +12857,180 @@ fn cat_log_prior(rs: &CatResident, h: &History) -> f64 {
         lp += crate::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(rho), &vec![rs.a_rho; n_exch]);
     }
     lp
+}
+
+/// Draw an index `i ∝ (linear) weight w[i]` by subtractive cumulation — port of cat-repair.ts:86
+/// `drawByWeights` (DISTINCT from `draw_categorical_log`: this is LINEAR, not log-space): `Z=Σw`,
+/// `u=rng()*Z`, subtract each `w[i]`, return the FIRST `i` with `u<=0` (INCLUSIVE), fallback the last.
+fn draw_by_weights(w: &[f64], rng: &mut MersenneTwister) -> usize {
+    let mut z = 0.0;
+    for &x in w {
+        z += x;
+    }
+    let mut u = rng.random() * z;
+    for (i, &wi) in w.iter().enumerate() {
+        u -= wi;
+        if u <= 0.0 {
+            return i;
+        }
+    }
+    w.len() - 1
+}
+
+/// The coord-keys of every build_msa column of `h`, in build_msa column order — the lossless/injective
+/// born/destroyed identity (`column_coords_key`), used by [`cat_column_changing_repair`] to diff the
+/// old/new histories' columns.  (Mirrors TS `buildClusterContext(h)`'s `ctx.msa.map(colHash)`.)
+fn cat_coord_keys(h: &History, leaf_names: Option<&FxHashMap<Node, String>>) -> Vec<String> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    msa.iter().map(|col| column_coords_key(col, &canon)).collect()
+}
+
+struct CatRepairOut {
+    new_z_map: FxHashMap<String, usize>, // coord-key → RELABELLED class-id (contiguous 0..K'-1)
+    new_profiles: Vec<Vec<f64>>,         // class c = new_profiles[c], in occ-insertion (= relabel) order
+    l_cat_new: f64,                      // CAT substitution logL of h' under z' (working ids; label-invariant)
+    l_cat_old: f64,                      // CAT substitution logL of the OLD history under z
+    repair_ratio: f64,                   // crp(z over old) − crp(z' over new) (cancels the Ewens priorDelta)
+    fwd_draws: f64,                      // Σ born-open G₀ Dirichlet densities (forward profile draws)
+    rev_draws: f64,                      // Σ closed-class G₀ densities (reverse un-birth profile draws)
+}
+
+/// CAT (F2.5) moving-alignment born-only column repair — the engine port of `catColumnChangingRepair`
+/// (cat-repair.ts:110, `\secref{cat-moving-align}`), fired mid-move on the forked `child` rng AFTER the
+/// decoupled realign draws + BEFORE the accept draw (the `onHistoryProposed` slot).  Diffs the old/new
+/// histories by lossless coord key, carries persisting columns' classes, seats BORN columns from the CRP
+/// PRIOR predictive (`∝ n_c` join / `∝ α_z` open — NOT the Neal-Alg-8 likelihood-informed conditional, so
+/// the sequential density telescopes to the closed-form Ewens ratio), draws an open class's profile from
+/// `G₀=Dir(a_π·1)`, and returns the relabelled z'/profiles patch + the pieces of the Hastings correction
+/// `\eqref{eq:catrepairhr}`.  BIT-CRITICAL rng order per born key (ASCENDING string): one `draw_by_weights`
+/// THEN (if opening) one `sample_dirichlet`; join/closed/reverse draw NO rng.  The caller assembles
+/// `hook_log_hr = (lCatNew−lBaseNew) − (lCatOld−lBaseOld) + repairRatio + (rev−fwd)` and the full fold.
+fn cat_column_changing_repair(
+    history: &History, rs: &CatResident, h_prime: &History, child: &mut MersenneTwister, table: &ObsTable,
+) -> CatRepairOut {
+    fn occ_bump(occ: &mut Vec<(usize, usize)>, c: usize) {
+        if let Some(e) = occ.iter_mut().find(|(k, _)| *k == c) {
+            e.1 += 1;
+        } else {
+            occ.push((c, 1));
+        }
+    }
+    fn occ_get(occ: &[(usize, usize)], c: usize) -> usize {
+        occ.iter().find(|(k, _)| *k == c).map(|(_, n)| *n).unwrap_or(0)
+    }
+    let a = rs.base_eqm.len();
+    let a_vec = vec![rs.a_pi; a];
+    let alpha_z = rs.alpha_z;
+    let z = &rs.z_map;
+
+    let old_keys_vec = cat_coord_keys(history, rs.leaf_names.as_ref());
+    let new_keys_vec = cat_coord_keys(h_prime, rs.leaf_names.as_ref());
+    let old_set: FxHashSet<&String> = old_keys_vec.iter().collect();
+
+    // Column diff by the injective coord key, in build_msa order of h' (= TS newKeys insertion order).
+    let mut persisting: Vec<&String> = Vec::new();
+    let mut born: Vec<String> = Vec::new();
+    for h in &new_keys_vec {
+        if old_set.contains(h) {
+            persisting.push(h);
+        } else {
+            born.push(h.clone());
+        }
+    }
+    born.sort(); // String lexicographic (= JS born.sort() byte order for the ASCII coord keys)
+
+    // Working assignment over the NEW columns; occ is INSERTION-ordered (TS `occ` Map value order — fixes
+    // both the serialized profiles order AND the ascending-relabelled cat_log_prior summation order).
+    let mut z_prime: FxHashMap<String, usize> = FxHashMap::default();
+    let mut work_profiles: Vec<Vec<f64>> = rs.profiles.clone();
+    if work_profiles.is_empty() {
+        work_profiles.push(rs.base_eqm.clone());
+    }
+    let mut occ: Vec<(usize, usize)> = Vec::new();
+    for h in &persisting {
+        let c = *z.get(*h).unwrap_or(&0);
+        z_prime.insert((*h).clone(), c);
+        occ_bump(&mut occ, c);
+    }
+    let mut next_id = work_profiles.len(); // dense ids 0..len-1 ⇒ max+1 = len (= TS Math.max(keys)+1)
+    let mut fwd_draws = 0.0f64;
+    for b in &born {
+        // CRP prior predictive: occupied classes (n>0) ASCENDING class-id, then null (open) @ α_z LAST.
+        let mut occ_sorted: Vec<(usize, usize)> = occ.iter().filter(|(_, n)| *n > 0).cloned().collect();
+        occ_sorted.sort_by_key(|(c, _)| *c);
+        let mut cand: Vec<Option<usize>> = Vec::new();
+        let mut w: Vec<f64> = Vec::new();
+        for (c, n) in &occ_sorted {
+            cand.push(Some(*c));
+            w.push(*n as f64);
+        }
+        cand.push(None);
+        w.push(alpha_z);
+        match cand[draw_by_weights(&w, child)] {
+            Some(c) => {
+                z_prime.insert(b.clone(), c);
+                occ_bump(&mut occ, c);
+            }
+            None => {
+                let id = next_id;
+                next_id += 1;
+                let pi_new = crate::block_gibbs::sample_dirichlet(&a_vec, child);
+                fwd_draws += crate::block_gibbs::log_dirichlet_density(&pi_new, &a_vec);
+                work_profiles.push(pi_new); // id == work_profiles.len()−1 (dense)
+                z_prime.insert(b.clone(), id);
+                occ_bump(&mut occ, id);
+            }
+        }
+    }
+
+    // occOld: counts over the OLD columns, in FIRST-APPEARANCE order (TS occOld Map insertion order).
+    let mut occ_old: Vec<(usize, usize)> = Vec::new();
+    for h in &old_keys_vec {
+        occ_bump(&mut occ_old, *z.get(h).unwrap_or(&0));
+    }
+    // Closed classes (occupied over old, not over new): reverse born-seat re-opens them with their
+    // ORIGINAL profile ⇒ its G₀ density (summed in occOld first-appearance order).
+    let mut rev_draws = 0.0f64;
+    for (c, n) in &occ_old {
+        if *n > 0 && occ_get(&occ, *c) == 0 {
+            let pi_old: &[f64] = rs.profiles.get(*c).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
+            rev_draws += crate::block_gibbs::log_dirichlet_density(pi_old, &a_vec);
+        }
+    }
+
+    // Class-aware CAT substitution logL (working ids; label-invariant in value) — new under z'/work_profiles,
+    // old = the resident's own log_sub.
+    let l_cat_new = cat_log_sub_h(h_prime, &work_profiles, &rs.base_eqm, rs.rho.as_deref(), rs.normalize, rs.leaf_names.as_ref(), Some(&z_prime), None, table);
+    let l_cat_old = cat_log_sub_h(history, &rs.profiles, &rs.base_eqm, rs.rho.as_deref(), rs.normalize, rs.leaf_names.as_ref(), Some(&rs.z_map), None, table);
+
+    // CRP projectivity ratio: crp(z over old) − crp(z' over new), each over ASCENDING-sorted counts >0.
+    let mut co: Vec<usize> = occ_old.iter().filter(|(_, n)| *n > 0).map(|(_, n)| *n).collect();
+    co.sort_unstable();
+    let mut cn: Vec<usize> = occ.iter().filter(|(_, n)| *n > 0).map(|(_, n)| *n).collect();
+    cn.sort_unstable();
+    let repair_ratio = crp_log_density(&co, alpha_z) - crp_log_density(&cn, alpha_z);
+
+    // Relabel occupied classes to contiguous 0..K'−1 in occ-INSERTION order (label-invariant).
+    let occupied: Vec<usize> = occ.iter().filter(|(_, n)| *n > 0).map(|(c, _)| *c).collect();
+    let mut relabel: FxHashMap<usize, usize> = FxHashMap::default();
+    for (i, c) in occupied.iter().enumerate() {
+        relabel.insert(*c, i);
+    }
+    let mut new_z_map: FxHashMap<String, usize> = FxHashMap::default();
+    for h in &new_keys_vec {
+        let c = *z_prime.get(h).unwrap_or(&0);
+        new_z_map.insert(h.clone(), *relabel.get(&c).unwrap_or(&0));
+    }
+    let new_profiles: Vec<Vec<f64>> = occupied.iter().map(|c| work_profiles[*c].clone()).collect();
+
+    CatRepairOut { new_z_map, new_profiles, l_cat_new, l_cat_old, repair_ratio, fwd_draws, rev_draws }
 }
 
 /// The CAT site-reassignment Gibbs sweep (Neal Algorithm 8) — port of `CatReassignGibbsOperator.propose`.
@@ -17259,17 +17533,18 @@ impl EngineState {
             assert!(sub.mix.is_trivial(), "engine: MutSel-sites owns the substitution factor — sub.mix must be trivial (the mixture is the per-column fitness-profile classes, not +Γ)");
         }
         if cat.is_some() {
-            // CAT is FIXED-alignment (the z is column-keyed) ⇒ align/topology moves would break the z-map;
-            // guard them off (Mode-1 weights AND Mode-2 dated-topology), like codon-site-ω / MutSel-sites.  The
-            // per-column DP profile mixture already IS the substitution mixture ⇒ sub.mix must be trivial (a
-            // folded +Γ/+I would double-count — TS catPoissonPrior's subOverride discards params.sub).  The
-            // moving-alignment column repair (onHistoryProposed) is DEFERRED-BY-NAME.
+            // CAT z is column-keyed.  §A2 INC-1 wires the CAT moving-alignment born-only column repair
+            // (onHistoryProposed) for alignBranch (the realign re-keys persisting columns + seats born ones
+            // from the CRP prior).  alignNode/alignSubtree (INC-1b) + the TOPOLOGY movers + Mode-2
+            // dated-topology stay DEFERRED-BY-NAME (they'd re-key the z-map across a tree change — distinct
+            // machinery).  The per-column DP profile mixture already IS the substitution mixture ⇒ sub.mix
+            // must be trivial (a folded +Γ/+I would double-count — TS catPoissonPrior's subOverride discards params.sub).
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                w_align_node == 0.0 && w_align_subtree == 0.0
                     && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
-                "engine: CAT is FIXED-alignment (per-column DP z-map) — align/topology moves (incl. Mode-2 dated-topology) + the moving-alignment column repair are not yet wired (deferred-by-name). Use treeScale/branchSlide + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide)."
+                "engine: CAT alignNode/alignSubtree + topology moves (incl. Mode-2 dated-topology) are not yet wired (deferred-by-name; alignBranch IS wired via the moving-alignment column repair). Use treeScale/branchSlide/alignBranch + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide)."
             );
             assert!(sub.mix.is_trivial(), "engine: CAT owns the substitution factor — sub.mix must be trivial (the mixture is the per-column DP profile classes, not +Γ)");
         }
@@ -18474,6 +18749,13 @@ impl EngineState {
             // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
             if let Some(md) = mixdom_term.as_mut() {
                 return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, band_width);
+            }
+            // §A2 INC-1: a CAT chain routes alignBranch through the moving-alignment born-only repair
+            // (onHistoryProposed).  CAT's resident generator IS base (q/pi) — the mixture lives in the
+            // z-map/profiles — so the realign proposal scores decoupled on q/pi, then cat_realign_fold
+            // fires the repair + the exact buildAlignProposal fold.
+            if let Some(rs) = cat.as_mut() {
+                return align_branch_move_cat(history, cur_ll, &mut child, rs, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, mode2.as_ref(), caps, obs_table, &indel_factor, band_width);
             }
             return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
         }
