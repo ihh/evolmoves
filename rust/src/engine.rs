@@ -8726,6 +8726,81 @@ fn orient_psi_path(path: &[u8], lo: Node, anc_node: Node) -> Vec<u8> {
     }
 }
 
+/// Port of TS `ts/indel-ordering.ts sameBranchAlignment`: true iff branch `(lo,hi)` has the SAME endpoint
+/// sequence lengths AND the SAME canonical (lo→hi) pairwise alignment in both histories — i.e. its ordering
+/// ψ can be carried unchanged.  (The alignBranch MixDom arm used the shortcut `old == &new_pairs`, valid only
+/// because a single-branch realign cannot change any seqLen; this general predicate — seqLen on BOTH
+/// endpoints + identical pairs — is required for the multi-branch alignNode/alignSubtree reconcile, where a
+/// midpoint node's sequence length CAN change.)
+fn same_branch_alignment(old_h: &History, new_h: &History, lo: Node, hi: Node) -> bool {
+    if old_h.seq_len.get(&lo) != new_h.seq_len.get(&lo) {
+        return false;
+    }
+    if old_h.seq_len.get(&hi) != new_h.seq_len.get(&hi) {
+        return false;
+    }
+    let bk = make_branch_key(lo, hi);
+    match (old_h.pairwise.get(&bk), new_h.pairwise.get(&bk)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// §A2 INC-2: reconcile the within-gap ordering ψ when a realign move proposes `h_prime` (the
+/// `withIndelOrdering` `onHistoryProposed` carry/resample/drop + rjMCMC dimension-matching; port of TS
+/// `reconcileOrdering`).  For EACH branch of `h_prime` (CANONICAL sorted-BranchKey order — the forward loop
+/// CONSUMES `child` rng, so the order must be content-derived, not FxHashSet order; cf. the TS fix in
+/// `ts/indel-ordering.ts`): CARRY ψ_b if the branch survives with an unchanged alignment+endpoint-lengths
+/// (`same_branch_alignment`; no rng, no logHR), else FRESH-sample ψ'_b via `SamplePaths` (subtract its
+/// forward density).  For each OLD branch not carried: add the REVERSE density of its old ordering (no rng).
+/// ψ is stored CANONICAL lo→hi (`md.psi` convention, consumed by `mixdom_forward_logz_ordered`); the fresh
+/// draw (anc→desc per the new root) is oriented to canonical, and the reverse density re-orients the stored
+/// canonical ψ to anc→desc per the old root.  Returns `(new_psi, logHR)` with
+///   `logHR = Σ_{old not carried} log q(ψ_b | H) − Σ_{proposed not carried} log q(ψ'_b | H')`.
+/// (alignBranch realigns ONE branch ⇒ exactly one non-carried proposed + one non-carried old ⇒ this
+/// reduces to the former inline reconcile bit-for-bit — the sort is a no-op on a singleton.)
+#[allow(clippy::too_many_arguments)]
+fn reconcile_ordering(
+    old_history: &History, old_psi: &FxHashMap<BranchKey, Vec<u8>>, h_prime: &History,
+    child: &mut MersenneTwister, lambda: f64, mu: f64, r_frag: f64,
+) -> (FxHashMap<BranchKey, Vec<u8>>, f64) {
+    let old_root = canonical_root(&old_history.tree);
+    let new_root = canonical_root(&h_prime.tree);
+    let old_dir = directed_topology(&old_history.tree, old_root);
+    let new_dir = directed_topology(&h_prime.tree, new_root);
+    let carried = |bk: BranchKey| -> bool {
+        if !old_history.tree.contains(&bk) {
+            return false;
+        }
+        let (lo, hi) = parse_branch(bk);
+        same_branch_alignment(old_history, h_prime, lo, hi)
+    };
+    let mut new_psi: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
+    let mut log_hr = 0.0f64;
+    // Proposed branches: carry (free) or fresh-sample (subtract forward density).  CANONICAL order.
+    for bk in canonical_sorted_branches(h_prime) {
+        let (lo, hi) = parse_branch(bk);
+        if carried(bk) {
+            new_psi.insert(bk, old_psi.get(&bk).cloned().unwrap_or_default());
+        } else {
+            let (drawn, log_q_new) = sample_paths(&mut || child.random(), &[bk], new_root, h_prime, lambda, mu, r_frag);
+            let new_canon = orient_psi_path(&drawn[0].1, lo, anc(lo, hi, &new_dir));
+            new_psi.insert(bk, new_canon);
+            log_hr -= log_q_new;
+        }
+    }
+    // Old branches not carried (destroyed / realigned survivors): add reverse density.  CANONICAL order.
+    for bk in canonical_sorted_branches(old_history) {
+        if !carried(bk) {
+            let (lo, hi) = parse_branch(bk);
+            let old_anc_desc =
+                orient_psi_path(old_psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc(lo, hi, &old_dir));
+            log_hr += log_sampled_paths_prob(&[bk], old_root, old_history, &[(bk, old_anc_desc)], lambda, mu, r_frag);
+        }
+    }
+    (new_psi, log_hr)
+}
+
 // ── Attachment machinery (\secref{prunegraftalign}) — the uniform prune/graft attachment
 //    proposal shared by pruneGraft / pruneGraftAlign / reattachMtm.  Ports of
 //    `ts/mcmc-runner.ts` neighboursOf / reachableFromExcludingEdge / orientGibbsTarget /
@@ -10868,6 +10943,66 @@ fn align_branch_move(
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
 
+/// §A2 INC-2: the shared MixDom moving-alignment accept fold — the engine analogue of TS `buildAlignProposal`
+/// for a `withIndelOrdering` (MixDom) chain, shared by alignBranch / alignNode / alignSubtree.  Computes the
+/// DECOUPLED-base kernel logHR, reconciles ψ (`reconcile_ordering`: carry/resample/drop over ALL branches,
+/// canonical order — the multi-branch generalisation of the former alignBranch inline), scores the ψ-ORDERED
+/// MixDom forward at `(h', ψ')`, and assembles the EXACT TS fold
+///   `logAccept = kernel_log_hr + hook_log_hr`  (priorDelta = 0 — fixed params, no bl/param prior threaded)
+/// with `kernel_log_hr = rewind_hr + (((log_rev − log_fwd) + baseNew) − baseOld)` and
+///   `hook_log_hr = psiHR + ((mixdom(h',ψ') − baseNew) − (mixdom(h,ψ) − baseOld))`.
+/// This is NON-telescoped: TS's `buildAlignProposal` computes `baseNew`/`baseOld` (the decoupled-realign base
+/// `logSub+logIndel`, which = `withIndelOrdering`'s `baseOwnedLL` since MixDom owns BOTH factors) in the
+/// kernel logHR AND subtracts them in the hook — they cancel in EXACT arithmetic but NOT at the ULP unless
+/// computed at the SAME sites the SAME way.  The telescoped `mixdom_new − cur_ll` (which omits baseNew/baseOld
+/// entirely) happened to be bit-exact for the SINGLE-branch alignBranch arm but left a ~1e-14 canary for the
+/// MULTI-branch alignNode/alignSubtree reconcile ⇒ reproduce TS's structure (cf. `cat_realign_fold`, which
+/// does the analogous non-telescoped cancellation; CAT owns only sub ⇒ needs `l_base` separately, MixDom
+/// owns both ⇒ one `base` eval serves both the kernel target and the hook's `baseOwnedLL`).
+/// `rewind_hr` = the base arm's `log_proposal_ratio` (alignBranch: `log_h2−log_h1`; alignNode: the DEG+STD
+/// rewind sum; alignSubtree: the subtree-rewind sum + §X3 env Hastings).  `cur_ll` = the resident ordered
+/// MixDom logZ.  RNG order = TS `buildAlignProposal`: the realign-proposal draws are consumed by the CALLER
+/// (SamplePaths + the rewind) BEFORE this fold → `reconcile_ordering` fresh draws → accept draw LAST.
+/// Mutates `history`/`cur_ll`/`md.psi` on accept.  (A MixDom × bl-prior ~1-ULP realign priorDelta is a
+/// deferred-by-name corner — MixDom is fixed-topology and no bl/param prior is threaded into this fold.)
+#[allow(clippy::too_many_arguments)]
+fn mixdom_realign_fold(
+    history: &mut History, cur_ll: &mut f64, md: &mut MixDomResident, child: &mut MersenneTwister,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base (TS strips BOTH MixDom overrides for the realign ⇒ base TKF folded) — this is ALSO the
+    // hook's baseOwnedLL (MixDom owns both factors), so one eval serves both.  trait_ref = None (MixDom does
+    // not compose with a trait likelihood here).
+    let base_fac = SubFactor::Folded { q, pi, mix };
+    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    // Kernel logHR — the base realign-arm grouping (identical float-assoc to the base align move / CAT fold).
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + base_new) - base_old);
+    if !proposal_finite {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Reconcile ψ (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
+    let (new_psi, psi_hr) = reconcile_ordering(history, &md.psi, &h_prime, child, lambda, mu, r_frag);
+    let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.params, &new_psi, &md.leaf_names, table);
+    let mixdom_old = *cur_ll;
+    // hookLogHR = psiHR + (losNew − losOld), losNew = mixdom(h',ψ') − baseOwnedLL(h'), losOld = mixdom(h,ψ)
+    // − baseOwnedLL(h), baseOwnedLL = base_new/base_old.  logAccept = kernel + hook (priorDelta = 0.0).
+    let los_new = mixdom_new - base_new;
+    let los_old = mixdom_old - base_old;
+    let hook_log_hr = psi_hr + (los_new - los_old);
+    let log_hr = kernel_log_hr + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = mixdom_new;
+        md.psi = new_psi;
+    }
+    (log_hr, accepted)
+}
+
 /// The MixDom alignBranch move (slice 2b): alignBranch under the `withIndelOrdering` seam, co-sampling the
 /// within-gap ordering ψ.  MixDom OWNS both likelihood factors, so the TARGET is the ordered forward
 /// `mixdom_forward_logz_ordered(H, ψ)` (carried in `cur_ll`) — NOT base TKF92.  The realign PROPOSAL stays
@@ -10882,7 +11017,7 @@ fn align_branch_move(
 fn align_branch_move_mixdom(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     md: &mut MixDomResident, q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
-    caps: CapCfg, table: &ObsTable,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
@@ -10907,47 +11042,18 @@ fn align_branch_move_mixdom(
     let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
     let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
     let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table, guide_rev.as_deref(), band_width, None, None);
-    let new_pairs = state_path_to_pair_align(&phi_mx);
     let mut h_prime = history.clone();
-    h_prime.pairwise.insert(bk, new_pairs.clone());
+    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
-    // ── reconcile ψ (the withIndelOrdering `onHistoryProposed`): only (u,v) changed its alignment, so it
-    //    is the SINGLE non-carried branch (seqLens unchanged by a realign).  `carried` iff the realigned
-    //    (u,v) pairs are IDENTICAL to the old (phi_mx reproduced the old alignment) — then copy ψ, no rng
-    //    (matching TS `reconcileOrdering`'s carry/resample).  Order: fresh FORWARD sample (consumes rng)
-    //    THEN the rng-free REVERSE density, as in TS reconcileOrdering.
-    let (lo, hi) = (u.min(v), u.max(v)); // = parse_branch(bk)
-    let carried = history.pairwise.get(&bk).map_or(false, |old| old == &new_pairs);
-    let (new_psi_uv, psi_hr) = if carried {
-        (md.psi.get(&bk).cloned().unwrap_or_default(), 0.0)
-    } else {
-        let new_root = canonical_root(&h_prime.tree);
-        let (drawn_uv, log_q_new) = sample_paths(&mut || child.random(), &[bk], new_root, &h_prime, lambda, mu, r_frag);
-        let new_dir = directed_topology(&h_prime.tree, new_root);
-        let new_canon = orient_psi_path(&drawn_uv[0].1, lo, anc(lo, hi, &new_dir));
-        // Reverse density of the OLD ψ(u,v) on `history` (rng-free), oriented anc→desc per the old root.
-        let old_root = canonical_root(&history.tree);
-        let old_dir = directed_topology(&history.tree, old_root);
-        let old_anc_desc = orient_psi_path(md.psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc(lo, hi, &old_dir));
-        let log_q_old = log_sampled_paths_prob(&[bk], old_root, history, &[(bk, old_anc_desc)], lambda, mu, r_frag);
-        (new_canon, log_q_old - log_q_new)
-    };
-    let mut new_psi = md.psi.clone();
-    new_psi.insert(bk, new_psi_uv);
-    // Target: the ordered forward at (h_prime, ψ').  Telescoped logHR (the base logSub+logIndel of the
-    // decoupled realign cancels the owned-base subtraction ⇒ never computed here).
-    let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.params, &new_psi, &md.leaf_names, table);
-    let mut log_hr = (log_h2 - log_h1) + (log_rev - log_fwd) + psi_hr + (mixdom_new - *cur_ll);
-    if !log_h1.is_finite() || !log_fwd.is_finite() {
-        log_hr = f64::NEG_INFINITY;
-    }
-    let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
-    if accepted {
-        *history = h_prime;
-        *cur_ll = mixdom_new;
-        md.psi = new_psi;
-    }
+    // ── reconcile ψ + the telescoped ordered-target fold (the withIndelOrdering `onHistoryProposed`).  The
+    //    shared `mixdom_realign_fold` reconciles over ALL branches in CANONICAL order (a single-branch
+    //    realign ⇒ exactly one non-carried branch (u,v) ⇒ reduces bit-for-bit to the former inline), then
+    //    assembles `(log_h2−log_h1) + (log_rev−log_fwd) + psiHR + (mixdom(h',ψ') − cur_ll)`, accept LAST.
+    let (log_hr, accepted) = mixdom_realign_fold(
+        history, cur_ll, md, child, h_prime, log_h2 - log_h1,
+        log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor,
+    );
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
 
@@ -11240,7 +11346,10 @@ fn align_node_move(
     // column repair) at the fold point.  None ⇒ the ordinary base fold runs ⇒ byte-identical.
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
     // §A2 INC-3: Some ⇒ a branch-site-ω moving chain — divert to `branch_site_realign_fold`.
-    bs_arm: Option<&mut BranchSiteOmegaResident>) -> (u8, f64, bool) {
+    bs_arm: Option<&mut BranchSiteOmegaResident>,
+    // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold` (ψ reconcile +
+    // telescoped ordered target).  None ⇒ the ordinary base fold ⇒ byte-identical.
+    md_arm: Option<&mut MixDomResident>) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
     let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
@@ -11335,6 +11444,16 @@ fn align_node_move(
             history, cur_ll, rs, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
             q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
+    // §A2 INC-2: a MixDom chain diverts to the ψ-reconcile + telescoped ordered-target fold.  rewind_hr =
+    // log_proposal_ratio (the DEG+STD rewind Hastings); the underflow guard = the same three-density check.
+    if let Some(md) = md_arm {
+        let (hr, acc) = mixdom_realign_fold(
+            history, cur_ll, md, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -11554,7 +11673,9 @@ fn align_subtree_move(
     local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
     trait_ref: Option<&TraitModel>,
     // §A2 INC-1b: Some ⇒ a CAT chain — divert to `cat_realign_fold`.  None ⇒ base fold ⇒ byte-identical.
-    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>) -> (u8, f64, bool) {
+    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
+    // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
+    md_arm: Option<&mut MixDomResident>) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
     if leaves.len() < 2 {
@@ -11636,6 +11757,29 @@ fn align_subtree_move(
             history, cur_ll, rs, child, history_prime, log_proposal_ratio,
             sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
             q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_SUBTREE, hr, acc);
+    }
+    // §A2 INC-2: a MixDom chain diverts to the ψ-reconcile + telescoped ordered-target fold.  rewind_hr =
+    // log_proposal_ratio + the §X3 env-coord Hastings (folded FIRST, BEFORE the target term, exactly as the
+    // base arm below — the add order is bit-load-bearing; inert when !local_envelope).  underflow = sum_log_h1.
+    if let Some(md) = md_arm {
+        let mut rewind_hr = log_proposal_ratio;
+        if local_envelope {
+            let log_env_fwd = uniform_admissible_log_env_coords_prob(&guide_msa_shared, &region, box_cols.as_ref());
+            let msa_prime = {
+                let r = canonical_root(&history_prime.tree);
+                let d = directed_topology(&history_prime.tree, r);
+                let p = postorder(&history_prime.tree, r);
+                build_msa(&history_prime, r, &d, &p)
+            };
+            let log_env_rev = uniform_admissible_log_env_coords_prob(&msa_prime, &region, box_cols.as_ref());
+            rewind_hr += log_env_rev - log_env_fwd;
+        }
+        let (hr, acc) = mixdom_realign_fold(
+            history, cur_ll, md, child, history_prime, rewind_hr,
+            sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
         );
         return (MT_ALIGN_SUBTREE, hr, acc);
     }
@@ -17958,15 +18102,10 @@ impl EngineState {
                 w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
                 "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering."
             );
-            // Slice 2b wires the MixDom hook (ψ reconcile + telescoped ordered target) for alignBranch ONLY
-            // (one realigned branch ⇒ no reconcile Set-order hazard).  alignNode/alignSubtree realign MULTIPLE
-            // branches ⇒ their reconcile re-introduces the order hazard — DEFERRED-BY-NAME (a follow-up slice).
-            // Refused LOUD (else they'd dispatch the non-MixDom align variant, silently scoring base TKF + not
-            // reconciling ψ — a wrong result).
-            assert!(
-                w_align_node == 0.0 && w_align_subtree == 0.0,
-                "engine: MixDom × alignNode/alignSubtree not yet wired (multi-branch ψ reconcile + Set-order hazard) — deferred-by-name (rust-port-mixdom-plan slice 2b). Use alignBranch + treeScale/branchSlide + resampleOrdering."
-            );
+            // §A2 INC-2 (SHIPPED): the MixDom hook (ψ reconcile + telescoped ordered target) is wired for ALL
+            // THREE realign moves — alignBranch, alignNode, alignSubtree — via the shared `mixdom_realign_fold`
+            // + the general-multi-branch `reconcile_ordering` (CANONICAL sorted-BranchKey order, matching the
+            // TS `reconcileOrdering` Set-order fix).  alignNode/alignSubtree may now carry nonzero weight.
             assert!(sub.mix.is_trivial(), "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).");
             assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).");
             assert!(mode2.is_none(), "engine: MixDom × Mode-2 (dated time-tree) is not wired — deferred-by-name.");
@@ -19114,7 +19253,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), cat.as_mut(), mode2.as_ref());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -19123,7 +19262,7 @@ impl EngineState {
             let mut child = MersenneTwister::new(seed);
             // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
             if let Some(md) = mixdom_term.as_mut() {
-                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, band_width);
+                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, &indel_factor, band_width);
             }
             // §A2 INC-1: a CAT chain routes alignBranch through the moving-alignment born-only repair
             // (onHistoryProposed).  CAT's resident generator IS base (q/pi) — the mixture lives in the
@@ -19143,7 +19282,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut());
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.

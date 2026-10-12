@@ -166,8 +166,17 @@ export function reconcileOrdering(
     return sameBranchAlignment(oldHistory, proposedHistory, lo, hi);
   };
 
+  // CANONICAL (sorted-BranchKey) iteration order on BOTH loops.  The forward loop CONSUMES `rng`
+  // (SamplePaths) per non-carried branch, and the reverse loop float-accumulates `logHR`; with ≥2
+  // non-carried branches (an alignNode 3-star / alignSubtree realign) a `Tree`-Set insertion-order walk
+  // would assign the rng draws — and float-sum the densities — in a build-history-dependent order,
+  // breaking bit-identical checkpoint/resume AND ledger reproducibility (the kernel must be a pure
+  // function of state CONTENT, not how the tree was built — the 2026-07-14 class, cf. the
+  // `resampleOrdering` operator below + `canonicalizeTree`).  Sorting by the content-derived packed
+  // `BranchKey` makes the rng→branch map and the summation order canonical.  (alignBranch realigns a
+  // SINGLE branch ⇒ the sort is a no-op there ⇒ byte-identical to the pre-sort behaviour.)
   // Proposed branches: carry (free) or fresh-sample (subtract forward density).
-  for (const bk of proposedHistory.tree) {
+  for (const bk of [...proposedHistory.tree].sort((a, b) => a - b)) {
     const [lo, hi] = parseBranch(bk);
     if (carried(bk)) {
       newBP.set(lo, hi, oldBP!.get(lo, hi)!.slice());
@@ -179,7 +188,7 @@ export function reconcileOrdering(
   }
   // Old branches not carried (destroyed, or realigned survivors): add reverse density.
   if (oldBP !== undefined) {
-    for (const bk of oldHistory.tree) {
+    for (const bk of [...oldHistory.tree].sort((a, b) => a - b)) {
       if (!carried(bk)) logHR += branchLogQ(oldHistory, oldRoot, oldBP, bk);
     }
   }
