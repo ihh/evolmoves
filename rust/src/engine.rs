@@ -19481,6 +19481,24 @@ impl EngineState {
             let w_r_eff = if has_mixfrag { 0.0 } else { w_r };
             term_axes.push((4, w_r_eff));
         }
+        // mixfragExtSlide(114) BEFORE mixfragWeightSlide(115) — the mixfragSamplingTarget operator[0]/[1]
+        // order; weight op only when F>=2 (TS `if (F>=2) ops.push(weightOp)`), each only when its weight>0
+        // (TS `ops.filter(w>0)`).  POSITION IS LOAD-BEARING (adversarial-review Finding 1): MixFrag is the
+        // INDEL-side term and CO-OCCURS with exactly one substitution owner, so unlike the mutually-exclusive
+        // owner pools (gy94/raser/mutsel/site_omega/site_nu/…) its pool position is NOT free — TS registers
+        // `mixfragSampling` right AFTER the indel term and BEFORE every substitution owner (run-analysis.ts),
+        // so push here (after indel 2/3/4, before gy94 16/17 + all later owners).  Pushing it after an owner
+        // (as the first cut did) desyncs selectMove for `--sample-mixfrag --sample-{gy-omega,raser,mutsel,
+        // site-omega,raser-persite}` (#87/#88 term-op-order class).  `total` picks these up via `term_axes.sum()`.
+        if let Some(cfg) = mixfrag_sample {
+            let f_mf = mixfrag.as_ref().map(|m| m.exts.len()).unwrap_or(0);
+            if cfg.ext_weight > 0.0 {
+                term_axes.push((114, cfg.ext_weight));
+            }
+            if f_mf >= 2 && cfg.weight_weight > 0.0 {
+                term_axes.push((115, cfg.weight_weight));
+            }
+        }
         if has_gy94 {
             // omegaSlide(16) BEFORE kappaSlide(17) — the goldman-yang term's operator[0]/[1] order.
             term_axes.push((16, w_omega));
@@ -19516,19 +19534,6 @@ impl EngineState {
             // term_axes folds these into `total` automatically (#74 — a new term-op needs BOTH arm + push).
             term_axes.push((112, w_reassign_sn));
             term_axes.push((113, w_weight_sn));
-        }
-        // mixfragExtSlide(114) BEFORE mixfragWeightSlide(115) — the mixfragSamplingTarget operator[0]/[1]
-        // order; weight op only when F>=2 (TS `if (F>=2) ops.push(weightOp)`), and each op only when its
-        // selection weight > 0 (TS `ops.filter(op => op.weight > 0)`).  MixFrag is an indel-side term; it
-        // composes with the sub owners, so no mutual-exclusion with the subst-owner pools above.
-        if let Some(cfg) = mixfrag_sample {
-            let f_mf = mixfrag.as_ref().map(|m| m.exts.len()).unwrap_or(0);
-            if cfg.ext_weight > 0.0 {
-                term_axes.push((114, cfg.ext_weight));
-            }
-            if f_mf >= 2 && cfg.weight_weight > 0.0 {
-                term_axes.push((115, cfg.weight_weight));
-            }
         }
         if has_branch_omega {
             // ClassOmegaSlide 0..C-1 — the branchOmega term's operator[0..C-1] order (one slide per ω-class,

@@ -4185,6 +4185,65 @@ describe('P2 §A0-MixFragSample — Rust engine MixFrag param-sampling chain == 
       });
     }
   }
+
+  // Composition with a substitution OWNER (adversarial-review Finding 1): mixfrag CO-OCCURS with one sub
+  // owner, so its term-op pool POSITION is load-bearing (unlike the mutually-exclusive owners).  TS registers
+  // mixfragSampling BEFORE raser; the first cut pushed mixfrag(114/115) AFTER raser(59/60) ⇒ selectMove picks
+  // a different term-op at some step ⇒ rng desync ⇒ logHR/accept/final-state diverge.  All term-ops report as
+  // 'termOperator' so mtMismatch can't see the swap directly — maxHRΔ/accMismatch/maxMix are the detectors.
+  test(`gapped DNA (4-taxon): --sample-mixfrag + --sample-raser (owner composition — pool order) matches runMCMC`, async () => {
+    const h0 = gappedDna();
+    const rm = dnaGtr();
+    const base: TKF92Params = { sub: rm, indel: INDEL };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      // CLI registration order: mixfragSampling (run-analysis.ts) BEFORE raser.
+      priorTerms: [mixfragSamplingTarget({ mixture: mix }), raserPrior(base, { gammaK: 4, gammaAlpha: 0.5, nuWeight: 1, alphaWeight: 0 })],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect(rec.length).toBe(N);
+    const { q, pi } = qFlatAndPi(rm);
+    const raserJson = raserModelJsonFor(rm, 4, false, 0.5);
+    const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+      1, 1, 0.1, 0, 0, 0, 0, 0,
+      0, 0, 0, 0.5,
+      0, 2, Infinity, Infinity,
+      0, 4, 1, 0,
+      0, 0, true,
+      '', '', ''];
+    const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, mixfragSampleJson, raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_mixfrag: [number[], number[]] | null;
+    };
+    expect(out.trace.length).toBe(N);
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMix = 0, nRaser = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      if (out.trace[i].move_type === 114 || out.trace[i].move_type === 115) nMix++;
+      if (out.trace[i].move_type === 59) nRaser++;
+    }
+    const tsSlot = result.finalExtra.get(MIXFRAG_SLOT)!.value as number[];
+    let maxMix = 0;
+    for (let f = 0; f < mix.exts.length; f++) { maxMix = Math.max(maxMix, Math.abs(out.final_mixfrag![0][f] - tsSlot[f])); maxMix = Math.max(maxMix, Math.abs(out.final_mixfrag![1][f] - tsSlot[mix.exts.length + f])); }
+    // eslint-disable-next-line no-console
+    console.log(`[engine-mixfrag-raser DNA-4] N=${N} nMix=${nMix} nRaser=${nRaser} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)}`);
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);  // ★ pool-ordering detector: a mixfrag/raser swap desyncs ⇒ accept flips
+    expect(maxHR).toBe(0);        // ★ and per-move logHR diverges
+    expect(maxMix).toBe(0);       // final mixture bit-identical
+    expect(nMix).toBeGreaterThan(0);
+    expect(nRaser).toBeGreaterThan(0); // both the mixfrag slides AND the raser nuSlide fired (pool exercised)
+  });
 });
 
 // §A0 Seam-1b Inc 3a — VALUE gate for the RASER-global-ν substitution override (rust/src/raser.rs +
