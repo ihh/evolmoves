@@ -1559,6 +1559,58 @@ pub fn parse_site_nu_json(s: &str) -> Option<SiteNuResident> {
     serde_json::from_str::<SiteNuWire>(s).ok().map(|w| w.to_resident())
 }
 
+/// MixFrag param-SAMPLING config (`--sample-mixfrag`, port of `mixfragSamplingTarget`'s opts).  Present ⇒
+/// the resident MixFrag mixture is MUTABLE sampled state: two MH logit-slides (`mixfragExtSlide` op 114 /
+/// `mixfragWeightSlide` op 115) + the prior (r_f~U(0,1) support + w~Dir(α0)).  Absent ⇒ the FIXED override
+/// (`--mixfrag`, byte-identical to the pre-sampling engine).
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct MixFragSampleCfg {
+    pub ext_weight: f64,     // mixfragExtSlide selection weight (default 1)
+    pub weight_weight: f64,  // mixfragWeightSlide selection weight (default 1; op absent if F<2)
+    pub ext_sigma: f64,      // mixfragExtSlide initial σ (default 0.3; adapted at iter 99, clamp[1e-3,5])
+    pub weight_sigma: f64,   // mixfragWeightSlide initial σ (default 0.3)
+    pub weight_conc: f64,    // symmetric Dirichlet concentration α0 of the weight prior (default 1)
+}
+
+/// Wire form of the `mixfrag_json` wasm arg.  The FIXED-override `--mixfrag` sends `{exts,weights}` (no
+/// `sample` ⇒ `None` ⇒ byte-identical); `--sample-mixfrag` sends `{exts,weights,sample:{…}}`.  Extending
+/// the EXISTING arg's schema (vs a new positional arg) avoids the wasm call-site surgery.
+#[derive(serde::Deserialize)]
+struct MixFragWire {
+    exts: Vec<f64>,
+    weights: Vec<f64>,
+    #[serde(default)]
+    sample: Option<MixFragSampleCfg>,
+}
+
+/// Parse the wasm `mixfrag_json` into the resident mixture + optional sampling cfg (`""`/malformed ⇒ None).
+pub fn parse_mixfrag_json(s: &str) -> Option<(crate::mixfrag::MixFragMixture, Option<MixFragSampleCfg>)> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<MixFragWire>(s).ok().map(|w| {
+        (crate::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }, w.sample)
+    })
+}
+
+/// MixFrag mixture param prior — port of `mixfragSamplingTarget.logProb`: `r_f~U(0,1)` support guard (density
+/// 0 within (0,1), −∞ outside) + `w~Dir(α0)` (`log_dirichlet_density(weights, [α0;F])`).  Folded into the
+/// resident prior (the #74 full-sumPrior rule) so it cancels across non-mixfrag moves + deltas across the slides.
+fn mixfrag_log_prior(mix: &crate::mixfrag::MixFragMixture, conc: f64) -> f64 {
+    for &r in &mix.exts {
+        if !(r > 0.0 && r < 1.0) {
+            return f64::NEG_INFINITY;
+        }
+    }
+    for &w in &mix.weights {
+        if !(w > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+    }
+    let alpha = vec![conc; mix.weights.len()];
+    crate::block_gibbs::log_dirichlet_density(&mix.weights, &alpha)
+}
+
 /// branch-ω (PAML two-ratio branch model) resident state (`--branch-omega`).  The per-BRANCH
 /// generator-dispatch override (distinct from codon-site-ω's per-COLUMN latent): each branch is assigned
 /// to an ω-class — `fg_set` members ⇒ class 1 (foreground), all others ⇒ class 0 (background) — and that
@@ -17367,6 +17419,9 @@ pub struct MoveChainOut {
     /// The final resident RASER-per-site ν z-map (sorted coord-key→cell) + grid weights (`None` when the
     /// raserPerSite sampler is off) — for parity vs the runner's `site.nuClass` StringMap + `siteNu.weights`.
     pub final_site_nu: Option<(Vec<(String, usize)>, Vec<f64>)>,
+    /// The final resident MixFrag mixture `(exts, weights)` (mutated by mixfragExtSlide/weightSlide; `None`
+    /// unless `--sample-mixfrag`) — for parity vs the runner's `mixfrag.mixture` RealArray slot.
+    pub final_mixfrag: Option<(Vec<f64>, Vec<f64>)>,
     /// The final resident branch-ω per-class ω vector (mutated by the ClassOmegaSlide ops; `None` when the
     /// branch-ω sampler is off) — for parity vs the runner's `branchSub.classParams` slot.
     pub final_branch_omega: Option<Vec<f64>>,
@@ -18048,10 +18103,19 @@ pub struct EngineState {
     /// Electric Monk (`--electric-monk`): the indel model is OFF ⇒ the resident `IndelFactor` is
     /// `ConstantZero` (logIndel ≡ 0) instead of `Rates`.  Chain-constant.  false ⇒ ordinary TKF92 indel.
     indel_off: bool,
-    /// MixFrag (`--mixfrag`): when `Some`, the resident `IndelFactor` is `Override` (the fragment-type
-    /// mixture replaces TKF92's single `r`; λ/μ stay the current chain rates).  Chain-constant (v1 fixed
-    /// mixture).  `None` ⇒ base TKF92 / Electric Monk.  Takes precedence over `indel_off` if both set.
+    /// MixFrag (`--mixfrag` / `--sample-mixfrag`): when `Some`, the resident `IndelFactor` is `Override`
+    /// (the fragment-type mixture replaces TKF92's single `r`; λ/μ stay the current chain rates).  Fixed
+    /// under `--mixfrag` (chain-constant); MUTATED by the two slides under `--sample-mixfrag` (so the next
+    /// Override reads the current mixture — like the resident [λ,μ,r] under `--sample-indel`).  `None` ⇒
+    /// base TKF92 / Electric Monk.  Takes precedence over `indel_off` if both set.
     mixfrag: Option<crate::mixfrag::MixFragMixture>,
+    /// `--sample-mixfrag` config (`Some` ⇒ the two MH logit-slides mixfragExtSlide(114)/mixfragWeightSlide(115)
+    /// + the U(0,1)/Dir(α0) prior are active; the mixture above becomes sampled state).  `None` ⇒ fixed `--mixfrag`.
+    mixfrag_sample: Option<MixFragSampleCfg>,
+    /// Per-slide adaptive σ `[ext, weight]` (init from the cfg, default 0.3; adapted at iter 99, clamp[1e-3,5]
+    /// via `mfClampSigma`).  mixfrag_window `[(proposed,accepted); 2]` drives the adaptation (like indel_window).
+    mixfrag_sigma: [f64; 2],
+    mixfrag_window: [(u32, u32); 2],
     /// Proposal-length caps (forward `maxProposedNodeLen` guard + post-accept `respectsLengthCap`),
     /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
     /// / `maxBranchLength` machinery, applied to every move.
@@ -18186,6 +18250,7 @@ impl EngineState {
         gtr: Option<GtrModel>, gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
         indel_off: bool,
         mixfrag: Option<crate::mixfrag::MixFragMixture>,
+        mixfrag_sample: Option<MixFragSampleCfg>,
         raser: Option<RaserModel>,
         mutsel: Option<MutSelModel>,
         site_omega: Option<SiteOmegaResident>,
@@ -18559,6 +18624,9 @@ impl EngineState {
                 (0, w_tree_scale), (1, w_branch_slide), (9, w_reattach_mtm),
             ]),
             indel_off,
+            mixfrag_sigma: mixfrag_sample.as_ref().map(|c| [c.ext_sigma, c.weight_sigma]).unwrap_or([0.3, 0.3]),
+            mixfrag_window: [(0, 0); 2],
+            mixfrag_sample,
             mixfrag,
             caps,
             iter: 0,
@@ -18670,6 +18738,10 @@ impl EngineState {
         let mut p = engine_prior(&self.history, self.lambda, self.mu, self.r, None, indel_h, self.sub, gtr_args, gy94_args);
         p += owner_prior;
         p += mixdom_prior;
+        // MixFrag mixture param prior (`--sample-mixfrag`) — KEEP IN SYNC with run_move's owner_prior fold.
+        if let (Some(mf), Some(cfg)) = (self.mixfrag.as_ref(), self.mixfrag_sample.as_ref()) {
+            p += mixfrag_log_prior(mf, cfg.weight_conc);
+        }
         p += self.trait_model.as_ref().map_or(0.0, trait_prior); // §A5 phylogeography prior (co-active CLI position DEFERRED-BY-NAME)
         p += log_bl_prior(&self.history, self.bl_prior_rate); // bl AFTER the owner/mixdom slot (CLI order; task #83)
         if let Some(m2) = self.mode2.as_ref() {
@@ -18723,6 +18795,14 @@ impl EngineState {
             self.indel_window[ax].0 += 1;
             if out.2 {
                 self.indel_window[ax].1 += 1;
+            }
+        }
+        // MixFrag slide acceptance windows (114 ext → 0, 115 weight → 1) — the iter-99 σ-adapt source.
+        if out.0 == 114 || out.0 == 115 {
+            let ax = (out.0 - 114) as usize;
+            self.mixfrag_window[ax].0 += 1;
+            if out.2 {
+                self.mixfrag_window[ax].1 += 1;
             }
         }
         // Accumulate the GTR freq(15)/exch(14) acceptance windows.
@@ -18897,6 +18977,20 @@ impl EngineState {
                 let rate = accepted as f64 / proposed as f64;
                 self.indel_sigma[ax] = (self.indel_sigma[ax] * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
                 self.indel_window[ax] = (0, 0);
+            }
+            // MixFrag slide σ-adapt (port of Mixfrag{Ext,Weight}SlideOperator.adapt): `σ ← clamp(σ·exp(acc−0.44),
+            // 1e-3, 5)` — the SCALAR-slide `mfClampSigma` bound (5, NOT the 10 of indel/trait/MASCO).  Fires only
+            // when sampling (mixfrag_window stays (0,0) otherwise ⇒ the `proposed==0` guard skips it).
+            if self.mixfrag_sample.is_some() {
+                for ax in 0..2 {
+                    let (proposed, accepted) = self.mixfrag_window[ax];
+                    if proposed == 0 {
+                        continue;
+                    }
+                    let rate = accepted as f64 / proposed as f64;
+                    self.mixfrag_sigma[ax] = (self.mixfrag_sigma[ax] * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
+                    self.mixfrag_window[ax] = (0, 0);
+                }
             }
             // GTR freq/exch adaptation (ports of gtr-blockgibbs.ts FreqBlockOperator.adapt /
             // ExchBlockOperator.adapt).  Independent of the indel adapt (each op adapts its own state).
@@ -19099,7 +19193,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -19245,6 +19339,16 @@ impl EngineState {
         } else {
             0.0
         };
+        // MixFrag mixture param prior (`--sample-mixfrag`): fold the CURRENT-mixture prior into `owner_prior`
+        // so it rides in EVERY arm's `engine_prior + owner_prior` cur/new (constant across a non-mixfrag move
+        // ⇒ cancels; the two mixfrag slides below swap it to the PROPOSED mixture's prior in new_prior).  0
+        // when not sampling ⇒ byte-identical.  (MixFrag is the INDEL factor — orthogonal to the sub `owner_prior`
+        // chain above; co-active with a sub owner just sums the two constants.)
+        let mixfrag_prior_cur: f64 = match (mixfrag.as_ref(), mixfrag_sample.as_ref()) {
+            (Some(mf), Some(cfg)) => mixfrag_log_prior(mf, cfg.weight_conc),
+            _ => 0.0,
+        };
+        let owner_prior = owner_prior + mixfrag_prior_cur;
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
         let gy94_args: Gy94PriorArgs = gy94
@@ -19297,7 +19401,13 @@ impl EngineState {
         // #90D — capture mixfrag-active as a plain bool NOW (no borrow held) so the r-slide weight override
         // below can read it without clashing with the immutable borrow `indel_factor` holds on *mixfrag.
         let has_mixfrag = mixfrag.is_some();
-        let indel_factor = if let Some(mf) = mixfrag {
+        // Clone the resident mixture into an owned local so `indel_factor`'s Override borrows THAT (not
+        // `*mixfrag`), leaving `*mixfrag` free for the mixfrag slides (114/115) to read + mutate AND for the
+        // prior / term-axes reads below.  Fixed `--mixfrag` never mutates `*mixfrag` ⇒ the clone is
+        // value-identical ⇒ byte-identical; `--sample-mixfrag` mutates `*mixfrag` on accept and the NEXT
+        // run_move re-clones (only one move fires per run_move ⇒ no intra-call staleness).
+        let mixfrag_cur: Option<crate::mixfrag::MixFragMixture> = mixfrag.as_ref().cloned();
+        let indel_factor = if let Some(mf) = mixfrag_cur.as_ref() {
             IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: mf }
         } else if *indel_off {
             IndelFactor::ConstantZero
@@ -19406,6 +19516,19 @@ impl EngineState {
             // term_axes folds these into `total` automatically (#74 — a new term-op needs BOTH arm + push).
             term_axes.push((112, w_reassign_sn));
             term_axes.push((113, w_weight_sn));
+        }
+        // mixfragExtSlide(114) BEFORE mixfragWeightSlide(115) — the mixfragSamplingTarget operator[0]/[1]
+        // order; weight op only when F>=2 (TS `if (F>=2) ops.push(weightOp)`), and each op only when its
+        // selection weight > 0 (TS `ops.filter(op => op.weight > 0)`).  MixFrag is an indel-side term; it
+        // composes with the sub owners, so no mutual-exclusion with the subst-owner pools above.
+        if let Some(cfg) = mixfrag_sample {
+            let f_mf = mixfrag.as_ref().map(|m| m.exts.len()).unwrap_or(0);
+            if cfg.ext_weight > 0.0 {
+                term_axes.push((114, cfg.ext_weight));
+            }
+            if f_mf >= 2 && cfg.weight_weight > 0.0 {
+                term_axes.push((115, cfg.weight_weight));
+            }
         }
         if has_branch_omega {
             // ClassOmegaSlide 0..C-1 — the branchOmega term's operator[0..C-1] order (one slide per ω-class,
@@ -20177,6 +20300,73 @@ impl EngineState {
                 rs.weights = crate::block_gibbs::sample_dirichlet(&post, rng);
                 let new_prior_sn = full_prior_from_param(e_prior + site_nu_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
                 (113, new_prior_sn - cur_prior_sn, true) // ΔLL=0 (w doesn't enter the sub override); cur_ll unchanged
+            }
+            114 => {
+                // mixfragExtSlide (port of MixfragExtSlideOperator): pick f = min(F-1, ⌊rng·F⌋), logit-slide r_f
+                // (`r' = expit(logit(r) + σ·sample_normal)`), op logHR = Jacobian `ln[r'(1−r')/(r(1−r))]` (−∞ if
+                // non-finite ⇒ clean reject).  new_ll rebuilds the Override with the PROPOSED mixture (only
+                // logIndel changes; the sub factor dispatches via sub_factor_core so a composed sub owner cancels).
+                // new_prior swaps the mixfrag term current→proposed (owner_prior already carries the current one).
+                let cfg = mixfrag_sample.as_ref().unwrap();
+                let cur = mixfrag.as_ref().unwrap().clone();
+                let fcount = cur.exts.len();
+                let f = ((rng.random() * fcount as f64).floor() as usize).min(fcount - 1);
+                let r_f = cur.exts[f];
+                let z = sample_normal(rng);
+                let y = (r_f / (1.0 - r_f)).dln() + mixfrag_sigma[0] * z;
+                let r_n = 1.0 / (1.0 + (-y).dexp());
+                let op_log_hr = { let l = ((r_n * (1.0 - r_n)) / (r_f * (1.0 - r_f))).dln(); if l.is_finite() { l } else { f64::NEG_INFINITY } };
+                let mut proposed = cur.clone();
+                proposed.exts[f] = r_n;
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed };
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
+                let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, history, mode2.as_ref());
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *mixfrag.as_mut().unwrap() = proposed;
+                    *cur_ll = new_ll;
+                }
+                (114, log_accept, accepted)
+            }
+            115 => {
+                // mixfragWeightSlide (port of MixfragWeightSlideOperator): pick i≠j via `i=min(F-1,⌊rng·F⌋);
+                // j=min(F-2,⌊rng·(F-1)⌋); if(j≥i)j++` (EXACTLY 2 rng draws before the Box-Muller — bit-critical
+                // lockstep), hold s=w_i+w_j, logit-slide p=w_i/s; w_i'=s·p', w_j'=s·(1−p').  Jacobian logHR
+                // `ln[p'(1−p')/(p(1−p))]`.  Simplex-preserving.  ΔLL + prior as in 114.
+                let cfg = mixfrag_sample.as_ref().unwrap();
+                let cur = mixfrag.as_ref().unwrap().clone();
+                let fcount = cur.weights.len();
+                let i = ((rng.random() * fcount as f64).floor() as usize).min(fcount - 1);
+                let mut j = ((rng.random() * (fcount - 1) as f64).floor() as usize).min(fcount - 2);
+                if j >= i { j += 1; }
+                let wi = cur.weights[i];
+                let wj = cur.weights[j];
+                let s = wi + wj;
+                let p = wi / s;
+                let z = sample_normal(rng);
+                let y = (p / (1.0 - p)).dln() + mixfrag_sigma[1] * z;
+                let p_n = 1.0 / (1.0 + (-y).dexp());
+                let op_log_hr = { let l = ((p_n * (1.0 - p_n)) / (p * (1.0 - p))).dln(); if l.is_finite() { l } else { f64::NEG_INFINITY } };
+                let mut proposed = cur.clone();
+                proposed.weights[i] = s * p_n;
+                proposed.weights[j] = s * (1.0 - p_n);
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed };
+                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
+                let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, history, mode2.as_ref());
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *mixfrag.as_mut().unwrap() = proposed;
+                    *cur_ll = new_ll;
+                }
+                (115, log_accept, accepted)
             }
             bo_code if bo_code >= 67 && has_branch_omega => {
                 // branch-ω ClassOmegaSlide (code 67+c): multiplicative log-space RW MH on ω-class `c`:
@@ -22099,6 +22289,7 @@ pub fn engine_move_chain(
     gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
     indel_off: bool,
     mixfrag: Option<crate::mixfrag::MixFragMixture>,
+    mixfrag_sample: Option<MixFragSampleCfg>,
     raser: Option<RaserModel>,
     mutsel: Option<MutSelModel>,
     site_omega: Option<SiteOmegaResident>,
@@ -22111,7 +22302,7 @@ pub fn engine_move_chain(
     mixdom_term: Option<MixDomResident>,
     site_nu: Option<SiteNuResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu);
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);
@@ -22235,6 +22426,11 @@ pub fn engine_move_chain(
         zm.sort_unstable();
         (zm, sn.weights.clone())
     });
+    let final_mixfrag = if s.mixfrag_sample.is_some() {
+        s.mixfrag.as_ref().map(|m| (m.exts.clone(), m.weights.clone()))
+    } else {
+        None
+    };
     let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.grid_omegas.clone());
     let final_branch_site_omega = s.branch_site_omega.as_ref().map(|bs| {
         let mut zm: Vec<(String, usize)> = bs.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
@@ -22304,7 +22500,7 @@ pub fn engine_move_chain(
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

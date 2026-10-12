@@ -1955,7 +1955,7 @@ pub fn engine_move_chain(
             let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
             let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
             let mode2 = crate::engine::parse_mode2_json(mode2_json);
-            let mixfrag = if mixfrag_json.is_empty() { None } else { serde_json::from_str::<crate::mixfrag::MixFragMixture>(mixfrag_json).ok() };
+            let (mixfrag, mixfrag_sample) = match crate::engine::parse_mixfrag_json(mixfrag_json) { Some((m, s)) => (Some(m), s), None => (None, None) };
             let raser = crate::engine::parse_raser_model_json(raser_json);
             let mutsel = crate::engine::parse_mutsel_model_json(mutsel_json);
             let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
@@ -1968,7 +1968,7 @@ pub fn engine_move_chain(
             let mixdom_term = crate::engine::parse_mixdom_resident_json(mixdom_json);
             let site_nu = crate::engine::parse_site_nu_json(site_nu_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -2737,7 +2737,7 @@ pub fn engine_handle_new(
     let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
     let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
     let mode2 = crate::engine::parse_mode2_json(mode2_json);
-    let mixfrag = if mixfrag_json.is_empty() { None } else { serde_json::from_str::<crate::mixfrag::MixFragMixture>(mixfrag_json).ok() };
+    let (mixfrag, mixfrag_sample) = match crate::engine::parse_mixfrag_json(mixfrag_json) { Some((m, s)) => (Some(m), s), None => (None, None) };
     let raser = crate::engine::parse_raser_model_json(raser_json);
     let mutsel = crate::engine::parse_mutsel_model_json(mutsel_json);
     let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
@@ -2753,7 +2753,7 @@ pub fn engine_handle_new(
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
             ),
         })
 }
