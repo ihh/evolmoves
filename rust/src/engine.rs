@@ -10711,7 +10711,22 @@ fn max_proposed_node_len<'a>(paths: impl Iterator<Item = &'a [u8]>) -> usize {
 /// any branch length exceeds `branch_length_cap`, or any INTERNAL (degree≠1) node's seqLen
 /// exceeds `length_cap`.  Applied post-accept to `h_prime` (a violating accept is flipped to
 /// reject, the accept-draw already consumed — the runner keeps `outcome.logHR`).
+// §I1 R4 — lengthCapRejections counter.  `respects_length_cap` is called ONLY in the short-circuit
+// `accept_draw < log && respects_length_cap(...)` (all 84 sites), so it is evaluated ONLY on a raw MH
+// accept; a `false` return is therefore EXACTLY TS's `if (outcome.accepted && !respectsLengthCap(...))`
+// ⇒ `lengthCapRejections++` (mcmc-runner.ts:4593-4596).  A thread-local counter (wasm is single-threaded)
+// in a counting WRAPPER counts it bit-exactly with ZERO change to the accept decision (the return value is
+// unchanged ⇒ trajectory-neutral) and ZERO move-arm surgery.  Pure readout ⇒ firewall-safe (never feeds a
+// move's rng/decision).  `engine_move_chain` resets it at loop start + reads it into the MoveChainOut.
+thread_local! { static LENGTH_CAP_REJ: std::cell::Cell<usize> = std::cell::Cell::new(0); }
 fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
+    let ok = respects_length_cap_inner(h, caps);
+    if !ok {
+        LENGTH_CAP_REJ.with(|c| c.set(c.get() + 1));
+    }
+    ok
+}
+fn respects_length_cap_inner(h: &History, caps: &CapCfg) -> bool {
     if caps.abs_seq_cap.is_finite() {
         for &l in h.seq_len.values() {
             if l as f64 > caps.abs_seq_cap {
@@ -10746,6 +10761,26 @@ fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
 /// `log_rev − log_fwd` [reverse − forward SamplePaths] + `Δ full-target` (the bl/indel priors
 /// cancel — branch lengths + indel params are unchanged).  Mutates `history`/`cur_ll` on accept.
 #[allow(clippy::too_many_arguments)]
+/// The realign prior delta TS's `buildAlignProposal` (mcmc-runner.ts:2124-2127) folds into a realign move's
+/// accept: `logAccept = kernelLogHR + (priorLogProb(h') − priorLogProb(h))`.  A realign CAN perturb a branch
+/// length by ~1 ULP in the rebuilt history (observed on alignNode/alignSubtree), so the bl-prior delta is NOT
+/// exactly 0; and even for unchanged params the full-prior FOLD is non-associative (`(C+bl')−(C+bl) ≠ bl'−bl`
+/// in float — the SAME reattach-move #83/§A5 reason the K-trial weights carry the full `c`), so the engine must
+/// fold the SAME full `engine_prior` (+ history-independent trait const) TS's `priorLogProb` computes, NOT bl
+/// alone.  Returns EXACTLY `0.0` when no prior is active AND the branch lengths are unchanged (engine_prior(h')
+/// bit-identical to engine_prior(h) ⇒ `x−x=0`; the `+trait_c` with `c=0.0` is an IEEE no-op) ⇒ every existing
+/// 0.00e+0 realign gate (mix-align, §X1/§X2/§X3, GY94 codon) is preserved bit-for-bit.
+#[allow(clippy::too_many_arguments)]
+fn realign_prior_delta(
+    h_prime: &History, history: &History, lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel,
+    gtr: GtrPriorArgs, gy94: Gy94PriorArgs, trait_ref: Option<&TraitModel>,
+) -> f64 {
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    (engine_prior(h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_c)
+        - (engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_c)
+}
+
 fn align_branch_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     // `q`/`pi` = the resident generator (current ω/GTR) — scores the TARGET likelihood (`new_ll`),
@@ -10758,10 +10793,11 @@ fn align_branch_move(
     // so it never flips a decision, but scoring the proposal at the current ω instead of the base left a
     // ~1e-14 imperfect-cancellation residual in the logHR (GY94 codon fast-path parity).
     q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    // An align move changes ONLY one branch's pairwise alignment — no branch length, no indel rate,
-    // no substitution param — so every prior term is unchanged ⇒ `newPrior − curPrior = 0` exactly;
-    // the prior args are inert (kept for a uniform move-fn signature).  cur_ll is the LIKELIHOOD.
-    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
+    // alignBranch changes ONLY one branch's pairwise alignment — never a branch length — so its prior delta
+    // (`realign_prior_delta`) is provably EXACTLY 0.0 (engine_prior is branch-length-only-varying here).  The
+    // fold is kept for a uniform realign-move signature + faithfulness (TS's buildAlignProposal folds it for
+    // every realign move); it is a bit-identical no-op.  cur_ll is the LIKELIHOOD.
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
@@ -10815,6 +10851,9 @@ fn align_branch_move(
     if !log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }
+    // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  A no-op
+    // (exact 0.0) for alignBranch (no branch-length change); kept for faithful uniformity.
+    log_hr += realign_prior_delta(&h_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
@@ -10922,9 +10961,10 @@ fn align_node_move(
     // score the align PROPOSAL density — see the note on `align_branch_move`.  Equal (byte-identical) for
     // non-sampled / +Γ chains; distinct for a sampled substitution model (GY94 ω / GTR).
     q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    // Realign preserves the tree topology + all branch lengths + all params ⇒ every prior term is
-    // unchanged ⇒ `newPrior − curPrior = 0` exactly; the prior args are inert.  cur_ll = LIKELIHOOD.
-    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
+    // alignNode CAN perturb a branch length by ~1 ULP in the rebuilt history, so the prior delta is NOT
+    // exactly 0 when a bl-prior is active — `realign_prior_delta` folds the full `priorLogProb(h')−priorLogProb(h)`
+    // TS's buildAlignProposal adds (no-op without a prior).  cur_ll = LIKELIHOOD.
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
@@ -11013,6 +11053,9 @@ fn align_node_move(
     if !log_h1_deg.is_finite() || !log_h1_std.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }
+    // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  Non-zero
+    // when a bl-prior sees alignNode's ~1-ULP branch-length perturbation; no-op otherwise.
+    log_hr += realign_prior_delta(&h_mx, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = accept_draw < log_hr && respects_length_cap(&h_mx, &caps);
@@ -11211,8 +11254,9 @@ fn align_subtree_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, expansion_prob: f64,
     // `q`/`pi` score the TARGET (`new_ll`); `scorer_q`/`scorer_pi` (base `params.sub`) score the align
     // PROPOSAL density (the rewind) — see the note on `align_branch_move`.  Equal for non-sampled / +Γ.
-    // Realign preserves tree/branch-lengths/params ⇒ `newPrior − curPrior = 0` exactly; prior args inert.
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
+    // alignSubtree CAN perturb a branch length by ~1 ULP in the rebuilt history ⇒ `realign_prior_delta`
+    // folds the full `priorLogProb(h')−priorLogProb(h)` TS's buildAlignProposal adds (no-op without a prior).
+    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
@@ -11312,6 +11356,9 @@ fn align_subtree_move(
     if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }
+    // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  Non-zero
+    // when a bl-prior sees alignSubtree's ~1-ULP branch-length perturbation; no-op otherwise.
+    log_hr += realign_prior_delta(&history_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = accept_draw < log_hr && respects_length_cap(&history_prime, &caps);
@@ -16300,6 +16347,13 @@ pub struct MoveChainOut {
     /// §I1 R3 — the thinned post-burn-in sampled-History snapshots (TS `result.sampledHistories`), in
     /// thinned-record order.  Empty unless `record_sampled` (x5_json) is on ⇒ byte-identical by default.
     pub sampled_histories: Vec<HistoryRecord>,
+    /// §I1 R4 — `lengthCapRejections` (TS `result.lengthCapRejections` = iters where the raw MH accept was
+    /// flipped to reject by the length cap; counted via the respects_length_cap thread-local — always on,
+    /// free), + the per-iteration move-type (builtin code / term-op code) and accept flag (TS
+    /// `result.perIterMoveType`/`perIterAccepted`, populated only when `record_per_iter`).
+    pub length_cap_rejections: usize,
+    pub per_iter_move_type: Vec<u8>,
+    pub per_iter_accepted: Vec<bool>,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
@@ -16694,6 +16748,10 @@ struct X5Cfg {
     // `recordSampledHistories ?? !skipSampledHistoriesStorage`).  Default FALSE ⇒ no snapshots ⇒ byte-identical
     // to the pre-R3 engine (existing callers never read sampled_histories).
     #[serde(default)] record_sampled: bool,
+    // §I1 R4 — record per-iteration move-type + accept flag (TS `config.recordPerIter`, default false ⇒
+    // the arrays stay empty ⇒ byte-identical).  lengthCapRejections is ALWAYS counted (free; via the
+    // respects_length_cap thread-local) and needs no flag.
+    #[serde(default)] record_per_iter: bool,
 }
 fn x5_one_usize() -> usize { 1 } // runner thinning default 1 (no thinning)
 impl Default for X5Cfg {
@@ -16708,6 +16766,7 @@ impl Default for X5Cfg {
             thinning: 1,
             burn_in: 0,
             record_sampled: false,
+            record_per_iter: false,
         }
     }
 }
@@ -17039,6 +17098,8 @@ pub struct EngineState {
     burn_in_iters: usize,
     /// §I1 R3 — record a sampled-History snapshot at each thinned post-burn-in iter (false ⇒ none ⇒ byte-identical).
     record_sampled: bool,
+    /// §I1 R4 — record per-iteration move-type + accept flag (TS `recordPerIter`; false ⇒ arrays empty).
+    record_per_iter: bool,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -17400,6 +17461,7 @@ impl EngineState {
             thinning: x5.thinning, // §I1 R2 runner recording config (folded into x5_json; default 1/0 ⇒ byte-identical)
             burn_in_iters: x5.burn_in,
             record_sampled: x5.record_sampled, // §I1 R3 (default false ⇒ byte-identical)
+            record_per_iter: x5.record_per_iter, // §I1 R4 (default false ⇒ arrays empty)
             local_envelope,
             // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
             adapt: parse_adapt(adapt_json, &[
@@ -17945,7 +18007,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -18402,7 +18464,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -18413,13 +18475,13 @@ impl EngineState {
             if let Some(md) = mixdom_term.as_mut() {
                 return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, band_width);
             }
-            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
@@ -20907,13 +20969,23 @@ pub fn engine_move_chain(
     // thinning/burn_in come via x5_json (default 1/0 ⇒ thinned == per-iter ⇒ byte-identical).
     let (thinning, burn_in) = (s.thinning.max(1), s.burn_in_iters);
     let record_sampled = s.record_sampled; // §I1 R3
+    let record_per_iter = s.record_per_iter; // §I1 R4
     let mut log_likelihood_thinned: Vec<f64> = Vec::new();
     let mut log_prior_thinned: Vec<f64> = Vec::new();
     let mut burn_in_records: usize = 0;
     let mut sampled_histories: Vec<HistoryRecord> = Vec::new(); // §I1 R3 (empty unless record_sampled)
+    // §I1 R4 — per-iter move-type/accept (empty unless record_per_iter) + the lengthCapRejections counter
+    // (reset to 0; respects_length_cap increments it on each cap-caused rejection during the chain below).
+    let mut per_iter_move_type: Vec<u8> = Vec::new();
+    let mut per_iter_accepted: Vec<bool> = Vec::new();
+    LENGTH_CAP_REJ.with(|c| c.set(0));
     for iter in 0..n {
         let (move_type, log_hr, accepted) = s.step();
         trace.push(MoveTraceRecord { move_type, log_hr, accepted });
+        if record_per_iter {
+            per_iter_move_type.push(move_type);
+            per_iter_accepted.push(accepted);
+        }
         // §P3 inc2 — per-iteration series (TS pushes currentLL/currentPrior EVERY iter, post-move).
         let ll = s.cur_ll;
         let lp = s.log_prior_full();
@@ -20933,6 +21005,7 @@ pub fn engine_move_chain(
             }
         }
     }
+    let length_cap_rejections = LENGTH_CAP_REJ.with(|c| c.get()); // §I1 R4 — cap-caused rejections over the chain
     let mut final_pairwise: Vec<(Node, Node, Vec<[usize; 2]>)> = s
         .history
         .pairwise
@@ -21024,7 +21097,7 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

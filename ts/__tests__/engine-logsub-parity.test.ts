@@ -644,6 +644,86 @@ describe('P2 §I1-runner-R3 — Rust runner sampledHistories == runMCMC (per-rec
   }
 });
 
+// §I1 runner R4 — the aux COUNTERS the recording layer accumulates beside the bit-identical chain:
+//   (1) `lengthCapRejections` — TS reverts an MH-ACCEPTED proposal that violates the internal-seq-length
+//       cap (`maxInternalSeqLenRatio`) post-acceptance and counts it (mcmc-runner.ts:4594-4596).  The engine
+//       folds the identical check into the accept decision as `accept_draw < log && respects_length_cap(..)`
+//       (an `&&` short-circuit: `respects_length_cap` is evaluated IFF the MH accept fired, == TS's guard
+//       `outcome.accepted && !respectsLengthCap`); a thread-local counter in the counting `respects_length_cap`
+//       wrapper increments exactly on a `false` return.  Because the proposed `h'` is bit-identical and the
+//       accept draw is consumed either way, the accept-split is TRAJECTORY-NEUTRAL (final `accepted` flag + rng
+//       stream unchanged) — so the count matches TS BY CONSTRUCTION, and the chain stays in lockstep WHILE the
+//       cap fires.  (2) `perIterMoveType`/`perIterAccepted` — the engine emits these under `record_per_iter`,
+//       parallel to TS runMCMC's `recordPerIter:true` arrays.
+// Config: the realign moves (alignBranch/alignNode/alignSubtree) grow internal-node sequence lengths, + a
+// TIGHT `maxInternalSeqLenRatio` so accepted length-growing proposals get cap-reverted — making the counter
+// NON-VACUOUS (>0).  treeScale+branchSlide keep the chain moving (they never change seq length ⇒ never capped).
+// burnIn=0 (non-adapting ⇒ safe).  DEFERRED-BY-NAME: `moveObs.sumEsjd`/`sumRfJump`/`topoChanges` +
+// `termOpAcceptanceCounts` keyed (R4 remainder); R5 ESS/R-hat; R6 adapt/classWeights; R7 target-ess.
+// ============================================================================
+describe('P2 §I1-runner-R4 — Rust runner lengthCapRejections + perIterMoveType/perIterAccepted == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM engine_move_chain unavailable', () => {}); return; }
+  const SEED = 1234, N = 150, RATE = 10, RATIO = 1.0; // RATIO=1.0 (cap = longest leaf) — tightest allowed; fires on internal-length growth
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide'
+    : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree'
+    : t === 8 ? 'pruneGraft' : t === 9 ? 'reattachMtm' : t === 10 ? 'nni' : t === 11 ? 'nniAlign' : 'termOperator');
+  for (const cse of CASES) {
+    // Non-vacuity (cap ACTUALLY fires) is required on the protein fixtures (longer/variable ⇒ internal nodes
+    // readily exceed the longest leaf under realignment); DNA-4 is short and may legitimately be 0 (engine 0 ==
+    // TS 0 is still a valid match) so we assert equality there but don't force >0.
+    const requireCapFire = cse.name.includes('protein');
+    test(`${cse.name}: N=${N} ratio=${RATIO} realign+cap — lengthCapRejections + per-iter arrays bit-identical`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1, alignNode: 1, alignSubtree: 1 },
+        priorTerms: [exponentialBranchLengthPrior(RATE)],
+        bandWidth: Infinity, subtreeExpansionProb: 0.5, maxInternalSeqLenRatio: RATIO,
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, betaPower: 1,
+        recordPerIter: true, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _it: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { lengthCapRejections: number; perIterMoveType: string[]; perIterAccepted: boolean[] };
+      const { q, pi } = qFlatAndPi(rm);
+      const x5Json = JSON.stringify({ record_per_iter: true });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        1, 1, 0.1, RATE, 0, 0, 0, 0,                      // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+        1, 1, 1, 0.5,                                     // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+        0, RATIO, Infinity, Infinity,                     // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+        0, 4, 1, 0, 0, 0, true,                           // wReattach,reattachK,pendantSigma,attachBeta,wNni,wNnia,realignOnly
+        '', '', '', new Uint32Array(0), new Uint32Array(0), '', false,
+        '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        length_cap_rejections: number; per_iter_move_type: number[]; per_iter_accepted: boolean[];
+      };
+      expect(out.trace.length).toBe(N);
+      // Trajectory-neutral WHILE the cap fires: per-iter logHR + accept flags stay bit-identical to runMCMC.
+      let maxHR = 0, accMismatch = 0;
+      for (let i = 0; i < N; i++) {
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      }
+      const engMoveTypes = out.per_iter_move_type.map(mtName);
+      // eslint-disable-next-line no-console
+      console.log(`[I1-R4 ${cse.name}] capRej eng=${out.length_cap_rejections} ts=${result.lengthCapRejections} maxHRΔ=${maxHR.toExponential(2)} accMism=${accMismatch} perIterLen=${out.per_iter_move_type.length} nAcc=${out.per_iter_accepted.filter(Boolean).length}`);
+      expect(accMismatch).toBe(0);                                             // accept flags bit-identical (even under cap)
+      expect(maxHR).toBe(0);                                                   // logHR bit-identical (cap-split trajectory-neutral)
+      expect(out.length_cap_rejections).toBe(result.lengthCapRejections);     // ★ the ported counter — exact
+      expect(out.per_iter_move_type.length).toBe(N);
+      expect(out.per_iter_accepted.length).toBe(N);
+      expect(engMoveTypes).toEqual(result.perIterMoveType);                    // per-iter move type (mapped) bit-identical
+      expect(out.per_iter_accepted).toEqual(result.perIterAccepted);          // per-iter accept bit-identical
+      if (requireCapFire) expect(out.length_cap_rejections).toBeGreaterThan(0); // non-vacuity: the cap actually fired
+    });
+  }
+});
+
 // P2 slice 4 — the Rust engine SAMPLES the TKF92 indel parameters (`--sample-indel`).
 // Three scalar Metropolis slides on [λ,μ,r] (κ=λ/μ holding μ; scale λ,μ; r) join the
 // selection as TERM operators AFTER the core moves, in declaration order (κ, rate, r).
