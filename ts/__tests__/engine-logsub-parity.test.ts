@@ -27,6 +27,7 @@ import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
+import { raserPerSitePrior, defaultNuGrid, SITE_NU_CLASS_SLOT, SITE_NU_WEIGHT_SLOT } from '../substmodels/raser-persite';
 import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon, AA_ORDER, N_AMINO_ACIDS } from '../substmodels/mutsel';
 import { mutSelSitesPrior, SITE_MUTSEL_CLASS_SLOT, SITE_MUTSEL_WEIGHT_SLOT, SITE_MUTSEL_FITNESS_SLOT } from '../substmodels/mutsel-sites';
 import { catPoissonPrior, buildF81PoissonQ, writeProfiles, readProfiles as readCatProfiles, CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT, CAT_RHO_SLOT } from '../cluster/cat';
@@ -339,7 +340,7 @@ describe('P2 slice 1b — Rust engine branch-slide chain == TS branchSlide traje
 // gap by matching the ACTUAL production runner (not a hand harness).
 describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + branchSlide)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -374,7 +375,7 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
@@ -417,9 +418,9 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
 // History never re-serialized.
 describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident state)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    engine_handle_new?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, bound: number, wts: number, wbs: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => any;
+    engine_handle_new?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, bound: number, wts: number, wbs: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => any;
   } | null;
   if (!mod || typeof mod.engine_handle_new !== 'function' || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM EngineHandle unavailable — build with `npm run build:wasm`', () => {});
@@ -431,12 +432,12 @@ describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident
       const rm = cse.rm();
       const { q, pi } = qFlatAndPi(rm);
       const json = serializeHistory(cse.hist());
-      const batch = JSON.parse(mod.engine_move_chain!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, BOUND, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const batch = JSON.parse(mod.engine_move_chain!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, BOUND, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
 
-      const handle = mod.engine_handle_new!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, BOUND, WTS, WBS, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '');
+      const handle = mod.engine_handle_new!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, BOUND, WTS, WBS, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '');
       expect(handle).toBeTruthy();
       for (let i = 0; i < N; i++) {
         const s = handle.step() as Float64Array; // [move_type, log_hr, accepted]
@@ -467,7 +468,7 @@ describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident
 // from the no-prior one (else the test would be vacuous).
 describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -504,12 +505,12 @@ describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real 
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
       // The no-prior chain (same seed) — the trajectory the prior must DIVERGE from.
-      const noPrior = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const noPrior = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
       };
       expect(out.trace.length).toBe(N);
@@ -574,7 +575,7 @@ describe('P2 §I1-runner-R1R2 — Rust runner thinning+burn-in == runMCMC (logLi
       } as any) as unknown as { logLikelihoodThinned: number[]; logPriorThinned: number[]; burnInRecords: number };
       const { q, pi } = qFlatAndPi(rm);
       const x5Json = JSON.stringify({ thinning: THIN, burn_in: BURN });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
         trace: { move_type: number }[]; log_likelihood_thinned: number[]; log_prior_thinned: number[]; burn_in_records: number;
       };
       expect(out.trace.length).toBe(N);                                          // iterations
@@ -631,7 +632,7 @@ describe('P2 §I1-runner-R3 — Rust runner sampledHistories == runMCMC (per-rec
       const { q, pi } = qFlatAndPi(rm);
       const x5Json = JSON.stringify({ thinning: THIN, burn_in: BURN, record_sampled: true });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { sampled_histories: any[] };
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as { sampled_histories: any[] };
       expect(out.sampled_histories.length).toBe(result.sampledHistories.length); // record count == thinnedLen
       let mism = 0;
       for (let i = 0; i < result.sampledHistories.length; i++) if (engRec(out.sampled_histories[i]) !== tsRec(result.sampledHistories[i])) mism++;
@@ -699,7 +700,7 @@ describe('P2 §I1-runner-R4 — Rust runner lengthCapRejections + perIterMoveTyp
         0, RATIO, Infinity, Infinity,                     // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
         0, 4, 1, 0, 0, 0, true,                           // wReattach,reattachK,pendantSigma,attachBeta,wNni,wNnia,realignOnly
         '', '', '', new Uint32Array(0), new Uint32Array(0), '', false,
-        '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         length_cap_rejections: number; per_iter_move_type: number[]; per_iter_accepted: boolean[];
       };
@@ -799,7 +800,7 @@ describe('P2 §I1-runner-R5a-2 — Rust --target-ess loop-stop (logL metric) == 
       } as any) as unknown as { logLikelihoodThinned: number[]; stoppedReason?: string };
       const { q, pi } = qFlatAndPi(rm);
       const x5Json = JSON.stringify({ target_ess: TARGET, ess_metric: 'logL', ess_check_interval: CADENCE, ess_min_samples: MINS });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
         trace: { move_type: number }[]; log_likelihood_thinned: number[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
       };
       // eslint-disable-next-line no-console
@@ -855,7 +856,7 @@ describe('P2 §I1-runner-R5b — Rust --target-ess loop-stop (alignment metric) 
       const { q, pi } = qFlatAndPi(rm);
       // onDiagnostic ⇒ TS alsoComputeAlignment=true ⇒ ess_also_compute_alignment:true (inert for the alignment metric).
       const x5Json = JSON.stringify({ target_ess: TARGET, ess_metric: 'alignment', ess_check_interval: CADENCE, ess_min_samples: MINS, record_sampled: true, ess_also_compute_alignment: true });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
         trace: { move_type: number }[]; log_likelihood_thinned: number[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
       };
       const nn = (v: number) => (Number.isNaN(v) ? null : v);
@@ -902,7 +903,7 @@ describe('P2 §I1-runner-R5b — Rust --target-ess loop-stop (alignment metric) 
       } as any) as unknown as { stoppedReason?: string };
       const { q, pi } = qFlatAndPi(rm);
       const x5Json = JSON.stringify({ target_ess: HIGH, ess_metric: 'alignment', ess_check_interval: CADENCE, ess_min_samples: MINS, record_sampled: true, ess_also_compute_alignment: true });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, SERIES_N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, SERIES_N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
         trace: { move_type: number }[]; stopped_reason: string | null; iterations: number; ess_checks: [number, number, number | null, number | null, number | null, number, number][];
       };
       // eslint-disable-next-line no-console
@@ -950,7 +951,7 @@ describe('P2 §I1-runner-R7 — result.iterations + stoppedReason (targetESS vs 
         } as any) as unknown as { iterations: number; stoppedReason: string };
         const { q, pi } = qFlatAndPi(rm);
         const x5Json = JSON.stringify({ target_ess: sc.target, ess_metric: 'logL', ess_check_interval: CADENCE, ess_min_samples: MINS });
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, sc.n, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, sc.n, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
           trace: { move_type: number }[]; iterations: number; stopped_reason: string | null;
         };
         // eslint-disable-next-line no-console
@@ -989,7 +990,7 @@ describe('P2 §I1-runner-R8 — MCMCResult/trace projection + finalRngState == r
       } as any) as unknown as { trace: { totalSeqLength: number[]; maxSeqLength: number[]; wallClockMs: number[]; errorCounts: Map<string, number>; treeDistance: number[]; alignmentDistance: number[]; sampledHistories: unknown[] }; finalRngState: { mt: number[]; mti: number }; finalMoveState: Record<string, unknown> };
       const { q, pi } = qFlatAndPi(rm);
       const x5Json = JSON.stringify({ thinning: THIN, burn_in: BURN, record_sampled: true });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
         total_seq_length: number[]; max_seq_length: number[]; wall_clock_ms: number[]; final_rng_state: [number[], number]; log_likelihood_thinned: number[];
       };
       // eslint-disable-next-line no-console
@@ -1029,7 +1030,7 @@ describe('P2 §I1-runner-R8 — MCMCResult/trace projection + finalRngState == r
 // with a fixed-init indelRatesPrior — AND actually move [λ,μ,r] off the start.
 describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--sample-indel)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1069,7 +1070,7 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_indel_rates: [number, number, number];
@@ -1123,7 +1124,7 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
 // (treeScale + branchSlide + pInvSlide + alphaSlide) AND move (p_inv, α) off the fixed start.
 describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSlide + alphaSlide)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1181,7 +1182,7 @@ describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSl
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_sub_mix: [number, number];
@@ -1272,7 +1273,7 @@ describe('§87 audit-fix — GTR freqBlockGibbs + --sample-indel (CLI order [gtr
       const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: 0, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
       const { q, pi } = qFlatAndPi(rm);
       // gtrModelJson is the 2nd model JSON; indelH=H, wKappa=wRate=wR=1 (indel sampling ON).
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gtr: [number[], number[]] | null;
@@ -1342,7 +1343,7 @@ describe('§87 audit-fix — +I+Γ (αSlide + pInvSlide) + --sample-indel (CLI o
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
       // subModelJson is the 1st model JSON; indelH=H, wKappa=wRate=wR=1.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_sub_mix: [number, number];
@@ -1490,7 +1491,7 @@ describe('P2 (GTR foundation) — build_gtr_q / sample_dirichlet / Holmes-Rubin 
 // (treeScale+branchSlide+freqBlockGibbs) AND move the frequencies off the fixed start.
 describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1551,7 +1552,7 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
         w_exch: 0, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO,
       });
       const { q, pi } = qFlatAndPi(rm); // ignored by the engine under GTR (q/pi derived from exch/freq)
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gtr: [number[], number[]] | null;
@@ -1629,7 +1630,7 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
       expect(rec.length).toBe(N);
       const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: 0, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
         final_gtr: [number[], number[]] | null;
@@ -1676,7 +1677,7 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
 // chain must reproduce runMCMC AND move the exchangeabilities off the fixed start.
 describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1731,7 +1732,7 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
         w_exch: 1, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO,
       });
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gtr: [number[], number[]] | null;
@@ -1830,7 +1831,7 @@ describe('§89C audit-fix — fractional move weights × {gtr freq+exch, indel �
       const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: WFREQ, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: WEXCH, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
       const { q, pi } = qFlatAndPi(rm);
       // wts=WTS, wbs=WBS, indelH=H, wKappa=WK, wRate=WRATE, wR=WR (all fractional); gtrModelJson 2nd model JSON.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, 0.1, 0, H, WK, WRATE, WR, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, 0.1, 0, H, WK, WRATE, WR, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gtr: [number[], number[]] | null;
@@ -1915,7 +1916,7 @@ describe('§89B audit-fix — GTR freq+exch block-Gibbs × topology {reattachMtm
         const wNni = V.topo === 'nni' ? STAR : 0;
         const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
           1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, wPruneGraft, 2, Infinity, Infinity, wReattach, 4, 1, V.beta, wNni, 0, true,
-          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_gtr: [number[], number[]] | null;
@@ -2016,7 +2017,7 @@ describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ ==
           w_exch: 1, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO,
         });
         const { q, pi } = qFlatAndPi(rm);
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_gtr: [number[], number[]] | null;
@@ -2190,7 +2191,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
           mv.wSPM ?? 0, 4, 1, mv.attachBeta ?? 0,            // wReattach,reattachK,pendantSigma,attachBeta (>0 ⇒ likelihood attach)
           mv.wNni ?? 0, mv.wNnia ?? 0, true,                 // wNni,wNnia,realignOnly
           subModelJsonFor(mix.pInv), '', ''];                // subModelJson, gtrModelJson, gy94ModelJson
-        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_pairwise: [number, number, number[][]][];
           acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
@@ -2313,7 +2314,7 @@ describe('§X1 (banded envelope) — every realign move at finite bandWidth == r
           mv.wSPM ?? 0, 4, 1, mv.attachBeta ?? 0,             // wReattach,reattachK,pendantSigma,attachBeta
           0, mv.wNnia ?? 0, (mv.tsExtra?.realignOnlyWhenNecessary as boolean) ?? true, // wNni,wNnia,realignOnly
           mix.subJson, '', ''];                                // subModelJson(+Γ),gtrModelJson,gy94ModelJson
-        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', BAND, false, 0, false, '', '', '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', BAND, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_pairwise: [number, number, number[][]][];
         };
@@ -2426,7 +2427,7 @@ describe('§X2 (minimal-realign envelope) — reattachMtm + nniAlign at minimalR
       mv.wSPM ?? 0, 4, 1, mv.attachBeta ?? 0,
       0, mv.wNnia ?? 0, (mv.tsExtra?.realignOnlyWhenNecessary as boolean) ?? true,
       mix.subJson, '', ''];
-    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', band, minimalEnv, flankErode, false, '', '', '')) as {
+    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', band, minimalEnv, flankErode, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_pairwise: [number, number, number[][]][];
     };
@@ -2608,7 +2609,7 @@ describe('§X3 (local envelope) — alignSubtree at localEnvelope=true == real r
       0, 4, 1, 0,                                         // wReattach,reattachK,pendantSigma,attachBeta
       0, 0, true,                                         // wNni,wNnia,realignOnly
       mix.subJson, '', ''];                                // subModelJson(+Γ),gtrModelJson,gy94ModelJson
-    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, localEnv, '', '', '')) as {
+    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, localEnv, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_pairwise: [number, number, number[][]][];
     };
@@ -2741,7 +2742,7 @@ describe('§X4a (adaptive move weights, objective:esjd) — mixed-move chain == 
       1, 4, 1, 0,                                         // wReattach(uniform),reattachK,pendantSigma,attachBeta
       1, 0, true,                                         // wNni,wNnia,realignOnly
       '', '', ''];                                         // subModelJson,gtrModelJson,gy94ModelJson
-    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adapt ? ADAPT_JSON : '', '', '')) as {
+    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adapt ? ADAPT_JSON : '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_pairwise: [number, number, number[][]][];
       final_move_weights?: [number, number][];
@@ -2855,7 +2856,7 @@ describe('§I1-runner-R6 (classWeights≠1 × adaptMoveWeights) — the raw/effe
       cTopo, 4, 1, 0,                                 // wReattach(uniform)=C·1,reattachK,pendantSigma,attachBeta
       cTopo, 0, true,                                 // wNni=C·1,wNnia,realignOnly
       '', '', ''];
-    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adaptJson, '', '')) as {
+    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adaptJson, '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_pairwise: [number, number, number[][]][];
       final_move_weights?: [number, number][]; move_weight_adapt_count?: number;
@@ -2957,7 +2958,7 @@ describe('§X4b (adaptive move weights, objective:mixed) — mixed-move chain ==
       1, 4, 1, 0,
       1, 0, true,
       '', '', ''];
-    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adaptJson, '', '')) as {
+    const out = JSON.parse(mod!.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, adaptJson, '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_pairwise: [number, number, number[][]][];
       final_move_weights?: [number, number][];
@@ -3209,7 +3210,7 @@ describe('P2 — Rust engine_sample_paths == TS SamplePaths (+ reverse density)'
 // selection, same accept decisions, same per-move logHR, and the SAME final MSA (pairwise).
 describe('P2 — Rust engine alignBranch chain == real runMCMC (--weight-branch)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -3243,7 +3244,7 @@ describe('P2 — Rust engine alignBranch chain == real runMCMC (--weight-branch)
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -3410,7 +3411,7 @@ describe('P2 — Rust sample_midpoint_core == TS SampleMidpoint (per branch, + r
 // selection, same accept decisions, same per-move logHR, and the SAME final MSA (pairwise).
 describe('P2 — Rust engine alignNode chain == real runMCMC (--weight-node)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -3444,7 +3445,7 @@ describe('P2 — Rust engine alignNode chain == real runMCMC (--weight-node)', (
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 1, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 1, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -3525,7 +3526,7 @@ describe('P2 — Rust sample_subtree == TS SampleSubtree (many seeds)', () => {
 // (where finite), and the SAME final MSA.
 describe('P2 — Rust engine alignSubtree chain == real runMCMC (--weight-subtree)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -3561,7 +3562,7 @@ describe('P2 — Rust engine alignSubtree chain == real runMCMC (--weight-subtre
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, EXP, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, EXP, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -3752,7 +3753,7 @@ describe('P2 — Rust prune_graft_forward == TS pruneGraftForward (SPR breakdown
 
 describe('P2 — Rust engine pruneGraft chain == real runMCMC (--weight-pg, cap live @ ratio=2)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -3790,7 +3791,7 @@ describe('P2 — Rust engine pruneGraft chain == real runMCMC (--weight-pg, cap 
 
       const { q, pi } = qFlatAndPi(rm);
       // wPruneGraft=1, wts=1, wbs=1, bl-prior=10, ratio=2 (runMCMC default), seqLen/branchLen caps off.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -3856,7 +3857,7 @@ describe('P2 — Rust engine pruneGraft chain == real runMCMC (--weight-pg, cap 
 // the engine's indel_factor.log_indel = ConstantZero = 0.
 describe('P2 §A0-Inc1 — Rust engine Electric Monk (indel_off) chain == real runMCMC {electricMonkIndelTarget}', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -3893,7 +3894,7 @@ describe('P2 §A0-Inc1 — Rust engine Electric Monk (indel_off) chain == real r
 
       const { q, pi } = qFlatAndPi(rm);
       // wPruneGraft=1, wNni=1, wts=1, wbs=1, bl-prior=RATE, ratio=2; indelOff=TRUE (the final arg).
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, 0, 1, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', true, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, 0, 1, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', true, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -4043,7 +4044,7 @@ describe('P2 §A0-Inc2b — Rust engine MixFrag (indel Override) chain == real r
         1, 4, 1, 0,                         // wReattach,reattachK,pendantSigma,attachBeta
         0, 0, true,                         // wNni,wNnia,realignOnly
         '', '', ''];                        // subModelJson,gtrModelJson,gy94ModelJson
-      const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, mixfragJson, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, mixfragJson, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -4238,7 +4239,7 @@ describe('P2 §A0-Inc3b — RASER ν/α sampling == real runMCMC (treeScale+bran
         expect(rec.length).toBe(N);
         const { q, pi } = qFlatAndPi(rm); // ignored for the RASER likelihood (compound derived from raser.base_q)
         const raserJson = raserModelJsonFor(rm, M, sampleAlpha, alpha0);
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_raser: [number, number] | null;
@@ -4338,7 +4339,7 @@ describe('§A0 cross-family — RASER owner + sample-indel + bl-prior chain == r
       const { q, pi } = qFlatAndPi(rm);
       const raserJson = raserModelJsonFor(rm, M, false, ALPHA0);
       // args: wts=1,wbs=1,bound=0.1,blPrior=RATE,indelH=H,wKappa=1,wRate=1,wR=1 (indel sampling + bl prior ON)
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_indel_rates: [number, number, number];
@@ -4385,7 +4386,7 @@ describe('§A0 cross-family — RASER owner + sample-indel + bl-prior chain == r
 // TS freezes them → maxRate>0 catches it.  Both sides must freeze identically + lengthCapRejections>0.
 describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for the indel-arm flip A1)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -4410,7 +4411,7 @@ describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for
     expect(rec.length).toBe(N);
     const { q, pi } = qFlatAndPi(rm);
     // engine: wts=1,wbs=1, indelH=1, w_kappa/rate/r=1, ratio=2, maxSeqLen=CAP, maxBranchLen=Inf.
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_indel_rates: [number, number, number];
@@ -4455,7 +4456,7 @@ describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for
     } as any);
     expect(rec.length).toBe(N);
     const { q, pi } = qFlatAndPi(rm);
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; accepted: boolean }[];
     };
     let accMismatch = 0, nAcc = 0;
@@ -4599,7 +4600,7 @@ describe('P2 (D5.1) — Rust logNormal-multiplier pendant == TS (reattachMtm res
 // test pins reattachAttach:'uniform' explicitly so it can't silently drift onto the (unported) likelihood path.
 describe('P2 (D5.3) — Rust reattachMtm chain == real runMCMC (UNIFORM-attach corner: K=4, σ=1, realign)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -4639,7 +4640,7 @@ describe('P2 (D5.3) — Rust reattachMtm chain == real runMCMC (UNIFORM-attach c
 
       const { q, pi } = qFlatAndPi(rm);
       // wReattach=1, reattachK=4, pendantSigma=1; ratio=2 (default); no other move.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -4836,7 +4837,7 @@ describe('P2 (D3 × mixture) — Rust engine_carried_clv_score_edge_mix == TS sc
 // ∝exp(β·carried-logSub) and logAttach = log q(rev) − log q(fwd), matching a default CLI run.
 describe('P2 (D3) — Rust reattachMtm LIKELIHOOD-attach chain == real runMCMC (the CLI default)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -4870,7 +4871,7 @@ describe('P2 (D3) — Rust reattachMtm LIKELIHOOD-attach chain == real runMCMC (
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -4920,7 +4921,7 @@ describe('P2 (D3) — Rust reattachMtm LIKELIHOOD-attach chain == real runMCMC (
 // attach_log_hr_likelihood), K=1, non-realigning.
 describe('P2 (D3) — Rust pruneGraft LIKELIHOOD-attach chain == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -4954,7 +4955,7 @@ describe('P2 (D3) — Rust pruneGraft LIKELIHOOD-attach chain == real runMCMC', 
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -4998,7 +4999,7 @@ describe('P2 (D3) — Rust pruneGraft LIKELIHOOD-attach chain == real runMCMC', 
 // minimalRealignEnvelope=false — the CLI defaults for those are DEFERRED-BY-NAME, §15).
 describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=1)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -5045,7 +5046,7 @@ describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=
         await runMCMC(h0, cfg as any);
         expect(rec.length).toBe(N);
         const { q, pi } = qFlatAndPi(rm);
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, v.wNni, v.wNnia, v.realignOnly, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, v.wNni, v.wNnia, v.realignOnly, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_pairwise: [number, number, number[][]][];
@@ -5088,7 +5089,7 @@ describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=
 // like the NNI gate) vs real runMCMC — selection + logHR + final MSA/branch-lengths bit-identical.
 describe('§X5a (reattach-family CLI moves) — SPRA / slideNode / slideNodeAlign chains == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -5145,7 +5146,7 @@ describe('§X5a (reattach-family CLI moves) — SPRA / slideNode / slideNodeAlig
         expect(rec.length).toBe(N);
         const { q, pi } = qFlatAndPi(rm);
         const x5Json = JSON.stringify(v.x5);
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, v.attachBeta, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, v.attachBeta, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_pairwise: [number, number, number[][]][];
@@ -5231,7 +5232,7 @@ describe('§X5a (GTR × SPRA/slideNodeAlign) — likelihood-attach + realign emi
         const { q, pi } = qFlatAndPi(rm);
         const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
           1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, V.beta, 0, 0, true,
-          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_gtr: [number[], number[]] | null;
@@ -5335,7 +5336,7 @@ describe('§X5b (sliceBranch) — branch-length Gibbs log-slice sampler == real 
         const x5Json = JSON.stringify({ w_slice_branch: 1 });
         const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N,
           0, 0, 0.1, v.blPrior, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
-          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+          '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_gtr: [number[], number[]] | null;
@@ -5389,7 +5390,7 @@ describe('§X5b (sliceBranch) — branch-length Gibbs log-slice sampler == real 
 // slides (term-ops).  A single desync would cascade into moveType/accept/MSA mismatches.
 describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selectMove interleaving)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -5431,7 +5432,7 @@ describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selec
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, BETA, 1, 1, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, BETA, 1, 1, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_indel_rates: [number, number, number];
@@ -5530,7 +5531,7 @@ describe('P2 (sampled +I+Γ × reattachMtm) — sample the mixture WHILE topolog
       // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR, wAB,wAN,wAS,exp, wPG,maxRatio,maxSeqLen,maxBL,
       // wReattach,reattachK,pendantSigma,attachBeta, wNni,wNnia,realignOnly, subModelJson, gtr
       const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
-        1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_sub_mix: [number, number];
@@ -5774,7 +5775,7 @@ describe('§18.1 (GY94 matrix) — engine build_gy94_rate_matrix == TS buildGY94
 // (2) BASIC chain: treeScale + branchSlide + omegaSlide + kappaSlide vs runMCMC, N=120 (>99).
 describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale+branchSlide+omega+kappa)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -5800,7 +5801,7 @@ describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(Q0); // ignored by the engine under gy94 (q derived from ω/κ)
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gy94: [number, number] | null;
@@ -5857,7 +5858,7 @@ describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale
 // and the align SMIDE profile.  All bit-identical to runMCMC ⇒ NO fast-path was left un-ported.
 describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sampling ω == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -5889,7 +5890,7 @@ describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sam
         1, 0, 0, 0.5,                        // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
         0, 2, Infinity, Infinity,            // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
         1, 4, 1, BETA,                       // wReattach,reattachK,pendantSigma,attachBeta
-        0, 0, true, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        0, 0, true, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -5985,7 +5986,7 @@ describe('§X2 (GY94 × minimal env) — reattachMtm(likelihood)+alignBranch co-
         1, 0, 0, 0.5,
         0, 2, Infinity, Infinity,
         1, 4, 1, BETA,
-        0, 0, true, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, true, 0, false, '', '', '')) as {
+        0, 0, true, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, true, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -6292,7 +6293,7 @@ describe('§27 (IUPAC chain) — reattachMtm(likelihood) / alignBranch on IUPAC 
         mv.wSPM, 4, 1, mv.attachBeta,                   // wReattach,reattachK,pendantSigma,attachBeta
         0, 0, true,                                     // wNni,wNnia,realignOnly
         '', '', ''];                                    // sub,gtr,gy94
-      const out = JSON.parse(mod.engine_move_chain!(...args, csr.offsets, csr.flat, '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, csr.offsets, csr.flat, '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -6408,7 +6409,7 @@ describe('§29 (Mode-2 foundation) — coalescent×strict-clock dated chain == r
       '', '', '',                        // sub,gtr,gy94
       new Uint32Array(0), new Uint32Array(0), // obsOff,obsFlat (canonical)
       mode2Json];
-    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_node_times: [number, number][] | null;
@@ -6544,7 +6545,7 @@ describe('§29 (Mode-2 × indel cross-block) — dated coalescent×strict-clock 
       '', '', '',                        // sub,gtr,gy94
       new Uint32Array(0), new Uint32Array(0),
       mode2Json];
-    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_node_times: [number, number][] | null;
@@ -6674,7 +6675,7 @@ describe('§29 (Mode-2 × bl-prior) — dated coalescent×strict-clock + exponen
       '', '', '',                        // sub,gtr,gy94
       new Uint32Array(0), new Uint32Array(0),
       mode2Json];
-    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_node_times: [number, number][] | null;
@@ -6791,7 +6792,7 @@ describe('§29 (Mode-2 × fixture matrix) — dated coalescent×strict-clock cha
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -6918,7 +6919,7 @@ describe('§29 (Mode-2 × UCLN) — dated coalescent×UCLN-clock chain (nodeHeig
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -7061,7 +7062,7 @@ describe('§89A audit-fix — GY94 × Mode-2 timeValidSlideMtm == runMCMC (dated
       });
       const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
-        '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0), mode2Json, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0), mode2Json, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -7213,7 +7214,7 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
         const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
           0, 0, 0.1, (V.bl ? BL_RATE : 0), 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, attachBeta, 0, 0, true, '', '', '',
           new Uint32Array(0), new Uint32Array(0), mode2Json];
-        const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_node_times: [number, number][] | null;
@@ -7358,7 +7359,7 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, H_IND, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 2, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -7443,7 +7444,7 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
     const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, 10,
       0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
       new Uint32Array(0), new Uint32Array(0), strictMode2];
-    expect(() => mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')).toThrow();
+    expect(() => mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')).toThrow();
   });
 });
 
@@ -7539,7 +7540,7 @@ describe('§29 (Mode-2 × substitution owner) — RASER owner + indel + dated co
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
         '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -7711,7 +7712,7 @@ describe('§29 (Mode-2 × monophyly constraint) — dated timeValidSlideMtm + a 
         const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
           0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, beta, 0, 0, true, '', '', '',
           new Uint32Array(0), new Uint32Array(0), mode2Json];
-        return JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+        return JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_node_times: [number, number][] | null;
@@ -7856,7 +7857,7 @@ describe('§29 (Mode-2 × Yule) — dated Yule×strict-clock chain over 4/6/8-ta
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -7988,7 +7989,7 @@ describe('§29 (Mode-2 × growth-exp) — dated exp-growth-coalescent×strict ch
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -8124,7 +8125,7 @@ describe('§29 (Mode-2 × growth-logistic) — dated logistic-growth-coalescent�
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -8261,7 +8262,7 @@ describe('§29 (Mode-2 × crBD) — dated constant-rate-birth-death×strict chai
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -8408,7 +8409,7 @@ describe('§29 (Mode-2 × FBD) — dated fossilised-birth-death×strict chain (S
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -8561,7 +8562,7 @@ describe('§29 (Mode-2 × FBD-SA) — dated FBD r<1 × UCLN chain with the sampl
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -8671,7 +8672,7 @@ describe('§29 (Mode-2 × FBD-SA) — dated FBD r<1 × UCLN chain with the sampl
       time_log_scale_bound: Db, ud_log_scale_bound: Db, ucln: true, clock_rate_log_scale_bound: Db, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
     });
     const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED2, N2, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_sampled_ancestors?: number[]; final_edges: [number, number][] };
+    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_sampled_ancestors?: number[]; final_edges: [number, number][] };
     const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
     let maxHR = 0, mtMismatch = 0, accMismatch = 0, saSel = 0, saAcc = 0;
     for (let i = 0; i < N2; i++) {
@@ -8751,7 +8752,7 @@ describe('§29 (Mode-2 × FBD-SA) — dated FBD r<1 × UCLN chain with the sampl
       time_log_scale_bound: Db, ud_log_scale_bound: Db, ucln: true, clock_rate_log_scale_bound: Db, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
     });
     const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED3, N3, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_sampled_ancestors?: number[] };
+    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_sampled_ancestors?: number[] };
     const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
     let maxHR = 0, mtMismatch = 0, accMismatch = 0, saSel = 0;
     for (let i = 0; i < N3; i++) {
@@ -8865,7 +8866,7 @@ describe('§29 (Mode-2 × tip-date) — dated coalescent×strict + tip-date-unce
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -9003,7 +9004,7 @@ describe('§29 (Mode-2 × calibration) — dated coalescent×strict + node-age c
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -9154,7 +9155,7 @@ describe('§29 (Mode-2 × HD calibration) — fixed-Ne coalescent×strict + root
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -9294,7 +9295,7 @@ describe('§29 (Mode-2 × BDSKY) — dated birth-death-skyline×strict chain (L=
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
         0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
         new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -9428,7 +9429,7 @@ describe('§29 (Mode-2 × BDSKY ρ=0 + explicit-CT) — pure-serial dated BDSKY�
         bdsky_slide_sigma: SLIDE_SIGMA, w_bdsky_re_slide: 1, w_bdsky_delta_slide: 1, w_bdsky_s_slide: 1,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
@@ -9563,7 +9564,7 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
         w_bdsir_r0_slide: 1, w_bdsir_delta_slide: 1, w_bdsir_s_slide: 1, w_bdsir_n_slide: V.sampleN ? 1 : 0,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
@@ -9709,7 +9710,7 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
         w_phydyn_r0_slide: 1, w_phydyn_gamma_slide: 1, w_phydyn_origin_slide: 1, w_phydyn_n_slide: V.sampleN ? 1 : 0,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
@@ -9855,7 +9856,7 @@ describe('§29 (Mode-2 × EpiInf) — dated stochastic-epidemic×strict chain (R
         w_epiinf_re_slide: V.fixed ? 0 : 1, w_epiinf_delta_slide: V.fixed ? 0 : 1, w_epiinf_s_slide: V.fixed ? 0 : 1,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
@@ -10009,7 +10010,7 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
         w_bdmm_re_slide: 1, w_bdmm_delta_slide: 1, w_bdmm_s_slide: 1, w_bdmm_mig_slide: 1, w_bdmm_origin_freq_slide: 1,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
@@ -10165,7 +10166,7 @@ describe('§29 (Mode-2 × MASCO) — dated structured-coalescent×strict chain (
         mascot_ne_sigma: NE_SIGMA, mascot_mig_sigma: MIG_SIGMA, w_mascot_ne_slide: 1, w_mascot_mig_slide: 1,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
@@ -10325,7 +10326,7 @@ describe('§29 (Mode-2 × SEIR-PhyDyn) — dated structured-SIR coalescent×stri
         w_seir_r0_slide: 1, w_seir_gamma_slide: 1, w_seir_origin_slide: 1, w_seir_mig_slide: nOff > 0 ? 1 : 0, w_seir_n_slide: sampleN ? 1 : 0,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
@@ -10519,7 +10520,7 @@ describe('P2 §A7-Ancestral — Rust resampleAncestral == runMCMC {ancestralSequ
       } as any);
       expect(rec.length).toBe(N);
       const x5Json = JSON.stringify({ w_resample_ancestral: 1 });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_ancestral: [number, number[]][] | null };
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_ancestral: [number, number[]][] | null };
       expect(out.trace.length).toBe(N);
       let mtMism = 0, accMism = 0, maxHR = 0, nAcc = 0;
       for (let i = 0; i < N; i++) {
@@ -10790,7 +10791,7 @@ describe('P2 §A1-TkfDp-b — Rust TkfDp sub-factor chain == runMCMC {columnCRPC
         alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames,
         w_reassign: 0, w_potts: 0, w_alphaz: 0,
       } });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][] };
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][] };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let mtMism = 0, accMism = 0, maxHR = 0, nAcc = 0;
@@ -10875,7 +10876,7 @@ describe('P2 §A1-TkfDp-c — Rust pottsSlide == runMCMC {columnCRPCap2Prior pot
         alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames,
         w_reassign: 0, w_potts: 1, w_alphaz: 0, potts_sigma: 0.3,
       } });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_tkfdp_potts: number[] | null };
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_tkfdp_potts: number[] | null };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       let mtMism = 0, accMism = 0, maxHR = 0, nAcc = 0, nPotts = 0, nPottsAcc = 0;
@@ -10979,7 +10980,7 @@ describe('P2 §A1-TkfDp-d — Rust reassignColumns Gibbs sweep == runMCMC {colum
             alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames,
             w_reassign: 1, w_potts: 0, w_alphaz: 0, subsample_fraction: 1,
           } });
-          const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_tkfdp_partition: [string, string][] | null };
+          const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_tkfdp_partition: [string, string][] | null };
           expect(out.trace.length).toBe(N);
           const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
           let mtMism = 0, accMism = 0, maxHR = 0, nAcc = 0;
@@ -11077,7 +11078,7 @@ describe('P2 §A1-TkfDp-e — Rust alphaZSlice == runMCMC {columnCRPCap2Prior al
         alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 1, alphaz_shape: AZ_SHAPE, alphaz_rate: AZ_RATE, alphaz_slice_width: AZ_WIDTH, leaf_names: leafNames,
         w_reassign: 0, w_potts: 0, w_alphaz: 1,
       } });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_tkfdp_alphaz: number | null };
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_tkfdp_alphaz: number | null };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
       // The alphaZSlice move's REPORTED logHR carries a VALUE-DEPENDENT ~1e-15 residual — NOT an engine bug
@@ -11226,7 +11227,7 @@ describe('P2 §A0-MutSel-b — MutSel fitness/κ sampling == real runMCMC (treeS
         sigma_fitness: 0.5, sigma_kappa: 0.3, w_fitness: 1, w_kappa: cfg.sampleKappa ? 1 : 0,
         fitness_prior_sd: 2, kappa_shape: 2, kappa_rate: 1,
       });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson, '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson, '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_mutsel: [number[], number] | null;
@@ -11440,7 +11441,7 @@ describe('P2 §A0-CodonSiteω-B — resident z-map dispatch == z-array == TS sub
 // ============================================================================
 describe('P2 §A0-CodonSiteω-B/1b — Rust engine chain (treeScale+branchSlide) site-ω override == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -11481,7 +11482,7 @@ describe('P2 §A0-CodonSiteω-B/1b — Rust engine chain (treeScale+branchSlide)
         w_reassign: 0, w_weight: 0, subsample: 1,
       });
       const { q, pi } = qFlatAndPi(base.sub); // ignored by the engine under site_omega (it builds its own grid Q)
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_site_omega: [[string, number][], number[]] | null;
@@ -11532,7 +11533,7 @@ describe('P2 §A0-CodonSiteω-B/1b — Rust engine chain (treeScale+branchSlide)
 // ============================================================================
 describe('P2 §A0-CodonSiteω-C — Rust engine full chain (treeScale+branchSlide+reassign+weight) == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -11573,7 +11574,7 @@ describe('P2 §A0-CodonSiteω-C — Rust engine full chain (treeScale+branchSlid
         w_reassign: 1, w_weight: 1, subsample: 1,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_site_omega: [[string, number][], number[]] | null;
@@ -11670,7 +11671,7 @@ describe('P2 §A0-CodonSiteω-C — Rust engine full chain (treeScale+branchSlid
       w_reassign: 1, w_weight: 1, subsample: 0.5,
     });
     const { q, pi } = qFlatAndPi(base.sub);
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_site_omega: [[string, number][], number[]] | null;
@@ -11697,6 +11698,140 @@ describe('P2 §A0-CodonSiteω-C — Rust engine full chain (treeScale+branchSlid
     expect(maxHR).toBe(0);       // two-phase filter rng bit-identical
     expect(zMismatch).toBe(0);   // final z-map bit-identical under the subsampled sweep
   });
+});
+
+// ============================================================================
+// §A0-SiteNu (RASER per-site ν, FUBAR-on-ν) — the per-COLUMN ν-grid mixture override, the structural TWIN of
+// codon-site-ω with the per-cell generator = the m·A COMPOUND (rate-class × residue) `build_raser_compound_q`
+// (cell 0 = ν=0 = static-rate) + the m·A leaf-broadcast obs_table.  ν AND α are FIXED (static grid) ⇒ only the
+// two Gibbs ops reassignGibbs(112) / weightGibbs(113), NO slides.  FIXED-alignment (the z is column-keyed).
+// Chain gate: treeScale+branchSlide+reassign+weight == real runMCMC {raserPerSitePrior}, final z-map + weights
+// + branch lengths bit-identical (maxHRΔ = maxBLΔ = 0 EXACTLY).  Non-codon (DNA/protein) — the compound is over
+// the BASE alphabet A.  N=60: the Gibbs do NOT adapt (kind:'gibbs', no σ) so N need not exceed 99; it only must
+// exercise real reassign + weight corrections.  Reports (shift/switch-count) are post-run readouts (not chain
+// state) ⇒ out of scope / deferred-by-name.
+// ============================================================================
+describe('P2 §A0-SiteNu — Rust engine full chain (treeScale+branchSlide+reassign+weight) == real runMCMC {raserPerSitePrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (...a: unknown[]) => string;
+  } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  // The RASER sim fixtures (multi-residue histories so the compound peel is genuinely exercised) — the
+  // §A0-Inc3b (global-ν) fixtures, DNA-4 / protein-6 / protein-8.
+  const simHistSiteNu = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      if (BuildMSA(h).filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= 2) return h;
+    }
+    throw new Error(`simHistSiteNu: no multi-residue seed in [${seed0}, ${seed0 + 200})`);
+  };
+  const SN_CASES = [
+    { name: 'sim DNA (4-taxon)', hist: () => simHistSiteNu('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (6-taxon)', hist: () => simHistSiteNu('(((A:0.5,B:0.45)P:0.35,C:0.6)U:0.3,((D:0.5,E:0.55)Q:0.35,F:0.6)V:0.3)R;', protGtr(), 7, 40), rm: protGtr },
+    { name: 'sim protein (8-taxon)', hist: () => simHistSiteNu('(((A:0.4,B:0.45)P:0.3,(C:0.5,D:0.4)U:0.3)X:0.3,((E:0.45,F:0.5)Q:0.3,(G:0.4,H:0.5)V:0.3)Y:0.3)R;', protGtr(), 11, 40), rm: protGtr },
+  ];
+  const N = 60, SEED = 911, M = 4, ALPHA0 = 0.5;
+  for (const cse of SN_CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+reassignGibbs+weightGibbs matches runMCMC (final z-map + weights + BL bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const nuGrid = defaultNuGrid(M);
+
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED,
+        numIterations: N,
+        params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [raserPerSitePrior(base, { gammaK: M, gammaAlpha: ALPHA0, gridSize: M, reassignWeight: 1, weightUpdateWeight: 1 })],
+        thinning: 1,
+        burnIn: 0,
+        logScaleBound: 0.1,
+        skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const siteNuJson = JSON.stringify({
+        base_q: Array.from(q), base_pi: Array.from(pi), m: M, alpha: ALPHA0, nu_grid: nuGrid,
+        z_map: [], weights: new Array(M).fill(1 / M), delta: 1,
+        leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+        w_reassign: 1, w_weight: 1, subsample: 1,
+      });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', siteNuJson)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_site_nu: [[string, number][], number[]] | null;
+      };
+      expect(out.trace.length).toBe(N);
+
+      // move_type 0→treeScale, 1→branchSlide, 112/113→'termOperator' (reassign/weight lumped, as the runner reports).
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTS = 0, nBS = 0, nReassign = 0, nWeight = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 0) nTS++;
+        else if (out.trace[i].move_type === 1) nBS++;
+        else if (out.trace[i].move_type === 112) nReassign++;
+        else if (out.trace[i].move_type === 113) nWeight++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      // final z-map: engine (sorted [key,cell]) vs the runner's site.nuClass StringMap.
+      const tsZ = result.finalExtra.get(SITE_NU_CLASS_SLOT)!.value as Map<string, string>;
+      const engZ = new Map<string, number>(out.final_site_nu![0]);
+      let zMismatch = 0;
+      for (const k of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+        const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+        const ev = engZ.has(k) ? engZ.get(k)! : 0;
+        if (tv !== ev) zMismatch++;
+      }
+      // final weights.
+      const tsW = result.finalExtra.get(SITE_NU_WEIGHT_SLOT)!.value as number[];
+      let maxW = 0;
+      for (let i = 0; i < M; i++) maxW = Math.max(maxW, Math.abs(out.final_site_nu![1][i] - tsW[i]));
+      // final branch lengths.
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+
+      const distinctCells = new Set([...engZ.values()]);
+      let wMoved = 0;
+      for (let i = 0; i < M; i++) wMoved += Math.abs(out.final_site_nu![1][i] - 1 / M);
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-site-nu ${cse.name}] N=${N} treeScale=${nTS} branchSlide=${nBS} reassign=${nReassign} weight=${nWeight} accepted=${nAcc} ` +
+        `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMismatch=${zMismatch} maxWΔ=${maxW.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} distinctCells=${distinctCells.size}`);
+      expect(mtMismatch).toBe(0);   // selection bit-identical (rng stream synced)
+      expect(accMismatch).toBe(0);  // every accept decision matches (gibbs always accept; treeScale/branchSlide match)
+      expect(maxHR).toBe(0);        // per-move logHR bit-identical (compound override eval + raserPerSite prior)
+      expect(zMismatch).toBe(0);    // final ν-class assignment (coord-key → cell) bit-identical
+      expect(maxW).toBe(0);         // final mixture weights bit-identical
+      expect(maxBL).toBe(0);        // final branch lengths bit-identical
+      expect(nTS).toBeGreaterThan(0);
+      expect(nBS).toBeGreaterThan(0);
+      expect(nReassign).toBeGreaterThan(0);  // reassignGibbs fired
+      expect(nWeight).toBeGreaterThan(0);    // weightGibbs fired
+      expect(engZ.size).toBeGreaterThan(0);  // reassign populated the z-map (empty init → filled)
+      expect(wMoved).toBeGreaterThan(1e-6);  // weightGibbs moved the weights off uniform
+    });
+  }
 });
 
 // ============================================================================
@@ -11758,7 +11893,7 @@ describe('P2 §A0-BranchOmega-A — engine_branch_omega_logsub == TS computeLogS
 
 describe('P2 §A0-BranchOmega-B — engine chain (treeScale+branchSlide+ω-slides) == real runMCMC {branchOmegaPrior}', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string, branchOmegaJson: string, branchSiteOmegaJson: string, mutselSitesJson: string, catJson: string, partitionJson: string, cmixtureJson: string, mixdomJson: string, bandWidth: number, minimalRealignEnvelope: boolean, minimalEnvFlankErode: number, localEnvelope: boolean, adaptJson: string, x5Json: string, traitJson: string, siteNuJson: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -11796,7 +11931,7 @@ describe('P2 §A0-BranchOmega-B — engine chain (treeScale+branchSlide+ω-slide
         fg_set: fgPairs, omega_shape: 1, omega_rate: 1, sigma: [0.3, 0.3], w_omega: 1,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', branchOmegaJson, '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', branchOmegaJson, '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_branch_omega: number[] | null;
@@ -11866,7 +12001,7 @@ describe('P2 §A0-BranchOmega-B — engine chain (treeScale+branchSlide+ω-slide
     const branchOmegaJson = JSON.stringify({ grid_omegas: INIT_OMEGAS, kappa: KAP, codon_freqs: NUC, normalize: true, fg_set: fgPairs, omega_shape: 1, omega_rate: 1, sigma: [0.3, 0.3], w_omega: 1 });
     const { q, pi } = qFlatAndPi(base.sub);
     // engine blPrior arg (12th, after bound) = RATE.
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', branchOmegaJson, '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', branchOmegaJson, '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_omega: number[] | null;
     };
@@ -11913,7 +12048,7 @@ describe('P2 §A0-Finding1 — mutsel fitnessSlide + Exp(10) bl-prior == runMCMC
     } as any);
     const { q, pi } = qFlatAndPi(base.sub);
     const mutselJson = JSON.stringify({ fitness: new Array(20).fill(0), free_indices: freeIdx, kappa: 2, nuc_freqs: UNIF, codon_mode: false, sample_kappa: false, normalize: true, sigma_fitness: 0.5, sigma_kappa: 0.3, w_fitness: 1, w_kappa: 0, fitness_prior_sd: 2, kappa_shape: 2, kappa_rate: 1 });
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson, '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson, '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
     const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
     let maxHR = 0, mtMismatch = 0, accMismatch = 0, nFit = 0;
     for (let i = 0; i < N; i++) {
@@ -11946,7 +12081,7 @@ describe('P2 §A0-Finding1 — site-ω reassign/weight Gibbs + Exp(10) bl-prior 
     } as any);
     const siteOmegaJson = JSON.stringify({ grid_omegas: grid4, kappa: KAP, codon_freqs: NUC, normalize: true, z_map: [], weights: new Array(4).fill(0.25), delta: 1, leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])], w_reassign: 1, w_weight: 1, subsample: 1 });
     const { q, pi } = qFlatAndPi(base.sub);
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
     const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
     let maxHR = 0, mtMismatch = 0, accMismatch = 0, nReassign = 0, nWeight = 0;
     for (let i = 0; i < N; i++) {
@@ -12061,7 +12196,7 @@ describe('P2 §A0-BranchSiteω-B — engine chain (all 4 branch-site moves) == r
         sigma0: 0.3, sigma2: 0.3, w_reassign: 1, w_weight: 1, w_omega0: 1, w_omega2: 1, subsample: 1,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', branchSiteJson, '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', branchSiteJson, '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_branch_site_omega: [[string, number][], number[], [number, number]] | null;
@@ -12168,7 +12303,7 @@ describe('P2 §A0-BranchSiteω-C — clade-mode + bl-prior closers', () => {
     const fgPairs = resolveBranchOmegaFgPairs(h0, ['A', 'B'], 'stem');
     const branchSiteJson = JSON.stringify({ kappa: KAP, codon_freqs: NUC, normalize: true, fg_set: fgPairs, omega0: O0, omega2: O2, z_map: [], weights: [0.25, 0.25, 0.25, 0.25], delta: 1, omega0_shape: 1, omega0_rate: 1, omega2_shape: 1, omega2_rate: 1, leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])], sigma0: 0.3, sigma2: 0.3, w_reassign: 1, w_weight: 1, w_omega0: 1, w_omega2: 1, subsample: 1 });
     const { q, pi } = qFlatAndPi(base.sub);
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', branchSiteJson, '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', branchSiteJson, '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
     const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
     let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMoves = 0;
     for (let i = 0; i < N; i++) {
@@ -12291,7 +12426,7 @@ describe('P2 §A0-MutSelSites-B — engine chain (reassign+weight+fitness) == re
       expect(rec.length).toBe(N);
       const mssJson = mssWireJson(h0, [MSS_P0, MSS_P1], KAP, NUC, [0.5, 0.5]);
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', mssJson, '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', mssJson, '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_mutsel_sites: [[string, number][], number[], number[]] | null;
@@ -12363,7 +12498,7 @@ describe('P2 §A0-MutSelSites-C — bl-prior (Finding-1) closer', () => {
     } as any);
     const mssJson = mssWireJson(h0, [MSS_P0, MSS_P1], KAP, NUC, [0.5, 0.5]);
     const { q, pi } = qFlatAndPi(base.sub);
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', mssJson, '', '', '', '', Infinity, false, 0, false, '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', mssJson, '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
     const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
     let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMoves = 0;
     for (let i = 0; i < N; i++) {
@@ -12480,7 +12615,7 @@ describe('P2 §A0-CAT-B/1 — treeScale+branchSlide chain (CAT moves OFF) == rea
         w_reassign: 0, w_alpha: 0, w_profile: 0, w_rho: 0,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -12545,7 +12680,7 @@ describe('P2 §A0-CAT-B/2 — CAT-Poisson profileSlide chain == real runMCMC', (
         w_reassign: 0, w_alpha: 0, w_profile: 1, w_rho: 0,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -12629,7 +12764,7 @@ describe('§A0 audit-fix — CAT override owner + --sample-indel == runMCMC (wro
       });
       const { q, pi } = qFlatAndPi(base.sub);
       // args: wts=1,wbs=1,bound=0.1,blPrior=0,indelH=H,wKappa=wRate=wR=1 (indel sampling ON) + catJson.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -12746,7 +12881,7 @@ describe('§A0 audit-fix — CAT override owner + Mode-2 (dated coalescent×stri
         time_log_scale_bound: D, ud_log_scale_bound: D,
       });
       // Mode-2 (wts=wbs=0), no indel (indelH=0), catJson is the 8th plugin JSON, mode2Json set.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json, false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json, false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_node_times: [number, number][] | null;
@@ -12822,7 +12957,7 @@ describe('P2 §A0-CAT-B/3 — CAT-GTR profileSlide + rhoSlide chain == real runM
         w_reassign: 0, w_alpha: 0, w_profile: 1, w_rho: 1,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -12895,7 +13030,7 @@ describe('P2 §A0-CAT-B/4 — α_c slice-sampler chain == real runMCMC', () => {
         w_reassign: 0, w_alpha: 1, w_profile: 0, w_rho: 0,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -12975,7 +13110,7 @@ describe('P2 §A0-CAT-B/5 — Neal-Alg-8 reassignGibbs chain == real runMCMC', (
         w_reassign: 1, w_alpha: 0, w_profile: 0, w_rho: 0,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -13044,7 +13179,7 @@ describe('P2 §A0-CAT-B/6 — FULL CAT chain (reassign+α+profile) == real runMC
         w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: 0,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -13123,7 +13258,7 @@ describe('P2 §A0-CAT-B/7 — CAT-GTR full chain (reassign+α+profile+rho) == re
         w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: 1,
       });
       const { q, pi } = qFlatAndPi(base.sub);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -13233,7 +13368,7 @@ describe('P2 §A2-CAT-NS — Rust CAT moving-align repair (alignBranch+alignNode
           0, RATIO, Infinity, Infinity,
           0, 4, 1, 0, 0, 0, true,
           '', '', '', new Uint32Array(0), new Uint32Array(0), '', false,
-          '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+          '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -13331,7 +13466,7 @@ describe('P2 §A2-CAT — Rust CAT moving-align repair (alignBranch) == runMCMC 
           0, RATIO, Infinity, Infinity,            // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
           0, 4, 1, 0, 0, 0, true,                  // wReattach,reattachK,pendantSigma,attachBeta,wNni,wNnia,realignOnly
           '', '', '', new Uint32Array(0), new Uint32Array(0), '', false,
-          '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '')) as {
+          '', '', '', '', '', '', '', catJson, '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_cat: [[string, number][], number, number[], number, number[]] | null;
@@ -13470,7 +13605,7 @@ describe('P2 §A0-Partitions-B/1 — treeScale+branchSlide chain (partition move
         freqs: [], exch: [], delta: 1, a_freq: 1, a_exch: 1, normalize: true,
         rate_kappa: 500, freq_kappa: 300, exch_kappa: 300, w_rate: 0, w_freq: 0, w_exch: 0,
       });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson, '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson, '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_partition: [number[], number[], number[]] | null;
@@ -13588,7 +13723,7 @@ describe('P2 §A0-Partitions-B/2 — linked-rate rateSlide chain == real runMCMC
       freqs: [], exch: [], delta: 1, a_freq: 1, a_exch: 1, normalize: true,
       rate_kappa: 200, freq_kappa: 300, exch_kappa: 300, w_rate: 1, w_freq: 0, w_exch: 0,
     });
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson, '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson, '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_partition: [number[], number[], number[]] | null;
@@ -13648,7 +13783,7 @@ describe('P2 §A0-Partitions-B/3 — unlinked-GTR full chain (rate+freq+exch) ==
       freqs: seedFreqs, exch: seedExch, delta: 1, a_freq: 1, a_exch: 1, normalize: true,
       rate_kappa: 200, freq_kappa: 200, exch_kappa: 200, w_rate: 1, w_freq: 1, w_exch: 1,
     });
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson, '', '', Infinity, false, 0, false, '', '', '')) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson, '', '', Infinity, false, 0, false, '', '', '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_partition: [number[], number[], number[]] | null;
@@ -13807,7 +13942,7 @@ describe('P2 §A0-CMixture-B/1 — treeScale+branchSlide chain (C-mixture moves 
       const cmixJson = cmixMkJson(wts, [f0, f1], baseExch, A, true);
       // The engine's q/pi are unused under SubFactor::CMixture (fall to the input); pass the base GTR's.
       const { q, pi } = qFlatAndPi(dense);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', cmixJson, '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', cmixJson, '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cmixture: [number[], number[], number[]] | null;
@@ -13875,7 +14010,7 @@ describe('P2 §A0-CMixture-B/2 — the 3 block-Gibbs moves (weightGibbs+profileG
         w_weight: 1, w_profile: 1, w_exch: 1, profile_k: PROFILE_K, profile_s: PROFILE_S, exch_k: EXCH_K,
       });
       const { q, pi } = qFlatAndPi(dense);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', cmixJson, '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', cmixJson, '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_cmixture: [number[], number[], number[]] | null;
@@ -14208,7 +14343,7 @@ describe('P2 §A0-MixDom-B/1 — MixDom (H,ψ) chain == runMCMC {mixdomOrderedTa
         0, 0, true,                        // wNni,wNnia,realignOnly
         '', '', '',                        // subModelJson, gtrModelJson, gy94ModelJson
         new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', mixdomJson];
-      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
         final_branch_lengths: [number, number, number][];
@@ -14333,7 +14468,7 @@ describe('P2 §A2-MixDom-NS — MixDom (H,ψ) alignNode+alignSubtree chain == ru
         0, 0, true,                        // wNni,wNnia,realignOnly
         '', '', '',                        // subModelJson, gtrModelJson, gy94ModelJson
         new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', mixdomJson];
-      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
         final_branch_lengths: [number, number, number][];
@@ -14589,7 +14724,7 @@ describe('§88 audit-fix — MixDom train chain + bl-prior == runMCMC (paramPrio
         1, 0, 0, 0,                        // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
         0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true,
         '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', mixdomJson];
-      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_mixdom: [number[], number[], number[], number[], number];
@@ -14689,7 +14824,7 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
         0, 0, true,                        // wNni,wNnia,realignOnly
         '', '', '',                        // subModelJson, gtrModelJson, gy94ModelJson
         new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', mixdomJson];
-      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
         final_branch_lengths: [number, number, number][];
@@ -14833,7 +14968,7 @@ describe('§90A audit-fix — GY94 × nniAlign realign-proposal uses BASE prop_q
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(Q0);
       // wNni=0, wNnia=1, realignOnly=FALSE; gy94ModelJsonFor(false) (ω-only).
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 1, false, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 1, false, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -14920,7 +15055,7 @@ describe('§90D audit-fix — MixFrag × sample-indel zeroes the r-slide (moveWe
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
       // indelH=H, wKappa=1, wRate=1, wR=1 (the engine zeroes w_r internally when mixfrag active); mixfragJson set.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, mixfragJson, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, mixfragJson, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_indel_rates: [number, number, number];
@@ -15020,7 +15155,7 @@ describe('P2 §A5 — Rust engine trait-CTMC (Lemey phylogeography) == real runM
         exch_kappa: EXCH_KAPPA, freq_kappa: FREQ_KAPPA, rate_sigma: RATE_SIGMA,
         w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
       });
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', traitJson)) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', traitJson, '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_trait: [number[], number[], number, number[] | null];
@@ -15123,7 +15258,7 @@ describe('P2 §A5b — Rust engine trait-CTMC × reattachMtm == real runMCMC (tr
         w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
       });
       // wReattach (pos 25) = 1, reattachK=4, pendantSigma=1, attachBeta=0 (uniform); everything else as §A5.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', traitJson)) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', traitJson, '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -15311,7 +15446,7 @@ describe('P2 §A5d — Rust engine trait-CTMC × reattachMtm LIKELIHOOD-attach (
         w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
       });
       // wReattach(25)=1, reattachK(26)=4, pendantSigma(27)=1, attachBeta(28)=BETA (likelihood attach).
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', traitJson)) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', traitJson, '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -15431,7 +15566,7 @@ describe('P2 §A2-Ancestral-OnHP — Rust reattachMtm(K=1) fires the ancestral o
       // §A5b positional pattern (treeScale=1, branchSlide=1, reattachMtm uniform β=0, pendantσ=1), but
       // reattachK=1 (the single-try corner, matching TS pendantTries:1 — the only K that allows the hook),
       // traitJson='' and x5Json carrying the hook-on config.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 1, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', X5_HOOK_ON, '')) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 1, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', X5_HOOK_ON, '', '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -15504,7 +15639,7 @@ describe('P2 §A2-Ancestral-OnHP — Rust reattachMtm(K=1) fires the ancestral o
     const h0 = cse.hist();
     const rm = cse.rm();
     const { q, pi } = qFlatAndPi(rm);
-    const call = (x5: string) => JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5, '')) as {
+    const call = (x5: string) => JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5, '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
     };
@@ -15546,7 +15681,7 @@ describe('P2 §A2-Ancestral-OnHP — Rust reattachMtm(K=1) fires the ancestral o
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any)).rejects.toThrow(/DB-validated|K=\d+>1/);
     // Engine: reattachK=4 (positional) + ancestral_onhp:true ⇒ reattach_mtm_move panics (→ RuntimeError).
-    expect(() => mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ w_resample_ancestral: 0, ancestral_onhp: true }), '')).toThrow();
+    expect(() => mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ w_resample_ancestral: 0, ancestral_onhp: true }), '', '')).toThrow();
     // eslint-disable-next-line no-console
     console.log(`[A2-ancestral-onhp K>1-refusal ${cse.name}] both tiers refused reattachMtm(K=4)+hook`);
   });
