@@ -771,6 +771,57 @@ describe('P2 §I1-runner-R5a — Rust logL ESS/R-hat (traceStopESS logL path) ==
   });
 });
 
+// §I1-runner-R5a-2 — the hands-free `--target-ess` loop-STOP (logL metric).  The runner computes
+// `traceStopESS` at the `essCheckInterval` cadence over the already-bit-identical thinned trace and BREAKS
+// when `essLL >= targetESS`, recording `stoppedReason='targetESS'`.  Deterministic readout over the
+// bit-identical trajectory ⇒ the stop fires at the SAME sample in both tiers.  Gate: engine's `ess_checks`
+// (the onDiagnostic snapshot series) + `stopped_reason` + the thinned-length-at-stop BIT-IDENTICAL to
+// runMCMC {targetESS, essMetric:'logL'}; the early stop is non-vacuous (trace.length < N).
+describe('P2 §I1-runner-R5a-2 — Rust --target-ess loop-stop (logL metric) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM engine_move_chain unavailable', () => {}); return; }
+  const SEED = 1234, RATE = 10, TARGET = 5, CADENCE = 20, MINS = 20, N = 400;
+  for (const cse of CASES) {
+    test(`${cse.name}: targetEss stop + onDiagnostic snapshots bit-identical`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const snaps: { samples: number; essLL: number; rHatLL: number; burnIn: number; postBurnIn: number }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1 }, priorTerms: [exponentialBranchLengthPrior(RATE)],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, bandWidth: Infinity, betaPower: 1, skipSampledHistoriesStorage: true,
+        targetESS: TARGET, essMetric: 'logL', essCheckIntervalSamples: CADENCE, essMinSamples: MINS,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onDiagnostic: (s: any) => snaps.push({ samples: s.samples, essLL: s.essLL, rHatLL: s.rHatLL, burnIn: s.burnIn, postBurnIn: s.postBurnIn }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as unknown as { logLikelihoodThinned: number[]; stoppedReason?: string };
+      const { q, pi } = qFlatAndPi(rm);
+      const x5Json = JSON.stringify({ target_ess: TARGET, ess_metric: 'logL', ess_check_interval: CADENCE, ess_min_samples: MINS });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '')) as {
+        trace: { move_type: number }[]; log_likelihood_thinned: number[]; stopped_reason: string | null; ess_checks: [number, number, number | null, number, number][];
+      };
+      // eslint-disable-next-line no-console
+      console.log(`[I1-R5a2 ${cse.name}] eng stop=${out.stopped_reason} trace=${out.trace.length} thinned=${out.log_likelihood_thinned.length} checks=${out.ess_checks.length} | ts stop=${result.stoppedReason} thinned=${result.logLikelihoodThinned.length} snaps=${snaps.length}`);
+      expect(out.stopped_reason).toBe(result.stoppedReason ?? null);          // stoppedReason matches
+      expect(out.stopped_reason).toBe('targetESS');                           // non-vacuous: the stop fired
+      expect(out.trace.length).toBeLessThan(N);                               // actually stopped early
+      expect(out.log_likelihood_thinned.length).toBe(result.logLikelihoodThinned.length); // SAME stop sample
+      expect(out.trace.length).toBe(out.log_likelihood_thinned.length);       // thinning=1,burnIn=0 ⇒ 1:1
+      // The onDiagnostic snapshot series (the ESS checks up to + incl. the stop) bit-identical.
+      expect(snaps.length).toBeGreaterThan(0);
+      expect(out.ess_checks.length).toBe(snaps.length);
+      for (let i = 0; i < snaps.length; i++) {
+        const [samples, essLL, rHatLL, burnIn, postBurnIn] = out.ess_checks[i];
+        expect(samples).toBe(snaps[i].samples);
+        expect(essLL).toBe(snaps[i].essLL);                                    // lugsail ESS bit-identical
+        expect(rHatLL).toBe(Number.isNaN(snaps[i].rHatLL) ? null : snaps[i].rHatLL);
+        expect(burnIn).toBe(snaps[i].burnIn);
+        expect(postBurnIn).toBe(snaps[i].postBurnIn);
+      }
+    });
+  }
+});
+
 // P2 slice 4 — the Rust engine SAMPLES the TKF92 indel parameters (`--sample-indel`).
 // Three scalar Metropolis slides on [λ,μ,r] (κ=λ/μ holding μ; scale λ,μ; r) join the
 // selection as TERM operators AFTER the core moves, in declaration order (κ, rate, r).

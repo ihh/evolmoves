@@ -16628,6 +16628,13 @@ pub struct MoveChainOut {
     pub length_cap_rejections: usize,
     pub per_iter_move_type: Vec<u8>,
     pub per_iter_accepted: Vec<bool>,
+    /// §I1 R5a-2 — the hands-free `--target-ess` stop: `stopped_reason` = TS `result.stoppedReason`
+    /// (`Some("targetESS")` when the trace ESS reached the target and the chain broke early; `None` = ran
+    /// the full N).  `ess_checks` = the per-cadence ESS snapshots (TS `onDiagnostic`): each
+    /// `(samples, essLL, rHatLL, burnIn, postBurnIn)` from `trace_stop_ess_logl` (R5a-2 logL metric).
+    /// Empty + `None` unless `target_ess` is set ⇒ byte-identical by default.
+    pub stopped_reason: Option<String>,
+    pub ess_checks: Vec<(usize, f64, f64, usize, usize)>,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
@@ -17026,8 +17033,20 @@ struct X5Cfg {
     // the arrays stay empty ⇒ byte-identical).  lengthCapRejections is ALWAYS counted (free; via the
     // respects_length_cap thread-local) and needs no flag.
     #[serde(default)] record_per_iter: bool,
+    // §I1 R5a-2 — the hands-free `--target-ess` loop-stop (TS runMCMC auto-stop, mcmc-runner.ts:4725-4760).
+    // When `target_ess` is Some, at each thinned post-burn-in sample where `n >= ess_min_samples &&
+    // n % ess_check_interval == 0` the runner computes `traceStopESS` and BREAKS when `essTarget >= target`,
+    // recording `stopped_reason = "targetESS"`.  R5a-2 handles `ess_metric == "logL"` (essTarget = essLL via
+    // trace_stop_ess_logl); the alignment/topology/mixed metrics are R5b.  `target_ess = None` ⇒ no stop ⇒
+    // byte-identical (TS runs the full N iterations).  Defaults match TS: metric 'alignment', cadence/min 50.
+    #[serde(default)] target_ess: Option<f64>,
+    #[serde(default = "x5_alignment")] ess_metric: String,
+    #[serde(default = "x5_fifty")] ess_check_interval: usize,
+    #[serde(default = "x5_fifty")] ess_min_samples: usize,
 }
 fn x5_one_usize() -> usize { 1 } // runner thinning default 1 (no thinning)
+fn x5_fifty() -> usize { 50 } // §I1 R5a-2 essCheckIntervalSamples / essMinSamples default (TS ?? 50)
+fn x5_alignment() -> String { "alignment".to_string() } // §I1 R5a-2 essMetric default (TS ?? 'alignment')
 impl Default for X5Cfg {
     fn default() -> Self {
         X5Cfg {
@@ -17041,6 +17060,10 @@ impl Default for X5Cfg {
             burn_in: 0,
             record_sampled: false,
             record_per_iter: false,
+            target_ess: None,
+            ess_metric: "alignment".to_string(),
+            ess_check_interval: 50,
+            ess_min_samples: 50,
         }
     }
 }
@@ -17374,6 +17397,12 @@ pub struct EngineState {
     record_sampled: bool,
     /// §I1 R4 — record per-iteration move-type + accept flag (TS `recordPerIter`; false ⇒ arrays empty).
     record_per_iter: bool,
+    /// §I1 R5a-2 — the hands-free `--target-ess` loop-stop config.  `target_ess = None` ⇒ no stop ⇒
+    /// byte-identical (full N iterations); R5a-2 handles `ess_metric == "logL"`, R5b the structure metrics.
+    target_ess: Option<f64>,
+    ess_metric: String,
+    ess_check_interval: usize,
+    ess_min_samples: usize,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -17737,6 +17766,10 @@ impl EngineState {
             burn_in_iters: x5.burn_in,
             record_sampled: x5.record_sampled, // §I1 R3 (default false ⇒ byte-identical)
             record_per_iter: x5.record_per_iter, // §I1 R4 (default false ⇒ arrays empty)
+            target_ess: x5.target_ess, // §I1 R5a-2 (None ⇒ no stop ⇒ byte-identical)
+            ess_metric: x5.ess_metric.clone(),
+            ess_check_interval: x5.ess_check_interval,
+            ess_min_samples: x5.ess_min_samples,
             local_envelope,
             // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
             adapt: parse_adapt(adapt_json, &[
@@ -18282,7 +18315,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -21260,6 +21293,9 @@ pub fn engine_move_chain(
     // (reset to 0; respects_length_cap increments it on each cap-caused rejection during the chain below).
     let mut per_iter_move_type: Vec<u8> = Vec::new();
     let mut per_iter_accepted: Vec<bool> = Vec::new();
+    // §I1 R5a-2 — hands-free --target-ess stop + the per-cadence ESS snapshot series.
+    let mut stopped_reason: Option<String> = None;
+    let mut ess_checks: Vec<(usize, f64, f64, usize, usize)> = Vec::new();
     LENGTH_CAP_REJ.with(|c| c.set(0));
     for iter in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -21273,6 +21309,7 @@ pub fn engine_move_chain(
         let lp = s.log_prior_full();
         log_likelihoods.push(ll);
         log_priors.push(lp);
+        let mut ess_stop = false;
         if (iter + 1) % thinning == 0 {
             if iter < burn_in {
                 burn_in_records += 1;
@@ -21284,7 +21321,26 @@ pub fn engine_move_chain(
                 if record_sampled {
                     sampled_histories.push(serialize_history_record(&s));
                 }
+                // §I1 R5a-2 — hands-free ESS check (TS mcmc-runner.ts:4725-4755, INSIDE the post-burn-in else,
+                // AFTER pushing the thinned sample).  Fires at `n >= ess_min_samples && n % ess_check_interval
+                // == 0` over the (bit-identical) thinned logL.  R5a-2 handles ess_metric == "logL" (essTarget =
+                // essLL via trace_stop_ess_logl); the alignment/topology/mixed structure metrics are R5b.
+                if let Some(target) = s.target_ess {
+                    let nthin = log_likelihood_thinned.len();
+                    if nthin >= s.ess_min_samples && nthin % s.ess_check_interval == 0 && s.ess_metric == "logL" {
+                        let (ess_ll, r_hat_ll, b_in, p_bin) = crate::trace_diag::trace_stop_ess_logl(&log_likelihood_thinned);
+                        ess_checks.push((nthin, ess_ll, r_hat_ll, b_in, p_bin)); // TS onDiagnostic snapshot (logL)
+                        // essTarget = essLL; stop when finite && >= target (TS: Number.isFinite(essTarget) && >=).
+                        if ess_ll.is_finite() && ess_ll >= target {
+                            stopped_reason = Some("targetESS".to_string());
+                            ess_stop = true;
+                        }
+                    }
+                }
             }
+        }
+        if ess_stop {
+            break; // TS mcmc-runner.ts:4760 `if (essStop) break;` — after the thinned block, before onProposal
         }
     }
     let length_cap_rejections = LENGTH_CAP_REJ.with(|c| c.get()); // §I1 R4 — cap-caused rejections over the chain
@@ -21379,7 +21435,7 @@ pub fn engine_move_chain(
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
