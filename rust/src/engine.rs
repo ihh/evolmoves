@@ -22718,6 +22718,8 @@ pub fn run_mcmc_minimal(
     // `--sample-indel` (TKF92 λ/μ/r resampling): the λ-prior rate `h` (`<= 0` ⇒ the indel move is OFF ⇒
     // `None`, byte-identical to the pre-indel path) + the three per-axis selection weights.
     indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
+    // `--bl-prior-rate`: iid Exp(rate) per-branch length prior folded into the accept (`<= 0` ⇒ absent).
+    bl_prior_rate: f64,
 ) -> MoveChainOut {
     let sub = parse_sub_model_json("");
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
@@ -22726,10 +22728,11 @@ pub fn run_mcmc_minimal(
     } else {
         None
     };
+    let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     engine_move_chain(
         d, q_row_major, pi, lambda, mu, r, seed, n,
         w_tree_scale, w_branch_slide, 0.1, // log_scale_bound
-        None, indel, // bl_prior_rate, indel
+        blp, indel, // bl_prior_rate, indel
         w_align_branch, w_align_node, w_align_subtree, 0.5, w_prune_graft, // subtree_expansion_prob=0.5
         2.0, f64::INFINITY, f64::INFINITY, // max_internal_seq_len_ratio, max_seq_length, max_branch_length
         w_reattach_mtm, 4, 1.0, None, // reattach_k, pendant_sigma, attach_likelihood

@@ -71,6 +71,9 @@ enum Cmd {
         /// Mean of the Exp prior on λ for --sample-indel (prior rate h = 1/mean).  Default = the model's λ.
         #[arg(long = "indel-rate-prior-mean")]
         indel_rate_prior_mean: Option<f64>,
+        /// iid Exp(rate) per-branch length prior folded into the accept (0 = off).
+        #[arg(long = "bl-prior-rate", default_value_t = 0.0)]
+        bl_prior_rate: f64,
     },
 }
 
@@ -118,6 +121,7 @@ fn main() {
             input, output, iterations, seed, model,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
+            bl_prior_rate,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -132,7 +136,7 @@ fn main() {
             let out = run_mcmc_minimal(
                 &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
                 weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
-                indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r,
+                indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r, bl_prior_rate,
             );
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

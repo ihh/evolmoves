@@ -64,7 +64,7 @@ function resolveModel(mod: Mod, model: string): { alphabet: string[]; q: Float64
 const WDEFAULT: number[] = [2, 3, 3, 3, 5, 0, 4];
 const WFLAGS = ['--weight-scale', '--weight-slide', '--weight-branch', '--weight-node', '--weight-align', '--weight-spr', '--weight-spra-pendant-mtm'];
 
-const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean }> = [
+const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean; blPriorRate?: number }> = [
   {
     name: 'DNA-4 jc69 n=30 seed=7', model: 'jc69',
     newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
@@ -105,6 +105,13 @@ const CASES: Array<{ name: string; model: string; newick: string; rows: [string,
     rows: [['A', 'ACGTACGTAC'], ['B', 'ACG-ACG-AC'], ['C', 'ACGTA-GTAC'], ['D', 'AC-TACGTAC']],
     n: 60, seed: 88, sampleIndel: true,
   },
+  {
+    // --bl-prior-rate (iid Exp branch-length prior folded into the accept).
+    name: 'DNA-4 jc69 --bl-prior-rate 10 n=50 seed=202', model: 'jc69',
+    newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+    rows: [['A', 'ACGTACGTAC'], ['B', 'ACG-ACG-AC'], ['C', 'ACGTA-GTAC'], ['D', 'AC-TACGTAC']],
+    n: 50, seed: 202, blPriorRate: 10,
+  },
 ];
 
 describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (byte-for-byte Stockholm)', () => {
@@ -124,6 +131,7 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         const w = cse.weights ?? WDEFAULT;
         const wArgs = cse.weights ? cse.weights.flatMap((v, i) => [WFLAGS[i], String(v)]) : [];
         if (cse.sampleIndel) wArgs.push('--sample-indel');
+        if (cse.blPriorRate) wArgs.push('--bl-prior-rate', String(cse.blPriorRate));
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
           '--iterations', String(cse.n), '--seed', String(cse.seed), ...wArgs]);
         const outNative = readFileSync(stoOut, 'utf8');
@@ -135,7 +143,7 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         expect(histJson.startsWith('{"err"')).toBe(false);
         const outJson = mod!.engine_run_mcmc_minimal!(
           histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
-          indelH, 1, 1, 1);
+          indelH, 1, 1, 1, cse.blPriorRate ?? 0);
         expect(outJson.startsWith('{"err"')).toBe(false);
         const out = JSON.parse(outJson) as Out;
         const fh = out.final_history;
