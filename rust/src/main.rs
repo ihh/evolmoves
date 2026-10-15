@@ -39,6 +39,23 @@ enum Cmd {
         /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein).
         #[arg(short = 'm', long, default_value = "jc69")]
         model: String,
+        // Move weights (TS options-spec names + defaults): tree-scale, branch-slide, alignBranch,
+        // alignNode, alignSubtree, pruneGraft (frozen SPR), reattachMtm.  N5 slice — the full options-spec
+        // (375 flags) + the remaining move/plugin flags are later N5/N7 increments.
+        #[arg(long = "weight-scale", default_value_t = 2.0)]
+        weight_scale: f64,
+        #[arg(long = "weight-slide", default_value_t = 3.0)]
+        weight_slide: f64,
+        #[arg(long = "weight-branch", default_value_t = 3.0)]
+        weight_branch: f64,
+        #[arg(long = "weight-node", default_value_t = 3.0)]
+        weight_node: f64,
+        #[arg(long = "weight-align", default_value_t = 5.0)]
+        weight_align: f64,
+        #[arg(long = "weight-spr", default_value_t = 0.0)]
+        weight_spr: f64,
+        #[arg(long = "weight-spra-pendant-mtm", default_value_t = 4.0)]
+        weight_spra_pendant_mtm: f64,
     },
 }
 
@@ -82,16 +99,20 @@ fn die(msg: String) -> ! {
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Mcmc { input, output, iterations, seed, model } => {
+        Cmd::Mcmc {
+            input, output, iterations, seed, model,
+            weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+        } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
             let parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
-            // M0 default base move set: treeScale + branchSlide + alignBranch + alignNode + alignSubtree
-            // + pruneGraft + reattachMtm (weight 1 each); TKF92 indel λ=0.05, μ=0.06, r=0.4.
+            // Move weights from the CLI (TS defaults: scale 2 / slide 3 / branch 3 / node 3 / align 5 /
+            // spr 0 / reattachMtm 4).  TKF92 indel λ=0.05, μ=0.06, r=0.4 (the exact TS default indel rates
+            // for a built-in model are reconciled in the full N7 config port).
             let out = run_mcmc_minimal(
                 &parsed.history, &q, &pi, 0.05, 0.06, 0.4, seed, iterations,
-                1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+                weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             );
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

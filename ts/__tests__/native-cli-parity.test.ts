@@ -57,7 +57,14 @@ function resolveModel(mod: Mod, model: string): { alphabet: string[]; q: Float64
   return { alphabet: PAML_AA, q: Float64Array.from(q), pi: Float64Array.from(pi) };
 }
 
-const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number }> = [
+// Move weights in run_mcmc_minimal arg order: [scale, slide, branch, node, align, spr, reattachMtm].
+// The native binary's DEFAULTS (main.rs, matching TS options-spec): scale 2 / slide 3 / branch 3 /
+// node 3 / align 5 / spr 0 / reattachMtm 4.  A case's optional `weights` overrides them AND is passed to
+// the binary via the matching --weight-* flags (testing the flag→arg wiring).
+const WDEFAULT: number[] = [2, 3, 3, 3, 5, 0, 4];
+const WFLAGS = ['--weight-scale', '--weight-slide', '--weight-branch', '--weight-node', '--weight-align', '--weight-spr', '--weight-spra-pendant-mtm'];
+
+const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[] }> = [
   {
     name: 'DNA-4 jc69 n=30 seed=7', model: 'jc69',
     newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
@@ -71,8 +78,10 @@ const CASES: Array<{ name: string; model: string; newick: string; rows: [string,
     n: 75, seed: 12345,
   },
   {
-    name: 'DNA-6 jc69 n=50 seed=999', model: 'jc69',
-    newick: '((A:0.9,B:1.1,C:0.8)H:0.7,(D:0.7,E:1.0)K:0.6)R;',
+    // Binary 5-leaf tree (reattachMtm + the other topology moves assume binary trees — a multifurcating
+    // internal node is unsupported input; the native binary should reject it cleanly, a §B6/N6 item).
+    name: 'DNA-5 jc69 n=50 seed=999', model: 'jc69',
+    newick: '(((A:0.9,B:1.1)X:0.5,C:0.8)H:0.7,(D:0.7,E:1.0)K:0.6)R;',
     rows: [['A', 'ACGTACGTA'], ['B', 'ACG-ACGTA'], ['C', 'ACGTA-GTA'], ['D', 'AC-TACGTA'], ['E', 'ACGTACG-A']],
     n: 50, seed: 999,
   },
@@ -81,6 +90,13 @@ const CASES: Array<{ name: string; model: string; newick: string; rows: [string,
     newick: '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;',
     rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
     n: 40, seed: 321,
+  },
+  {
+    // Custom --weight-* flags (tests the flag→arg wiring): topology-heavy, no realign.
+    name: 'DNA-4 jc69 custom weights n=40 seed=55', model: 'jc69',
+    newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+    rows: [['A', 'ACGTACGTAC'], ['B', 'ACG-ACG-AC'], ['C', 'ACGTA-GTAC'], ['D', 'AC-TACGTAC']],
+    n: 40, seed: 55, weights: [1, 1, 0, 0, 0, 2, 3],
   },
 ];
 
@@ -98,15 +114,17 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         const stoOut = join(dir, 'out.sto');
         const body = cse.rows.map(([nm, sq]) => `${nm} ${sq}`).join('\n');
         writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${cse.newick}\n${body}\n//\n`);
+        const w = cse.weights ?? WDEFAULT;
+        const wArgs = cse.weights ? cse.weights.flatMap((v, i) => [WFLAGS[i], String(v)]) : [];
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
-          '--iterations', String(cse.n), '--seed', String(cse.seed)]);
+          '--iterations', String(cse.n), '--seed', String(cse.seed), ...wArgs]);
         const outNative = readFileSync(stoOut, 'utf8');
 
-        // Reference: the SAME run_mcmc_minimal through wasm + the Rust writer.
+        // Reference: the SAME run_mcmc_minimal through wasm + the Rust writer (same weights).
         const histJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
         expect(histJson.startsWith('{"err"')).toBe(false);
         const outJson = mod!.engine_run_mcmc_minimal!(
-          histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, 1, 1, 1, 1, 1, 1, 1);
+          histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6]);
         expect(outJson.startsWith('{"err"')).toBe(false);
         const out = JSON.parse(outJson) as Out;
         const fh = out.final_history;
