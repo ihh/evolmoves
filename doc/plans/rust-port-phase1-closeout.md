@@ -1,5 +1,56 @@
 # Rust-port Phase-1 closeout checklist
 
+## ★ CURRENT STATE + EXECUTION ORDER (2026-10-15, audit `wf_9ab3e40c-c2f`)
+
+The entire **§A plugin/move/model/prior surface is COMPLETE and bit-identical** (all align/topology moves incl.
+BMTR, every substitution model, all 13 Mode-2 tree priors + clocks + calibration + dated moves, phylogeography,
+onHistoryProposed hooks, ancestral, Rate4Site). **§A is NOT owed.** The genuine remaining Phase-1 work is the
+**§C INFRA** that turns the parity-validated engine into a standalone native `evolmoves` binary whose output is
+**byte-for-byte identical to the TS CLI**. It is marshalling / I/O / orchestration / resume — NOT new engine
+numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a real correctness gap).
+
+**Status (2026-10-15):**
+- **I1 single-chain runner loop — SHIPPED** (the loop + R1–R8 recording + ESS/target-ESS stop + move-weight
+  adaptation are in `engine_move_chain`+`trace_diag.rs`+`runner.rs`, 0.00e+0). Owed only as *reachability*
+  (config entry → I6, resume payload → I3, burnIn>0 gate → B1). **Do NOT re-implement.**
+- **I5 I/O — PARTIAL.** Done: Newick r/w, decimal-year, Stockholm-annotation read, residue/alphabet/IUPAC.
+  Owed (critical): `parseTreeAndMSA` (aligned-body → `HistoryData`), `historyToStockholm` writer; (protein) PAML
+  parse + LG/WAG/JTT/Dayhoff; (misc) file-resolver, newick-meta `[&kind=…]`. Deferrable interop: NEXUS, BEAST.
+- **I6 native binary + CLI — 0%** (lib-only crate, no `main.rs`/`[[bin]]`/clap). clap over options-spec (375 mcmc
+  specs + coercion/negation-booleans/parseOptions); `validateComposition`; registry descriptor tables;
+  `manifestDigest`; opts→engine-config assembly (`buildAnalysisConfig` ~1520 L — the real bulk); config-struct
+  `engine_run_mcmc` façade (optional — can call the 60-arg `engine_move_chain` directly).
+- **I3 checkpoint/resume — PARTIAL** (TS shipped; Rust read-only). Owed: MT-state hex codec + `from_state`;
+  resume inputs; `HistoryData` Serialize as node-PAIRS canonical-sorted (NEVER the u64 packed key) + round-trip
+  parity; extra-slot codec; per-op finalMoveState; `manifestHash` (sha256); `MCMCSnapshot` + writer + fs/store.
+- **I2 replica MC³ + multi-family — 0%.** Needs a tempering knob (engine is cold-rung only); then swap loop,
+  per-rung config, adaptive ladder, cold-rung ESS-stop; multi-family linkage/coupled-Metropolis/shared-tree/pooled-GTR.
+- **I4 warm-start — PARTIAL** (FSA DP kernels shipped). Orchestration 0%: viterbi-sl (default aligner), profile-NJ,
+  bionj-history (treeless), input wiring (build-run, warm-init format/alphabet detect).
+- **I7 analytics — 0%.** 7 subcommands (consensus-alignment/MEA, consensus-tree/MCC, score-msa, model-finder,
+  posterior-predictive, marginal-likelihood/stepping-stone, calibrate-weights) + trace-report writers; shared dep
+  forward `SimulateHistory`.
+- **§A2 Electric Monk — engine SHIPPED**; 3 CLI-layer pieces re-wire in the native CLI (gaps-as-missing ingest,
+  `ELECTRIC_MONK_DISABLED_MOVES`, rectangular precondition).
+- **§B corners:** OPEN — **B5 non-reversible Q (CAT-GTR / C-mixture) panics today, reachable via
+  `--sample-cmixture`/CAT-GTR → a REAL correctness gap**; B1 burnIn>0 adaptation + non-default kappa-range +
+  lognormal α-prior; B3 candidateScorer/candidateFilter (no consumer); B6 throw-vs-reject tail (#28, unreachable
+  on valid input); B7 Mode-2 test holes; B4 degree-2 peel repair (perf). B2 band-width SHIPPED (stale in list).
+
+**Execution order (dependency-first; each gate = native-CLI invocation output == TS-CLI output byte-for-byte):**
+- **Phase 0 — minimal reachable binary:** N1 `parseTreeAndMSA` Stockholm+tree → `HistoryData` (**L**; gate:
+  serialized HistoryData == TS) → N2 `historyToStockholm` writer (**M**) → N3 M0 slice: `main.rs`+`[[bin]]`+~6-flag
+  clap + N1 + direct `engine_move_chain` (base-TKF92/Mode-1/JC69 defaults) + N2 (**M**; gate: `evolmoves mcmc
+  --input --iterations --seed -o` out == TS CLI). **← earliest demonstrable milestone.**
+- **Phase 1 — full-flag CLI parity:** N4 registries (**M**) → N5 clap full options-spec+coercion (**L**) → N6
+  validateComposition (**M**; folds Electric-Monk precondition + kappa-range/α-prior guards) → N7 opts→engine-config
+  assembly `buildAnalysisConfig` (**XL — the bulk**; gate: full-flag native mcmc == TS across 4/6/8×DNA/protein +
+  plugins/priors/Mode-2) ∥ N8 PAML+LG/WAG/JTT/Dayhoff (**M**, parallel) ∥ N9 config-struct façade (**M**, optional).
+- **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
+  → I7 analytics (model-finder early; MEA/MCC/simulator later) → §B corners (incl. the B5 non-reversible-Q fix).
+
+---
+
 **Created 2026-09-29.** The concrete inventory of what remains to satisfy the Phase-1 **exit criterion**
 (`rust-port.md` §"Governing phase plan", lines 28–35): *every existing TypeScript test passes in Rust,
 bit-identical* — the WHOLE TS surface, not just the core kernel.

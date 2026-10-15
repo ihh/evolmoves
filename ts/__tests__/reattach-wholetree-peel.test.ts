@@ -11,7 +11,7 @@
  * Fixtures are LEAVES-ONLY-observed but GAPPED (internal ancestral nodes absent from some columns via
  * indels) — the real BMTR contracted-tree case, exercising the `[lm-]`/`[-mn]` gapped m-columns.
  */
-import { parseTreeAndMSA, History, BuildMSA } from '../history';
+import { parseTreeAndMSA, History, BuildMSA, MergeBranches } from '../history';
 import { GetPair, ColumnNodes } from '../msa';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
@@ -19,7 +19,8 @@ import { logHistoryRootPSWM } from '../felsenstein';
 import { makeBranchKey, parseBranch, GetTreeNodes, Node } from '../tree';
 import { TKF92JointPairHMM, TKF92Params } from '../tkf';
 import { AlignTraceback } from '../hmm';
-import { SampleMidpoint } from '../mcmc';
+import { SampleMidpoint, __ALIGN_PSWM_DBG } from '../mcmc';
+import { runMCMC } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
 import {
   contentKeyedEdgePeel, contentKeyedWholeTreePeel, midpointColumnPSWMForSplitFromPeel,
@@ -167,4 +168,70 @@ describe('BMTR whole-tree peel == per-edge contentKeyedEdgePeel (all edges)', ()
       expect(gappedSeen).toBeGreaterThan(0);
     });
   }
+});
+
+/**
+ * #115 root-invariance guard: `contentKeyedWholeTreePeel.forEdge` must match the exact
+ * `logHistoryRootPSWM` even on a contracted tree whose MAX-id node is an observed LEAF.
+ *
+ * The parse fixtures above always number the (internal) root highest, so Test 2 never reached this
+ * geometry (4-leaf balanced binary, max internal degree 3 — a degree-3 cap too, so no high-degree hub).
+ * The bug only arises in a BMTR CONTRACTED tree where a prune leaves a leaf as the highest surviving id:
+ * `contentKeyedWholeTreePeel` then rooted the outside sweep at that leaf and seeded `aOut[root]=all-ones`,
+ * DROPPING the leaf's observation from every non-incident edge ⇒ `forEdge` seqm diverged ~1.5 nats from
+ * the exact peel.  The fix roots at the max-id DEGREE≥2 (internal, unobserved) node.
+ *
+ * This guard runs the exact BMTR chain the canary came from (protein, degree-6 hub, gapped) and asserts
+ * the BMTR forward's m-profile (`seqm`, from the fixed `contentKeyedWholeTreePeel`) equals the exact
+ * `logHistoryRootPSWM` for EVERY midpoint the chain visits — AND that it actually reaches the bug geometry
+ * (a contracted tree whose max-id node is an observed leaf).  Pre-fix this failed with worst ≈ 1.5e+0.
+ */
+describe('#115: forEdge seqm == exact logHistoryRootPSWM even when max-id is an observed leaf', () => {
+  test('protein BMTR chain (degree-6 hub, gapped) — leaf-max-id contracted trees stay exact', async () => {
+    const p: TKF92Params = { sub: protGtr(), indel: { lambda: 0.05, mu: 0.06, r: 0.4 } };
+    const h0 = parseTreeAndMSA(
+      '((A:1.0,B:1.1,C:0.9,D:1.2,(E:0.8,F:1.0)Q:0.7)H:0.9,(G:0.8,I:1.0)K:0.9)R;',
+      new Map([
+        ['A', 'ACDEFG'], ['B', 'AC-EFG'], ['C', 'A-DEFG'], ['D', 'ACDE-G'],
+        ['E', 'ACDEF-'], ['F', 'A-DEFG'], ['G', '--DEF-'], ['I', '---EFG'],
+      ]), protAlpha).history;
+    const nbrs = (v: Node, tree: Set<number>): Node[] => {
+      const o: Node[] = [];
+      for (const bk of tree) { const [a, b] = parseBranch(bk); if (a === v) o.push(b); else if (b === v) o.push(a); }
+      return o;
+    };
+    let worst = 0, samples = 0, leafMaxIdSeen = 0;
+    __ALIGN_PSWM_DBG.on = true;
+    __ALIGN_PSWM_DBG.onSeqm = (hm: History, m: Node, seqm: number[][]) => {
+      const ref = logHistoryRootPSWM(hm, m, p.sub);
+      worst = Math.max(worst, maxAbsDev(seqm, ref));
+      samples++;
+      // Did this midpoint's contracted tree have a LEAF as its max-id node (the bug geometry)?
+      const mN = nbrs(m, hm.tree);
+      if (mN.length === 2) {
+        const [l, n] = mN;
+        const contracted = MergeBranches(l, m, n, hm)[0];
+        let cMax = -1; for (const v of GetTreeNodes(contracted.tree)) if (v > cMax) cMax = v;
+        if (contracted.seqs.has(cMax)) leafMaxIdSeen++;
+      }
+    };
+    try {
+      await runMCMC(h0, {
+        seed: 31337, numIterations: 200,
+        moveWeights: { batchReattach: 2, alignBranch: 1, alignNode: 1, pruneGraft: 1 },
+        params: p, priorTerms: [], bandWidth: Infinity, subtreeExpansionProb: 0.5,
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true, strictMoves: true,
+        bmtrCandidates: 1000, bmtrExternal: 'carried', reattachAttachBeta: 0.1,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+    } finally {
+      __ALIGN_PSWM_DBG.on = false;
+      __ALIGN_PSWM_DBG.onSeqm = undefined;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`  [#115] ${samples} BMTR midpoints, ${leafMaxIdSeen} leaf-max-id contracted trees, worst seqm dev = ${worst.toExponential(2)}`);
+    expect(samples).toBeGreaterThan(0);
+    expect(leafMaxIdSeen).toBeGreaterThan(0);   // the chain MUST reach the bug geometry, else the guard is vacuous
+    expect(worst).toBeLessThan(1e-9);           // pre-fix: ≈ 1.5e+0
+  });
 });

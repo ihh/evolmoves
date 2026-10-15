@@ -263,7 +263,20 @@ export interface ContentKeyedWholeTreePeel {
  *  directional messages content-keyed — the branch-axis amortisation for BMTR.  See the block comment
  *  above.  `forEdge` reads them back into the per-edge {@link ContentKeyedEdgePeel} shape. */
 export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatrix): ContentKeyedWholeTreePeel {
-  let root = 0; for (const v of GetTreeNodes(history.tree)) if (v > root) root = v;
+  // #115: root the whole-tree outside sweep at the MAX-id DEGREE≥2 node (an internal node with NO
+  // emission).  Seeding `aOut[root] = all-ones` is only correct for an UNOBSERVED root; the max-id node
+  // can be an observed LEAF (e.g. a BMTR contracted tree where a leaf is the highest id), and all-ones
+  // there DROPS that leaf's observation from every non-incident edge's outside message — the forEdge
+  // root-invariance bug (`seqm` ≠ `logHistoryRootPSWM`).  Choosing the MAX-id (not min-id) internal node
+  // keeps this BIT-IDENTICAL wherever the max-id node is already internal (the common case ⇒
+  // max-id-degree≥2 == max-id ⇒ root unchanged ⇒ no rescale reorder); the root changes ONLY in the buggy
+  // observed-leaf-max-id case.  The engine (`midpoint_seqm_edge_peel` WHOLE_TREE_PEEL branch) mirrors it.
+  // (The max-id-vs-min-id choice is tracked as Phase-2 cleanup: doc/plans/rust-port-phase2-cleanup-debt.md #1.)
+  const degree = new Map<Node, number>();
+  for (const bk of history.tree) { const [ba, bb] = parseBranch(bk); degree.set(ba, (degree.get(ba) ?? 0) + 1); degree.set(bb, (degree.get(bb) ?? 0) + 1); }
+  let maxNode = 0, root = -1;
+  for (const v of GetTreeNodes(history.tree)) { if (v > maxNode) maxNode = v; if ((degree.get(v) ?? 0) >= 2 && v > root) root = v; }
+  if (root < 0) root = maxNode;   // degenerate ≤2-node tree: no degree≥2 node
   const prefels = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, root);
   const { blockMembers, blockSize: bs, parentToChildrenMap, branchMatrixLogExponentials } = prefels;
   const A = rateMatrix.getSize() - 1;
@@ -284,7 +297,7 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
   // R-rooted parent map (which endpoint of an edge is the child c).
   const parentOf = new Map<Node, Node>();
   for (const [p, kids] of parentToChildrenMap) for (const c of kids) parentOf.set(c, p);
-  const scratchLen = root + 2;   // same length rule as contentKeyedEdgePeel (reserves m's slot)
+  const scratchLen = maxNode + 2;   // sized by MAX node id (not the peel root, which may be < maxNode now) + reserves m's slot
   const scratch = new Uint8Array(scratchLen);
   const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
 

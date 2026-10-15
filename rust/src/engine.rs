@@ -8163,6 +8163,30 @@ fn column_content_key(col: &[(Node, usize)], h: &History) -> Vec<(Node, u8)> {
 /// the residual this closes vs runMCMC).  SINGLE-CLASS ONLY (the `use_fast`/usePeel gate requires
 /// `mix.is_trivial()`); a mixture never reaches here.  Returns `None` on a degenerate frame (edge
 /// absent) ⇒ the caller falls back to the exact `log_history_root_pswm` (matching TS's re-peel).
+/// #115: the whole-tree outside-sweep root for BMTR's `forEdge` peel — the MAX-id degree≥2 node (an
+/// internal, UNOBSERVED node where the `aOut[root] = all-ones` seed is correct).  The max-id node itself
+/// can be an observed LEAF (a BMTR contracted tree where a leaf is the highest id), and the all-ones seed
+/// would then DROP that leaf's observation from every non-incident edge's outside message (the forEdge
+/// root-invariance bug: `seqm` ≠ `logHistoryRootPSWM`).  MAX-id (not min-id) degree≥2 ⇒ bit-identical where
+/// the max-id node is already internal (the common case: max-id-degree≥2 == max-id ⇒ root unchanged).
+/// Mirrors TS `contentKeyedWholeTreePeel` (doc/plans/rust-port-phase2-cleanup-debt.md #1).  Falls back to
+/// `canonical_root` for a degenerate ≤2-node tree with no degree≥2 node.
+fn whole_tree_peel_root(t: &Tree) -> Node {
+    let mut deg: FxHashMap<Node, u32> = FxHashMap::default();
+    for &b in t {
+        let (lo, hi) = parse_branch(b);
+        *deg.entry(lo).or_insert(0) += 1;
+        *deg.entry(hi).or_insert(0) += 1;
+    }
+    let mut best: Option<Node> = None;
+    for (&node, &d) in &deg {
+        if d >= 2 {
+            best = Some(best.map_or(node, |r| r.max(node)));
+        }
+    }
+    best.unwrap_or_else(|| canonical_root(t))
+}
+
 fn midpoint_seqm_edge_peel(
     contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
     q_row_major: &[f64], pi: &[f64], table: &ObsTable,
@@ -8188,15 +8212,21 @@ fn midpoint_seqm_edge_peel(
     // max-node root (only BMTR's EXHAUSTIVE evaluation of such a candidate reaches it — the #114 canary).
     // The `WHOLE_TREE_PEEL` thread-local (RAII-set by `batch_reattach_move` only) selects the branch.
     if WHOLE_TREE_PEEL.with(|c| c.get()) {
-        // === MAX-rooted forEdge (BMTR, = TS contentKeyedWholeTreePeel, reattach-marginal.ts:265/344-366) ===
-        let (params, branch) = build_felsenstein_params(contracted, c_root, q_row_major, pi, table);
+        // === Internal-rooted forEdge (BMTR, = TS contentKeyedWholeTreePeel, reattach-marginal.ts:265/344-366) ===
+        // #115: root at the MAX-id degree≥2 (internal, UNOBSERVED) node, NOT the max-id node — the max-id
+        // node can be an observed leaf whose `all-ones` seed would drop its emission (see
+        // `whole_tree_peel_root`).  Bit-identical where max-id is already internal.  c_msa above stays at
+        // c_root (its column CONTENT is root-invariant); only the peel's rooting + orientation change here.
+        let wt_root = whole_tree_peel_root(&contracted.tree);
+        let wt_dir = directed_topology(&contracted.tree, wt_root);
+        let (params, branch) = build_felsenstein_params(contracted, wt_root, q_row_major, pi, table);
         let n_nodes = params.n_nodes;
         let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
         let mut down_out = vec![0.0f64; n_nodes * a];
         let mut restatp_out = vec![0.0f64; n_nodes * a];
-        // The max-rooted parent/child of edge (l,n): p = anc(l,n) toward the max root; c = the other endpoint.
+        // The parent/child of edge (l,n) under the wt_root rooting: p = anc(l,n) toward wt_root; c = the other.
         let (e_lo, e_hi) = parse_branch(make_branch_key(l, n));
-        let p_node = anc(e_lo, e_hi, &c_dir);
+        let p_node = anc(e_lo, e_hi, &wt_dir);
         let c_node = if p_node == l { n } else { l };
         let cb = (c_node as usize) * a;
         for col in &c_msa {
@@ -8212,10 +8242,10 @@ fn midpoint_seqm_edge_peel(
                     }
                 }
             }
-            // All-ones root mask (None) — contentKeyedWholeTreePeel convention; root (max) emission folded by
-            // the inside pass; the per-edge parent emission is folded below (forEdge pMask).
+            // All-ones root mask (None) — contentKeyedWholeTreePeel convention; CORRECT because wt_root is
+            // unobserved (no emission to fold).  The per-edge parent emission is folded below (forEdge pMask).
             updown_column_probspace_into(
-                &params, &branch, &col_nodes, &leaf_res, c_root, &mut ud, &mut down_out, &mut restatp_out, None,
+                &params, &branch, &col_nodes, &leaf_res, wt_root, &mut ud, &mut down_out, &mut restatp_out, None,
             );
             let child_msg = down_out[cb..cb + a].to_vec(); // down(c): inside at the max-child (incl c's emission)
             let mut parent_msg = restatp_out[cb..cb + a].to_vec(); // restAtP(c): outside at p (EXCL p's emission)

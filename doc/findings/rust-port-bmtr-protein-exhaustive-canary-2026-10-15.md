@@ -22,13 +22,53 @@ slideNodeAlign keep the l-rooted per-edge peel.  §BMTR gate: all 15 configs now
 diverging quantity was EXACTLY `log_prob_align_fwd`'s `seqm`; `|engine edge-peel − engine exact| = 0.00e+0`
 (the engine's l-rooted edge-peel == its exact peel), while TS's forEdge `seqm` (−1296.5) ≠ both (−1571.5).
 
-**★ TS-side finding (flagged to Ian, NOT a port blocker):** the workflow analysis (wf_fb6015b7-68c) argues
-TS's `forEdge` is itself numerically OFF the exact `logHistoryRootPSWM` by 275 nats on this
-gapped-high-degree-hub geometry (`outsideProbspaceRestAtP` computing the parent-side message over a
-component that excludes the max-id root) — a potential pre-existing TS bug the `reattach-wholetree-peel.test`
-4-leaf-no-gap fixtures never exercise.  The engine FAITHFULLY reproduces what runMCMC uses (`forEdge`), so
-BMTR is bit-identical regardless; if the TS `forEdge` is later fixed to match the exact peel, BOTH tiers
-move together and the engine's max-rooted-peel branch can be revisited.  Separate TS-correctness task.
+## ★★ FOLLOW-UP RESOLUTION (2026-10-15, task #115) — the TS `forEdge` bug itself is now FIXED in BOTH tiers
+
+Per Ian's "fix all the bugs", the TS-side root cause was fixed rather than merely reproduced. **Precise root
+cause (confirmed by an isolation repro):** `contentKeyedWholeTreePeel` rooted the outside sweep at the
+**max-id node**, which can be an **observed LEAF** (a BMTR contracted tree where a prune leaves a leaf as the
+highest surviving id).  Seeding `aOut[root] = all-ones` at an observed leaf **drops that leaf's observation**
+from every non-incident edge's outside message ⇒ `forEdge` seqm diverged ~1.5 nats (the ~275-nat raw figure
+was before the conditional-density scale cancellation) from the exact `logHistoryRootPSWM`.  Root-invariance
+(`forEdge` seqm == exact) holds for a reversible model only when the root is UNOBSERVED; the l-rooted
+`contentKeyedEdgePeel` was always correct because it folds `l`'s observation via a rootMask.
+
+**Fix (both tiers, variant b′):** root the whole-tree outside sweep at the **max-id DEGREE≥2 (internal,
+unobserved) node**, where the `all-ones` seed is correct — `ts/reattach-marginal.ts contentKeyedWholeTreePeel`
++ `rust/src/engine.rs whole_tree_peel_root` / `midpoint_seqm_edge_peel` WHOLE_TREE_PEEL branch.  Choosing
+MAX-id (not min-id, which `makeCarriedCLVScorer` uses) keeps it **bit-identical wherever the max-id node is
+already internal** (every parse fixture — the root is numbered highest), so the root changes ONLY in the
+buggy observed-leaf-max-id case; no existing golden re-baselined.  (The max-id-vs-min-id inconsistency is
+tracked for Phase-2: `doc/plans/rust-port-phase2-cleanup-debt.md #1`.)
+
+**New permanent guard** (`reattach-wholetree-peel.test.ts` #115 describe): a real BMTR chain (protein,
+degree-6 hub, gapped) asserts `forEdge` seqm == exact `logHistoryRootPSWM` for every midpoint — AND that it
+reaches the bug geometry (**79 leaf-max-id contracted trees** of 599 midpoints; worst dev 1.34e-12, the
+peel-vs-direct floor; pre-fix ≈ 1.5).  The existing 4-leaf Test 2 stays bit-neutral (~1e-15, root unchanged).
+BMTR goldens + §BMTR parity unchanged (both tiers moved to the exact value together).  Task #115 closed.
+
+---
+
+**★ Original TS-side finding (now the thing #115 fixed) — a genuine TS bug confirmed by adversarial review.**
+Root-invariance (`forEdge` seqm == exact) is an **actively-enforced invariant**:
+`ts/__tests__/reattach-wholetree-peel.test.ts:135-167` (Test 2) asserts `forEdge == logHistoryRootPSWM` at
+`<1e-9` with `gappedSeen>0` — but only on 4-leaf balanced-binary parse fixtures (internal max-id root), so it
+never reached a leaf-max-id contracted tree.  ★ CORRECTION: the `5c8762c8` commit's "4-leaf-NO-GAP fixtures"
+phrasing was wrong — those fixtures ARE gapped; the real coverage gap was that the max-id node was always the
+(internal) root.  The engine's #114 fix originally FAITHFULLY reproduced the buggy forEdge; #115 then fixed
+the forEdge bug itself in both tiers (above), so the engine's whole-tree-peel branch now roots at the
+internal node too.
+
+**DEFERRED-BY-NAME (adversarial review, this fix):**
+- **Perf (Finding B, Phase-2):** the engine's max-rooted branch rebuilds the whole-tree `by_content` per
+  candidate (via `split_and_align` per `do_candidate`), ~2·|C|× the full sweep, vs TS's once-per-base
+  `wholePeelMemo`.  Bit-identical (pure redundant work).  The fix ENABLES the amortization (the contracted
+  tree `history_ik` + `c_root` are candidate-invariant across a prune) — cache `by_content` keyed on
+  (contracted-tree identity, root), mirroring TS `wholePeelFor`.  Relate to task #41.
+- **Dated/deferred-pendant BMTR (Finding C):** the engine's `use_edge_peel` gate lacks TS `usePeelBatch`'s
+  `!dated && !deferPendant` conditions (harmless now — dated/deferred-pendant BMTR are DEFERRED-BY-NAME and
+  not dispatched).  When those variants are ported, gate `use_edge_peel`/the `WHOLE_TREE_PEEL` guard on
+  `!dated && !defer_pendant` (TS routes dated/deferred BMTR to the EXACT peel), else they wrongly whole-tree-peel.
 
 ---
 
