@@ -58,13 +58,44 @@ ts=−1.8022100049009282 vs eng=−1.8016274001525260, Δ=**5.826e-4**. All 43 o
 EXACTLY 0. So a single batchReattach move's weight-SUM (logZf or logZr) is off by 5.8e-4 — one candidate
 in that move's set. (exh-uniform diverges identically ⇒ independent of the external g.)
 
+## Component localization (per-candidate native-repro, this session)
+
+Ran the per-candidate weight-component diff (engine `MoveChainOut.bmtr_debug` vs a TS `__BMTR_DBG` dump in
+the batched block; both push per batchReattach move in trajectory-identical order ⇒ the diverging entry is
+the iter-48 move). Result — the diverging move (k=15 = the 16th batchReattach = iter 48) has **one
+candidate** (c=0, **target branch = 2**) whose weight differs, and **exactly one component**:
+
+```
+TS : {b:2, w:-107.55982269, llhp:-104.0016687308, lpaf:-0.00046065549813, dls:-4.44e-16, lpmf:-0.00010290650544, v:1}
+ENG: {b:2, w:-107.55914401, llhp:-104.0016687308, lpaf:-0.00113933404493, dls:-4.44e-16, lpmf:-0.00010290650544, v:1}
+```
+
+`log_lh_prime` (llhp), `dest_lift_sum` (dls), `log_prob_mid_fwd` (lpmf) are **identical**. ONLY
+**`log_prob_align_fwd` (lpaf)** differs: TS −4.607e-4 vs ENG −1.139e-3 (Δ6.787e-4 = the whole logHR gap).
+`log_lh_prime` identical ⇒ **h′ (and its alignment) is identical** — so the SAME sampled pendant alignment
+gets a different FORWARD DENSITY.
+
+`log_prob_align_fwd` comes from `split_and_align` (`rust/src/engine.rs:10745`): `log_align` = the pendant
+`align_nodes(h_m, m, h_x, x, l_mx, …)` forward density. It is **INDEPENDENT of both fast paths**: the 5.83e-4
+is identical with `use_edge_peel` TRUE (edge-peel seqm) OR FALSE (exact `log_history_root_pswm` seqm), AND
+with `use_fast_logsub` on/off. So the divergence is in the **core `align_nodes` forward-density computation**
+(or `split_and_align`'s pendant assembly) for candidate branch-2's graft geometry — a geometry
+`reattachMtm`'s single attach never targets (hence reattachMtm's protein-6 gate stays 0.00e+0 while
+BMTR's exhaustive evaluation surfaces it). `align_nodes` is otherwise validated bit-identical, so this graft
+exercises an uncovered path.
+
 ## Next step (the fix)
 
-A per-candidate weight-component native-repro, now scoped to the ONE move at iter 48:
-- Add a debug field to `MoveChainOut` (wasm has no stdout) — e.g. `bmtr_debug: Vec<(iter, Vec<(target_branch,
-  log_w)> fwd, Vec<...> rev)>` populated per batchReattach move — and mirror it in the TS batched block
-  (push per-candidate `logW`). Run protein-6 exh-carried, diff the iter-48 candidate lists ⇒ the diverging
-  candidate's `target_branch`.
+Scoped to `align_nodes` for candidate branch-2 at iter 48:
+- Confirm whether the sampled `phi_mx` (pendant path) is bit-identical (expected, since llhp matches) or
+  differs by a traceback tie that coincidentally preserves llhp (gap-only difference). Dump `phi_mx` from
+  both tiers' `split_and_align`/`SplitAndAlign`.
+- If `phi_mx` identical ⇒ a pure density divergence: instrument `align_nodes`'s forward density (the m-profile
+  `seqm` peel of `h_m`, the SMIDE forward matrix, the emission/transition sum) vs TS `AlignNodes` for this
+  `(h_m, m, h_x, x, l_mx)`. The m-profile is the prime suspect (m is a freshly-spliced node whose profile peel
+  over `h_m` may hit a gap/degenerate column handled differently) — but note the divergence is seqm-source-
+  independent (both peels give it), so look downstream of seqm too.
+- The protein-8 2.84e-14 is the separate edge-peel-vs-forEdge ULP (resolve or confirm inherent).
 - For that candidate, dump `prune_graft_align_forward`'s components (`log_lh_prime`, `log_prob_mid_fwd`,
   `dest_lift_sum`, `log_prob_align_fwd`, `log_q`) and diff against TS `pruneGraftAlignForward` — find the
   diverging term (the #91 engine-component-instrumentation methodology).
