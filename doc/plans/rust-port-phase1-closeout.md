@@ -53,6 +53,16 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
   validateComposition (**M**; folds Electric-Monk precondition + kappa-range/α-prior guards) → N7 opts→engine-config
   assembly `buildAnalysisConfig` (**XL — the bulk**; gate: full-flag native mcmc == TS across 4/6/8×DNA/protein +
   plugins/priors/Mode-2) ∥ N8 PAML+LG/WAG/JTT/Dayhoff (**M**, parallel) ∥ N9 config-struct façade (**M**, optional).
+  - **✅ SHIPPED so far (2026-10-15):** N8 (all 4 protein matrices byte-identical, `066cc900`/`5bc11545`); and the
+    **native-CLI SCALAR-config slice** — `evolmoves mcmc` now takes `-m` model selection (JC69 DNA + LG/WAG/JTT/Dayhoff
+    protein, `83bd0615`), the 7 move-weight flags (TS names + defaults, `921b8a64`), `--sample-indel` (`04e6c808`),
+    and `--bl-prior-rate` (`abfb73e5`), each byte-for-byte vs the via-wasm pipeline + native-vs-wasm bit-identical.
+    `run_mcmc_minimal` carries these as scalars.  **★ Inflection:** the next flags (`--gtr` / `--gamma` /
+    `--invariable` / tree-priors / plugins) need JSON sub-model / GTR-model WIRE construction + the registries +
+    `validateComposition` — i.e. the N4→N7 config-assembly keystone proper (a dedicated effort), not more scalar
+    params.  A §B6/N6 robustness item was found (native binary PANICS on a multifurcating input tree — must reject
+    cleanly; task #28).  The remaining base-model samplers (GTR/+Γ/+I) + priors (tree-priors) + plugins all land
+    through N7's wire-assembly.
 - **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
   → I7 analytics (model-finder early; MEA/MCC/simulator later) → §B corners (incl. the B5 non-reversible-Q fix).
 
