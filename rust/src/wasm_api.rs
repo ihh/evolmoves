@@ -1588,6 +1588,17 @@ pub fn engine_run_mcmc_minimal(
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
+/// N8 (native-CLI, I5): a built-in empirical protein rate matrix → JSON `[q_row_major[400], pi[20]]` in
+/// PAML amino-acid order, for a byte-identity check vs TS `buildBuiltInMatrix(name)` →
+/// `denseRateMatrixFromJSON` → `getMatrix()`/`getEqmProbs()`.  `{"err":...}` on an unknown / not-yet-ported model.
+#[wasm_bindgen]
+pub fn engine_builtin_protein_matrix(name: &str) -> String {
+    match crate::protein_matrices::built_in_matrix(name) {
+        Ok((q, pi)) => serde_json::to_string(&(q, pi)).unwrap_or_default(),
+        Err(e) => format!("{{\"err\":\"{}\"}}", e.replace('"', "'")),
+    }
+}
+
 /// §A2 INC-3 diagnostic VALUE export: the branch-site-ω moving-alignment born-only column repair's
 /// Hastings correction + repaired z-patch on a GIVEN (old,new) history pair — the direct value gate vs
 /// TS `branchSiteColumnChangingRepair` (the live chain gate is blocked by the TS gapped-codon rewind

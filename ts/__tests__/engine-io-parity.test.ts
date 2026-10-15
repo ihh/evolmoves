@@ -11,6 +11,8 @@ import '../wasm/node-preload';
 import { parseTreeAndMSA, serializeHistoryData, historyToStockholm } from '../history';
 import { GetTreeNodes } from '../tree';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
+import { buildBuiltInMatrix } from '../io/protein-matrices';
+import { denseRateMatrixFromJSON } from '../submat';
 
 type EngineHistoryData = {
   edges: [number, number][];
@@ -129,5 +131,30 @@ describe('N2: engine_history_to_stockholm == historyToStockholm (byte-for-byte)'
         expect(rustSto).toBe(tsSto);   // byte-for-byte
       });
     }
+  });
+});
+
+describe('N8: engine_builtin_protein_matrix == buildBuiltInMatrix (byte-for-byte q/pi)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_builtin_protein_matrix?: (name: string) => string;
+  } | null;
+  const have = !!mod?.engine_builtin_protein_matrix;
+  (have ? describe : describe.skip)('wasm present', () => {
+    // N8a = LG (the PAML-string models Dayhoff/JTT/WAG/mtREV/HIVb are N8b).
+    test('LG q/pi (PAML order) == denseRateMatrixFromJSON(buildBuiltInMatrix("lg"))', () => {
+      const tsRM = denseRateMatrixFromJSON(buildBuiltInMatrix('lg'));
+      const tsPi = tsRM.getEqmProbs();
+      const tsQ2d = tsRM.getMatrix().toArray() as number[][];
+      const tsQ: number[] = [];
+      for (const row of tsQ2d) for (const v of row) tsQ.push(v);
+      const rustJson = mod!.engine_builtin_protein_matrix!('lg');
+      expect(rustJson.startsWith('{"err"')).toBe(false);
+      const [rq, rpi] = JSON.parse(rustJson) as [number[], number[]];
+      expect(rq.length).toBe(400);
+      expect(rpi.length).toBe(20);
+      expect(tsQ.length).toBe(400);
+      for (let i = 0; i < 400; i++) expect(rq[i]).toBe(tsQ[i]);   // exact f64
+      for (let i = 0; i < 20; i++) expect(rpi[i]).toBe(tsPi[i]);
+    });
   });
 });
