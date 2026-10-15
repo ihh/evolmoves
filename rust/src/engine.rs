@@ -16589,6 +16589,187 @@ fn reattach_mtm_move(
     (MT, log_a, accepted)
 }
 
+/// BMTR — batchReattachMTM (MT=116, `--weight-batch-reattach`): the branch-axis generalisation of
+/// reattachMtm (`\secref{batchreattach}`).  The MTM trial set is the WHOLE candidate-branch SET of one
+/// prune (j,x), not K length-tries on a single attach-chosen branch.  Reuses reattach_mtm_move's pieces
+/// (the undated wrapper draws + reattach_weight + prune_graft_align_forward/prune_graft_forward) VERBATIM —
+/// this fn IS reattach_mtm_move with the branch-axis loop.  EXHAUSTIVE (N≥|C|, external g inert, gFold=0)
+/// or SUBSAMPLED (N<|C|, ∝g, the Z_g(H')/Z_g(H) normaliser folded into each weight).  Port of
+/// `ts/mcmc-runner.ts:3287-3482` (the `if (opts.batch)` block) + the undated prune at `:2909-2920`.
+/// Phase-1: Mode-1 sampled-pendant only (dated BMTR + deferred-pendant RB + usePeelBatch forEdge sweep are
+/// DEFERRED-BY-NAME; `doc/plans/rust-port-bmtr-port-spec.md` Part 4).  `external_carried` = the carried-CLV
+/// surrogate (TS `batch.external !== 'uniform'`); `beta` = TS `batch.beta ?? 0.1`; `realign` = TS
+/// `opts.realign` (false ⇒ `--bmtr-no-realign`, the non-realigning pruneGraftForward path).
+#[allow(clippy::too_many_arguments)]
+fn batch_reattach_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
+    n_candidates: usize, external_carried: bool, reach: f64, realign: bool, pendant_sigma: f64, beta: f64,
+    table: &ObsTable, indel_factor: &IndelFactor, band_width: f64, trait_ref: Option<&TraitModel>,
+) -> (u8, f64, bool) {
+    const MT: u8 = 116; // batchReattach move-type code
+    let n = n_candidates.max(1); // TS `Math.max(1, Math.floor(batch.N))`
+
+    // ── Prune (j,x): 2 draws (TS mcmc-runner.ts:2909-2920, the batch UNDATED branch).  CANONICAL sorted
+    // internal (degree≥3) nodes then sorted neighbours — content-derived for resume/ledger bit-identity.
+    let nodes = get_tree_nodes(&history.tree);
+    let mut internal: Vec<Node> = nodes.iter().copied().filter(|&v| degree(v, &history.tree) >= 3).collect();
+    internal.sort_unstable();
+    if internal.is_empty() { return (MT, NEG_INF, false); } // rejectP (0 draws)
+    let j = internal[(child.random() * internal.len() as f64).floor() as usize];
+    let mut nbrs0 = neighbours_of(j, &history.tree);
+    nbrs0.sort_unstable();
+    if nbrs0.len() < 3 { return (MT, NEG_INF, false); } // rejectP (1 draw)
+    let x = nbrs0[(child.random() * nbrs0.len() as f64).floor() as usize];
+
+    // ── Candidate SET enumeration + reach filter (TS `enumerateUndated`, :3308-3314).  Canonical
+    // sorted-BranchKey order (enumerate_attachment_candidates already sorts).
+    let enumerate_undated = |base: &History| -> Vec<OrientedCandidate> {
+        let mut nb = neighbours_of(j, &base.tree);
+        nb.sort_unstable();
+        let all = enumerate_attachment_candidates(&base.tree, j, x, &nb);
+        if !reach.is_finite() { return all; }
+        let depths = bfs_node_depths(&base.tree, j);
+        all.into_iter().filter(|c| depths.get(&c.l).copied().unwrap_or(f64::INFINITY) <= reach).collect()
+    };
+    let fwd_cands = enumerate_undated(history);
+    if fwd_cands.is_empty() { return (MT, NEG_INF, false); } // reject (TS :3360)
+
+    // ── External surrogate g (TS `scoreG`, :3337-3347).  carried ⇒ β·scoreEdge over the BASE params
+    // (scorer_q/scorer_pi) via `candidate_logits_for_host` (which folds the degenerate-mixture exact
+    // fallback = TS `gSubMulti && historyIsAttachDegenerate`); uniform ⇒ all-zeros.  Deterministic (no rng).
+    let score_g = |host: &History, cands: &[OrientedCandidate]| -> Vec<f64> {
+        if !external_carried { return vec![0.0; cands.len()]; }
+        candidate_logits_for_host(host, j, x, cands, beta, scorer_q, scorer_pi, sub.mix, table)
+    };
+    let g_fwd = score_g(history, &fwd_cands);
+    let log_zg_fwd = log_sum_exp(&g_fwd);
+    let exhaustive = n >= fwd_cands.len(); // TS :3363 (N >= |C|)
+
+    // ── Fast-path gating — mirror reattach_mtm_move (TS `useFastLogSub` :3141, with `enoughTriesFast`
+    // = N≥kStar(b) for the batch path).  use_edge_peel is FALSE (re-peel) for BMTR: TS gates `usePeel`
+    // OFF for batch (:3068) and provides the proposal profile via `usePeelBatch`'s whole-tree forEdge
+    // sweep, which is BIT-IDENTICAL to the re-peel (reattach-wholetree-peel parity) — so re-peel reaches
+    // 0.00e+0 without porting the sweep (a PERF-only tier, DEFERRED-BY-NAME).  The WEIGHT carried-CLV
+    // scorer (use_fast_logsub) DOES diverge from the full peel (~1e-12), so it MUST match TS's gate.
+    let enough_fast = n >= k_star(history.tree.len());
+    let use_fast_logsub = realign && sub.mix.is_trivial() && enough_fast
+        && gy94.is_none() && indel_factor.is_rates() && trait_ref.is_none();
+    let fwd_scorer: Option<CarriedClvScorer> =
+        if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
+
+    let trait_prior_const = trait_ref.map_or(0.0, trait_prior);
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
+
+    // ── Trial index set (TS :3368-3370): exhaustive ⇒ 0..|C| (NO draws, g inert); subsampled ⇒ N i.i.d.
+    // ∝g picks (1 pick_proportional_log draw each; a non-scorable set ⇒ bi<0 ⇒ reject before any forward).
+    let trial_idx: Vec<usize> = if exhaustive {
+        (0..fwd_cands.len()).collect()
+    } else {
+        let mut v = Vec::with_capacity(n);
+        for _ in 0..n {
+            let bi = pick_proportional_log(&mut || child.random(), &g_fwd);
+            if bi < 0 { return (MT, NEG_INF, false); } // TS :3370 reject
+            v.push(bi as usize);
+        }
+        v
+    };
+
+    // Shared undated wrapper + weight for one candidate `c` on `base` (the entire repeated body of the
+    // forward/reverse loops; mirrors reattach_mtm_move's K-loop + TS `undatedWrapper`+`reattachWeight`).
+    // Draw order per candidate: l_lm (1) then l_mx (2, Box-Muller) then the forward DP.
+    let do_candidate = |child: &mut MersenneTwister, base: &History, c: &OrientedCandidate,
+                        scorer: Option<&CarriedClvScorer>, prior_base: f64| -> (f64, f64, PgaBreakdown) {
+        let len_ln = *base.branch_length.get(&make_branch_key(c.l, c.n)).unwrap();
+        let len_pend = *base.branch_length.get(&make_branch_key(j, x)).unwrap();
+        let len_merge = *base.branch_length.get(&make_branch_key(c.i, j)).unwrap()
+            + *base.branch_length.get(&make_branch_key(j, c.k)).unwrap();
+        let l_lm = child.random() * len_ln;
+        let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
+        let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
+        let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
+        let bd = if realign {
+            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, false, table, None, indel_factor, band_width, false, 0, trait_ref)
+        } else {
+            prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
+        };
+        let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
+        let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_base, log_q, log_q_tilde);
+        (log_w, log_w_home, bd)
+    };
+
+    // ── Forward trial loop (TS :3401-3407): per trial, do_candidate then subtract the g-fold.
+    let mut fwd: Vec<(f64, f64, PgaBreakdown, usize)> = Vec::with_capacity(trial_idx.len());
+    for &bi in &trial_idx {
+        let c = fwd_cands[bi];
+        let (log_w, log_w_home, bd) = do_candidate(child, history, &c, fwd_scorer.as_ref(), prior_hist);
+        let g_fold = if exhaustive { 0.0 } else { g_fwd[bi] - log_zg_fwd };
+        fwd.push((log_w - g_fold, log_w_home, bd, bi)); // TS `res.logW - gFold` (exhaustive: −0 = exact)
+    }
+    let log_ws: Vec<f64> = fwd.iter().map(|f| f.0).collect();
+    let log_zf = log_sum_exp(&log_ws);
+    if !log_zf.is_finite() { return (MT, NEG_INF, false); } // TS :3410 (no select/accept draw)
+
+    // ── MTM select ∝W (1 draw; TS :3412-3417).  star-invalid ⇒ reject (select consumed, no accept draw).
+    let target_sel = child.random().dln() + log_zf;
+    let mut acc = NEG_INF;
+    let mut star_idx = fwd.len() - 1;
+    for t in 0..fwd.len() {
+        acc = log_sum_exp(&[acc, log_ws[t]]);
+        if acc >= target_sel { star_idx = t; break; }
+    }
+    if !fwd[star_idx].2.valid { return (MT, NEG_INF, false); }
+    let sc = fwd_cands[fwd[star_idx].3];
+    let star_log_w_home = fwd[star_idx].1;
+    let h_prime = fwd[star_idx].2.h_prime.clone();
+    let ik_key = make_branch_key(sc.i, sc.k);
+
+    // ── Reverse reference SET (TS :3443-3472): home stratum (selected W̃ − homeGFold) + the K−1/|C|−1
+    // other reverse candidates.  home_idx absent ⇒ reject (the batch analogue of reattachMtm's
+    // reverse-reachability guard; select consumed, no accept draw).
+    let rev_cands = enumerate_undated(&h_prime);
+    let home_idx = match rev_cands.iter().position(|c| c.target_branch == ik_key) {
+        Some(ix) => ix,
+        None => return (MT, NEG_INF, false),
+    };
+    let g_rev = score_g(&h_prime, &rev_cands);
+    let log_zg_rev = log_sum_exp(&g_rev);
+    let home_g_fold = if exhaustive { 0.0 } else { g_rev[home_idx] - log_zg_rev };
+    let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
+    let rev_scorer: Option<CarriedClvScorer> =
+        if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
+    let mut ref_ws = vec![star_log_w_home - home_g_fold]; // TS :3453
+    if exhaustive {
+        for (ci, c) in rev_cands.iter().enumerate() {
+            if ci == home_idx { continue; }
+            let (log_w, _, _) = do_candidate(child, &h_prime, c, rev_scorer.as_ref(), prior_hist_hp);
+            ref_ws.push(log_w); // TS :3459 (no g-fold in the exhaustive reverse set)
+        }
+    } else {
+        for _ in 0..n.saturating_sub(1) {
+            let bi = pick_proportional_log(&mut || child.random(), &g_rev);
+            if bi < 0 { ref_ws.push(NEG_INF); continue; } // TS :3464
+            let c = rev_cands[bi as usize];
+            let (log_w, _, _) = do_candidate(child, &h_prime, &c, rev_scorer.as_ref(), prior_hist_hp);
+            ref_ws.push(log_w - (g_rev[bi as usize] - log_zg_rev)); // TS :3468
+        }
+    }
+    let log_zr = log_sum_exp(&ref_ws);
+    if !log_zr.is_finite() { return (MT, NEG_INF, false); } // TS :3472 (no accept draw)
+
+    // ── Accept min(1, ΣW/ΣW̄) (TS :3474-3481).  NO separate log_attach — BMTR folds the branch-selection
+    // Hastings into each weight's g-fold.  No onHistoryProposed hook in production ⇒ hook.logHR = 0.
+    let log_a = log_zf - log_zr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+    }
+    (MT, log_a, accepted)
+}
+
 /// The dated timing wrapper (port of `ts/mcmc-runner.ts makeDatedWrapper`, ~3248-3283): for a graft of
 /// x onto edge (ll,nn) with parent-side (ii,jj), draw the midpoint age t_m + two created-edge clock rates
 /// (ρ_mn, ρ_mx), inherit ρ_lm=ρ_ln / ρ_ik=ρ_ij, and return the branch lengths + the log_q/log_q_tilde
@@ -17830,7 +18011,20 @@ struct X5Cfg {
     // (for the onDiagnostic display) even when the stop tracks logL/topology.  Default false ⇒ essAlignment
     // only computed when the METRIC needs it.
     #[serde(default)] ess_also_compute_alignment: bool,
+    // BMTR (batchReattachMTM, MT=116): the branch-axis MTM.  `w_batch_reattach` 0 ⇒ absent ⇒ byte-identical.
+    // `bmtr_candidates` = N (TS `batch.N`, default 32); `bmtr_external` = "carried"|"uniform" (default
+    // "carried"); `bmtr_reach` = BFS hop-reach (∞ ⇒ whole reduced tree); `bmtr_realign` = realign:true
+    // (false ⇒ --bmtr-no-realign); `bmtr_beta` = carried-surrogate β (TS `batch.beta ?? 0.1`).
+    #[serde(default)] w_batch_reattach: f64,
+    #[serde(default = "x5_bmtr_n")] bmtr_candidates: usize,
+    #[serde(default = "x5_bmtr_ext")] bmtr_external: String,
+    #[serde(default = "x5_inf")] bmtr_reach: f64,
+    #[serde(default = "x5_true")] bmtr_realign: bool,
+    #[serde(default = "x5_bmtr_beta")] bmtr_beta: f64,
 }
+fn x5_bmtr_n() -> usize { 32 } // BMTR candidate count N (TS BmtrOpts default)
+fn x5_bmtr_ext() -> String { "carried".to_string() } // BMTR external surrogate (TS batch.external default)
+fn x5_bmtr_beta() -> f64 { 0.1 } // BMTR carried β (TS batch.beta ?? 0.1)
 fn x5_one_usize() -> usize { 1 } // runner thinning default 1 (no thinning)
 fn x5_fifty() -> usize { 50 } // §I1 R5a-2 essCheckIntervalSamples / essMinSamples default (TS ?? 50)
 fn x5_alignment() -> String { "alignment".to_string() } // §I1 R5a-2 essMetric default (TS ?? 'alignment')
@@ -17853,6 +18047,12 @@ impl Default for X5Cfg {
             ess_check_interval: 50,
             ess_min_samples: 50,
             ess_also_compute_alignment: false,
+            w_batch_reattach: 0.0,
+            bmtr_candidates: 32,
+            bmtr_external: "carried".to_string(),
+            bmtr_reach: f64::INFINITY,
+            bmtr_realign: true,
+            bmtr_beta: 0.1,
         }
     }
 }
@@ -18052,6 +18252,15 @@ pub struct EngineState {
     /// `Some(β)` ⇒ likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, β
     /// default 0.1 — the CLI/production default).
     attach_likelihood: Option<f64>,
+    /// BMTR (batchReattachMTM, MT=116) selection weight; 0 ⇒ absent ⇒ byte-identical.  `bmtr_candidates`
+    /// = N; `bmtr_external_carried` = (external != "uniform"); `bmtr_reach` = BFS hop-reach; `bmtr_realign`
+    /// = realign:true; `bmtr_beta` = carried β.  Phase-1 Mode-1 sampled-pendant (dated/deferred DEFERRED).
+    w_batch_reattach: f64,
+    bmtr_candidates: usize,
+    bmtr_external_carried: bool,
+    bmtr_reach: f64,
+    bmtr_realign: bool,
+    bmtr_beta: f64,
     /// NNI (non-realigning nearest-neighbour interchange, `attach:'nn'`) selection weight; 0 ⇒ absent.
     w_nni: f64,
     /// NNIA (realigning NNI, `attach:'nn'`) selection weight; 0 ⇒ absent.
@@ -18587,6 +18796,12 @@ impl EngineState {
             reattach_k,
             pendant_sigma,
             attach_likelihood,
+            w_batch_reattach: x5.w_batch_reattach,
+            bmtr_candidates: x5.bmtr_candidates.max(1),
+            bmtr_external_carried: x5.bmtr_external != "uniform",
+            bmtr_reach: x5.bmtr_reach,
+            bmtr_realign: x5.bmtr_realign,
+            bmtr_beta: x5.bmtr_beta,
             w_nni,
             w_nnia,
             realign_only_when_necessary,
@@ -19193,11 +19408,14 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
         let attach_likelihood = *attach_likelihood;
+        // BMTR (MT=116): copy the five scalar fields by value (external_carried/realign bool, reach/beta f64).
+        let (w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta) =
+            (*w_batch_reattach, *bmtr_candidates, *bmtr_external_carried, *bmtr_reach, *bmtr_realign, *bmtr_beta);
         let (w_nni, w_nnia) = (*w_nni, *w_nnia);
         let realign_only_when_necessary = *realign_only_when_necessary;
         let band_width = *band_width;
@@ -19694,7 +19912,7 @@ impl EngineState {
         // §X5: the four CLI-flag moves fold in at their TS BUILTIN_MOVE_TYPES positions (pruneGraftAlign
         // AFTER alignNode/before pruneGraft; sliceBranch/slideNode/slideNodeAlign AFTER branchSlide/before
         // reattachMtm).  Zero weights are exact-no-op adds ⇒ byte-identical to the pre-§X5 fold when off.
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + w_prune_graft_align + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + w_slice_branch + w_slide_node + w_slide_node_align + *w_reattach_mtm + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + w_prune_graft_align + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + w_slice_branch + w_slide_node + w_slide_node_align + *w_reattach_mtm + w_batch_reattach + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -19830,6 +20048,15 @@ impl EngineState {
             let mut child = MersenneTwister::new(seed);
             return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref(),
                 if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None });
+        }
+        // BMTR batchReattach (wBMTR, MT=116) — selectMove order places it AFTER reattachMtm (wSPM) and
+        // BEFORE the dated movers (wTVSM/wTVS), matching TS selectMove (:4336).  Mode-1 only (dated BMTR is
+        // DEFERRED-BY-NAME).  Forks a child rng (1 chain draw), like reattachMtm.
+        acc_w += w_batch_reattach;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return batch_reattach_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, obs_table, &indel_factor, band_width, trait_model.as_ref());
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
@@ -22705,7 +22932,7 @@ mod tests {
         let pi = vec![0.25; a];
         let mixfrag = Some(crate::mixfrag::MixFragMixture { exts: vec![0.5], weights: vec![1.0] });
         // x5_json enables sliceBranch (w_slice_branch=1); MixFrag is an indel override ⇒ the new() guard panics.
-        let _ = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 1, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "{\"w_slice_branch\":1}", "", SubModel::none(), None, None, ObsTable::default(), None, false, mixfrag, None, None, None, None, None, None, None, None, None, None);
+        let _ = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 1, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "{\"w_slice_branch\":1}", "", SubModel::none(), None, None, ObsTable::default(), None, false, mixfrag, None, None, None, None, None, None, None, None, None, None, None, None);
     }
 
     /// The whole engine runs a real multi-move MCMC chain NATIVELY — no WASM, no
@@ -22738,7 +22965,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -22752,7 +22979,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -22792,7 +23019,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -22839,7 +23066,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
