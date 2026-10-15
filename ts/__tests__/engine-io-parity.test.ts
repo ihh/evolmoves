@@ -8,7 +8,8 @@
  * deterministic sorted orders; TS emits tree-Set / Map-insertion order).  We compare as sets/maps.
  */
 import '../wasm/node-preload';
-import { parseTreeAndMSA, serializeHistoryData } from '../history';
+import { parseTreeAndMSA, serializeHistoryData, historyToStockholm } from '../history';
+import { GetTreeNodes } from '../tree';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 
 type EngineHistoryData = {
@@ -81,6 +82,14 @@ const CASES: Array<{ name: string; newick: string; rows: [string, string][]; alp
   },
 ];
 
+/** Dense id→name array (empty string for ids without a name) for the Rust writer. */
+function denseNames(h: ReturnType<typeof parseTreeAndMSA>['history']): string[] {
+  const maxId = Math.max(...GetTreeNodes(h.tree));
+  const names = new Array<string>(maxId + 1).fill('');
+  for (const [id, name] of h.nodeName.nodeToName) if (id <= maxId) names[id] = name;
+  return names;
+}
+
 describe('N1: engine_parse_tree_and_msa == parseTreeAndMSA (content)', () => {
   const mod = getWasmModuleSync() as unknown as {
     engine_parse_tree_and_msa?: (newick: string, rowsJson: string, alphJson: string, gap: string) => string;
@@ -97,6 +106,27 @@ describe('N1: engine_parse_tree_and_msa == parseTreeAndMSA (content)', () => {
         expect(rustJson.startsWith('{"err"')).toBe(false);
         const got = JSON.parse(rustJson) as EngineHistoryData;
         assertSameHistoryData(got, ref);
+      });
+    }
+  });
+});
+
+describe('N2: engine_history_to_stockholm == historyToStockholm (byte-for-byte)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_history_to_stockholm?: (
+      historyJson: string, alphJson: string, namesJson: string, gap: string, wild: string) => string;
+  } | null;
+  const have = !!mod?.engine_history_to_stockholm;
+  (have ? describe : describe.skip)('wasm present', () => {
+    for (const cse of CASES) {
+      test(cse.name, () => {
+        const { history } = parseTreeAndMSA(cse.newick, new Map(cse.rows), cse.alphabet);
+        const tsSto = historyToStockholm(history, cse.alphabet);
+        const rustSto = mod!.engine_history_to_stockholm!(
+          serializeHistoryData(history), JSON.stringify(cse.alphabet),
+          JSON.stringify(denseNames(history)), '-', '*');
+        expect(rustSto.startsWith('{"err"')).toBe(false);
+        expect(rustSto).toBe(tsSto);   // byte-for-byte
       });
     }
   });

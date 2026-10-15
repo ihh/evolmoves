@@ -1540,6 +1540,32 @@ pub fn engine_parse_tree_and_msa(newick: &str, rows_json: &str, alphabet_json: &
     }
 }
 
+/// N2 (native-CLI output): a `HistoryData` + id→name table → a Stockholm string
+/// (`crate::engine::history_to_stockholm`, port of `historyToStockholm`) — the native binary's output
+/// writer.  `names_json` = JSON `[name,...]` indexed by node id (empty string ⇒ `Node{i}`); `gap`/`wild`
+/// are the gap/wildcard chars.  No `#=GF` extras / annotations in this base path.  `{"err":...}` on a
+/// malformed `history_json`.
+#[wasm_bindgen]
+pub fn engine_history_to_stockholm(
+    history_json: &str, alphabet_json: &str, names_json: &str, gap: &str, wild: &str,
+) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let alphabet: Vec<String> = match serde_json::from_str(alphabet_json) {
+        Ok(a) => a,
+        Err(e) => return format!("{{\"err\":\"alphabet_json: {e}\"}}"),
+    };
+    let names: Vec<String> = match serde_json::from_str(names_json) {
+        Ok(n) => n,
+        Err(e) => return format!("{{\"err\":\"names_json: {e}\"}}"),
+    };
+    let gap_char = gap.chars().next().unwrap_or('-');
+    let wild_char = wild.chars().next().unwrap_or('*');
+    crate::engine::history_to_stockholm(&d, &alphabet, &names, gap_char, wild_char, &[])
+}
+
 /// §A2 INC-3 diagnostic VALUE export: the branch-site-ω moving-alignment born-only column repair's
 /// Hastings correction + repaired z-patch on a GIVEN (old,new) history pair — the direct value gate vs
 /// TS `branchSiteColumnChangingRepair` (the live chain gate is blocked by the TS gapped-codon rewind

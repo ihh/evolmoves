@@ -102,6 +102,82 @@ impl History {
     }
 }
 
+/// N2 (native-CLI output) — port of `ts/history.ts historyToStockholm`: a `HistoryData` → Stockholm
+/// string.  `names[i]` is node i's name (an empty string / out-of-range index ⇒ the `Node{i}` default,
+/// matching TS's `nodeNameArray`); `extra_gf` are output-only `#=GF <key> <value>` lines (empty ⇒
+/// byte-identical base output).  Single-char-alphabet base case (gap `-`, wild `*`); the `#=GS`/`#=GC`/
+/// `#=GR` annotation markup + multi-char-token (codon) column widths are later increments.
+///
+/// Byte-identity with TS holds because the row order is CANONICAL ascending node-id (TS `GetTreeNodes`,
+/// the #38 fix), the `#=GF NH` Newick uses the canonical ascending child order (`tree_to_newick` /
+/// `directed_topology`, the #12 fix), and `build_msa` reproduces TS `BuildMSA`'s column order.
+pub fn history_to_stockholm(
+    d: &HistoryData,
+    alphabet: &[String],
+    names: &[String],
+    gap: char,
+    wild: char,
+    extra_gf: &[(String, String)],
+) -> String {
+    let h = History::from_data(d);
+    let mut all_nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    all_nodes.sort_unstable(); // GetTreeNodes = ascending-id (#38)
+    let name_of = |id: Node| -> String {
+        match names.get(id as usize) {
+            Some(s) if !s.is_empty() => s.clone(),
+            _ => format!("Node{id}"),
+        }
+    };
+    let mut lines: Vec<String> = Vec::new();
+    lines.push("# STOCKHOLM 1.0".to_string());
+    if let Some(&root) = all_nodes.last() {
+        // names indexed by id for the Newick (Node{i} default filled for every id up to the root).
+        let names_full: Vec<String> = (0..=root).map(name_of).collect();
+        lines.push(format!(
+            "#=GF NH {}",
+            crate::newick::tree_to_newick(&h.tree, &h.branch_length, &names_full, root)
+        ));
+        for (k, v) in extra_gf {
+            lines.push(format!("#=GF {k} {v}"));
+        }
+        let dir = directed_topology(&h.tree, root);
+        let post = postorder(&h.tree, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        let mut rows: FxHashMap<Node, String> = FxHashMap::default();
+        for &n in &all_nodes {
+            rows.insert(n, String::new());
+        }
+        for col in &msa {
+            let mut present: FxHashMap<Node, usize> = FxHashMap::default();
+            for &(node, pos) in col {
+                present.insert(node, pos);
+            }
+            for &node in &all_nodes {
+                let cell: String = match present.get(&node) {
+                    None => gap.to_string(), // absent in this column
+                    Some(&pos) => match h.seqs.get(&node) {
+                        // present + observed residue (node in seqs, pos within its sequence)
+                        Some(seq) if pos < seq.len() => alphabet
+                            .get(seq[pos] as usize)
+                            .cloned()
+                            .unwrap_or_else(|| wild.to_string()),
+                        // present but no observed residue (ancestral/internal) → wildcard
+                        _ => wild.to_string(),
+                    },
+                };
+                rows.get_mut(&node).unwrap().push_str(&cell);
+            }
+        }
+        for &node in &all_nodes {
+            lines.push(format!("{} {}", name_of(node), rows.get(&node).unwrap()));
+        }
+    }
+    lines.push("//".to_string());
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
 /// Port of `ts/smide.ts` `MostProbableStatePath` — a pairwise alignment (pairs of
 /// `[ancPos, descPos]`, sorted by ancPos) → the descendant's SMIDE state path.
 fn most_probable_state_path(pairs: &[[usize; 2]], len_x: usize, len_y: usize) -> Vec<u8> {
