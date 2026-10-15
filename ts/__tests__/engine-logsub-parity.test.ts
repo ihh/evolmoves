@@ -2241,6 +2241,120 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
   }
 });
 
+// §BMTR (batchReattachMTM, MT=116, task #113) — the branch-axis MTM generalisation of reattachMtm
+// (\secref{batchreattach}).  A mixed chain treeScale+branchSlide+batchReattach vs real runMCMC
+// {moveWeights.batchReattach}, single-class, 4/6/8-taxon × DNA/protein, full envelope.  BMTR config rides
+// the x5_json (NO positional wasm arg): the engine's `batch_reattach_move` reuses reattach_mtm_move's
+// undated-wrapper + reattach_weight + prune_graft_align_forward/prune_graft_forward VERBATIM, swapping the
+// K length-try loop for the branch-axis candidate SET.  Covers BOTH regimes (EXHAUSTIVE N>=|C| g-inert vs
+// SUBSAMPLED N<|C| ∝g — N=32 vs N=2; on the 8-taxon fixture |C|~11 so N=2 is genuinely subsampled), BOTH
+// externals (carried β·scoreEdge / uniform g≡1), and realign on/off (--bmtr-no-realign).  maxHRΔ MUST be
+// EXACTLY 0 (Rust-BMTR and TS-BMTR compute the IDENTICAL expression; any residual is an unported path,
+// chased per [[machine-precision-residual-is-a-canary]], never deferred as a "floor").  DEFERRED-BY-NAME
+// (doc/plans/rust-port-bmtr-port-spec.md Part 4): deferred-pendant RB (--bmtr-defer-pendant), Mode-2 dated
+// BMTR, GPU batched Forward, usePeelBatch whole-tree forEdge sweep (perf-only), mixture×BMTR.
+describe('§BMTR (batchReattachMTM) — mixed chain treeScale+branchSlide+batchReattach == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 9191, N = 120, BETA = 0.1;
+  // EXHAUSTIVE (N=32 >= |C| for all these small trees ⇒ g inert, gFold=0) vs SUBSAMPLED (N=2 < |C| on the
+  // 6/8-taxon ⇒ the N fwd + N−1 rev ∝g pickProportionalLog draws + the Z_g fold); carried vs uniform g;
+  // realign vs the non-realigning pruneGraftForward (--bmtr-no-realign).
+  const CFGS: Array<{ tag: string; N: number; external: 'carried' | 'uniform'; realign: boolean }> = [
+    { tag: 'exh-carried',   N: 32, external: 'carried', realign: true },
+    { tag: 'sub-carried',   N: 2,  external: 'carried', realign: true },
+    { tag: 'exh-uniform',   N: 32, external: 'uniform', realign: true },
+    { tag: 'sub-uniform',   N: 2,  external: 'uniform', realign: true },
+    { tag: 'exh-norealign', N: 32, external: 'carried', realign: false },
+  ];
+  for (const cfg of CFGS) {
+    for (const cse of CASES) {
+      test(`batchReattach ${cfg.tag}: ${cse.name} matches runMCMC (final MSA + BL bit-identical)`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params,
+          moveWeights: { treeScale: 1, branchSlide: 1, batchReattach: 1 },
+          bmtrCandidates: cfg.N, bmtrExternal: cfg.external, bmtrRealign: cfg.realign,
+          bmtrBeta: BETA, bmtrReach: Infinity,
+          maxInternalSeqLenRatio: 2,     // ★ the production length cap (the engine threads it too)
+          bandWidth: Infinity,           // ★ production default (full envelope)
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        // BMTR config rides x5_json (w_batch_reattach + bmtr_*); bmtr_reach OMITTED ⇒ ∞ default (JSON cannot
+        // carry Infinity).  Positional wReattach=0, attachBeta=0, pendantSigma=1 — BMTR uses bmtr_beta + the
+        // g-surrogate, NOT the reattachMtm likelihood-attach policy.
+        const x5Json = JSON.stringify({ w_batch_reattach: 1, bmtr_candidates: cfg.N, bmtr_external: cfg.external, bmtr_realign: cfg.realign, bmtr_beta: BETA });
+        const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0.1, 0, 0, 0, 0, 0,                           // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+          0, 0, 0, 0,                                          // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+          0, 2, Infinity, Infinity,                            // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+          0, 4, 1, 0,                                          // wReattach,reattachK,pendantSigma,attachBeta
+          0, 0, true,                                          // wNni,wNnia,realignOnly
+          '', '', ''];                                         // subModelJson,gtrModelJson,gy94ModelJson
+        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_pairwise: [number, number, number[][]][];
+          final_branch_lengths: [number, number, number][];
+        };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 116 ? 'batchReattach' : 'other');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMove = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === 116) nMove++;
+          if (out.trace[i].accepted) nAcc++;
+        }
+        // final MSA (every branch's pairwise) + topology (the branch-key set) vs the runner.
+        let pwMismatch = 0;
+        for (const [lo, hi, pairs] of out.final_pairwise) {
+          const al = result.finalHistory.pairwise.get(lo, hi);
+          const tsPairs = al ? al.getPairs() : [];
+          if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+        }
+        // final branch lengths bit-identical (the per-iter accept-delta induction backstop: same init +
+        // same accepted deltas ⇒ same final state).
+        const tsFinal = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((xx, yy) => (xx[0] - yy[0]) || (xx[1] - yy[1]));
+        let maxBL = 0, blMismatch = 0;
+        if (out.final_branch_lengths.length !== tsFinal.length) blMismatch++;
+        else for (let i = 0; i < tsFinal.length; i++) {
+          if (out.final_branch_lengths[i][0] !== tsFinal[i][0] || out.final_branch_lengths[i][1] !== tsFinal[i][1]) blMismatch++;
+          else maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinal[i][2]));
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[BMTR ${cfg.tag} ${cse.name}] N=${N} batchReattach=${nMove} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch} blMismatch=${blMismatch} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);        // rng stream synced ⇒ selection bit-identical
+        expect(accMismatch).toBe(0);       // every accept decision matches
+        expect(maxHR).toBe(0);             // per-move logHR EXACTLY 0 (canary if not — an unported path)
+        expect(pwMismatch).toBe(0);        // final MSA + topology bit-identical
+        expect(blMismatch).toBe(0);        // same branch-key set (topology) in the same order
+        expect(maxBL).toBe(0);             // final branch lengths bit-identical
+        expect(nMove).toBeGreaterThan(0);  // BMTR actually fired (non-vacuity)
+        // Accept-non-vacuity: the protein-8 exhaustive-carried corner must accept ≥1 proposal (like D5.3's
+        // protein accepts); DNA-4 may reject all (a peaked fixture) which is still a valid bit-identity.
+        if (cfg.tag === 'exh-carried' && cse.name.includes('8-taxon')) expect(nAcc).toBeGreaterThan(0);
+      });
+    }
+  }
+});
+
 // §X1 (banded envelope, task #92) — every REALIGN move under a FINITE bandWidth == real runMCMC.
 // CLI default is bandWidth=Infinity (FullEnvelope), which the pre-§X1 engine hardcoded; §X1 threads a
 // `band_width` (the LAST engine_move_chain arg) so a finite `--band-width K` builds the SAME
