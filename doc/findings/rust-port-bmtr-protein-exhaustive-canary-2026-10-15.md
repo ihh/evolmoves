@@ -84,18 +84,29 @@ with `use_fast_logsub` on/off. So the divergence is in the **core `align_nodes` 
 BMTR's exhaustive evaluation surfaces it). `align_nodes` is otherwise validated bit-identical, so this graft
 exercises an uncovered path.
 
+## `phi_mx` is identical ⇒ PURE DENSITY divergence (derived, no rebuild)
+
+`dest_lift_sum` (dls) AND `log_prob_mid_fwd` (lpmf) are **bit-identical** between tiers (−4.44e-16 / −1.0290650544e-4).
+`dest_lift_sum = log_prob_sampled_paths_prime − l_mx_lift`, and `log_prob_sampled_paths_prime` is
+`log_sampled_paths_prob` over the oriented proposed paths **including `phi_mx`** (`engine.rs:9904`); `lpmf` is
+the midpoint (phi_lm/phi_mn) density. Their identity ⇒ **the entire sampled path set (phi_lm, phi_mn, phi_mx,
+phi_ik) is bit-identical**. So this is NOT a traceback-tie / path divergence — it is a **pure forward-DENSITY
+divergence**: `align_nodes` samples the identical `phi_mx` but returns a different `log_align` (the pendant
+forward-sampling density). Combined with the seqm-source-independence, the divergence lives in `align_nodes`'s
+forward-density accumulation for this `(h_m, m, h_x, x, l_mx)`, for the identical path.
+
 ## Next step (the fix)
 
-Scoped to `align_nodes` for candidate branch-2 at iter 48:
-- Confirm whether the sampled `phi_mx` (pendant path) is bit-identical (expected, since llhp matches) or
-  differs by a traceback tie that coincidentally preserves llhp (gap-only difference). Dump `phi_mx` from
-  both tiers' `split_and_align`/`SplitAndAlign`.
-- If `phi_mx` identical ⇒ a pure density divergence: instrument `align_nodes`'s forward density (the m-profile
-  `seqm` peel of `h_m`, the SMIDE forward matrix, the emission/transition sum) vs TS `AlignNodes` for this
-  `(h_m, m, h_x, x, l_mx)`. The m-profile is the prime suspect (m is a freshly-spliced node whose profile peel
-  over `h_m` may hit a gap/degenerate column handled differently) — but note the divergence is seqm-source-
-  independent (both peels give it), so look downstream of seqm too.
-- The protein-8 2.84e-14 is the separate edge-peel-vs-forEdge ULP (resolve or confirm inherent).
+Instrument `align_nodes` (`engine.rs:10745` call; def earlier) for the branch-2 candidate at iter 48, both tiers:
+- Dump, alongside the forward sampling density `log_align`, the **marginal** density
+  `log_align_nodes_prob(phi_mx)` (validated bit-identical 1.8e-15 elsewhere) for the SAME path. If the marginal
+  matches TS but `log_align` doesn't ⇒ the divergence is specifically in the forward-sampling-density
+  accumulation (the per-traceback-step forward-weighted selection probabilities), not the path's intrinsic
+  density. If the marginal ALSO diverges ⇒ the Forward matrix itself differs (seqm / emission / transition).
+- Then dump the `seqm` (m-profile) used + the Forward matrix row sums to pin the cell. m is a freshly-spliced
+  node (`split_branch`); its profile peel over the gapped `h_m` is the prime suspect, but seqm-source-
+  independence means look at the x-observed / emission / gap-handling in the forward too.
+- The protein-8 2.84e-14 is a separate edge-peel-vs-forEdge ULP (resolve or confirm inherent).
 - For that candidate, dump `prune_graft_align_forward`'s components (`log_lh_prime`, `log_prob_mid_fwd`,
   `dest_lift_sum`, `log_prob_align_fwd`, `log_q`) and diff against TS `pruneGraftAlignForward` — find the
   diverging term (the #91 engine-component-instrumentation methodology).
