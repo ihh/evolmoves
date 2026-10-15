@@ -8,7 +8,7 @@
 //! build (and `wasm_api`/`wasm-bindgen`, themselves `wasm`-feature-gated) are untouched.
 
 use clap::{Parser, Subcommand};
-use evolmoves::engine::{history_to_stockholm, run_mcmc_minimal, run_mcmc_minimal_gamma};
+use evolmoves::engine::{history_to_stockholm, run_mcmc_minimal, run_mcmc_minimal_mix};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -81,6 +81,13 @@ enum Cmd {
         /// Selection weight of the +Γ shape-α slide (with --gamma).
         #[arg(long = "weight-gamma-alpha", default_value_t = 1.0)]
         weight_gamma_alpha: f64,
+        /// Enable the +I invariant-sites class: p_inv is drawn from its Beta(1,1) prior in a sampleInitial
+        /// phase and resampled by the pInvSlide move.  Composes with --gamma (+I+Γ).
+        #[arg(long = "invariable", default_value_t = false)]
+        invariable: bool,
+        /// Selection weight of the +I invariant-fraction (p_inv) slide (with --invariable).
+        #[arg(long = "weight-pinv", default_value_t = 1.0)]
+        weight_pinv: f64,
     },
 }
 
@@ -128,7 +135,7 @@ fn main() {
             input, output, iterations, seed, model,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
-            bl_prior_rate, gamma, weight_gamma_alpha,
+            bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -140,14 +147,17 @@ fn main() {
             const LAMBDA: f64 = 0.05;
             // --sample-indel: prior rate h = 1/mean (default mean = λ); 0 ⇒ the indel move is OFF.
             let indel_h = if sample_indel { 1.0 / indel_rate_prior_mean.unwrap_or(LAMBDA) } else { 0.0 };
-            // +Γ (--gamma K, K≥2): the shape α is drawn from Exp(1) in a sampleInitial phase (TS default
-            // alphaPrior {exp, rate 1}, slide σ 0.3 — the per-flag α-prior/σ overrides are a later N5 slice).
-            let out = if gamma >= 2 {
-                run_mcmc_minimal_gamma(
+            // Folded rate mixture: +Γ (--gamma K, K≥2; α ~ Exp(1), slide σ 0.3) and/or +I (--invariable;
+            // p_inv ~ Beta(1,1), slide σ 0.5) — both drawn in a sampleInitial phase, in CLI registration
+            // order (gamma BEFORE invariable).  Per-flag α-prior/σ/Beta overrides are a later N5 slice.
+            let has_gamma = gamma >= 2;
+            let out = if has_gamma || invariable {
+                run_mcmc_minimal_mix(
                     &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
                     weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
                     indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r, bl_prior_rate,
-                    gamma, weight_gamma_alpha, 0.3, 1.0,
+                    has_gamma, gamma, weight_gamma_alpha, 0.3, 1.0,
+                    invariable, weight_pinv, 0.5, 1.0, 1.0,
                 )
             } else {
                 run_mcmc_minimal(

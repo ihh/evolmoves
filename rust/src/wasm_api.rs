@@ -1619,6 +1619,35 @@ pub fn engine_run_mcmc_minimal_gamma(
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
+/// N7 (native-CLI, folded rate MIXTURE): the general `--gamma` and/or `--invariable` entry.  α (if
+/// `has_gamma`) and/or p_inv (if `has_invariable`) are DRAWN in a `sampleInitial` phase, in CLI registration
+/// order (gamma BEFORE invariable), on the chain rng — so the native +Γ / +I / +Γ+I run is bit-identical to a
+/// REAL `runMCMC {priorTerms:[gammaIidRateMixture, invariableSitesPrior]}` with NO `resumeExtra`.  p_inv's
+/// draw is `sampleBeta(beta_a, beta_b)`; `p_inv_sigma`/`w_pinv` are the pInvSlide σ (TS 0.5) / selection weight.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_run_mcmc_minimal_mix(
+    history_json: &str, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64, bl_prior_rate: f64,
+    has_gamma: bool, gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
+    has_invariable: bool, w_pinv: f64, p_inv_sigma: f64, beta_a: f64, beta_b: f64,
+) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let out = crate::engine::run_mcmc_minimal_mix(
+        &d, q_row_major, pi, lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
+        has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
+    );
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
+}
+
 /// N8 (native-CLI, I5): a built-in empirical protein rate matrix → JSON `[q_row_major[400], pi[20]]` in
 /// PAML amino-acid order, for a byte-identity check vs TS `buildBuiltInMatrix(name)` →
 /// `denseRateMatrixFromJSON` → `getMatrix()`/`getEqmProbs()`.  `{"err":...}` on an unknown / not-yet-ported model.

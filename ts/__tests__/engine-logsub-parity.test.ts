@@ -1340,6 +1340,107 @@ describe('§N7 native sampleInitial — engine_run_mcmc_minimal_gamma DRAWS α =
   }
 });
 
+// §N7 (native-CLI) — the GENERAL folded-mixture sampleInitial via `engine_run_mcmc_minimal_mix`: +I alone
+// (invariableSitesPrior draws p_inv = sampleBeta(1,1)) and +Γ+I (BOTH draw, in CLI registration order gamma
+// BEFORE invariable).  Same keystone as the +Γ-only §N7 gate but exercising `sample_initial_pinv` (the
+// Marsaglia-Tsang Beta draw reusing block_gibbs sample_gamma_dirichlet) + the two-term registration-order
+// composition.  Still NO resumeExtra ⇒ TS draws every initial param; mtMismatch=0 ∧ maxHR=0 ∧ final-param
+// match proves the engine drew the SAME values on the SAME rng stream.
+describe('§N7 native sampleInitial (mix) — engine_run_mcmc_minimal_mix DRAWS {p_inv | α,p_inv} == runMCMC (NO resumeExtra)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_minimal_mix?: (
+      historyJson: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number,
+      wScale: number, wSlide: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, wPruneGraft: number, wReattach: number,
+      indelH: number, wKappa: number, wRate: number, wR: number, blPrior: number,
+      hasGamma: boolean, gammaK: number, wGammaAlpha: number, gammaAlphaSigma: number, gammaAlphaPriorRate: number,
+      hasInvariable: boolean, wPinv: number, pInvSigma: number, betaA: number, betaB: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_minimal_mix !== 'function') {
+    test.skip('WASM engine_run_mcmc_minimal_mix unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 51511, N = 80, K = 4, A_SIGMA = 0.3, P_SIGMA = 0.5;
+  // CLI registration order: gamma(595) BEFORE invariable(600).  '+I' drops gamma; '+Γ+I' has both.
+  const CONFIGS: Array<{ tag: string; hasGamma: boolean; hasInvariable: boolean }> = [
+    { tag: '+I', hasGamma: false, hasInvariable: true },
+    { tag: '+Γ+I', hasGamma: true, hasInvariable: true },
+  ];
+  for (const cfg of CONFIGS) {
+    for (const cse of CASES) {
+      test(`${cfg.tag} ${cse.name}: drawn ${cfg.hasGamma ? 'α+' : ''}p_inv in sampleInitial matches runMCMC`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        const priorTerms = cfg.hasGamma
+          ? [gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA }), invariableSitesPrior({ pInvSlideSigma: P_SIGMA })]
+          : [invariableSitesPrior({ pInvSlideSigma: P_SIGMA })];
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms,                         // NO resumeExtra ⇒ TS draws every initial param
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+
+        const { q, pi } = qFlatAndPi(rm);
+        const out = JSON.parse(mod.engine_run_mcmc_minimal_mix!(
+          serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0, 0, 0, 0, 0,
+          0, 1, 1, 1, 0,
+          cfg.hasGamma, K, 1, A_SIGMA, 1,
+          cfg.hasInvariable, 1, P_SIGMA, 1, 1,
+        )) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_sub_mix: [number, number];
+        };
+        expect(out.trace.length).toBe(N);
+
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAlpha = 0, nPInv = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          if (out.trace[i].move_type === 13) nAlpha++;
+          else if (out.trace[i].move_type === 12) nPInv++;
+        }
+        const tsPInv = (result.finalExtra.get('rates.invariantFraction')!.value as number[])[0];
+        let maxMix = Math.abs(out.final_sub_mix[0] - tsPInv);
+        if (cfg.hasGamma) {
+          const tsAlpha = (result.finalExtra.get('rates.gammaAlpha')!.value as number[])[0];
+          maxMix = Math.max(maxMix, Math.abs(out.final_sub_mix[1] - tsAlpha));
+        }
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0;
+        for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+
+        // eslint-disable-next-line no-console
+        console.log(`[engine-sampleinit-mix ${cfg.tag} ${cse.name}] N=${N} alpha=${nAlpha} pInv=${nPInv} ` +
+          `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} ` +
+          `TS p_inv(drawn)=${tsPInv.toFixed(6)} engine p_inv=${out.final_sub_mix[0].toFixed(6)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(maxMix).toBe(0);
+        expect(maxBL).toBe(0);
+        expect(nPInv).toBeGreaterThan(0);          // pInvSlide fired (the +I slide)
+        if (cfg.hasGamma) expect(nAlpha).toBeGreaterThan(0);
+        // Non-vacuity: p_inv was DRAWN from Beta(1,1) (generically ≠ the 0.0 placeholder).
+        expect(tsPInv).toBeGreaterThan(1e-6);
+      });
+    }
+  }
+});
+
 // §87 AUDIT-FIX — the selectMove term-op POOL order must be the CLI priorTerms registration order
 // (gtr → gamma → invariable → indel), NOT the historical port order (indel → pInv → alpha → gtr).  These
 // gates co-activate a substitution-parameter family {gtr | +Γ | +I} WITH indel — the reorder moved all

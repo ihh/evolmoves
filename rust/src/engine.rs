@@ -19076,6 +19076,36 @@ impl EngineState {
         let u = self.rng.random().max(1e-300);          // TS: Math.max(1e-300, rng())
         let alpha = -u.dln() / prior_rate;               // TS: -Util.log(u) / prior.rate
         self.sub.mix.gamma_alpha = alpha;
+        self.recompute_cur_ll_folded();
+    }
+
+    /// §N7 native-CLI `sampleInitial` — reproduce `invariableSitesPrior.sampleInitial`'s p_inv draw
+    /// (`p = sampleBeta(a,b) = X/(X+Y)`, `X,Y ~ sampleGammaShape1` Marsaglia-Tsang, `invariable.ts:44-73`)
+    /// on the SAME chain rng, between `new` and the move loop.  `sample_gamma_dirichlet` (the CLAMPED
+    /// `max(1e-300,rng())` Box-Muller, scale 1) is bit-identical to `sampleGammaShape1` — same `shape<1`
+    /// recursion, same squeeze, returns `d·v` — so the X-then-Y draw order + the rng stream match TS.  Under
+    /// `--gamma --invariable` (CLI registration gamma(595) BEFORE invariable(600)) the native runner calls
+    /// `sample_initial_gamma_alpha` THEN this, so the stream matches TS's registration-order `sampleInitial`
+    /// walk; `--invariable` alone calls only this.  Precondition: a FOLDED mixture chain (same as the +Γ draw).
+    pub fn sample_initial_pinv(&mut self, beta_a: f64, beta_b: f64) {
+        debug_assert!(self.mixdom_term.is_none() && self.mixfrag.is_none() && !self.indel_off,
+            "sample_initial_pinv: folded mixture precondition (no MixDom / MixFrag / Electric-Monk indel override)");
+        debug_assert!(self.gtr.is_none() && self.gy94.is_none() && self.raser.is_none() && self.mutsel.is_none()
+            && self.site_omega.is_none() && self.branch_omega.is_none() && self.branch_site_omega.is_none()
+            && self.mutsel_sites.is_none() && self.cat.is_none() && self.partition.is_none()
+            && self.cmixture.is_none() && self.tkfdp.is_none() && self.site_nu.is_none(),
+            "sample_initial_pinv: folded mixture precondition (no substitution owner)");
+        let x = crate::block_gibbs::sample_gamma_dirichlet(beta_a, &mut self.rng);
+        let y = crate::block_gibbs::sample_gamma_dirichlet(beta_b, &mut self.rng);
+        self.sub.mix.p_inv = x / (x + y);
+        self.recompute_cur_ll_folded();
+    }
+
+    /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
+    /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
+    /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
+    /// ⇒ no owner / mixfrag / Electric-Monk; the `sample_initial_*` preconditions guarantee it).
+    fn recompute_cur_ll_folded(&mut self) {
         self.cur_ll = engine_likelihood(
             &self.history,
             &SubFactor::Folded { q: self.q.as_slice(), pi: self.pi.as_slice(), mix: self.sub.mix },
@@ -22802,10 +22832,39 @@ pub fn run_mcmc_minimal_gamma(
     // Exp(rate) α-prior rate (TS default 1.0 ⇒ α ~ Exp(1)).
     gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
 ) -> MoveChainOut {
+    // +Γ-only: the general folded-mixture entry with +I disabled (the committed §N7 gate + wasm binding
+    // keep this exact signature; the body is the mixture entry's has_gamma-only corner).
+    run_mcmc_minimal_mix(
+        d, q_row_major, pi, lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        true, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
+        false, 0.0, 0.5, 1.0, 1.0,
+    )
+}
+
+/// §N7 native-CLI folded rate-MIXTURE (`--gamma` and/or `--invariable`): a base-TKF92 Mode-1 chain whose
+/// +Γ shape α and/or +I invariant fraction p_inv are DRAWN in a `sampleInitial` phase, in CLI registration
+/// order (gamma(595) BEFORE invariable(600)), reproducing a REAL `runMCMC {priorTerms:[gammaIidRateMixture,
+/// invariableSitesPrior]}` with NO `resumeExtra`.  `has_gamma`/`has_invariable` gate each term; the drawn
+/// values overwrite the wire placeholders (`gamma_alpha`/`p_inv`).  Subsumes [`run_mcmc_minimal_gamma`]
+/// (its has_gamma-only corner).  The `p_inv` placeholder is 0.0 so a +Γ-only chain has NO invariable class.
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_minimal_mix(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
+    bl_prior_rate: f64,
+    has_gamma: bool, gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
+    has_invariable: bool, w_pinv: f64, p_inv_sigma: f64, beta_a: f64, beta_b: f64,
+) -> MoveChainOut {
     let wire = SubModelWire {
-        p_inv: 0.0, gamma_alpha: 1.0 /* placeholder — overwritten by sample_initial_gamma_alpha */, gamma_k,
-        has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
-        has_gamma: true, w_alpha: w_gamma_alpha, alpha_sigma: gamma_alpha_sigma, alpha_prior_rate: gamma_alpha_prior_rate,
+        // Placeholders: p_inv 0.0 (⇒ no +I class unless drawn), gamma_alpha 1.0; the sample_initial_* draws
+        // overwrite whichever is active.  gamma_k 1 when +Γ off ⇒ no +Γ class.
+        p_inv: 0.0, gamma_alpha: 1.0, gamma_k: if has_gamma { gamma_k } else { 1 },
+        has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
+        has_gamma, w_alpha: w_gamma_alpha, alpha_sigma: gamma_alpha_sigma, alpha_prior_rate: gamma_alpha_prior_rate,
     };
     let sub = wire.to_sub_model();
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
@@ -22823,7 +22882,13 @@ pub fn run_mcmc_minimal_gamma(
         sub, None, None, obs_table, None, false,
         None, None, None, None, None, None, None, None, None, None, None, None, None,
     );
-    s.sample_initial_gamma_alpha(gamma_alpha_prior_rate);
+    // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
+    if has_gamma {
+        s.sample_initial_gamma_alpha(gamma_alpha_prior_rate);
+    }
+    if has_invariable {
+        s.sample_initial_pinv(beta_a, beta_b);
+    }
     engine_move_chain_inner(s, n)
 }
 
