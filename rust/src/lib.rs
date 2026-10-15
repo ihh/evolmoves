@@ -44,6 +44,7 @@ pub mod fsa;
 pub mod gamma;
 pub mod hmm;
 pub mod holmes_rubin;
+pub mod io;
 pub mod iupac;
 pub mod math;
 pub mod matexp;

@@ -1516,6 +1516,30 @@ pub fn engine_trait_loglik(history_json: &str, trait_json: &str) -> f64 {
     }
 }
 
+/// N1 (native-CLI foundation, I5): parse a Newick tree + aligned sequence rows into the engine's
+/// `HistoryData` JSON (`crate::io::parse_tree_and_msa`) — so the native path and the TS CLI build the
+/// SAME engine input.  `rows_json` = JSON `[[name,row],...]` in input order; `alphabet_json` = JSON
+/// `[tok,...]` (single-char tokens, case-insensitive residue match); `gap` = the gap character.
+/// Returns the serialized `HistoryData` (deterministic canonical orders; the engine deserializes it
+/// order-independently) or `{"err":"..."}` on a malformed payload / parse error.
+#[wasm_bindgen]
+pub fn engine_parse_tree_and_msa(newick: &str, rows_json: &str, alphabet_json: &str, gap: &str) -> String {
+    let rows: Vec<(String, String)> = match serde_json::from_str(rows_json) {
+        Ok(r) => r,
+        Err(e) => return format!("{{\"err\":\"rows_json: {e}\"}}"),
+    };
+    let alphabet: Vec<String> = match serde_json::from_str(alphabet_json) {
+        Ok(a) => a,
+        Err(e) => return format!("{{\"err\":\"alphabet_json: {e}\"}}"),
+    };
+    let gap_char = gap.chars().next().unwrap_or('-');
+    match crate::io::parse_tree_and_msa(newick, &rows, &alphabet, gap_char) {
+        Ok(parsed) => serde_json::to_string(&parsed.history)
+            .unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}")),
+        Err(e) => format!("{{\"err\":\"{}\"}}", e.replace('"', "'")),
+    }
+}
+
 /// §A2 INC-3 diagnostic VALUE export: the branch-site-ω moving-alignment born-only column repair's
 /// Hastings correction + repaired z-patch on a GIVEN (old,new) history pair — the direct value gate vs
 /// TS `branchSiteColumnChangingRepair` (the live chain gate is blocked by the TS gapped-codon rewind

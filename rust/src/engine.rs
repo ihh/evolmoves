@@ -46,7 +46,7 @@ const ST_E: u8 = 4;
 /// .getPairs()` on the TS side, `lo < hi`).  `build_msa` re-orients to ancestor→
 /// descendant per branch; `log_indel` consumes the canonical form directly (as TS
 /// `computeLogIndel` does, iterating `history.pairwise` with `[m,n]=parseBranch`).
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct HistoryData {
     /// Undirected branch endpoints.
     pub edges: Vec<[Node; 2]>,
@@ -60,7 +60,7 @@ pub struct HistoryData {
     pub pairwise: Vec<PairwiseData>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct PairwiseData {
     pub lo: Node,
     pub hi: Node,
