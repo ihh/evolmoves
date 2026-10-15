@@ -8,7 +8,7 @@
 //! build (and `wasm_api`/`wasm-bindgen`, themselves `wasm`-feature-gated) are untouched.
 
 use clap::{Parser, Subcommand};
-use evolmoves::engine::{history_to_stockholm, run_mcmc_minimal};
+use evolmoves::engine::{history_to_stockholm, run_mcmc_minimal, run_mcmc_minimal_gamma};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -74,6 +74,13 @@ enum Cmd {
         /// iid Exp(rate) per-branch length prior folded into the accept (0 = off).
         #[arg(long = "bl-prior-rate", default_value_t = 0.0)]
         bl_prior_rate: f64,
+        /// Discretised-Γ rate-mixture category count (≥2 enables +Γ; 0/1 = off).  The shape α is drawn
+        /// from its Exp(1) prior in a sampleInitial phase and resampled by the alphaSlide move.
+        #[arg(long = "gamma", default_value_t = 0)]
+        gamma: usize,
+        /// Selection weight of the +Γ shape-α slide (with --gamma).
+        #[arg(long = "weight-gamma-alpha", default_value_t = 1.0)]
+        weight_gamma_alpha: f64,
     },
 }
 
@@ -121,7 +128,7 @@ fn main() {
             input, output, iterations, seed, model,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
-            bl_prior_rate,
+            bl_prior_rate, gamma, weight_gamma_alpha,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -133,11 +140,22 @@ fn main() {
             const LAMBDA: f64 = 0.05;
             // --sample-indel: prior rate h = 1/mean (default mean = λ); 0 ⇒ the indel move is OFF.
             let indel_h = if sample_indel { 1.0 / indel_rate_prior_mean.unwrap_or(LAMBDA) } else { 0.0 };
-            let out = run_mcmc_minimal(
-                &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
-                weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
-                indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r, bl_prior_rate,
-            );
+            // +Γ (--gamma K, K≥2): the shape α is drawn from Exp(1) in a sampleInitial phase (TS default
+            // alphaPrior {exp, rate 1}, slide σ 0.3 — the per-flag α-prior/σ overrides are a later N5 slice).
+            let out = if gamma >= 2 {
+                run_mcmc_minimal_gamma(
+                    &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
+                    weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+                    indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r, bl_prior_rate,
+                    gamma, weight_gamma_alpha, 0.3, 1.0,
+                )
+            } else {
+                run_mcmc_minimal(
+                    &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
+                    weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+                    indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r, bl_prior_rate,
+                )
+            };
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
             fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));

@@ -19049,6 +19049,42 @@ impl EngineState {
         }
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `gammaIidRateMixture.sampleInitial`'s α draw on the SAME
+    /// chain rng, BETWEEN construction and the move loop (TS `runMCMC` walks `term.sampleInitial(rng, …)`
+    /// in registration order before iterating).  For a plain `--gamma K` run `gammaIidRateMixture` is the
+    /// ONLY prior term and its α is the FIRST (and only) `sampleInitial` draw — rng position 0 → 1 — so the
+    /// native runner calls this ONCE immediately after `EngineState::new` (which, for a non-MixDom chain,
+    /// consumes no rng before the struct is built ⇒ the α draw lands at position 0, matching TS).  Draws
+    /// `α = −ln(max(1e-300, u)) / rate` (TS `sampleAlpha` exp branch, `gamma.ts:255-260`), sets it into the
+    /// resident mixture, and re-scores `cur_ll` through the SAME `SubFactor::Folded` + base-TKF92 `Rates`
+    /// path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + `alphaSlide`'s `new_ll` use — so
+    /// the post-seed state is bit-identical to a `new(gamma_alpha = α)` construction.
+    ///
+    /// Precondition: a FOLDED +Γ chain (no substitution OWNER; no MixFrag / Electric-Monk indel override) —
+    /// the engine-parity gates instead pin α via a FULL `resumeExtra` (both `rates.gammaAlpha` AND
+    /// `rates.gammaK`, the two-slot schema) so TS skips `sampleInitial` ⇒ this method is NOT on their path ⇒
+    /// they stay byte-identical.  (A `lognormal` α prior or additional drawing terms are later N7 slices.)
+    pub fn sample_initial_gamma_alpha(&mut self, prior_rate: f64) {
+        debug_assert!(self.sub.mix.gamma_k >= 2, "sample_initial_gamma_alpha: not a +Γ (gamma_k<2) mixture");
+        debug_assert!(self.mixdom_term.is_none() && self.mixfrag.is_none() && !self.indel_off,
+            "sample_initial_gamma_alpha: folded +Γ precondition (no MixDom / MixFrag / Electric-Monk indel override)");
+        debug_assert!(self.gtr.is_none() && self.gy94.is_none() && self.raser.is_none() && self.mutsel.is_none()
+            && self.site_omega.is_none() && self.branch_omega.is_none() && self.branch_site_omega.is_none()
+            && self.mutsel_sites.is_none() && self.cat.is_none() && self.partition.is_none()
+            && self.cmixture.is_none() && self.tkfdp.is_none() && self.site_nu.is_none(),
+            "sample_initial_gamma_alpha: folded +Γ precondition (no substitution owner)");
+        let u = self.rng.random().max(1e-300);          // TS: Math.max(1e-300, rng())
+        let alpha = -u.dln() / prior_rate;               // TS: -Util.log(u) / prior.rate
+        self.sub.mix.gamma_alpha = alpha;
+        self.cur_ll = engine_likelihood(
+            &self.history,
+            &SubFactor::Folded { q: self.q.as_slice(), pi: self.pi.as_slice(), mix: self.sub.mix },
+            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r },
+            &self.obs_table,
+            self.trait_model.as_ref(),
+        );
+    }
+
     /// The current resident state's full target log-density = the carried LIKELIHOOD (`cur_ll`) plus the
     /// full prior recomputed from the resident params (`engine_prior`, incl. the GTR Gamma+Dirichlet term
     /// — the readout is now complete, unlike the pre-restructure value which omitted the GTR constant).
@@ -22746,6 +22782,51 @@ pub fn run_mcmc_minimal(
     )
 }
 
+/// §N7 native-CLI `--gamma K`: a base-TKF92 Mode-1 chain with a discretised-Γ rate mixture whose shape α is
+/// drawn in a `sampleInitial` phase (reproducing TS `runMCMC`'s single `gammaIidRateMixture.sampleInitial`
+/// α draw on the chain rng) BEFORE the move loop — so this is bit-identical to a REAL `runMCMC
+/// {priorTerms:[gammaIidRateMixture({K})]}` with NO `resumeExtra`.  Mirrors [`run_mcmc_minimal`]'s M0
+/// defaults, but builds a +Γ `SubModel` (`has_gamma`, `gamma_k=K`, the alphaSlide `w_alpha`/σ/prior-rate)
+/// and inserts `sample_initial_gamma_alpha` between `EngineState::new` and `engine_move_chain_inner`.  The
+/// initial `gamma_alpha` in the wire is a placeholder — `sample_initial_gamma_alpha` overwrites it with the
+/// drawn α and re-scores `cur_ll`.  (`run_mcmc_minimal*` are the temporary native-CLI scaffold; the full
+/// `buildAnalysisConfig` port, N7, folds them into one config-struct entry.)
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_minimal_gamma(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
+    bl_prior_rate: f64,
+    // +Γ config: category count K (≥2), the alphaSlide selection weight + σ (TS default 0.3), and the
+    // Exp(rate) α-prior rate (TS default 1.0 ⇒ α ~ Exp(1)).
+    gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
+) -> MoveChainOut {
+    let wire = SubModelWire {
+        p_inv: 0.0, gamma_alpha: 1.0 /* placeholder — overwritten by sample_initial_gamma_alpha */, gamma_k,
+        has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
+        has_gamma: true, w_alpha: w_gamma_alpha, alpha_sigma: gamma_alpha_sigma, alpha_prior_rate: gamma_alpha_prior_rate,
+    };
+    let sub = wire.to_sub_model();
+    let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
+    let indel = if indel_prior_h > 0.0 {
+        Some(IndelMoveCfg { h: indel_prior_h, w_kappa: w_indel_kappa, w_rate: w_indel_rate, w_r: w_indel_r })
+    } else {
+        None
+    };
+    let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
+    let mut s = EngineState::new(
+        d, q_row_major, pi, lambda, mu, r, seed, 0.1, w_tree_scale, w_branch_slide, blp, indel,
+        w_align_branch, w_align_node, w_align_subtree, 0.5, w_prune_graft,
+        2.0, f64::INFINITY, f64::INFINITY, w_reattach_mtm, 4, 1.0, None,
+        0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "",
+        sub, None, None, obs_table, None, false,
+        None, None, None, None, None, None, None, None, None, None, None, None, None,
+    );
+    s.sample_initial_gamma_alpha(gamma_alpha_prior_rate);
+    engine_move_chain_inner(s, n)
+}
+
 /// A REAL multi-move chain (treeScale + branchSlide) run entirely in the Rust engine
 /// (one boundary crossing for the whole chain) — a thin `n`-step loop over
 /// [`EngineState::step`], so it is trajectory-identical to the resident handle.
@@ -22775,7 +22856,17 @@ pub fn engine_move_chain(
     mixdom_term: Option<MixDomResident>,
     site_nu: Option<SiteNuResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu);
+    let s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu);
+    engine_move_chain_inner(s, n)
+}
+
+/// The post-construction chain loop + readout of [`engine_move_chain`], split out so a caller can insert a
+/// `sampleInitial` rng-draw phase (the native runner's `sample_initial_*` — reproducing TS `runMCMC`'s
+/// per-term `sampleInitial` on the SAME chain rng) BETWEEN `EngineState::new` and the move loop.  Every
+/// existing caller goes through `engine_move_chain`, which draws no sampleInitial rng ⇒ byte-identical; the
+/// native-CLI `run_mcmc_minimal_with_init` path calls `new` → `s.sample_initial_gamma_alpha(..)` → here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChainOut {
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);

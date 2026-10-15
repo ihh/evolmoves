@@ -37,6 +37,7 @@ type Out = { final_history: Rec };
 type Mod = {
   engine_parse_tree_and_msa?: (newick: string, rowsJson: string, alphJson: string, gap: string) => string;
   engine_run_mcmc_minimal?: (...a: unknown[]) => string;
+  engine_run_mcmc_minimal_gamma?: (...a: unknown[]) => string;
   engine_history_to_stockholm?: (hJson: string, aJson: string, nJson: string, g: string, w: string) => string;
   engine_builtin_protein_matrix?: (name: string) => string;
 };
@@ -64,7 +65,7 @@ function resolveModel(mod: Mod, model: string): { alphabet: string[]; q: Float64
 const WDEFAULT: number[] = [2, 3, 3, 3, 5, 0, 4];
 const WFLAGS = ['--weight-scale', '--weight-slide', '--weight-branch', '--weight-node', '--weight-align', '--weight-spr', '--weight-spra-pendant-mtm'];
 
-const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean; blPriorRate?: number }> = [
+const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean; blPriorRate?: number; gammaK?: number }> = [
   {
     name: 'DNA-4 jc69 n=30 seed=7', model: 'jc69',
     newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
@@ -112,12 +113,25 @@ const CASES: Array<{ name: string; model: string; newick: string; rows: [string,
     rows: [['A', 'ACGTACGTAC'], ['B', 'ACG-ACG-AC'], ['C', 'ACGTA-GTAC'], ['D', 'AC-TACGTAC']],
     n: 50, seed: 202, blPriorRate: 10,
   },
+  {
+    // --gamma 4 (discretised-Γ rate mixture; α drawn in a sampleInitial phase + resampled by alphaSlide).
+    name: 'DNA-4 jc69 --gamma 4 n=60 seed=131', model: 'jc69',
+    newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+    rows: [['A', 'ACGTACGTAC'], ['B', 'ACG-ACG-AC'], ['C', 'ACGTA-GTAC'], ['D', 'AC-TACGTAC']],
+    n: 60, seed: 131, gammaK: 4,
+  },
+  {
+    name: 'protein-4 LG --gamma 4 n=40 seed=717', model: 'lg',
+    newick: '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;',
+    rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
+    n: 40, seed: 717, gammaK: 4,
+  },
 ];
 
 describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (byte-for-byte Stockholm)', () => {
   const mod = getWasmModuleSync() as unknown as Mod | null;
-  const ready = !!(mod?.engine_run_mcmc_minimal && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm
-    && mod.engine_builtin_protein_matrix) && existsSync(BIN);
+  const ready = !!(mod?.engine_run_mcmc_minimal && mod.engine_run_mcmc_minimal_gamma && mod.engine_parse_tree_and_msa
+    && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
   (ready ? describe : describe.skip)(`native binary + wasm present (${existsSync(BIN) ? 'bin ok' : 'NO BIN'})`, () => {
     for (const cse of CASES) {
       test(cse.name, () => {
@@ -132,18 +146,25 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         const wArgs = cse.weights ? cse.weights.flatMap((v, i) => [WFLAGS[i], String(v)]) : [];
         if (cse.sampleIndel) wArgs.push('--sample-indel');
         if (cse.blPriorRate) wArgs.push('--bl-prior-rate', String(cse.blPriorRate));
+        if (cse.gammaK) wArgs.push('--gamma', String(cse.gammaK));
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
           '--iterations', String(cse.n), '--seed', String(cse.seed), ...wArgs]);
         const outNative = readFileSync(stoOut, 'utf8');
 
-        // Reference: the SAME run_mcmc_minimal through wasm + the Rust writer (same weights + indel cfg).
+        // Reference: the SAME run_mcmc_minimal{,_gamma} through wasm + the Rust writer (same weights + cfg).
         // --sample-indel ⇒ prior rate h = 1/λ (λ=0.05, main.rs LAMBDA), per-axis weights 1; else h=0 (off).
+        // --gamma K ⇒ the gamma entry (K, wGammaAlpha 1, σ 0.3, Exp α-prior rate 1 — main.rs's hardcoded
+        // TS defaults); the α is drawn in a sampleInitial phase, so this validates the main.rs --gamma wiring.
         const indelH = cse.sampleIndel ? 1 / 0.05 : 0;
         const histJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
         expect(histJson.startsWith('{"err"')).toBe(false);
-        const outJson = mod!.engine_run_mcmc_minimal!(
-          histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
-          indelH, 1, 1, 1, cse.blPriorRate ?? 0);
+        const outJson = cse.gammaK
+          ? mod!.engine_run_mcmc_minimal_gamma!(
+              histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
+              indelH, 1, 1, 1, cse.blPriorRate ?? 0, cse.gammaK, 1, 0.3, 1)
+          : mod!.engine_run_mcmc_minimal!(
+              histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
+              indelH, 1, 1, 1, cse.blPriorRate ?? 0);
         expect(outJson.startsWith('{"err"')).toBe(false);
         const out = JSON.parse(outJson) as Out;
         const fh = out.final_history;

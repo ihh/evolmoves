@@ -1591,6 +1591,34 @@ pub fn engine_run_mcmc_minimal(
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
+/// N7 (native-CLI, `--gamma K`): the `engine_run_mcmc_minimal` sibling that adds a discretised-Γ rate
+/// mixture whose shape α is DRAWN in a `sampleInitial` phase (reproducing TS `runMCMC`'s single
+/// `gammaIidRateMixture.sampleInitial` α draw on the chain rng) before the move loop — so the native
+/// `--gamma` run is bit-identical to a REAL `runMCMC {priorTerms:[gammaIidRateMixture({K})]}` with NO
+/// `resumeExtra`.  `gamma_k` ≥ 2; `w_gamma_alpha`/`gamma_alpha_sigma`/`gamma_alpha_prior_rate` are the
+/// alphaSlide selection weight / σ (TS 0.3) / Exp α-prior rate (TS 1.0).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_run_mcmc_minimal_gamma(
+    history_json: &str, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64, bl_prior_rate: f64,
+    gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
+) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let out = crate::engine::run_mcmc_minimal_gamma(
+        &d, q_row_major, pi, lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
+    );
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
+}
+
 /// N8 (native-CLI, I5): a built-in empirical protein rate matrix → JSON `[q_row_major[400], pi[20]]` in
 /// PAML amino-acid order, for a byte-identity check vs TS `buildBuiltInMatrix(name)` →
 /// `denseRateMatrixFromJSON` → `getMatrix()`/`getEqmProbs()`.  `{"err":...}` on an unknown / not-yet-ported model.

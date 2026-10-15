@@ -123,3 +123,13 @@ did instead, why (which gate/golden it protects), and the files.
   value / trajectory is unchanged. The out-of-band-channel pattern for trajectory-neutrality.
 - **10. `log_pi = ln(w·π)` product-then-ln** (`felsenstein_probspace.rs` ~472/499) — ULP-sensitive build
   order kept to match TS `BlockyRateMatrix`; `ln(w)+ln(π)` would reorder (+Γ DNA-4 canary). Opt-plan item 19.
+- **11. `run_mcmc_minimal{,_gamma}` native-CLI scaffold — near-duplicate `EngineState::new` arg lists**
+  (`engine.rs` ~22714/~22750). The native CLI currently drives the engine through hand-written
+  `run_mcmc_minimal*` wrappers that enumerate `EngineState::new`'s ~50 defaults; the `_gamma` sibling
+  re-lists them to insert `sample_initial_gamma_alpha` + a +Γ `SubModel`. NOT a bit-identity compromise —
+  pure scaffold duplication that grows one wrapper per sampleInitial-drawing feature (+I, GTR, indel-init,
+  tree-priors). **Clean design:** N7's full `buildAnalysisConfig` port = ONE config struct → ONE
+  `engine_run_mcmc(cfg)` entry that assembles the SubModel/plugins/priors + the sampleInitial phase from a
+  declarative config, retiring every `run_mcmc_minimal*`. The `engine_move_chain` → `+ engine_move_chain_inner(s,n)`
+  split (so a caller can insert the sampleInitial draw between `new` and the loop) is CLEAN and stays. Not a
+  perf item — a consolidation, folded into N7.

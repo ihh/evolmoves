@@ -57,12 +57,25 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     **native-CLI SCALAR-config slice** — `evolmoves mcmc` now takes `-m` model selection (JC69 DNA + LG/WAG/JTT/Dayhoff
     protein, `83bd0615`), the 7 move-weight flags (TS names + defaults, `921b8a64`), `--sample-indel` (`04e6c808`),
     and `--bl-prior-rate` (`abfb73e5`), each byte-for-byte vs the via-wasm pipeline + native-vs-wasm bit-identical.
-    `run_mcmc_minimal` carries these as scalars.  **★ Inflection:** the next flags (`--gtr` / `--gamma` /
-    `--invariable` / tree-priors / plugins) need JSON sub-model / GTR-model WIRE construction + the registries +
-    `validateComposition` — i.e. the N4→N7 config-assembly keystone proper (a dedicated effort), not more scalar
-    params.  A §B6/N6 robustness item was found (native binary PANICS on a multifurcating input tree — must reject
-    cleanly; task #28).  The remaining base-model samplers (GTR/+Γ/+I) + priors (tree-priors) + plugins all land
-    through N7's wire-assembly.
+    `run_mcmc_minimal` carries these as scalars.  **★ N7 FIRST SLICE — the `sampleInitial` rng-draw phase + `--gamma`
+    SHIPPED (2026-10-15):** the keystone the scalar-config features sidestepped — a REAL `runMCMC` draws the initial
+    SAMPLED state (per-term `sampleInitial` on the SAME chain rng, registration order) BEFORE the move loop, whereas
+    the engine-parity gates pin it via `resumeExtra` (TS skips `sampleInitial` ⇒ 0 rng).  A native CLI (no resumeExtra)
+    must reproduce each draw.  Done for +Γ: `EngineState::sample_initial_gamma_alpha` draws `α=−ln(max(1e-300,rng()))/rate`
+    (TS `sampleAlpha` exp branch) between `new` and the loop (via a bit-neutral split: `engine_move_chain` now =
+    `new` + `engine_move_chain_inner(s,n)`, so the native path can insert the draw; all 185 gates unchanged).
+    `run_mcmc_minimal_gamma` + `engine_run_mcmc_minimal_gamma` wasm + `main.rs --gamma K`/`--weight-gamma-alpha`.
+    **Double-gated:** (1) `engine-logsub-parity` §N7 — `engine_run_mcmc_minimal_gamma` (α DRAWN) == REAL `runMCMC
+    {gammaIidRateMixture({K})}` with NO resumeExtra, **maxHRΔ/maxMixΔ/maxBLΔ=0.00e+0** on DNA-4/protein-6/-8 (drawn
+    α=0.600974, non-vacuous); (2) `native-cli-parity` — native binary `--gamma 4` == via-wasm, byte-for-byte on
+    DNA-4+protein-4.  Investigation confirmed `--gamma` registers `gammaIidRateMixture` as the SOLE prior term ⇒ its
+    α is the only sampleInitial draw (position 0), nothing draws before it, move loop continues same-rng at position 1.
+    **★ Remaining N7 (same pattern):** each other sampleInitial-drawing term reproduces its draw in CLI registration
+    order — +I (`pInvSlide` draws p_inv via `invariableSitesPrior.sampleInitial`), GTR (freq/exch init), `--sample-indel`
+    (the `indelRatesPrior` init when not given a fixed start), tree-priors (Mode-2 node-ages/rates) — then the opts→wire
+    assembly (N4 registries + N5 clap + N6 validateComposition).  A §B6/N6 robustness item remains (native binary PANICS
+    on a multifurcating input tree — must reject cleanly; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
+    scaffold — N7's full `buildAnalysisConfig` folds them into one config-struct entry; tracked in the Phase-2 cleanup ledger.)
 - **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
   → I7 analytics (model-finder early; MEA/MCC/simulator later) → §B corners (incl. the B5 non-reversible-Q fix).
 

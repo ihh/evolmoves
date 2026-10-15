@@ -1233,6 +1233,113 @@ describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSl
   }
 });
 
+// §N7 (native-CLI) — the `sampleInitial` rng-draw phase.  UNLIKE §1b/2b above (which seeds the mixture
+// slots via `resumeExtra` so TS SKIPS `sampleInitial` ⇒ 0 rng ⇒ the engine, which takes α as a fixed input,
+// stays synced), this gate runs a REAL `runMCMC {priorTerms:[gammaIidRateMixture({K})]}` with NO
+// `resumeExtra`, so TS DRAWS α from its Exp(1) prior via `gammaIidRateMixture.sampleInitial` (1 rng draw at
+// position 0, the FIRST thing the runner does — the only prior term) before the move loop.  The native
+// `engine_run_mcmc_minimal_gamma` must reproduce that draw: `EngineState::sample_initial_gamma_alpha` draws
+// `α = −ln(max(1e-300, rng()))/rate` on the SAME chain rng BETWEEN `new` and the move loop.  If the engine
+// did NOT draw (left α at the placeholder) the rng would be off by one from iter 0 ⇒ mtMismatch > 0; if it
+// drew a DIFFERENT α the first alphaSlide's logHR would differ.  So mtMismatch=0 ∧ maxHR=0 ∧ final-α match
+// is a decisive proof the sampleInitial α-draw is bit-identical to runMCMC's.  This is the keystone of the
+// native CLI's `--gamma` (and the pattern every other sampleInitial-drawing term — +I, GTR, indel,
+// tree-priors — follows: reproduce each term's draw in CLI registration order).
+describe('§N7 native sampleInitial — engine_run_mcmc_minimal_gamma DRAWS α == runMCMC {gammaIidRateMixture} (NO resumeExtra)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_minimal_gamma?: (
+      historyJson: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number,
+      wScale: number, wSlide: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, wPruneGraft: number, wReattach: number,
+      indelH: number, wKappa: number, wRate: number, wR: number, blPrior: number,
+      gammaK: number, wGammaAlpha: number, gammaAlphaSigma: number, gammaAlphaPriorRate: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_minimal_gamma !== 'function') {
+    test.skip('WASM engine_run_mcmc_minimal_gamma unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 31337, N = 80, K = 4, A_SIGMA = 0.3;
+  for (const cse of CASES) {
+    test(`${cse.name}: treeScale+branchSlide+alphaSlide, α DRAWN in sampleInitial, matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED,
+        numIterations: N,
+        params,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        // ONLY gammaIidRateMixture ⇒ its α draw is the sole sampleInitial rng consumer; NO resumeExtra ⇒
+        // TS draws α (the behaviour the native CLI reproduces).  alphaSlideSigma/alphaPrior = the defaults
+        // the native path hardcodes (σ 0.3, Exp rate 1).
+        priorTerms: [gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA })],
+        thinning: 1,
+        burnIn: 0,
+        logScaleBound: 0.1,
+        skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      // weights: scale 1, slide 1, (alignBranch/alignNode/alignSubtree/pruneGraft/reattach) 0 ⇒ only
+      // treeScale+branchSlide+alphaSlide fire.  indelH 0 ⇒ indel move off.  gammaK K, wGammaAlpha 1,
+      // σ 0.3, priorRate 1 (TS gammaIidRateMixture defaults).
+      const out = JSON.parse(mod.engine_run_mcmc_minimal_gamma!(
+        serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        1, 1, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 0,
+        K, 1, A_SIGMA, 1,
+      )) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_sub_mix: [number, number];
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTS = 0, nBS = 0, nAlpha = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 0) nTS++;
+        else if (out.trace[i].move_type === 1) nBS++;
+        else if (out.trace[i].move_type === 13) nAlpha++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsAlpha = (result.finalExtra.get('rates.gammaAlpha')!.value as number[])[0];
+      const maxMix = Math.abs(out.final_sub_mix[1] - tsAlpha);
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-sampleinit-gamma ${cse.name}] N=${N} treeScale=${nTS} branchSlide=${nBS} alpha=${nAlpha} accepted=${nAcc} ` +
+        `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} ` +
+        `TS α(drawn)=${tsAlpha.toFixed(6)} engine α=${out.final_sub_mix[1].toFixed(6)}`);
+      expect(mtMismatch).toBe(0);   // rng stays synced ⇒ the engine drew the SAME α in sampleInitial
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);        // per-move logHR bit-identical (incl. the first alphaSlide off the drawn α)
+      expect(maxMix).toBe(0);       // final sampled α bit-identical to runMCMC's
+      expect(maxBL).toBe(0);
+      expect(nAlpha).toBeGreaterThan(0);
+      expect(nTS).toBeGreaterThan(0);
+      expect(nBS).toBeGreaterThan(0);
+      // Non-vacuity: α was DRAWN (not the placeholder 1.0) — the sampleInitial Exp(1) draw is generically
+      // ≠ 1, and both tiers must agree on it.  (A vacuous "engine never drew, left α=1" would desync the rng
+      // ⇒ mtMismatch > 0 above; this asserts the drawn value is a real non-trivial α.)
+      expect(Math.abs(tsAlpha - 1.0)).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
 // §87 AUDIT-FIX — the selectMove term-op POOL order must be the CLI priorTerms registration order
 // (gtr → gamma → invariable → indel), NOT the historical port order (indel → pInv → alpha → gtr).  These
 // gates co-activate a substitution-parameter family {gtr | +Γ | +I} WITH indel — the reorder moved all
