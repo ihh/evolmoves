@@ -36,7 +36,29 @@ enum Cmd {
         /// RNG seed.
         #[arg(short, long, default_value_t = 42)]
         seed: u32,
+        /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein).
+        #[arg(short = 'm', long, default_value = "jc69")]
+        model: String,
     },
+}
+
+/// Resolve a model name → (alphabet in the generator's index order, q_row_major, pi).  N9 slice:
+/// JC69 DNA + the four empirical protein built-ins (PAML amino-acid order).  DNA HKY/GTR presets, codon,
+/// and JSON model files are later increments (part of the full N7 model-config port).
+fn model_spec(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
+    match name.to_ascii_lowercase().as_str() {
+        "jc69" | "jc" => {
+            let (q, pi) = jc69_dna();
+            Ok((["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect(), q, pi))
+        }
+        "lg" | "wag" | "jtt" | "dayhoff" => {
+            let (q, pi) = evolmoves::protein_matrices::built_in_matrix(name)?;
+            let alphabet: Vec<String> =
+                evolmoves::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
+            Ok((alphabet, q, pi))
+        }
+        _ => Err(format!("unknown model '{name}' (jc69 | lg | wag | jtt | dayhoff)")),
+    }
 }
 
 /// Unit-rate-normalised JC69 (DNA): off-diagonal 1/3, diagonal −1 (rows sum to 0; mean rate 1 under
@@ -60,13 +82,11 @@ fn die(msg: String) -> ! {
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Mcmc { input, output, iterations, seed } => {
+        Cmd::Mcmc { input, output, iterations, seed, model } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
-            // M0: DNA alphabet + JC69.  (Model selection / alphabet detection / `-m` are N7/N8.)
-            let alphabet: Vec<String> = ["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect();
+            let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
             let parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
-            let (q, pi) = jc69_dna();
             // M0 default base move set: treeScale + branchSlide + alignBranch + alignNode + alignSubtree
             // + pruneGraft + reattachMtm (weight 1 each); TKF92 indel λ=0.05, μ=0.06, r=0.4.
             let out = run_mcmc_minimal(
