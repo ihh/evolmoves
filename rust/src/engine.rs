@@ -16647,17 +16647,26 @@ fn batch_reattach_move(
     let log_zg_fwd = log_sum_exp(&g_fwd);
     let exhaustive = n >= fwd_cands.len(); // TS :3363 (N >= |C|)
 
-    // ── Fast-path gating — mirror reattach_mtm_move (TS `useFastLogSub` :3141, with `enoughTriesFast`
-    // = N≥kStar(b) for the batch path).  use_edge_peel is FALSE (re-peel) for BMTR: TS gates `usePeel`
-    // OFF for batch (:3068) and provides the proposal profile via `usePeelBatch`'s whole-tree forEdge
-    // sweep, which is BIT-IDENTICAL to the re-peel (reattach-wholetree-peel parity) — so re-peel reaches
-    // 0.00e+0 without porting the sweep (a PERF-only tier, DEFERRED-BY-NAME).  The WEIGHT carried-CLV
-    // scorer (use_fast_logsub) DOES diverge from the full peel (~1e-12), so it MUST match TS's gate.
+    // ── Fast-path gating — mirror reattach_mtm_move + TS's BATCH gates (ts/mcmc-runner.ts).  `enough_fast`
+    // = N≥kStar(b) = TS `enoughTriesFast` for the batch path (:3140).  TWO fast paths, both gated on the
+    // batch path N≥kStar:
+    //  • use_edge_peel — the realign-PROPOSAL midpoint PSWM via the per-edge peel (TS gates the batch
+    //    proposal through `usePeelBatch`'s whole-tree forEdge sweep, :3077; the engine's per-edge
+    //    contentKeyedEdgePeel is BIT-IDENTICAL to that forEdge — reattach-wholetree-peel.test — so it is
+    //    the faithful match, NOT the naive re-peel.  ★ The port spec's "re-peel == forEdge ⇒ use false"
+    //    premise was WRONG: re-peel diverges from the edge-peel by ~5e-4 on protein-6, caught by the gate's
+    //    canary.  The whole-tree amortization is a PERF tier (DEFERRED); the per-edge peel is the bit-match.)
+    //  • use_fast_logsub — the WEIGHT `logLHPrime` carried-CLV scorer (TS `useFastLogSub` :3141), which
+    //    DIVERGES from the full peel (~1e-12), so it MUST match TS's gate; also gated OFF under a sub/indel
+    //    override (gy94/mixfrag) or a trait factor, matching TS's `factorOverrides.size==0`.
     let enough_fast = n >= k_star(history.tree.len());
-    let use_fast_logsub = realign && sub.mix.is_trivial() && enough_fast
-        && gy94.is_none() && indel_factor.is_rates() && trait_ref.is_none();
-    let fwd_scorer: Option<CarriedClvScorer> =
-        if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
+    let use_edge_peel = realign && sub.mix.is_trivial() && enough_fast;
+    let use_fast_logsub = use_edge_peel && gy94.is_none() && indel_factor.is_rates() && trait_ref.is_none();
+    // The carried-CLV WEIGHT scorer is built ONCE per base and REUSED across the trial set (candidate-
+    // invariant construction from (base, j, x); scoreExternalHPrime takes the candidate's (l,n)), exactly as
+    // reattach_mtm_move + TS's forEdge/scoreExternalHPrime.  Reuse across DIFFERENT (l,n) is bit-safe
+    // (verified: a fresh-per-candidate scorer gave byte-identical results ⇒ no RefCell state-leak).
+    let fwd_scorer = if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
 
     let trait_prior_const = trait_ref.map_or(0.0, trait_prior);
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
@@ -16690,7 +16699,7 @@ fn batch_reattach_move(
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
         let bd = if realign {
-            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, false, table, None, indel_factor, band_width, false, 0, trait_ref)
+            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, use_edge_peel, table, None, indel_factor, band_width, false, 0, trait_ref)
         } else {
             prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
         };
@@ -16737,8 +16746,7 @@ fn batch_reattach_move(
     let log_zg_rev = log_sum_exp(&g_rev);
     let home_g_fold = if exhaustive { 0.0 } else { g_rev[home_idx] - log_zg_rev };
     let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
-    let rev_scorer: Option<CarriedClvScorer> =
-        if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
+    let rev_scorer = if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
     let mut ref_ws = vec![star_log_w_home - home_g_fold]; // TS :3453
     if exhaustive {
         for (ci, c) in rev_cands.iter().enumerate() {
