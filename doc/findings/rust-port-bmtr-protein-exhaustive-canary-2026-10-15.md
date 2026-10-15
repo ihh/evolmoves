@@ -95,9 +95,33 @@ divergence**: `align_nodes` samples the identical `phi_mx` but returns a differe
 forward-sampling density). Combined with the seqm-source-independence, the divergence lives in `align_nodes`'s
 forward-density accumulation for this `(h_m, m, h_x, x, l_mx)`, for the identical path.
 
-## Next step (the fix)
+## `seqx` ruled out ⇒ culprit is `seqm` / the spliced `h_m` (per-candidate)
 
-Instrument `align_nodes` (`engine.rs:10745` call; def earlier) for the branch-2 candidate at iter 48, both tiers:
+The diverging move had only **2 forward candidates** (`nFwd ts=2 eng=2`); only **c=0 (branch 2)** diverges,
+c=1 is 0.00e+0. Both candidates share the SAME pruned leaf `x` (fixed by the prune `(j,x)`), hence the SAME
+`seqx = log_history_root_pswm(hx, x)`. A `seqx` divergence would hit BOTH candidates ⇒ **`seqx` is ruled out**.
+Likewise the emission/transition tables depend only on `ell = l_mx` (rng-identical) ⇒ ruled out. The only
+per-candidate input to `align_nodes`'s Forward (`engine.rs:8566-8568` `build_fwd_matrix`) is **`seqm` (the
+m-profile) and the spliced `h_m`** for branch-2's `(l,n)`. `align_nodes` returns `(path, log_prob=log_align,
+log_fwd=marginal)` (`engine.rs:8568-8570`); `log_prob` is the `smide_traceback` conditional density off the
+Forward matrix — so if the matrix differs (via `seqm`), `log_prob` differs for the identical path.
+
+## Next step (the fix) — crisp, mechanical
+
+Re-add the `bmtr_debug`/`__BMTR_DBG` dump (same as this session's reverted DIAG) but also surface
+`align_nodes`'s **`log_fwd` (marginal)** + the `seqm` the branch-2 forward used, both tiers:
+1. Thread `log_fwd` out of `split_and_align` (it already captures it as `_marg`, `engine.rs:10745`) into
+   `PgaBreakdown` (temp field) → `bmtr_debug`. TS: `AlignNodes` returns the marginal; push it in the batched
+   dump. **If `log_fwd` diverges** ⇒ the Forward matrix differs ⇒ compare `seqm` (dump `seqm` rows for branch-2
+   both tiers; m is freshly `split_branch`-spliced — its `log_history_root_pswm(h_m,m)` peel over the gapped
+   `h_m` is the suspect). **If `log_fwd` matches** ⇒ the `smide_traceback` density accumulation diverges for
+   the identical path (unlikely; look at `get_log_f` odds convention).
+2. Once the diverging `seqm` cell/column is found, compare `log_history_root_pswm` (engine) vs
+   `logHistoryRootPSWM` (TS) on `h_m` for node m — the #40 edge-peel validation may not cover this spliced
+   gapped geometry.
+- The protein-8 2.84e-14 is a separate edge-peel-vs-forEdge ULP (resolve or confirm inherent).
+
+### Original next-step notes (superseded by the above, kept for context)
 - Dump, alongside the forward sampling density `log_align`, the **marginal** density
   `log_align_nodes_prob(phi_mx)` (validated bit-identical 1.8e-15 elsewhere) for the SAME path. If the marginal
   matches TS but `log_align` doesn't ⇒ the divergence is specifically in the forward-sampling-density
