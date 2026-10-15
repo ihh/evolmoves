@@ -70,11 +70,29 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     α=0.600974, non-vacuous); (2) `native-cli-parity` — native binary `--gamma 4` == via-wasm, byte-for-byte on
     DNA-4+protein-4.  Investigation confirmed `--gamma` registers `gammaIidRateMixture` as the SOLE prior term ⇒ its
     α is the only sampleInitial draw (position 0), nothing draws before it, move loop continues same-rng at position 1.
-    **★ Remaining N7 (same pattern):** each other sampleInitial-drawing term reproduces its draw in CLI registration
-    order — +I (`pInvSlide` draws p_inv via `invariableSitesPrior.sampleInitial`), GTR (freq/exch init), `--sample-indel`
-    (the `indelRatesPrior` init when not given a fixed start), tree-priors (Mode-2 node-ages/rates) — then the opts→wire
-    assembly (N4 registries + N5 clap + N6 validateComposition).  A §B6/N6 robustness item remains (native binary PANICS
-    on a multifurcating input tree — must reject cleanly; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
+    **★ N7 SECOND SLICE — +I (`--invariable`) + generalized folded-mixture sampleInitial SHIPPED (2026-10-15,
+    `b346b90c`):** `EngineState::sample_initial_pinv` draws `p_inv = sampleBeta(a,b) = X/(X+Y)`, `X,Y ~
+    sampleGammaShape1` — `block_gibbs::sample_gamma_dirichlet` (the CLAMPED Box-Muller, scale 1) is bit-identical
+    to `invariable.ts`'s `sampleGammaShape1`, so the X-then-Y draw order + rng stream match TS.  `run_mcmc_minimal_mix`
+    generalizes the entry (draws α and/or p_inv in CLI registration order gamma(595)→invariable(600); +Γ-only
+    `run_mcmc_minimal_gamma` is now a thin shim over it, so the committed +Γ gate stays bit-identical); `main.rs
+    --invariable`/`--weight-pinv`.  Gated §N7 (mix): +I-only + +Γ+I == real runMCMC (NO resumeExtra) =
+    **maxHRΔ/maxMixΔ/maxBLΔ=0.00e+0** on 4/6/8-taxon × DNA/protein (p_inv drawn 0.033691/0.023149, non-vacuous) +
+    native-cli-parity 11/11.
+    **★ The sampleInitial rng-draw PHASE is now COMPLETE for the folded-mixture family** — +Γ, +I, +Γ+I are the
+    ONLY CLI-triggered prior-draw-from-no-fixed-init terms.  The OTHER model families do NOT need a sampleInitial
+    slice: `--sample-indel` starts from the model's FIXED λ/μ/r (no draw — already gated), GTR starts from a FIXED
+    `init` (exch/freq, derived from the model — no draw), and Mode-2 tree state is WARM-START-derived (the
+    resumeExtra-style node-ages/rates channel, not a prior draw).  So the keystone the scalar-config slice
+    sidestepped is DONE.
+    **★ Remaining N7 = the opts→WIRE CONFIG-ASSEMBLY bulk (not more sampleInitial draws):** wiring each model
+    family's WIRE from CLI flags — GTR (`GtrModel` exch/freq + the `freqBlockGibbs`/`exchBlockGibbs` config +
+    the gtr/gamma/invariable exclusivity), codon/GY94, the §A plugins, Mode-2 tree-priors + clocks + dated moves —
+    via N4 (registries) + N5 (clap over the full options-spec: `coerceOption`/negation-booleans/`parseOptions`) +
+    N6 (`validateComposition` + Electric-Monk precondition + kappa-range/α-prior guards).  This is the "XL bulk"
+    (the `buildAnalysisConfig` port proper) — a dedicated effort that retires the `run_mcmc_minimal*` scaffolds
+    (Phase-2 cleanup #11) into one config-struct `engine_run_mcmc(cfg)` entry.  A §B6/N6 robustness item remains
+    (native binary PANICS on a multifurcating input tree — must reject cleanly; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
     scaffold — N7's full `buildAnalysisConfig` folds them into one config-struct entry; tracked in the Phase-2 cleanup ledger.)
 - **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
   → I7 analytics (model-finder early; MEA/MCC/simulator later) → §B corners (incl. the B5 non-reversible-Q fix).
