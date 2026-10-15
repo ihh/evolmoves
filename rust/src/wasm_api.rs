@@ -1572,10 +1572,12 @@ pub fn engine_history_to_stockholm(
 /// `engine_move_chain`'s 60-arg default list.  `NaN`-free; `{"err":...}` on a malformed `history_json`.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub fn engine_run_mcmc_minimal(
     history_json: &str, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
     w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
     w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
 ) -> String {
     let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => d,
@@ -1584,6 +1586,7 @@ pub fn engine_run_mcmc_minimal(
     let out = crate::engine::run_mcmc_minimal(
         &d, q_row_major, pi, lambda, mu, r, seed, n,
         w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r,
     );
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }

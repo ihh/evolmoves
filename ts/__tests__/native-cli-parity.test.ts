@@ -64,7 +64,7 @@ function resolveModel(mod: Mod, model: string): { alphabet: string[]; q: Float64
 const WDEFAULT: number[] = [2, 3, 3, 3, 5, 0, 4];
 const WFLAGS = ['--weight-scale', '--weight-slide', '--weight-branch', '--weight-node', '--weight-align', '--weight-spr', '--weight-spra-pendant-mtm'];
 
-const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[] }> = [
+const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean }> = [
   {
     name: 'DNA-4 jc69 n=30 seed=7', model: 'jc69',
     newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
@@ -98,6 +98,13 @@ const CASES: Array<{ name: string; model: string; newick: string; rows: [string,
     rows: [['A', 'ACGTACGTAC'], ['B', 'ACG-ACG-AC'], ['C', 'ACGTA-GTAC'], ['D', 'AC-TACGTAC']],
     n: 40, seed: 55, weights: [1, 1, 0, 0, 0, 2, 3],
   },
+  {
+    // --sample-indel (TKF92 λ/μ/r resampling): indel move ON (prior rate h = 1/λ = 20, weights 1).
+    name: 'DNA-4 jc69 --sample-indel n=60 seed=88', model: 'jc69',
+    newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+    rows: [['A', 'ACGTACGTAC'], ['B', 'ACG-ACG-AC'], ['C', 'ACGTA-GTAC'], ['D', 'AC-TACGTAC']],
+    n: 60, seed: 88, sampleIndel: true,
+  },
 ];
 
 describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (byte-for-byte Stockholm)', () => {
@@ -116,15 +123,19 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${cse.newick}\n${body}\n//\n`);
         const w = cse.weights ?? WDEFAULT;
         const wArgs = cse.weights ? cse.weights.flatMap((v, i) => [WFLAGS[i], String(v)]) : [];
+        if (cse.sampleIndel) wArgs.push('--sample-indel');
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
           '--iterations', String(cse.n), '--seed', String(cse.seed), ...wArgs]);
         const outNative = readFileSync(stoOut, 'utf8');
 
-        // Reference: the SAME run_mcmc_minimal through wasm + the Rust writer (same weights).
+        // Reference: the SAME run_mcmc_minimal through wasm + the Rust writer (same weights + indel cfg).
+        // --sample-indel ⇒ prior rate h = 1/λ (λ=0.05, main.rs LAMBDA), per-axis weights 1; else h=0 (off).
+        const indelH = cse.sampleIndel ? 1 / 0.05 : 0;
         const histJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
         expect(histJson.startsWith('{"err"')).toBe(false);
         const outJson = mod!.engine_run_mcmc_minimal!(
-          histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6]);
+          histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
+          indelH, 1, 1, 1);
         expect(outJson.startsWith('{"err"')).toBe(false);
         const out = JSON.parse(outJson) as Out;
         const fh = out.final_history;

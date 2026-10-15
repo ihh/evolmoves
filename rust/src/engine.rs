@@ -22715,13 +22715,21 @@ pub fn run_mcmc_minimal(
     d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
     w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
     w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    // `--sample-indel` (TKF92 λ/μ/r resampling): the λ-prior rate `h` (`<= 0` ⇒ the indel move is OFF ⇒
+    // `None`, byte-identical to the pre-indel path) + the three per-axis selection weights.
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
 ) -> MoveChainOut {
     let sub = parse_sub_model_json("");
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
+    let indel = if indel_prior_h > 0.0 {
+        Some(IndelMoveCfg { h: indel_prior_h, w_kappa: w_indel_kappa, w_rate: w_indel_rate, w_r: w_indel_r })
+    } else {
+        None
+    };
     engine_move_chain(
         d, q_row_major, pi, lambda, mu, r, seed, n,
         w_tree_scale, w_branch_slide, 0.1, // log_scale_bound
-        None, None, // bl_prior_rate, indel
+        None, indel, // bl_prior_rate, indel
         w_align_branch, w_align_node, w_align_subtree, 0.5, w_prune_graft, // subtree_expansion_prob=0.5
         2.0, f64::INFINITY, f64::INFINITY, // max_internal_seq_len_ratio, max_seq_length, max_branch_length
         w_reattach_mtm, 4, 1.0, None, // reattach_k, pendant_sigma, attach_likelihood

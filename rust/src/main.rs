@@ -56,6 +56,21 @@ enum Cmd {
         weight_spr: f64,
         #[arg(long = "weight-spra-pendant-mtm", default_value_t = 4.0)]
         weight_spra_pendant_mtm: f64,
+        /// Resample the TKF92 indel parameters (λ, μ, r) under their priors (three Metropolis moves).
+        #[arg(long = "sample-indel", default_value_t = false)]
+        sample_indel: bool,
+        /// Selection weight of the indel ratio (κ=λ/μ) move (with --sample-indel).
+        #[arg(long = "weight-indel-kappa", default_value_t = 1.0)]
+        weight_indel_kappa: f64,
+        /// Selection weight of the indel overall-rate (joint λ,μ scale) move (with --sample-indel).
+        #[arg(long = "weight-indel-rate", default_value_t = 1.0)]
+        weight_indel_rate: f64,
+        /// Selection weight of the indel fragment-extension (r) move (with --sample-indel).
+        #[arg(long = "weight-indel-r", default_value_t = 1.0)]
+        weight_indel_r: f64,
+        /// Mean of the Exp prior on λ for --sample-indel (prior rate h = 1/mean).  Default = the model's λ.
+        #[arg(long = "indel-rate-prior-mean")]
+        indel_rate_prior_mean: Option<f64>,
     },
 }
 
@@ -102,6 +117,7 @@ fn main() {
         Cmd::Mcmc {
             input, output, iterations, seed, model,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+            sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -110,9 +126,13 @@ fn main() {
             // Move weights from the CLI (TS defaults: scale 2 / slide 3 / branch 3 / node 3 / align 5 /
             // spr 0 / reattachMtm 4).  TKF92 indel λ=0.05, μ=0.06, r=0.4 (the exact TS default indel rates
             // for a built-in model are reconciled in the full N7 config port).
+            const LAMBDA: f64 = 0.05;
+            // --sample-indel: prior rate h = 1/mean (default mean = λ); 0 ⇒ the indel move is OFF.
+            let indel_h = if sample_indel { 1.0 / indel_rate_prior_mean.unwrap_or(LAMBDA) } else { 0.0 };
             let out = run_mcmc_minimal(
-                &parsed.history, &q, &pi, 0.05, 0.06, 0.4, seed, iterations,
+                &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
                 weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+                indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r,
             );
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
