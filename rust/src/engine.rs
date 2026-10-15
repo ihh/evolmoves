@@ -8174,52 +8174,98 @@ fn midpoint_seqm_edge_peel(
     let half_l = flatten_amat(&rev.log_exp_at(u * ell), a); // l-side propagation
     let half_n = flatten_amat(&rev.log_exp_at((1.0 - u) * ell), a); // n-side propagation
 
-    // Edge peel rooted at `l` (matches TS contentKeyedEdgePeel: precomputeFelsensteinParams(...,l)).
-    let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi, table);
-    let n_nodes = params.n_nodes;
-    let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
-    let mut down_out = vec![0.0f64; n_nodes * a];
-    let mut restatp_out = vec![0.0f64; n_nodes * a];
-    let l_observed = contracted.seqs.contains_key(&l);
-    let nb = (n as usize) * a;
-
     // Build content → (lSide, nSide) over EVERY contracted column (as TS iterates BuildMSA(contracted)).
+    // The MSA is built at the canonical (max) root in both branches below.
     let c_root = canonical_root(&contracted.tree);
     let c_dir = directed_topology(&contracted.tree, c_root);
     let c_post = postorder(&contracted.tree, c_root);
     let c_msa = build_msa(contracted, c_root, &c_dir, &c_post);
     let mut by_content: FxHashMap<Vec<(Node, u8)>, (Vec<f64>, Vec<f64>)> = FxHashMap::default();
-    for col in &c_msa {
-        let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
-        let mut leaf_res: Vec<(Node, u8)> = Vec::new();
-        let mut l_obs: Option<u8> = None;
-        for &(nn, pos) in col {
-            if let Some(seq) = contracted.seqs.get(&nn) {
-                if pos < seq.len() {
-                    let s = seq[pos] as u8;
-                    leaf_res.push((nn, s));
-                    if nn == l {
-                        l_obs = Some(s);
+    // ★ #114: BMTR's exhaustive usePeelBatch uses the MAX-rooted whole-tree `forEdge` peel; reattachMtm /
+    // SPRA / nni / slideNodeAlign use the l-rooted per-edge `contentKeyedEdgePeel`.  The two are
+    // root-INVARIANT (~1e-12) when the column's present-node set CONTAINS the root (every reattachMtm /
+    // subsampled-BMTR case) but DIVERGE by ~5.8e-4 on a GAPPED column whose induced subtree EXCLUDES the
+    // max-node root (only BMTR's EXHAUSTIVE evaluation of such a candidate reaches it — the #114 canary).
+    // The `WHOLE_TREE_PEEL` thread-local (RAII-set by `batch_reattach_move` only) selects the branch.
+    if WHOLE_TREE_PEEL.with(|c| c.get()) {
+        // === MAX-rooted forEdge (BMTR, = TS contentKeyedWholeTreePeel, reattach-marginal.ts:265/344-366) ===
+        let (params, branch) = build_felsenstein_params(contracted, c_root, q_row_major, pi, table);
+        let n_nodes = params.n_nodes;
+        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+        let mut down_out = vec![0.0f64; n_nodes * a];
+        let mut restatp_out = vec![0.0f64; n_nodes * a];
+        // The max-rooted parent/child of edge (l,n): p = anc(l,n) toward the max root; c = the other endpoint.
+        let (e_lo, e_hi) = parse_branch(make_branch_key(l, n));
+        let p_node = anc(e_lo, e_hi, &c_dir);
+        let c_node = if p_node == l { n } else { l };
+        let cb = (c_node as usize) * a;
+        for col in &c_msa {
+            let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut leaf_res: Vec<(Node, u8)> = Vec::new();
+            let mut p_obs: Option<u8> = None;
+            for &(nn, pos) in col {
+                if let Some(seq) = contracted.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        let s = seq[pos] as u8;
+                        leaf_res.push((nn, s));
+                        if nn == p_node { p_obs = Some(s); }
                     }
                 }
             }
+            // All-ones root mask (None) — contentKeyedWholeTreePeel convention; root (max) emission folded by
+            // the inside pass; the per-edge parent emission is folded below (forEdge pMask).
+            updown_column_probspace_into(
+                &params, &branch, &col_nodes, &leaf_res, c_root, &mut ud, &mut down_out, &mut restatp_out, None,
+            );
+            let child_msg = down_out[cb..cb + a].to_vec(); // down(c): inside at the max-child (incl c's emission)
+            let mut parent_msg = restatp_out[cb..cb + a].to_vec(); // restAtP(c): outside at p (EXCL p's emission)
+            if let Some(po) = p_obs {
+                let mut allowed = vec![false; a];
+                light_up(po, a, a, table, |k| allowed[k] = true); // IUPAC-expand p's observed symbol
+                for s in 0..a { if !allowed[s] { parent_msg[s] = NEG_INF; } } // fold p's emission (log-mask)
+            }
+            // lSide/nSide by orientation (forEdge :364-365): the child endpoint gets childMsg.
+            let (l_side, n_side) = if l == c_node { (child_msg, parent_msg) } else { (parent_msg, child_msg) };
+            by_content.insert(column_content_key(col, contracted), (l_side, n_side));
         }
-        // Root mask = l's one-hot observation, ONLY when l is an observed leaf present in this column
-        // (ts: `nodes.has(l) && lObs !== undefined`); else all-ones (None).
-        let mask_vec: Option<Vec<f64>> = if l_observed && l_obs.is_some() {
-            let mut mk = vec![0.0f64; a];
-            light_up(l_obs.unwrap(), a, a, table, |k| mk[k] = 1.0); // IUPAC-expand l's observed symbol
-            Some(mk)
-        } else {
-            None
-        };
-        updown_column_probspace_into(
-            &params, &branch, &col_nodes, &leaf_res, l, &mut ud, &mut down_out, &mut restatp_out,
-            mask_vec.as_deref(),
-        );
-        let l_side = restatp_out[nb..nb + a].to_vec(); // l-side message at n (incl. l's obs via mask)
-        let n_side = down_out[nb..nb + a].to_vec(); // n-side inside CLV at n
-        by_content.insert(column_content_key(col, contracted), (l_side, n_side));
+    } else {
+        // === l-rooted contentKeyedEdgePeel (reattachMtm / SPRA / nni / slideNodeAlign) ===
+        let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi, table);
+        let n_nodes = params.n_nodes;
+        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+        let mut down_out = vec![0.0f64; n_nodes * a];
+        let mut restatp_out = vec![0.0f64; n_nodes * a];
+        let l_observed = contracted.seqs.contains_key(&l);
+        let nb = (n as usize) * a;
+        for col in &c_msa {
+            let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut leaf_res: Vec<(Node, u8)> = Vec::new();
+            let mut l_obs: Option<u8> = None;
+            for &(nn, pos) in col {
+                if let Some(seq) = contracted.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        let s = seq[pos] as u8;
+                        leaf_res.push((nn, s));
+                        if nn == l { l_obs = Some(s); }
+                    }
+                }
+            }
+            // Root mask = l's one-hot observation, ONLY when l is an observed leaf present in this column.
+            let mask_vec: Option<Vec<f64>> = if l_observed && l_obs.is_some() {
+                let mut mk = vec![0.0f64; a];
+                light_up(l_obs.unwrap(), a, a, table, |k| mk[k] = 1.0);
+                Some(mk)
+            } else {
+                None
+            };
+            updown_column_probspace_into(
+                &params, &branch, &col_nodes, &leaf_res, l, &mut ud, &mut down_out, &mut restatp_out,
+                mask_vec.as_deref(),
+            );
+            let l_side = restatp_out[nb..nb + a].to_vec(); // l-side message at n (incl. l's obs via mask)
+            let n_side = down_out[nb..nb + a].to_vec(); // n-side inside CLV at n
+            by_content.insert(column_content_key(col, contracted), (l_side, n_side));
+        }
     }
 
     // Apply per m-column of h_m (m present) — the mapped contracted column shares the content key.
@@ -10937,6 +10983,19 @@ fn max_proposed_node_len<'a>(paths: impl Iterator<Item = &'a [u8]>) -> usize {
 // unchanged ⇒ trajectory-neutral) and ZERO move-arm surgery.  Pure readout ⇒ firewall-safe (never feeds a
 // move's rng/decision).  `engine_move_chain` resets it at loop start + reads it into the MoveChainOut.
 thread_local! { static LENGTH_CAP_REJ: std::cell::Cell<usize> = std::cell::Cell::new(0); }
+// ★ #114: when set, `midpoint_seqm_edge_peel` uses the MAX-rooted whole-tree `forEdge` peel (TS
+// `contentKeyedWholeTreePeel`, used by BMTR's `usePeelBatch`) instead of the l-rooted per-edge
+// `contentKeyedEdgePeel` (reattachMtm / SPRA / nni / slideNodeAlign).  The two diverge only on a gapped
+// column whose induced subtree excludes the max-node root — the #114 canary.  Set (RAII) ONLY by
+// `batch_reattach_move`, so every other mover keeps the l-rooted peel; the guard resets on any exit.
+thread_local! { static WHOLE_TREE_PEEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+struct WholeTreePeelGuard;
+impl WholeTreePeelGuard {
+    fn new() -> Self { WHOLE_TREE_PEEL.with(|c| c.set(true)); WholeTreePeelGuard }
+}
+impl Drop for WholeTreePeelGuard {
+    fn drop(&mut self) { WHOLE_TREE_PEEL.with(|c| c.set(false)); }
+}
 fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
     let ok = respects_length_cap_inner(h, caps);
     if !ok {
@@ -16609,6 +16668,10 @@ fn batch_reattach_move(
     table: &ObsTable, indel_factor: &IndelFactor, band_width: f64, trait_ref: Option<&TraitModel>,
 ) -> (u8, f64, bool) {
     const MT: u8 = 116; // batchReattach move-type code
+    // ★ #114: BMTR's realign seqm must use the MAX-rooted whole-tree `forEdge` peel (TS usePeelBatch), not
+    // the l-rooted per-edge peel.  RAII-set the flag for the WHOLE move (fwd + reverse candidate loops); the
+    // guard resets it on any exit (reject/accept/panic), so every other mover keeps the l-rooted peel.
+    let _wtp = WholeTreePeelGuard::new();
     let n = n_candidates.max(1); // TS `Math.max(1, Math.floor(batch.N))`
 
     // ── Prune (j,x): 2 draws (TS mcmc-runner.ts:2909-2920, the batch UNDATED branch).  CANONICAL sorted

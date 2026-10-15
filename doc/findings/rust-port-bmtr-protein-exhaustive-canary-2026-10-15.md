@@ -1,6 +1,38 @@
-# BMTR (batchReattachMTM) — protein-exhaustive specific-candidate weight canary (OPEN)
+# BMTR (batchReattachMTM) — protein-exhaustive specific-candidate weight canary (RESOLVED)
 
-**Date:** 2026-10-15. **Status:** OPEN (task #114). **Branch:** `rust-port-p0-kernel-gaps`.
+## ★ RESOLUTION (2026-10-15)
+
+**Root cause:** the engine never ported TS's MAX-rooted whole-tree `forEdge` peel
+(`contentKeyedWholeTreePeel`, `ts/reattach-marginal.ts:265`) that BMTR's `usePeelBatch` uses for the
+realign m-profile `seqm`.  The engine's `midpoint_seqm_edge_peel` only had the **l-rooted** per-edge peel
+(TS `contentKeyedEdgePeel`, which reattachMtm uses).  The two are root-invariant (~1e-12) when a column's
+present-node set CONTAINS the max-node root — true for every reattachMtm / subsampled-BMTR case, hence
+those gates were 0.00e+0 — but DIVERGE by ~275 nats in the raw `seqm` (≈5.8e-4 in the conditional
+`log_prob_align_fwd` after the scale mostly cancels) on a GAPPED column whose induced subtree EXCLUDES the
+max-node root, on a high-degree internal hub.  Only BMTR's EXHAUSTIVE evaluation of such a candidate (iter
+48, protein-6, branch-2 graft, degree-6 hub) reaches it.
+
+**Fix (engine):** `midpoint_seqm_edge_peel` now branches on a `WHOLE_TREE_PEEL` thread-local (RAII-set ONLY
+by `batch_reattach_move`): BMTR uses the max-rooted whole-tree `forEdge` peel (root at the canonical/max
+node, all-ones root mask, read each edge's `childMsg=down(c)` / `parentMsg=restAtP(c)+p-emission`, orient to
+(lSide,nSide) — a line-by-line port of `forEdge`, `reattach-marginal.ts:344-366`); reattachMtm / SPRA / nni /
+slideNodeAlign keep the l-rooted per-edge peel.  §BMTR gate: all 15 configs now **0.00e+0**.
+
+**Verified by** the per-candidate native-repro (engine `bmtr_debug` vs TS `__BMTR_DBG`, since reverted): the
+diverging quantity was EXACTLY `log_prob_align_fwd`'s `seqm`; `|engine edge-peel − engine exact| = 0.00e+0`
+(the engine's l-rooted edge-peel == its exact peel), while TS's forEdge `seqm` (−1296.5) ≠ both (−1571.5).
+
+**★ TS-side finding (flagged to Ian, NOT a port blocker):** the workflow analysis (wf_fb6015b7-68c) argues
+TS's `forEdge` is itself numerically OFF the exact `logHistoryRootPSWM` by 275 nats on this
+gapped-high-degree-hub geometry (`outsideProbspaceRestAtP` computing the parent-side message over a
+component that excludes the max-id root) — a potential pre-existing TS bug the `reattach-wholetree-peel.test`
+4-leaf-no-gap fixtures never exercise.  The engine FAITHFULLY reproduces what runMCMC uses (`forEdge`), so
+BMTR is bit-identical regardless; if the TS `forEdge` is later fixed to match the exact peel, BOTH tiers
+move together and the engine's max-rooted-peel branch can be revisited.  Separate TS-correctness task.
+
+---
+
+**Date:** 2026-10-15. **Status:** RESOLVED (task #114). **Branch:** `rust-port-p0-kernel-gaps`.
 Commits: `844f1096` (engine), `aeef18b4` (gate), `da495ebf` (use_edge_peel fix + test.failing marker).
 
 ## What shipped (BMTR Phase-1)
