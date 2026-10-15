@@ -1566,6 +1566,28 @@ pub fn engine_history_to_stockholm(
     crate::engine::history_to_stockholm(&d, &alphabet, &names, gap_char, wild_char, &[])
 }
 
+/// N3 (native-CLI, M0): run the minimal base-TKF92 / Mode-1 / single-class chain via the SAME
+/// `engine::run_mcmc_minimal` the native binary calls, and return the serialized `MoveChainOut` (incl.
+/// `final_history`).  Lets the N3 gate drive the exact native pipeline from TS with no hand-matching of
+/// `engine_move_chain`'s 60-arg default list.  `NaN`-free; `{"err":...}` on a malformed `history_json`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_run_mcmc_minimal(
+    history_json: &str, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let out = crate::engine::run_mcmc_minimal(
+        &d, q_row_major, pi, lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+    );
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
+}
+
 /// §A2 INC-3 diagnostic VALUE export: the branch-site-ω moving-alignment born-only column repair's
 /// Hastings correction + repaired z-patch on a GIVEN (old,new) history pair — the direct value gate vs
 /// TS `branchSiteColumnChangingRepair` (the live chain gate is blocked by the TS gapped-codon rewind

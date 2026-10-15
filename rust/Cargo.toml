@@ -17,6 +17,10 @@ wasm = ["dep:wasm-bindgen", "dep:js-sys"]
 # Wasm-pack builds (for browser/Node) intentionally do NOT pull this
 # in — the browser uses navigator.gpu directly through a TS dispatcher.
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+# Native `evolmoves` CLI binary (§C INFRA / N3+).  Pulls in clap + builds `src/main.rs`.  Gated so the
+# default lib / WASM (wasm-pack) builds stay binary- and clap-free.  Build with:
+#   cargo build --release --bin evolmoves --features cli
+cli = ["dep:clap"]
 
 [dependencies]
 wasm-bindgen = { version = "0.2", optional = true }
@@ -42,6 +46,8 @@ libm         = "0.2"
 wgpu      = { version = "22.1", optional = true }
 pollster  = { version = "0.4",  optional = true }
 bytemuck  = { version = "1.18", features = ["derive"], optional = true }
+# Native-CLI arg parsing (`cli` feature only).
+clap      = { version = "4", features = ["derive"], optional = true }
 
 [dev-dependencies]
 # criterion held off until benchmark task; getting kernels parity-tested first.
@@ -62,3 +68,9 @@ opt-level = "s"
 [[example]]
 name = "gpu_probe"
 required-features = ["gpu"]
+
+# Native CLI binary — only built with `--features cli` (keeps the default lib / WASM builds clean).
+[[bin]]
+name = "evolmoves"
+path = "src/main.rs"
+required-features = ["cli"]

@@ -197,3 +197,36 @@ pub fn parse_tree_and_msa(
         node_names,
     })
 }
+
+/// Minimal Stockholm reader for the native M0 path: extract the `#=GF NH <newick>` tree + the
+/// `<name> <aligned-row>` sequence rows (file order).  Ignores every other `#=GF`/`#=GC`/`#=GR`/`#=GS`
+/// markup, the `//` terminator, and blank lines.  v1 assumes a SINGLE block (one line per sequence) —
+/// multi-block wrapping + the full annotation-aware parser (`parseStockholm`) are later increments.
+pub fn parse_stockholm_min(text: &str) -> Result<(String, Vec<(String, String)>), String> {
+    let mut newick: Option<String> = None;
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for raw in text.lines() {
+        let t = raw.trim_end_matches(['\r', '\n']);
+        if t.trim().is_empty() {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("#=GF NH ") {
+            newick = Some(rest.trim().to_string());
+            continue;
+        }
+        if t.starts_with('#') || t.trim() == "//" {
+            continue;
+        }
+        // Sequence row "<name> <seq>": name = first whitespace-delimited token, seq = the rest.
+        let mut it = t.splitn(2, char::is_whitespace);
+        let name = it.next().unwrap_or("").to_string();
+        let seq = it.next().unwrap_or("").trim().to_string();
+        if !name.is_empty() && !seq.is_empty() {
+            rows.push((name, seq));
+        }
+    }
+    match newick {
+        Some(nwk) => Ok((nwk, rows)),
+        None => Err("parse_stockholm_min: no `#=GF NH <newick>` tree line found".into()),
+    }
+}

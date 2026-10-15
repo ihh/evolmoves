@@ -17741,6 +17741,10 @@ pub struct MoveChainOut {
     pub wall_clock_ms: Vec<f64>,
     pub final_rng_state: (Vec<u32>, usize),
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
+    /// N3 (native-CLI): the COMPLETE final resident history (topology + alignment + seqs + seq-lengths,
+    /// + Mode-2 ages/rates) as a standalone `HistoryRecord`, so the native binary can write the final
+    /// state via `history_to_stockholm`.  Purely additive (TS consumers read specific fields by key).
+    pub final_history: HistoryRecord,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
     pub final_indel_rates: [f64; 3],
@@ -22682,6 +22686,55 @@ fn serialize_history_record(s: &EngineState) -> HistoryRecord {
     HistoryRecord { edges, branch_length, pairwise, seq_len, seqs, node_times, clock_rates, ne, root }
 }
 
+impl HistoryRecord {
+    /// N3 (native-CLI): the Mode-1 [`HistoryData`] view of this record — the writer / a re-run input.
+    /// Drops the Mode-2 age/rate fields (the native binary's M0 path is Mode-1); the pairwise tuples
+    /// `(lo, hi, pairs)` become [`PairwiseData`].
+    pub fn to_history_data(&self) -> HistoryData {
+        HistoryData {
+            edges: self.edges.clone(),
+            branch_length: self.branch_length.clone(),
+            seq_len: self.seq_len.clone(),
+            seqs: self.seqs.clone(),
+            pairwise: self
+                .pairwise
+                .iter()
+                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                .collect(),
+        }
+    }
+}
+
+/// N3 (native-CLI, M0) — run a base-TKF92 / Mode-1 / single-class move chain entirely in the engine with
+/// the default scalars, returning the full [`MoveChainOut`] (incl. `final_history`).  A thin wrapper over
+/// [`engine_move_chain`] with every plugin / override / Mode-2 arg at its "absent" default — the minimal
+/// path a native `evolmoves mcmc` invocation needs before the full options-spec / `buildAnalysisConfig`
+/// port (N4–N7).  `w_*` are the per-move selection weights (0 ⇒ that move off).
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_minimal(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+) -> MoveChainOut {
+    let sub = parse_sub_model_json("");
+    let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
+    engine_move_chain(
+        d, q_row_major, pi, lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, 0.1, // log_scale_bound
+        None, None, // bl_prior_rate, indel
+        w_align_branch, w_align_node, w_align_subtree, 0.5, w_prune_graft, // subtree_expansion_prob=0.5
+        2.0, f64::INFINITY, f64::INFINITY, // max_internal_seq_len_ratio, max_seq_length, max_branch_length
+        w_reattach_mtm, 4, 1.0, None, // reattach_k, pendant_sigma, attach_likelihood
+        0.0, 0.0, true, // w_nni, w_nnia, realign_only_when_necessary
+        f64::INFINITY, false, 0, false, // band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope
+        "", "", "", // adapt_json, x5_json, trait_json
+        sub, None, None, obs_table, None, false, // sub, gtr, gy94, obs_table, mode2, indel_off
+        None, None, None, None, None, // mixfrag, mixfrag_sample, raser, mutsel, site_omega
+        None, None, None, None, None, // branch_omega, branch_site_omega, mutsel_sites, cat, partition
+        None, None, None, // cmixture, mixdom_term, site_nu
+    )
+}
+
 /// A REAL multi-move chain (treeScale + branchSlide) run entirely in the Rust engine
 /// (one boundary crossing for the whole chain) — a thin `n`-step loop over
 /// [`EngineState::step`], so it is trajectory-identical to the resident handle.
@@ -22909,7 +22962,7 @@ pub fn engine_move_chain(
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

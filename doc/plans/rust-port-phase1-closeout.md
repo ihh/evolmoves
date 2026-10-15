@@ -38,10 +38,17 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
   on valid input); B7 Mode-2 test holes; B4 degree-2 peel repair (perf). B2 band-width SHIPPED (stale in list).
 
 **Execution order (dependency-first; each gate = native-CLI invocation output == TS-CLI output byte-for-byte):**
-- **Phase 0 — minimal reachable binary:** N1 `parseTreeAndMSA` Stockholm+tree → `HistoryData` (**L**; gate:
-  serialized HistoryData == TS) → N2 `historyToStockholm` writer (**M**) → N3 M0 slice: `main.rs`+`[[bin]]`+~6-flag
-  clap + N1 + direct `engine_move_chain` (base-TKF92/Mode-1/JC69 defaults) + N2 (**M**; gate: `evolmoves mcmc
-  --input --iterations --seed -o` out == TS CLI). **← earliest demonstrable milestone.**
+- **Phase 0 — minimal reachable binary — ✅ SHIPPED (2026-10-15, M0 reached).** N1 `parse_tree_and_msa`
+  (`rust/src/io.rs`, Stockholm+tree → `HistoryData`; content-identical to TS, `engine-io-parity` N1 3/3,
+  commit `03b07663`) → N2 `history_to_stockholm` (`rust/src/engine.rs`; byte-identical to TS, N2 3/3,
+  `360b9fa7`) → N3 the native binary (`rust/src/main.rs` + `[[bin]] evolmoves` behind the `cli` feature +
+  clap; `parse_stockholm_min` reader + `run_mcmc_minimal` [base-TKF92/Mode-1/JC69-DNA, the full base move
+  set] + `final_history`/`to_history_data` extraction). **`evolmoves mcmc --input x.sto --iterations N
+  --seed S -o out.sto` runs a real chain natively** and its output is byte-for-byte identical to the same
+  `run_mcmc_minimal` pipeline via wasm (gate `native-cli-parity` 3/3: DNA-4 n=30/75, DNA-6 n=50). ★ Because
+  the native binary and the wasm reference are DIFFERENT build targets, this is also the first
+  **native-vs-wasm engine bit-identity** check — it confirms the `detm`/libm seam end-to-end. **← M0
+  milestone: a native binary runs a bit-identical chain.**
 - **Phase 1 — full-flag CLI parity:** N4 registries (**M**) → N5 clap full options-spec+coercion (**L**) → N6
   validateComposition (**M**; folds Electric-Monk precondition + kappa-range/α-prior guards) → N7 opts→engine-config
   assembly `buildAnalysisConfig` (**XL — the bulk**; gate: full-flag native mcmc == TS across 4/6/8×DNA/protein +
