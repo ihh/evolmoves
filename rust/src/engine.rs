@@ -128,6 +128,12 @@ pub fn history_to_stockholm(
             _ => format!("Node{id}"),
         }
     };
+    // Multi-char-token (codon) alphabets write whole-token columns, so a gap / wildcard column must span
+    // the SAME width as a residue token (a 3-char codon → `---` / `***`), matching TS historyToStockholm's
+    // `gapCol = gapChar.repeat(tokenWidth)` (history.ts:618-620).  tw=1 ⇒ `-`/`*` (byte-identical legacy).
+    let tw = alphabet.iter().map(|t| t.chars().count()).max().unwrap_or(1).max(1);
+    let gap_col = gap.to_string().repeat(tw);
+    let wild_col = wild.to_string().repeat(tw);
     let mut lines: Vec<String> = Vec::new();
     lines.push("# STOCKHOLM 1.0".to_string());
     if let Some(&root) = all_nodes.last() {
@@ -154,15 +160,15 @@ pub fn history_to_stockholm(
             }
             for &node in &all_nodes {
                 let cell: String = match present.get(&node) {
-                    None => gap.to_string(), // absent in this column
+                    None => gap_col.clone(), // absent in this column (width-matched to the token width)
                     Some(&pos) => match h.seqs.get(&node) {
                         // present + observed residue (node in seqs, pos within its sequence)
                         Some(seq) if pos < seq.len() => alphabet
                             .get(seq[pos] as usize)
                             .cloned()
-                            .unwrap_or_else(|| wild.to_string()),
-                        // present but no observed residue (ancestral/internal) → wildcard
-                        _ => wild.to_string(),
+                            .unwrap_or_else(|| wild_col.clone()),
+                        // present but no observed residue (ancestral/internal) → wildcard (width-matched)
+                        _ => wild_col.clone(),
                     },
                 };
                 rows.get_mut(&node).unwrap().push_str(&cell);

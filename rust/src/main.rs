@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, NativeRunConfig};
+use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, NativeRunConfig};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -106,6 +106,19 @@ enum Cmd {
         /// Disable the GTR unit-rate normalization of Q (matches TS `--no-gtr-normalize`; default normalized).
         #[arg(long = "no-gtr-normalize", default_value_t = false)]
         no_gtr_normalize: bool,
+        /// Sample the GY94 codon dN/dS ω (Goldman-Yang M0).  Requires a codon model (`-m <codon.json>`); ω
+        /// starts fixed at 0.4 (no rng draw) + is resampled by a log-RW slide.  Mutually exclusive with --gtr.
+        #[arg(long = "sample-gy-omega", default_value_t = false)]
+        sample_gy_omega: bool,
+        /// Also sample the GY94 transition/transversion κ (with --sample-gy-omega; κ starts at 2).
+        #[arg(long = "sample-gy-kappa", default_value_t = false)]
+        sample_gy_kappa: bool,
+        /// Selection weight of the GY94 ω slide (with --sample-gy-omega).
+        #[arg(long = "weight-gy-omega", default_value_t = 1.0)]
+        weight_gy_omega: f64,
+        /// Selection weight of the GY94 κ slide (with --sample-gy-kappa).
+        #[arg(long = "weight-gy-kappa", default_value_t = 1.0)]
+        weight_gy_kappa: f64,
     },
 }
 
@@ -124,8 +137,47 @@ fn model_spec(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
                 evolmoves::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
             Ok((alphabet, q, pi))
         }
-        _ => Err(format!("unknown model '{name}' (jc69 | lg | wag | jtt | dayhoff)")),
+        // A model FILE (e.g. `-m ecm-rest.json`): a codon model JSON for GY94.  We load its alphabet +
+        // equilibrium freqs (rootprob); the Q is NOT built here — GY94 derives its own Q from ω/κ/freqs, so
+        // a codon model file is ONLY usable with a codon factor (--sample-gy-omega).  A standalone fixed
+        // codon Q (building Q from `subrate`) is a later increment.
+        _ if std::path::Path::new(name).is_file() => load_codon_model_file(name),
+        _ => Err(format!("unknown model '{name}' (jc69 | lg | wag | jtt | dayhoff | a codon model .json file)")),
     }
+}
+
+/// Load a codon model JSON (`{alphabet:[61], rootprob:{codon→f64}, ...}`, e.g. ECMrest) → (alphabet,
+/// placeholder-Q, equilibrium freqs).  The alphabet must be the 61 sense codons in STANDARD_CODON_ORDER
+/// (the native GY94 scope — a reordering codon model would need the freqs re-indexed); the returned Q is a
+/// zero placeholder (GY94 overrides the resident Q from ω/κ/freqs, so it is never scored — main.rs refuses a
+/// codon model without a codon factor so the placeholder never reaches a real run).
+fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
+    #[derive(serde::Deserialize)]
+    struct CodonModelJson {
+        alphabet: Vec<String>,
+        rootprob: std::collections::HashMap<String, f64>,
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("read model {path}: {e}"))?;
+    let m: CodonModelJson = serde_json::from_str(&text).map_err(|e| format!("parse model {path}: {e}"))?;
+    let std_order = evolmoves::codon::STANDARD_CODON_ORDER;
+    if m.alphabet.len() != std_order.len() {
+        return Err(format!("codon model {path}: expected {} codons, got {}", std_order.len(), m.alphabet.len()));
+    }
+    for (i, c) in m.alphabet.iter().enumerate() {
+        if c != std_order[i] {
+            return Err(format!(
+                "codon model {path}: alphabet[{i}]={c:?} ≠ STANDARD_CODON_ORDER[{i}]={:?} (native GY94 requires the KGH07/ECMrest codon order)",
+                std_order[i]
+            ));
+        }
+    }
+    let freqs: Vec<f64> = m
+        .alphabet
+        .iter()
+        .map(|c| m.rootprob.get(c).copied().ok_or_else(|| format!("codon model {path}: rootprob missing codon {c}")))
+        .collect::<Result<_, _>>()?;
+    let a = std_order.len();
+    Ok((m.alphabet, vec![0.0f64; a * a], freqs))
 }
 
 /// Unit-rate-normalised JC69 (DNA): off-diagonal 1/3, diagonal −1 (rows sum to 0; mean rate 1 under
@@ -155,6 +207,7 @@ fn main() {
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
+            sample_gy_omega, sample_gy_kappa, weight_gy_omega, weight_gy_kappa,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -183,6 +236,27 @@ fn main() {
             } else {
                 None
             };
+            // GY94 (--sample-gy-omega): a codon model (`-m <codon.json>`) with ω/κ fixed init (0.4/2, NO rng
+            // draw) + log-RW slides; codon_freqs = the model's eqm (pi, STANDARD_CODON_ORDER).  σ 0.3, priors
+            // ω~Gamma(1,1) / κ~Gamma(2,1) (goldman-yang.ts defaults).
+            let is_codon = alphabet.first().map_or(false, |t| t.chars().count() == 3);
+            let gy94_wire = if sample_gy_omega {
+                if !is_codon {
+                    die("--sample-gy-omega requires a codon model (-m <codon.json> with 61 sense codons)".into());
+                }
+                Some(Gy94ModelWire {
+                    omega: 0.4, kappa: 2.0, codon_freqs: pi.clone(), normalize: true,
+                    w_omega: weight_gy_omega, w_kappa: weight_gy_kappa, sample_kappa: sample_gy_kappa, sigma: 0.3,
+                    omega_shape: 1.0, omega_rate: 1.0, kappa_shape: 2.0, kappa_rate: 1.0,
+                })
+            } else {
+                None
+            };
+            // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
+            if is_codon && gy94_wire.is_none() {
+                die("a codon model (-m <codon.json>) requires a codon substitution factor (e.g. --sample-gy-omega); \
+                     the standalone fixed-codon-Q native path is not yet ported".into());
+            }
             let out = run_mcmc_native(&parsed.history, &q, &pi, NativeRunConfig {
                 lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
                 w_tree_scale: weight_scale, w_branch_slide: weight_slide, w_align_branch: weight_branch,
@@ -193,7 +267,7 @@ fn main() {
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                 gtr: gtr_wire,
-                gy94: None,
+                gy94: gy94_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

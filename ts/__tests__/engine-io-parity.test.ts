@@ -13,6 +13,7 @@ import { GetTreeNodes } from '../tree';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { buildBuiltInMatrix } from '../io/protein-matrices';
 import { denseRateMatrixFromJSON } from '../submat';
+import { codonAlphabet, tokenizeCodonRow } from '../substmodels/codon';
 
 type EngineHistoryData = {
   edges: [number, number][];
@@ -156,6 +157,74 @@ describe('N8: engine_builtin_protein_matrix == buildBuiltInMatrix (byte-for-byte
         expect(tsQ.length).toBe(400);
         for (let i = 0; i < 400; i++) expect(rq[i]).toBe(tsQ[i]);   // exact f64
         for (let i = 0; i < 20; i++) expect(rpi[i]).toBe(tsPi[i]);
+      });
+    }
+  });
+});
+
+// N1-codon (GY94-b): the Rust codon tokenizer in parse_tree_and_msa (fixed-width tw=3) must build the SAME
+// HistoryData as TS parseTreeAndMSA with codonAlphabet + tokenizeCodonRow.  The direct tokenizer-vs-TS check
+// (whole-codon `---` gaps, `***` internal placeholders) underpinning the native `-m <codon.json>` path.
+describe('N1-codon: engine_parse_tree_and_msa(codon, 3-char tokens) == parseTreeAndMSA (content)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_parse_tree_and_msa?: (newick: string, rowsJson: string, alphJson: string, gap: string) => string;
+  } | null;
+  const have = !!mod?.engine_parse_tree_and_msa;
+  (have ? describe : describe.skip)('wasm present', () => {
+    const alphabet = codonAlphabet();
+    const CODON_CASES: Array<{ name: string; newick: string; rows: [string, string][] }> = [
+      {
+        name: 'codon-4 gapped (whole-codon --- gaps)',
+        newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+        rows: [
+          ['A', 'TTTGGGAAA---GAT'], ['B', 'TTCGGAAAGCCCGAC'],
+          ['C', 'TTAGGG---CCGGAT'], ['D', 'CTTGGGAAACCAGAA'],
+        ],
+      },
+    ];
+    for (const cse of CODON_CASES) {
+      test(cse.name, () => {
+        const rowMap = new Map(cse.rows);
+        const { history } = parseTreeAndMSA(cse.newick, rowMap, alphabet, '-', undefined, (r) => tokenizeCodonRow(r));
+        const ref = JSON.parse(serializeHistoryData(history)) as EngineHistoryData;
+        const rustJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
+        expect(rustJson.startsWith('{"err"')).toBe(false);
+        const got = JSON.parse(rustJson) as EngineHistoryData;
+        assertSameHistoryData(got, ref);
+      });
+    }
+  });
+});
+
+// N2-codon (GY94-b): the Rust history_to_stockholm writer must WIDTH-MATCH gap/wild columns to the token
+// width for a codon alphabet (absent → `---`, present-unobserved → `***`), matching TS historyToStockholm's
+// `gapCol = gapChar.repeat(tokenWidth)`.  The N2 single-char gate only exercised tw=1; this caught the native
+// binary writing single `-` gaps for absent codon columns (ragged output).
+describe('N2-codon: engine_history_to_stockholm(codon) == historyToStockholm (byte-for-byte)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_history_to_stockholm?: (historyJson: string, alphJson: string, namesJson: string, gap: string, wild: string) => string;
+  } | null;
+  const have = !!mod?.engine_history_to_stockholm;
+  (have ? describe : describe.skip)('wasm present', () => {
+    const alphabet = codonAlphabet();
+    const CODON_CASES: Array<{ name: string; newick: string; rows: [string, string][] }> = [
+      {
+        name: 'codon-4 (disjoint leaves through empty internals → --- / *** columns)',
+        newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+        rows: [
+          ['A', 'TTTGGGAAA---GAT'], ['B', 'TTCGGAAAGCCCGAC'],
+          ['C', 'TTAGGG---CCGGAT'], ['D', 'CTTGGGAAACCAGAA'],
+        ],
+      },
+    ];
+    for (const cse of CODON_CASES) {
+      test(cse.name, () => {
+        const { history } = parseTreeAndMSA(cse.newick, new Map(cse.rows), alphabet, '-', undefined, (r) => tokenizeCodonRow(r));
+        const tsSto = historyToStockholm(history, alphabet);
+        const rustSto = mod!.engine_history_to_stockholm!(
+          serializeHistoryData(history), JSON.stringify(alphabet), JSON.stringify(denseNames(history)), '-', '*');
+        expect(rustSto.startsWith('{"err"')).toBe(false);
+        expect(rustSto).toBe(tsSto);   // byte-for-byte (incl. the width-matched --- / *** columns)
       });
     }
   });

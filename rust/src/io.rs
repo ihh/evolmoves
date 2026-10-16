@@ -38,6 +38,58 @@ pub struct ParsedTreeMsa {
 /// * `alphabet` — single-char tokens (e.g. DNA `["a","c","g","t"]`); residue lookup is
 ///   case-insensitive via [`index_of_residue`].
 /// * `gap_char` — the gap character (default `-`).
+/// The fixed token width of an alphabet (single-char ⇒ 1, codon ⇒ 3, any custom set ⇒ k) — port of
+/// `sequence.ts alphabetTokenWidth`: all tokens must share one char-length, else an error.  Empty ⇒ 1.
+fn fixed_token_width(alphabet: &[String]) -> Result<usize, String> {
+    let mut w: Option<usize> = None;
+    for t in alphabet {
+        let n = t.chars().count();
+        match w {
+            None => w = Some(n),
+            Some(x) if x != n => {
+                return Err(format!("alphabet tokens have mixed widths ({x} vs {n}): {t:?}"));
+            }
+            _ => {}
+        }
+    }
+    Ok(w.unwrap_or(1).max(1))
+}
+
+/// Split a row into fixed-width `tw`-char tokens — port of `sequence.ts tokenizeFixedWidth`.  The row
+/// length must be a whole number of `tw`-char tokens (ragged ⇒ error), and a token mixing gap + non-gap
+/// chars (`A-A` at tw=3) ⇒ error.  At `tw=1` this is just the per-char split (byte-identical to the old
+/// base case).  An all-gap token (`---`) and a non-gap token (`TTT`, `***`) are left for the caller to
+/// classify via [`is_gap_token`] / `index_of_residue`.
+fn tokenize_fixed_width(row: &str, tw: usize, gap_char: char) -> Result<Vec<String>, String> {
+    let chars: Vec<char> = row.chars().collect();
+    if tw <= 1 {
+        return Ok(chars.iter().map(|c| c.to_string()).collect());
+    }
+    if chars.len() % tw != 0 {
+        return Err(format!("row length {} is not a whole number of {tw}-char tokens", chars.len()));
+    }
+    let mut toks = Vec::with_capacity(chars.len() / tw);
+    for chunk in chars.chunks(tw) {
+        let n_gap = chunk.iter().filter(|&&c| c == gap_char).count();
+        if n_gap != 0 && n_gap != tw {
+            return Err(format!("token '{}' mixes gap and non-gap characters", chunk.iter().collect::<String>()));
+        }
+        toks.push(chunk.iter().collect::<String>());
+    }
+    Ok(toks)
+}
+
+/// Whether a token is a GAP — port of TS `parseMSA`'s `isGap(c) = c === gapChar` (msa.ts:164, the
+/// no-`decodeChar` path): the token must EQUAL the single gap char.  So `-` ⇒ gap, but a codon `---` ⇒
+/// NOT a gap (a 3-char token ≠ `-`): like the `*`/`***` placeholder it is column-PRESENT but undecodable
+/// (`index_of_residue('---') = -1` drops the row from `seqs` while the column scan still counts it).  A
+/// full-gap codon column is thus a present-unobserved node, matching TS exactly (the default codon parser
+/// has no decodeChar, so real `-1` gaps need the IUPAC `decodeResidue` path — a later increment).
+fn is_gap_token(t: &str, gap_char: char) -> bool {
+    let mut it = t.chars();
+    it.next() == Some(gap_char) && it.next().is_none()
+}
+
 pub fn parse_tree_and_msa(
     newick: &str,
     rows: &[(String, String)],
@@ -62,12 +114,16 @@ pub fn parse_tree_and_msa(
         }
     }
 
-    // --- parseMSA (base case) -------------------------------------------------------------------
-    // Per-row char tokens; alnLen from the first row (mismatch is a hard error, as TS throws).
+    // --- parseMSA -------------------------------------------------------------------------------
+    // Per-row FIXED-WIDTH tokens (single-char ⇒ 1, codon ⇒ 3, any custom set ⇒ k; port of
+    // `tokenizeFixedWidth`).  A token is a gap iff ALL its chars are the gap char (`---`); a token
+    // mixing gap + non-gap chars throws.  At tw=1 this reduces EXACTLY to the char path.  alnLen (in
+    // TOKENS) from the first row (mismatch is a hard error, as TS throws).
+    let tw = fixed_token_width(alphabet)?;
     let mut aln_len: Option<usize> = None;
-    let mut row_tokens: Vec<(Node, Vec<char>)> = Vec::new();
+    let mut row_tokens: Vec<(Node, Vec<String>)> = Vec::new();
     for (node, row) in &node_rows {
-        let toks: Vec<char> = row.chars().collect();
+        let toks = tokenize_fixed_width(row, tw, gap_char)?;
         match aln_len {
             None => aln_len = Some(toks.len()),
             Some(l) if toks.len() != l => {
@@ -89,11 +145,11 @@ pub fn parse_tree_and_msa(
     for (node, toks) in &row_tokens {
         let mut ungapped: Vec<u32> = Vec::new();
         let mut ok = true;
-        for &c in toks {
-            if c == gap_char {
+        for t in toks {
+            if is_gap_token(t, gap_char) {
                 continue;
             }
-            let idx = index_of_residue(alphabet, &c.to_string());
+            let idx = index_of_residue(alphabet, t);
             if idx < 0 {
                 ok = false;
                 break;
@@ -117,8 +173,7 @@ pub fn parse_tree_and_msa(
     for col in 0..aln_len {
         let mut msa_col: Vec<(Node, usize)> = Vec::new();
         for (node, toks) in &row_tokens {
-            let c = toks[col];
-            if c != gap_char {
+            if !is_gap_token(&toks[col], gap_char) {
                 let p = seq_pos.get_mut(node).unwrap();
                 msa_col.push((*node, *p));
                 *p += 1;
