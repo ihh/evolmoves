@@ -15772,6 +15772,97 @@ describe('P2 §A0-CMixture-B/2 — the 3 block-Gibbs moves (weightGibbs+profileG
   }
 });
 
+// §N7 native config-struct — C-mixture (--sample-cmixture) through engine_run_mcmc_native (the
+// NativeRunConfig `cmixture` field).  The §A0-CMixture-B/2 sibling driven via the ONE native payload — the
+// LG+C-style immutable profile-mixture owner (weights + per-class π^(c) + shared ρ, Holmes-Rubin block-Gibbs:
+// weightGibbs(85)+profileGibbs(86)+exchGibbs(87)).  Seeded from a base GTR + synthetic per-class profiles (no
+// model file needed for the ENGINE gate).  Final weights + per-class π^(c) + ρ + BL bit-identical.
+describe('§N7 native config-struct — engine_run_mcmc_native(C-mixture --sample-cmixture) == runMCMC {cMixtureBlockGibbsPrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const N = 120, SEED = 4287;
+  const PROFILE_K = 4, PROFILE_S = 80, EXCH_K = 8, A_PI = 1.3, A_RHO = 1.1, B_RHO = 0.9, ALPHA_W = 1.2;
+  for (const cse of CASES) {
+    test(`${cse.name}: weight+profile+exch block-Gibbs via config-struct matches runMCMC (final w/π^c/ρ + BL)`, async () => {
+      const h0 = cse.hist();
+      const dense = cse.rm();
+      const A = dense.getSize();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const wts = [0.6, 0.4];
+      const blocky = mixtureRateMatrixFromSlots(wts, [...f0, ...f1], baseExch, dense, true);
+      const base: TKF92Params = { sub: blocky, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [cMixtureBlockGibbsPrior(base, {
+          init: { weights: wts, frequencies: [...f0, ...f1], exchangeabilities: baseExch },
+          normalize: true, alphaW: ALPHA_W, aPi: A_PI, aRho: A_RHO, bRho: B_RHO,
+          weightWeights: 1, weightProfiles: 1, weightExch: 1,
+          profileBlockSize: PROFILE_K, profileConc: PROFILE_S, exchBlockSize: EXCH_K,
+        })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      const { q, pi } = qFlatAndPi(dense);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null,
+        cmixture: {
+          weights: wts, frequencies: [f0, f1], exchangeabilities: baseExch, normalize: true, a: A,
+          alpha_w: ALPHA_W, a_pi: A_PI, a_rho: A_RHO, b_rho: B_RHO,
+          w_weight: 1, w_profile: 1, w_exch: 1, profile_k: PROFILE_K, profile_s: PROFILE_S, exch_k: EXCH_K,
+        },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_cmixture: [number[], number[], number[]] | null;
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMis = 0, accMis = 0, nTerm = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMis++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMis++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+        if (out.trace[i].move_type >= 85) nTerm++;
+      }
+      const tsW = result.finalExtra.get('mix.weights')!.value as number[];
+      const tsF = result.finalExtra.get('mix.frequencies')!.value as number[];
+      const tsE = result.finalExtra.get('mix.exchangeabilities')!.value as number[];
+      const [engW, engF, engE] = out.final_cmixture!;
+      let maxW = 0, maxF = 0, maxE = 0;
+      for (let i = 0; i < tsW.length; i++) maxW = Math.max(maxW, Math.abs(engW[i] - tsW[i]));
+      for (let i = 0; i < tsF.length; i++) maxF = Math.max(maxF, Math.abs(engF[i] - tsF[i]));
+      for (let i = 0; i < tsE.length; i++) maxE = Math.max(maxE, Math.abs(engE[i] - tsE[i]));
+      const tsBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsBL[i][2]));
+      let movedW = 0; for (let i = 0; i < wts.length; i++) movedW += Math.abs(tsW[i] - wts[i]);
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-cmixture ${cse.name}] N=${N} term=${nTerm} mtMis=${mtMis} accMis=${accMis} maxHRΔ=${maxHR.toExponential(2)} maxWΔ=${maxW.toExponential(2)} maxFΔ=${maxF.toExponential(2)} maxEΔ=${maxE.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0);
+      expect(maxW).toBe(0); expect(maxF).toBe(0); expect(maxE).toBe(0); expect(maxBL).toBe(0);
+      expect(nTerm).toBeGreaterThan(0);
+      expect(movedW).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
 // Guards the eigensolve-unification fix: the engine Holmes-Rubin E-step (`ti` + `classMass`) == TS
 // `holmesRubinMixtureEStep` BIT-IDENTICALLY over random per-class π, now that both route through the same
 // nalgebra eigensolve.  See doc/findings/rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md.

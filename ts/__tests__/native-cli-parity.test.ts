@@ -16,9 +16,10 @@ import { foregroundBranchSet } from '../substmodels/branch-omega';
 import { resolveClades } from '../timetree/monophyly';
 import { parsePartition, categoryProportions } from '../substmodels/partition-rate';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
+import { mixtureParamsFromRateMatrix } from '../substmodels/cmixture';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
-import { denseRateMatrixFromJSON } from '../submat';
+import { denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { buildBuiltInMatrix } from '../io/protein-matrices';
 import { tokenizeCodonRow } from '../substmodels/codon';
 import { nucFreqsFromCodonEqm } from '../substmodels/mutsel';
@@ -830,6 +831,80 @@ describe('N9-cat: native -m lg --sample-cat == via-wasm engine_run_mcmc_native',
       expect(outRef.startsWith('{"err"')).toBe(false);
 
       expect(outNative).toBe(outRef);   // byte-for-byte (the native CAT wiring == via-wasm)
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    });
+  });
+});
+
+// N9-cmixture (C-mixture / LG+C profile mixture): the native binary `-m lg-c10.json --sample-cmixture`
+// END-TO-END == the via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the NEW
+// native load_cmixture_model_file (the mixtureParamsFromRateMatrix port: per-class π^(c) = rootprob, shared
+// ρ = class-0's extracted exchangeabilities) + the Holmes-Rubin block-Gibbs wiring + the fixed-align/topo
+// forcing.  The reference seeds from denseRateMatrixFromJSON(lg-c10) → mixtureParamsFromRateMatrix, so a byte
+// match proves the native loader reproduces it.  Lowercase 20-aa alignment matching the model's alphabet.
+describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const lgc10Path = join(__dirname, '__data__', 'lg-c10.json');
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm)
+    && existsSync(BIN) && existsSync(lgc10Path);
+  (ready ? describe : describe.skip)('native binary + wasm + lg-c10.json present', () => {
+    const modelJson = JSON.parse(readFileSync(lgc10Path, 'utf8')) as { alphabet: string };
+    const alphabet = modelJson.alphabet.split(''); // 20 lowercase aa, the model's order
+    const newick = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
+    // rows use the model's lowercase-aa alphabet (a few columns, some gaps).
+    const rows: [string, string][] = [
+      ['A', 'arndcqeghi'], ['B', 'ar-dcqeghi'], ['C', 'arnd-qeghi'], ['D', 'arndcqe-hi'],
+    ];
+    const SEED = 4287, N = 60;
+    test('protein-4 LG+C10, C-mixture block-Gibbs (treeScale+branchSlide+weight+profile)', () => {
+      const blocky = blockyRateMatrixFromJSON(JSON.parse(readFileSync(lgc10Path, 'utf8')));
+      const { weights, frequencies, exchangeabilities } = mixtureParamsFromRateMatrix(blocky);
+      const A = alphabet.length, C = weights.length;
+      // reshape the flat per-class frequencies into C × A for the wire.
+      const freqCA: number[][] = Array.from({ length: C }, (_, c) => frequencies.slice(c * A, (c + 1) * A));
+      const dir = mkdtempSync(join(tmpdir(), 'evm-cmix-'));
+      const stoIn = join(dir, 'in.sto');
+      const stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', lgc10Path, '--iterations', String(N), '--seed', String(SEED),
+        '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0',
+        '--sample-cmixture', '--weight-cmixture-weights', '1', '--weight-cmixture-profiles', '1']);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(alphabet), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const hTs = parseTreeAndMSA(newick, new Map(rows), alphabet).history;
+      const cfg = {
+        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null, branch_omega: null, branch_site_omega: null, partition: null, cat: null,
+        cmixture: {
+          weights, frequencies: freqCA, exchangeabilities, normalize: true, a: A,
+          alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1,
+          w_weight: 1, w_profile: 1, w_exch: 0, profile_k: 4, profile_s: 80, exch_k: 8,  // native defaults
+        },
+      };
+      const dummyQ = new Float64Array(A * A);
+      const pi = Float64Array.from(freqCA[0]);
+      const outJson = mod!.engine_run_mcmc_native!(histJson, dummyQ, pi, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const maxId = Math.max(...GetTreeNodes(hTs.tree));
+      const names = new Array<string>(maxId + 1).fill('');
+      for (const [id, name] of hTs.nodeName.nodeToName) if (id <= maxId) names[id] = name;
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(alphabet), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+
+      expect(outNative).toBe(outRef);   // byte-for-byte (the native lg-c10 loader == TS mixtureParamsFromRateMatrix)
       expect(outNative).toContain('# STOCKHOLM 1.0');
       expect(outNative).toContain('//');
     });

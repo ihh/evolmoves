@@ -19,7 +19,10 @@ forced off); partition / partitioned relative-rate (--partition codon|ranges [--
 linked-rate|unlinked-gtr] — first GIVEN-label + ANY-alphabet owner + the NEW native engine::partition_labels
 [parsePartition+contiguify over the built MSA, build_msa column order], fixed-align+topology); CAT / PhyloBayes
 DP site-profile mixture (--sample-cat [--cat-gtr] — first GROWABLE-K owner, Neal Alg-8 reassign + α slice +
-profile/ρ RW; topology-off, keeps alignment [moving-align = §A2]); earlier:
+profile/ρ RW; topology-off, keeps alignment [moving-align = §A2]); cmixture / LG+C profile mixture
+(-m lg-cN.json --sample-cmixture — Holmes-Rubin block-Gibbs weight/profile/exch + the NEW native
+load_cmixture_model_file [first BlockyRateMatrix model-file loader = mixtureParamsFromRateMatrix port]; the §A
+substitution-owner family is now COMPLETE); earlier:
 base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
 sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /
 mixture-conflict / codon-factor guards + double-gate (engine-logsub §N7-X 0.00e+0 + native-cli-parity binary).

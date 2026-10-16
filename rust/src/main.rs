@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -298,6 +298,23 @@ enum Cmd {
         /// With --sample-cat --cat-gtr: selection weight of the shared-exchangeabilities resampling move.
         #[arg(long = "weight-cat-rho", default_value_t = 1.0)]
         weight_cat_rho: f64,
+        /// Resample a site-class profile MIXTURE (LG+C-style) via Holmes-Rubin block-Gibbs (weights +
+        /// per-class profiles + shared exchangeabilities).  Requires a profile-mixture model (`-m lg-c10.json`
+        /// etc.).  FIXED alignment.  Mutually exclusive with the other substitution owners / +Γ / +I.
+        #[arg(long = "sample-cmixture", default_value_t = false)]
+        sample_cmixture: bool,
+        /// With --sample-cmixture: selection weight of the mixing-weight (Dirichlet) block-Gibbs move.
+        #[arg(long = "weight-cmixture-weights", default_value_t = 1.0)]
+        weight_cmixture_weights: f64,
+        /// With --sample-cmixture: selection weight of the per-class profile block-Gibbs move.
+        #[arg(long = "weight-cmixture-profiles", default_value_t = 1.0)]
+        weight_cmixture_profiles: f64,
+        /// With --sample-cmixture: selection weight of the shared-exchangeability block-Gibbs move (default 0 = exch fixed).
+        #[arg(long = "weight-cmixture-exch", default_value_t = 0.0)]
+        weight_cmixture_exch: f64,
+        /// With --sample-cmixture: DISABLE per-class unit-rate Q normalization (normalization is on by default).
+        #[arg(long = "no-cmixture-normalize", default_value_t = false)]
+        no_cmixture_normalize: bool,
     },
 }
 
@@ -327,13 +344,84 @@ fn model_spec(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
                 evolmoves::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
             Ok((alphabet, q, pi))
         }
-        // A model FILE (e.g. `-m ecm-rest.json`): a codon model JSON for GY94.  We load its alphabet +
-        // equilibrium freqs (rootprob); the Q is NOT built here — GY94 derives its own Q from ω/κ/freqs, so
-        // a codon model file is ONLY usable with a codon factor (--sample-gy-omega).  A standalone fixed
-        // codon Q (building Q from `subrate`) is a later increment.
-        _ if std::path::Path::new(name).is_file() => load_codon_model_file(name),
-        _ => Err(format!("unknown model '{name}' (jc69 | lg | wag | jtt | dayhoff | a codon model .json file)")),
+        // A model FILE: either a C-mixture profile model (has a `mixture` array, e.g. lg-c10.json — for
+        // --sample-cmixture) or a codon model JSON (rootprob only, for GY94).  For a C-mixture we return its
+        // single-char alphabet + a DUMMY q (unused under the CMixture override) + class-0 rootprob as π.
+        _ if std::path::Path::new(name).is_file() => {
+            let text = fs::read_to_string(name).map_err(|e| format!("read model {name}: {e}"))?;
+            let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("parse model {name}: {e}"))?;
+            if v.get("mixture").is_some() {
+                let m = load_cmixture_model_file(name)?;
+                Ok((m.alphabet, vec![0.0; m.a * m.a], m.frequencies[0].clone()))
+            } else {
+                // codon model JSON for GY94: alphabet + equilibrium freqs (rootprob); the Q is NOT built here
+                // (GY94 derives its own Q from ω/κ/freqs), so it is ONLY usable with a codon factor.
+                load_codon_model_file(name)
+            }
+        }
+        _ => Err(format!("unknown model '{name}' (jc69 | lg | wag | jtt | dayhoff | a codon .json | a C-mixture .json file)")),
     }
+}
+
+/// The seed extracted from a C-mixture profile model file (LG+C-style, e.g. lg-c10.json) for the native
+/// `--sample-cmixture` path — the port of TS `mixtureParamsFromRateMatrix` over a loaded BlockyRateMatrix.
+struct CMixtureLoaded {
+    alphabet: Vec<String>,       // single-char tokens from the top-level `alphabet` string
+    a: usize,                    // alphabet size
+    weights: Vec<f64>,           // per-class mixture weights (as given; sum ≈ 1)
+    frequencies: Vec<Vec<f64>>,  // C × A per-class equilibria = each class's `rootprob` (= gtrParams freq)
+    exchangeabilities: Vec<f64>, // SHARED ρ = class-0's extracted exchangeabilities (canonical, TS convention)
+}
+
+/// Load a C-mixture model (`{alphabet, mixture: [{weight, rootprob, subrate}]}`) → the CMixture wire seed.
+/// Mirrors TS `mixtureParamsFromRateMatrix`: per-class frequency = that class's `rootprob` (what the loaded
+/// dense's eqm is, = gtrParamsFromRateMatrix(classDense).frequencies), and the SHARED exchangeabilities =
+/// class-0's `gtr_params_from_rate_matrix(Q_0, π_0).0` (off-diagonal-only ⇒ the diagonal convention is
+/// irrelevant).  Any-alphabet single-char model (the lg-c10..c60 fixtures use a 20-aa lowercase string).
+fn load_cmixture_model_file(path: &str) -> Result<CMixtureLoaded, String> {
+    #[derive(serde::Deserialize)]
+    struct Comp {
+        weight: f64,
+        rootprob: std::collections::HashMap<String, f64>,
+        subrate: std::collections::HashMap<String, std::collections::HashMap<String, f64>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct MixJson {
+        alphabet: String,
+        mixture: Vec<Comp>,
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("read model {path}: {e}"))?;
+    let m: MixJson = serde_json::from_str(&text).map_err(|e| format!("parse C-mixture model {path}: {e}"))?;
+    let alph: Vec<String> = m.alphabet.chars().map(|c| c.to_string()).collect();
+    let a = alph.len();
+    if m.mixture.is_empty() {
+        return Err(format!("C-mixture model {path}: empty `mixture`"));
+    }
+    let get = |h: &std::collections::HashMap<String, f64>, k: &str, what: &str| -> Result<f64, String> {
+        h.get(k).copied().ok_or_else(|| format!("C-mixture model {path}: {what} missing symbol '{k}'"))
+    };
+    let mut weights = Vec::with_capacity(m.mixture.len());
+    let mut frequencies: Vec<Vec<f64>> = Vec::with_capacity(m.mixture.len());
+    for comp in &m.mixture {
+        weights.push(comp.weight);
+        let pi_c: Vec<f64> = alph.iter().map(|s| get(&comp.rootprob, s, "rootprob")).collect::<Result<_, _>>()?;
+        frequencies.push(pi_c);
+    }
+    // Shared exchangeabilities from class 0: build Q_0 off-diagonals from `subrate` (row-major A×A; the
+    // diagonal is irrelevant to the exch extraction) and run the GTR parameteriser.
+    let c0 = &m.mixture[0];
+    let mut q0 = vec![0.0f64; a * a];
+    for (i, ri) in alph.iter().enumerate() {
+        if let Some(row) = c0.subrate.get(ri) {
+            for (j, cj) in alph.iter().enumerate() {
+                if i != j {
+                    q0[i * a + j] = *row.get(cj).unwrap_or(&0.0);
+                }
+            }
+        }
+    }
+    let (exchangeabilities, _freq0) = gtr_params_from_rate_matrix(&q0, &frequencies[0]);
+    Ok(CMixtureLoaded { alphabet: alph, a, weights, frequencies, exchangeabilities })
 }
 
 /// Load a codon model JSON (`{alphabet:[61], rootprob:{codon→f64}, ...}`, e.g. ECMrest) → (alphabet,
@@ -435,6 +523,7 @@ fn main() {
             partition, partition_model, partition_conc, partition_freq_conc, partition_exch_conc,
             weight_partition_rate, weight_partition_freq, weight_partition_exch,
             sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho,
+            sample_cmixture, weight_cmixture_weights, weight_cmixture_profiles, weight_cmixture_exch, no_cmixture_normalize,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -518,20 +607,19 @@ fn main() {
             let bso_on = branch_site_omega.is_some();
             let partition_on = partition.is_some();
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-            // (--partition / --sample-cat are ANY-alphabet owners ⇒ they also satisfy the codon-factor requirement.)
-            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat {
+            // (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒ satisfy codon-factor too.)
+            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat && !sample_cmixture {
                 die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
-                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition or --sample-cat); the standalone fixed-codon-Q native path is not yet ported".into());
+                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on, sample_cat].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on, sample_cat, sample_cmixture].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture) may be set".into());
             }
-            // GY94 / RASER / MutSel / site-ω / MutSel-sites / branch-ω / branch-site-ω / partition / CAT own a
-            // SINGLE-CLASS substitution factor (override owners; conflictsWith gamma/invariable) ⇒ incompatible
-            // with +Γ/+I.  GTR folds +Γ/+I.
-            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            // The override owners (gy94/raser/mutsel/site-ω/mutsel-sites/branch-ω/branch-site-ω/partition/CAT/
+            // C-mixture) carry their own class structure ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
+            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture are single-class substitution owners — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -730,6 +818,23 @@ fn main() {
             } else {
                 None
             };
+            // C-mixture (--sample-cmixture): seed weights/per-class π^(c)/shared ρ from the `-m <lg-cN.json>`
+            // profile-mixture model (load_cmixture_model_file = the mixtureParamsFromRateMatrix port).  κ's
+            // profile_k 4 / profile_s 80 / exch_k 8, Dirichlet/Gamma hyperpriors 1 (cMixtureBlockGibbsPrior
+            // defaults).  w_exch default 0 (exch fixed).  normalize on unless --no-cmixture-normalize.
+            let cmixture_wire = if sample_cmixture {
+                let m = load_cmixture_model_file(&model).unwrap_or_else(|e| {
+                    die(format!("--sample-cmixture requires a profile-mixture model (-m lg-c10.json etc.): {e}"))
+                });
+                Some(CMixtureWire {
+                    weights: m.weights, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
+                    normalize: !no_cmixture_normalize, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+                    w_weight: weight_cmixture_weights, w_profile: weight_cmixture_profiles, w_exch: weight_cmixture_exch,
+                    profile_k: 4, profile_s: 80.0, exch_k: 8,
+                })
+            } else {
+                None
+            };
             // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
             // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
             // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
@@ -737,17 +842,17 @@ fn main() {
             // alignment.  Warn if the user explicitly asked for a now-disabled mover.
             // branch-ω / branch-site-ω / partition are fixed-topology; CAT's topology co-sampling is opt-in
             // (default off) ⇒ also force reattach/pg off.  CAT KEEPS alignment (moving-align co-sampling).
-            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat;
+            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture;
             let (eff_reattach_mtm, eff_prune_graft) = if fixed_topology {
                 if weight_spra_pendant_mtm > 0.0 || weight_spr > 0.0 {
-                    eprintln!("note: --branch-omega / --branch-site-omega / --partition / --sample-cat disables topology moves (reattachMtm/pruneGraft)");
+                    eprintln!("note: --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture disables topology moves (reattachMtm/pruneGraft)");
                 }
                 (0.0, 0.0)
             } else {
                 (weight_spra_pendant_mtm, weight_spr)
             };
-            // branch-site-ω AND partition are fixed-ALIGNMENT (branch-ω keeps alignment).
-            let fixed_alignment = bso_on || partition_on;
+            // branch-site-ω / partition / C-mixture are fixed-ALIGNMENT (branch-ω + CAT keep alignment).
+            let fixed_alignment = bso_on || partition_on || sample_cmixture;
             let (eff_align_branch, eff_align_node, eff_align_subtree) = if fixed_alignment {
                 if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
                     eprintln!("note: --branch-site-omega / --partition is fixed-alignment — disabling alignBranch/alignNode/alignSubtree (branch-length scaling stays)");
@@ -775,6 +880,7 @@ fn main() {
                 branch_site_omega: branch_site_omega_wire,
                 partition: partition_wire,
                 cat: cat_wire,
+                cmixture: cmixture_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

@@ -202,6 +202,21 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     §N7-CAT (CAT-Poisson FULL DP [reassign+α+profile] on 3 fixtures — the DP opens classes, K→5, z-map +
     profiles + α + BL **0.00e+0** — AND CAT-GTR [profile+ρ] 0.00e+0) + native-cli-parity N9-cat (binary
     `-m lg --sample-cat` byte-for-byte, 23/23 suite).  Only **cmixture** remains of the §A substitution owners.
+    **★ N7 TWELFTH SLICE — C-mixture / LG+C profile mixture (`-m lg-cN.json --sample-cmixture`) SHIPPED
+    (2026-10-16) — the §A substitution-owner family is now COMPLETE on the config-struct:** the IMMUTABLE
+    site-class profile mixture (`NativeRunConfig.cmixture`) — weights + per-class π^(c) + shared ρ, resampled by
+    the Holmes-Rubin block-Gibbs (weightGibbs(85)+profileGibbs(86)+exchGibbs(87)).  Brought the NEW native
+    MODEL-I/O sub-port `load_cmixture_model_file` (the `mixtureParamsFromRateMatrix` port: parses the
+    `{alphabet, mixture:[{weight,rootprob,subrate}]}` C-mixture JSON → per-class frequency = `rootprob`, shared
+    ρ = class-0's `gtr_params_from_rate_matrix` extraction; `model_spec` dispatches a `.json` file with a
+    `mixture` field here vs the codon loader) — the first BlockyRateMatrix model-file loader, reusable by the
+    deferred tkfdp/dynfield.  `main.rs` adds `--sample-cmixture`/`--weight-cmixture-{weights,profiles,exch}`/
+    `--no-cmixture-normalize`; FIXED-alignment + topology (reuses the generalized forcing).  Gated: engine-logsub
+    §N7-CMixture (the 3 block-Gibbs moves, synthetic-profile wire == runMCMC {cMixtureBlockGibbsPrior} **0.00e+0**
+    on 3 fixtures, final w/π^c/ρ + BL) + native-cli-parity N9-cmixture (binary `-m lg-c10.json --sample-cmixture`
+    byte-for-byte via the native loader == TS mixtureParamsFromRateMatrix, 24/24 suite).  **All 10 §A
+    substitution owners (GTR, GY94, RASER, MutSel, codon-site-ω, MutSel-sites, branch-ω, branch-site-ω,
+    partition, CAT, cmixture) are config-struct + native-binary bit-identical.**
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
