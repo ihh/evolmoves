@@ -71,7 +71,7 @@ function resolveModel(mod: Mod, model: string): { alphabet: string[]; q: Float64
 const WDEFAULT: number[] = [2, 3, 3, 3, 5, 0, 4];
 const WFLAGS = ['--weight-scale', '--weight-slide', '--weight-branch', '--weight-node', '--weight-align', '--weight-spr', '--weight-spra-pendant-mtm'];
 
-const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean; blPriorRate?: number; gammaK?: number; invariable?: boolean; gtr?: boolean; gtrExchW?: number }> = [
+const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean; blPriorRate?: number; gammaK?: number; invariable?: boolean; gtr?: boolean; gtrExchW?: number; raser?: boolean; raserSampleAlpha?: boolean }> = [
   {
     name: 'DNA-4 jc69 n=30 seed=7', model: 'jc69',
     newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
@@ -161,6 +161,21 @@ const CASES: Array<{ name: string; model: string; newick: string; rows: [string,
     rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
     n: 40, seed: 1010, gtr: true, gtrExchW: 1,
   },
+  {
+    // --sample-raser (RASER covarion ν on protein): base_q from the -m model, ν=1 fixed init + log-RW slide.
+    // treeScale+branchSlide only (weights) to match the §N7-RASER engine gate.
+    name: 'protein-4 LG --sample-raser n=50 seed=313', model: 'lg',
+    newick: '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;',
+    rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
+    n: 50, seed: 313, raser: true, weights: [1, 1, 0, 0, 0, 0, 0],
+  },
+  {
+    // --sample-raser --sample-raser-alpha (ν + Γ-shape α both sampled).
+    name: 'protein-4 LG --sample-raser --sample-raser-alpha n=40 seed=414', model: 'lg',
+    newick: '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;',
+    rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
+    n: 40, seed: 414, raser: true, raserSampleAlpha: true, weights: [1, 1, 0, 0, 0, 0, 0],
+  },
 ];
 
 describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (byte-for-byte Stockholm)', () => {
@@ -184,6 +199,7 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         if (cse.gammaK) wArgs.push('--gamma', String(cse.gammaK));
         if (cse.invariable) wArgs.push('--invariable');
         if (cse.gtr) { wArgs.push('--gtr'); if (cse.gtrExchW) wArgs.push('--weight-gtr-exch', String(cse.gtrExchW)); }
+        if (cse.raser) { wArgs.push('--sample-raser'); if (cse.raserSampleAlpha) wArgs.push('--sample-raser-alpha'); }
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
           '--iterations', String(cse.n), '--seed', String(cse.seed), ...wArgs]);
         const outNative = readFileSync(stoOut, 'utf8');
@@ -199,7 +215,25 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         // TS gtrParamsFromRateMatrix(model Q) (the binary computes its own Rust seed, so a byte-match proves
         // the Rust gtr_params_from_rate_matrix == TS byte-for-byte).  Else +I/+Γ+I ⇒ mix; +Γ-only ⇒ gamma; else base.
         let outJson: string;
-        if (cse.gtr) {
+        if (cse.raser) {
+          const { q: rq, pi: rpi } = resolveModel(mod!, cse.model);
+          const cfg = {
+            lambda: 0.05, mu: 0.06, r: 0.4, seed: cse.seed, n: cse.n,
+            w_tree_scale: w[0], w_branch_slide: w[1], w_align_branch: w[2], w_align_node: w[3],
+            w_align_subtree: w[4], w_prune_graft: w[5], w_reattach_mtm: w[6],
+            indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+            has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+            has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+            gtr: null, gy94: null,
+            raser: {
+              base_q: Array.from(rq), base_pi: Array.from(rpi), m: 4,
+              nu: 1.0, alpha: 1.0, sample_alpha: cse.raserSampleAlpha ?? false, sigma: 0.3,
+              w_nu: 1.0, w_alpha: cse.raserSampleAlpha ? 1.0 : 0.0,
+              nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
+            },
+          };
+          outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        } else if (cse.gtr) {
           const rm = denseRateMatrixFromJSON(buildBuiltInMatrix(cse.model as 'lg'));
           const { exchangeabilities, frequencies } = gtrParamsFromRateMatrix(rm);
           const cfg = {

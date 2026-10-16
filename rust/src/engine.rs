@@ -22803,6 +22803,7 @@ pub fn run_mcmc_minimal(
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
         gy94: None,
+        raser: None,
     })
 }
 
@@ -22851,6 +22852,10 @@ pub struct NativeRunConfig {
     // freqs (STANDARD_CODON_ORDER) + the ω/κ slide config.  `None` ⇒ no GY94.  Mutually exclusive with gtr
     // (the engine asserts n_sub_owners ≤ 1).
     pub gy94: Option<Gy94ModelWire>,
+    // RASER covarion/heterotachy owner (`--sample-raser`): the base DNA/protein Q/π + m hidden rate classes
+    // + ν/α (fixed init, no rng draw) + the ν/α slides.  `None` ⇒ no RASER.  Global scalars ⇒ composes with
+    // align/topology; mutually exclusive with the other substitution owners.
+    pub raser: Option<RaserModelWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -22874,6 +22879,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     };
     let gtr = cfg.gtr.map(|w| w.to_gtr_model());
     let gy94 = cfg.gy94.map(|w| w.to_gy94_model());
+    let raser = cfg.raser.map(|w| w.to_raser_model());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -22887,10 +22893,12 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
         0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "",
         sub, gtr, gy94, obs_table, None, false,
-        None, None, None, None, None, None, None, None, None, None, None, None, None,
+        // mixfrag, mixfrag_sample, RASER, mutsel, site_omega, branch_omega, branch_site_omega,
+        // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
+        None, None, raser, None, None, None, None, None, None, None, None, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
-    // (GTR's sampleInitial draws no rng — a fixed init from gtr_params_from_rate_matrix — so no phase here.)
+    // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
     if cfg.has_gamma {
         s.sample_initial_gamma_alpha(cfg.gamma_alpha_prior_rate);
     }
@@ -22957,6 +22965,7 @@ pub fn run_mcmc_minimal_mix(
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,
         gy94: None,
+        raser: None,
     })
 }
 

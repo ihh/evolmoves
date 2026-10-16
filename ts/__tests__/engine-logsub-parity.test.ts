@@ -4868,6 +4868,96 @@ describe('P2 §A0-Inc3b — RASER ν/α sampling == real runMCMC (treeScale+bran
   }
 });
 
+// §N7 native config-struct — RASER (--sample-raser) through engine_run_mcmc_native (the NativeRunConfig
+// `raser` field).  The §A0-Inc3b sibling driven via the ONE native payload instead of engine_move_chain's
+// positional raserJson — validating the config-struct path for the RASER covarion owner (ν/α fixed init,
+// NO rng draw, composes with treeScale+branchSlide).  Uses the fixed CASES fixtures (multi-residue columns
+// ⇒ ν identified) rather than simHistRaser.
+describe('§N7 native config-struct — engine_run_mcmc_native(RASER --sample-raser) == runMCMC {raserPrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 2718, N = 120, M = 4, ALPHA0 = 0.5;
+  for (const sampleAlpha of [false, true]) {
+    for (const cse of CASES) {
+      test(`${cse.name} (sampleAlpha=${sampleAlpha}): treeScale+branchSlide+nuSlide[+alphaSlide] via config-struct matches runMCMC`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const base: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms: [raserPrior(base, { gammaK: M, gammaAlpha: ALPHA0, sampleAlpha, nuWeight: 1, alphaWeight: sampleAlpha ? 1 : 0 })],
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+
+        const { q, pi } = qFlatAndPi(rm);
+        const cfg = {
+          lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+          w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null,
+          raser: {
+            base_q: Array.from(q), base_pi: Array.from(pi), m: M,
+            nu: 1.0, alpha: ALPHA0, sample_alpha: sampleAlpha, sigma: 0.3,
+            w_nu: 1.0, w_alpha: sampleAlpha ? 1.0 : 0.0,
+            nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
+          },
+        };
+        const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_raser: [number, number] | null;
+        };
+        expect(out.trace.length).toBe(N);
+
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nNu = 0, nAlpha = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          const mt = out.trace[i].move_type;
+          if (mt === 59) nNu++; else if (mt === 60) nAlpha++;
+        }
+        const tsNu = (result.finalExtra.get('raser.nu')!.value as number[])[0];
+        const tsAlpha = sampleAlpha ? (result.finalExtra.get('raser.gammaAlpha')!.value as number[])[0] : ALPHA0;
+        const maxParam = Math.max(Math.abs(out.final_raser![0] - tsNu), sampleAlpha ? Math.abs(out.final_raser![1] - tsAlpha) : 0);
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0;
+        for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+
+        // eslint-disable-next-line no-console
+        console.log(`[engine-native-raser ${cse.name} α=${sampleAlpha}] N=${N} nu=${nNu} alpha=${nAlpha} ` +
+          `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} (ν,α)=(${out.final_raser![0].toFixed(3)},${out.final_raser![1].toFixed(3)})`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(maxParam).toBe(0);     // final ν (+α) bit-identical through the config-struct
+        expect(maxBL).toBe(0);
+        expect(nNu).toBeGreaterThan(0);
+        // Non-vacuity: ν moved off the fixed start (1.0).
+        expect(Math.abs(out.final_raser![0] - 1.0)).toBeGreaterThan(1e-6);
+      });
+    }
+  }
+});
+
 // §A0 CROSS-FAMILY (owner ⊗ indel ⊗ bl) — a RASER(owner) + sample-indel + bl-prior chain.  This
 // exercises TWO cross-family prior-sum-order residuals the single-family §A0/§29 gates never hit:
 //   (1) owner ⊗ indel — the indel slide's accept must carry the (constant) RASER prior as the

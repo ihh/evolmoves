@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, NativeRunConfig};
+use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, NativeRunConfig, RaserModelWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -119,6 +119,26 @@ enum Cmd {
         /// Selection weight of the GY94 κ slide (with --sample-gy-kappa).
         #[arg(long = "weight-gy-kappa", default_value_t = 1.0)]
         weight_gy_kappa: f64,
+        /// Sample the RASER covarion/heterotachy switching rate ν (m hidden rate classes, Penn et al. 2008).
+        /// DNA/protein; ν starts fixed at 1 (no rng draw) + log-RW slide.  Composes with alignment/topology
+        /// (global scalar); mutually exclusive with the other substitution owners and with +Γ/+I.
+        #[arg(long = "sample-raser", default_value_t = false)]
+        sample_raser: bool,
+        /// RASER hidden rate-class count m (with --sample-raser).
+        #[arg(long = "raser-classes", default_value_t = 4)]
+        raser_classes: usize,
+        /// RASER initial Γ shape α for the per-class rate grid (with --sample-raser).
+        #[arg(long = "raser-alpha", default_value_t = 1.0)]
+        raser_alpha: f64,
+        /// Also sample the RASER Γ shape α (with --sample-raser).
+        #[arg(long = "sample-raser-alpha", default_value_t = false)]
+        sample_raser_alpha: bool,
+        /// Selection weight of the RASER ν slide (with --sample-raser).
+        #[arg(long = "weight-raser-nu", default_value_t = 1.0)]
+        weight_raser_nu: f64,
+        /// Selection weight of the RASER α slide (with --sample-raser-alpha).
+        #[arg(long = "weight-raser-alpha", default_value_t = 1.0)]
+        weight_raser_alpha: f64,
     },
 }
 
@@ -208,6 +228,7 @@ fn main() {
             bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
             sample_gy_omega, sample_gy_kappa, weight_gy_omega, weight_gy_kappa,
+            sample_raser, raser_classes, raser_alpha, sample_raser_alpha, weight_raser_nu, weight_raser_alpha,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -257,6 +278,27 @@ fn main() {
                 die("a codon model (-m <codon.json>) requires a codon substitution factor (e.g. --sample-gy-omega); \
                      the standalone fixed-codon-Q native path is not yet ported".into());
             }
+            // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
+            if [gtr, sample_gy_omega, sample_raser].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser) may be set".into());
+            }
+            // GY94 / RASER own a SINGLE-CLASS substitution factor (they assert a trivial sub.mix) ⇒ incompatible
+            // with +Γ/+I (the engine would panic).  GTR folds +Γ/+I, so it composes.
+            if (sample_gy_omega || sample_raser) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            }
+            // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
+            // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
+            let raser_wire = if sample_raser {
+                Some(RaserModelWire {
+                    base_q: q.clone(), base_pi: pi.clone(), m: raser_classes,
+                    nu: 1.0, alpha: raser_alpha, sample_alpha: sample_raser_alpha, sigma: 0.3,
+                    w_nu: weight_raser_nu, w_alpha: if sample_raser_alpha { weight_raser_alpha } else { 0.0 },
+                    nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
+                })
+            } else {
+                None
+            };
             let out = run_mcmc_native(&parsed.history, &q, &pi, NativeRunConfig {
                 lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
                 w_tree_scale: weight_scale, w_branch_slide: weight_slide, w_align_branch: weight_branch,
@@ -268,6 +310,7 @@ fn main() {
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                 gtr: gtr_wire,
                 gy94: gy94_wire,
+                raser: raser_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
