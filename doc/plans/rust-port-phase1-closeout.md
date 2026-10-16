@@ -97,10 +97,24 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     4/6/8-taxon × DNA/protein (non-vacuous) + native-cli-parity 2 `--gtr` cases byte-for-byte (the binary's
     Rust seed == TS `gtrParamsFromRateMatrix` byte-for-byte).  Existing §N7 +Γ/+I (9/9) + native-cli-parity
     (now 13/13) stay 0.00e+0 through the reroute.
+    **★ N7 FOURTH SLICE — GY94 codon (`-m <codon.json> --sample-gy-omega`) SHIPPED (2026-10-15, GY94-a `1d188d72`
+    engine config-struct + GY94-b `93083cb8` native codon path):** the second substitution OWNER on the
+    config-struct (`NativeRunConfig.gy94`), and the first CODON family — so it brought the shared codon infra:
+    io.rs `parse_tree_and_msa` generalized to a FIXED-WIDTH tokenizer (`tokenize_fixed_width`, single-char
+    reduces exactly), a `-m <codon.json>` model-JSON loader (`load_codon_model_file`: 61 codon freqs +
+    STANDARD_CODON_ORDER assert), the `--sample-gy-omega`/`--sample-gy-kappa` flags, and the codon/factor-required
+    refusal.  **Two REAL codon-only bugs fixed** (uncaught by the single-char N1/N2 gates): (1) `is_gap_token` — a
+    full-gap codon `---` is NOT a gap but present-undecodable (TS `isGap(c)=c===gapChar`, single char), like `*`;
+    (2) `history_to_stockholm` must WIDTH-MATCH gap/wild columns (`---`/`***`) to the token width.  Gated:
+    engine-logsub §N7-GY94 (config-struct ω/κ chain == runMCMC {goldmanYangKaKs} 0.00e+0 on codon-4/6/8) +
+    engine-io-parity N1-codon/N2-codon (tokenizer + writer == TS, incl `---`/`***`) + native-cli-parity N9-codon
+    (binary byte-for-byte).  **★ The codon tokenizer + model-JSON loader now UNBLOCK every codon-based plugin**
+    (MutSel, codon-site-ω, branch-ω, branch-site-ω, MutSel-sites — all `-m <codon.json>` + a `NativeRunConfig`
+    field).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
-    a gate, the GTR pattern):** codon/GY94 (needs a codon-model JSON loader + 61-codon alphabet in `model_spec`),
-    the §A substitution-axis plugins (9 fixed-init families), Mode-2 tree-priors + clocks + dated moves (state
-    transport), the cluster/MixDom/trait families — then N4 (registries) + N5 (clap over the full options-spec:
+    a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
+    cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
+    MixDom/trait families — then N4 (registries) + N5 (clap over the full options-spec:
     `coerceOption`/negation-booleans/`parseOptions`) + N6 (`validateComposition` + Electric-Monk precondition +
     kappa-range/α-prior guards; the gate that selects/orders terms + emits the exact refusal stderr/exit-1).  The
     config-assembly family maps (flag→wire→init→exclusivity→gate for EVERY family) are in
