@@ -22805,6 +22805,7 @@ pub fn run_mcmc_minimal(
         gy94: None,
         raser: None,
         mutsel: None,
+        site_omega: None,
     })
 }
 
@@ -22861,6 +22862,11 @@ pub struct NativeRunConfig {
     // no rng draw) + HKY κ + nucleotide freqs + the fitness/κ slides.  `None` ⇒ no MutSel.  Mutually exclusive
     // with the other substitution owners; FIXED alignment.
     pub mutsel: Option<MutSelModelWire>,
+    // codon-site-ω (FUBAR) owner (`--sample-site-omega`): a per-column ω-class over a FIXED GY94 ω-grid +
+    // conjugate Dirichlet weights + per-column z-map (empty init, no rng draw) + the two Gibbs ops
+    // (reassign + weight).  `None` ⇒ no site-ω.  CODON owner (mutually exclusive with the others); FIXED
+    // alignment (z is column-keyed).
+    pub site_omega: Option<SiteOmegaWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -22886,6 +22892,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let gy94 = cfg.gy94.map(|w| w.to_gy94_model());
     let raser = cfg.raser.map(|w| w.to_raser_model());
     let mutsel = cfg.mutsel.map(|w| w.to_mutsel_model());
+    let site_omega = cfg.site_omega.map(|w| w.to_resident());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -22901,7 +22908,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, None, false,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        None, None, raser, mutsel, None, None, None, None, None, None, None, None, None,
+        None, None, raser, mutsel, site_omega, None, None, None, None, None, None, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
@@ -22973,6 +22980,7 @@ pub fn run_mcmc_minimal_mix(
         gy94: None,
         raser: None,
         mutsel: None,
+        site_omega: None,
     })
 }
 

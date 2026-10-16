@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, MutSelModelWire, NativeRunConfig, RaserModelWire};
+use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, MutSelModelWire, NativeRunConfig, RaserModelWire, SiteOmegaWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -165,7 +165,38 @@ enum Cmd {
         /// Selection weight of the MutSel κ slide (with --sample-mutsel-kappa).
         #[arg(long = "weight-mutsel-kappa", default_value_t = 1.0)]
         weight_mutsel_kappa: f64,
+        /// Detect per-site positive selection: a codon site-ω mixture (FUBAR/M8).  Each column is assigned to
+        /// one of a FIXED GY94 ω-grid; the grid weights are a conjugate Dirichlet Gibbs draw.  Requires a
+        /// codon model (`-m <codon.json>`); FIXED alignment.  Mutually exclusive with the other owners.
+        #[arg(long = "sample-site-omega", default_value_t = false)]
+        sample_site_omega: bool,
+        /// Number of ω-grid cells G (with --sample-site-omega; G−1 values in (0,1] plus a cell at ω=2).
+        #[arg(long = "site-omega-classes", default_value_t = 4)]
+        site_omega_classes: usize,
+        /// Explicit comma-separated fixed ω-grid (with --sample-site-omega), overriding --site-omega-classes.
+        #[arg(long = "site-omega-grid")]
+        site_omega_grid: Option<String>,
+        /// Symmetric Dirichlet concentration δ on the ω-grid weights (with --sample-site-omega).
+        #[arg(long = "site-omega-conc", default_value_t = 1.0)]
+        site_omega_conc: f64,
+        /// Selection weight of the per-site ω-class reassignment Gibbs sweep (with --sample-site-omega).
+        #[arg(long = "weight-site-omega-reassign", default_value_t = 1.0)]
+        weight_site_omega_reassign: f64,
+        /// Selection weight of the conjugate grid-weight Gibbs draw (with --sample-site-omega).
+        #[arg(long = "weight-site-omega-weights", default_value_t = 1.0)]
+        weight_site_omega_weights: f64,
     },
+}
+
+/// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
+/// 0.9·i/(G−1)) plus a positive-selection cell ω=2.  G≤1 ⇒ [1.0].  Pure f64 arithmetic ⇒ IEEE-identical.
+fn default_omega_grid(g: usize) -> Vec<f64> {
+    if g <= 1 {
+        return vec![1.0];
+    }
+    let mut grid: Vec<f64> = (0..g - 1).map(|i| 0.1 + (0.9 * i as f64) / (g - 1) as f64).collect();
+    grid.push(2.0);
+    grid
 }
 
 /// Resolve a model name → (alphabet in the generator's index order, q_row_major, pi).  N9 slice:
@@ -282,6 +313,8 @@ fn main() {
             sample_raser, raser_classes, raser_alpha, sample_raser_alpha, weight_raser_nu, weight_raser_alpha,
             sample_mutsel, sample_mutsel_kappa, mutsel_kappa, mutsel_fitness_sd, mutsel_nuc_freqs, mutsel_fitness,
             weight_mutsel_fitness, weight_mutsel_kappa,
+            sample_site_omega, site_omega_classes, site_omega_grid, site_omega_conc,
+            weight_site_omega_reassign, weight_site_omega_weights,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -361,18 +394,18 @@ fn main() {
                 None
             };
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() {
-                die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega or \
-                     --sample-mutsel); the standalone fixed-codon-Q native path is not yet ported".into());
+            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega {
+                die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
+                     --sample-mutsel or --sample-site-omega); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega) may be set".into());
             }
-            // GY94 / RASER / MutSel own a SINGLE-CLASS substitution factor (they assert a trivial sub.mix) ⇒
-            // incompatible with +Γ/+I (the engine would panic).  GTR folds +Γ/+I, so it composes.
-            if (sample_gy_omega || sample_raser || sample_mutsel) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            // GY94 / RASER / MutSel / site-ω own a SINGLE-CLASS substitution factor (they assert a trivial
+            // sub.mix) ⇒ incompatible with +Γ/+I (the engine would panic).  GTR folds +Γ/+I, so it composes.
+            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega are single-class substitution owners — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -382,6 +415,37 @@ fn main() {
                     nu: 1.0, alpha: raser_alpha, sample_alpha: sample_raser_alpha, sigma: 0.3,
                     w_nu: weight_raser_nu, w_alpha: if sample_raser_alpha { weight_raser_alpha } else { 0.0 },
                     nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
+                })
+            } else {
+                None
+            };
+            // codon-site-ω (--sample-site-omega): a per-column ω-class over a FIXED GY94 ω-grid.  grid =
+            // --site-omega-grid csv OR default_omega_grid(--site-omega-classes); κ fixed 2 (codonSiteOmegaPrior
+            // default, not a CLI flag); codon_freqs = the -m model eqm (pi); δ=--site-omega-conc, both Gibbs
+            // weights default 1; z-map empty, weights uniform 1/G.  leaf_names = the parsed node→name map (the
+            // coord-key name-primary canonicalization — matches TS buildClusterContext on the same history).
+            let site_omega_wire = if sample_site_omega {
+                if !is_codon {
+                    die("--sample-site-omega requires a codon model (-m <codon.json> with 61 sense codons)".into());
+                }
+                let grid: Vec<f64> = match &site_omega_grid {
+                    Some(s) => {
+                        let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                        if v.is_empty() || v.iter().any(|&w| !(w >= 0.0) || !w.is_finite()) {
+                            die(format!("--site-omega-grid must be comma-separated finite ω ≥ 0, got '{s}'"));
+                        }
+                        v
+                    }
+                    None => default_omega_grid(site_omega_classes),
+                };
+                let g = grid.len();
+                let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+                Some(SiteOmegaWire {
+                    grid_omegas: grid, kappa: 2.0, codon_freqs: pi.clone(), normalize: true,
+                    z_map: Vec::new(), weights: vec![1.0 / g as f64; g], delta: site_omega_conc,
+                    leaf_names, w_reassign: weight_site_omega_reassign, w_weight: weight_site_omega_weights,
+                    subsample: 1.0,
                 })
             } else {
                 None
@@ -399,6 +463,7 @@ fn main() {
                 gy94: gy94_wire,
                 raser: raser_wire,
                 mutsel: mutsel_wire,
+                site_omega: site_omega_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

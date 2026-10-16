@@ -7,7 +7,9 @@ config-assembly increments (each = a `NativeRunConfig` field + main.rs flags + a
 SHIPPED so far via this map: GTR (--gtr) + the `NativeRunConfig`/`run_mcmc_native` config-struct (55702296);
 GY94 (-m codon.json --sample-gy-omega) + the shared codon infra (tokenizer, model-JSON loader); RASER
 (--sample-raser[-alpha]); MutSel (-m codon.json --sample-mutsel, aa+codon fitness, nuc_freqs_from_codon_eqm
-default); earlier: base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
+default); codon-site-ω / FUBAR (-m codon.json --sample-site-omega — the first per-column-MIXTURE owner, with
+the leaf_names coord-key canonicalization + the two Gibbs ops; the §A3 template for the other per-column
+families); earlier: base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
 sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /
 mixture-conflict / codon-factor guards + double-gate (engine-logsub §N7-X 0.00e+0 + native-cli-parity binary).
 

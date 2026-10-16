@@ -6810,6 +6810,107 @@ describe('§N7 native config-struct — engine_run_mcmc_native(MutSel --sample-m
   }
 });
 
+// §N7 native config-struct — codon-site-ω (--sample-site-omega) through engine_run_mcmc_native (the
+// NativeRunConfig `site_omega` field).  The §A0-CodonSiteω-C sibling driven via the ONE native payload
+// instead of engine_move_chain's positional siteOmegaJson — validating the config-struct path for the
+// FUBAR codon owner (per-column ω-class over a FIXED GY94 ω-grid, z-map empty init + uniform weights, NO
+// rng draw in sampleInitial; the two Gibbs ops reassign + weight).  Final z-map + weights + BL bit-identical.
+describe('§N7 native config-struct — engine_run_mcmc_native(codon-site-ω --sample-site-omega) == runMCMC {codonSiteOmegaPrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS, N = 40, SEED = 313;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: treeScale+branchSlide+reassignGibbs+weightGibbs via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const grid4 = defaultOmegaGrid(4);
+      const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [codonSiteOmegaPrior({ omegaGrid: grid4, kappa: KAP, codonFreqs: NUC, reassignWeight: 1, weightUpdateWeight: 1 })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(base.sub);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null,
+        site_omega: {
+          grid_omegas: grid4, kappa: KAP, codon_freqs: NUC, normalize: true,
+          z_map: [], weights: new Array(4).fill(0.25), delta: 1,
+          leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+          w_reassign: 1, w_weight: 1, subsample: 1,
+        },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_site_omega: [[string, number][], number[]] | null;
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nReassign = 0, nWeight = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 65) nReassign++; else if (mt === 66) nWeight++;
+      }
+      const tsZ = result.finalExtra.get(SITE_OMEGA_CLASS_SLOT)!.value as Map<string, string>;
+      const engZ = new Map<string, number>(out.final_site_omega![0]);
+      let zMismatch = 0;
+      const allKeys = new Set<string>([...tsZ.keys(), ...engZ.keys()]);
+      for (const k of allKeys) {
+        const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+        const ev = engZ.has(k) ? engZ.get(k)! : 0;
+        if (tv !== ev) zMismatch++;
+      }
+      const tsW = result.finalExtra.get(SITE_OMEGA_WEIGHT_SLOT)!.value as number[];
+      let maxW = 0;
+      for (let i = 0; i < 4; i++) maxW = Math.max(maxW, Math.abs(out.final_site_omega![1][i] - tsW[i]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      let wMoved = 0;
+      for (let i = 0; i < 4; i++) wMoved += Math.abs(out.final_site_omega![1][i] - 0.25);
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-site-omega ${cse.name}] N=${N} reassign=${nReassign} weight=${nWeight} ` +
+        `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMismatch=${zMismatch} maxWΔ=${maxW.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(zMismatch).toBe(0);    // final ω-class assignment bit-identical through the config-struct
+      expect(maxW).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(nReassign).toBeGreaterThan(0);
+      expect(nWeight).toBeGreaterThan(0);
+      expect(engZ.size).toBeGreaterThan(0);
+      expect(wMoved).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
 // §X2 (GY94 × minimal env) — closes the adversarial-review coverage gap: reattachMtm under the F2.10
 // minimal-realign envelope with a CODON (GY94) factor-override.  This is the DISTINCT decoupling branch the
 // DNA/protein §X2 gate can't reach: GY94 ⇒ `use_fast_logsub=false` (factor override), AND minimal ⇒

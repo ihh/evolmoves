@@ -125,6 +125,18 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     binary byte-for-byte).  The full engine-logsub-parity backstop stays green (the config-struct reroute +
     additive `raser`/`mutsel` fields are bit-neutral: `#[serde(default)]` ⇒ `None` when absent ⇒ the shims +
     every engine_move_chain gate unchanged).
+    **★ N7 SIXTH SLICE — codon-site-ω / FUBAR (`-m <codon.json> --sample-site-omega`) SHIPPED (2026-10-15):**
+    the FIRST per-column-MIXTURE owner on the config-struct (`NativeRunConfig.site_omega`) — the §A3 FUBAR
+    template the other per-column families (branch-site-ω / MutSel-sites / CAT / cmixture / partition) follow.
+    A per-column ω-class over a FIXED GY94 ω-grid + conjugate Dirichlet weights + per-column z-map (empty init,
+    NO rng draw) + the two Gibbs ops (reassign + weight).  `main.rs` ports `default_omega_grid` (byte-identical
+    to TS `defaultOmegaGrid`) + `--site-omega-classes`/`--site-omega-grid`/`--site-omega-conc`/weights; κ fixed
+    at 2 (the `codonSiteOmegaPrior` default, not a CLI flag).  **New wrinkle vs the scalar owners: the coord-key
+    name-primary canonicalization** — the SiteOmegaWire carries `leaf_names` (node→name), built in the binary
+    from `parsed.node_names`, so the z-map keys match TS `buildClusterContext` on the same history.  Gated:
+    engine-logsub §N7-SiteOmega (z-map + weights + BL config-struct chain == runMCMC {codonSiteOmegaPrior}
+    **0.00e+0** on codon-4/6/8, reassign + weight fire, z populated, weights off uniform) + native-cli-parity
+    N9-codon-site-omega (binary `--sample-site-omega` byte-for-byte).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
