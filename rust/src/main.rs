@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, run_mcmc_native, BranchOmegaWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, RaserModelWire, SiteOmegaWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -227,6 +227,21 @@ enum Cmd {
         /// Selection weight of the branch-ω per-class ω slides (with --branch-omega).
         #[arg(long = "weight-branch-omega", default_value_t = 1.0)]
         weight_branch_omega: f64,
+        /// Detect positive selection at SPECIFIC SITES on a LINEAGE (Yang-Nielsen branch-site model A): a
+        /// comma-separated FOREGROUND clade; a 4-class site×branch ω mixture (ω0/1/ω2≥1).  Requires a codon
+        /// model (`-m <codon.json>`).  FIXED alignment + FIXED topology (both move families forced off; the
+        /// moving-alignment variant is deferred).  Mutually exclusive with the other substitution owners.
+        #[arg(long = "branch-site-omega")]
+        branch_site_omega: Option<String>,
+        /// branch-site-ω foreground scope: 'stem' (default) | 'clade'.  With --branch-site-omega.
+        #[arg(long = "branch-site-omega-mode", default_value = "stem")]
+        branch_site_omega_mode: String,
+        /// branch-site-ω transition/transversion ratio κ (held fixed; with --branch-site-omega).
+        #[arg(long = "branch-site-omega-kappa", default_value_t = 2.0)]
+        branch_site_omega_kappa: f64,
+        /// Selection weight of each branch-site-ω slide (ω0 and ω2; with --branch-site-omega).
+        #[arg(long = "weight-branch-site-omega", default_value_t = 1.0)]
+        weight_branch_site_omega: f64,
     },
 }
 
@@ -360,6 +375,7 @@ fn main() {
             sample_mutsel_sites, mutsel_sites_kappa, mutsel_sites_fitness_sd, mutsel_sites_conc,
             mutsel_sites_nuc_freqs, weight_mutsel_sites_fitness, weight_mutsel_sites_reassign, weight_mutsel_sites_weights,
             branch_omega, branch_omega_mode, branch_omega_kappa, weight_branch_omega,
+            branch_site_omega, branch_site_omega_mode, branch_site_omega_kappa, weight_branch_site_omega,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -440,19 +456,20 @@ fn main() {
             };
             let mss_on = sample_mutsel_sites >= 1;
             let branch_omega_on = branch_omega.is_some();
+            let bso_on = branch_site_omega.is_some();
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on {
+            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on {
                 die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
-                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites or --branch-omega); the standalone fixed-codon-Q native path is not yet ported".into());
+                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega or --branch-site-omega); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega) may be set".into());
             }
-            // GY94 / RASER / MutSel / site-ω / MutSel-sites / branch-ω own a SINGLE-CLASS substitution factor
-            // (they assert a trivial sub.mix) ⇒ incompatible with +Γ/+I (the engine would panic).  GTR folds +Γ/+I.
-            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            // GY94 / RASER / MutSel / site-ω / MutSel-sites / branch-ω / branch-site-ω own a SINGLE-CLASS
+            // substitution factor (they assert a trivial sub.mix) ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
+            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega are single-class substitution owners — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -562,21 +579,69 @@ fn main() {
             } else {
                 None
             };
-            // branch-ω is FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to the start
-            // topology) — force the topology movers OFF (matches the TS plugin's disablesMoves; alignment +
-            // branch-length moves stay).  Warn if the user explicitly asked for a topology mover.
-            let (eff_reattach_mtm, eff_prune_graft) = if branch_omega_on {
+            // branch-site-ω (--branch-site-omega "A,B"): the site×branch 4-class mixture.  Reuses the SAME
+            // foreground resolver as branch-ω; per-column z-map (empty init) + Dir(δ=1) weights[4] + ω0/ω2
+            // (init [0.4,2.0] — TS hardcodes) per-class log-RW σ=0.3, ω0/ω2~Gamma(1,1).  FIXED alignment
+            // (moving deferred-by-name) + FIXED topology.  leaf_names for the coord-key canonicalization.
+            let branch_site_omega_wire = if let Some(ref taxa_str) = branch_site_omega {
+                if !is_codon {
+                    die("--branch-site-omega requires a codon model (-m <codon.json> with 61 sense codons)".into());
+                }
+                let fg_taxa: Vec<&str> = taxa_str.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
+                if fg_taxa.is_empty() {
+                    die("--branch-site-omega needs at least one foreground taxon name".into());
+                }
+                let clade_mode = match branch_site_omega_mode.as_str() {
+                    "stem" => false,
+                    "clade" => true,
+                    other => die(format!("--branch-site-omega-mode must be 'stem' or 'clade', got '{other}'")),
+                };
+                let leaf_ids: Vec<u32> = fg_taxa.iter().map(|&t| {
+                    match parsed.node_names.iter().position(|n| n == t) {
+                        Some(i) => i as u32,
+                        None => die(format!("--branch-site-omega: foreground taxon '{t}' not found in the tree")),
+                    }
+                }).collect();
+                let fg_set = branch_omega_foreground_set(&parsed.history, &leaf_ids, clade_mode)
+                    .unwrap_or_else(|e| die(e));
+                let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+                Some(BranchSiteOmegaWire {
+                    kappa: branch_site_omega_kappa, codon_freqs: pi.clone(), normalize: true, fg_set,
+                    omega0: 0.4, omega2: 2.0, z_map: Vec::new(), weights: vec![0.25; 4], delta: 1.0,
+                    omega0_shape: 1.0, omega0_rate: 1.0, omega2_shape: 1.0, omega2_rate: 1.0, leaf_names,
+                    sigma0: 0.3, sigma2: 0.3, w_reassign: 1.0, w_weight: 1.0,
+                    w_omega0: weight_branch_site_omega, w_omega2: weight_branch_site_omega, subsample: 1.0, moving: false,
+                })
+            } else {
+                None
+            };
+            // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
+            // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
+            // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
+            // moving-alignment variant is deferred) ⇒ additionally zero the realign moves.  branch-ω KEEPS
+            // alignment.  Warn if the user explicitly asked for a now-disabled mover.
+            let fixed_topology = branch_omega_on || bso_on;
+            let (eff_reattach_mtm, eff_prune_graft) = if fixed_topology {
                 if weight_spra_pendant_mtm > 0.0 || weight_spr > 0.0 {
-                    eprintln!("note: --branch-omega is fixed-topology — disabling reattachMtm/pruneGraft (branch-length + alignment moves stay)");
+                    eprintln!("note: --branch-omega / --branch-site-omega is fixed-topology — disabling reattachMtm/pruneGraft");
                 }
                 (0.0, 0.0)
             } else {
                 (weight_spra_pendant_mtm, weight_spr)
             };
+            let (eff_align_branch, eff_align_node, eff_align_subtree) = if bso_on {
+                if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
+                    eprintln!("note: --branch-site-omega is fixed-alignment — disabling alignBranch/alignNode/alignSubtree (branch-length scaling stays)");
+                }
+                (0.0, 0.0, 0.0)
+            } else {
+                (weight_branch, weight_node, weight_align)
+            };
             let out = run_mcmc_native(&parsed.history, &q, &pi, NativeRunConfig {
                 lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
-                w_tree_scale: weight_scale, w_branch_slide: weight_slide, w_align_branch: weight_branch,
-                w_align_node: weight_node, w_align_subtree: weight_align, w_prune_graft: eff_prune_graft,
+                w_tree_scale: weight_scale, w_branch_slide: weight_slide, w_align_branch: eff_align_branch,
+                w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
                 w_reattach_mtm: eff_reattach_mtm,
                 indel_prior_h: indel_h, w_indel_kappa: weight_indel_kappa, w_indel_rate: weight_indel_rate,
                 w_indel_r: weight_indel_r, bl_prior_rate,
@@ -589,6 +654,7 @@ fn main() {
                 site_omega: site_omega_wire,
                 mutsel_sites: mutsel_sites_wire,
                 branch_omega: branch_omega_wire,
+                branch_site_omega: branch_site_omega_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

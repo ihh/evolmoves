@@ -12,7 +12,10 @@ the leaf_names coord-key canonicalization + the two Gibbs ops; the §A3 template
 families); MutSel-sites / MutSel-CAT (-m codon.json --sample-mutsel-sites K — the second per-column-mixture
 owner: K sampled 20-aa fitness profiles + reassign/weight/fitness ops); branch-ω / PAML two-ratio
 (-m codon.json --branch-omega "A,B" — first per-BRANCH owner + the NEW native foreground-clade resolver
-engine::branch_omega_foreground_set [mrca/stem/clade vs canonical_root], topology forced off); earlier:
+engine::branch_omega_foreground_set [mrca/stem/clade vs canonical_root], topology forced off); branch-site-ω
+/ Yang-Nielsen model A (-m codon.json --branch-site-omega "A,B" — first two-plugin composition: site-ω z-map ×
+branch-ω fg dispatch, REUSES the fg resolver; fixed-align[moving deferred]+topology ⇒ both move families
+forced off); earlier:
 base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
 sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /
 mixture-conflict / codon-factor guards + double-gate (engine-logsub §N7-X 0.00e+0 + native-cli-parity binary).

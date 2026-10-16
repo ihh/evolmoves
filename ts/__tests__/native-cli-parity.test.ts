@@ -633,3 +633,77 @@ describe('N9-codon-branch-omega: native -m ecm-rest.json --branch-omega A,B == v
     });
   });
 });
+
+// N9-codon-branch-site-omega (Yang-Nielsen model A): the native binary `-m <codon.json>
+// --branch-site-omega A,B` END-TO-END == the via-wasm engine_run_mcmc_native pipeline (byte-for-byte
+// Stockholm).  Exercises the codon loader, 3-char tokenizer, the SHARED native foreground-clade resolver,
+// the BranchSiteOmegaWire build (4-class site×branch, [ω0,ω2]=[0.4,2.0], κ=2, z-map empty), the four moves
+// (reassign + weight + ω0 + ω2 slides), and the FIXED alignment+topology forcing (all realign/topology
+// movers off — moving=false).  treeScale+branchSlide + the 4 branch-site moves only.
+describe('N9-codon-branch-site-omega: native -m ecm-rest.json --branch-site-omega A,B == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ecmPath = join(__dirname, '__data__', 'ecm-rest.json');
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm)
+    && existsSync(BIN) && existsSync(ecmPath);
+  (ready ? describe : describe.skip)('native binary + wasm + ecm-rest.json present', () => {
+    const ecm = JSON.parse(readFileSync(ecmPath, 'utf8')) as { alphabet: string[]; rootprob: Record<string, number> };
+    const alphabet = ecm.alphabet;
+    const freqs = alphabet.map((c) => ecm.rootprob[c]);
+    const newick = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
+    const codonRows: [string, string][] = [
+      ['A', 'TTTGGGAAACCCGAT'], ['B', 'TTCGGAAAGCCCGAC'], ['C', 'TTAGGGAATCCGGAT'], ['D', 'CTTGGGAAACCAGAA'],
+    ];
+    const SEED = 717, N = 40;
+    test('codon-4 branch-site-ω chain (treeScale+branchSlide+reassign+weight+ω0+ω2, foreground A,B stem)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'evm-bso-'));
+      const stoIn = join(dir, 'in.sto');
+      const stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+        '--weight-scale', '1', '--weight-slide', '1', '--branch-site-omega', 'A,B']);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const hTs = parseTreeAndMSA(newick, new Map(codonRows), alphabet, '-', undefined, (r) => tokenizeCodonRow(r)).history;
+      const root = canonicalRoot(hTs.tree);
+      const leafSet = resolveClades([{ taxa: ['A', 'B'] }], hTs)[0];
+      const fgPairs = [...foregroundBranchSet(leafSet, hTs.tree, root, 'stem')].map((bk) => parseBranch(bk) as [number, number]);
+      const cfg = {
+        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        // all realign/topology movers off (the native binary forces them off for branch-site-ω fixed-align+topo).
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null, branch_omega: null,
+        branch_site_omega: {
+          kappa: 2, codon_freqs: freqs, normalize: true, fg_set: fgPairs, omega0: 0.4, omega2: 2.0,
+          z_map: [], weights: [0.25, 0.25, 0.25, 0.25], delta: 1,
+          omega0_shape: 1, omega0_rate: 1, omega2_shape: 1, omega2_rate: 1,
+          leaf_names: [...hTs.nodeName.nodeToName.entries()],
+          sigma0: 0.3, sigma2: 0.3, w_reassign: 1, w_weight: 1, w_omega0: 1, w_omega2: 1, subsample: 1, moving: false,
+        },
+      };
+      const dummyQ = new Float64Array(alphabet.length * alphabet.length);
+      const pi = Float64Array.from(freqs);
+      const outJson = mod!.engine_run_mcmc_native!(histJson, dummyQ, pi, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const maxId = Math.max(...GetTreeNodes(hTs.tree));
+      const names = new Array<string>(maxId + 1).fill('');
+      for (const [id, name] of hTs.nodeName.nodeToName) if (id <= maxId) names[id] = name;
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(alphabet), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+
+      expect(outNative).toBe(outRef);   // byte-for-byte
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    });
+  });
+});

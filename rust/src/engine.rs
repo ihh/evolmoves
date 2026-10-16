@@ -22886,6 +22886,7 @@ pub fn run_mcmc_minimal(
         site_omega: None,
         mutsel_sites: None,
         branch_omega: None,
+        branch_site_omega: None,
     })
 }
 
@@ -22957,6 +22958,11 @@ pub struct NativeRunConfig {
     // per-class log-RW slides.  `fg_set` is the resolved foreground branch pairs.  `None` ⇒ no branch-ω.
     // CODON owner (mutually exclusive); FIXED topology (z is topology-keyed via the fg clade).
     pub branch_omega: Option<BranchOmegaWire>,
+    // branch-SITE ω (Yang-Nielsen model A) owner (`--branch-site-omega`): the site×branch 4-class mixture —
+    // a per-COLUMN class (z-map) × a per-BRANCH foreground dispatch (fg_set), three GY94 generators Q(ω0)/
+    // Q(1)/Q(ω2).  reassign + weight Gibbs + ω0/ω2 slides.  `None` ⇒ no branch-site-ω.  CODON owner (mutually
+    // exclusive); FIXED alignment (moving deferred) + FIXED topology (both z axes are keyed to the start state).
+    pub branch_site_omega: Option<BranchSiteOmegaWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -22985,6 +22991,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let site_omega = cfg.site_omega.map(|w| w.to_resident());
     let mutsel_sites = cfg.mutsel_sites.map(|w| w.to_resident());
     let branch_omega = cfg.branch_omega.map(|w| w.to_resident());
+    let branch_site_omega = cfg.branch_site_omega.map(|w| w.to_resident());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -23000,7 +23007,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, None, false,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        None, None, raser, mutsel, site_omega, branch_omega, None, mutsel_sites, None, None, None, None, None,
+        None, None, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, None, None, None, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
@@ -23075,6 +23082,7 @@ pub fn run_mcmc_minimal_mix(
         site_omega: None,
         mutsel_sites: None,
         branch_omega: None,
+        branch_site_omega: None,
     })
 }
 

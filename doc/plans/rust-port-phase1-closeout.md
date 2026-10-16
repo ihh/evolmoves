@@ -162,6 +162,21 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     {branchOmegaPrior} **0.00e+0** on codon-4/6/8, ω-slides fire, fgEdges=1 ⇒ the native resolver matches TS — a
     wrong fg_set would diverge maxHR) + native-cli-parity N9-codon-branch-omega (binary `--branch-omega A,B`
     byte-for-byte, 20/20 suite).  branch-ω unblocks branch-site-ω (reuses the foreground resolver).
+    **★ N7 NINTH SLICE — branch-site-ω / Yang-Nielsen model A (`-m <codon.json> --branch-site-omega "A,B"`)
+    SHIPPED (2026-10-16):** the first TWO-plugin composition owner (`NativeRunConfig.branch_site_omega`) — a
+    per-COLUMN 4-class mixture (z-map + Dir weights, the site-ω template) × a per-BRANCH foreground dispatch
+    (REUSES `branch_omega_foreground_set` verbatim).  No new sub-port — it composes the two patterns branch-ω +
+    site-ω established.  `main.rs` adds `--branch-site-omega`/`-mode`/`-kappa`/`--weight-branch-site-omega`;
+    [ω0,ω2]=[0.4,2.0] (TS hardcodes), per-class σ=0.3, ω0/ω2~Gamma(1,1), Dir(δ=1) weights.  FIXED-ALIGNMENT
+    (moving deferred-by-name) AND FIXED-TOPOLOGY ⇒ the forcing generalized: `fixed_topology` (branch-ω ∪
+    branch-site-ω) zeros reattach/pg; `bso_on` ALSO zeros alignBranch/alignNode/alignSubtree (branch-ω keeps
+    alignment) — mirroring the TS plugins' disablesMoves, stderr-noted.  Gated: engine-logsub §N7-BranchSiteOmega
+    (z-map + weights + [ω0,ω2] + BL config-struct chain == runMCMC {branchSiteOmegaPrior} **0.00e+0** on
+    codon-4/6/8, all 4 moves [reassign/weight/ω0/ω2] fire) + native-cli-parity N9-codon-branch-site-omega
+    (binary `--branch-site-omega A,B` byte-for-byte, 21/21 suite; fixed-topology+alignment forcing confirmed).
+    This COMPLETES the codon dN/dS owner family (GY94, codon-site-ω, branch-ω, branch-site-ω) + MutSel/MutSel-sites.
+    DEFERRED-BY-NAME: `--branch-site-omega-moving` (the onHistoryProposed born-column repair — a §A2 consumer,
+    separate from the config-struct owner wiring).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

@@ -13496,6 +13496,106 @@ describe('P2 §A0-BranchSiteω-B — engine chain (all 4 branch-site moves) == r
   }
 });
 
+// §N7 native config-struct — branch-site-ω (--branch-site-omega) through engine_run_mcmc_native (the
+// NativeRunConfig `branch_site_omega` field).  The §A0-BranchSiteω-B sibling driven via the ONE native
+// payload — validating the config-struct path for the site×branch 4-class owner (per-column z-map +
+// Dir weights + per-branch foreground dispatch + ω0/ω2 slides, fixed init, NO rng draw; moving=false).
+// The foreground set is resolved by resolveBranchOmegaFgPairs (the same canonical-root resolver the native
+// binary ports, shared with branch-ω); final z-map + weights + [ω0,ω2] + BL bit-identical.
+describe('§N7 native config-struct — engine_run_mcmc_native(branch-site-ω --branch-site-omega) == runMCMC {branchSiteOmegaPrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS, N = 40, SEED = 717, O0 = 0.4, O2 = 2.0;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: treeScale+branchSlide+reassign+weight+ω0+ω2 via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [branchSiteOmegaPrior({ foregroundTaxa: ['A', 'B'], mode: 'stem', codonFreqs: NUC, kappa: KAP, initialOmegas: [O0, O2], normalize: true, reassignWeight: 1, weightUpdateWeight: 1, omega0Weight: 1, omega2Weight: 1, initialSigma: 0.3, omega0Prior: { shape: 1, rate: 1 }, omega2Prior: { shape: 1, rate: 1 }, dirichletConc: 1 })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const fgPairs = resolveBranchOmegaFgPairs(h0, ['A', 'B'], 'stem');
+      const { q, pi } = qFlatAndPi(base.sub);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null, branch_omega: null,
+        branch_site_omega: {
+          kappa: KAP, codon_freqs: NUC, normalize: true, fg_set: fgPairs, omega0: O0, omega2: O2,
+          z_map: [], weights: [0.25, 0.25, 0.25, 0.25], delta: 1,
+          omega0_shape: 1, omega0_rate: 1, omega2_shape: 1, omega2_rate: 1,
+          leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+          sigma0: 0.3, sigma2: 0.3, w_reassign: 1, w_weight: 1, w_omega0: 1, w_omega2: 1, subsample: 1, moving: false,
+        },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_branch_site_omega: [[string, number][], number[], [number, number]] | null;
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, n71 = 0, n72 = 0, n73 = 0, n74 = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 71) n71++; else if (mt === 72) n72++; else if (mt === 73) n73++; else if (mt === 74) n74++;
+      }
+      const tsZ = result.finalExtra.get(BRANCH_SITE_OMEGA_CLASS_SLOT)!.value as Map<string, string>;
+      const engZ = new Map<string, number>(out.final_branch_site_omega![0]);
+      let zMismatch = 0;
+      for (const k of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+        const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+        const ev = engZ.has(k) ? engZ.get(k)! : 0;
+        if (tv !== ev) zMismatch++;
+      }
+      const tsW = result.finalExtra.get(BRANCH_SITE_OMEGA_WEIGHT_SLOT)!.value as number[];
+      const tsOm = result.finalExtra.get(BRANCH_SITE_OMEGA_PARAMS_SLOT)!.value as number[];
+      let maxW = 0; for (let k = 0; k < 4; k++) maxW = Math.max(maxW, Math.abs(out.final_branch_site_omega![1][k] - tsW[k]));
+      const maxOmega = Math.max(Math.abs(out.final_branch_site_omega![2][0] - tsOm[0]), Math.abs(out.final_branch_site_omega![2][1] - tsOm[1]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      const omegaMoved = Math.abs(out.final_branch_site_omega![2][0] - O0) + Math.abs(out.final_branch_site_omega![2][1] - O2);
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-branch-site-omega ${cse.name}] N=${N} reassign=${n71} weight=${n72} ω0=${n73} ω2=${n74} ` +
+        `mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMis=${zMismatch} maxWΔ=${maxW.toExponential(2)} maxΩΔ=${maxOmega.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} fgEdges=${fgPairs.length}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(zMismatch).toBe(0);
+      expect(maxW).toBe(0);
+      expect(maxOmega).toBe(0);     // final [ω0,ω2] bit-identical through the config-struct
+      expect(maxBL).toBe(0);
+      expect(n71).toBeGreaterThan(0); expect(n72).toBeGreaterThan(0); expect(n73).toBeGreaterThan(0); expect(n74).toBeGreaterThan(0);
+      expect(engZ.size).toBeGreaterThan(0);
+      expect(omegaMoved).toBeGreaterThan(1e-6);
+      expect(fgPairs.length).toBeGreaterThan(0);
+    });
+  }
+});
+
 // ============================================================================
 // §A0-BranchSiteω-C — adversarial-review closers: (1) CLADE-mode (fgEdges>1) exercises the multi-branch
 // masked merge (the stem-mode gate has fgEdges=1); (2) branch-site + Exp(10) bl-prior locks the Finding-1
