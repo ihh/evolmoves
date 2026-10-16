@@ -17,7 +17,9 @@ engine::branch_omega_foreground_set [mrca/stem/clade vs canonical_root], topolog
 branch-ω fg dispatch, REUSES the fg resolver; fixed-align[moving deferred]+topology ⇒ both move families
 forced off); partition / partitioned relative-rate (--partition codon|ranges [--partition-model
 linked-rate|unlinked-gtr] — first GIVEN-label + ANY-alphabet owner + the NEW native engine::partition_labels
-[parsePartition+contiguify over the built MSA, build_msa column order], fixed-align+topology); earlier:
+[parsePartition+contiguify over the built MSA, build_msa column order], fixed-align+topology); CAT / PhyloBayes
+DP site-profile mixture (--sample-cat [--cat-gtr] — first GROWABLE-K owner, Neal Alg-8 reassign + α slice +
+profile/ρ RW; topology-off, keeps alignment [moving-align = §A2]); earlier:
 base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
 sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /
 mixture-conflict / codon-factor guards + double-gate (engine-logsub §N7-X 0.00e+0 + native-cli-parity binary).

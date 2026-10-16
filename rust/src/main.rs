@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -270,6 +270,34 @@ enum Cmd {
         /// --partition-model unlinked-gtr: selection weight of the per-category exchangeability RW move.
         #[arg(long = "weight-partition-exch", default_value_t = 1.0)]
         weight_partition_exch: f64,
+        /// CAT model (PhyloBayes DP site-profile mixture): each column → a latent class with its own
+        /// equilibrium (F81/Poisson exchangeabilities); the class count is inferred (Neal Alg-8).  Any
+        /// alphabet.  Co-samples the alignment; topology co-sampling is opt-in (topology movers forced off).
+        /// Mutually exclusive with the other substitution owners.
+        #[arg(long = "sample-cat", default_value_t = false)]
+        sample_cat: bool,
+        /// With --sample-cat: initial DP concentration α (larger ⇒ more classes; resampled by default).
+        #[arg(long = "cat-alpha", default_value_t = 1.0)]
+        cat_alpha: f64,
+        /// With --sample-cat: number of Neal Algorithm-8 auxiliary classes m in the reassignment sweep.
+        #[arg(long = "cat-aux-classes", default_value_t = 3)]
+        cat_aux_classes: usize,
+        /// With --sample-cat: run CAT-GTR (every class shares one sampled set of GTR exchangeabilities)
+        /// instead of CAT-Poisson (uniform exchangeabilities).
+        #[arg(long = "cat-gtr", default_value_t = false)]
+        cat_gtr: bool,
+        /// With --sample-cat: selection weight of the per-column class-reassignment Gibbs sweep.
+        #[arg(long = "weight-cat-reassign", default_value_t = 1.0)]
+        weight_cat_reassign: f64,
+        /// With --sample-cat: selection weight of the per-class equilibrium (profile) resampling move.
+        #[arg(long = "weight-cat-profile", default_value_t = 1.0)]
+        weight_cat_profile: f64,
+        /// With --sample-cat: selection weight of the DP concentration α slice move (0 = hold α fixed).
+        #[arg(long = "weight-cat-alpha", default_value_t = 1.0)]
+        weight_cat_alpha: f64,
+        /// With --sample-cat --cat-gtr: selection weight of the shared-exchangeabilities resampling move.
+        #[arg(long = "weight-cat-rho", default_value_t = 1.0)]
+        weight_cat_rho: f64,
     },
 }
 
@@ -406,6 +434,7 @@ fn main() {
             branch_site_omega, branch_site_omega_mode, branch_site_omega_kappa, weight_branch_site_omega,
             partition, partition_model, partition_conc, partition_freq_conc, partition_exch_conc,
             weight_partition_rate, weight_partition_freq, weight_partition_exch,
+            sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -489,20 +518,20 @@ fn main() {
             let bso_on = branch_site_omega.is_some();
             let partition_on = partition.is_some();
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-            // (--partition is an ANY-alphabet owner ⇒ it also satisfies the codon-factor requirement.)
-            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on {
+            // (--partition / --sample-cat are ANY-alphabet owners ⇒ they also satisfy the codon-factor requirement.)
+            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat {
                 die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
-                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega or --partition); the standalone fixed-codon-Q native path is not yet ported".into());
+                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition or --sample-cat); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on, sample_cat].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat) may be set".into());
             }
-            // GY94 / RASER / MutSel / site-ω / MutSel-sites / branch-ω / branch-site-ω / partition own a
-            // SINGLE-CLASS substitution factor (they assert a trivial sub.mix / conflictsWith gamma/invariable)
-            // ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
-            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            // GY94 / RASER / MutSel / site-ω / MutSel-sites / branch-ω / branch-site-ω / partition / CAT own a
+            // SINGLE-CLASS substitution factor (override owners; conflictsWith gamma/invariable) ⇒ incompatible
+            // with +Γ/+I.  GTR folds +Γ/+I.
+            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat are single-class substitution owners — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -682,15 +711,36 @@ fn main() {
             } else {
                 None
             };
+            // CAT (--sample-cat): PhyloBayes DP site-profile mixture.  Starts from ONE seeded class
+            // (profiles=[model eqm], z-map empty ⇒ NO rng draw); Neal Alg-8 reassign + α slice + profile RW
+            // (+ ρ RW for --cat-gtr; rho = uniform exchangeabilities of length A(A−1)/2).  leaf_names for the
+            // coord-key canonicalization.  κ's 500, slice width 1, Dirichlet/Gamma hyperpriors 1 (cat.ts defaults).
+            let cat_wire = if sample_cat {
+                let a = pi.len();
+                let rho: Vec<f64> = if cat_gtr { vec![1.0; a * (a - 1) / 2] } else { Vec::new() };
+                let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+                Some(CatWire {
+                    z_map: Vec::new(), profiles: vec![pi.clone()], alpha_z: cat_alpha, rho, base_eqm: pi.clone(),
+                    a_pi: 1.0, alpha_shape: 1.0, alpha_rate: 1.0, a_rho: 1.0, normalize: true, leaf_names,
+                    aux_classes: cat_aux_classes, subsample: 1.0, profile_kappa: 500.0, rho_kappa: 500.0, slice_width: 1.0,
+                    w_reassign: weight_cat_reassign, w_alpha: weight_cat_alpha, w_profile: weight_cat_profile,
+                    w_rho: if cat_gtr { weight_cat_rho } else { 0.0 },
+                })
+            } else {
+                None
+            };
             // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
             // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
             // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
             // moving-alignment variant is deferred) ⇒ additionally zero the realign moves.  branch-ω KEEPS
             // alignment.  Warn if the user explicitly asked for a now-disabled mover.
-            let fixed_topology = branch_omega_on || bso_on || partition_on;
+            // branch-ω / branch-site-ω / partition are fixed-topology; CAT's topology co-sampling is opt-in
+            // (default off) ⇒ also force reattach/pg off.  CAT KEEPS alignment (moving-align co-sampling).
+            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat;
             let (eff_reattach_mtm, eff_prune_graft) = if fixed_topology {
                 if weight_spra_pendant_mtm > 0.0 || weight_spr > 0.0 {
-                    eprintln!("note: --branch-omega / --branch-site-omega / --partition is fixed-topology — disabling reattachMtm/pruneGraft");
+                    eprintln!("note: --branch-omega / --branch-site-omega / --partition / --sample-cat disables topology moves (reattachMtm/pruneGraft)");
                 }
                 (0.0, 0.0)
             } else {
@@ -724,6 +774,7 @@ fn main() {
                 branch_omega: branch_omega_wire,
                 branch_site_omega: branch_site_omega_wire,
                 partition: partition_wire,
+                cat: cat_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

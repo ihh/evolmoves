@@ -190,6 +190,18 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     rateSlide + unlinked-GTR rate/freq/exch config-struct chains == runMCMC {partitionRatePrior} **0.00e+0**,
     final q + π_k + ρ_k + BL bit-identical, slides fire + q moves) + native-cli-parity N9-partition (binary
     `-m jc69 --partition codon` byte-for-byte, 22/22 suite).
+    **★ N7 ELEVENTH SLICE — CAT / PhyloBayes DP site-profile mixture (`--sample-cat` [`--cat-gtr`]) SHIPPED
+    (2026-10-16):** the first GROWABLE-K owner (`NativeRunConfig.cat`) — the engine DP sampler was already
+    shipped (#77), so this is the config-struct wiring: a per-column latent class over a growable set of
+    F81/Poisson (CAT-Poisson) or shared-exchangeability (CAT-GTR) profiles, Neal Alg-8 reassign + α slice +
+    profile/ρ Dirichlet-RW.  No new sub-port (reuses the `leaf_names` coord-key).  Starts from ONE seeded class
+    (profiles=[model eqm], z-map empty ⇒ NO rng draw).  `main.rs` adds `--sample-cat`/`--cat-alpha`/
+    `--cat-aux-classes`/`--cat-gtr`/`--weight-cat-{reassign,profile,alpha,rho}`; any alphabet; topology-off
+    forcing (CAT's topology co-sampling is opt-in; it KEEPS alignment — the moving-align repair is the §A2 path
+    the move loop drives, inherited bit-neutrally through the config-struct reroute).  Gated: engine-logsub
+    §N7-CAT (CAT-Poisson FULL DP [reassign+α+profile] on 3 fixtures — the DP opens classes, K→5, z-map +
+    profiles + α + BL **0.00e+0** — AND CAT-GTR [profile+ρ] 0.00e+0) + native-cli-parity N9-cat (binary
+    `-m lg --sample-cat` byte-for-byte, 23/23 suite).  Only **cmixture** remains of the §A substitution owners.
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

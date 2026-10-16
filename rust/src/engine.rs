@@ -22972,6 +22972,7 @@ pub fn run_mcmc_minimal(
         branch_omega: None,
         branch_site_omega: None,
         partition: None,
+        cat: None,
     })
 }
 
@@ -23053,6 +23054,12 @@ pub struct NativeRunConfig {
     // `labels` are resolved NATIVELY (`partition_labels`, in build_msa column order).  `None` ⇒ no partition.
     // Any-alphabet substitution OWNER (mutually exclusive); FIXED alignment (labels column-keyed).
     pub partition: Option<PartitionWire>,
+    // CAT (PhyloBayes DP site-profile mixture) owner (`--sample-cat`): a per-column latent class over a
+    // GROWABLE set of F81/Poisson (CAT-Poisson) or shared-exchangeability (CAT-GTR) profiles; Neal Alg-8
+    // reassignment + α slice-sampler + profile/ρ Dirichlet-RW.  Starts from one seeded class (NO rng draw).
+    // `None` ⇒ no CAT.  Any-alphabet substitution OWNER (mutually exclusive).  (Moving-alignment co-sampling
+    // — the CLI default — is the separately-§A2-gated repair the move loop drives; not forced off here.)
+    pub cat: Option<CatWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -23083,6 +23090,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let branch_omega = cfg.branch_omega.map(|w| w.to_resident());
     let branch_site_omega = cfg.branch_site_omega.map(|w| w.to_resident());
     let partition = cfg.partition.map(|w| w.to_resident());
+    let cat = cfg.cat.map(|w| w.to_resident());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -23098,7 +23106,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, None, false,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        None, None, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, None, partition, None, None, None,
+        None, None, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, None, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
@@ -23175,6 +23183,7 @@ pub fn run_mcmc_minimal_mix(
         branch_omega: None,
         branch_site_omega: None,
         partition: None,
+        cat: None,
     })
 }
 

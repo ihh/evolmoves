@@ -772,3 +772,66 @@ describe('N9-partition: native -m jc69 --partition codon == via-wasm engine_run_
     });
   });
 });
+
+// N9-cat (CAT / PhyloBayes DP mixture): the native binary `-m lg --sample-cat` END-TO-END == the via-wasm
+// engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the CatWire build (one seeded class
+// = the LG eqm, Neal Alg-8 reassign + α slice + profile RW, leaf_names coord-key) + the topology-off forcing
+// (CAT keeps alignment but topology is opt-in).  align moves passed off explicitly (fixed-alignment slice);
+// treeScale+branchSlide + the CAT moves only.  N=120 so the DP opens classes.
+describe('N9-cat: native -m lg --sample-cat == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
+  (ready ? describe : describe.skip)('native binary + wasm present', () => {
+    const newick = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
+    const rows: [string, string][] = [
+      ['A', 'ACDEFGHIKL'], ['B', 'AC-EFAGIKL'], ['C', 'ADDE-FHIKL'], ['D', 'ACE-FGHIKL'],
+    ];
+    const SEED = 71717, N = 120;
+    test('protein-4 LG, CAT-Poisson DP (treeScale+branchSlide+reassign+α+profile)', () => {
+      const { pi } = resolveModel(mod!, 'lg');
+      const baseEqm = Array.from(pi);
+      const dir = mkdtempSync(join(tmpdir(), 'evm-cat-'));
+      const stoIn = join(dir, 'in.sto');
+      const stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+        '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0', '--sample-cat']);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const hTs = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history;
+      const cfg = {
+        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null, branch_omega: null, branch_site_omega: null, partition: null,
+        cat: {
+          z_map: [], profiles: [baseEqm], alpha_z: 1, rho: [], base_eqm: baseEqm,
+          a_pi: 1, alpha_shape: 1, alpha_rate: 1, a_rho: 1, normalize: true,
+          leaf_names: [...hTs.nodeName.nodeToName.entries()],
+          aux_classes: 3, subsample: 1, profile_kappa: 500, rho_kappa: 500, slice_width: 1,
+          w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: 0,
+        },
+      };
+      const { q } = resolveModel(mod!, 'lg');
+      const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const names = denseNames(newick, rows, PAML_AA);
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+
+      expect(outNative).toBe(outRef);   // byte-for-byte (the native CAT wiring == via-wasm)
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    });
+  });
+});

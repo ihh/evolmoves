@@ -14439,6 +14439,151 @@ describe('P2 §A0-CAT-B/3 — CAT-GTR profileSlide + rhoSlide chain == real runM
   }
 });
 
+// §N7 native config-struct — CAT (--sample-cat) through engine_run_mcmc_native (the NativeRunConfig `cat`
+// field).  The §A0-CAT-B siblings driven via the ONE native payload — validating the config-struct path for
+// the PhyloBayes DP site-profile mixture owner.  (1) CAT-Poisson FULL DP: reassign(78)+α-slice(79)+
+// profileSlide(80) — the growable-K sweep + the concentration slice + the profile RW (NO rng draw in
+// sampleInitial — the DP state starts from the single seeded class).  (2) CAT-GTR: profile(80)+rhoSlide(81).
+// Final z-map + K + profiles + α (+ ρ) + branch lengths bit-identical.  FIXED-alignment slice (align moves
+// off, like §A0-CAT-B); the CAT moving-align repair (realign co-sampling, the CLI default) is the separately
+// §A2-gated path that the config-struct reroutes into (engine_move_chain_inner), inherited bit-neutrally.
+describe('§N7 native config-struct — engine_run_mcmc_native(CAT --sample-cat) == runMCMC {catPoissonPrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const scalarCfg = (seed: number, n: number) => ({
+    lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed, n,
+    w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+    indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+    has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+    has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+    gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+    branch_omega: null, branch_site_omega: null, partition: null,
+  });
+
+  for (const cse of CASES) {
+    test(`${cse.name}: CAT-Poisson FULL DP (reassign+α+profile) via config-struct matches runMCMC`, async () => {
+      const N = 120, SEED = 71717;
+      const h0 = cse.hist();
+      const base: TKF92Params = { sub: cse.rm(), indel: INDEL };
+      const baseEqm = [...cse.rm().getEqmProbs()];
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [catPoissonPrior(base, { reassignWeight: 1, alphaWeight: 1, profileWeight: 1, profileKappa: 500 })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      const cfg = { ...scalarCfg(SEED, N), cat: {
+        z_map: [], profiles: [baseEqm], alpha_z: 1, rho: [], base_eqm: baseEqm,
+        a_pi: 1, alpha_shape: 1, alpha_rate: 1, a_rho: 1, normalize: true,
+        leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+        aux_classes: 3, subsample: 1, profile_kappa: 500, rho_kappa: 500, slice_width: 1,
+        w_reassign: 1, w_alpha: 1, w_profile: 1, w_rho: 0,
+      } };
+      const { q, pi } = qFlatAndPi(base.sub);
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_cat: [[string, number][], number, number[], number, number[]] | null;
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMis = 0, accMis = 0, nCat = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMis++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMis++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 78 || mt === 79 || mt === 80) nCat++;
+      }
+      // final z-map (coord-key → class) — class numbering matches iff the reassign stream is bit-identical.
+      const tsZ = result.finalExtra.get(CAT_CLASS_SLOT)!.value as Map<string, string>;
+      const engZ = new Map<string, number>(out.final_cat![0]);
+      let zMis = 0;
+      for (const k of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+        const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+        const ev = engZ.has(k) ? engZ.get(k)! : 0;
+        if (tv !== ev) zMis++;
+      }
+      const tsProfiles = readCatProfiles(result.finalExtra).flat();
+      const engProfiles = out.final_cat![2];
+      let maxProf = 0; for (let k = 0; k < Math.max(engProfiles.length, tsProfiles.length); k++) maxProf = Math.max(maxProf, Math.abs((engProfiles[k] ?? 0) - (tsProfiles[k] ?? 0)));
+      const tsAlpha = (result.finalExtra.get(CAT_ALPHA_SLOT)!.value as number[])[0];
+      const maxAlpha = Math.abs(out.final_cat![3] - tsAlpha);
+      const tsBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsBL[i][2]));
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-cat ${cse.name}] N=${N} cat=${nCat} K=${out.final_cat![1]} mtMis=${mtMis} accMis=${accMis} maxHRΔ=${maxHR.toExponential(2)} zMis=${zMis} maxProfΔ=${maxProf.toExponential(2)} maxAlphaΔ=${maxAlpha.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0);
+      expect(zMis).toBe(0); expect(maxProf).toBe(0); expect(maxAlpha).toBe(0); expect(maxBL).toBe(0);
+      expect(nCat).toBeGreaterThan(0);
+    });
+  }
+
+  test('CAT-GTR (profile+rho) via config-struct matches runMCMC', async () => {
+    const N = 40, SEED = 727;
+    const cse = CASES[0];
+    const h0 = cse.hist();
+    const base: TKF92Params = { sub: cse.rm(), indel: INDEL };
+    const baseEqm = [...cse.rm().getEqmProbs()];
+    const A = baseEqm.length;
+    const nExch = (A * (A - 1)) / 2;
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [catPoissonPrior(base, { gtr: true, reassignWeight: 0, alphaWeight: 0, profileWeight: 1, profileKappa: 500, rhoWeight: 1, rhoKappa: 500 })],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+    } as any);
+    const cfg = { ...scalarCfg(SEED, N), cat: {
+      z_map: [], profiles: [baseEqm], alpha_z: 1, rho: new Array(nExch).fill(1), base_eqm: baseEqm,
+      a_pi: 1, alpha_shape: 1, alpha_rate: 1, a_rho: 1, normalize: true,
+      leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+      aux_classes: 3, subsample: 1, profile_kappa: 500, rho_kappa: 500, slice_width: 1,
+      w_reassign: 0, w_alpha: 0, w_profile: 1, w_rho: 1,
+    } };
+    const { q, pi } = qFlatAndPi(base.sub);
+    const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_cat: [[string, number][], number, number[], number, number[]] | null;
+    };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMis = 0, accMis = 0, n80 = 0, n81 = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMis++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMis++;
+      const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+      if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+      if (out.trace[i].move_type === 80) n80++; else if (out.trace[i].move_type === 81) n81++;
+    }
+    const tsProfiles = readCatProfiles(result.finalExtra).flat();
+    const engProfiles = out.final_cat![2];
+    let maxProf = 0; for (let k = 0; k < Math.max(engProfiles.length, tsProfiles.length); k++) maxProf = Math.max(maxProf, Math.abs((engProfiles[k] ?? 0) - (tsProfiles[k] ?? 0)));
+    const tsRho = result.finalExtra.get(CAT_RHO_SLOT)!.value as number[];
+    const engRho = out.final_cat![4];
+    let maxRho = 0; for (let k = 0; k < nExch; k++) maxRho = Math.max(maxRho, Math.abs((engRho[k] ?? 0) - (tsRho[k] ?? 0)));
+    const tsBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+    let maxBL = 0; for (let i = 0; i < tsBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsBL[i][2]));
+    const rhoMoved = engRho.reduce((s, v) => s + Math.abs(v - 1), 0);
+    // eslint-disable-next-line no-console
+    console.log(`[engine-native-cat-gtr ${cse.name}] N=${N} profile=${n80} rho=${n81} mtMis=${mtMis} accMis=${accMis} maxHRΔ=${maxHR.toExponential(2)} maxProfΔ=${maxProf.toExponential(2)} maxRhoΔ=${maxRho.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+    expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0);
+    expect(maxProf).toBe(0); expect(maxRho).toBe(0); expect(maxBL).toBe(0);
+    expect(n80).toBeGreaterThan(0); expect(n81).toBeGreaterThan(0);
+    expect(rhoMoved).toBeGreaterThan(1e-6);
+  });
+});
+
 // ============================================================================
 // §A0-CAT — SLICE 3: the α_c concentration slice sampler (Neal 2003 stepping-out+shrink).  B/4:
 // treeScale+branchSlide+alphaZSlice(79) (reassign/profile zeroed) == runMCMC {catPoissonPrior}; α moves off 1.
