@@ -13636,6 +13636,102 @@ describe('P2 §A0-MutSelSites-B — engine chain (reassign+weight+fitness) == re
   }
 });
 
+// §N7 native config-struct — MutSel-sites (--sample-mutsel-sites) through engine_run_mcmc_native (the
+// NativeRunConfig `mutsel_sites` field).  The §A0-MutSelSites-B sibling driven via the ONE native payload
+// instead of engine_move_chain's positional mutselSitesJson — validating the config-struct path for the
+// MutSel-CAT codon owner (K sampled 20-aa fitness profiles, z-map empty + uniform weights, NO rng draw;
+// the three ops reassign + weight + fitness slide).  Final z-map + weights + profiles + BL bit-identical.
+describe('§N7 native config-struct — engine_run_mcmc_native(MutSel-sites --sample-mutsel-sites) == runMCMC {mutSelSitesPrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = [0.25, 0.25, 0.25, 0.25], N = 40, SEED = 833;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: treeScale+branchSlide+reassign+weight+fitness via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const base: TKF92Params = { sub: buildMutSelRateMatrix(MSS_P0, KAP, NUC, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [mutSelSitesPrior({ numClasses: 2, nucFreqs: NUC, kappa: KAP, initialProfiles: [MSS_P0, MSS_P1].map(mssToRec), normalize: true, reassignWeight: 1, weightUpdateWeight: 1, fitnessWeight: 1, initialSigma: 0.5, fitnessPriorSd: 2, dirichletConc: 1 })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(base.sub);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null,
+        mutsel_sites: {
+          profiles: [MSS_P0, MSS_P1], free_indices: MSS_FREE, kappa: KAP, nuc_freqs: NUC, normalize: true,
+          z_map: [], weights: [0.5, 0.5], delta: 1, fitness_prior_sd: 2,
+          leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+          sigma_fitness: 0.5, w_reassign: 1, w_weight: 1, w_fitness: 1,
+        },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_mutsel_sites: [[string, number][], number[], number[]] | null;
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, n75 = 0, n76 = 0, n77 = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 75) n75++; else if (mt === 76) n76++; else if (mt === 77) n77++;
+      }
+      const tsZ = result.finalExtra.get(SITE_MUTSEL_CLASS_SLOT)!.value as Map<string, string>;
+      const engZ = new Map<string, number>(out.final_mutsel_sites![0]);
+      let zMismatch = 0;
+      for (const k of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+        const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+        const ev = engZ.has(k) ? engZ.get(k)! : 0;
+        if (tv !== ev) zMismatch++;
+      }
+      const tsW = result.finalExtra.get(SITE_MUTSEL_WEIGHT_SLOT)!.value as number[];
+      const tsF = result.finalExtra.get(SITE_MUTSEL_FITNESS_SLOT)!.value as number[];
+      let maxW = 0; for (let k = 0; k < 2; k++) maxW = Math.max(maxW, Math.abs(out.final_mutsel_sites![1][k] - tsW[k]));
+      let maxF = 0; for (let k = 0; k < tsF.length; k++) maxF = Math.max(maxF, Math.abs(out.final_mutsel_sites![2][k] - tsF[k]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      const fitnessMoved = out.final_mutsel_sites![2].reduce((s, v, k) => s + Math.abs(v - [...MSS_P0, ...MSS_P1][k]), 0);
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-mutsel-sites ${cse.name}] N=${N} reassign=${n75} weight=${n76} fitness=${n77} ` +
+        `mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMis=${zMismatch} maxWΔ=${maxW.toExponential(2)} maxFΔ=${maxF.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(zMismatch).toBe(0);
+      expect(maxW).toBe(0);
+      expect(maxF).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(n75).toBeGreaterThan(0); expect(n76).toBeGreaterThan(0); expect(n77).toBeGreaterThan(0);
+      expect(engZ.size).toBeGreaterThan(0);
+      expect(fitnessMoved).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
 describe('P2 §A0-MutSelSites-C — bl-prior (Finding-1) closer', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {

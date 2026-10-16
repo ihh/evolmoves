@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, MutSelModelWire, NativeRunConfig, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, RaserModelWire, SiteOmegaWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -185,6 +185,32 @@ enum Cmd {
         /// Selection weight of the conjugate grid-weight Gibbs draw (with --sample-site-omega).
         #[arg(long = "weight-site-omega-weights", default_value_t = 1.0)]
         weight_site_omega_weights: f64,
+        /// Estimate SITE-HETEROGENEOUS amino-acid fitness profiles (MutSel-CAT): K sampled 20-aa profiles,
+        /// a per-column class + conjugate Dirichlet weights + per-class fitness slides.  Requires a codon
+        /// model (`-m <codon.json>`); FIXED alignment.  0 = off.  Mutually exclusive with the other owners.
+        #[arg(long = "sample-mutsel-sites", default_value_t = 0)]
+        sample_mutsel_sites: usize,
+        /// MutSel-sites HKY κ (shared across profiles, held fixed; with --sample-mutsel-sites).
+        #[arg(long = "mutsel-sites-kappa", default_value_t = 2.0)]
+        mutsel_sites_kappa: f64,
+        /// MutSel-sites per-free-aa fitness N(0,sd) prior standard deviation (with --sample-mutsel-sites).
+        #[arg(long = "mutsel-sites-fitness-sd", default_value_t = 2.0)]
+        mutsel_sites_fitness_sd: f64,
+        /// MutSel-sites symmetric Dirichlet concentration δ on the profile-class weights (with --sample-mutsel-sites).
+        #[arg(long = "mutsel-sites-conc", default_value_t = 1.0)]
+        mutsel_sites_conc: f64,
+        /// MutSel-sites nucleotide freqs A,C,G,T (shared; default = derived from the codon model composition).
+        #[arg(long = "mutsel-sites-nuc-freqs")]
+        mutsel_sites_nuc_freqs: Option<String>,
+        /// Selection weight of the MutSel-sites per-class fitness slide (with --sample-mutsel-sites).
+        #[arg(long = "weight-mutsel-sites-fitness", default_value_t = 1.0)]
+        weight_mutsel_sites_fitness: f64,
+        /// Selection weight of the MutSel-sites per-site reassignment Gibbs sweep (with --sample-mutsel-sites).
+        #[arg(long = "weight-mutsel-sites-reassign", default_value_t = 1.0)]
+        weight_mutsel_sites_reassign: f64,
+        /// Selection weight of the MutSel-sites conjugate profile-weight Gibbs draw (with --sample-mutsel-sites).
+        #[arg(long = "weight-mutsel-sites-weights", default_value_t = 1.0)]
+        weight_mutsel_sites_weights: f64,
     },
 }
 
@@ -315,6 +341,8 @@ fn main() {
             weight_mutsel_fitness, weight_mutsel_kappa,
             sample_site_omega, site_omega_classes, site_omega_grid, site_omega_conc,
             weight_site_omega_reassign, weight_site_omega_weights,
+            sample_mutsel_sites, mutsel_sites_kappa, mutsel_sites_fitness_sd, mutsel_sites_conc,
+            mutsel_sites_nuc_freqs, weight_mutsel_sites_fitness, weight_mutsel_sites_reassign, weight_mutsel_sites_weights,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -393,19 +421,20 @@ fn main() {
             } else {
                 None
             };
+            let mss_on = sample_mutsel_sites >= 1;
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega {
+            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on {
                 die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
-                     --sample-mutsel or --sample-site-omega); the standalone fixed-codon-Q native path is not yet ported".into());
+                     --sample-mutsel, --sample-site-omega or --sample-mutsel-sites); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites) may be set".into());
             }
-            // GY94 / RASER / MutSel / site-ω own a SINGLE-CLASS substitution factor (they assert a trivial
-            // sub.mix) ⇒ incompatible with +Γ/+I (the engine would panic).  GTR folds +Γ/+I, so it composes.
-            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            // GY94 / RASER / MutSel / site-ω / MutSel-sites own a SINGLE-CLASS substitution factor (they assert
+            // a trivial sub.mix) ⇒ incompatible with +Γ/+I (the engine would panic).  GTR folds +Γ/+I, so it composes.
+            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites are single-class substitution owners — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -450,6 +479,37 @@ fn main() {
             } else {
                 None
             };
+            // MutSel-sites (--sample-mutsel-sites K): K sampled 20-aa fitness profiles (fixed init all-0, NO
+            // rng draw) + per-column z-map (empty init) + conjugate Dirichlet weights + per-class fitness
+            // slides.  free_indices = (1..20) (ref AA 'A' pinned); nuc_freqs = --mutsel-sites-nuc-freqs else
+            // nuc_freqs_from_codon_eqm(model eqm); σ_fitness 0.5 (mutSelSitesPrior default), κ shared fixed.
+            let mutsel_sites_wire = if mss_on {
+                if !is_codon {
+                    die("--sample-mutsel-sites requires a codon model (-m <codon.json> with 61 sense codons)".into());
+                }
+                let k = sample_mutsel_sites;
+                let nuc_freqs: Vec<f64> = match &mutsel_sites_nuc_freqs {
+                    Some(s) => {
+                        let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                        if v.len() != 4 || v.iter().any(|&f| !(f >= 0.0)) {
+                            die(format!("--mutsel-sites-nuc-freqs must be 4 non-negative comma-separated values (A,C,G,T), got '{s}'"));
+                        }
+                        v
+                    }
+                    None => nuc_freqs_from_codon_eqm(&pi),
+                };
+                let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+                Some(MutSelSitesWire {
+                    profiles: vec![vec![0.0; 20]; k], free_indices: (1..20).collect(), kappa: mutsel_sites_kappa,
+                    nuc_freqs, normalize: true, z_map: Vec::new(), weights: vec![1.0 / k as f64; k],
+                    delta: mutsel_sites_conc, fitness_prior_sd: mutsel_sites_fitness_sd, leaf_names,
+                    sigma_fitness: 0.5, w_reassign: weight_mutsel_sites_reassign, w_weight: weight_mutsel_sites_weights,
+                    w_fitness: weight_mutsel_sites_fitness,
+                })
+            } else {
+                None
+            };
             let out = run_mcmc_native(&parsed.history, &q, &pi, NativeRunConfig {
                 lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
                 w_tree_scale: weight_scale, w_branch_slide: weight_slide, w_align_branch: weight_branch,
@@ -464,6 +524,7 @@ fn main() {
                 raser: raser_wire,
                 mutsel: mutsel_wire,
                 site_omega: site_omega_wire,
+                mutsel_sites: mutsel_sites_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

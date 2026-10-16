@@ -137,6 +137,16 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     engine-logsub §N7-SiteOmega (z-map + weights + BL config-struct chain == runMCMC {codonSiteOmegaPrior}
     **0.00e+0** on codon-4/6/8, reassign + weight fire, z populated, weights off uniform) + native-cli-parity
     N9-codon-site-omega (binary `--sample-site-omega` byte-for-byte).
+    **★ N7 SEVENTH SLICE — MutSel-sites / MutSel-CAT (`-m <codon.json> --sample-mutsel-sites K`) SHIPPED
+    (2026-10-16):** the second per-column-MIXTURE owner (`NativeRunConfig.mutsel_sites`) — a per-column class
+    over K SAMPLED 20-aa fitness profiles + conjugate Dirichlet weights + per-column z-map (empty init, NO rng
+    draw) + THREE ops (reassign + weight + per-class fitness slide).  Combines the site-ω template (z-map +
+    weights + `leaf_names` coord-key) with the MutSel machinery (`nuc_freqs_from_codon_eqm` default, per-free-aa
+    fitness fixed-init all-0, free_indices 1..19 ref-'A'-pinned).  `main.rs` adds `--sample-mutsel-sites K`
+    (0 = off) + `--mutsel-sites-kappa`/`-fitness-sd`/`-conc`/`-nuc-freqs`/weights.  Gated: engine-logsub
+    §N7-MutSelSites (z-map + weights + profiles + BL config-struct chain == runMCMC {mutSelSitesPrior}
+    **0.00e+0** on codon-4/6/8, reassign + weight + fitness fire) + native-cli-parity N9-codon-mutsel-sites
+    (binary `--sample-mutsel-sites 2` byte-for-byte, 19/19 suite).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
