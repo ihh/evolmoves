@@ -11,7 +11,9 @@
  */
 import '../wasm/node-preload';
 import { parseTreeAndMSA } from '../history';
-import { GetTreeNodes } from '../tree';
+import { GetTreeNodes, parseBranch, canonicalRoot } from '../tree';
+import { foregroundBranchSet } from '../substmodels/branch-omega';
+import { resolveClades } from '../timetree/monophyly';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { denseRateMatrixFromJSON } from '../submat';
@@ -555,6 +557,77 @@ describe('N9-codon-mutsel-sites: native -m ecm-rest.json --sample-mutsel-sites 2
       expect(outRef.startsWith('{"err"')).toBe(false);
 
       expect(outNative).toBe(outRef);   // byte-for-byte
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    });
+  });
+});
+
+// N9-codon-branch-omega (PAML two-ratio): the native binary `-m <codon.json> --branch-omega A,B`
+// END-TO-END == the via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the
+// codon loader, 3-char tokenizer, the native foreground-clade resolver (branch_omega_foreground_set:
+// taxa→node ids→mrca→stem edge against canonical_root), the BranchOmegaWire build (C=2 [0.4,1.0], κ=2,
+// σ=[0.3,0.3]), and the per-class ω slides.  treeScale+branchSlide only; topology forced off (fixed-topology).
+describe('N9-codon-branch-omega: native -m ecm-rest.json --branch-omega A,B == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ecmPath = join(__dirname, '__data__', 'ecm-rest.json');
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm)
+    && existsSync(BIN) && existsSync(ecmPath);
+  (ready ? describe : describe.skip)('native binary + wasm + ecm-rest.json present', () => {
+    const ecm = JSON.parse(readFileSync(ecmPath, 'utf8')) as { alphabet: string[]; rootprob: Record<string, number> };
+    const alphabet = ecm.alphabet;
+    const freqs = alphabet.map((c) => ecm.rootprob[c]);
+    const newick = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
+    const codonRows: [string, string][] = [
+      ['A', 'TTTGGGAAACCCGAT'], ['B', 'TTCGGAAAGCCCGAC'], ['C', 'TTAGGGAATCCGGAT'], ['D', 'CTTGGGAAACCAGAA'],
+    ];
+    const SEED = 555, N = 40;
+    test('codon-4 branch-ω chain (treeScale+branchSlide+ω-slides, foreground A,B stem)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'evm-bo-'));
+      const stoIn = join(dir, 'in.sto');
+      const stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+        '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0',
+        '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--branch-omega', 'A,B']);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const hTs = parseTreeAndMSA(newick, new Map(codonRows), alphabet, '-', undefined, (r) => tokenizeCodonRow(r)).history;
+      // Reference foreground pairs: the SAME canonical-root foregroundBranchSet the native binary ports.
+      const root = canonicalRoot(hTs.tree);
+      const leafSet = resolveClades([{ taxa: ['A', 'B'] }], hTs)[0];
+      const fgPairs = [...foregroundBranchSet(leafSet, hTs.tree, root, 'stem')].map((bk) => parseBranch(bk) as [number, number]);
+      const cfg = {
+        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: {
+          grid_omegas: [0.4, 1.0], kappa: 2, codon_freqs: freqs, normalize: true,
+          fg_set: fgPairs, omega_shape: 1, omega_rate: 1, sigma: [0.3, 0.3], w_omega: 1,
+        },
+      };
+      const dummyQ = new Float64Array(alphabet.length * alphabet.length);
+      const pi = Float64Array.from(freqs);
+      const outJson = mod!.engine_run_mcmc_native!(histJson, dummyQ, pi, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const maxId = Math.max(...GetTreeNodes(hTs.tree));
+      const names = new Array<string>(maxId + 1).fill('');
+      for (const [id, name] of hTs.nodeName.nodeToName) if (id <= maxId) names[id] = name;
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(alphabet), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+
+      expect(outNative).toBe(outRef);   // byte-for-byte (the native fg resolver == TS foregroundBranchSet)
       expect(outNative).toContain('# STOCKHOLM 1.0');
       expect(outNative).toContain('//');
     });

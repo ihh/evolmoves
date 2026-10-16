@@ -13181,6 +13181,94 @@ describe('P2 §A0-BranchOmega-B — engine chain (treeScale+branchSlide+ω-slide
   });
 });
 
+// §N7 native config-struct — branch-ω (--branch-omega) through engine_run_mcmc_native (the NativeRunConfig
+// `branch_omega` field).  The §A0-BranchOmega-B sibling driven via the ONE native payload — validating the
+// config-struct path for the PAML two-ratio branch owner (per-branch GY94 dispatch, C=2 ω-classes [0.4,1.0]
+// fixed init + per-class log-RW slides, NO rng draw in sampleInitial).  The foreground branch set is resolved
+// by resolveBranchOmegaFgPairs (the same canonical-root foregroundBranchSet the native binary ports);
+// final ω-vector + branch lengths bit-identical.
+describe('§N7 native config-struct — engine_run_mcmc_native(branch-ω --branch-omega) == runMCMC {branchOmegaPrior}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS, N = 40, SEED = 555, INIT_OMEGAS = [0.4, 1.0];
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: treeScale+branchSlide+ω-slides via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [branchOmegaPrior({ codonFreqs: NUC, kappa: KAP, foregroundTaxa: ['A', 'B'], mode: 'stem', initialOmegas: INIT_OMEGAS, omegaWeight: 1, initialSigma: 0.3, omegaPrior: { shape: 1, rate: 1 }, normalize: true })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const fgPairs = resolveBranchOmegaFgPairs(h0, ['A', 'B'], 'stem');
+      const { q, pi } = qFlatAndPi(base.sub);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: {
+          grid_omegas: INIT_OMEGAS, kappa: KAP, codon_freqs: NUC, normalize: true,
+          fg_set: fgPairs, omega_shape: 1, omega_rate: 1, sigma: [0.3, 0.3], w_omega: 1,
+        },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_branch_omega: number[] | null;
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nOmega = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type >= 67) nOmega++;
+      }
+      const tsOmegas = result.finalExtra.get(BRANCH_SUB_CLASS_PARAMS_SLOT)!.value as number[];
+      let maxOmega = 0;
+      for (let i = 0; i < INIT_OMEGAS.length; i++) maxOmega = Math.max(maxOmega, Math.abs(out.final_branch_omega![i] - tsOmegas[i]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      let omegaMoved = 0;
+      for (let i = 0; i < INIT_OMEGAS.length; i++) omegaMoved += Math.abs(out.final_branch_omega![i] - INIT_OMEGAS[i]);
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-branch-omega ${cse.name}] N=${N} omegaSlide=${nOmega} ` +
+        `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxOmegaΔ=${maxOmega.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} fgEdges=${fgPairs.length}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(maxOmega).toBe(0);     // final per-class ω vector bit-identical through the config-struct
+      expect(maxBL).toBe(0);
+      expect(nOmega).toBeGreaterThan(0);
+      expect(omegaMoved).toBeGreaterThan(1e-6);
+      expect(fgPairs.length).toBeGreaterThan(0);
+    });
+  }
+});
+
 // ============================================================================
 // §A0 Finding-1 systemic (task #74): a co-registered constant prior term (Exp(rate) bl-prior) must NOT be
 // dropped from a term-op arm's Δprior — the runner reports `sumPrior(proposed)−currentPrior` over ALL terms,

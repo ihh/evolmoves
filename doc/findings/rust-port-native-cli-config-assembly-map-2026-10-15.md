@@ -10,8 +10,10 @@ GY94 (-m codon.json --sample-gy-omega) + the shared codon infra (tokenizer, mode
 default); codon-site-ω / FUBAR (-m codon.json --sample-site-omega — the first per-column-MIXTURE owner, with
 the leaf_names coord-key canonicalization + the two Gibbs ops; the §A3 template for the other per-column
 families); MutSel-sites / MutSel-CAT (-m codon.json --sample-mutsel-sites K — the second per-column-mixture
-owner: K sampled 20-aa fitness profiles + reassign/weight/fitness ops); earlier: base model selection, move
-weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
+owner: K sampled 20-aa fitness profiles + reassign/weight/fitness ops); branch-ω / PAML two-ratio
+(-m codon.json --branch-omega "A,B" — first per-BRANCH owner + the NEW native foreground-clade resolver
+engine::branch_omega_foreground_set [mrca/stem/clade vs canonical_root], topology forced off); earlier:
+base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
 sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /
 mixture-conflict / codon-factor guards + double-gate (engine-logsub §N7-X 0.00e+0 + native-cli-parity binary).
 

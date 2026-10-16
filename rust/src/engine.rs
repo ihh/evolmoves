@@ -1762,6 +1762,84 @@ pub fn parse_branch_omega_json(s: &str) -> Option<BranchOmegaResident> {
     serde_json::from_str::<BranchOmegaWire>(s).ok().map(|w| w.to_resident())
 }
 
+/// Native-CLI foreground-clade branch-set resolver — the Rust port of TS `foregroundBranchSet`
+/// (`ts/substmodels/branch-omega.ts:59-74`), for the `--branch-omega` native path (the wasm path has TS
+/// resolve it and pass `fg_set` pairs; the native binary has no TS).  Given the foreground LEAF node ids,
+/// resolve against the SAME canonical root the `branch_omega_log_sub_h` peel uses
+/// (`canonical_root` = max node id), via `directed_topology`:
+///   fg = mrca(leaf_ids)  — climb from leaf_ids[0] until Descendants(node) ⊇ leaf_ids (tree.ts mrca)
+///   stem edge (parent→fg); `clade_mode` ALSO adds the induced subtree branches of Descendants(fg)∪{fg}.
+/// Stem mode with fg == root (whole-tree clade, no parent) ⇒ `Err` (TS throws).  Returns canonical
+/// `(lo,hi)` node pairs — set-deduplicated like the TS `Set<BranchKey>` (to_resident re-keys via
+/// `make_branch_key`).  Root-dependence is load-bearing: a different root re-orients mrca/stem/clade.
+pub fn branch_omega_foreground_set(d: &HistoryData, leaf_ids: &[Node], clade_mode: bool) -> Result<Vec<(Node, Node)>, String> {
+    use crate::tree::{canonical_root, directed_topology, make_branch_key, parse_branch, Tree};
+    use rustc_hash::FxHashSet;
+    if leaf_ids.is_empty() {
+        return Err("branch-omega: empty foreground taxon set".into());
+    }
+    let mut tree = Tree::default();
+    for e in &d.edges {
+        tree.insert(make_branch_key(e[0], e[1]));
+    }
+    if tree.is_empty() {
+        return Err("branch-omega: empty tree".into());
+    }
+    let root = canonical_root(&tree);
+    let dir = directed_topology(&tree, root);
+    // Descendants(start): DFS over dir.children, INCLUDING `start` itself (tree.ts:318-330).
+    let descendants = |start: Node| -> FxHashSet<Node> {
+        let mut out = FxHashSet::default();
+        let mut stack = vec![start];
+        while let Some(n) = stack.pop() {
+            if !out.insert(n) {
+                continue;
+            }
+            if let Some(ch) = dir.children.get(&n) {
+                for &c in ch {
+                    stack.push(c);
+                }
+            }
+        }
+        out
+    };
+    // mrca: climb from leaf_ids[0] until Descendants(node) ⊇ leaf_set; None parent ⇒ reached root.
+    let leaf_set: FxHashSet<Node> = leaf_ids.iter().copied().collect();
+    let mut node = leaf_ids[0];
+    let fg = loop {
+        let desc = descendants(node);
+        if leaf_set.iter().all(|s| desc.contains(s)) {
+            break node;
+        }
+        match dir.parent.get(&node) {
+            Some(&p) => node = p,
+            None => break node,
+        }
+    };
+    let mut fg_keys: FxHashSet<BranchKey> = FxHashSet::default();
+    match dir.parent.get(&fg) {
+        None => {
+            if !clade_mode {
+                return Err("branch-omega: the foreground clade spans the whole tree (its MRCA is the root) — no stem edge in stem mode".into());
+            }
+        }
+        Some(&p) => {
+            fg_keys.insert(make_branch_key(p, fg));
+        }
+    }
+    if clade_mode {
+        let mut clade_nodes = descendants(fg);
+        clade_nodes.insert(fg);
+        for &b in &tree {
+            let (i, j) = parse_branch(b);
+            if clade_nodes.contains(&i) && clade_nodes.contains(&j) {
+                fg_keys.insert(b);
+            }
+        }
+    }
+    Ok(fg_keys.iter().map(|&b| parse_branch(b)).collect())
+}
+
 /// branch-site-ω (Yang-Nielsen model A) resident (`--branch-site-omega`).  The FIRST two-plugin composition:
 /// a per-COLUMN 4-class mixture (codon-site-ω pattern) whose per-class factor is a per-BRANCH masked
 /// Felsenstein peel (branch-ω pattern) over THREE GY94 generators `Q(ω0)/Q(1)/Q(ω2)`.  The 4 site-classes
@@ -22807,6 +22885,7 @@ pub fn run_mcmc_minimal(
         mutsel: None,
         site_omega: None,
         mutsel_sites: None,
+        branch_omega: None,
     })
 }
 
@@ -22873,6 +22952,11 @@ pub struct NativeRunConfig {
     // draw) + three ops (reassign + weight + per-class fitness slide).  `None` ⇒ no MutSel-sites.  CODON
     // owner (mutually exclusive); FIXED alignment (z column-keyed).
     pub mutsel_sites: Option<MutSelSitesWire>,
+    // branch-ω (PAML two-ratio branch model) owner (`--branch-omega`): per-BRANCH GY94 dispatch — foreground
+    // clade carries its own ω (class 1), background ω (class 0); C per-class ω's (fixed init, no rng draw) +
+    // per-class log-RW slides.  `fg_set` is the resolved foreground branch pairs.  `None` ⇒ no branch-ω.
+    // CODON owner (mutually exclusive); FIXED topology (z is topology-keyed via the fg clade).
+    pub branch_omega: Option<BranchOmegaWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -22900,6 +22984,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let mutsel = cfg.mutsel.map(|w| w.to_mutsel_model());
     let site_omega = cfg.site_omega.map(|w| w.to_resident());
     let mutsel_sites = cfg.mutsel_sites.map(|w| w.to_resident());
+    let branch_omega = cfg.branch_omega.map(|w| w.to_resident());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -22915,7 +23000,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, None, false,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        None, None, raser, mutsel, site_omega, None, None, mutsel_sites, None, None, None, None, None,
+        None, None, raser, mutsel, site_omega, branch_omega, None, mutsel_sites, None, None, None, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
@@ -22989,6 +23074,7 @@ pub fn run_mcmc_minimal_mix(
         mutsel: None,
         site_omega: None,
         mutsel_sites: None,
+        branch_omega: None,
     })
 }
 
