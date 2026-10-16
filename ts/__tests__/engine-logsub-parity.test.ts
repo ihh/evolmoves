@@ -4373,6 +4373,98 @@ describe('P2 §A0-Inc1 — Rust engine Electric Monk (indel_off) chain == real r
   }
 });
 
+// §N7 native config-struct — Electric Monk (--electric-monk) through engine_run_mcmc_native (the
+// NativeRunConfig `indel_off` field).  The §A0-Inc1 sibling driven via the ONE native payload — indel factor
+// CONSTANT ZERO (IndelFactor::ConstantZero), pure-Felsenstein substitution over the fixed MSA.  The native
+// binary KEEPS pruneGraft (non-realigning SPR) + branch-length, disables the realigning moves — so the gate
+// runs treeScale+branchSlide+pruneGraft (no nni; the native binary exposes no nni flag).  Final topology + BL
+// + MSA bit-identical to runMCMC {electricMonkIndelTarget()}.
+describe('§N7 native config-struct — engine_run_mcmc_native(--electric-monk / indel_off) == runMCMC {electricMonkIndelTarget}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 71077, N = 120, RATE = 10;
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 8 ? 'pruneGraft' : `?${t}`);
+  const emCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of emCases) {
+    test(`${cse.name}: ${N}-iter EM (indel-off) treeScale+branchSlide+pruneGraft via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      let finalH: History = h0;
+      await runMCMC(h0, {
+        seed: SEED, numIterations: N, params,
+        moveWeights: { pruneGraft: 1, treeScale: 1, branchSlide: 1 },
+        priorTerms: [electricMonkIndelTarget(), exponentialBranchLengthPrior(RATE)],
+        bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        onSample: (h: History) => { finalH = h; },
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 1, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: RATE,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null,
+        indel_off: true,
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_pairwise: [number, number, number[][]][];
+      };
+      expect(out.trace.length).toBe(N);
+
+      let mtMismatch = 0, accMismatch = 0, maxHR = 0, nTopo = 0, nAccTopo = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (rec[i].moveType === 'pruneGraft') { nTopo++; if (rec[i].accepted) nAccTopo++; }
+      }
+      const tsBr = new Map<string, number>();
+      for (const bk of finalH.tree) { const [a, b] = parseBranch(bk); tsBr.set(`${a},${b}`, finalH.branchLength.get(bk)!); }
+      let branchMismatch = 0, maxBL = 0;
+      const ruBr = new Map<string, number>();
+      for (const [a, b, len] of out.final_branch_lengths) ruBr.set(`${a},${b}`, len);
+      if (tsBr.size !== ruBr.size) branchMismatch++;
+      for (const [key, len] of tsBr) { if (!ruBr.has(key)) { branchMismatch++; continue; } maxBL = Math.max(maxBL, Math.abs(ruBr.get(key)! - len)); }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = finalH.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-electric-monk ${cse.name}] N=${N} topo=${nTopo} topoAcc=${nAccTopo} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} branchMis=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMis=${pwMismatch}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(branchMismatch).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(pwMismatch).toBe(0);
+      expect(nTopo).toBeGreaterThan(0);
+      if (cse.name.includes('protein')) expect(nAccTopo).toBeGreaterThan(0);
+    });
+  }
+});
+
 // §A0 Seam-1b Inc 2a — VALUE gate for the MixFrag IndelOverride kernels (rust/src/mixfrag.rs): the Rust
 // engine_mixfrag_indel_score scores any History bit-identically to the TS mixfragIndelScore (the --mixfrag
 // 'indel-pairhmm' override).  Validates the 3 ported kernels (mixfragPairTransLog / logMixFragPairGapProb's

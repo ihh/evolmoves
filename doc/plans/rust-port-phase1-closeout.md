@@ -217,6 +217,22 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     byte-for-byte via the native loader == TS mixtureParamsFromRateMatrix, 24/24 suite).  **All 10 §A
     substitution owners (GTR, GY94, RASER, MutSel, codon-site-ω, MutSel-sites, branch-ω, branch-site-ω,
     partition, CAT, cmixture) are config-struct + native-binary bit-identical.**
+    **★ N7 THIRTEENTH SLICE — Electric Monk / fixed-alignment indel-off profile (`--electric-monk`) SHIPPED
+    (2026-10-16) — the FIRST INDEL owner:** the indel factor is forced to a CONSTANT `logIndel=0`
+    (`IndelFactor::ConstantZero`, mirroring the TS `electricMonkIndelTarget()` `'indel-pairhmm'` override) via a
+    new `#[serde(default)] NativeRunConfig.indel_off: bool` threaded into `run_mcmc_native`'s `EngineState::new`
+    (replacing the hardcoded `false`; the `run_mcmc_minimal{,_mix,_gamma}` shims pass `false` ⇒ bit-neutral).
+    `main.rs` adds `--electric-monk`: it REFUSES `--sample-indel` (no indel model to sample ⇒ die + exit-1), and
+    FORCES the realigning moves off (`eff_align_* = 0` AND `eff_reattach_mtm = 0` — the realigning topology mover
+    — while KEEPING pruneGraft/NNI, exactly the TS `ELECTRIC_MONK_DISABLED_MOVES` set: a BEAST-style run still
+    searches topology non-realigningly).  Gated: engine-logsub §N7-ElectricMonk (treeScale+branchSlide+pruneGraft,
+    `indel_off:true` + `bl_prior_rate:10` == runMCMC `{electricMonkIndelTarget(), exponentialBranchLengthPrior(10)}`
+    **0.00e+0** on gapped DNA-4 / protein-6/8, topology+BL+pairwise MSA bit-identical) + native-cli-parity
+    N9-electric-monk (binary `-m lg --electric-monk --weight-spr 1` byte-for-byte on an UNGAPPED protein-4, 25/25
+    suite).  **DEFERRED-BY-NAME:** the gaps-as-missing INGEST (Electric-Monk's rectangular-history + gap-wildcard
+    alphabet) is a parse-LAYER concern — the native `parse_tree_and_msa` treats gaps as absent, so a GAPPED
+    `--electric-monk` input is not yet faithful; the gate uses an ungapped alignment to sidestep it (the indel-off
+    + move-forcing wiring is complete and validated; the ingest is a separate N7/N1 follow-up).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

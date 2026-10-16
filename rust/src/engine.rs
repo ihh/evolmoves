@@ -22974,6 +22974,7 @@ pub fn run_mcmc_minimal(
         partition: None,
         cat: None,
         cmixture: None,
+        indel_off: false,
     })
 }
 
@@ -23066,6 +23067,11 @@ pub struct NativeRunConfig {
     // Holmes-Rubin block-Gibbs (weights / profiles / exch).  Seeded from a BlockyRateMatrix `-m` model.
     // `None` ⇒ no C-mixture.  Any-alphabet substitution OWNER (mutually exclusive); FIXED alignment.
     pub cmixture: Option<CMixtureWire>,
+    // Electric Monk (`--electric-monk`): the indel factor is CONSTANT ZERO (IndelFactor::ConstantZero ⇒
+    // logIndel ≡ 0) — a fixed-alignment, pure-Felsenstein profile.  `false` ⇒ ordinary TKF92/MixFrag indel.
+    // Owns the INDEL factor (mutually exclusive with MixFrag).  Disables realigning moves (CLI-side).
+    #[serde(default)]
+    pub indel_off: bool,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -23110,7 +23116,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, 0.5, cfg.w_prune_graft,
         2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
         0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "",
-        sub, gtr, gy94, obs_table, None, false,
+        sub, gtr, gy94, obs_table, None, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
         None, None, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, None,
@@ -23192,6 +23198,7 @@ pub fn run_mcmc_minimal_mix(
         partition: None,
         cat: None,
         cmixture: None,
+        indel_off: false,
     })
 }
 

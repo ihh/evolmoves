@@ -315,6 +315,12 @@ enum Cmd {
         /// With --sample-cmixture: DISABLE per-class unit-rate Q normalization (normalization is on by default).
         #[arg(long = "no-cmixture-normalize", default_value_t = false)]
         no_cmixture_normalize: bool,
+        /// Electric Monk / fixed-alignment mode: turn the indel model OFF (logIndel ≡ 0, gaps = missing data),
+        /// pure Felsenstein substitution over the fixed columns.  Disables the realigning moves
+        /// (alignBranch/Node/Subtree + reattachMtm); KEEPS pruneGraft (non-realigning SPR) + branch-length +
+        /// substitution moves.  Composes with any substitution model.  Owns the indel factor.
+        #[arg(long = "electric-monk", default_value_t = false)]
+        electric_monk: bool,
     },
 }
 
@@ -524,6 +530,7 @@ fn main() {
             weight_partition_rate, weight_partition_freq, weight_partition_exch,
             sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho,
             sample_cmixture, weight_cmixture_weights, weight_cmixture_profiles, weight_cmixture_exch, no_cmixture_normalize,
+            electric_monk,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -842,20 +849,24 @@ fn main() {
             // alignment.  Warn if the user explicitly asked for a now-disabled mover.
             // branch-ω / branch-site-ω / partition are fixed-topology; CAT's topology co-sampling is opt-in
             // (default off) ⇒ also force reattach/pg off.  CAT KEEPS alignment (moving-align co-sampling).
+            // Electric Monk indel-off: reject --sample-indel (indel model off ⇒ no λ/μ/r rates to sample).
+            if electric_monk && sample_indel {
+                die("--electric-monk turns the indel model OFF — there are no indel rates to sample (drop --sample-indel)".into());
+            }
+            // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
+            // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
             let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture;
-            let (eff_reattach_mtm, eff_prune_graft) = if fixed_topology {
-                if weight_spra_pendant_mtm > 0.0 || weight_spr > 0.0 {
-                    eprintln!("note: --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture disables topology moves (reattachMtm/pruneGraft)");
-                }
-                (0.0, 0.0)
-            } else {
-                (weight_spra_pendant_mtm, weight_spr)
-            };
-            // branch-site-ω / partition / C-mixture are fixed-ALIGNMENT (branch-ω + CAT keep alignment).
-            let fixed_alignment = bso_on || partition_on || sample_cmixture;
+            let eff_reattach_mtm = if fixed_topology || electric_monk { 0.0 } else { weight_spra_pendant_mtm };
+            let eff_prune_graft = if fixed_topology { 0.0 } else { weight_spr };
+            if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
+                eprintln!("note: the active owner disables topology move(s) (reattachMtm{})", if fixed_topology { " + pruneGraft" } else { "" });
+            }
+            // branch-site-ω / partition / C-mixture are fixed-ALIGNMENT; Electric Monk also disables realigning
+            // (align) moves.  branch-ω + CAT keep alignment.
+            let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk;
             let (eff_align_branch, eff_align_node, eff_align_subtree) = if fixed_alignment {
                 if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
-                    eprintln!("note: --branch-site-omega / --partition is fixed-alignment — disabling alignBranch/alignNode/alignSubtree (branch-length scaling stays)");
+                    eprintln!("note: --branch-site-omega / --partition / --electric-monk disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
                 }
                 (0.0, 0.0, 0.0)
             } else {
@@ -881,6 +892,7 @@ fn main() {
                 partition: partition_wire,
                 cat: cat_wire,
                 cmixture: cmixture_wire,
+                indel_off: electric_monk,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

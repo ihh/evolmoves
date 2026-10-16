@@ -22,7 +22,10 @@ DP site-profile mixture (--sample-cat [--cat-gtr] — first GROWABLE-K owner, Ne
 profile/ρ RW; topology-off, keeps alignment [moving-align = §A2]); cmixture / LG+C profile mixture
 (-m lg-cN.json --sample-cmixture — Holmes-Rubin block-Gibbs weight/profile/exch + the NEW native
 load_cmixture_model_file [first BlockyRateMatrix model-file loader = mixtureParamsFromRateMatrix port]; the §A
-substitution-owner family is now COMPLETE); earlier:
+substitution-owner family is now COMPLETE); Electric Monk / fixed-alignment indel-off (--electric-monk — the
+FIRST INDEL owner: `NativeRunConfig.indel_off: bool` ⇒ `IndelFactor::ConstantZero`, REFUSES --sample-indel,
+FORCES the realigning moves off [align_* + reattachMtm] while KEEPING pruneGraft/nni; gaps-as-missing INGEST
+deferred-by-name ⇒ gated on ungapped input); earlier:
 base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
 sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /
 mixture-conflict / codon-factor guards + double-gate (engine-logsub §N7-X 0.00e+0 + native-cli-parity binary).
@@ -294,7 +297,7 @@ NOTE: there is NO `--sample-ancestral` flag anywhere in ts/options-spec.ts (grep
 Rectangular precondition is a DATA-level gate (not composition): `validateComposition` is config-time only, so `assertRectangularFixedAlignment` enforces equal-length rows at ingest (build-run.ts:64-76, :89).
 
 **engineSupportStatus**: Mixed:
-- Electric Monk indel-off: SHIPPED. `EngineState::new(..., indel_off: bool, ...)` (engine.rs:18641) → `IndelFactor::ConstantZero` (engine.rs:18944). gaps-as-missing is TS-ingest + generic engine wildcard handling (engine.rs:376). disablesMoves is just zeroed positional weights. Fully native-reachable today via `engine_move_chain(... indel_off=true ...)` (wasm_api.rs:2035/:2114).
+- Electric Monk indel-off: SHIPPED — NATIVE CLI SHIPPED (2026-10-16, N7 13th slice). `EngineState::new(..., indel_off: bool, ...)` (engine.rs:18641) → `IndelFactor::ConstantZero` (engine.rs:18944). gaps-as-missing is TS-ingest + generic engine wildcard handling (engine.rs:376). disablesMoves is just zeroed positional weights. Native path: `NativeRunConfig.indel_off: bool` (`#[serde(default)]`; `run_mcmc_native` threads it into `EngineState::new`, shims pass `false` ⇒ bit-neutral); `main.rs --electric-monk` sets `indel_off`, REFUSES `--sample-indel` (exit-1), and FORCES the realigning moves off (`eff_align_* = 0`, `eff_reattach_mtm = 0`; KEEPS pruneGraft/nni, mirroring `ELECTRIC_MONK_DISABLED_MOVES`). Gated: engine-logsub §N7-ElectricMonk (indel_off+bl_prior == runMCMC {electricMonkIndelTarget(), exponentialBranchLengthPrior(10)} **0.00e+0** gapped DNA-4/protein-6/8) + native-cli-parity N9-electric-monk (binary `-m lg --electric-monk --weight-spr 1` byte-for-byte, UNGAPPED protein). **DEFERRED-BY-NAME:** the gaps-as-missing INGEST (a parse-layer concern — the native `parse_tree_and_msa` treats gaps as absent) is NOT yet native; the gate uses ungapped input.
 - Standalone ancestral: SHIPPED as §A7 + §A2 INC-4. `sample_ancestral_sequences` (engine.rs:7321), `draw_cat_log_ancestral` (engine.rs:7290), op-108 dispatch (engine.rs:22602-22612), resident `ancestral_resident`/`final_ancestral`, `ancestral_onhp` reattachMtm(K=1) hook (engine.rs:16736-16751). GAP: the TS `sampleInitial` init-draw is NOT reproduced in-engine (`ancestral_resident: None`), so bit-identity today requires `resumeExtra` to skip sampleInitial — a no-resumeExtra native run is blocked until the engine seeds that one init draw in the correct stream position.
 - summed-out-MSA full target (P_seq / `logServiceA` Service-A align-aux / `logAncestralSequencesProb` / MH independence-sampler resampleAncestral): ENGINE MISSING — no struct, no dispatch (grep over rust/src is empty; only the standalone Gibbs resampleAncestral + indel_off exist).
 

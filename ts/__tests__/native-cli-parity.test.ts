@@ -910,3 +910,59 @@ describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engin
     });
   });
 });
+
+// N9-electric-monk (indel-off / fixed-alignment): the native binary `-m lg --electric-monk` END-TO-END ==
+// the via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the indel_off wiring
+// (IndelFactor::ConstantZero) + the realigning-move forcing (align + reattachMtm off; pruneGraft KEPT).
+// UNGAPPED protein alignment ⇒ the gaps-as-missing INGEST (a separate parse-layer concern, deferred-by-name)
+// is moot.  treeScale+branchSlide+pruneGraft only (topology stays; realign off).
+describe('N9-electric-monk: native -m lg --electric-monk == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
+  (ready ? describe : describe.skip)('native binary + wasm present', () => {
+    const newick = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
+    // ungapped 4-taxon protein (rectangular ⇒ gaps-as-missing moot).
+    const rows: [string, string][] = [
+      ['A', 'ACDEFGHIKL'], ['B', 'ADDEFGAIKL'], ['C', 'ACDEWGHIKM'], ['D', 'ACNEFGHIKL'],
+    ];
+    const SEED = 71077, N = 120;
+    test('protein-4 LG, electric-monk (treeScale+branchSlide+pruneGraft, indel off)', () => {
+      const { q, pi } = resolveModel(mod!, 'lg');
+      const dir = mkdtempSync(join(tmpdir(), 'evm-em-'));
+      const stoIn = join(dir, 'in.sto');
+      const stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+        '--weight-scale', '1', '--weight-slide', '1', '--weight-spr', '1', '--electric-monk']);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const cfg = {
+        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 1, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null,
+        indel_off: true,
+      };
+      const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const names = denseNames(newick, rows, PAML_AA);
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+
+      expect(outNative).toBe(outRef);   // byte-for-byte (indel_off + the realign-off forcing)
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    });
+  });
+});
