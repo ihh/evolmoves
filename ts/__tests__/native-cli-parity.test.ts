@@ -13,6 +13,9 @@ import '../wasm/node-preload';
 import { parseTreeAndMSA } from '../history';
 import { GetTreeNodes } from '../tree';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
+import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
+import { denseRateMatrixFromJSON } from '../submat';
+import { buildBuiltInMatrix } from '../io/protein-matrices';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,6 +42,7 @@ type Mod = {
   engine_run_mcmc_minimal?: (...a: unknown[]) => string;
   engine_run_mcmc_minimal_gamma?: (...a: unknown[]) => string;
   engine_run_mcmc_minimal_mix?: (...a: unknown[]) => string;
+  engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
   engine_history_to_stockholm?: (hJson: string, aJson: string, nJson: string, g: string, w: string) => string;
   engine_builtin_protein_matrix?: (name: string) => string;
 };
@@ -66,7 +70,7 @@ function resolveModel(mod: Mod, model: string): { alphabet: string[]; q: Float64
 const WDEFAULT: number[] = [2, 3, 3, 3, 5, 0, 4];
 const WFLAGS = ['--weight-scale', '--weight-slide', '--weight-branch', '--weight-node', '--weight-align', '--weight-spr', '--weight-spra-pendant-mtm'];
 
-const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean; blPriorRate?: number; gammaK?: number; invariable?: boolean }> = [
+const CASES: Array<{ name: string; model: string; newick: string; rows: [string, string][]; n: number; seed: number; weights?: number[]; sampleIndel?: boolean; blPriorRate?: number; gammaK?: number; invariable?: boolean; gtr?: boolean; gtrExchW?: number }> = [
   {
     name: 'DNA-4 jc69 n=30 seed=7', model: 'jc69',
     newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
@@ -141,12 +145,27 @@ const CASES: Array<{ name: string; model: string; newick: string; rows: [string,
     rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
     n: 40, seed: 802, gammaK: 4, invariable: true,
   },
+  {
+    // --gtr (GTR block-Gibbs, freq move; exch frozen): seed = gtrParamsFromRateMatrix(LG Q) via the Rust
+    // port in main.rs, which must match the authoritative TS gtrParamsFromRateMatrix byte-for-byte.
+    name: 'protein-4 LG --gtr n=50 seed=909', model: 'lg',
+    newick: '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;',
+    rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
+    n: 50, seed: 909, gtr: true,
+  },
+  {
+    // --gtr --weight-gtr-exch 1 (both freq + exch block-Gibbs moves active).
+    name: 'protein-4 LG --gtr --weight-gtr-exch 1 n=40 seed=1010', model: 'lg',
+    newick: '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;',
+    rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']],
+    n: 40, seed: 1010, gtr: true, gtrExchW: 1,
+  },
 ];
 
 describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (byte-for-byte Stockholm)', () => {
   const mod = getWasmModuleSync() as unknown as Mod | null;
   const ready = !!(mod?.engine_run_mcmc_minimal && mod.engine_run_mcmc_minimal_gamma && mod.engine_run_mcmc_minimal_mix
-    && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
+    && mod.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
   (ready ? describe : describe.skip)(`native binary + wasm present (${existsSync(BIN) ? 'bin ok' : 'NO BIN'})`, () => {
     for (const cse of CASES) {
       test(cse.name, () => {
@@ -163,6 +182,7 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         if (cse.blPriorRate) wArgs.push('--bl-prior-rate', String(cse.blPriorRate));
         if (cse.gammaK) wArgs.push('--gamma', String(cse.gammaK));
         if (cse.invariable) wArgs.push('--invariable');
+        if (cse.gtr) { wArgs.push('--gtr'); if (cse.gtrExchW) wArgs.push('--weight-gtr-exch', String(cse.gtrExchW)); }
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
           '--iterations', String(cse.n), '--seed', String(cse.seed), ...wArgs]);
         const outNative = readFileSync(stoOut, 'utf8');
@@ -174,21 +194,38 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         const indelH = cse.sampleIndel ? 1 / 0.05 : 0;
         const histJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
         expect(histJson.startsWith('{"err"')).toBe(false);
-        // +I (and +Γ+I) ⇒ the general mix entry (main.rs routes has_gamma||invariable → run_mcmc_minimal_mix);
-        // +Γ-only ⇒ the gamma entry (== mix has_gamma-only corner, the committed reference); else base.
-        const outJson = cse.invariable
-          ? mod!.engine_run_mcmc_minimal_mix!(
-              histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
-              indelH, 1, 1, 1, cse.blPriorRate ?? 0,
-              (cse.gammaK ?? 0) >= 2, cse.gammaK ?? 4, 1, 0.3, 1,
-              true, 1, 0.5, 1, 1)
-          : cse.gammaK
-            ? mod!.engine_run_mcmc_minimal_gamma!(
-                histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
-                indelH, 1, 1, 1, cse.blPriorRate ?? 0, cse.gammaK, 1, 0.3, 1)
-            : mod!.engine_run_mcmc_minimal!(
-                histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
-                indelH, 1, 1, 1, cse.blPriorRate ?? 0);
+        // --gtr ⇒ the config-struct entry engine_run_mcmc_native; the reference GTR seed is the AUTHORITATIVE
+        // TS gtrParamsFromRateMatrix(model Q) (the binary computes its own Rust seed, so a byte-match proves
+        // the Rust gtr_params_from_rate_matrix == TS byte-for-byte).  Else +I/+Γ+I ⇒ mix; +Γ-only ⇒ gamma; else base.
+        let outJson: string;
+        if (cse.gtr) {
+          const rm = denseRateMatrixFromJSON(buildBuiltInMatrix(cse.model as 'lg'));
+          const { exchangeabilities, frequencies } = gtrParamsFromRateMatrix(rm);
+          const cfg = {
+            lambda: 0.05, mu: 0.06, r: 0.4, seed: cse.seed, n: cse.n,
+            w_tree_scale: w[0], w_branch_slide: w[1], w_align_branch: w[2], w_align_node: w[3],
+            w_align_subtree: w[4], w_prune_graft: w[5], w_reattach_mtm: w[6],
+            indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+            has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+            has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+            gtr: { exch: exchangeabilities, freq: frequencies, normalize: true, w_freq: 1, freq_k: 4, freq_s: 80, a_pi: 1, w_exch: cse.gtrExchW ?? 0, exch_k: 8, a_rho: 1, b_rho: 1 },
+          };
+          outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        } else if (cse.invariable) {
+          outJson = mod!.engine_run_mcmc_minimal_mix!(
+            histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
+            indelH, 1, 1, 1, cse.blPriorRate ?? 0,
+            (cse.gammaK ?? 0) >= 2, cse.gammaK ?? 4, 1, 0.3, 1,
+            true, 1, 0.5, 1, 1);
+        } else if (cse.gammaK) {
+          outJson = mod!.engine_run_mcmc_minimal_gamma!(
+            histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
+            indelH, 1, 1, 1, cse.blPriorRate ?? 0, cse.gammaK, 1, 0.3, 1);
+        } else {
+          outJson = mod!.engine_run_mcmc_minimal!(
+            histJson, q, pi, 0.05, 0.06, 0.4, cse.seed, cse.n, w[0], w[1], w[2], w[3], w[4], w[5], w[6],
+            indelH, 1, 1, 1, cse.blPriorRate ?? 0);
+        }
         expect(outJson.startsWith('{"err"')).toBe(false);
         const out = JSON.parse(outJson) as Out;
         const fh = out.final_history;

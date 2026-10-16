@@ -8,7 +8,8 @@
 //! build (and `wasm_api`/`wasm-bindgen`, themselves `wasm`-feature-gated) are untouched.
 
 use clap::{Parser, Subcommand};
-use evolmoves::engine::{history_to_stockholm, run_mcmc_minimal, run_mcmc_minimal_mix};
+use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
+use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, NativeRunConfig};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -88,6 +89,23 @@ enum Cmd {
         /// Selection weight of the +I invariant-fraction (p_inv) slide (with --invariable).
         #[arg(long = "weight-pinv", default_value_t = 1.0)]
         weight_pinv: f64,
+        /// Sample the GTR substitution generator (Holmes-Rubin data-informed block-Gibbs on frequencies +
+        /// exchangeabilities).  Seeded (fixed init, no rng draw) from the -m model Q.  Composes with --gamma/
+        /// --invariable (folded on top); mutually exclusive with the other substitution owners.
+        #[arg(long = "gtr", default_value_t = false)]
+        gtr: bool,
+        /// Selection weight of the GTR exchangeability block-Gibbs move (with --gtr; default 0 = exch frozen).
+        #[arg(long = "weight-gtr-exch", default_value_t = 0.0)]
+        weight_gtr_exch: f64,
+        /// Selection weight of the GTR frequency block-Gibbs move (with --gtr).
+        #[arg(long = "weight-gtr-freq", default_value_t = 1.0)]
+        weight_gtr_freq: f64,
+        /// GTR exchangeability block size K (with --gtr).
+        #[arg(long = "gtr-block-size", default_value_t = 8)]
+        gtr_block_size: usize,
+        /// Disable the GTR unit-rate normalization of Q (matches TS `--no-gtr-normalize`; default normalized).
+        #[arg(long = "no-gtr-normalize", default_value_t = false)]
+        no_gtr_normalize: bool,
     },
 }
 
@@ -136,6 +154,7 @@ fn main() {
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
+            gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -151,21 +170,30 @@ fn main() {
             // p_inv ~ Beta(1,1), slide σ 0.5) — both drawn in a sampleInitial phase, in CLI registration
             // order (gamma BEFORE invariable).  Per-flag α-prior/σ/Beta overrides are a later N5 slice.
             let has_gamma = gamma >= 2;
-            let out = if has_gamma || invariable {
-                run_mcmc_minimal_mix(
-                    &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
-                    weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
-                    indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r, bl_prior_rate,
-                    has_gamma, gamma, weight_gamma_alpha, 0.3, 1.0,
-                    invariable, weight_pinv, 0.5, 1.0, 1.0,
-                )
+            // GTR (--gtr): seed exch/freq (fixed init, NO rng draw) from the -m model Q via
+            // gtr_params_from_rate_matrix; the TS-default block-Gibbs config (freq_k=4, freq_s=80, a_pi=1,
+            // exch_k=--gtr-block-size, a_rho=b_rho=1).  `--no-gtr-normalize` disables the unit-rate Q normalize.
+            let gtr_wire = if gtr {
+                let (exch, freq) = gtr_params_from_rate_matrix(&q, &pi);
+                Some(GtrModelWire {
+                    exch, freq, normalize: !no_gtr_normalize,
+                    w_freq: weight_gtr_freq, freq_k: 4, freq_s: 80.0, a_pi: 1.0,
+                    w_exch: weight_gtr_exch, exch_k: gtr_block_size, a_rho: 1.0, b_rho: 1.0,
+                })
             } else {
-                run_mcmc_minimal(
-                    &parsed.history, &q, &pi, LAMBDA, 0.06, 0.4, seed, iterations,
-                    weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
-                    indel_h, weight_indel_kappa, weight_indel_rate, weight_indel_r, bl_prior_rate,
-                )
+                None
             };
+            let out = run_mcmc_native(&parsed.history, &q, &pi, NativeRunConfig {
+                lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
+                w_tree_scale: weight_scale, w_branch_slide: weight_slide, w_align_branch: weight_branch,
+                w_align_node: weight_node, w_align_subtree: weight_align, w_prune_graft: weight_spr,
+                w_reattach_mtm: weight_spra_pendant_mtm,
+                indel_prior_h: indel_h, w_indel_kappa: weight_indel_kappa, w_indel_rate: weight_indel_rate,
+                w_indel_r: weight_indel_r, bl_prior_rate,
+                has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
+                has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
+                gtr: gtr_wire,
+            });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
             fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));

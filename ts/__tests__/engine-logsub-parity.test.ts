@@ -1441,6 +1441,108 @@ describe('§N7 native sampleInitial (mix) — engine_run_mcmc_minimal_mix DRAWS 
   }
 });
 
+// §N7 (native-CLI) — GTR via the CONFIG-STRUCT entry `engine_run_mcmc_native` + the native-CLI fixed-init
+// SEED `gtrParamsFromRateMatrix(model Q)` (exch = 0.5·(Q_ij/π_j+Q_ji/π_i) Σ-normalised, freq = π).  Unlike
+// the §89 GTR gates (arbitrary init via engine_move_chain's positional args), this drives the engine through
+// the ONE native payload (NativeRunConfig JSON) AND uses the exact seed the native `--gtr` derives from the
+// model Q.  GTR's sampleInitial draws NO rng (fixed init), so no resumeExtra is needed — both tiers seed the
+// same exch/freq and the move loop starts at rng position 0.  Validates the config-struct path + the seed.
+describe('§N7 native config-struct — engine_run_mcmc_native(--gtr, seed=gtrParamsFromRateMatrix) == runMCMC {gtrBlockGibbs}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 40404, N = 80;
+  // The native-CLI GTR defaults (main.rs): freq_k=4, freq_s=80, a_pi=1, exch_k=gtrBlockSize(8), a_rho=b_rho=1.
+  const FREQ_K = 4, FREQ_S = 80, A_PI = 1, A_RHO = 1, B_RHO = 1, EXCH_K = 8;
+  // exch weight 0 (freq move only, exch frozen — the --gtr default) and 1 (BOTH moves, exch active).
+  for (const exchW of [0, 1]) {
+    for (const cse of CASES) {
+      test(`exchW=${exchW} ${cse.name}: treeScale+branchSlide+GTR(freq${exchW ? '+exch' : ''}) via config-struct matches runMCMC`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const base: TKF92Params = { sub: rm, indel: INDEL };
+        // The native-CLI fixed-init seed: gtrParamsFromRateMatrix(model Q) — used by BOTH tiers.
+        const { exchangeabilities: exch, frequencies: freq } = gtrParamsFromRateMatrix(rm);
+
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED,
+          numIterations: N,
+          params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms: [gtrBlockGibbsPrior(base, {
+            init: { exchangeabilities: exch, frequencies: freq },
+            normalize: true, freqWeight: 1, exchWeight: exchW,
+            aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K,
+          })],
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+
+        const { q, pi } = qFlatAndPi(rm); // ignored by the engine under GTR (q/pi derived from exch/freq)
+        const cfg = {
+          lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+          w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: { exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: exchW, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO },
+        };
+        const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_gtr: [number[], number[]] | null;
+        };
+        expect(out.trace.length).toBe(N);
+
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nFreq = 0, nExch = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          if (out.trace[i].move_type === 15) nFreq++;
+          else if (out.trace[i].move_type === 14) nExch++;
+        }
+        const tsExch = result.finalExtra.get('gtr.exchangeabilities')!.value as number[];
+        const tsFreq = result.finalExtra.get('gtr.frequencies')!.value as number[];
+        let maxG = 0;
+        for (let i = 0; i < freq.length; i++) maxG = Math.max(maxG, Math.abs(out.final_gtr![1][i] - tsFreq[i]));
+        for (let i = 0; i < exch.length; i++) maxG = Math.max(maxG, Math.abs(out.final_gtr![0][i] - tsExch[i]));
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0;
+        for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+
+        // eslint-disable-next-line no-console
+        console.log(`[engine-native-gtr exchW=${exchW} ${cse.name}] N=${N} freq=${nFreq} exch=${nExch} ` +
+          `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxGtrΔ=${maxG.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);     // the config-struct path's per-move logHR is bit-identical to runMCMC
+        expect(maxG).toBe(0);      // final sampled (exch, freq) bit-identical
+        expect(maxBL).toBe(0);
+        expect(nFreq).toBeGreaterThan(0);       // freqBlockGibbs fired
+        if (exchW > 0) expect(nExch).toBeGreaterThan(0);   // exchBlockGibbs fired when weighted
+        // Non-vacuity: GTR moved freq off the seed (model π) — the resident Q changed.
+        let moved = 0;
+        for (let i = 0; i < freq.length; i++) moved += Math.abs(tsFreq[i] - freq[i]);
+        expect(moved).toBeGreaterThan(1e-6);
+      });
+    }
+  }
+});
+
 // §87 AUDIT-FIX — the selectMove term-op POOL order must be the CLI priorTerms registration order
 // (gtr → gamma → invariable → indel), NOT the historical port order (indel → pInv → alpha → gtr).  These
 // gates co-activate a substitution-parameter family {gtr | +Γ | +I} WITH indel — the reorder moved all

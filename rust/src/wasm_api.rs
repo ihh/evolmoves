@@ -1648,6 +1648,25 @@ pub fn engine_run_mcmc_minimal_mix(
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
+/// N7 (native-CLI config-struct): the general native entry — ONE `config_json` (a `NativeRunConfig`:
+/// base + moves + indel + bl-prior + folded +Γ/+I mixture + optional `gtr`) → `MoveChainOut`.  Subsumes
+/// `engine_run_mcmc_minimal{,_gamma,_mix}` and adds GTR (`--gtr`, the first substitution OWNER through this
+/// path).  Bit-identical to a REAL `runMCMC` (no resumeExtra) for the carried families.  `{"err":...}` on a
+/// malformed `history_json` / `config_json`.
+#[wasm_bindgen]
+pub fn engine_run_mcmc_native(history_json: &str, q_row_major: &[f64], pi: &[f64], config_json: &str) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let cfg = match serde_json::from_str::<crate::engine::NativeRunConfig>(config_json) {
+        Ok(c) => c,
+        Err(e) => return format!("{{\"err\":\"config_json: {e}\"}}"),
+    };
+    let out = crate::engine::run_mcmc_native(&d, q_row_major, pi, cfg);
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
+}
+
 /// N8 (native-CLI, I5): a built-in empirical protein rate matrix → JSON `[q_row_major[400], pi[20]]` in
 /// PAML amino-acid order, for a byte-identity check vs TS `buildBuiltInMatrix(name)` →
 /// `denseRateMatrixFromJSON` → `getMatrix()`/`getEqmProbs()`.  `{"err":...}` on an unknown / not-yet-ported model.

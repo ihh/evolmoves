@@ -85,14 +85,27 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     `init` (exch/freq, derived from the model — no draw), and Mode-2 tree state is WARM-START-derived (the
     resumeExtra-style node-ages/rates channel, not a prior draw).  So the keystone the scalar-config slice
     sidestepped is DONE.
-    **★ Remaining N7 = the opts→WIRE CONFIG-ASSEMBLY bulk (not more sampleInitial draws):** wiring each model
-    family's WIRE from CLI flags — GTR (`GtrModel` exch/freq + the `freqBlockGibbs`/`exchBlockGibbs` config +
-    the gtr/gamma/invariable exclusivity), codon/GY94, the §A plugins, Mode-2 tree-priors + clocks + dated moves —
-    via N4 (registries) + N5 (clap over the full options-spec: `coerceOption`/negation-booleans/`parseOptions`) +
-    N6 (`validateComposition` + Electric-Monk precondition + kappa-range/α-prior guards).  This is the "XL bulk"
-    (the `buildAnalysisConfig` port proper) — a dedicated effort that retires the `run_mcmc_minimal*` scaffolds
-    (Phase-2 cleanup #11) into one config-struct `engine_run_mcmc(cfg)` entry.  A §B6/N6 robustness item remains
-    (native binary PANICS on a multifurcating input tree — must reject cleanly; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
+    **★ N7 THIRD SLICE — GTR (`--gtr`) + the config-STRUCT consolidation SHIPPED (2026-10-15):** a parallel
+    comprehension workflow mapped every family's flag→wire→init→exclusivity→gate; GTR is the first clean
+    fixed-init substitution OWNER (engine side fully shipped #21).  `block_gibbs::gtr_params_from_rate_matrix`
+    (the fixed-init seed `exch=0.5·(Q_ij/π_j+Q_ji/π_i)` Σ-normalised, `freq=π`; pure f64 ⇒ IEEE-identical to TS
+    `gtrParamsFromRateMatrix`).  **The `NativeRunConfig` struct + `run_mcmc_native(cfg)` entry** now subsume the
+    `run_mcmc_minimal*` scaffold (cleanup #11 RESOLVED — they're thin shims over it, bit-identical BY
+    CONSTRUCTION: base→`SubModel::none()`, mixture→the wire, `gtr:None`); `engine_run_mcmc_native(history, q, pi,
+    config_json)` wasm; `main.rs --gtr`/`--weight-gtr-exch`/`--weight-gtr-freq`/`--gtr-block-size`/`--no-gtr-normalize`.
+    Gated: engine-logsub §N7 (config-struct) GTR freq + freq/exch == runMCMC {gtrBlockGibbs} **0.00e+0** on
+    4/6/8-taxon × DNA/protein (non-vacuous) + native-cli-parity 2 `--gtr` cases byte-for-byte (the binary's
+    Rust seed == TS `gtrParamsFromRateMatrix` byte-for-byte).  Existing §N7 +Γ/+I (9/9) + native-cli-parity
+    (now 13/13) stay 0.00e+0 through the reroute.
+    **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
+    a gate, the GTR pattern):** codon/GY94 (needs a codon-model JSON loader + 61-codon alphabet in `model_spec`),
+    the §A substitution-axis plugins (9 fixed-init families), Mode-2 tree-priors + clocks + dated moves (state
+    transport), the cluster/MixDom/trait families — then N4 (registries) + N5 (clap over the full options-spec:
+    `coerceOption`/negation-booleans/`parseOptions`) + N6 (`validateComposition` + Electric-Monk precondition +
+    kappa-range/α-prior guards; the gate that selects/orders terms + emits the exact refusal stderr/exit-1).  The
+    config-assembly family maps live in the comprehension output (synthesised plan in-session; per-family maps
+    recoverable from the workflow journal).  A §B6/N6 robustness item remains (native binary PANICS on a
+    multifurcating input tree — must reject cleanly; needs a TS-behaviour check first [reject vs binarize]; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
     scaffold — N7's full `buildAnalysisConfig` folds them into one config-struct entry; tracked in the Phase-2 cleanup ledger.)
 - **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
   → I7 analytics (model-finder early; MEA/MCC/simulator later) → §B corners (incl. the B5 non-reversible-Q fix).

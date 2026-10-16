@@ -22787,29 +22787,105 @@ pub fn run_mcmc_minimal(
     // `--bl-prior-rate`: iid Exp(rate) per-branch length prior folded into the accept (`<= 0` ⇒ absent).
     bl_prior_rate: f64,
 ) -> MoveChainOut {
-    let sub = parse_sub_model_json("");
+    // Base (no mixture, no GTR) corner of the general native entry.  has_gamma/has_invariable=false ⇒
+    // run_mcmc_native uses SubModel::none() (== parse_sub_model_json("")) ⇒ bit-identical to the old body.
+    run_mcmc_native(d, q_row_major, pi, NativeRunConfig {
+        lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
+        has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
+        gtr: None,
+    })
+}
+
+/// §N7 native-CLI config struct — the single `(opts → engine)` payload the native `evolmoves mcmc` path
+/// assembles, subsuming the `run_mcmc_minimal*` scaffold (Phase-2 cleanup #11).  [`run_mcmc_native`] is the
+/// one entry; `run_mcmc_minimal{,_mix,_gamma}` are thin shims that fill it (each bit-identical to its old
+/// body BY CONSTRUCTION — same SubModel per branch, same `gtr:None`).  `Deserialize` + `#[serde(default)]`
+/// so the wasm boundary (`engine_run_mcmc_native`) can send one JSON (missing field ⇒ Default; callers send
+/// the full config).  Carries only the FIXED-INIT families so far (base + folded +Γ/+I mixture + GTR — none
+/// of which draw rng beyond the +Γ/+I `sampleInitial`); future families (codon/plugins/Mode-2) add fields.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+pub struct NativeRunConfig {
+    pub lambda: f64,
+    pub mu: f64,
+    pub r: f64,
+    pub seed: u32,
+    pub n: usize,
+    pub w_tree_scale: f64,
+    pub w_branch_slide: f64,
+    pub w_align_branch: f64,
+    pub w_align_node: f64,
+    pub w_align_subtree: f64,
+    pub w_prune_graft: f64,
+    pub w_reattach_mtm: f64,
+    pub indel_prior_h: f64,
+    pub w_indel_kappa: f64,
+    pub w_indel_rate: f64,
+    pub w_indel_r: f64,
+    pub bl_prior_rate: f64,
+    // Folded rate mixture (+Γ / +I) — the two sampleInitial-drawing modifiers (α ~ Exp, p_inv ~ Beta).
+    pub has_gamma: bool,
+    pub gamma_k: usize,
+    pub w_gamma_alpha: f64,
+    pub gamma_alpha_sigma: f64,
+    pub gamma_alpha_prior_rate: f64,
+    pub has_invariable: bool,
+    pub w_pinv: f64,
+    pub p_inv_sigma: f64,
+    pub beta_a: f64,
+    pub beta_b: f64,
+    // GTR substitution owner (`--gtr`): the resident exch/freq (fixed init from gtr_params_from_rate_matrix)
+    // + block-Gibbs move config.  `None` ⇒ no GTR (the resident q/pi stay the input dense model).
+    pub gtr: Option<GtrModelWire>,
+}
+
+/// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
+/// of `run_mcmc_minimal*`).  Builds the SubModel (base `SubModel::none()` ⇔ no mixture, else the +Γ/+I wire),
+/// the GTR resident (if `cfg.gtr`), constructs `EngineState`, replays the `sampleInitial` rng-draw phase in
+/// CLI registration order (gamma BEFORE invariable; GTR draws nothing), and runs `engine_move_chain_inner`.
+/// Bit-identical to a REAL `runMCMC` (no resumeExtra) for the carried families.
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: NativeRunConfig) -> MoveChainOut {
+    // SubModel: SubModel::none() for the base (== parse_sub_model_json("")); the +Γ/+I wire for a mixture.
+    let sub = if cfg.has_gamma || cfg.has_invariable {
+        SubModelWire {
+            p_inv: 0.0, gamma_alpha: 1.0, gamma_k: if cfg.has_gamma { cfg.gamma_k } else { 1 },
+            has_invariable: cfg.has_invariable, w_pinv: cfg.w_pinv, p_inv_sigma: cfg.p_inv_sigma,
+            beta_a: cfg.beta_a, beta_b: cfg.beta_b,
+            has_gamma: cfg.has_gamma, w_alpha: cfg.w_gamma_alpha, alpha_sigma: cfg.gamma_alpha_sigma,
+            alpha_prior_rate: cfg.gamma_alpha_prior_rate,
+        }.to_sub_model()
+    } else {
+        SubModel::none()
+    };
+    let gtr = cfg.gtr.map(|w| w.to_gtr_model());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
-    let indel = if indel_prior_h > 0.0 {
-        Some(IndelMoveCfg { h: indel_prior_h, w_kappa: w_indel_kappa, w_rate: w_indel_rate, w_r: w_indel_r })
+    let indel = if cfg.indel_prior_h > 0.0 {
+        Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
     } else {
         None
     };
-    let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
-    engine_move_chain(
-        d, q_row_major, pi, lambda, mu, r, seed, n,
-        w_tree_scale, w_branch_slide, 0.1, // log_scale_bound
-        blp, indel, // bl_prior_rate, indel
-        w_align_branch, w_align_node, w_align_subtree, 0.5, w_prune_graft, // subtree_expansion_prob=0.5
-        2.0, f64::INFINITY, f64::INFINITY, // max_internal_seq_len_ratio, max_seq_length, max_branch_length
-        w_reattach_mtm, 4, 1.0, None, // reattach_k, pendant_sigma, attach_likelihood
-        0.0, 0.0, true, // w_nni, w_nnia, realign_only_when_necessary
-        f64::INFINITY, false, 0, false, // band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope
-        "", "", "", // adapt_json, x5_json, trait_json
-        sub, None, None, obs_table, None, false, // sub, gtr, gy94, obs_table, mode2, indel_off
-        None, None, None, None, None, // mixfrag, mixfrag_sample, raser, mutsel, site_omega
-        None, None, None, None, None, // branch_omega, branch_site_omega, mutsel_sites, cat, partition
-        None, None, None, // cmixture, mixdom_term, site_nu
-    )
+    let blp = if cfg.bl_prior_rate > 0.0 { Some(cfg.bl_prior_rate) } else { None };
+    let mut s = EngineState::new(
+        d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, 0.1, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
+        cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, 0.5, cfg.w_prune_graft,
+        2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
+        0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "",
+        sub, gtr, None, obs_table, None, false,
+        None, None, None, None, None, None, None, None, None, None, None, None, None,
+    );
+    // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
+    // (GTR's sampleInitial draws no rng — a fixed init from gtr_params_from_rate_matrix — so no phase here.)
+    if cfg.has_gamma {
+        s.sample_initial_gamma_alpha(cfg.gamma_alpha_prior_rate);
+    }
+    if cfg.has_invariable {
+        s.sample_initial_pinv(cfg.beta_a, cfg.beta_b);
+    }
+    engine_move_chain_inner(s, cfg.n)
 }
 
 /// §N7 native-CLI `--gamma K`: a base-TKF92 Mode-1 chain with a discretised-Γ rate mixture whose shape α is
@@ -22859,37 +22935,16 @@ pub fn run_mcmc_minimal_mix(
     has_gamma: bool, gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
     has_invariable: bool, w_pinv: f64, p_inv_sigma: f64, beta_a: f64, beta_b: f64,
 ) -> MoveChainOut {
-    let wire = SubModelWire {
-        // Placeholders: p_inv 0.0 (⇒ no +I class unless drawn), gamma_alpha 1.0; the sample_initial_* draws
-        // overwrite whichever is active.  gamma_k 1 when +Γ off ⇒ no +Γ class.
-        p_inv: 0.0, gamma_alpha: 1.0, gamma_k: if has_gamma { gamma_k } else { 1 },
+    // Folded-mixture corner (no GTR) of the general native entry — bit-identical to the old body: for any
+    // real call (has_gamma||has_invariable) run_mcmc_native builds the identical SubModelWire.
+    run_mcmc_native(d, q_row_major, pi, NativeRunConfig {
+        lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
-        has_gamma, w_alpha: w_gamma_alpha, alpha_sigma: gamma_alpha_sigma, alpha_prior_rate: gamma_alpha_prior_rate,
-    };
-    let sub = wire.to_sub_model();
-    let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
-    let indel = if indel_prior_h > 0.0 {
-        Some(IndelMoveCfg { h: indel_prior_h, w_kappa: w_indel_kappa, w_rate: w_indel_rate, w_r: w_indel_r })
-    } else {
-        None
-    };
-    let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
-    let mut s = EngineState::new(
-        d, q_row_major, pi, lambda, mu, r, seed, 0.1, w_tree_scale, w_branch_slide, blp, indel,
-        w_align_branch, w_align_node, w_align_subtree, 0.5, w_prune_graft,
-        2.0, f64::INFINITY, f64::INFINITY, w_reattach_mtm, 4, 1.0, None,
-        0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "",
-        sub, None, None, obs_table, None, false,
-        None, None, None, None, None, None, None, None, None, None, None, None, None,
-    );
-    // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
-    if has_gamma {
-        s.sample_initial_gamma_alpha(gamma_alpha_prior_rate);
-    }
-    if has_invariable {
-        s.sample_initial_pinv(beta_a, beta_b);
-    }
-    engine_move_chain_inner(s, n)
+        gtr: None,
+    })
 }
 
 /// A REAL multi-move chain (treeScale + branchSlide) run entirely in the Rust engine

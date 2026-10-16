@@ -258,6 +258,33 @@ pub fn freq_sub_simplex_log_q(q: &[f64], b: &[usize], s: f64, alpha_full: &[f64]
     log_dirichlet_density(q, &sub_simplex_block_alpha(alpha_full, b, s))
 }
 
+/// Inverse of [`build_gtr_q`] — the GTR fixed-INIT seed.  Recover upper-triangular exchangeabilities
+/// (i<j lexicographic) + frequencies from a reversible dense generator (row-major `A·A`) + its
+/// equilibrium π.  Port of `ts/substmodels/gtr.ts gtrParamsFromRateMatrix` (the dense case;
+/// `getRepresentativeDense` is identity for a plain dense Q): `S_ij = 0.5·(Q_ij/π_j + Q_ji/π_i)`
+/// (symmetrised — exact for reversible Q, robust to a slightly non-reversible input), then
+/// Σ-normalised so `Σexch=1` (the absolute scale is irrelevant under unit-rate `build_gtr_q`);
+/// `freq = π`.  Pure `+,*,/` (no transcendental ⇒ IEEE-identical to TS, no detm needed).  Panics on
+/// a non-positive exchangeability sum (degenerate Q), matching the TS throw.  The native-CLI `--gtr`
+/// seed: `gtrParamsFromRateMatrix(params.sub)` at `run-analysis.ts:583`.
+pub fn gtr_params_from_rate_matrix(q_row_major: &[f64], pi: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let a = pi.len();
+    let mut exch = Vec::with_capacity(a * a.saturating_sub(1) / 2);
+    for i in 0..a {
+        for j in (i + 1)..a {
+            let sij = q_row_major[i * a + j] / pi[j];
+            let sji = q_row_major[j * a + i] / pi[i];
+            exch.push(0.5 * (sij + sji));
+        }
+    }
+    let z: f64 = exch.iter().sum(); // left-fold, matches TS reduce((a,b)=>a+b,0) over the same i<j order
+    assert!(z > 0.0, "gtr_params_from_rate_matrix: non-positive exchangeability sum (degenerate rate matrix)");
+    for e in exch.iter_mut() {
+        *e /= z;
+    }
+    (exch, pi.to_vec())
+}
+
 /// Build the GTR generator (row-major `A·A`) from exchangeabilities (upper-tri i<j lex order) +
 /// frequencies — port of `ts/tkf.ts buildGtrRateMatrix`.  `Q[i][j]=exch·π_j`, `Q[j][i]=exch·π_i`
 /// (i<j); if `normalize`, divide the off-diagonals by `meanRate = 2·Σ_{i<j} exch·π_i·π_j` (unit
