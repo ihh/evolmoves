@@ -233,6 +233,25 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     alphabet) is a parse-LAYER concern — the native `parse_tree_and_msa` treats gaps as absent, so a GAPPED
     `--electric-monk` input is not yet faithful; the gate uses an ungapped alignment to sidestep it (the indel-off
     + move-forcing wiring is complete and validated; the ingest is a separate N7/N1 follow-up).
+    **★ N7 FOURTEENTH SLICE — MixFrag fragment-mixture indel owner (`--mixfrag` fixed / `--sample-mixfrag`
+    resampled) SHIPPED (2026-10-16) — the SECOND indel owner, closing the indel-owner family:** the indel TARGET
+    factor becomes `IndelFactor::Override` (per-fragment geometric `r_f` + weight `w_f` mixture; the TKF92 λ/μ are
+    the per-fragment birth/death rates), driven by a new `NativeRunConfig.mixfrag: Option<MixFragWire>`
+    (`{exts, weights, sample?}` — `sample` present ⇒ the two MH logit-slides mixfragExtSlide(114)/
+    mixfragWeightSlide(115) over the now-MUTABLE mixture; absent ⇒ FIXED).  `MixFragWire` made `pub`; `run_mcmc_native`
+    splits it into the resident `MixFragMixture` + `Option<MixFragSampleCfg>` (== `parse_mixfrag_json`) and passes
+    them in the first two "plugin None" slots; mixfrag Some takes priority over `indel_off` (Override > ConstantZero
+    > Rates).  `main.rs` adds `--mixfrag [file]` / `--sample-mixfrag [file]` (no value ⇒ the bundled F=2 Pfam default
+    `{exts:[0.4139631,0.8603085], weights:[0.7008607,0.2991393]}`; a JSON file `{"exts","weights"}` ⇒ that mixture),
+    refuses `--mixfrag` + `--sample-mixfrag` together AND mixfrag + `--electric-monk` (both own indel); KEEPS the
+    realigning moves (unlike Electric Monk); composes with `--sample-indel` (λ/μ sampled → fed to the Override, the
+    r-slide auto-zeroed by #90D).  Gaps score as indels ⇒ the native gaps-as-absent parse is the correct MixFrag
+    ingest (no gaps-as-missing concern).  Gates: engine-logsub §N7-MixFrag — FIXED realign chain
+    (treeScale+branchSlide+alignBranch+Node+Subtree+reattachMtm) == runMCMC {mixfragIndelTarget} on DNA-4/protein-6/8
+    + SAMPLING (the two slides, N=120, ±`--sample-indel`) == runMCMC {mixfragSamplingTarget} on DNA-4/protein-8 —
+    all **0.00e+0** (topology+BL+MSA / final mixture bit-identical) + native-cli-parity N9-mixfrag (binary
+    `-m lg --mixfrag` realign chain byte-for-byte, GAPPED protein-4, 26/26 suite).  **Both INDEL owners (Electric
+    Monk, MixFrag) are now config-struct + native-binary bit-identical.**
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

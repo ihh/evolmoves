@@ -1658,11 +1658,11 @@ pub struct MixFragSampleCfg {
 /// `sample` ⇒ `None` ⇒ byte-identical); `--sample-mixfrag` sends `{exts,weights,sample:{…}}`.  Extending
 /// the EXISTING arg's schema (vs a new positional arg) avoids the wasm call-site surgery.
 #[derive(serde::Deserialize)]
-struct MixFragWire {
-    exts: Vec<f64>,
-    weights: Vec<f64>,
+pub struct MixFragWire {
+    pub exts: Vec<f64>,
+    pub weights: Vec<f64>,
     #[serde(default)]
-    sample: Option<MixFragSampleCfg>,
+    pub sample: Option<MixFragSampleCfg>,
 }
 
 /// Parse the wasm `mixfrag_json` into the resident mixture + optional sampling cfg (`""`/malformed ⇒ None).
@@ -22975,6 +22975,7 @@ pub fn run_mcmc_minimal(
         cat: None,
         cmixture: None,
         indel_off: false,
+        mixfrag: None,
     })
 }
 
@@ -23072,6 +23073,14 @@ pub struct NativeRunConfig {
     // Owns the INDEL factor (mutually exclusive with MixFrag).  Disables realigning moves (CLI-side).
     #[serde(default)]
     pub indel_off: bool,
+    // MixFrag fragment-mixture indel owner (`--mixfrag [file]` fixed / `--sample-mixfrag [file]` sampled): the
+    // indel TARGET factor becomes IndelFactor::Override (per-fragment geometric `r_f` + weight `w_f` mixture,
+    // the TKF92 λ/μ as birth/death rates) instead of base TKF92.  `sample` present ⇒ the two MH logit-slides
+    // mixfragExtSlide(114)/mixfragWeightSlide(115) over the now-MUTABLE mixture; absent ⇒ FIXED mixture.
+    // `None` ⇒ no MixFrag (base TKF92, unless indel_off).  Owns the INDEL factor (mutually exclusive with
+    // Electric Monk); KEEPS the realigning moves; composes with `--sample-indel` (λ/μ then feed the Override,
+    // r-slide auto-zeroed).  mixfrag Some takes priority over indel_off in EngineState::new.
+    pub mixfrag: Option<MixFragWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -23104,6 +23113,11 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let partition = cfg.partition.map(|w| w.to_resident());
     let cat = cfg.cat.map(|w| w.to_resident());
     let cmixture = cfg.cmixture.map(|w| w.to_resident());
+    // MixFrag: split the wire into the resident mixture + optional sampling cfg (== parse_mixfrag_json).
+    let (mixfrag, mixfrag_sample) = match cfg.mixfrag {
+        Some(w) => (Some(crate::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }), w.sample),
+        None => (None, None),
+    };
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -23119,7 +23133,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, None, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        None, None, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, None,
+        mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
@@ -23199,6 +23213,7 @@ pub fn run_mcmc_minimal_mix(
         cat: None,
         cmixture: None,
         indel_off: false,
+        mixfrag: None,
     })
 }
 

@@ -4465,6 +4465,200 @@ describe('§N7 native config-struct — engine_run_mcmc_native(--electric-monk /
   }
 });
 
+// §N7 native config-struct — MixFrag FIXED indel owner (--mixfrag) through engine_run_mcmc_native (the
+// NativeRunConfig `mixfrag` field, `sample` absent).  The §A0-Inc2b sibling driven via the ONE native payload:
+// the indel factor becomes IndelFactor::Override (per-fragment geometric mixture); MixFrag KEEPS the realigning
+// moves, so this runs treeScale+branchSlide+alignBranch+alignNode+alignSubtree+reattachMtm (uniform attach, K=4
+// — the native defaults) and matches runMCMC {mixfragIndelTarget({mixture})} bit-for-bit (final topology + BL
+// + MSA + per-move logHR).
+describe('§N7 native config-struct — engine_run_mcmc_native(--mixfrag fixed) == runMCMC {mixfragIndelTarget}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 24680, N = 80;
+  const mix = MIXFRAG_F2_PFAM;
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide'
+    : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree'
+    : t === 9 ? 'reattachMtm' : `?${t}`);
+  const mfCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of mfCases) {
+    test(`${cse.name}: ${N}-iter MixFrag (indel Override) realign chain via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      let finalH: History = h0;
+      await runMCMC(h0, {
+        seed: SEED, numIterations: N, params,
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1, alignNode: 1, alignSubtree: 1, reattachMtm: 1 },
+        priorTerms: [mixfragIndelTarget({ mixture: mix })],
+        bandWidth: Infinity, subtreeExpansionProb: 0.5, reattachAttach: 'uniform', maxInternalSeqLenRatio: 2,
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        onSample: (h: History) => { finalH = h; },
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 1, w_align_node: 1, w_align_subtree: 1, w_prune_graft: 0, w_reattach_mtm: 1,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false,
+        mixfrag: { exts: mix.exts, weights: mix.weights },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_pairwise: [number, number, number[][]][];
+      };
+      expect(out.trace.length).toBe(N);
+
+      let mtMismatch = 0, accMismatch = 0, maxHR = 0, nMove = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (rec[i].moveType !== 'treeScale' && rec[i].moveType !== 'branchSlide') { nMove++; if (rec[i].accepted) nAcc++; }
+      }
+      const tsBr = new Map<string, number>();
+      for (const bk of finalH.tree) { const [a, b] = parseBranch(bk); tsBr.set(`${a},${b}`, finalH.branchLength.get(bk)!); }
+      let branchMismatch = 0, maxBL = 0;
+      const ruBr = new Map<string, number>();
+      for (const [a, b, len] of out.final_branch_lengths) ruBr.set(`${a},${b}`, len);
+      if (tsBr.size !== ruBr.size) branchMismatch++;
+      for (const [key, len] of tsBr) { if (!ruBr.has(key)) { branchMismatch++; continue; } maxBL = Math.max(maxBL, Math.abs(ruBr.get(key)! - len)); }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = finalH.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-mixfrag ${cse.name}] N=${N} moves=${nMove} accepted=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} branchMis=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMis=${pwMismatch}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(branchMismatch).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(pwMismatch).toBe(0);
+      expect(nMove).toBeGreaterThan(0);
+      if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);
+    });
+  }
+});
+
+// §N7 native config-struct — MixFrag param SAMPLING (--sample-mixfrag) through engine_run_mcmc_native (the
+// NativeRunConfig `mixfrag` field with `sample` present).  The §A0-MixFragSample sibling driven via the ONE
+// native payload: the two MH logit-slides mixfragExtSlide(114)/mixfragWeightSlide(115) over the now-MUTABLE
+// mixture.  N=120 (>99 ⇒ the iter-99 σ-adapt fires).  withIndel variant composes --sample-indel (λ/μ sampled,
+// fed to the Override; r-slide auto-zeroed by #90D).  Final mixture {exts,weights} + BL bit-identical.
+describe('§N7 native config-struct — engine_run_mcmc_native(--sample-mixfrag) == runMCMC {mixfragSamplingTarget}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 13579, N = 120, H = 10;
+  const mix = MIXFRAG_F2_PFAM;
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+  const cases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of cases) {
+    for (const withIndel of [false, true]) {
+      test(`${cse.name}: ${N}-iter MixFrag param-sampling${withIndel ? ' + --sample-indel' : ''} via config-struct matches runMCMC`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const priorTerms: any[] = withIndel
+          ? [indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }), mixfragSamplingTarget({ mixture: mix })]
+          : [mixfragSamplingTarget({ mixture: mix })];
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        let finalH: History = h0;
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+          onSample: (h: History) => { finalH = h; },
+        } as any);
+        expect(rec.length).toBe(N);
+
+        const { q, pi } = qFlatAndPi(rm);
+        const indelH = withIndel ? H : 0;
+        const [wK, wRt, wRr] = withIndel ? [1, 1, 1] : [0, 0, 0]; // r-slide zeroed internally by #90D under mixfrag
+        const cfg = {
+          lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+          w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: indelH, w_indel_kappa: wK, w_indel_rate: wRt, w_indel_r: wRr, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false,
+          mixfrag: { exts: mix.exts, weights: mix.weights, sample: { ext_weight: 1, weight_weight: 1, ext_sigma: 0.3, weight_sigma: 0.3, weight_conc: 1 } },
+        };
+        const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_mixfrag: [number[], number[]] | null;
+        };
+        expect(out.trace.length).toBe(N);
+
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nSlide = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === 114 || out.trace[i].move_type === 115) { nSlide++; if (out.trace[i].accepted) nAcc++; }
+        }
+        const tsSlot = result.finalExtra.get(MIXFRAG_SLOT)!.value as number[];
+        const F = mix.exts.length;
+        let maxMix = 0;
+        for (let f = 0; f < F; f++) {
+          maxMix = Math.max(maxMix, Math.abs(out.final_mixfrag![0][f] - tsSlot[f]));
+          maxMix = Math.max(maxMix, Math.abs(out.final_mixfrag![1][f] - tsSlot[F + f]));
+        }
+        const tsBr = new Map<string, number>();
+        for (const bk of finalH.tree) { const [a, b] = parseBranch(bk); tsBr.set(`${a},${b}`, finalH.branchLength.get(bk)!); }
+        let maxBL = 0;
+        for (const [a, b, len] of out.final_branch_lengths) { const k = `${a},${b}`; if (tsBr.has(k)) maxBL = Math.max(maxBL, Math.abs(tsBr.get(k)! - len)); }
+        const mixMoved = Math.abs(out.final_mixfrag![0][0] - mix.exts[0]) + Math.abs(out.final_mixfrag![1][0] - mix.weights[0]);
+        // eslint-disable-next-line no-console
+        console.log(`[engine-native-mixfrag-sample ${cse.name}${withIndel ? '+indel' : ''}] N=${N} slides=${nSlide} slideAcc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} mixMoved=${mixMoved.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(maxMix).toBe(0);
+        expect(maxBL).toBe(0);
+        expect(nSlide).toBeGreaterThan(0);
+        expect(nAcc).toBeGreaterThan(0);
+        expect(mixMoved).toBeGreaterThan(1e-6);
+      });
+    }
+  }
+});
+
 // §A0 Seam-1b Inc 2a — VALUE gate for the MixFrag IndelOverride kernels (rust/src/mixfrag.rs): the Rust
 // engine_mixfrag_indel_score scores any History bit-identically to the TS mixfragIndelScore (the --mixfrag
 // 'indel-pairhmm' override).  Validates the 3 ported kernels (mixfragPairTransLog / logMixFragPairGapProb's

@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -321,6 +321,19 @@ enum Cmd {
         /// substitution moves.  Composes with any substitution model.  Owns the indel factor.
         #[arg(long = "electric-monk", default_value_t = false)]
         electric_monk: bool,
+
+        // ── MixFrag fragment-mixture indel model (--mixfrag fixed / --sample-mixfrag resampled) ──
+        /// Use the MixFrag fragment-mixture indel model as the indel TARGET factor (instead of TKF92), with the
+        /// mixture held FIXED.  No value ⇒ the bundled trained F=2 Pfam mixture; a JSON file
+        /// {"exts":[...],"weights":[...]} ⇒ that mixture.  λ/μ are the model's TKF92 rates (held fixed unless
+        /// --sample-indel; the r-slide is auto-disabled since MixFrag owns r).  Keeps the realigning moves.
+        #[arg(long = "mixfrag", num_args = 0..=1, default_missing_value = "")]
+        mixfrag: Option<String>,
+        /// Use MixFrag AND RESAMPLE its fragtype mixture {(r_f,w_f)} (per-fragtype r_f ~ U(0,1), weights ~ Dir(1),
+        /// via scalar Metropolis logit-slides).  No value ⇒ start from the F=2 Pfam mixture; a JSON file ⇒ start
+        /// there.  Mutually exclusive with --mixfrag.
+        #[arg(long = "sample-mixfrag", num_args = 0..=1, default_missing_value = "")]
+        sample_mixfrag: Option<String>,
     },
 }
 
@@ -531,6 +544,7 @@ fn main() {
             sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho,
             sample_cmixture, weight_cmixture_weights, weight_cmixture_profiles, weight_cmixture_exch, no_cmixture_normalize,
             electric_monk,
+            mixfrag, sample_mixfrag,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -842,6 +856,42 @@ fn main() {
             } else {
                 None
             };
+            // MixFrag fragment-mixture indel owner (--mixfrag fixed / --sample-mixfrag resampled).  No value ⇒
+            // the bundled trained F=2 Pfam mixture (MIXFRAG_F2_PFAM); a JSON file {"exts","weights"} ⇒ that.
+            // --sample-mixfrag additionally sets the sampling cfg (the two MH logit-slides; TS mixfragSamplingTarget
+            // defaults: ext_weight/weight_weight 1, ext_sigma/weight_sigma 0.3, weight_conc 1).  Owns the INDEL
+            // factor ⇒ mutually exclusive with --mixfrag itself AND with --electric-monk; composes with everything
+            // else (keeps the realigning moves + composes with --sample-indel, whose r-slide is auto-zeroed).
+            if mixfrag.is_some() && sample_mixfrag.is_some() {
+                die("use either --mixfrag (fixed mixture) or --sample-mixfrag (resampled), not both".into());
+            }
+            if (mixfrag.is_some() || sample_mixfrag.is_some()) && electric_monk {
+                die("--electric-monk and --mixfrag/--sample-mixfrag both own the indel factor — set at most one".into());
+            }
+            let mixfrag_wire = if let Some(spec) = mixfrag.as_ref().or(sample_mixfrag.as_ref()) {
+                // Default F=2 Pfam (substmodels/mixfrag.ts MIXFRAG_F2_PFAM); a non-empty value ⇒ a JSON file path.
+                let (exts, weights) = if spec.is_empty() {
+                    (vec![0.4139631, 0.8603085], vec![0.7008607, 0.2991393])
+                } else {
+                    let raw = fs::read_to_string(spec).unwrap_or_else(|e| die(format!("read --mixfrag file {spec}: {e}")));
+                    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|e| die(format!("parse --mixfrag file {spec}: {e}")));
+                    let exts = v.get("exts").and_then(|x| x.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
+                        .unwrap_or_else(|| die(format!("--mixfrag file {spec} must contain a numeric \"exts\" array")));
+                    let weights = v.get("weights").and_then(|x| x.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
+                        .unwrap_or_else(|| die(format!("--mixfrag file {spec} must contain a numeric \"weights\" array")));
+                    (exts, weights)
+                };
+                let sample = if sample_mixfrag.is_some() {
+                    Some(MixFragSampleCfg { ext_weight: 1.0, weight_weight: 1.0, ext_sigma: 0.3, weight_sigma: 0.3, weight_conc: 1.0 })
+                } else {
+                    None
+                };
+                Some(MixFragWire { exts, weights, sample })
+            } else {
+                None
+            };
             // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
             // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
             // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
@@ -893,6 +943,7 @@ fn main() {
                 cat: cat_wire,
                 cmixture: cmixture_wire,
                 indel_off: electric_monk,
+                mixfrag: mixfrag_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
