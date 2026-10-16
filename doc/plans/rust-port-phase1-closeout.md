@@ -111,6 +111,20 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     (binary byte-for-byte).  **★ The codon tokenizer + model-JSON loader now UNBLOCK every codon-based plugin**
     (MutSel, codon-site-ω, branch-ω, branch-site-ω, MutSel-sites — all `-m <codon.json>` + a `NativeRunConfig`
     field).
+    **★ N7 FIFTH SLICE — RASER (`--sample-raser`) + MutSel (`-m <codon.json> --sample-mutsel`) SHIPPED
+    (2026-10-15):** two more substitution OWNERS on the config-struct (`NativeRunConfig.raser` / `.mutsel`),
+    each the GTR/GY94 pattern — a wire struct (`RaserModelWire` / `MutSelModelWire`, serde Deserialize) +
+    `run_mcmc_native` maps it to the engine model + `main.rs` flags + the single-class owner-exclusivity /
+    +Γ/+I mixture-conflict / codon-factor-required guards (all now count RASER + MutSel).  RASER is the
+    covarion/SSRV owner (ν/α fixed-init, log-RW slides, any alphabet).  MutSel is the second CODON owner
+    (per-AA or per-codon fitness fixed-init all-0, HKY κ; `nuc_freqs` from `--mutsel-nuc-freqs` else the ported
+    `nuc_freqs_from_codon_eqm` default — byte-identical to TS `nucFreqsFromCodonEqm`, STANDARD_CODON_ORDER).
+    Gated: engine-logsub §N7-RASER (ν[+α] config-struct chain == runMCMC {raserPrior} 0.00e+0, sampleAlpha on/off
+    × CASES) + §N7-MutSel (fitness[+κ] config-struct chain == runMCMC {mutSelPrior} 0.00e+0 on aa/unif + aa/NONunif
+    + codon/NONunif × codon-4/6/8, 9/9) + native-cli-parity (`--sample-raser[-alpha]` ×2, `--sample-mutsel`
+    binary byte-for-byte).  The full engine-logsub-parity backstop stays green (the config-struct reroute +
+    additive `raser`/`mutsel` fields are bit-neutral: `#[serde(default)]` ⇒ `None` when absent ⇒ the shims +
+    every engine_move_chain gate unchanged).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

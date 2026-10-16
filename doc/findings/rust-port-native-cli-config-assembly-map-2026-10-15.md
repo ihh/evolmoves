@@ -5,7 +5,11 @@ turns CLI opts into engine config for EVERY model family, so the native `evolmov
 `--features cli`) can reproduce it bit-identically.  The authoritative reference for the remaining N7
 config-assembly increments (each = a `NativeRunConfig` field + main.rs flags + a native-vs-runMCMC gate).
 SHIPPED so far via this map: GTR (--gtr) + the `NativeRunConfig`/`run_mcmc_native` config-struct (55702296);
-earlier: base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the sampleInitial phase).
+GY94 (-m codon.json --sample-gy-omega) + the shared codon infra (tokenizer, model-JSON loader); RASER
+(--sample-raser[-alpha]); MutSel (-m codon.json --sample-mutsel, aa+codon fitness, nuc_freqs_from_codon_eqm
+default); earlier: base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
+sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /
+mixture-conflict / codon-factor guards + double-gate (engine-logsub §N7-X 0.00e+0 + native-cli-parity binary).
 
 **Key cross-family facts:** only +Γ (α~Exp) and +I (p_inv~Beta) DRAW rng in sampleInitial; every other
 family starts from a FIXED init (GTR seed from model Q, GY94 ω/κ fixed, plugins fixed, Mode-2 warm-start).

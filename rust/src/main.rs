@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, NativeRunConfig, RaserModelWire};
+use evolmoves::engine::{history_to_stockholm, run_mcmc_native, GtrModelWire, Gy94ModelWire, MutSelModelWire, NativeRunConfig, RaserModelWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -139,6 +139,32 @@ enum Cmd {
         /// Selection weight of the RASER α slide (with --sample-raser-alpha).
         #[arg(long = "weight-raser-alpha", default_value_t = 1.0)]
         weight_raser_alpha: f64,
+        /// Sample the MutSel mutation-selection codon model (Halpern-Bruno).  Requires a codon model
+        /// (`-m <codon.json>`); per-AA (or --mutsel-fitness codon) fitness starts fixed at 0 (no rng draw) +
+        /// additive-RW slide.  Mutually exclusive with the other substitution owners; FIXED alignment.
+        #[arg(long = "sample-mutsel", default_value_t = false)]
+        sample_mutsel: bool,
+        /// Also sample the MutSel HKY transition/transversion κ (with --sample-mutsel; κ starts at --mutsel-kappa).
+        #[arg(long = "sample-mutsel-kappa", default_value_t = false)]
+        sample_mutsel_kappa: bool,
+        /// MutSel initial HKY κ (with --sample-mutsel).
+        #[arg(long = "mutsel-kappa", default_value_t = 2.0)]
+        mutsel_kappa: f64,
+        /// MutSel fitness N(0,sd) prior standard deviation (with --sample-mutsel).
+        #[arg(long = "mutsel-fitness-sd", default_value_t = 2.0)]
+        mutsel_fitness_sd: f64,
+        /// MutSel nucleotide freqs A,C,G,T (comma-separated; default = derived from the codon model composition).
+        #[arg(long = "mutsel-nuc-freqs")]
+        mutsel_nuc_freqs: Option<String>,
+        /// MutSel fitness granularity: aa (20 per-amino-acid, default) | codon (61 per-codon).
+        #[arg(long = "mutsel-fitness", default_value = "aa")]
+        mutsel_fitness: String,
+        /// Selection weight of the MutSel fitness slide (with --sample-mutsel).
+        #[arg(long = "weight-mutsel-fitness", default_value_t = 1.0)]
+        weight_mutsel_fitness: f64,
+        /// Selection weight of the MutSel κ slide (with --sample-mutsel-kappa).
+        #[arg(long = "weight-mutsel-kappa", default_value_t = 1.0)]
+        weight_mutsel_kappa: f64,
     },
 }
 
@@ -200,6 +226,31 @@ fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>)
     Ok((m.alphabet, vec![0.0f64; a * a], freqs))
 }
 
+/// Port of `mutsel.ts nucFreqsFromCodonEqm`: marginalize the 61 codon eqm freqs (STANDARD_CODON_ORDER) to
+/// the 4 nucleotide freqs (ACGT = NUC_INDEX {A:0,C:1,G:2,T:3}) by position-counting.  Pure `+,/` ⇒
+/// IEEE-identical to TS.  The MutSel default `nuc_freqs` when `--mutsel-nuc-freqs` is absent.
+fn nuc_freqs_from_codon_eqm(codon_eqm: &[f64]) -> Vec<f64> {
+    let order = evolmoves::codon::STANDARD_CODON_ORDER;
+    let nuc_idx = |c: u8| -> usize {
+        match c {
+            b'A' => 0,
+            b'C' => 1,
+            b'G' => 2,
+            _ => 3, // 'T'
+        }
+    };
+    let mut counts = [0.0f64; 4];
+    let mut tot = 0.0f64;
+    for (i, codon) in order.iter().enumerate() {
+        let bytes = codon.as_bytes();
+        for &b in bytes.iter().take(3) {
+            counts[nuc_idx(b)] += codon_eqm[i];
+            tot += codon_eqm[i];
+        }
+    }
+    counts.iter().map(|&c| c / tot).collect()
+}
+
 /// Unit-rate-normalised JC69 (DNA): off-diagonal 1/3, diagonal −1 (rows sum to 0; mean rate 1 under
 /// uniform π); π = uniform 0.25.
 fn jc69_dna() -> (Vec<f64>, Vec<f64>) {
@@ -229,6 +280,8 @@ fn main() {
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
             sample_gy_omega, sample_gy_kappa, weight_gy_omega, weight_gy_kappa,
             sample_raser, raser_classes, raser_alpha, sample_raser_alpha, weight_raser_nu, weight_raser_alpha,
+            sample_mutsel, sample_mutsel_kappa, mutsel_kappa, mutsel_fitness_sd, mutsel_nuc_freqs, mutsel_fitness,
+            weight_mutsel_fitness, weight_mutsel_kappa,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -273,19 +326,53 @@ fn main() {
             } else {
                 None
             };
+            // MutSel (--sample-mutsel): a codon model; per-AA (or per-codon) fitness fixed init all-0 (NO rng
+            // draw) + HKY κ.  nuc_freqs = --mutsel-nuc-freqs OR nuc_freqs_from_codon_eqm(codon model eqm).
+            // refIdx 0 (reference AA 'A' / codon 0) pinned; σ_fitness 0.5, σ_κ 0.3, N(0,sd) fitness prior,
+            // κ~Gamma(2,1) (mutsel.ts defaults).
+            let mutsel_wire = if sample_mutsel {
+                if !is_codon {
+                    die("--sample-mutsel requires a codon model (-m <codon.json> with 61 sense codons)".into());
+                }
+                let codon_mode = match mutsel_fitness.as_str() {
+                    "aa" => false,
+                    "codon" => true,
+                    other => die(format!("--mutsel-fitness must be 'aa' or 'codon', got '{other}'")),
+                };
+                let dim = if codon_mode { 61 } else { 20 };
+                let nuc_freqs: Vec<f64> = match &mutsel_nuc_freqs {
+                    Some(s) => {
+                        let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                        if v.len() != 4 || v.iter().any(|&f| !(f >= 0.0)) {
+                            die(format!("--mutsel-nuc-freqs must be 4 non-negative comma-separated values (A,C,G,T), got '{s}'"));
+                        }
+                        v
+                    }
+                    None => nuc_freqs_from_codon_eqm(&pi), // pi = the 61 codon eqm (STANDARD_CODON_ORDER)
+                };
+                Some(MutSelModelWire {
+                    fitness: vec![0.0; dim], free_indices: (1..dim).collect(), kappa: mutsel_kappa,
+                    nuc_freqs, codon_mode, sample_kappa: sample_mutsel_kappa, normalize: true,
+                    sigma_fitness: 0.5, sigma_kappa: 0.3,
+                    w_fitness: weight_mutsel_fitness, w_kappa: if sample_mutsel_kappa { weight_mutsel_kappa } else { 0.0 },
+                    fitness_prior_sd: mutsel_fitness_sd, kappa_shape: 2.0, kappa_rate: 1.0,
+                })
+            } else {
+                None
+            };
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-            if is_codon && gy94_wire.is_none() {
-                die("a codon model (-m <codon.json>) requires a codon substitution factor (e.g. --sample-gy-omega); \
-                     the standalone fixed-codon-Q native path is not yet ported".into());
+            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() {
+                die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega or \
+                     --sample-mutsel); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) may be set".into());
             }
-            // GY94 / RASER own a SINGLE-CLASS substitution factor (they assert a trivial sub.mix) ⇒ incompatible
-            // with +Γ/+I (the engine would panic).  GTR folds +Γ/+I, so it composes.
-            if (sample_gy_omega || sample_raser) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            // GY94 / RASER / MutSel own a SINGLE-CLASS substitution factor (they assert a trivial sub.mix) ⇒
+            // incompatible with +Γ/+I (the engine would panic).  GTR folds +Γ/+I, so it composes.
+            if (sample_gy_omega || sample_raser || sample_mutsel) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel are single-class substitution owners — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -311,6 +398,7 @@ fn main() {
                 gtr: gtr_wire,
                 gy94: gy94_wire,
                 raser: raser_wire,
+                mutsel: mutsel_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
