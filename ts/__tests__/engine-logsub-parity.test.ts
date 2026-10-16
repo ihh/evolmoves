@@ -6531,6 +6531,90 @@ describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sam
   }
 });
 
+// §N7 native config-struct — GY94 (`--sample-gy-omega`) through `engine_run_mcmc_native` (the NativeRunConfig
+// `gy94` field).  Mirrors the gy94-basic chain (treeScale+branchSlide+ω+κ) but drives the engine via the ONE
+// native payload, validating the config-struct path for a codon substitution OWNER (ω/κ fixed init, NO rng
+// draw — like GTR).  No codon tokenizer needed: the codon history is serialized from the TS fixture (the
+// native binary's codon tokenizer + model-JSON loader are the separate GY94-b binary slice).
+describe('§N7 native config-struct — engine_run_mcmc_native(GY94 --sample-gy-omega) == runMCMC {goldmanYangKaKs}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 1894, N = 120; // N>99 (the burn-in-only σ-adapt is reached but never fires ⇒ σ fixed 0.3)
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: treeScale+branchSlide+ω+κ via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const Q0 = buildGY94RateMatrix(GY94_INIT_OMEGA, GY94_INIT_KAPPA, GY94_FREQS, true);
+      const base: TKF92Params = { sub: Q0, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [gy94Term(true)],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(Q0); // ignored by the engine under gy94 (q derived from ω/κ)
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null,
+        gy94: JSON.parse(gy94ModelJsonFor(true)),
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_gy94: [number, number] | null;
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nOmega = 0, nKappa = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 16) nOmega++;
+        else if (out.trace[i].move_type === 17) nKappa++;
+      }
+      const tsOmega = (result.finalExtra.get('codon.omega')!.value as number[])[0];
+      const tsKappa = (result.finalExtra.get('codon.kappa')!.value as number[])[0];
+      const maxParam = Math.max(Math.abs(out.final_gy94![0] - tsOmega), Math.abs(out.final_gy94![1] - tsKappa));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-gy94 ${cse.name}] N=${N} omega=${nOmega} kappa=${nKappa} ` +
+        `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} (ω,κ)=(${out.final_gy94![0].toFixed(3)},${out.final_gy94![1].toFixed(3)})`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(maxParam).toBe(0);     // final sampled (ω, κ) bit-identical through the config-struct
+      expect(maxBL).toBe(0);
+      expect(nOmega).toBeGreaterThan(0);
+      expect(nKappa).toBeGreaterThan(0);
+      // Non-vacuity: ω/κ moved off the (0.4, 2) fixed init.
+      expect(Math.abs(out.final_gy94![0] - GY94_INIT_OMEGA) + Math.abs(out.final_gy94![1] - GY94_INIT_KAPPA)).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
 // §X2 (GY94 × minimal env) — closes the adversarial-review coverage gap: reattachMtm under the F2.10
 // minimal-realign envelope with a CODON (GY94) factor-override.  This is the DISTINCT decoupling branch the
 // DNA/protein §X2 gate can't reach: GY94 ⇒ `use_fast_logsub=false` (factor override), AND minimal ⇒

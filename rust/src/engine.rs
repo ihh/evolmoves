@@ -22796,6 +22796,7 @@ pub fn run_mcmc_minimal(
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
+        gy94: None,
     })
 }
 
@@ -22840,6 +22841,10 @@ pub struct NativeRunConfig {
     // GTR substitution owner (`--gtr`): the resident exch/freq (fixed init from gtr_params_from_rate_matrix)
     // + block-Gibbs move config.  `None` ⇒ no GTR (the resident q/pi stay the input dense model).
     pub gtr: Option<GtrModelWire>,
+    // GY94 codon substitution owner (`--sample-gy-omega`): ω/κ (fixed init, no rng draw) + the 61 codon
+    // freqs (STANDARD_CODON_ORDER) + the ω/κ slide config.  `None` ⇒ no GY94.  Mutually exclusive with gtr
+    // (the engine asserts n_sub_owners ≤ 1).
+    pub gy94: Option<Gy94ModelWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -22862,6 +22867,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         SubModel::none()
     };
     let gtr = cfg.gtr.map(|w| w.to_gtr_model());
+    let gy94 = cfg.gy94.map(|w| w.to_gy94_model());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -22874,7 +22880,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, 0.5, cfg.w_prune_graft,
         2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
         0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "",
-        sub, gtr, None, obs_table, None, false,
+        sub, gtr, gy94, obs_table, None, false,
         None, None, None, None, None, None, None, None, None, None, None, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
@@ -22944,6 +22950,7 @@ pub fn run_mcmc_minimal_mix(
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,
+        gy94: None,
     })
 }
 
