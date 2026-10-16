@@ -103,8 +103,9 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     transport), the cluster/MixDom/trait families — then N4 (registries) + N5 (clap over the full options-spec:
     `coerceOption`/negation-booleans/`parseOptions`) + N6 (`validateComposition` + Electric-Monk precondition +
     kappa-range/α-prior guards; the gate that selects/orders terms + emits the exact refusal stderr/exit-1).  The
-    config-assembly family maps live in the comprehension output (synthesised plan in-session; per-family maps
-    recoverable from the workflow journal).  A §B6/N6 robustness item remains (native binary PANICS on a
+    config-assembly family maps (flag→wire→init→exclusivity→gate for EVERY family) are in
+    `doc/findings/rust-port-native-cli-config-assembly-map-2026-10-15.md` — the authoritative per-increment
+    reference.  A §B6/N6 robustness item remains (native binary PANICS on a
     multifurcating input tree — must reject cleanly; needs a TS-behaviour check first [reject vs binarize]; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
     scaffold — N7's full `buildAnalysisConfig` folds them into one config-struct entry; tracked in the Phase-2 cleanup ledger.)
 - **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
