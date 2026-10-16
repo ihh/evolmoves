@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, GtrModelWire, Gy94ModelWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -242,6 +242,34 @@ enum Cmd {
         /// Selection weight of each branch-site-ω slide (ω0 and ω2; with --branch-site-omega).
         #[arg(long = "weight-branch-site-omega", default_value_t = 1.0)]
         weight_branch_site_omega: f64,
+        /// PARTITIONED analysis: a GIVEN per-column category, each with its own relative rate (mean 1) over
+        /// the shared base model.  SPEC = 'codon' (columns 0,1,2 mod 3 → three categories) OR 1-based
+        /// inclusive ranges 'lo-hi:name,...' (uncovered columns → a trailing 'rest').  Any alphabet.  FIXED
+        /// alignment (alignment + topology moves off).  Mutually exclusive with the other substitution owners.
+        #[arg(long = "partition")]
+        partition: Option<String>,
+        /// Partition substitution model: 'linked-rate' (default, shared base Q × per-category rate) |
+        /// 'unlinked-gtr' (each category ALSO gets its OWN GTR, sampled).  With --partition.
+        #[arg(long = "partition-model", default_value = "linked-rate")]
+        partition_model: String,
+        /// Symmetric Dirichlet concentration δ on the per-category rate-mass simplex (with --partition).
+        #[arg(long = "partition-conc", default_value_t = 1.0)]
+        partition_conc: f64,
+        /// --partition-model unlinked-gtr: Dirichlet concentration on each category's equilibrium frequencies.
+        #[arg(long = "partition-freq-conc", default_value_t = 1.0)]
+        partition_freq_conc: f64,
+        /// --partition-model unlinked-gtr: Dirichlet concentration on each category's exchangeabilities.
+        #[arg(long = "partition-exch-conc", default_value_t = 1.0)]
+        partition_exch_conc: f64,
+        /// Selection weight of the per-category relative-rate Dirichlet-RW move (with --partition).
+        #[arg(long = "weight-partition-rate", default_value_t = 1.0)]
+        weight_partition_rate: f64,
+        /// --partition-model unlinked-gtr: selection weight of the per-category frequency RW move.
+        #[arg(long = "weight-partition-freq", default_value_t = 1.0)]
+        weight_partition_freq: f64,
+        /// --partition-model unlinked-gtr: selection weight of the per-category exchangeability RW move.
+        #[arg(long = "weight-partition-exch", default_value_t = 1.0)]
+        weight_partition_exch: f64,
     },
 }
 
@@ -376,6 +404,8 @@ fn main() {
             mutsel_sites_nuc_freqs, weight_mutsel_sites_fitness, weight_mutsel_sites_reassign, weight_mutsel_sites_weights,
             branch_omega, branch_omega_mode, branch_omega_kappa, weight_branch_omega,
             branch_site_omega, branch_site_omega_mode, branch_site_omega_kappa, weight_branch_site_omega,
+            partition, partition_model, partition_conc, partition_freq_conc, partition_exch_conc,
+            weight_partition_rate, weight_partition_freq, weight_partition_exch,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -457,19 +487,22 @@ fn main() {
             let mss_on = sample_mutsel_sites >= 1;
             let branch_omega_on = branch_omega.is_some();
             let bso_on = branch_site_omega.is_some();
+            let partition_on = partition.is_some();
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on {
+            // (--partition is an ANY-alphabet owner ⇒ it also satisfies the codon-factor requirement.)
+            if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on {
                 die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
-                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega or --branch-site-omega); the standalone fixed-codon-Q native path is not yet ported".into());
+                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega or --partition); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition) may be set".into());
             }
-            // GY94 / RASER / MutSel / site-ω / MutSel-sites / branch-ω / branch-site-ω own a SINGLE-CLASS
-            // substitution factor (they assert a trivial sub.mix) ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
-            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            // GY94 / RASER / MutSel / site-ω / MutSel-sites / branch-ω / branch-site-ω / partition own a
+            // SINGLE-CLASS substitution factor (they assert a trivial sub.mix / conflictsWith gamma/invariable)
+            // ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
+            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition are single-class substitution owners — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -616,23 +649,58 @@ fn main() {
             } else {
                 None
             };
+            // partitioned-model (--partition "codon"|ranges): GIVEN per-column category → per-category
+            // relative rate (linked, shared base Q scaled) or own GTR (unlinked).  labels resolved NATIVELY
+            // (partition_labels, in build_msa column order); p_k = col-proportion; q init = p (rate 1).  κ's:
+            // rate 500 / freq 300 / exch 300 (partitionRatePrior defaults, no CLI flag).  unlinked seeds the
+            // per-category freq/exch from the -m model Q via gtr_params_from_rate_matrix.
+            let partition_wire = if let Some(ref spec) = partition {
+                let (labels, k) = partition_labels(&parsed.history, spec).unwrap_or_else(|e| die(e));
+                let n = labels.len() as f64;
+                let mut counts = vec![0.0f64; k];
+                for &l in &labels { counts[l] += 1.0; }
+                let p: Vec<f64> = counts.iter().map(|&c| c / n).collect();
+                let unlinked = match partition_model.as_str() {
+                    "linked-rate" => false,
+                    "unlinked-gtr" => true,
+                    other => die(format!("--partition-model must be 'linked-rate' or 'unlinked-gtr', got '{other}'")),
+                };
+                let (freqs, exch) = if unlinked {
+                    let (e, f) = gtr_params_from_rate_matrix(&q, &pi);
+                    (vec![f.clone(); k], vec![e.clone(); k])
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                Some(PartitionWire {
+                    labels, p: p.clone(), q: p, unlinked, base_q: q.clone(), base_pi: pi.clone(),
+                    freqs, exch, delta: partition_conc, a_freq: partition_freq_conc, a_exch: partition_exch_conc,
+                    normalize: true, rate_kappa: 500.0, freq_kappa: 300.0, exch_kappa: 300.0,
+                    w_rate: weight_partition_rate,
+                    w_freq: if unlinked { weight_partition_freq } else { 0.0 },
+                    w_exch: if unlinked { weight_partition_exch } else { 0.0 },
+                })
+            } else {
+                None
+            };
             // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
             // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
             // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
             // moving-alignment variant is deferred) ⇒ additionally zero the realign moves.  branch-ω KEEPS
             // alignment.  Warn if the user explicitly asked for a now-disabled mover.
-            let fixed_topology = branch_omega_on || bso_on;
+            let fixed_topology = branch_omega_on || bso_on || partition_on;
             let (eff_reattach_mtm, eff_prune_graft) = if fixed_topology {
                 if weight_spra_pendant_mtm > 0.0 || weight_spr > 0.0 {
-                    eprintln!("note: --branch-omega / --branch-site-omega is fixed-topology — disabling reattachMtm/pruneGraft");
+                    eprintln!("note: --branch-omega / --branch-site-omega / --partition is fixed-topology — disabling reattachMtm/pruneGraft");
                 }
                 (0.0, 0.0)
             } else {
                 (weight_spra_pendant_mtm, weight_spr)
             };
-            let (eff_align_branch, eff_align_node, eff_align_subtree) = if bso_on {
+            // branch-site-ω AND partition are fixed-ALIGNMENT (branch-ω keeps alignment).
+            let fixed_alignment = bso_on || partition_on;
+            let (eff_align_branch, eff_align_node, eff_align_subtree) = if fixed_alignment {
                 if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
-                    eprintln!("note: --branch-site-omega is fixed-alignment — disabling alignBranch/alignNode/alignSubtree (branch-length scaling stays)");
+                    eprintln!("note: --branch-site-omega / --partition is fixed-alignment — disabling alignBranch/alignNode/alignSubtree (branch-length scaling stays)");
                 }
                 (0.0, 0.0, 0.0)
             } else {
@@ -655,6 +723,7 @@ fn main() {
                 mutsel_sites: mutsel_sites_wire,
                 branch_omega: branch_omega_wire,
                 branch_site_omega: branch_site_omega_wire,
+                partition: partition_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

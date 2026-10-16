@@ -177,6 +177,19 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     This COMPLETES the codon dN/dS owner family (GY94, codon-site-ω, branch-ω, branch-site-ω) + MutSel/MutSel-sites.
     DEFERRED-BY-NAME: `--branch-site-omega-moving` (the onHistoryProposed born-column repair — a §A2 consumer,
     separate from the config-struct owner wiring).
+    **★ N7 TENTH SLICE — partition / partitioned relative-rate (`--partition codon|ranges`, `--partition-model
+    linked-rate|unlinked-gtr`) SHIPPED (2026-10-16):** the first GIVEN-label per-column owner
+    (`NativeRunConfig.partition`) and the first ANY-alphabet one (not codon-only) — so it brought the NEW native
+    sub-port `engine::partition_labels` (ports TS `parsePartition` [codon mod-3 / 1-based ranges / 'rest'] +
+    `contiguify`, over the BUILT-MSA column count in the SAME `build_msa` column order the peel uses
+    [`canonical_root`+`directed_topology`+`postorder`+`build_msa`]) — a **column-order matching risk** the gate
+    validates.  `main.rs` adds `--partition`/`-model`/`-conc`/`-freq-conc`/`-exch-conc`/`--weight-partition-{rate,
+    freq,exch}`; p_k = col-proportion, q init = p (rate 1), κ's rate 500 / freq 300 / exch 300 (partitionRatePrior
+    defaults), unlinked seeds per-category freq/exch from the -m Q via `gtr_params_from_rate_matrix`.  FIXED-
+    ALIGNMENT + FIXED-TOPOLOGY (reuses the generalized forcing).  Gated: engine-logsub §N7-Partition (linked-rate
+    rateSlide + unlinked-GTR rate/freq/exch config-struct chains == runMCMC {partitionRatePrior} **0.00e+0**,
+    final q + π_k + ρ_k + BL bit-identical, slides fire + q moves) + native-cli-parity N9-partition (binary
+    `-m jc69 --partition codon` byte-for-byte, 22/22 suite).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

@@ -14,6 +14,8 @@ import { parseTreeAndMSA } from '../history';
 import { GetTreeNodes, parseBranch, canonicalRoot } from '../tree';
 import { foregroundBranchSet } from '../substmodels/branch-omega';
 import { resolveClades } from '../timetree/monophyly';
+import { parsePartition, categoryProportions } from '../substmodels/partition-rate';
+import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { denseRateMatrixFromJSON } from '../submat';
@@ -702,6 +704,69 @@ describe('N9-codon-branch-site-omega: native -m ecm-rest.json --branch-site-omeg
       expect(outRef.startsWith('{"err"')).toBe(false);
 
       expect(outNative).toBe(outRef);   // byte-for-byte
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    });
+  });
+});
+
+// N9-partition (partitioned relative-rate): the native binary `-m jc69 --partition codon` END-TO-END ==
+// the via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the native
+// partition_labels resolver (parsePartition over the BUILT MSA, in build_msa column order), the
+// per-category relative-rate slide, and the FIXED alignment+topology forcing.  Rate-sensitive ungapped DNA
+// fixture (internal `*` rows ⇒ all columns span all nodes).  treeScale+branchSlide+rateSlide only.
+describe('N9-partition: native -m jc69 --partition codon == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm) && existsSync(BIN);
+  (ready ? describe : describe.skip)('native binary + wasm present', () => {
+    const newick = '((A:0.4,B:0.5)P:0.3,(C:0.6,D:0.2)Q:0.35)R;';
+    const rows: [string, string][] = [
+      ['A', 'ACGTACGTAACGT'], ['B', 'ACATTCGAACAGT'], ['C', 'AGGTACGTCACGA'], ['D', 'ACGTTCGTAACGT'],
+      ['P', '*************'], ['Q', '*************'], ['R', '*************'],
+    ];
+    const SEED = 3301, N = 40;
+    test('DNA-4 rate-sensitive, codon partition (treeScale+branchSlide+rateSlide)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'evm-part-'));
+      const stoIn = join(dir, 'in.sto');
+      const stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', String(N), '--seed', String(SEED),
+        '--weight-scale', '1', '--weight-slide', '1', '--partition', 'codon']);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(DNA), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const hTs = parseTreeAndMSA(newick, new Map(rows), DNA).history;
+      const ctx = buildClusterContext(hTs);
+      const { labels } = parsePartition('codon', ctx.msa.length);   // same build_msa column count ⇒ same labels
+      const K = Math.max(...labels) + 1;
+      const p = categoryProportions(labels, K);
+      const cfg = {
+        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null, branch_omega: null, branch_site_omega: null,
+        partition: {
+          labels, p, q: [...p], unlinked: false, base_q: Array.from(JC69_Q), base_pi: Array.from(JC69_PI),
+          freqs: [], exch: [], delta: 1, a_freq: 1, a_exch: 1, normalize: true,
+          rate_kappa: 500, freq_kappa: 300, exch_kappa: 300, w_rate: 1, w_freq: 0, w_exch: 0,  // native defaults
+        },
+      };
+      const outJson = mod!.engine_run_mcmc_native!(histJson, JC69_Q, JC69_PI, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const names = denseNames(newick, rows, DNA);
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(DNA), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+
+      expect(outNative).toBe(outRef);   // byte-for-byte (the native partition_labels == TS parsePartition)
       expect(outNative).toContain('# STOCKHOLM 1.0');
       expect(outNative).toContain('//');
     });

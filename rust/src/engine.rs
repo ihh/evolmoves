@@ -2197,6 +2197,90 @@ pub fn parse_partition_json(s: &str) -> Option<PartitionResident> {
     serde_json::from_str::<PartitionWire>(s).ok().map(|w| w.to_resident())
 }
 
+/// Native-CLI partition label resolver — ports TS `parsePartition` + `contiguify`
+/// (`ts/substmodels/partition-rate.ts`) over the BUILT-MSA column count, in the SAME `build_msa` column
+/// order the partition peel (`partition_log_sub_h`) uses (`canonical_root` + `directed_topology` +
+/// `postorder` + `build_msa`).  Returns `(labels[per build_msa column → category 0..K-1], K)`.  `spec` =
+/// "codon" (position mod 3) or 1-based inclusive ranges "lo-hi:name,..." (uncovered columns → a trailing
+/// 'rest' category).  Labels are CONTIGUIFIED (empty categories dropped + renumbered ascending), matching TS.
+pub fn partition_labels(d: &HistoryData, spec: &str) -> Result<(Vec<usize>, usize), String> {
+    let h = History::from_data(d);
+    if h.tree.is_empty() {
+        return Err("partition: empty tree".into());
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    parse_partition_spec(spec, msa.len())
+}
+
+/// Port of TS `parsePartition(spec, nCols)` + `contiguify`.  Pure (no History) — the column count is given.
+fn parse_partition_spec(spec: &str, n_cols: usize) -> Result<(Vec<usize>, usize), String> {
+    if n_cols == 0 {
+        return Err("parsePartition: nCols must be a positive integer".into());
+    }
+    let s = spec.trim();
+    let raw: Vec<i64> = if s == "codon" || s == "codon-position" || s == "codon123" {
+        (0..n_cols).map(|i| (i % 3) as i64).collect()
+    } else {
+        // Explicit ranges "lo-hi:name,..." (1-based inclusive); name→idx in first-appearance order.
+        let mut ordered: Vec<String> = Vec::new();
+        let mut labels: Vec<i64> = vec![-1; n_cols];
+        for part in s.split(',') {
+            let t = part.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let (range, name) = t.split_once(':').ok_or_else(|| format!("parsePartition: bad range spec '{t}' (expected 'lo-hi:name', e.g. '1-100:A')"))?;
+            let (lo_s, hi_s) = range.split_once('-').ok_or_else(|| format!("parsePartition: bad range spec '{t}' (expected 'lo-hi:name', e.g. '1-100:A')"))?;
+            let lo: usize = lo_s.trim().parse().map_err(|_| format!("parsePartition: bad range '{t}' (need 1 ≤ lo ≤ hi)"))?;
+            let hi: usize = hi_s.trim().parse().map_err(|_| format!("parsePartition: bad range '{t}' (need 1 ≤ lo ≤ hi)"))?;
+            let name = name.trim().to_string();
+            if lo < 1 || hi < lo {
+                return Err(format!("parsePartition: bad range '{t}' (need 1 ≤ lo ≤ hi)"));
+            }
+            if name.is_empty() {
+                return Err(format!("parsePartition: empty category name in '{t}'"));
+            }
+            let idx = match ordered.iter().position(|n| n == &name) {
+                Some(i) => i,
+                None => {
+                    ordered.push(name);
+                    ordered.len() - 1
+                }
+            };
+            for c in lo..=hi {
+                if c <= n_cols {
+                    labels[c - 1] = idx as i64;
+                }
+            }
+        }
+        // Uncovered columns → a trailing 'rest' category (only if any exist).
+        let mut rest_idx: i64 = -1;
+        let mut ordered_len = ordered.len();
+        for l in labels.iter_mut() {
+            if *l == -1 {
+                if rest_idx == -1 {
+                    rest_idx = ordered_len as i64;
+                    ordered_len += 1;
+                }
+                *l = rest_idx;
+            }
+        }
+        if ordered_len == 0 {
+            return Err(format!("parsePartition: no categories parsed from '{spec}'"));
+        }
+        labels
+    };
+    // contiguify: used = sorted-unique raw labels; remap each to its ascending position; K = used.len().
+    let mut used: Vec<i64> = raw.clone();
+    used.sort_unstable();
+    used.dedup();
+    let labels: Vec<usize> = raw.iter().map(|&c| used.iter().position(|&u| u == c).unwrap()).collect();
+    Ok((labels, used.len()))
+}
+
 /// C-mixture (immutable site-class PROFILE mixture, LG+C / `--sample-cmixture`) resident state.  The
 /// substitution model is a C-class BlockyRateMatrix `Q_c = ρ·π^(c)` — classes SHARE one exchangeability
 /// vector ρ and differ only in their equilibria π^(c) — folded into the canonical `mix.*` slots (NOT a
@@ -22887,6 +22971,7 @@ pub fn run_mcmc_minimal(
         mutsel_sites: None,
         branch_omega: None,
         branch_site_omega: None,
+        partition: None,
     })
 }
 
@@ -22963,6 +23048,11 @@ pub struct NativeRunConfig {
     // Q(1)/Q(ω2).  reassign + weight Gibbs + ω0/ω2 slides.  `None` ⇒ no branch-site-ω.  CODON owner (mutually
     // exclusive); FIXED alignment (moving deferred) + FIXED topology (both z axes are keyed to the start state).
     pub branch_site_omega: Option<BranchSiteOmegaWire>,
+    // partitioned-model owner (`--partition`): a GIVEN per-column category label (codon-position / ranges) →
+    // per-category relative rate (`linked-rate`, the shared base Q scaled) or own GTR (`unlinked-gtr`).  The
+    // `labels` are resolved NATIVELY (`partition_labels`, in build_msa column order).  `None` ⇒ no partition.
+    // Any-alphabet substitution OWNER (mutually exclusive); FIXED alignment (labels column-keyed).
+    pub partition: Option<PartitionWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -22992,6 +23082,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let mutsel_sites = cfg.mutsel_sites.map(|w| w.to_resident());
     let branch_omega = cfg.branch_omega.map(|w| w.to_resident());
     let branch_site_omega = cfg.branch_site_omega.map(|w| w.to_resident());
+    let partition = cfg.partition.map(|w| w.to_resident());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -23007,7 +23098,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, None, false,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        None, None, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, None, None, None, None, None,
+        None, None, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, None, partition, None, None, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
@@ -23083,6 +23174,7 @@ pub fn run_mcmc_minimal_mix(
         mutsel_sites: None,
         branch_omega: None,
         branch_site_omega: None,
+        partition: None,
     })
 }
 
