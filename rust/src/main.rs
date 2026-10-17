@@ -944,6 +944,7 @@ fn main() {
                 cmixture: cmixture_wire,
                 indel_off: electric_monk,
                 mixfrag: mixfrag_wire,
+                mixdom_term: None, // --mixdom/--sample-mixdom native CLI wiring is the next slice
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

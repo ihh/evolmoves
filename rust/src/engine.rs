@@ -8082,10 +8082,21 @@ pub fn parse_mixdom_resident_json(s: &str) -> Option<MixDomResident> {
         return None;
     }
     let w: MixDomTermWire = serde_json::from_str(s).ok()?;
-    if w.domains.is_empty() {
-        return None;
-    }
-    let a = w.domains[0].freq.len();
+    w.to_resident()
+}
+
+impl MixDomTermWire {
+    /// Build the resident from the wire — ψ left EMPTY (seeded by `EngineState::new`'s whole-tree `SamplePaths`),
+    /// the K/S adapt clamps + `unwrap_or` default priors/sigmas.  Returns `None` iff no domains (⇒ no MixDom).
+    /// The config-struct native path (`run_mcmc_native`) and the wasm string path (`parse_mixdom_resident_json`)
+    /// share this ONE conversion so their defaulting is bit-identical (the sibling `XWire::to_resident` pattern,
+    /// which MixDom alone had baked inline).
+    pub fn to_resident(self) -> Option<MixDomResident> {
+        let w = self;
+        if w.domains.is_empty() {
+            return None;
+        }
+        let a = w.domains[0].freq.len();
     let f = w.domains[0].frag.len();
     let domains: Vec<MixDomDomainR> = w
         .domains
@@ -8130,6 +8141,7 @@ pub fn parse_mixdom_resident_json(s: &str) -> Option<MixDomResident> {
         rate_sigma: w.rate_sigma0.unwrap_or(0.3),
         train_window: [(0, 0); 4],
     })
+    }
 }
 
 /// Value-gate entry for the ψ-ORDERED MixDom forward.  `psi_rows` = `(lo, hi, states)` canonical lo→hi;
@@ -22976,6 +22988,7 @@ pub fn run_mcmc_minimal(
         cmixture: None,
         indel_off: false,
         mixfrag: None,
+        mixdom_term: None,
     })
 }
 
@@ -23081,6 +23094,15 @@ pub struct NativeRunConfig {
     // Electric Monk); KEEPS the realigning moves; composes with `--sample-indel` (λ/μ then feed the Override,
     // r-slide auto-zeroed).  mixfrag Some takes priority over indel_off in EngineState::new.
     pub mixfrag: Option<MixFragWire>,
+    // MixDom generalised Phylo-HMM owner (`--mixdom` ordered / `--sample-mixdom` train) — owns BOTH the
+    // substitution AND indel factors (the per-domain TKF92 × profile mixture, marginalised over per-column
+    // domain assignments by the ψ-ORDERED forward).  The within-gap ordering ψ is co-sampled (resampleOrdering);
+    // the 6 train move weights (w_freq/w_exch/w_indel_kappa/w_indel_rate/w_nu/w_kappa_main; absent ⇒ 0 ⇒ ordered,
+    // 1 ⇒ --sample-mixdom) drive the data-informed param moves.  `None` ⇒ no MixDom.  Mutually exclusive with
+    // EVERY other substitution AND indel owner; FIXED-topology (keeps the realigning + branch-length moves).  ψ
+    // is seeded by a sampleInitial whole-tree SamplePaths INSIDE EngineState::new (the native path just passes
+    // Some(resident) via MixDomTermWire::to_resident).
+    pub mixdom_term: Option<MixDomTermWire>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -23118,6 +23140,8 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         Some(w) => (Some(crate::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }), w.sample),
         None => (None, None),
     };
+    // MixDom: wire → resident via the shared conversion (ψ left empty; EngineState::new seeds it by SamplePaths).
+    let mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -23133,7 +23157,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, None, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, None,
+        mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, None,
     );
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
@@ -23214,6 +23238,7 @@ pub fn run_mcmc_minimal_mix(
         cmixture: None,
         indel_off: false,
         mixfrag: None,
+        mixdom_term: None,
     })
 }
 

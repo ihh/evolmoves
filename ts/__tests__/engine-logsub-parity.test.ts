@@ -17010,6 +17010,245 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
   }
 });
 
+
+// §N7 native config-struct — MixDom ORDERED (--mixdom) through engine_run_mcmc_native (the NativeRunConfig
+// `mixdom_term` field, the 6 train weights absent ⇒ 0 ⇒ ordered).  The §A0-MixDom-B/1 sibling driven via the
+// ONE native payload: MixDom owns BOTH factors (per-domain TKF92 × profile mixture, marginalised by the
+// ψ-ORDERED forward); ψ is seeded by a sampleInitial whole-tree SamplePaths INSIDE run_mcmc_native's
+// EngineState::new (via MixDomTermWire::to_resident ⇒ empty ψ).  treeScale+branchSlide+alignBranch+
+// resampleOrdering; final MSA + ψ + BL + per-move logHR bit-identical to runMCMC {mixdomOrderedTarget}.
+describe('§N7 native config-struct — engine_run_mcmc_native(--mixdom ordered) == runMCMC {mixdomOrderedTarget}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 20260601, N = 60;
+  for (const cse of CASES) {
+    test(`${cse.name}: MixDom ordered (H,ψ) chain via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const dense = cse.rm();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+      const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+      const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+        insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+      });
+      const params: MixDomParams = { kappaMain: 0.9, domDist: [0.6, 0.4], domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)] };
+      const base: TKF92Params = { sub: dense, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1 },
+        priorTerms: [mixdomOrderedTarget(params, base)],
+        bandWidth: Infinity, maxInternalSeqLenRatio: 2, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(dense);
+      const names: Array<[number, string]> = [];
+      for (const [n, nm] of h0.nodeName.nodeToName) names.push([n, nm]);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 1, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null,
+        mixdom_term: {
+          kappa_main: 0.9, dom_dist: [0.6, 0.4],
+          domains: [
+            { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+            { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+          ],
+          leaf_names: names, w_resample: 1,
+        },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_pairwise: [number, number, number[][]][];
+        final_branch_lengths: [number, number, number][];
+        final_psi: [number, number, number[]][];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAB = 0, nRO = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].move_type === 5) nAB++;
+        if (out.trace[i].move_type === 88) nRO++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = result.finalHistory.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      const tsBP = orderingFromExtra(result.finalExtra)!;
+      let psiMismatch = 0;
+      for (const [lo, hi, states] of out.final_psi) {
+        const tsPath = tsBP.get(lo, hi);
+        if (!tsPath || tsPath.length !== states.length || states.some((s, i) => s !== tsPath[i])) psiMismatch++;
+      }
+      let maxBL = 0;
+      const tsBL = new Map<string, number>();
+      for (const bk of result.finalHistory.tree) { const [a, b] = parseBranch(bk); tsBL.set(`${a},${b}`, result.finalHistory.branchLength.get(bk)!); }
+      for (const [a, b, l] of out.final_branch_lengths) maxBL = Math.max(maxBL, Math.abs((tsBL.get(`${a},${b}`) ?? NaN) - l));
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-mixdom-ord ${cse.name}] N=${N} alignBranch=${nAB} resampleOrdering=${nRO} accepted=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMis=${pwMismatch} psiMis=${psiMismatch} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(pwMismatch).toBe(0);
+      expect(psiMismatch).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(nAB).toBeGreaterThan(0);
+      expect(nRO).toBeGreaterThan(0);
+    });
+  }
+});
+
+// §N7 native config-struct — MixDom TRAIN (--sample-mixdom) through engine_run_mcmc_native (the 6 train
+// weights present ⇒ the data-informed param moves fire).  The §A0-MixDom-B/2 sibling via the ONE native
+// payload.  N=120 (>99 ⇒ the iter-99 adaptation fires).  Final MSA + ψ + BL + per-move logHR + the 5
+// final_mixdom.* slots (freq/exch/indel/ν/κ_main) bit-identical to runMCMC {mixdomTrainTarget}.
+describe('§N7 native config-struct — engine_run_mcmc_native(--sample-mixdom train) == runMCMC {mixdomTrainTarget}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 20260602, N = 120;
+  for (const cse of CASES) {
+    test(`${cse.name}: MixDom train chain (6 moves) via config-struct matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const dense = cse.rm();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+      const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+      const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+        insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+      });
+      const params: MixDomParams = { kappaMain: 0.9, domDist: [0.6, 0.4], domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)] };
+      const base: TKF92Params = { sub: dense, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1 },
+        priorTerms: [mixdomTrainTarget(params, base)],
+        bandWidth: Infinity, maxInternalSeqLenRatio: 2, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(dense);
+      const names: Array<[number, string]> = [];
+      for (const [n, nm] of h0.nodeName.nodeToName) names.push([n, nm]);
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 1, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null,
+        mixdom_term: {
+          kappa_main: 0.9, dom_dist: [0.6, 0.4],
+          domains: [
+            { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+            { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+          ],
+          leaf_names: names, w_resample: 1,
+          w_freq: 1, w_exch: 1, w_indel_kappa: 1, w_indel_rate: 1, w_nu: 1, w_kappa_main: 1,
+        },
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_pairwise: [number, number, number[][]][];
+        final_branch_lengths: [number, number, number][];
+        final_psi: [number, number, number[]][];
+        final_mixdom: [number[], number[], number[], number[], number];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      const moveCount = new Map<number, number>();
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        moveCount.set(out.trace[i].move_type, (moveCount.get(out.trace[i].move_type) ?? 0) + 1);
+        if (out.trace[i].accepted) nAcc++;
+      }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = result.finalHistory.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      const tsBP = orderingFromExtra(result.finalExtra)!;
+      let psiMismatch = 0;
+      for (const [lo, hi, states] of out.final_psi) {
+        const tsPath = tsBP.get(lo, hi);
+        if (!tsPath || tsPath.length !== states.length || states.some((s, i) => s !== tsPath[i])) psiMismatch++;
+      }
+      let maxBL = 0;
+      const tsBL = new Map<string, number>();
+      for (const bk of result.finalHistory.tree) { const [a, b] = parseBranch(bk); tsBL.set(`${a},${b}`, result.finalHistory.branchLength.get(bk)!); }
+      for (const [a, b, l] of out.final_branch_lengths) maxBL = Math.max(maxBL, Math.abs((tsBL.get(`${a},${b}`) ?? NaN) - l));
+      const slot = (k: string) => (result.finalExtra.get(k)?.value as number[]);
+      const maxVec = (e: number[], t: number[]) => { let m = 0; for (let i = 0; i < e.length; i++) m = Math.max(m, Math.abs(e[i] - (t[i] ?? NaN))); return m; };
+      const maxFreq = maxVec(out.final_mixdom[0], slot(MIXDOM_SLOT_FREQ));
+      const maxExch = maxVec(out.final_mixdom[1], slot(MIXDOM_SLOT_EXCH));
+      const maxIndel = maxVec(out.final_mixdom[2], slot(MIXDOM_SLOT_INDEL));
+      const maxNu = maxVec(out.final_mixdom[3], slot(MIXDOM_SLOT_NU));
+      const maxKap = Math.abs(out.final_mixdom[4] - slot(MIXDOM_SLOT_KAPPA)[0]);
+      const nTrain = [89, 90, 91, 92, 93, 94].reduce((a, t) => a + (moveCount.get(t) ?? 0), 0);
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-mixdom-train ${cse.name}] N=${N} train=${nTrain} accepted=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMis=${pwMismatch} psiMis=${psiMismatch} maxBLΔ=${maxBL.toExponential(2)} slotΔ[f=${maxFreq.toExponential(1)} e=${maxExch.toExponential(1)} i=${maxIndel.toExponential(1)} ν=${maxNu.toExponential(1)} κ=${maxKap.toExponential(1)}]`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(pwMismatch).toBe(0);
+      expect(psiMismatch).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(maxFreq).toBe(0);
+      expect(maxExch).toBe(0);
+      expect(maxIndel).toBe(0);
+      expect(maxNu).toBe(0);
+      expect(maxKap).toBe(0);
+      for (const t of [89, 90, 91, 92, 93, 94]) expect(moveCount.get(t) ?? 0).toBeGreaterThan(0);
+      const seedFreq = f0.concat(f1), seedExch = e0.concat(e1), seedIndel = [0.08, 0.1, 0.05, 0.07], seedNu = [0.6, 0.4];
+      const movedOffSeed = Math.max(
+        maxVec(out.final_mixdom[0], seedFreq), maxVec(out.final_mixdom[1], seedExch),
+        maxVec(out.final_mixdom[2], seedIndel), maxVec(out.final_mixdom[3], seedNu), Math.abs(out.final_mixdom[4] - 0.9),
+      );
+      expect(movedOffSeed).toBeGreaterThan(0);
+    });
+  }
+});
+
 // §90A AUDIT-3 — nni_move_impl must score the nniAlign realign PROPOSAL emission over the BASE prop_q (the
 // loaded codon model), NOT the resident q (the drifted ω).  NNIA was the ONE realign mover #89A left
 // un-threaded (reattachMtm + the 3 align movers + timeValidSlide all take prop_q; nni_move_impl took only
