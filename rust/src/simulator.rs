@@ -372,3 +372,40 @@ pub fn simulate_history(
 
     HistoryData { edges, branch_length, seq_len, seqs, pairwise }
 }
+
+/// Capped variant — port of TS `SimulateHistory`'s `maxSeqLength` rejection-resampling arm
+/// (`ts/simulator.ts`).  When `max_seq_length` is `Some(cap)`, rejection-sample the WHOLE history until
+/// every node's (leaf AND internal) seq length ≤ `cap`; each rejected attempt consumes more rng (the seed
+/// stays deterministic — the same bytes TS burns), matching TS's `for (attempt<maxResampleAttempts)` loop.
+/// Panics after `max_attempts` (TS default 1000) — the "unreasonable acceptance fraction" error.  `None` ⇒
+/// the uncapped single draw (byte-identical to `simulate_history`).
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_history_capped(
+    rng: &mut MersenneTwister,
+    ordered_edges: &[[Node; 2]],
+    bl: &FxHashMap<BranchKey, f64>,
+    root: Node,
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    q_row_major: &[f64],
+    pi: &[f64],
+    max_seq_length: Option<usize>,
+    max_attempts: usize,
+) -> HistoryData {
+    match max_seq_length {
+        None => simulate_history(rng, ordered_edges, bl, root, lambda, mu, r, q_row_major, pi),
+        Some(cap) => {
+            for _ in 0..max_attempts {
+                let h = simulate_history(rng, ordered_edges, bl, root, lambda, mu, r, q_row_major, pi);
+                if h.seq_len.iter().all(|&(_, l)| l <= cap) {
+                    return h;
+                }
+            }
+            panic!(
+                "SimulateHistory: rejection-sampling for maxSeqLength={cap} exceeded {max_attempts} attempts; \
+                 check params for unreasonable acceptance fraction."
+            );
+        }
+    }
+}

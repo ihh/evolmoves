@@ -854,6 +854,36 @@ enum Cmd {
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
     },
+    /// Posterior-predictive check (F4.3): simulate forward from posterior samples, compare summary
+    /// statistics against the observed data, and report two-sided Bayesian p-values + posterior
+    /// median + 95% CI per statistic.  (Port of the TS `posterior-predictive` subcommand.)
+    PosteriorPredictive {
+        /// Observed (truth) history in Stockholm format (with a `#=GF NH` tree line).
+        #[arg(long = "observed")]
+        observed: String,
+        /// Posterior trace: a multi-record Stockholm file (`//`-separated), each record carrying a
+        /// `#=GF NH` Newick tree (the posterior-sampled topology + branch lengths).
+        #[arg(long = "posterior")]
+        posterior: String,
+        /// Dense model JSON for the simulator (TKF92 indel rates + substitution rate matrix).
+        #[arg(short = 'm', long = "model")]
+        model: String,
+        /// Output prefix (writes `<prefix>.tsv` + `<prefix>.html`); default: stdout TSV only.
+        #[arg(short = 'o', long = "output")]
+        output: Option<String>,
+        /// Number of posterior samples to use (default: all).
+        #[arg(short = 'K', long = "num-samples", default_value_t = 0)]
+        num_samples: usize,
+        /// RNG seed for the simulator.
+        #[arg(short = 's', long = "seed", default_value_t = 42)]
+        seed: u32,
+        /// Reject-resample if any simulated leaf exceeds this length.
+        #[arg(long = "max-leaf-length", default_value_t = 500)]
+        max_leaf_length: usize,
+        /// Suppress progress output.
+        #[arg(short = 'q', long = "quiet", default_value_t = false)]
+        quiet: bool,
+    },
 }
 
 /// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
@@ -1037,6 +1067,50 @@ fn jc69_dna() -> (Vec<f64>, Vec<f64>) {
 fn die(msg: String) -> ! {
     eprintln!("evolmoves: {msg}");
     exit(1);
+}
+
+/// Split a multi-record Stockholm trace into record bodies — port of the TS
+/// `traceText.split(/^\/\/\s*$/m).map(trim).filter(nonEmpty)` (ts/cli/evolmoves.ts posterior-predictive).
+/// A `//`-only line (after a leading `//`, all remaining chars whitespace) terminates a record.
+fn split_stockholm_records(text: &str) -> Vec<String> {
+    let mut records: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let is_sep = line.starts_with("//") && line[2..].chars().all(|c| c.is_whitespace());
+        if is_sep {
+            let t = cur.trim();
+            if !t.is_empty() {
+                records.push(t.to_string());
+            }
+            cur.clear();
+        } else {
+            cur.push_str(line);
+            cur.push('\n');
+        }
+    }
+    let t = cur.trim();
+    if !t.is_empty() {
+        records.push(t.to_string());
+    }
+    records
+}
+
+/// Extract the `#=GF NH <newick>` tree from one Stockholm record — mirrors TS `parseStockholm`'s
+/// `#=GF\s+NH` scan: the first such line, prefix stripped, trailing `;` ensured.
+fn extract_nh_newick(record: &str) -> Option<String> {
+    for line in record.lines() {
+        let l = line.trim_start();
+        if let Some(rest) = l.strip_prefix("#=GF") {
+            let rest = rest.trim_start();
+            if let Some(nh) = rest.strip_prefix("NH") {
+                // require whitespace (or nothing) after NH, matching `^#=GF\s+NH\s+`
+                let nwk = nh.trim();
+                let nwk = nwk.trim_end_matches(';');
+                return Some(format!("{nwk};"));
+            }
+        }
+    }
+    None
 }
 
 fn main() {
@@ -2010,6 +2084,79 @@ fn main() {
                 o.push_str(&format!("TCS (total-column score):   {}   ({}/{} reference columns recovered)\n", fmt(score.tcs), score.matched_cols, score.ref_cols));
                 o.push_str(&format!("common taxa scored:         {}\n", score.common_taxa.len()));
                 print!("{o}");
+            }
+        }
+        Cmd::PosteriorPredictive { observed, posterior, model, output, num_samples, seed, max_leaf_length, quiet } => {
+            use evolmoves::engine::{posterior_predictive, render_pp_html, render_pp_tsv, PpSample};
+            use evolmoves::io::load_model_dense_json;
+            use evolmoves::newick::{parse_newick, strip_newick_metadata};
+            use evolmoves::tree::parse_branch;
+            // File-existence check (TS: `Error: <label> file not found: <p>` + exit 1).
+            for (p, label) in [(&observed, "observed"), (&posterior, "posterior"), (&model, "model")] {
+                if !std::path::Path::new(p).exists() {
+                    eprintln!("Error: {label} file not found: {p}");
+                    exit(1);
+                }
+            }
+            // Model (dense TKF92 + substitution JSON) → (alphabet, Q row-major, π, λ, μ, r).
+            let model_text = fs::read_to_string(&model)
+                .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
+            let (alphabet, q, pi, lambda, mu, r) = load_model_dense_json(&model_text)
+                .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            // Observed Stockholm → HistoryData (the summary-stat target).
+            let obs_text = fs::read_to_string(&observed)
+                .unwrap_or_else(|e| { eprintln!("Error: read observed {observed}: {e}"); exit(1) });
+            let (obs_newick, obs_rows) = parse_stockholm_min(&obs_text)
+                .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            let observed_hd = parse_tree_and_msa(&obs_newick, &obs_rows, &alphabet, '-')
+                .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) })
+                .history;
+            // Posterior trace → per-record PpSample (tree Newick-parse order + branch lengths + max-id root).
+            let trace_text = fs::read_to_string(&posterior)
+                .unwrap_or_else(|e| { eprintln!("Error: read posterior {posterior}: {e}"); exit(1) });
+            let records = split_stockholm_records(&trace_text);
+            if records.is_empty() {
+                eprintln!("Error: no Stockholm records in posterior trace");
+                exit(1);
+            }
+            let mut samples: Vec<PpSample> = Vec::with_capacity(records.len());
+            for rec in &records {
+                let nh = extract_nh_newick(rec)
+                    .unwrap_or_else(|| { eprintln!("Error: No #=GF NH line found"); exit(1) });
+                let clean = strip_newick_metadata(&nh)
+                    .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+                let parsed = parse_newick(&clean);
+                let ordered_edges: Vec<[u32; 2]> = parsed
+                    .ordered_edges
+                    .iter()
+                    .map(|&bk| { let (lo, hi) = parse_branch(bk); [lo, hi] })
+                    .collect();
+                let bl: Vec<(u32, u32, f64)> = parsed
+                    .branch_lengths
+                    .iter()
+                    .map(|(&bk, &l)| { let (lo, hi) = parse_branch(bk); (lo, hi, l) })
+                    .collect();
+                let root = ordered_edges.iter().flat_map(|e| e.iter().copied()).max().unwrap_or(0);
+                samples.push(PpSample { ordered_edges, bl, root });
+            }
+            if !quiet {
+                let k = if num_samples > 0 { num_samples.min(samples.len()) } else { samples.len() };
+                eprintln!("Running posterior-predictive on {k} samples (rng seed={seed})");
+            }
+            let res = posterior_predictive(
+                &observed_hd, &samples, lambda, mu, r, &q, &pi, seed, num_samples, max_leaf_length,
+            );
+            let tsv = render_pp_tsv(&res);
+            if let Some(prefix) = output {
+                fs::write(format!("{prefix}.tsv"), &tsv)
+                    .unwrap_or_else(|e| { eprintln!("Error: write {prefix}.tsv: {e}"); exit(1) });
+                fs::write(format!("{prefix}.html"), render_pp_html(&res))
+                    .unwrap_or_else(|e| { eprintln!("Error: write {prefix}.html: {e}"); exit(1) });
+                if !quiet {
+                    eprintln!("Wrote {prefix}.tsv and {prefix}.html");
+                }
+            } else {
+                print!("{tsv}");
             }
         }
     }
