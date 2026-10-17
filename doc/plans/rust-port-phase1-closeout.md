@@ -493,6 +493,26 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     `run-analysis.ts:1240` always applies) is a NAMED N5/N6 follow-up; both gates compare no-reroot paths on
     binary input.  Still owed: the 3rd structured prior **SEIR-PhyDyn** (`--seir-phydyn` — its sampleInitial
     has PhyDyn's valid-origin construction, a separate cycle), then the sampleN variants + FBD r<1 toggle.
+    **★ N7 TWENTY-NINTH SLICE — SEIR-PhyDyn (`--seir-phydyn`), the THIRD and LAST structured prior — the Mode-2
+    tree-prior SELECTOR family is now COMPLETE for the native CLI (all 13 priors) SHIPPED (2026-10-17).** The
+    structured-SIR coalescent (per-deme SIR-pinned Ne + backward migration).  `sample_initial_seir` is the hardest
+    structured draw — PhyDyn's valid-origin landmine, per-deme: R0 (K LogNormal floored 1.5) → γ (Exp) → N0 (K;
+    fixed population unless sampleN) → migration (nOff Exp floored 0.05, drawn BEFORE + USED IN the origin check)
+    → v → origin valid-BY-CONSTRUCTION from the tree (γ CAPPED to the tree timescale `min(γ,3/max(rootAge,0.1))`
+    — MUTATES the stored γ — + growth-floor + Exp(v) jitter + ≤60-try geometric bump via `seir_phydyn_log_density`
+    until finite; reads tree + node_times + seir_leaf_demes at draw time like `sample_initial_phydyn`).  draw_seir
+    guard; "seir" overlay arm (seir_n_log_mean=[] ⇒ parse fills per-deme ln(N_i), the #99 fix); the full
+    `--seir-phydyn-*` flag family (deme-data/demes/population/sample-n/r0-{mean,sd}/gamma-prior/origin-prior/
+    mig-prior/substeps + 5 weights); main.rs resolves the deme vector + per-deme population (exactly K values or
+    1000 each).  Double-gate: engine-logsub **§N7-Mode2-SEIR** (12 tests — K=1 / K=2 serial / K=2 contemporaneous
+    / K=3 asymmetric, NON-sampleN × 4/6/8-taxon × DNA/protein — **maxHRΔ=0.00e+0 first-try incl. the valid-origin
+    construction + γ-clamp**, 50-73/120 accepts, engOrigin finite per fixture) + native-cli-parity **N9-seir**
+    (binary `--seir-phydyn --seir-phydyn-deme-data --dates` byte-for-byte, UCLN + strict).  The sampleN variant
+    (`--seir-phydyn-sample-n`) is deferred-by-name (like BDSIR/PhyDyn --…-sample-n; §29 engine-validates it).
+    **★ THE MODE-2 TREE-PRIOR SELECTOR FAMILY IS NOW COMPLETE for the native CLI** — all 13: coalescent[default]/
+    yule/crBD/growth-exp/growth-logistic/FBD/BDSKY/BDSIR/PhyDyn/EpiInf (10 non-structured) + BDMM/MASCO/SEIR (3
+    structured).  Next N7: the sampleN variants + FBD r<1 toggle (deferred-by-name), the §A plugin families' WIRE
+    config-assembly, then insertBinaryRoot (N5/N6) + N4/N5/N6.
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

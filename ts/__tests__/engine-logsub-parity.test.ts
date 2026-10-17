@@ -9333,6 +9333,167 @@ describe('§N7-Mode2-MASCO — engine_run_mcmc_native(--masco, deterministic ini
   }
 });
 
+// ============================================================================
+// §N7-Mode2-SEIR — the native-CLI `--seir-phydyn` selector (structured-SIR coalescent), the THIRD and LAST
+// STRUCTURED prior — COMPLETING the Mode-2 tree-prior SELECTOR family for the native CLI.  Per-deme SIR-pinned
+// Ne + BACKWARD migration.  seirPhydynTerm.sampleInitial is the HARDEST structured draw: R0 (K LogNormal
+// floored 1.5) → γ (Exp) → [N0 fixed] → migration (nOff Exp floored 0.05, drawn BEFORE+USED IN the origin
+// check) → v → origin valid-BY-CONSTRUCTION from the tree (γ CAPPED to the tree timescale — MUTATES γ — +
+// growth-floor + Exp(v) jitter + ≤60-try bump).  Exercises sample_initial_seir (the PhyDyn valid-origin
+// landmine, per-deme) + the deme channel (seir_leaf_demes in mode2_json) + the engine SEIR arm.  BOTH sides
+// draw (NO seirphydyn.* slot preset — the native-CLI flow).  4 non-sampleN variants (K=1 / K=2 serial / K=2
+// contemporaneous / K=3 asymmetric); the sampleN variant is deferred-by-name (like BDSIR/PhyDyn --…-sample-n)
+// and §29 engine-validates it.  Strict clock; CASES = 4/6/8-taxon × DNA/protein; N=120.  params=[R0…,γ,origin,mig…].
+// ============================================================================
+describe('§N7-Mode2-SEIR — engine_run_mcmc_native(--seir-phydyn, R0/γ/origin/mig DRAWN, valid-origin) == runMCMC {seirPhydynTerm}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 919293, N = 120, M = 0.15, SIGMA = 0.6, D = 0.6, NPOP_EACH = 1000, NSUB = 16, INIT_SIGMA = 0.3, MIG_SIGMA = 0.4;
+  const R0_LOGMEAN = Math.log(2), R0_LOGSD = 0.5, GAMMA_RATE = 0.7, ORIGIN_RATE = 0.9, MIG_RATE = 0.8, N_LOGSD = 1;
+  function datedSlots(h: History, serial: boolean): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number>; leaves: number[] } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const leaves = [...GetTreeNodes(h.tree)].filter(n => degree(n, h.tree) <= 1).sort((a, b) => a - b);
+    const leafAge = new Map<number, number>();
+    let k = 0;
+    leaves.forEach((n, i) => { if (serial && i % 2 === 1) { leafAge.set(n, 0.05 + k * 0.03); k++; } else leafAge.set(n, 0); });
+    const times = new Map<number, number>();
+    const GAP = 0.5;
+    const assign = (n: number): number => {
+      const c = times.get(n);
+      if (c !== undefined) return c;
+      if (degree(n, h.tree) <= 1) { const t = leafAge.get(n)!; times.set(n, t); return t; }
+      let mx = 0; for (const ch of Children(n, h.tree, root)) mx = Math.max(mx, assign(ch));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates, leaves };
+  }
+  const VARIANTS = [
+    { label: 'K=1 serial', K: 1, demes: ['A'], serial: true },
+    { label: 'K=2 asymmetric migration, serial', K: 2, demes: ['A', 'B'], serial: true },
+    { label: 'K=2 asymmetric migration, contemporaneous', K: 2, demes: ['A', 'B'], serial: false },
+    { label: 'K=3 asymmetric migration, serial', K: 3, demes: ['A', 'B', 'C'], serial: true },
+  ];
+  for (const V of VARIANTS) {
+  for (const cse of CASES) {
+    test(`${cse.name} [${V.label}]: dated SEIR-PhyDyn chain (R0/γ/origin/mig DRAWN, valid-origin) via config-struct matches runMCMC`, async () => {
+      const K = V.K, DEMES = V.demes, nOff = K * (K - 1);
+      const h0base = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates, leaves } = datedSlots(h0base, V.serial);
+      const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % K]]));
+      const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
+      const leafDemeMap = leafDemes(h0, 'phylogeography.deme', DEMES);
+      const NPOP = new Array<number>(K).fill(NPOP_EACH);
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      // No seirphydyn.* slot preset — seirPhydynTerm.sampleInitial DRAWS R0/γ/origin/mig with the valid-origin construction (the native-CLI flow).
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+      ]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [
+          seirPhydynTerm({
+            demes: DEMES, populationSize: NPOP, sampleN: false,
+            r0PriorLogMean: R0_LOGMEAN, r0PriorLogSd: R0_LOGSD, gammaPriorRate: GAMMA_RATE,
+            originPriorRate: ORIGIN_RATE, migPriorRate: MIG_RATE, nPriorLogSd: N_LOGSD,
+            initialSigma: INIT_SIGMA, migSigma: MIG_SIGMA, nSub: NSUB,
+            r0Weight: 1, gammaWeight: 1, originWeight: 1, migWeight: 1, nWeight: 1,
+          }),
+          strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const leafDemeArr = [...leafDemeMap.entries()].map(([n, d]) => [n, d]);
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: 1.0, sample_ne: false, ne_hyper_rate: 1.0,
+        clock_log_mean: M, clock_log_sd: SIGMA, w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+        time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
+        tree_prior_kind: 'seir',
+        seir_k: K, seir_r0: new Array<number>(K).fill(1.5), seir_gamma: 1, seir_origin: 1, seir_n: [...NPOP], seir_migration: new Array<number>(nOff).fill(0.1),
+        seir_leaf_demes: leafDemeArr, seir_i0: 1, seir_substeps: -1, seir_nsub: NSUB,
+        sample_seir: true, sample_seir_n: false,
+        seir_r0_log_mean: R0_LOGMEAN, seir_r0_log_sd: R0_LOGSD, seir_gamma_prior_rate: GAMMA_RATE,
+        seir_origin_prior_rate: ORIGIN_RATE, seir_mig_prior_rate: MIG_RATE,
+        seir_n_log_mean: [], seir_n_log_sd: N_LOGSD,
+        seir_initial_sigma: INIT_SIGMA, seir_mig_sigma: MIG_SIGMA,
+        w_seir_r0_slide: 1, w_seir_gamma_slide: 1, w_seir_origin_slide: 1, w_seir_mig_slide: nOff > 0 ? 1 : 0, w_seir_n_slide: 0,
+      });
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+        trait_json: '', mode2_json: mode2Json,
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_tree_prior_params: number[];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsParams = [
+        ...(result.finalExtra.get('seirphydyn.R0') as { value: number[] }).value,
+        (result.finalExtra.get('seirphydyn.gamma') as { value: number[] }).value[0],
+        (result.finalExtra.get('seirphydyn.origin') as { value: number[] }).value[0],
+        ...(nOff > 0 ? (result.finalExtra.get('seirphydyn.migration') as { value: number[] }).value : []),
+      ];
+      let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      let paramMismatch = out.final_tree_prior_params.length !== tsParams.length ? 1 : 0;
+      for (let i = 0; i < tsParams.length; i++) if (out.final_tree_prior_params[i] !== tsParams[i]) paramMismatch++;
+      let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-SEIR ${cse.name} ${V.label}] N=${N} accepted=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMis=${ntMismatch} crMis=${crMismatch} paramMis=${paramMismatch} nParams=${out.final_tree_prior_params.length} blMis=${blMismatch} engOrigin=${out.final_tree_prior_params[K + 1]?.toFixed(3)}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
+      expect(Number.isFinite(out.final_tree_prior_params[K + 1])).toBe(true); // non-vacuity: origin DRAWN finite (valid-origin) + matched
+      expect(nAcc).toBeGreaterThan(0);
+    });
+  }
+  }
+});
+
 // §29 (Mode-2 × indel CROSS-BLOCK) — a dated coalescent×strict-clock chain that ALSO samples the TKF92
 // indel rates (`--time-tree --sample-indel`), so TWO prior families are simultaneously nonzero:
 // engine_prior(indel) AND mode2(coalescent+clock).  This is the CROSS-BLOCK case the single-block §29 +

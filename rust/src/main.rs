@@ -743,6 +743,56 @@ enum Cmd {
         /// With --masco: move weight of the migration slide.
         #[arg(long = "weight-masco-migration", default_value_t = 1.0)]
         weight_masco_migration: f64,
+        /// Time-tree prior: SEIR-PhyDyn — structured (multi-deme) SIR coalescent; per-deme SIR-pinned Ne +
+        /// backward migration; delivers per-deme R_0, recovery γ.  Needs per-leaf DEMES via
+        /// --seir-phydyn-deme-data.  IMPLIES --time-tree.
+        #[arg(long = "seir-phydyn", default_value_t = false)]
+        seir_phydyn: bool,
+        /// With --seir-phydyn: per-leaf deme TSV (name<TAB>deme), REQUIRED.
+        #[arg(long = "seir-phydyn-deme-data")]
+        seir_phydyn_deme_data: Option<String>,
+        /// With --seir-phydyn: ordered comma-separated deme labels (default: sorted-unique observed in the TSV).
+        #[arg(long = "seir-phydyn-demes")]
+        seir_phydyn_demes: Option<String>,
+        /// With --seir-phydyn: per-deme population "N1,N2,..." (exactly K values; default 1000 each).
+        #[arg(long = "seir-phydyn-population")]
+        seir_phydyn_population: Option<String>,
+        /// With --seir-phydyn: also sample the per-deme population N (opt-in; LogNormal prior centred on ln(N_i)).
+        #[arg(long = "seir-phydyn-sample-n", default_value_t = false)]
+        seir_phydyn_sample_n: bool,
+        /// With --seir-phydyn: log-mean of the LogNormal prior on per-deme R_0 (default log 2 ⇒ median 2).
+        #[arg(long = "seir-phydyn-r0-mean", default_value_t = 0.6931471805599453)]
+        seir_phydyn_r0_mean: f64,
+        /// With --seir-phydyn: log-sd of the LogNormal prior on R_0.
+        #[arg(long = "seir-phydyn-r0-sd", default_value_t = 0.5)]
+        seir_phydyn_r0_sd: f64,
+        /// With --seir-phydyn: rate of the Exponential prior on the recovery rate γ.
+        #[arg(long = "seir-phydyn-gamma-prior", default_value_t = 1.0)]
+        seir_phydyn_gamma_prior: f64,
+        /// With --seir-phydyn: rate of the Exponential prior on the (above-root) epidemic origin.
+        #[arg(long = "seir-phydyn-origin-prior", default_value_t = 1.0)]
+        seir_phydyn_origin_prior: f64,
+        /// With --seir-phydyn: rate of the Exponential prior on each backward migration rate.
+        #[arg(long = "seir-phydyn-mig-prior", default_value_t = 1.0)]
+        seir_phydyn_mig_prior: f64,
+        /// With --seir-phydyn: per-deme SIR RK4 sub-steps (omit ⇒ adaptive seir_sir_substeps).
+        #[arg(long = "seir-phydyn-substeps")]
+        seir_phydyn_substeps: Option<i64>,
+        /// With --seir-phydyn: move weight of the per-deme R_0 slide.
+        #[arg(long = "weight-seir-phydyn-r0", default_value_t = 1.0)]
+        weight_seir_phydyn_r0: f64,
+        /// With --seir-phydyn: move weight of the recovery-rate (γ) slide.
+        #[arg(long = "weight-seir-phydyn-gamma", default_value_t = 1.0)]
+        weight_seir_phydyn_gamma: f64,
+        /// With --seir-phydyn: move weight of the origin slide.
+        #[arg(long = "weight-seir-phydyn-origin", default_value_t = 1.0)]
+        weight_seir_phydyn_origin: f64,
+        /// With --seir-phydyn: move weight of the migration slide.
+        #[arg(long = "weight-seir-phydyn-mig", default_value_t = 1.0)]
+        weight_seir_phydyn_mig: f64,
+        /// With --seir-phydyn --seir-phydyn-sample-n: move weight of the population-size (N) slide.
+        #[arg(long = "weight-seir-phydyn-n", default_value_t = 1.0)]
+        weight_seir_phydyn_n: f64,
     },
 }
 
@@ -978,12 +1028,16 @@ fn main() {
             weight_bdmm_migration, weight_bdmm_origin_freq,
             masco, masco_deme_data, masco_demes, masco_ne, masco_migration, masco_ne_prior, masco_mig_prior,
             masco_ne_intervals, masco_ne_change_times, weight_masco_ne, weight_masco_migration,
+            seir_phydyn, seir_phydyn_deme_data, seir_phydyn_demes, seir_phydyn_population, seir_phydyn_sample_n,
+            seir_phydyn_r0_mean, seir_phydyn_r0_sd, seir_phydyn_gamma_prior, seir_phydyn_origin_prior,
+            seir_phydyn_mig_prior, seir_phydyn_substeps, weight_seir_phydyn_r0, weight_seir_phydyn_gamma,
+            weight_seir_phydyn_origin, weight_seir_phydyn_mig, weight_seir_phydyn_n,
         } => {
             use evolmoves::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
             // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
             // derivation + move-forcing fire; the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco;
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1407,7 +1461,7 @@ fn main() {
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
                     else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
                     else if fbd { "fbd" } else if bdsky { "bdsky" } else if bdsir { "bdsir" }
-                    else if phydyn { "phydyn" } else if epiinf { "epiinf" } else if bdmm { "bdmm" } else if masco { "masco" } else { "coalescent" };
+                    else if phydyn { "phydyn" } else if epiinf { "epiinf" } else if bdmm { "bdmm" } else if masco { "masco" } else if seir_phydyn { "seir" } else { "coalescent" };
                 // --bdsky-change-times "t1,t2,..." → Vec<f64> (empty ⇒ equidistant grid over --bdsky-intervals).
                 let bdsky_ct: Vec<f64> = bdsky_change_times.as_ref()
                     .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdsky-change-times: bad number {x:?}")))).collect())
@@ -1510,6 +1564,45 @@ fn main() {
                 } else {
                     (Vec::new(), 0, Vec::new(), Vec::new())
                 };
+                // --seir-phydyn structured prior: resolve the per-leaf DEME vector (same loader) + the deme
+                // ORDERING + the per-deme population N (--seir-phydyn-population = exactly K values, or 1000 each).
+                let (seir_leaf_demes, seir_k, seir_n_vec): (Vec<(evolmoves::tree::Node, i64)>, usize, Vec<f64>) = if seir_phydyn {
+                    let path = seir_phydyn_deme_data.as_ref().unwrap_or_else(|| die("--seir-phydyn requires --seir-phydyn-deme-data <tsv> (a leaf-name<TAB>deme map)".into()));
+                    let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --seir-phydyn-deme-data {path}: {e}")));
+                    let mut pairs: Vec<(usize, String)> = Vec::new();
+                    for (lineno, line) in tsv.lines().enumerate() {
+                        let line = line.trim();
+                        if line.is_empty() || line.starts_with('#') { continue; }
+                        let cols: Vec<&str> = line.split('\t').collect();
+                        if cols.len() != 2 {
+                            die(format!("--seir-phydyn-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>deme)", lineno + 1));
+                        }
+                        let (name, label) = (cols[0].trim(), cols[1].trim());
+                        let node = parsed.node_names.iter().position(|n| n == name)
+                            .unwrap_or_else(|| die(format!("--seir-phydyn-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                        pairs.push((node, label.to_string()));
+                    }
+                    let demes: Vec<String> = match seir_phydyn_demes.as_ref() {
+                        Some(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                        None => { let mut u: Vec<String> = pairs.iter().map(|(_, l)| l.clone()).collect(); u.sort(); u.dedup(); u }
+                    };
+                    let k = demes.len();
+                    let leaf_demes: Vec<(evolmoves::tree::Node, i64)> = pairs.iter().map(|(node, label)| {
+                        let idx = demes.iter().position(|d| d == label)
+                            .unwrap_or_else(|| die(format!("--seir-phydyn-deme-data {path}: deme {label:?} is not in the deme set {demes:?}")));
+                        (*node as evolmoves::tree::Node, idx as i64)
+                    }).collect();
+                    let n_vec: Vec<f64> = match seir_phydyn_population.as_ref() {
+                        Some(s) => {
+                            let v: Vec<f64> = s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--seir-phydyn-population: bad number {x:?}")))).collect();
+                            if v.len() == k { v } else { die(format!("--seir-phydyn-population needs exactly K={k} values, got {}", v.len())) }
+                        }
+                        None => vec![1000.0; k],
+                    };
+                    (leaf_demes, k, n_vec)
+                } else {
+                    (Vec::new(), 0, Vec::new())
+                };
                 let tp_params = TreePriorCliParams {
                     yule_lambda_prior, yule_root_prior, yule_weight: weight_yule_lambda,
                     bd_diversification_prior, bd_rho: bd_sampling_fraction, bd_root_prior,
@@ -1585,6 +1678,17 @@ fn main() {
                     masco_ne_hyper_rate: masco_ne_prior, masco_mig_prior_rate: masco_mig_prior,
                     masco_nsub: 16, masco_ne_sigma: 0.4, masco_mig_sigma: 0.4,
                     masco_ne_weight: weight_masco_ne, masco_mig_weight: weight_masco_migration,
+                    // SEIR-PhyDyn: substeps omitted ⇒ -1 ⇒ adaptive seir_sir_substeps; R0/γ/origin/mig
+                    // placeholders drawn by sample_initial_seir (the valid-origin construction).  seir_n = the
+                    // per-deme fixed population; sample_seir_n opt-in (the sampled-N native gate is deferred-by-name).
+                    seir_k, seir_n: seir_n_vec, seir_leaf_demes,
+                    seir_r0_log_mean: seir_phydyn_r0_mean, seir_r0_log_sd: seir_phydyn_r0_sd,
+                    seir_gamma_prior: seir_phydyn_gamma_prior, seir_origin_prior: seir_phydyn_origin_prior,
+                    seir_mig_prior: seir_phydyn_mig_prior, seir_sample_n: seir_phydyn_sample_n,
+                    seir_substeps: seir_phydyn_substeps.unwrap_or(-1),
+                    seir_r0_weight: weight_seir_phydyn_r0, seir_gamma_weight: weight_seir_phydyn_gamma,
+                    seir_origin_weight: weight_seir_phydyn_origin, seir_mig_weight: weight_seir_phydyn_mig,
+                    seir_n_weight: weight_seir_phydyn_n,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS

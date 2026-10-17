@@ -4221,6 +4221,22 @@ pub struct TreePriorCliParams {
     #[serde(default)] pub masco_mig_sigma: f64,
     #[serde(default)] pub masco_ne_weight: f64,
     #[serde(default)] pub masco_mig_weight: f64,
+    // --- SEIR-PhyDyn (structured-SIR coalescent; sample_initial_seir DRAWS + the valid-origin construction). ---
+    #[serde(default)] pub seir_k: usize,
+    #[serde(default)] pub seir_n: Vec<f64>,           // per-deme fixed population N_i (from --seir-phydyn-population)
+    #[serde(default)] pub seir_leaf_demes: Vec<(Node, i64)>,
+    #[serde(default)] pub seir_r0_log_mean: f64,
+    #[serde(default)] pub seir_r0_log_sd: f64,
+    #[serde(default)] pub seir_gamma_prior: f64,
+    #[serde(default)] pub seir_origin_prior: f64,
+    #[serde(default)] pub seir_mig_prior: f64,
+    #[serde(default)] pub seir_sample_n: bool,
+    #[serde(default)] pub seir_substeps: i64,
+    #[serde(default)] pub seir_r0_weight: f64,
+    #[serde(default)] pub seir_gamma_weight: f64,
+    #[serde(default)] pub seir_origin_weight: f64,
+    #[serde(default)] pub seir_mig_weight: f64,
+    #[serde(default)] pub seir_n_weight: f64,
 }
 
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
@@ -4384,6 +4400,27 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
             "mascot_nsub": p.masco_nsub, "mascot_ne_sigma": p.masco_ne_sigma, "mascot_mig_sigma": p.masco_mig_sigma,
             "w_mascot_ne_slide": p.masco_ne_weight, "w_mascot_mig_slide": p.masco_mig_weight,
         }),
+        "seir" => {
+            // SEIR-PhyDyn (structured-SIR coalescent): per-deme SIR-pinned Ne + backward migration.  R0/γ/origin/
+            // mig placeholders overwritten by sample_initial_seir (the valid-origin construction).  seir_n = the
+            // per-deme fixed population.  seir_n_log_mean=[] ⇒ parse fills ln(N_i) (the #99 per-deme fix).
+            // substeps −1 ⇒ seir_sir_substeps; nsub=16, i0=1, initial σ=0.3, mig σ=0.4 = seirPhydynTerm defaults.
+            let k = p.seir_k;
+            let n_off = k * (k - 1);
+            serde_json::json!({
+                "tree_prior_kind": "seir",
+                "sample_seir": true, "sample_seir_n": p.seir_sample_n, "seir_k": k,
+                "seir_r0": vec![1.5_f64; k], "seir_gamma": 1.0, "seir_origin": 1.0,
+                "seir_n": p.seir_n, "seir_migration": vec![0.1_f64; n_off], "seir_leaf_demes": p.seir_leaf_demes,
+                "seir_i0": 1.0, "seir_substeps": p.seir_substeps, "seir_nsub": 16,
+                "seir_r0_log_mean": p.seir_r0_log_mean, "seir_r0_log_sd": p.seir_r0_log_sd,
+                "seir_gamma_prior_rate": p.seir_gamma_prior, "seir_origin_prior_rate": p.seir_origin_prior,
+                "seir_mig_prior_rate": p.seir_mig_prior, "seir_n_log_mean": Vec::<f64>::new(), "seir_n_log_sd": 1.0,
+                "seir_initial_sigma": 0.3, "seir_mig_sigma": 0.4,
+                "w_seir_r0_slide": p.seir_r0_weight, "w_seir_gamma_slide": p.seir_gamma_weight,
+                "w_seir_origin_slide": p.seir_origin_weight, "w_seir_mig_slide": p.seir_mig_weight, "w_seir_n_slide": p.seir_n_weight,
+            })
+        }
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
 }
@@ -20111,6 +20148,103 @@ impl EngineState {
         }
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `seirPhydynTerm.sampleInitial` (`seir-phydyn.ts:434`), the
+    /// structured-SIR coalescent; the hardest structured draw (PhyDyn's valid-origin landmine, per-deme).  Draw
+    /// order: R0 (K, `max(1.5, exp(r0LM + r0LSd·stdNormal))`) → γ (`-ln(u)/γRate` Exp, while-u<=0) → N0 (K;
+    /// sampleN ⇒ `exp(nLM_i + nLSd·stdNormal)` [PER-DEME nLM] else fixedN_i, NO rng) → migration (nOff,
+    /// `max(0.05, -ln(um)/migRate)` Exp-floored, while-um<=0; drawn BEFORE + USED IN the origin check) → v
+    /// (origin jitter, while-v<=0) → origin DETERMINISTIC from the tree (NO rng): γ CAPPED to the tree
+    /// timescale (`min(γ, 3/max(rootAge,0.1))` — MUTATES the stored γ), growth-floor + Exp(v) jitter + ≤60-try
+    /// geometric bump via `seir_phydyn_log_density` until finite.  Reads tree + node_times + seir_leaf_demes at
+    /// draw time (like sample_initial_phydyn).  All PRIOR-only ⇒ NO cur_ll recompute.  Gated on sample_seir.
+    pub fn sample_initial_seir(&mut self) {
+        use crate::detm::DetMath;
+        let (k, r0_lm, r0_lsd, gamma_rate, origin_rate, mig_rate, sample_n, n_lm, n_lsd, fixed_n, substeps_cfg, nsub) = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_seir: Mode-2 state absent");
+            debug_assert!(m2.sample_seir, "sample_initial_seir: not a sampled SEIR prior");
+            (m2.seir_k, m2.seir_r0_log_mean, m2.seir_r0_log_sd, m2.seir_gamma_prior_rate, m2.seir_origin_prior_rate,
+             m2.seir_mig_prior_rate, m2.sample_seir_n, m2.seir_n_log_mean.clone(), m2.seir_n_log_sd, m2.seir_n.clone(),
+             m2.seir_substeps, m2.seir_nsub)
+        };
+        let n_off = k * (k - 1);
+        // (1) R0 (K, LogNormal floored at 1.5).
+        let mut r0 = Vec::with_capacity(k);
+        for _ in 0..k {
+            r0.push(1.5_f64.max((r0_lm + r0_lsd * sample_normal(&mut self.rng)).dexp()));
+        }
+        // (2) γ (Exp, while-reject).
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let mut gamma = -u.dln() / gamma_rate;
+        // (3) N0 (K; drawn only if sampleN, PER-DEME nLogMean; else the fixed per-deme population).
+        let mut n0 = Vec::with_capacity(k);
+        for i in 0..k {
+            if sample_n {
+                n0.push((n_lm[i] + n_lsd * sample_normal(&mut self.rng)).dexp());
+            } else {
+                n0.push(fixed_n[i]);
+            }
+        }
+        // (4) migration (nOff, Exp floored at 0.05).
+        let mut mig = Vec::with_capacity(n_off);
+        for _ in 0..n_off {
+            let mut um = self.rng.random();
+            while um <= 0.0 {
+                um = self.rng.random();
+            }
+            mig.push(0.05_f64.max(-um.dln() / mig_rate));
+        }
+        // (5) origin jitter v.
+        let mut v = self.rng.random();
+        while v <= 0.0 {
+            v = self.rng.random();
+        }
+        // (6) origin valid-by-construction from the tree (NO rng; MUTATES γ by the tree-timescale cap).
+        let mut origin = -v.dln() / origin_rate; // fallback (should not fire — Mode-2 always present here)
+        {
+            let m2 = self.mode2.as_ref().unwrap();
+            let node_times = &m2.node_times;
+            let deme_of = &m2.seir_leaf_demes;
+            // seirPhydynTreeStats: nLeaves = degree≤1 count; rootAge = max internal-node (degree>1) age.
+            let mut n_leaves = 0usize;
+            let mut root_age = 0.0f64;
+            for &nd in &get_tree_nodes(&self.history.tree) {
+                let t = *node_times.get(&nd).unwrap_or(&0.0);
+                if degree(nd, &self.history.tree) <= 1 {
+                    n_leaves += 1;
+                } else if t > root_age {
+                    root_age = t;
+                }
+            }
+            gamma = gamma.min(3.0 / root_age.max(0.1));
+            let r0_min = r0.iter().cloned().fold(f64::INFINITY, f64::min);
+            let g_min = gamma * (r0_min - 1.0);
+            let growth_floor = if g_min > 1e-9 { (2.0f64.max(n_leaves as f64)).dln() / g_min } else { root_age.max(1.0) * 4.0 };
+            origin = (root_age * 1.5).max(growth_floor) + (-v.dln() / origin_rate) + 1e-6;
+            let mut tries = 0;
+            while tries < 60 {
+                let sub = if substeps_cfg < 0 { seir_sir_substeps(&r0, gamma, origin) } else { substeps_cfg as usize };
+                if seir_phydyn_log_density(&self.history.tree, node_times, deme_of, k, &r0, gamma, &n0, 1.0, origin, &mig, sub, nsub).is_finite() {
+                    break;
+                }
+                origin = (origin * 1.5).max(root_age + origin);
+                tries += 1;
+            }
+        }
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.seir_r0 = r0;
+        m2.seir_gamma = gamma;
+        m2.seir_origin = origin;
+        if n_off > 0 {
+            m2.seir_migration = mig;
+        }
+        if sample_n {
+            m2.seir_n = n0;
+        }
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -24058,6 +24192,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let draw_bdmm = s.mode2.as_ref().map(|m| m.sample_bdmm).unwrap_or(false);
     if draw_bdmm {
         s.sample_initial_bdmm();
+    }
+    let draw_seir = s.mode2.as_ref().map(|m| m.sample_seir).unwrap_or(false);
+    if draw_seir {
+        s.sample_initial_seir();
     }
     engine_move_chain_inner(s, cfg.n)
 }

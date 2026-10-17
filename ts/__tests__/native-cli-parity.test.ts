@@ -1916,5 +1916,71 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
         expect(outNative).toContain('# STOCKHOLM 1.0');
       });
     }
+
+    // N9-seir: the native `--seir-phydyn --seir-phydyn-deme-data --dates` selector (structured-SIR coalescent),
+    // the THIRD structured prior — completing the Mode-2 tree-prior SELECTOR family for the native CLI.  End-to-end
+    // == via-wasm with the SAME overlay-derived wire.  Exercises the per-leaf deme ingest + sample_initial_seir
+    // (R0/γ/origin/mig draws + the valid-origin construction) + the per-deme population (default 1000) through
+    // the binary.  K=2 (A,B,C→x; D,E,F→y).
+    for (const strict of [false, true]) {
+      test(`protein-6 LG, SEIR-PhyDyn prior (structured-SIR coalescent, K=2), ${strict ? 'strict' : 'UCLN'} clock dated chain`, () => {
+        const { q, pi } = resolveModel(mod!, 'lg');
+        const dir = mkdtempSync(join(tmpdir(), 'evm-seir-'));
+        const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), datesPath = join(dir, 'dates.tsv'), demePath = join(dir, 'demes.tsv');
+        writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+        const dateStr: Record<string, string> = { A: '2005.0', B: '2004.8', C: '2004.6', D: '2004.4', E: '2004.2', F: '2004.0' };
+        writeFileSync(datesPath, rows.map(([n]) => `${n}\t${dateStr[n]}`).join('\n') + '\n');
+        const demeStr: Record<string, string> = { A: 'x', B: 'x', C: 'x', D: 'y', E: 'y', F: 'y' };
+        writeFileSync(demePath, rows.map(([n]) => `${n}\t${demeStr[n]}`).join('\n') + '\n');
+        const args = ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+          '--seir-phydyn', '--seir-phydyn-deme-data', demePath, '--dates', datesPath,
+          '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
+          '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
+        if (strict) args.push('--strict-clock');
+        execFileSync(BIN, args);
+        const outNative = readFileSync(stoOut, 'utf8');
+
+        const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
+        const datePairs = rows.map(([name]) => {
+          const r = parseSamplingDate(dateStr[name]);
+          if (!('value' in r)) throw new Error(`bad date for ${name}`);
+          return [nameToNode.get(name)!, r.value];
+        });
+        const demes = [...new Set(rows.map(([n]) => demeStr[n]))].sort();
+        const K = demes.length;
+        const leafDemeArr = rows.map(([name]) => [nameToNode.get(name)!, demes.indexOf(demeStr[name])]);
+        const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, JSON.stringify(datePairs), strict, NaN, NaN, NaN, 0.1, 'seir',
+          JSON.stringify({ seir_k: K, seir_n: Array.from({ length: K }, () => 1000), seir_leaf_demes: leafDemeArr,
+            seir_r0_log_mean: Math.log(2), seir_r0_log_sd: 0.5, seir_gamma_prior: 1, seir_origin_prior: 1, seir_mig_prior: 1,
+            seir_sample_n: false, seir_substeps: -1, seir_r0_weight: 1, seir_gamma_weight: 1, seir_origin_weight: 1,
+            seir_mig_weight: 1, seir_n_weight: 1 }));
+        expect(mode2Json.startsWith('{"err"')).toBe(false);
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+          w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+          trait_json: '', mode2_json: mode2Json,
+        };
+        const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        expect(outJson.startsWith('{"err"')).toBe(false);
+        const out = JSON.parse(outJson) as Out;
+        const fh = out.final_history;
+        const historyData = {
+          edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+          pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+        };
+        const names = denseNames(newick, rows, PAML_AA);
+        const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+        expect(outRef.startsWith('{"err"')).toBe(false);
+        expect(outNative).toBe(outRef);   // byte-for-byte (seir overlay + per-leaf-deme ingest + R0/γ/origin/mig draws + valid-origin)
+        expect(outNative).toContain('# STOCKHOLM 1.0');
+      });
+    }
   });
 });
