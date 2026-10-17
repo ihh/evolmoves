@@ -20,6 +20,13 @@ pub struct ParsedNewick {
     pub tree: Tree,
     pub branch_lengths: FxHashMap<BranchKey, f64>,
     pub node_names: Vec<String>,
+    /// The branch keys in TS `parseNewick` tree-Set INSERTION order — i.e. NODE-ID order (`for node of
+    /// nodes: tree.add(makeBranchKey(node.id, node.parent))`).  TS `tree` is a JS `Set` that PRESERVES this
+    /// order, but Rust `tree` is an order-less `FxHashSet`; any consumer whose result depends on the tree's
+    /// iteration order (notably the SimulateHistory BFS, which draws rng per-branch in visit order — the
+    /// #12-class ledger-reproducibility seam) MUST iterate THIS vector, not `tree`, to stay bit-identical to
+    /// TS.  Order-insensitive consumers (the likelihood peel, canonicalised serialization) ignore it.
+    pub ordered_edges: Vec<BranchKey>,
 }
 
 /// Port of `ts/io/newick-meta.ts stripNewickMetadata` (= `stripAndIndexMetadata(s).plain`): strip every
@@ -233,18 +240,20 @@ pub fn parse_newick(newick: &str) -> ParsedNewick {
 
     let mut tree: Tree = Tree::default();
     let mut branch_lengths: FxHashMap<BranchKey, f64> = FxHashMap::default();
+    let mut ordered_edges: Vec<BranchKey> = Vec::new();
     for node in &nodes {
         if node.set {
             if let Some(parent) = node.parent {
                 let key = make_branch_key(node.id, parent);
                 tree.insert(key);
+                ordered_edges.push(key); // node-id order == TS tree-Set insertion order
                 if let Some(len) = node.length {
                     branch_lengths.insert(key, len);
                 }
             }
         }
     }
-    ParsedNewick { tree, branch_lengths, node_names: id_to_name }
+    ParsedNewick { tree, branch_lengths, node_names: id_to_name, ordered_edges }
 }
 
 /// JS `Number.prototype.toString` for a branch length, restricted to the fixed-notation range that real

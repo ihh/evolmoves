@@ -1780,6 +1780,19 @@ pub fn engine_load_model_dense(json_text: &str) -> String {
     }
 }
 
+/// parse_newick tree-Set INSERTION-ORDER parity export: `parse_newick(newick).ordered_edges` decoded to
+/// `[[lo,hi], …]` — the NODE-ID order TS `parseNewick`'s JS `Set` preserves and the SimulateHistory BFS
+/// draws rng in.  Compared to TS `[...parseNewick(newick).tree].map(parseBranch)` for the #12-class
+/// ledger-reproducibility gate (native order == TS tree-Set iteration order), unblocking posterior-predictive
+/// (which parses each posterior sample natively and must feed simulate the SAME branch order as TS).
+#[wasm_bindgen]
+pub fn engine_newick_ordered_edges(newick: &str) -> String {
+    let p = crate::newick::parse_newick(newick);
+    let pairs: Vec<[crate::tree::Node; 2]> =
+        p.ordered_edges.iter().map(|&bk| { let (lo, hi) = crate::tree::parse_branch(bk); [lo, hi] }).collect();
+    serde_json::to_string(&pairs).unwrap_or_default()
+}
+
 /// §A2 INC-3 diagnostic VALUE export: the branch-site-ω moving-alignment born-only column repair's
 /// Hastings correction + repaired z-patch on a GIVEN (old,new) history pair — the direct value gate vs
 /// TS `branchSiteColumnChangingRepair` (the live chain gate is blocked by the TS gapped-codon rewind
