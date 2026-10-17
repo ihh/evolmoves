@@ -394,6 +394,20 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     Gate: native-cli-parity **N9-dates** (binary `--dates` [mixed decimal + calendar forms] byte-for-byte vs
     via-wasm `engine_derive_mode2_wire(dates_json)` where the reference parses the SAME strings via TS
     `parseSamplingDate` → proving the Rust `decimal_year` port == TS + the node map is faithful; UCLN + strict).
+    **★ N7 TWENTY-THIRD SLICE — FBD fossilised birth-death (`--fbd`, serial, r=1) SHIPPED (2026-10-17); first
+    serial-sampling prior.** Fifth tree-prior selector + the first to use `--dates` serial tips.  Overlay arm
+    "fbd": REUSES the crBD d/ε wire slots (`sample_bd:false` ⇒ the crBD TERM is off, but its d/ε SLIDES move
+    bd_diversification/bd_turnover under the FBD density) + the fbd fields (ψ = fbd_serial_rate, sample_fbd,
+    fbd_serial_rate_prior_rate, fbd_condition_on_sampling=true, w_fbd_serial_rate_slide, fbd_removal_prob=1 default,
+    w_fbd_sa_toggle=0).  `sample_initial_fbd` draws THREE in order: d (Exp, while-reject) → ε (Uniform(0,1) open) →
+    ψ (Exp, while-reject); gated on `sample_fbd` (NOT sample_bd).  main.rs `--fbd` + `--fbd-diversification-prior`/
+    `--fbd-serial-rate-prior`/`--fbd-sampling-fraction`/`--fbd-root-prior`/`--fbd-removal-prob`/`--weight-fbd-{diversification,
+    turnover,serial-rate,sa}` (initial d=1/ε=0.5/ψ=0.5/σ=0.3/conditionOnSampling=true are fbdTerm defaults).  Double-gate:
+    engine-logsub **§N7-Mode2-FBD** (d/ε/ψ DRAWN == runMCMC {fbdTerm}, N=120, SERIAL tips, 4/6/8 × DNA/protein strict
+    — **maxHRΔ=0.00e+0**, final ages/rates/**d/ε/ψ**/BL bit-identical, 86-91/120 accepts) + native-cli-parity
+    **N9-fbd** (binary `--fbd --dates <tsv>` [real serial tips] byte-for-byte, UCLN + strict).  DEFERRED-BY-NAME:
+    the r<1 sampled-ancestor RJ-toggle native gate (`--fbd-removal-prob <1` + `--weight-fbd-sa`; the engine has
+    Inc-18, the SA-node-set warm-start + toggle binary gate is a distinct follow-up).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

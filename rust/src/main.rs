@@ -473,6 +473,39 @@ enum Cmd {
         /// With --growth-coalescent-logistic: move weight of the growth-rate g slide.
         #[arg(long = "weight-growth-logistic-rate", default_value_t = 1.0)]
         weight_growth_logistic_rate: f64,
+        /// Time-tree prior: the serially-sampled fossilised birth-death — like --birth-death but with sampling
+        /// THROUGH TIME at Poisson rate ψ (dated tips via --dates).  Infers net diversification d=λ−μ, turnover
+        /// ε=μ/λ, and the serial sampling rate ψ.  IMPLIES --time-tree.
+        #[arg(long = "fbd", default_value_t = false)]
+        fbd: bool,
+        /// With --fbd: rate of the Exponential prior on net diversification d=λ−μ.
+        #[arg(long = "fbd-diversification-prior", default_value_t = 1.0)]
+        fbd_diversification_prior: f64,
+        /// With --fbd: rate of the Exponential prior on the serial (through-time) sampling rate ψ.
+        #[arg(long = "fbd-serial-rate-prior", default_value_t = 1.0)]
+        fbd_serial_rate_prior: f64,
+        /// With --fbd: present-day sampling fraction ρ∈(0,1].
+        #[arg(long = "fbd-sampling-fraction", default_value_t = 1.0)]
+        fbd_sampling_fraction: f64,
+        /// With --fbd: rate of the Exponential prior on the root age (sets the time scale).
+        #[arg(long = "fbd-root-prior", default_value_t = 1.0)]
+        fbd_root_prior: f64,
+        /// With --fbd: removal probability r∈[0,1] on sampling (1 = every sample is a terminal tip; r<1 admits
+        /// sampled ancestors — the SA toggle, --weight-fbd-sa).
+        #[arg(long = "fbd-removal-prob", default_value_t = 1.0)]
+        fbd_removal_prob: f64,
+        /// With --fbd: move weight of the net-diversification (d) slide.
+        #[arg(long = "weight-fbd-diversification", default_value_t = 1.0)]
+        weight_fbd_diversification: f64,
+        /// With --fbd: move weight of the turnover (ε) slide.
+        #[arg(long = "weight-fbd-turnover", default_value_t = 1.0)]
+        weight_fbd_turnover: f64,
+        /// With --fbd: move weight of the serial-sampling-rate (ψ) slide.
+        #[arg(long = "weight-fbd-serial-rate", default_value_t = 1.0)]
+        weight_fbd_serial_rate: f64,
+        /// With --fbd and --fbd-removal-prob below 1: move weight of the add/remove-sampled-ancestor toggle.
+        #[arg(long = "weight-fbd-sa", default_value_t = 0.0)]
+        weight_fbd_sa: f64,
     },
 }
 
@@ -692,11 +725,13 @@ fn main() {
             growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
             growth_coalescent_logistic, growth_logistic_n0_prior, growth_logistic_k_prior, growth_logistic_rate_sd,
             weight_growth_logistic_n0, weight_growth_logistic_k, weight_growth_logistic_rate,
+            fbd, fbd_diversification_prior, fbd_serial_rate_prior, fbd_sampling_fraction, fbd_root_prior,
+            fbd_removal_prob, weight_fbd_diversification, weight_fbd_turnover, weight_fbd_serial_rate, weight_fbd_sa,
         } => {
-            // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / …) implies
+            // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / …) implies
             // --time-tree (it scores node times).  Rebind time_tree so the Mode-2 derivation + move-forcing fire;
             // the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic;
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1119,7 +1154,7 @@ fn main() {
                 // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
                     else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
-                    else { "coalescent" };
+                    else if fbd { "fbd" } else { "coalescent" };
                 // growth: initial Ne0/N0=1 / K=2 / g=0 / slide σ=0.3 are the growthCoalescent{Exp,Logistic}Term
                 // DEFAULTS (not CLI-exposed; the registry build passes only the hyper-rates/growthRateSd + weights).
                 // growth_rate_sd/slide_sigma are SHARED by the two growth arms — set from the active one's flags.
@@ -1140,6 +1175,11 @@ fn main() {
                     growth_n0_hyper_rate: growth_logistic_n0_prior, growth_k_hyper_rate: growth_logistic_k_prior,
                     growth_initial_n0: 1.0, growth_initial_k: 2.0,
                     growth_n0_weight: weight_growth_logistic_n0, growth_k_weight: weight_growth_logistic_k,
+                    // FBD: initial ψ=0.5 is the fbdTerm default; conditionOnSampling=true is baked in the overlay arm.
+                    fbd_diversification_prior, fbd_serial_rate_prior, fbd_rho: fbd_sampling_fraction, fbd_root_prior,
+                    fbd_removal_prob, fbd_initial_serial_rate: 0.5,
+                    fbd_diversification_weight: weight_fbd_diversification, fbd_turnover_weight: weight_fbd_turnover,
+                    fbd_serial_rate_weight: weight_fbd_serial_rate, fbd_sa_weight: weight_fbd_sa,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS

@@ -4106,6 +4106,17 @@ pub struct TreePriorCliParams {
     #[serde(default)] pub growth_initial_k: f64,
     #[serde(default)] pub growth_n0_weight: f64,
     #[serde(default)] pub growth_k_weight: f64,
+    // FBD (fossilised birth-death, serial): reuses crBD d/ε (own prior rates/weights) + adds the serial rate ψ.
+    #[serde(default)] pub fbd_diversification_prior: f64,
+    #[serde(default)] pub fbd_serial_rate_prior: f64,
+    #[serde(default)] pub fbd_rho: f64,
+    #[serde(default)] pub fbd_root_prior: f64,
+    #[serde(default)] pub fbd_removal_prob: f64,
+    #[serde(default)] pub fbd_initial_serial_rate: f64,
+    #[serde(default)] pub fbd_diversification_weight: f64,
+    #[serde(default)] pub fbd_turnover_weight: f64,
+    #[serde(default)] pub fbd_serial_rate_weight: f64,
+    #[serde(default)] pub fbd_sa_weight: f64,
 }
 
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
@@ -4152,6 +4163,22 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
             "growth_n0_hyper_rate": p.growth_n0_hyper_rate, "growth_k_hyper_rate": p.growth_k_hyper_rate,
             "growth_rate_sd": p.growth_rate_sd, "growth_slide_sigma": p.growth_slide_sigma,
             "w_growth_n0_slide": p.growth_n0_weight, "w_growth_k_slide": p.growth_k_weight, "w_growth_rate_slide": p.growth_rate_weight,
+        }),
+        "fbd" => serde_json::json!({
+            "tree_prior_kind": "fbd",
+            // FBD scores d,ε,ψ via its own density arm (sample_bd=false ⇒ the crBD TERM is NOT active), but the
+            // crBD d/ε SLIDES move bd_diversification/bd_turnover (w_bd_*_slide>0).  initial d=1 / ε=0.5 / ψ=0.5 /
+            // σ=0.3 are fbdTerm DEFAULTS (not CLI-exposed; registry passes only prior rates/ρ/removalProb + weights).
+            "bd_diversification": 1.0, "bd_turnover": 0.5, "sample_bd": false,
+            "bd_diversification_prior_rate": p.fbd_diversification_prior, "bd_rho": p.fbd_rho,
+            "bd_condition_on_survival": false, "bd_root_age_prior_rate": p.fbd_root_prior, "bd_slide_sigma": 0.3,
+            "w_bd_diversification_slide": p.fbd_diversification_weight, "w_bd_turnover_slide": p.fbd_turnover_weight,
+            // ψ (serial sampling rate): drawn ψ ~ Exp(fbd_serial_rate_prior); condition_on_sampling=true (fbdTerm default).
+            "fbd_serial_rate": p.fbd_initial_serial_rate, "sample_fbd": true,
+            "fbd_serial_rate_prior_rate": p.fbd_serial_rate_prior, "fbd_condition_on_sampling": true,
+            "w_fbd_serial_rate_slide": p.fbd_serial_rate_weight,
+            // removal prob r (default 1 ⇒ fbd_log_density, no sampled ancestors); the SA-toggle weight (default 0).
+            "fbd_removal_prob": p.fbd_removal_prob, "w_fbd_sa_toggle": p.fbd_sa_weight,
         }),
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
@@ -19636,6 +19663,38 @@ impl EngineState {
         m2.growth_rate = g;
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `fbdTerm.sampleInitial`'s THREE draws (`fbd.ts:69-74`) in
+    /// order: d FIRST (`-ln(u)/dRate` ~ Exp, while-u<=0) → ε (`Uniform(0,1)` open, while-reject) → ψ
+    /// (`-ln(up)/psiRate` ~ Exp, while-up<=0).  d/ε → bd_diversification/bd_turnover (FBD reuses the crBD slots);
+    /// ψ → fbd_serial_rate.  All PRIOR-only (Fbd tree_prior_log_density arm) ⇒ NO cur_ll recompute.  Fires at the
+    /// tree-prior slot; gated on sample_fbd (NOT sample_bd — FBD sets sample_bd=false while owning d/ε/ψ).
+    pub fn sample_initial_fbd(&mut self) {
+        use crate::detm::DetMath;
+        let (d_rate, psi_rate) = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_fbd: Mode-2 state absent");
+            debug_assert!(m2.sample_fbd, "sample_initial_fbd: not a sampled FBD prior");
+            (m2.bd_diversification_prior_rate, m2.fbd_serial_rate_prior_rate)
+        };
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let d = -u.dln() / d_rate;
+        let mut eps = self.rng.random();
+        while eps <= 0.0 || eps >= 1.0 {
+            eps = self.rng.random();
+        }
+        let mut up = self.rng.random();
+        while up <= 0.0 {
+            up = self.rng.random();
+        }
+        let psi = -up.dln() / psi_rate;
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.bd_diversification = d;
+        m2.bd_turnover = eps;
+        m2.fbd_serial_rate = psi;
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23558,6 +23617,11 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         Some(TreePriorKind::GrowthExp) => s.sample_initial_growth_exp(),
         Some(TreePriorKind::GrowthLogistic) => s.sample_initial_growth_logistic(),
         _ => {}
+    }
+    // FBD draws d,ε,ψ (sample_fbd; FBD keeps sample_bd=false so the draw_bd guard above does NOT fire).
+    let draw_fbd = s.mode2.as_ref().map(|m| m.sample_fbd).unwrap_or(false);
+    if draw_fbd {
+        s.sample_initial_fbd();
     }
     engine_move_chain_inner(s, cfg.n)
 }

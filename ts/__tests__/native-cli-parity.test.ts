@@ -1486,5 +1486,64 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
         expect(outNative).toContain('# STOCKHOLM 1.0');
       });
     }
+
+    // N9-fbd: the native `--fbd --dates` selector (serially-sampled fossilised birth-death, r=1) end-to-end ==
+    // via-wasm with the SAME derived fbd wire + the SAME dated tips.  Exercises the d/ε/ψ DRAWS
+    // (sample_initial_fbd — d,ε,ψ) + the Fbd arm (d/ε/ψ slides) with REAL serial tips (distinct dates) through
+    // the binary.  initial d=1/ε=0.5/ψ=0.5/σ=0.3/r=1 are fbdTerm defaults.
+    for (const strict of [false, true]) {
+      test(`protein-6 LG, FBD prior (serial tips), ${strict ? 'strict' : 'UCLN'} clock dated chain`, () => {
+        const { q, pi } = resolveModel(mod!, 'lg');
+        const dir = mkdtempSync(join(tmpdir(), 'evm-fbd-'));
+        const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), datesPath = join(dir, 'dates.tsv');
+        writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+        // Distinct dates ⇒ serial tips (so ψ is exercised); A youngest .. F oldest.
+        const dateStr: Record<string, string> = { A: '2005.0', B: '2004.8', C: '2004.6', D: '2004.4', E: '2004.2', F: '2004.0' };
+        writeFileSync(datesPath, rows.map(([n]) => `${n}\t${dateStr[n]}`).join('\n') + '\n');
+        const args = ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+          '--fbd', '--dates', datesPath, '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
+          '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
+        if (strict) args.push('--strict-clock');
+        execFileSync(BIN, args);
+        const outNative = readFileSync(stoOut, 'utf8');
+
+        const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
+        const datePairs = rows.map(([name]) => {
+          const r = parseSamplingDate(dateStr[name]);
+          if (!('value' in r)) throw new Error(`bad date for ${name}`);
+          return [nameToNode.get(name)!, r.value];
+        });
+        const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, JSON.stringify(datePairs), strict, NaN, NaN, NaN, 0.1, 'fbd',
+          JSON.stringify({ fbd_diversification_prior: 1, fbd_serial_rate_prior: 1, fbd_rho: 1, fbd_root_prior: 1,
+            fbd_removal_prob: 1, fbd_initial_serial_rate: 0.5, fbd_diversification_weight: 1, fbd_turnover_weight: 1,
+            fbd_serial_rate_weight: 1, fbd_sa_weight: 0 }));
+        expect(mode2Json.startsWith('{"err"')).toBe(false);
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+          w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+          trait_json: '', mode2_json: mode2Json,
+        };
+        const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        expect(outJson.startsWith('{"err"')).toBe(false);
+        const out = JSON.parse(outJson) as Out;
+        const fh = out.final_history;
+        const historyData = {
+          edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+          pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+        };
+        const names = denseNames(newick, rows, PAML_AA);
+        const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+        expect(outRef.startsWith('{"err"')).toBe(false);
+        expect(outNative).toBe(outRef);   // byte-for-byte (fbd overlay + d/ε/ψ draws + serial tips + dated chain)
+        expect(outNative).toContain('# STOCKHOLM 1.0');
+      });
+    }
   });
 });
