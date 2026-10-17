@@ -1764,6 +1764,22 @@ pub fn engine_builtin_protein_matrix(name: &str) -> String {
     }
 }
 
+/// loadModel parity export: the DENSE-model-JSON loader (`io::load_model_dense_json`, the port of TS
+/// `loadModel` + `denseRateMatrixFromJSON` + the #163 unit-rate rescale + the λ/μ/r defaults + λ<μ adjust) →
+/// JSON `{"alphabet":[…],"q":[row-major, negative diagonal],"pi":[…],"lambda":…,"mu":…,"r":…}`, for a
+/// byte/ULP-identity check vs TS `loadModel(json)` → `{sub.getMatrix(), sub.getEqmProbs(), indel.{λ,μ,r}}`.
+/// `{"err":...}` on a malformed / mixture / missing-rootprob model.
+#[wasm_bindgen]
+pub fn engine_load_model_dense(json_text: &str) -> String {
+    match crate::io::load_model_dense_json(json_text) {
+        Ok((alphabet, q, pi, lambda, mu, r)) => serde_json::json!({
+            "alphabet": alphabet, "q": q, "pi": pi, "lambda": lambda, "mu": mu, "r": r,
+        })
+        .to_string(),
+        Err(e) => format!("{{\"err\":\"{}\"}}", e.replace('"', "'")),
+    }
+}
+
 /// §A2 INC-3 diagnostic VALUE export: the branch-site-ω moving-alignment born-only column repair's
 /// Hastings correction + repaired z-patch on a GIVEN (old,new) history pair — the direct value gate vs
 /// TS `branchSiteColumnChangingRepair` (the live chain gate is blocked by the TS gapped-codon rewind

@@ -400,3 +400,95 @@ pub fn parse_stockholm_min(text: &str) -> Result<(String, Vec<(String, String)>)
         None => Err("parse_stockholm_min: no `#=GF NH <newick>` tree line found".into()),
     }
 }
+
+/// Port of `ts/evolbrew/build-run.ts loadModel` (the DENSE, non-mixture case) + `ts/submat.ts
+/// denseRateMatrixFromJSON`: parse a model-parameters JSON (`alphabet` + `subrate`|`submat` + `rootprob`
+/// [+ `insrate`/`delrate`/`insextprob`/`delextprob`]) into `(alphabet, row-major Q [negative diagonal],
+/// π, λ, μ, r)`.  Matches TS exactly:
+///  - alphabet: a STRING (split to 1-char tokens) or an ARRAY of tokens (`alphabetFromModelJSON`);
+///  - off-diagonal `Q[i][j] = submat[alph[i]][alph[j]] ?? 0`; diagonal `= −Σ_{j≠i} Q[i][j]` (setNegativeDiagonal);
+///  - `rootprob` is REQUIRED (a missing/non-numeric entry for any symbol is an error — the loader never
+///    fabricates equilibrium frequencies);
+///  - **#163 unit-rate rescale**: `rate = −Σ_i π_i·Q[i][i]`; if finite, `>0`, and `|rate−1| > 1e-9`, divide
+///    every off-diagonal by `rate` and re-set the negative diagonal (no-op / bit-identical for an already
+///    unit-rate matrix like LG, `|rate−1|≈2e-16`);
+///  - indel: `λ = insrate ?? 0.01`, `μ = delrate ?? λ·1.1`, `r = insextprob ?? delextprob ?? 0.5`, then the
+///    TKF92 `λ < μ` adjustment (`λ ≥ μ ⇒ μ = λ·1.1`).
+/// Shared infra for the native `-m <dense-model.json>` mcmc path + the posterior-predictive / model-finder
+/// subcommands.  (Mixture models ⇒ `blockyRateMatrixFromJSON` — a later increment; this is the dense case.)
+#[allow(clippy::type_complexity)]
+pub fn load_model_dense_json(text: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, f64, f64, f64), String> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("loadModel: parse JSON: {e}"))?;
+    let alphabet: Vec<String> = match v.get("alphabet") {
+        Some(serde_json::Value::String(s)) => s.chars().map(|c| c.to_string()).collect(),
+        Some(serde_json::Value::Array(a)) => a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect(),
+        _ => return Err("loadModel: model JSON missing 'alphabet'".into()),
+    };
+    let size = alphabet.len();
+    let submat = v
+        .get("subrate")
+        .or_else(|| v.get("submat"))
+        .ok_or_else(|| "loadModel: model JSON missing 'subrate'/'submat'".to_string())?;
+    let rootprob = v.get("rootprob").ok_or_else(|| {
+        "denseRateMatrixFromJSON: model JSON is missing 'rootprob' (equilibrium frequencies). Supply \
+         rootprob for every alphabet symbol — the loader does not assume uniform."
+            .to_string()
+    })?;
+    // eqmProbs = alphabet.map(sym => rootprob[sym]); missing/non-numeric ⇒ error (TS throws).
+    let mut pi = Vec::with_capacity(size);
+    for sym in &alphabet {
+        match rootprob.get(sym).and_then(|x| x.as_f64()) {
+            Some(x) if x.is_finite() => pi.push(x),
+            _ => return Err(format!("denseRateMatrixFromJSON: rootprob missing/non-numeric for symbol '{sym}'")),
+        }
+    }
+    // Off-diagonal from submat[rowSym][colSym] ?? 0; diagonal set to −Σ off-diag.
+    let mut q = vec![0.0f64; size * size];
+    for i in 0..size {
+        let row = submat.get(&alphabet[i]);
+        for j in 0..size {
+            if i == j {
+                continue;
+            }
+            q[i * size + j] = row.and_then(|r| r.get(&alphabet[j])).and_then(|x| x.as_f64()).unwrap_or(0.0);
+        }
+    }
+    let set_neg_diag = |q: &mut [f64]| {
+        for i in 0..size {
+            let mut s = 0.0;
+            for j in 0..size {
+                if i != j {
+                    s += q[i * size + j];
+                }
+            }
+            q[i * size + i] = -s;
+        }
+    };
+    set_neg_diag(&mut q);
+    // #163 unit-rate rescale.
+    let mut rate = 0.0;
+    for i in 0..size {
+        rate -= pi[i] * q[i * size + i];
+    }
+    if rate.is_finite() && rate > 0.0 && (rate - 1.0).abs() > 1e-9 {
+        for i in 0..size {
+            for j in 0..size {
+                if i != j {
+                    q[i * size + j] /= rate;
+                }
+            }
+        }
+        set_neg_diag(&mut q);
+    }
+    let lambda = v.get("insrate").and_then(|x| x.as_f64()).unwrap_or(0.01);
+    let mut mu = v.get("delrate").and_then(|x| x.as_f64()).unwrap_or(lambda * 1.1);
+    let r = v
+        .get("insextprob")
+        .and_then(|x| x.as_f64())
+        .or_else(|| v.get("delextprob").and_then(|x| x.as_f64()))
+        .unwrap_or(0.5);
+    if lambda >= mu {
+        mu = lambda * 1.1;
+    }
+    Ok((alphabet, q, pi, lambda, mu, r))
+}
