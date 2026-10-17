@@ -30,8 +30,29 @@ are non-default-only guards, deferred-by-name; (4) FASTA read + generic leaf-ann
 e2e parity suite **[M, the gate — needs default-alignment + I4 input-pipeline match]**.
 **★ LANDED SINCE THE AUDIT (2026-10-17):** B5-retire + stripNewickMetadata (`55f17261`), I1-WIRE (`fe3af861`),
 electric-monk gaps-as-missing (`87496357`), **I3 resume base-TKF92 skeleton** (`--checkpoint/--resume/--snapshot-interval`,
-`bf207ad3`; I3b = per-op moveState + extra-slot codec + --gtr adapting resume + TS-exact sha256 manifestDigest +
-periodic snapshot-interval, deferred-by-name).  Both reachable single-chain silent-wrong-answers CLOSED.
+`bf207ad3`; I3b deferred), **I7 score-msa** subcommand (`14af88cf`, 15/15 byte-for-byte vs the real TS CLI),
+**SimulateHistory** forward TKF92 simulator (`0ca86d4d`, `engine_simulate_history`, 6/6 byte-for-byte; single-class,
+mixture + maxSeqLength-arm deferred).  Both reachable single-chain silent-wrong-answers CLOSED.
+
+**★ THE ANALYTICS/REPLICA TAIL IS AN INTERDEPENDENT WEB — the next-unlock dependency graph (2026-10-17):**
+Two forks (I2 replica, posterior-predictive) correctly DECLINED one-shot ports and mapped prerequisites —
+normal for a deep dependency tree.  The SHARED-INFRA unlocks + what they gate:
+- **`loadModel`** (ts/evolbrew/build-run.ts:140 — Dense/Blocky Q + π + λ/μ/r from a `-m <file.json>` + the #163
+  unit-rate rescale) **← THE NEXT PIECE**.  Unblocks posterior-predictive + model-finder AND closes a latent
+  core-mcmc faithfulness gap: native `-m <file.json>` currently uses HARDCODED λ=0.05/μ=0.06/r=0.4, not the
+  file's rates (invisible to the native-vs-wasm two-hop; the built-in `-m jc69`/`lg` selectors are unaffected).
+  Gate: native loadModel == TS loadModel (Q/π/λ/μ/r) on a model JSON + the default-fallback cases + the λ<μ adjust.
+- **SimulateHistory** ✅ → posterior-predictive + calibrate-weights.  **betaPower tempering knob** (the invasive
+  dual-use `engine_likelihood` change, I2's checkpoint-1, needs a full ~65-min β=1 backstop) → replica MC³ +
+  marginal-likelihood/stepping-stone.  **bionjHistoryFromAlignedMSA driver** (NJ core ported) → model-finder +
+  I4 warm-start/treeless input.
+- Then the leaf subcommands: posterior-predictive (loadModel + SimulateHistory + 4 MSA summary stats + K-loop +
+  quantiles + TSV; maxSeqLength-arm deferred), calibrate-weights (SimulateHistory + trace-ESS), model-finder
+  (loadModel + BioNJ + the coordinate-golden ML fitter + IC menu), MCC consensus-tree (moderate), MEA
+  consensus-alignment (HARD — beam lattice DP + degradation + backbone), NEXUS/BEAST import, FASTA read, B6
+  multifurcation reject.  I2 replica + I3b + marginal-likelihood are the betaPower-gated cluster (do last).
+- **Fork reliability degrades after ~8 delegations in a session** (a no-op mis-fire + a "fork-delegation limit"
+  signal) — continuation should port `loadModel` inline or in a fresh session, then the leaf subcommands on top.
 **Maximal scope (literal "all of TS ported"):** + I4 warm-start **[L]** + I3 resume **[L]** + I2 replica/
 multi-family **[XL]** + I7 analytics (7 subcommands) **[XL]** + NEXUS/BEAST import **[M]** + B6 multifurcation
 reject **[S]**.  Honest sizing: the minimal path is a multi-piece program (each L/M lands as its own
