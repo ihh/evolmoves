@@ -52,6 +52,7 @@ pub mod matexp_pade;
 pub mod mixdom;
 pub mod mixdom_d3f1;
 pub mod mixfrag;
+pub mod msa_score;
 pub mod newick;
 pub mod protein_matrices;
 pub mod raser;
