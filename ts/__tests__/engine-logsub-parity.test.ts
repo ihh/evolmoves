@@ -9376,23 +9376,27 @@ describe('§N7-Mode2-SEIR — engine_run_mcmc_native(--seir-phydyn, R0/γ/origin
     const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
     return { root, times, rates, leaves };
   }
-  const VARIANTS = [
+  const VARIANTS: { label: string; K: number; demes: string[]; serial: boolean; sampleN?: boolean; pop?: number[] }[] = [
     { label: 'K=1 serial', K: 1, demes: ['A'], serial: true },
     { label: 'K=2 asymmetric migration, serial', K: 2, demes: ['A', 'B'], serial: true },
     { label: 'K=2 asymmetric migration, contemporaneous', K: 2, demes: ['A', 'B'], serial: false },
     { label: 'K=3 asymmetric migration, serial', K: 3, demes: ['A', 'B', 'C'], serial: true },
+    // sampleN + NON-UNIFORM per-deme population: the native-config path through sample_initial_seir's N0 draw
+    // (`exp(nLogMean_i + nLogSd·stdNormal)` PER-DEME, the #99 fix) + the NSlide (N=120>99 ⇒ its σ adapts).
+    // Retires the --seir-phydyn-sample-n deferred-by-name item on the native path.
+    { label: 'K=2 sampleN non-uniform N, serial', K: 2, demes: ['A', 'B'], serial: true, sampleN: true, pop: [800, 5000] },
   ];
   for (const V of VARIANTS) {
   for (const cse of CASES) {
     test(`${cse.name} [${V.label}]: dated SEIR-PhyDyn chain (R0/γ/origin/mig DRAWN, valid-origin) via config-struct matches runMCMC`, async () => {
-      const K = V.K, DEMES = V.demes, nOff = K * (K - 1);
+      const K = V.K, DEMES = V.demes, nOff = K * (K - 1), sampleN = V.sampleN ?? false;
       const h0base = cse.hist();
       const rm = cse.rm();
       const { root, times, rates, leaves } = datedSlots(h0base, V.serial);
       const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % K]]));
       const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
       const leafDemeMap = leafDemes(h0, 'phylogeography.deme', DEMES);
-      const NPOP = new Array<number>(K).fill(NPOP_EACH);
+      const NPOP = V.pop ? [...V.pop] : new Array<number>(K).fill(NPOP_EACH);
       const moves: LogTargetTerm = {
         name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
         operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
@@ -9412,7 +9416,7 @@ describe('§N7-Mode2-SEIR — engine_run_mcmc_native(--seir-phydyn, R0/γ/origin
         resumeExtra: slots,
         priorTerms: [
           seirPhydynTerm({
-            demes: DEMES, populationSize: NPOP, sampleN: false,
+            demes: DEMES, populationSize: NPOP, sampleN,
             r0PriorLogMean: R0_LOGMEAN, r0PriorLogSd: R0_LOGSD, gammaPriorRate: GAMMA_RATE,
             originPriorRate: ORIGIN_RATE, migPriorRate: MIG_RATE, nPriorLogSd: N_LOGSD,
             initialSigma: INIT_SIGMA, migSigma: MIG_SIGMA, nSub: NSUB,
@@ -9436,12 +9440,12 @@ describe('§N7-Mode2-SEIR — engine_run_mcmc_native(--seir-phydyn, R0/γ/origin
         tree_prior_kind: 'seir',
         seir_k: K, seir_r0: new Array<number>(K).fill(1.5), seir_gamma: 1, seir_origin: 1, seir_n: [...NPOP], seir_migration: new Array<number>(nOff).fill(0.1),
         seir_leaf_demes: leafDemeArr, seir_i0: 1, seir_substeps: -1, seir_nsub: NSUB,
-        sample_seir: true, sample_seir_n: false,
+        sample_seir: true, sample_seir_n: sampleN,
         seir_r0_log_mean: R0_LOGMEAN, seir_r0_log_sd: R0_LOGSD, seir_gamma_prior_rate: GAMMA_RATE,
         seir_origin_prior_rate: ORIGIN_RATE, seir_mig_prior_rate: MIG_RATE,
         seir_n_log_mean: [], seir_n_log_sd: N_LOGSD,
         seir_initial_sigma: INIT_SIGMA, seir_mig_sigma: MIG_SIGMA,
-        w_seir_r0_slide: 1, w_seir_gamma_slide: 1, w_seir_origin_slide: 1, w_seir_mig_slide: nOff > 0 ? 1 : 0, w_seir_n_slide: 0,
+        w_seir_r0_slide: 1, w_seir_gamma_slide: 1, w_seir_origin_slide: 1, w_seir_mig_slide: nOff > 0 ? 1 : 0, w_seir_n_slide: sampleN ? 1 : 0,
       });
       const cfg = {
         lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
@@ -9477,6 +9481,7 @@ describe('§N7-Mode2-SEIR — engine_run_mcmc_native(--seir-phydyn, R0/γ/origin
         (result.finalExtra.get('seirphydyn.gamma') as { value: number[] }).value[0],
         (result.finalExtra.get('seirphydyn.origin') as { value: number[] }).value[0],
         ...(nOff > 0 ? (result.finalExtra.get('seirphydyn.migration') as { value: number[] }).value : []),
+        ...(sampleN ? (result.finalExtra.get('seirphydyn.N') as { value: number[] }).value : []),
       ];
       let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
       let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
