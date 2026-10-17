@@ -4181,6 +4181,46 @@ pub struct TreePriorCliParams {
     #[serde(default)] pub epiinf_re_weight: f64,
     #[serde(default)] pub epiinf_delta_weight: f64,
     #[serde(default)] pub epiinf_s_weight: f64,
+    // --- BDMM (structured; the per-leaf type vector rides IN the overlay — the overlay-merge delivers it to
+    // the wire's bdmm_leaf_types field, so no new wasm arg is needed). ---
+    #[serde(default)] pub bdmm_k: usize,
+    #[serde(default)] pub bdmm_intervals: usize,
+    #[serde(default)] pub bdmm_change_times: Vec<f64>,
+    #[serde(default)] pub bdmm_rho: Vec<f64>,
+    #[serde(default)] pub bdmm_re_log_mean: f64,
+    #[serde(default)] pub bdmm_re_log_sd: f64,
+    #[serde(default)] pub bdmm_delta_prior: f64,
+    #[serde(default)] pub bdmm_mig_prior: f64,
+    #[serde(default)] pub bdmm_root_prior: f64,
+    #[serde(default)] pub bdmm_origin_freq_alpha: f64,
+    #[serde(default)] pub bdmm_skyline_delta: bool,
+    #[serde(default)] pub bdmm_skyline_s: bool,
+    #[serde(default)] pub bdmm_skyline_mig: bool,
+    #[serde(default)] pub bdmm_sample_origin_freq: bool,
+    #[serde(default)] pub bdmm_slide_sigma: f64,
+    #[serde(default)] pub bdmm_mig_sigma: f64,
+    #[serde(default)] pub bdmm_origin_freq_conc: f64,
+    #[serde(default)] pub bdmm_leaf_types: Vec<(Node, i64)>,
+    #[serde(default)] pub bdmm_re_weight: f64,
+    #[serde(default)] pub bdmm_delta_weight: f64,
+    #[serde(default)] pub bdmm_s_weight: f64,
+    #[serde(default)] pub bdmm_mig_weight: f64,
+    #[serde(default)] pub bdmm_origin_freq_weight: f64,
+    // --- MASCO (structured coalescent; DETERMINISTIC sampleInitial — ne0/mig0 are passed pre-tiled from
+    // main.rs, so the overlay forwards them verbatim as mascot_ne/mascot_migration; NO sample_initial_masco). ---
+    #[serde(default)] pub masco_k: usize,
+    #[serde(default)] pub masco_ne: Vec<f64>,         // L·K, pre-tiled (per-interval-per-deme) or vec![1;L·K]
+    #[serde(default)] pub masco_migration: Vec<f64>,  // K(K−1) off-diagonal backward, or vec![0.1;nOff]
+    #[serde(default)] pub masco_intervals: usize,
+    #[serde(default)] pub masco_change_times: Vec<f64>,
+    #[serde(default)] pub masco_leaf_demes: Vec<(Node, i64)>,
+    #[serde(default)] pub masco_ne_hyper_rate: f64,
+    #[serde(default)] pub masco_mig_prior_rate: f64,
+    #[serde(default)] pub masco_nsub: usize,
+    #[serde(default)] pub masco_ne_sigma: f64,
+    #[serde(default)] pub masco_mig_sigma: f64,
+    #[serde(default)] pub masco_ne_weight: f64,
+    #[serde(default)] pub masco_mig_weight: f64,
 }
 
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
@@ -4301,6 +4341,48 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
             "epiinf_delta_prior_rate": p.epiinf_delta_prior, "epiinf_root_age_prior_rate": p.epiinf_root_prior,
             "epiinf_slide_sigma": p.epiinf_slide_sigma,
             "w_epiinf_re_slide": p.epiinf_re_weight, "w_epiinf_delta_slide": p.epiinf_delta_weight, "w_epiinf_s_slide": p.epiinf_s_weight,
+        }),
+        "bdmm" => {
+            // BDMM (structured, multi-type birth-death-migration): per-type R_e skyline + forward migration
+            // [+ optional origin-freq].  L = #intervals (explicit change-times ⇒ len+1; else --bdmm-intervals).
+            // Re/δ/s/mig/originFreq placeholders of the CORRECT length (so the engine reads L·K etc. before the
+            // draw) — all overwritten by sample_initial_bdmm.  The per-leaf TYPE vector (bdmm_leaf_types) rides
+            // IN the overlay ⇒ the field-by-field overlay-merge delivers it to the wire (no new wasm arg).
+            let k = p.bdmm_k;
+            let l = if p.bdmm_change_times.is_empty() { p.bdmm_intervals.max(1) } else { p.bdmm_change_times.len() + 1 };
+            let n_off = k * (k - 1);
+            let delta_len = if p.bdmm_skyline_delta { l } else { 1 };
+            let s_len = if p.bdmm_skyline_s { l } else { 1 };
+            let mig_len = if p.bdmm_skyline_mig { l * n_off } else { n_off };
+            serde_json::json!({
+                "tree_prior_kind": "bdmm",
+                "sample_bdmm": true, "bdmm_k": k, "bdmm_intervals": l, "bdmm_change_times": p.bdmm_change_times,
+                "bdmm_re": vec![1.0_f64; l * k], "bdmm_delta": vec![1.0_f64; delta_len], "bdmm_s": vec![0.5_f64; s_len],
+                "bdmm_migration": vec![0.1_f64; mig_len],
+                "bdmm_origin_freq": if p.bdmm_sample_origin_freq && k >= 2 { vec![1.0_f64 / k as f64; k] } else { Vec::<f64>::new() },
+                "bdmm_rho": p.bdmm_rho, "bdmm_condition_on_sampling": true,
+                "bdmm_re_log_mean": p.bdmm_re_log_mean, "bdmm_re_log_sd": p.bdmm_re_log_sd,
+                "bdmm_delta_prior_rate": p.bdmm_delta_prior, "bdmm_mig_prior_rate": p.bdmm_mig_prior,
+                "bdmm_root_age_prior_rate": p.bdmm_root_prior, "bdmm_origin_freq_alpha": p.bdmm_origin_freq_alpha,
+                "bdmm_skyline_delta": p.bdmm_skyline_delta, "bdmm_skyline_s": p.bdmm_skyline_s, "bdmm_skyline_mig": p.bdmm_skyline_mig,
+                "bdmm_slide_sigma": p.bdmm_slide_sigma, "bdmm_mig_sigma": p.bdmm_mig_sigma, "bdmm_origin_freq_conc": p.bdmm_origin_freq_conc,
+                "sample_bdmm_origin_freq": p.bdmm_sample_origin_freq && k >= 2, "bdmm_leaf_types": p.bdmm_leaf_types,
+                "w_bdmm_re_slide": p.bdmm_re_weight, "w_bdmm_delta_slide": p.bdmm_delta_weight, "w_bdmm_s_slide": p.bdmm_s_weight,
+                "w_bdmm_mig_slide": p.bdmm_mig_weight, "w_bdmm_origin_freq_slide": p.bdmm_origin_freq_weight,
+            })
+        }
+        "masco" => serde_json::json!({
+            // MASCO (structured coalescent): per-deme Ne (constant or skyline) + BACKWARD migration.  The
+            // sampleInitial is DETERMINISTIC (ne0/mig0 — no rng), so main.rs passes them PRE-TILED (length
+            // L·K / nOff) in masco_ne/masco_migration and the overlay forwards them as the resident init
+            // (parse_mode2_json seeds the slots directly; no draw).  The per-leaf deme vector rides in masco_leaf_demes.
+            "tree_prior_kind": "masco",
+            "mascot_k": p.masco_k, "mascot_ne": p.masco_ne, "mascot_migration": p.masco_migration,
+            "mascot_intervals": p.masco_intervals.max(1), "mascot_change_times": p.masco_change_times,
+            "mascot_leaf_demes": p.masco_leaf_demes,
+            "mascot_ne_hyper_rate": p.masco_ne_hyper_rate, "mascot_mig_prior_rate": p.masco_mig_prior_rate,
+            "mascot_nsub": p.masco_nsub, "mascot_ne_sigma": p.masco_ne_sigma, "mascot_mig_sigma": p.masco_mig_sigma,
+            "w_mascot_ne_slide": p.masco_ne_weight, "w_mascot_mig_slide": p.masco_mig_weight,
         }),
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
@@ -19961,6 +20043,74 @@ impl EngineState {
         m2.epiinf_s = s;
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `bdmmTerm.sampleInitial` (`bdmm.ts:1356`): the DRAW order
+    /// is R_e (L·K, `exp(reLogMean + reLogSd·stdNormal)` LogNormal via `sample_normal`) → δ (deltaLen,
+    /// `-ln(u)/deltaRate` ~ Exp, while-u<=0) → s (sLen, `Uniform(0,1)` open) → if nOff>0: migration (migLen,
+    /// `-ln(u)/migRate` ~ Exp) → if doOriginFreq (sample_bdmm_origin_freq && K≥2): π ~ Dirichlet(α·1_K) via
+    /// `block_gibbs::sample_dirichlet` (== `gtr.ts sampleDirichlet`).  Lengths: reLen=L·K; deltaLen=skylineδ?L:1;
+    /// sLen=skylineS?L:1; migLen=skylineMig?L·nOff:nOff with nOff=K(K−1).  All PRIOR-only ⇒ NO cur_ll recompute
+    /// (the tree-prior density is recomputed fresh each step by `mode2_log_prior_onto`).  Gated on sample_bdmm.
+    pub fn sample_initial_bdmm(&mut self) {
+        use crate::detm::DetMath;
+        let (k, l, sky_delta, sky_s, sky_mig, re_lm, re_lsd, delta_rate, mig_rate, do_of, of_alpha) = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_bdmm: Mode-2 state absent");
+            debug_assert!(m2.sample_bdmm, "sample_initial_bdmm: not a sampled BDMM prior");
+            (m2.bdmm_k, m2.bdmm_intervals, m2.bdmm_skyline_delta, m2.bdmm_skyline_s, m2.bdmm_skyline_mig,
+             m2.bdmm_re_log_mean, m2.bdmm_re_log_sd, m2.bdmm_delta_prior_rate, m2.bdmm_mig_prior_rate,
+             m2.sample_bdmm_origin_freq && m2.bdmm_k >= 2, m2.bdmm_origin_freq_alpha)
+        };
+        let n_off = k * (k - 1);
+        let re_len = l * k;
+        let delta_len = if sky_delta { l } else { 1 };
+        let s_len = if sky_s { l } else { 1 };
+        let mig_len = if sky_mig { l * n_off } else { n_off };
+        let mut re = Vec::with_capacity(re_len);
+        for _ in 0..re_len {
+            re.push((re_lm + re_lsd * sample_normal(&mut self.rng)).dexp());
+        }
+        let mut delta = Vec::with_capacity(delta_len);
+        for _ in 0..delta_len {
+            let mut u = self.rng.random();
+            while u <= 0.0 {
+                u = self.rng.random();
+            }
+            delta.push(-u.dln() / delta_rate);
+        }
+        let mut s = Vec::with_capacity(s_len);
+        for _ in 0..s_len {
+            let mut x = self.rng.random();
+            while x <= 0.0 || x >= 1.0 {
+                x = self.rng.random();
+            }
+            s.push(x);
+        }
+        let mut mig = Vec::with_capacity(mig_len);
+        if n_off > 0 {
+            for _ in 0..mig_len {
+                let mut um = self.rng.random();
+                while um <= 0.0 {
+                    um = self.rng.random();
+                }
+                mig.push(-um.dln() / mig_rate);
+            }
+        }
+        let origin_freq = if do_of {
+            crate::block_gibbs::sample_dirichlet(&vec![of_alpha; k], &mut self.rng)
+        } else {
+            Vec::new()
+        };
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.bdmm_re = re;
+        m2.bdmm_delta = delta;
+        m2.bdmm_s = s;
+        if n_off > 0 {
+            m2.bdmm_migration = mig;
+        }
+        if do_of {
+            m2.bdmm_origin_freq = origin_freq;
+        }
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23904,6 +24054,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let draw_epiinf = s.mode2.as_ref().map(|m| m.sample_epiinf).unwrap_or(false);
     if draw_epiinf {
         s.sample_initial_epiinf();
+    }
+    let draw_bdmm = s.mode2.as_ref().map(|m| m.sample_bdmm).unwrap_or(false);
+    if draw_bdmm {
+        s.sample_initial_bdmm();
     }
     engine_move_chain_inner(s, cfg.n)
 }

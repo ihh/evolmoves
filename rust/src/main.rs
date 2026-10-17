@@ -648,6 +648,101 @@ enum Cmd {
         /// With --epiinf: move weight of the sampling-proportion (s) slide.
         #[arg(long = "weight-epiinf-sampling-proportion", default_value_t = 1.0)]
         weight_epiinf_sampling_proportion: f64,
+        /// Time-tree prior: BDMM — multi-type birth-death-migration (structured epidemics; per-type R_e(t) +
+        /// forward migration).  Needs per-leaf TYPES via --bdmm-deme-data.  IMPLIES --time-tree.
+        #[arg(long = "bdmm", default_value_t = false)]
+        bdmm: bool,
+        /// With --bdmm: per-leaf type TSV (name<TAB>type), REQUIRED.  The type set = --bdmm-types or sorted-unique observed.
+        #[arg(long = "bdmm-deme-data")]
+        bdmm_deme_data: Option<String>,
+        /// With --bdmm: ordered comma-separated type labels (default: sorted-unique observed in the TSV).
+        #[arg(long = "bdmm-types")]
+        bdmm_types: Option<String>,
+        /// With --bdmm: number of R_e time-skyline intervals L (default 1 = constant per type).
+        #[arg(long = "bdmm-intervals", default_value_t = 1)]
+        bdmm_intervals: usize,
+        /// With --bdmm: explicit skyline change-times "t1,t2,..." (empty ⇒ equidistant over L).
+        #[arg(long = "bdmm-change-times")]
+        bdmm_change_times: Option<String>,
+        /// With --bdmm: present-day per-type sampling fraction ρ∈[0,1] (default 0 = ongoing serial epidemic).
+        #[arg(long = "bdmm-rho", default_value_t = 0.0)]
+        bdmm_rho: f64,
+        /// With --bdmm: log-sd of the LogNormal prior on per-type R_e.
+        #[arg(long = "bdmm-re-sd", default_value_t = 1.0)]
+        bdmm_re_sd: f64,
+        /// With --bdmm: rate of the Exponential prior on the becoming-uninfectious rate δ.
+        #[arg(long = "bdmm-delta-prior", default_value_t = 1.0)]
+        bdmm_delta_prior: f64,
+        /// With --bdmm: rate of the Exponential prior on each forward migration rate m_ij.
+        #[arg(long = "bdmm-mig-prior", default_value_t = 1.0)]
+        bdmm_mig_prior: f64,
+        /// With --bdmm: rate of the Exponential prior on the root age.
+        #[arg(long = "bdmm-root-prior", default_value_t = 1.0)]
+        bdmm_root_prior: f64,
+        /// With --bdmm: make the becoming-uninfectious rate δ piecewise-constant per interval.
+        #[arg(long = "bdmm-skyline-delta", default_value_t = false)]
+        bdmm_skyline_delta: bool,
+        /// With --bdmm: make the sampling proportion s piecewise-constant per interval.
+        #[arg(long = "bdmm-skyline-s", default_value_t = false)]
+        bdmm_skyline_s: bool,
+        /// With --bdmm: make the forward migration matrix piecewise-constant per interval.
+        #[arg(long = "bdmm-skyline-mig", default_value_t = false)]
+        bdmm_skyline_mig: bool,
+        /// With --bdmm: sample the origin type-frequency vector π ~ Dirichlet(α) (opt-in; default uniform 1/K).
+        #[arg(long = "bdmm-origin-freq", default_value_t = false)]
+        bdmm_origin_freq: bool,
+        /// With --bdmm --bdmm-origin-freq: concentration α of the Dirichlet prior on π.
+        #[arg(long = "bdmm-origin-freq-alpha", default_value_t = 1.0)]
+        bdmm_origin_freq_alpha: f64,
+        /// With --bdmm: move weight of the per-type R_e slide.
+        #[arg(long = "weight-bdmm-re", default_value_t = 1.0)]
+        weight_bdmm_re: f64,
+        /// With --bdmm: move weight of the δ slide.
+        #[arg(long = "weight-bdmm-delta", default_value_t = 1.0)]
+        weight_bdmm_delta: f64,
+        /// With --bdmm: move weight of the sampling-proportion (s) slide.
+        #[arg(long = "weight-bdmm-sampling-proportion", default_value_t = 1.0)]
+        weight_bdmm_sampling_proportion: f64,
+        /// With --bdmm: move weight of the migration slide.
+        #[arg(long = "weight-bdmm-migration", default_value_t = 1.0)]
+        weight_bdmm_migration: f64,
+        /// With --bdmm --bdmm-origin-freq: move weight of the origin-frequency (π) slide.
+        #[arg(long = "weight-bdmm-origin-freq", default_value_t = 1.0)]
+        weight_bdmm_origin_freq: f64,
+        /// Time-tree prior: MASCO — structured (multi-deme) coalescent with migration (Müller et al.).  Needs
+        /// per-leaf DEMES via --masco-deme-data.  IMPLIES --time-tree.
+        #[arg(long = "masco", default_value_t = false)]
+        masco: bool,
+        /// With --masco: per-leaf deme TSV (name<TAB>deme), REQUIRED.
+        #[arg(long = "masco-deme-data")]
+        masco_deme_data: Option<String>,
+        /// With --masco: ordered comma-separated deme labels (default: sorted-unique observed in the TSV).
+        #[arg(long = "masco-demes")]
+        masco_demes: Option<String>,
+        /// With --masco: initial per-deme Ne "n1,n2,..." (K per-deme or L·K per-interval-per-deme; default all 1).
+        #[arg(long = "masco-ne")]
+        masco_ne: Option<String>,
+        /// With --masco: initial backward migration "m01,m02,..." (K(K−1) off-diagonal, row-major; default all 0.1).
+        #[arg(long = "masco-migration")]
+        masco_migration: Option<String>,
+        /// With --masco: rate of the Exponential prior on 1/Ne_k.
+        #[arg(long = "masco-ne-prior", default_value_t = 1.0)]
+        masco_ne_prior: f64,
+        /// With --masco: rate of the Exponential prior on each migration rate.
+        #[arg(long = "masco-mig-prior", default_value_t = 1.0)]
+        masco_mig_prior: f64,
+        /// With --masco: number of Ne(t) skyline intervals L (default 1 = constant Ne).
+        #[arg(long = "masco-ne-intervals", default_value_t = 1)]
+        masco_ne_intervals: usize,
+        /// With --masco: explicit Ne(t) skyline change-times "t1,t2,..." (ascending; empty ⇒ equidistant over L).
+        #[arg(long = "masco-ne-change-times")]
+        masco_ne_change_times: Option<String>,
+        /// With --masco: move weight of the Ne slide.
+        #[arg(long = "weight-masco-ne", default_value_t = 1.0)]
+        weight_masco_ne: f64,
+        /// With --masco: move weight of the migration slide.
+        #[arg(long = "weight-masco-migration", default_value_t = 1.0)]
+        weight_masco_migration: f64,
     },
 }
 
@@ -877,12 +972,18 @@ fn main() {
             phydyn_origin_prior, phydyn_substeps, weight_phydyn_r0, weight_phydyn_gamma, weight_phydyn_origin, weight_phydyn_n,
             epiinf, epiinf_rho, epiinf_substeps, epiinf_re_mean, epiinf_re_sd, epiinf_delta_prior, epiinf_root_prior,
             weight_epiinf_re, weight_epiinf_delta, weight_epiinf_sampling_proportion,
+            bdmm, bdmm_deme_data, bdmm_types, bdmm_intervals, bdmm_change_times, bdmm_rho, bdmm_re_sd,
+            bdmm_delta_prior, bdmm_mig_prior, bdmm_root_prior, bdmm_skyline_delta, bdmm_skyline_s, bdmm_skyline_mig,
+            bdmm_origin_freq, bdmm_origin_freq_alpha, weight_bdmm_re, weight_bdmm_delta, weight_bdmm_sampling_proportion,
+            weight_bdmm_migration, weight_bdmm_origin_freq,
+            masco, masco_deme_data, masco_demes, masco_ne, masco_migration, masco_ne_prior, masco_mig_prior,
+            masco_ne_intervals, masco_ne_change_times, weight_masco_ne, weight_masco_migration,
         } => {
             use evolmoves::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
             // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
             // derivation + move-forcing fire; the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf;
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1306,7 +1407,7 @@ fn main() {
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
                     else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
                     else if fbd { "fbd" } else if bdsky { "bdsky" } else if bdsir { "bdsir" }
-                    else if phydyn { "phydyn" } else if epiinf { "epiinf" } else { "coalescent" };
+                    else if phydyn { "phydyn" } else if epiinf { "epiinf" } else if bdmm { "bdmm" } else if masco { "masco" } else { "coalescent" };
                 // --bdsky-change-times "t1,t2,..." → Vec<f64> (empty ⇒ equidistant grid over --bdsky-intervals).
                 let bdsky_ct: Vec<f64> = bdsky_change_times.as_ref()
                     .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdsky-change-times: bad number {x:?}")))).collect())
@@ -1318,6 +1419,96 @@ fn main() {
                     (growth_logistic_rate_sd, weight_growth_logistic_rate)
                 } else {
                     (growth_exp_rate_sd, weight_growth_exp_rate)
+                };
+                // --bdmm structured prior: resolve the per-leaf TYPE vector from --bdmm-deme-data (the
+                // `--trait-data` loader pattern) + the type ORDERING (explicit --bdmm-types, else sorted-unique
+                // observed — TS `[...new Set(byLeaf.values())].sort()`, lexicographic; matches JS .sort() for
+                // ASCII labels).  leaf name → node via parsed.node_names; label → index via the type ordering.
+                // The vector rides IN tp_params ⇒ the overlay-merge delivers it to the wire's bdmm_leaf_types.
+                let (bdmm_leaf_types, bdmm_k): (Vec<(evolmoves::tree::Node, i64)>, usize) = if bdmm {
+                    let path = bdmm_deme_data.as_ref().unwrap_or_else(|| die("--bdmm requires --bdmm-deme-data <tsv> (a leaf-name<TAB>type map)".into()));
+                    let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --bdmm-deme-data {path}: {e}")));
+                    let mut pairs: Vec<(usize, String)> = Vec::new();
+                    for (lineno, line) in tsv.lines().enumerate() {
+                        let line = line.trim();
+                        if line.is_empty() || line.starts_with('#') { continue; }
+                        let cols: Vec<&str> = line.split('\t').collect();
+                        if cols.len() != 2 {
+                            die(format!("--bdmm-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>type)", lineno + 1));
+                        }
+                        let (name, label) = (cols[0].trim(), cols[1].trim());
+                        let node = parsed.node_names.iter().position(|n| n == name)
+                            .unwrap_or_else(|| die(format!("--bdmm-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                        pairs.push((node, label.to_string()));
+                    }
+                    let types: Vec<String> = match bdmm_types.as_ref() {
+                        Some(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                        None => { let mut u: Vec<String> = pairs.iter().map(|(_, l)| l.clone()).collect(); u.sort(); u.dedup(); u }
+                    };
+                    let leaf_types: Vec<(evolmoves::tree::Node, i64)> = pairs.iter().map(|(node, label)| {
+                        let idx = types.iter().position(|t| t == label)
+                            .unwrap_or_else(|| die(format!("--bdmm-deme-data {path}: type {label:?} is not in the type set {types:?}")));
+                        (*node as evolmoves::tree::Node, idx as i64)
+                    }).collect();
+                    (leaf_types, types.len())
+                } else {
+                    (Vec::new(), 0)
+                };
+                // --masco structured prior: resolve the per-leaf DEME vector (same loader) + the deme ORDERING
+                // (explicit --masco-demes, else sorted-unique observed).  MASCO's sampleInitial is DETERMINISTIC,
+                // so we ALSO compute ne0 (L·K, tiled from --masco-ne or all 1) + mig0 (nOff, --masco-migration or
+                // all 0.1) HERE and pass them pre-tiled (the overlay forwards them verbatim as the resident init).
+                let masco_ct: Vec<f64> = masco_ne_change_times.as_ref()
+                    .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--masco-ne-change-times: bad number {x:?}")))).collect())
+                    .unwrap_or_default();
+                let (masco_leaf_demes, masco_k, masco_ne_vec, masco_mig_vec): (Vec<(evolmoves::tree::Node, i64)>, usize, Vec<f64>, Vec<f64>) = if masco {
+                    let path = masco_deme_data.as_ref().unwrap_or_else(|| die("--masco requires --masco-deme-data <tsv> (a leaf-name<TAB>deme map)".into()));
+                    let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --masco-deme-data {path}: {e}")));
+                    let mut pairs: Vec<(usize, String)> = Vec::new();
+                    for (lineno, line) in tsv.lines().enumerate() {
+                        let line = line.trim();
+                        if line.is_empty() || line.starts_with('#') { continue; }
+                        let cols: Vec<&str> = line.split('\t').collect();
+                        if cols.len() != 2 {
+                            die(format!("--masco-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>deme)", lineno + 1));
+                        }
+                        let (name, label) = (cols[0].trim(), cols[1].trim());
+                        let node = parsed.node_names.iter().position(|n| n == name)
+                            .unwrap_or_else(|| die(format!("--masco-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                        pairs.push((node, label.to_string()));
+                    }
+                    let demes: Vec<String> = match masco_demes.as_ref() {
+                        Some(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                        None => { let mut u: Vec<String> = pairs.iter().map(|(_, l)| l.clone()).collect(); u.sort(); u.dedup(); u }
+                    };
+                    let k = demes.len();
+                    let leaf_demes: Vec<(evolmoves::tree::Node, i64)> = pairs.iter().map(|(node, label)| {
+                        let idx = demes.iter().position(|d| d == label)
+                            .unwrap_or_else(|| die(format!("--masco-deme-data {path}: deme {label:?} is not in the deme set {demes:?}")));
+                        (*node as evolmoves::tree::Node, idx as i64)
+                    }).collect();
+                    let l = if masco_ct.is_empty() { masco_ne_intervals.max(1) } else { masco_ct.len() + 1 };
+                    let n_off = k * (k - 1);
+                    // ne0 (L·K): --masco-ne as-is (L·K) or TILED (K across L); else all 1.  mig0 (nOff): --masco-migration or all 0.1.
+                    let ne0: Vec<f64> = match masco_ne.as_ref() {
+                        Some(s) => {
+                            let v: Vec<f64> = s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--masco-ne: bad number {x:?}")))).collect();
+                            if v.len() == l * k { v }
+                            else if v.len() == k { let mut o = Vec::with_capacity(l * k); for _ in 0..l { o.extend_from_slice(&v); } o }
+                            else { die(format!("--masco-ne needs {k} (per-deme) or {} (per-interval-per-deme) values, got {}", l * k, v.len())) }
+                        }
+                        None => vec![1.0; l * k],
+                    };
+                    let mig0: Vec<f64> = match masco_migration.as_ref() {
+                        Some(s) => {
+                            let v: Vec<f64> = s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--masco-migration: bad number {x:?}")))).collect();
+                            if v.len() == n_off { v } else { die(format!("--masco-migration needs {n_off} values (K(K-1) off-diagonal), got {}", v.len())) }
+                        }
+                        None => vec![0.1; n_off],
+                    };
+                    (leaf_demes, k, ne0, mig0)
+                } else {
+                    (Vec::new(), 0, Vec::new(), Vec::new())
                 };
                 let tp_params = TreePriorCliParams {
                     yule_lambda_prior, yule_root_prior, yule_weight: weight_yule_lambda,
@@ -1369,6 +1560,31 @@ fn main() {
                     epiinf_initial_re: 0.0, epiinf_initial_delta: 0.0, epiinf_initial_s: 0.0,
                     epiinf_re_weight: weight_epiinf_re, epiinf_delta_weight: weight_epiinf_delta,
                     epiinf_s_weight: weight_epiinf_sampling_proportion,
+                    // BDMM: reLogMean NOT CLI-exposed (bdmmTerm default 0); slide σ=0.3, migSigma=0.4,
+                    // originFreqConc=200 are the bdmmTerm defaults (the registry passes only priors/weights).
+                    // bdmm_rho = a K-vector all = --bdmm-rho (TS samplingFraction = types.map(()=>ρ)).
+                    bdmm_k,
+                    bdmm_intervals: if bdmm { bdmm_intervals.max(1) } else { 0 },
+                    bdmm_change_times: bdmm_change_times.as_ref().map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdmm-change-times: bad number {x:?}")))).collect()).unwrap_or_default(),
+                    bdmm_rho: vec![bdmm_rho; bdmm_k],
+                    bdmm_re_log_mean: 0.0, bdmm_re_log_sd: bdmm_re_sd,
+                    bdmm_delta_prior, bdmm_mig_prior, bdmm_root_prior, bdmm_origin_freq_alpha,
+                    bdmm_skyline_delta, bdmm_skyline_s, bdmm_skyline_mig, bdmm_sample_origin_freq: bdmm_origin_freq,
+                    bdmm_slide_sigma: 0.3, bdmm_mig_sigma: 0.4, bdmm_origin_freq_conc: 200.0,
+                    bdmm_leaf_types,
+                    bdmm_re_weight: weight_bdmm_re, bdmm_delta_weight: weight_bdmm_delta,
+                    bdmm_s_weight: weight_bdmm_sampling_proportion, bdmm_mig_weight: weight_bdmm_migration,
+                    bdmm_origin_freq_weight: weight_bdmm_origin_freq,
+                    // MASCO: nsub=16, ne/mig σ=0.4 are the mascotTerm defaults (the registry passes only
+                    // priors+weights).  ne0/mig0 pre-tiled above; change_times forwarded (empty ⇒ equidistant/L).
+                    masco_k,
+                    masco_ne: masco_ne_vec, masco_migration: masco_mig_vec,
+                    masco_intervals: if masco { masco_ne_intervals.max(1) } else { 0 },
+                    masco_change_times: masco_ct,
+                    masco_leaf_demes,
+                    masco_ne_hyper_rate: masco_ne_prior, masco_mig_prior_rate: masco_mig_prior,
+                    masco_nsub: 16, masco_ne_sigma: 0.4, masco_mig_sigma: 0.4,
+                    masco_ne_weight: weight_masco_ne, masco_mig_weight: weight_masco_migration,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS

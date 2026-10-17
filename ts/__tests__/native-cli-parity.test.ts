@@ -1782,5 +1782,139 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
         expect(outNative).toContain('# STOCKHOLM 1.0');
       });
     }
+
+    // N9-bdmm: the native `--bdmm --bdmm-deme-data --dates` selector (multi-type birth-death-migration, the
+    // FIRST STRUCTURED tree prior) end-to-end == via-wasm with the SAME overlay-derived wire.  Exercises the
+    // per-leaf TYPE ingest (--bdmm-deme-data TSV → sorted-unique type set → bdmm_leaf_types, resolved the SAME
+    // way in both paths) + sample_initial_bdmm (Re/δ/s/mig draws) through the binary.  K=2 (A,B,C→x; D,E,F→y);
+    // the protein-6 newick is binary-rooted (root has 2 children) ⇒ the BDMM density's degree-2-root guard
+    // passes without insertBinaryRoot (the native reroot of arbitrary input is a named N5/N6 follow-up).
+    for (const strict of [false, true]) {
+      test(`protein-6 LG, BDMM prior (multi-type birth-death-migration, K=2), ${strict ? 'strict' : 'UCLN'} clock dated chain`, () => {
+        const { q, pi } = resolveModel(mod!, 'lg');
+        const dir = mkdtempSync(join(tmpdir(), 'evm-bdmm-'));
+        const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), datesPath = join(dir, 'dates.tsv'), demePath = join(dir, 'demes.tsv');
+        writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+        const dateStr: Record<string, string> = { A: '2005.0', B: '2004.8', C: '2004.6', D: '2004.4', E: '2004.2', F: '2004.0' };
+        writeFileSync(datesPath, rows.map(([n]) => `${n}\t${dateStr[n]}`).join('\n') + '\n');
+        const demeStr: Record<string, string> = { A: 'x', B: 'x', C: 'x', D: 'y', E: 'y', F: 'y' };
+        writeFileSync(demePath, rows.map(([n]) => `${n}\t${demeStr[n]}`).join('\n') + '\n');
+        const args = ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+          '--bdmm', '--bdmm-deme-data', demePath, '--bdmm-rho', '0.5', '--dates', datesPath,
+          '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
+          '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
+        if (strict) args.push('--strict-clock');
+        execFileSync(BIN, args);
+        const outNative = readFileSync(stoOut, 'utf8');
+
+        const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
+        const datePairs = rows.map(([name]) => {
+          const r = parseSamplingDate(dateStr[name]);
+          if (!('value' in r)) throw new Error(`bad date for ${name}`);
+          return [nameToNode.get(name)!, r.value];
+        });
+        // Resolve bdmm_leaf_types the SAME way as main.rs: name→node (nameToNode), label→index into the
+        // sorted-unique type set (['x','y'] ⇒ x=0, y=1).
+        const types = [...new Set(rows.map(([n]) => demeStr[n]))].sort();
+        const K = types.length;
+        const leafTypes = rows.map(([name]) => [nameToNode.get(name)!, types.indexOf(demeStr[name])]);
+        const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, JSON.stringify(datePairs), strict, NaN, NaN, NaN, 0.1, 'bdmm',
+          JSON.stringify({ bdmm_k: K, bdmm_intervals: 1, bdmm_change_times: [], bdmm_rho: Array.from({ length: K }, () => 0.5),
+            bdmm_re_log_mean: 0, bdmm_re_log_sd: 1, bdmm_delta_prior: 1, bdmm_mig_prior: 1, bdmm_root_prior: 1,
+            bdmm_origin_freq_alpha: 1, bdmm_skyline_delta: false, bdmm_skyline_s: false, bdmm_skyline_mig: false,
+            bdmm_sample_origin_freq: false, bdmm_slide_sigma: 0.3, bdmm_mig_sigma: 0.4, bdmm_origin_freq_conc: 200,
+            bdmm_leaf_types: leafTypes, bdmm_re_weight: 1, bdmm_delta_weight: 1, bdmm_s_weight: 1, bdmm_mig_weight: 1, bdmm_origin_freq_weight: 1 }));
+        expect(mode2Json.startsWith('{"err"')).toBe(false);
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+          w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+          trait_json: '', mode2_json: mode2Json,
+        };
+        const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        expect(outJson.startsWith('{"err"')).toBe(false);
+        const out = JSON.parse(outJson) as Out;
+        const fh = out.final_history;
+        const historyData = {
+          edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+          pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+        };
+        const names = denseNames(newick, rows, PAML_AA);
+        const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+        expect(outRef.startsWith('{"err"')).toBe(false);
+        expect(outNative).toBe(outRef);   // byte-for-byte (bdmm overlay + per-leaf-type ingest + Re/δ/s/mig draws)
+        expect(outNative).toContain('# STOCKHOLM 1.0');
+      });
+    }
+
+    // N9-masco: the native `--masco --masco-deme-data --dates` selector (structured coalescent), the SECOND
+    // structured prior, end-to-end == via-wasm with the SAME overlay-derived wire.  Exercises the per-leaf
+    // deme ingest + the DETERMINISTIC ne0/mig0 init (no --masco-ne/-migration ⇒ ne0=[1,1], mig0=[0.1,0.1] —
+    // the overlay forwards them pre-tiled) through the binary; the chain moves via the Ne/mig slides.  K=2.
+    for (const strict of [false, true]) {
+      test(`protein-6 LG, MASCO prior (structured coalescent, K=2), ${strict ? 'strict' : 'UCLN'} clock dated chain`, () => {
+        const { q, pi } = resolveModel(mod!, 'lg');
+        const dir = mkdtempSync(join(tmpdir(), 'evm-masco-'));
+        const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), datesPath = join(dir, 'dates.tsv'), demePath = join(dir, 'demes.tsv');
+        writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+        const dateStr: Record<string, string> = { A: '2005.0', B: '2004.8', C: '2004.6', D: '2004.4', E: '2004.2', F: '2004.0' };
+        writeFileSync(datesPath, rows.map(([n]) => `${n}\t${dateStr[n]}`).join('\n') + '\n');
+        const demeStr: Record<string, string> = { A: 'x', B: 'x', C: 'x', D: 'y', E: 'y', F: 'y' };
+        writeFileSync(demePath, rows.map(([n]) => `${n}\t${demeStr[n]}`).join('\n') + '\n');
+        const args = ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+          '--masco', '--masco-deme-data', demePath, '--dates', datesPath,
+          '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
+          '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
+        if (strict) args.push('--strict-clock');
+        execFileSync(BIN, args);
+        const outNative = readFileSync(stoOut, 'utf8');
+
+        const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
+        const datePairs = rows.map(([name]) => {
+          const r = parseSamplingDate(dateStr[name]);
+          if (!('value' in r)) throw new Error(`bad date for ${name}`);
+          return [nameToNode.get(name)!, r.value];
+        });
+        const demes = [...new Set(rows.map(([n]) => demeStr[n]))].sort();
+        const K = demes.length, nOff = K * (K - 1);
+        const leafDemeArr = rows.map(([name]) => [nameToNode.get(name)!, demes.indexOf(demeStr[name])]);
+        const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, JSON.stringify(datePairs), strict, NaN, NaN, NaN, 0.1, 'masco',
+          JSON.stringify({ masco_k: K, masco_ne: Array.from({ length: K }, () => 1), masco_migration: Array.from({ length: nOff }, () => 0.1),
+            masco_intervals: 1, masco_change_times: [], masco_leaf_demes: leafDemeArr, masco_ne_hyper_rate: 1, masco_mig_prior_rate: 1,
+            masco_nsub: 16, masco_ne_sigma: 0.4, masco_mig_sigma: 0.4, masco_ne_weight: 1, masco_mig_weight: 1 }));
+        expect(mode2Json.startsWith('{"err"')).toBe(false);
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+          w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+          trait_json: '', mode2_json: mode2Json,
+        };
+        const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        expect(outJson.startsWith('{"err"')).toBe(false);
+        const out = JSON.parse(outJson) as Out;
+        const fh = out.final_history;
+        const historyData = {
+          edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+          pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+        };
+        const names = denseNames(newick, rows, PAML_AA);
+        const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+        expect(outRef.startsWith('{"err"')).toBe(false);
+        expect(outNative).toBe(outRef);   // byte-for-byte (masco overlay + per-leaf-deme ingest + deterministic init + Ne/mig slides)
+        expect(outNative).toContain('# STOCKHOLM 1.0');
+      });
+    }
   });
 });

@@ -468,6 +468,31 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     [default] / yule / crBD / growth-exp / growth-logistic / FBD / BDSKY / BDSIR / PhyDyn / EpiInf).  Still owed:
     the 3 STRUCTURED priors (BDMM / MASCO / SEIR-PhyDyn — need per-leaf deme-TSV ingest + `insertBinaryRoot`),
     then the sampleN variants (BDSIR/PhyDyn --…-sample-n) + the FBD r<1 sampled-ancestor toggle (deferred-by-name).
+    **★ N7 TWENTY-EIGHTH SLICE — BDMM + MASCO, the first TWO STRUCTURED tree priors (`--bdmm` / `--masco`)
+    SHIPPED (2026-10-17).** Structured priors need a PER-LEAF deme/type vector — a new wrinkle vs. the scalar
+    priors.  The channel: the per-leaf `Vec<(Node,i64)>` rides INSIDE the `tree_prior_overlay` (new fields on
+    `TreePriorCliParams`), and `derive_mode2_wire`'s field-by-field overlay-merge delivers it to the wire's
+    existing `bdmm_leaf_types` / `mascot_leaf_demes` field — so NO new wasm arg was needed (A1, not the
+    trait-CTMC's separate-arg seam).  main.rs clones the `--trait-data` loader for `--bdmm-deme-data` /
+    `--masco-deme-data` (skip empty/`#`, 2 tab-cols, name→node via `parsed.node_names`, label→index via the
+    type/deme ORDERING = explicit `--bdmm-types`/`--masco-demes` else sorted-unique observed — lexicographic,
+    matching JS `.sort()` for ASCII).  **BDMM** (multi-type birth-death-migration): `sample_initial_bdmm` DRAWS
+    Re (L·K LogNormal) → δ (Exp) → s (Uniform open) → migration (Exp) → origin-freq (Dirichlet via
+    `block_gibbs::sample_dirichlet` == `gtr.ts sampleDirichlet`, opt-in); the full `--bdmm-*` flag family
+    (intervals/change-times/rho/re-sd/delta-prior/mig-prior/root-prior/skyline-{delta,s,mig}/origin-freq[-alpha]
+    + 5 weights).  **MASCO** (structured coalescent): sampleInitial is DETERMINISTIC (ne0/mig0, NO rng) so there
+    is NO `sample_initial_masco` — main.rs computes ne0 (L·K, TILED from `--masco-ne` or all 1) + mig0 (nOff,
+    `--masco-migration` or all 0.1) and the overlay forwards them pre-tiled; the chain moves via the
+    NeSlide/migSlide.  Double-gate: engine-logsub **§N7-Mode2-BDMM** (9 tests — base K=2 / skyline-all+origin-freq
+    L=2 α=2 [the Dirichlet + per-interval lengths] / K=3 asymmetric × 4/6/8-taxon × DNA/protein — **maxHRΔ=0.00e+0
+    first-try**, 81-99/120 accepts) + **§N7-Mode2-MASCO** (12 tests — K=1 serial / K=2 asym serial / K=2
+    contemporaneous / K=2 skyline-L2 — **0.00e+0**) + native-cli-parity **N9-bdmm** / **N9-masco** (binary
+    `--bdmm`/`--masco --...-deme-data --dates` byte-for-byte, UCLN + strict; protein-6 K=2 x/y demes).  The
+    protein-6/4-taxon fixtures are all BINARY-ROOTED (root has 2 children) so the structured density's degree-2
+    root guard passes WITHOUT `insertBinaryRoot` — porting that reroot (for arbitrary non-binary input, which
+    `run-analysis.ts:1240` always applies) is a NAMED N5/N6 follow-up; both gates compare no-reroot paths on
+    binary input.  Still owed: the 3rd structured prior **SEIR-PhyDyn** (`--seir-phydyn` — its sampleInitial
+    has PhyDyn's valid-origin construction, a separate cycle), then the sampleN variants + FBD r<1 toggle.
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
