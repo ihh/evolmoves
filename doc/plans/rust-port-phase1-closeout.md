@@ -420,6 +420,19 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     strict — **maxHRΔ=0.00e+0**, final ages/rates/**Re[0..L]/δ/s**/BL bit-identical, R_e moved off the placeholder
     ⇒ non-vacuous) + native-cli-parity **N9-bdsky** (binary `--bdsky --bdsky-intervals 3 --bdsky-rho 0.5 --dates`
     byte-for-byte, UCLN + strict).  `final_tree_prior_params`[Bdsky]=[Re[0..L],δ,s].
+    **★ N7 TWENTY-FIFTH SLICE — BDSIR birth-death SIR (`--bdsir`) SHIPPED (2026-10-17); first RK4-ODE tree prior.**
+    Seventh tree-prior selector.  R_e(t) is PINNED by a deterministic SIR RK4 solve (the solve is already in the
+    engine) ⇒ the free scalars are R_0, δ, s (N fixed by default).  Overlay arm "bdsir" (scalar R_0/δ/s/N +
+    bdsir_substeps=−1 ⇒ None ⇒ 20·L + SIR-prior params).  `sample_initial_bdsir` draws R_0 (LogNormal via
+    `sample_normal`) → δ (Exp, while-reject) → s (Uniform(0,1) open) → [N (LogNormal) only if sample_bdsir_n].
+    main.rs `--bdsir`/`--bdsir-intervals`/`--bdsir-population`/`--bdsir-sample-n`/`--bdsir-r0-{mean,sd}`/
+    `--bdsir-delta-prior`/`--bdsir-rho`/`--bdsir-root-prior`/`--weight-bdsir-{r0,delta,sampling-proportion,n}`
+    (nLogMean=ln(N) via DetMath = TS Util.log; initial R_0=2/δ=1/s=0.5/σ=0.3/conditionOnSampling=true are bdsirTerm
+    defaults).  Double-gate: engine-logsub **§N7-Mode2-BDSIR** (R_0/δ/s DRAWN == runMCMC {bdsirTerm}, L=5, ρ=0.5,
+    N=120, serial tips, 4/6/8 × DNA/protein strict — **maxHRΔ=0.00e+0**, final ages/rates/**R_0/δ/s**/BL
+    bit-identical) + native-cli-parity **N9-bdsir** (binary `--bdsir --bdsir-intervals 5 --bdsir-rho 0.5 --dates`
+    byte-for-byte, UCLN + strict).  DEFERRED-BY-NAME: the `--bdsir-sample-n` native gate (the sampleN N-draw path;
+    the shipped+gated config is the default sampleN=false).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

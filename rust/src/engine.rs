@@ -4133,6 +4133,25 @@ pub struct TreePriorCliParams {
     #[serde(default)] pub bdsky_re_weight: f64,
     #[serde(default)] pub bdsky_delta_weight: f64,
     #[serde(default)] pub bdsky_s_weight: f64,
+    // BDSIR (birth-death SIR): per-interval R_e pinned by an RK4 SIR solve; free scalars R_0, δ, s [, N].
+    #[serde(default)] pub bdsir_intervals: usize,
+    #[serde(default)] pub bdsir_rho: f64,
+    #[serde(default)] pub bdsir_population: f64,
+    #[serde(default)] pub bdsir_sample_n: bool,
+    #[serde(default)] pub bdsir_r0_log_mean: f64,
+    #[serde(default)] pub bdsir_r0_log_sd: f64,
+    #[serde(default)] pub bdsir_delta_prior: f64,
+    #[serde(default)] pub bdsir_n_log_mean: f64,
+    #[serde(default)] pub bdsir_n_log_sd: f64,
+    #[serde(default)] pub bdsir_root_prior: f64,
+    #[serde(default)] pub bdsir_slide_sigma: f64,
+    #[serde(default)] pub bdsir_initial_r0: f64,
+    #[serde(default)] pub bdsir_initial_delta: f64,
+    #[serde(default)] pub bdsir_initial_s: f64,
+    #[serde(default)] pub bdsir_r0_weight: f64,
+    #[serde(default)] pub bdsir_delta_weight: f64,
+    #[serde(default)] pub bdsir_s_weight: f64,
+    #[serde(default)] pub bdsir_n_weight: f64,
 }
 
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
@@ -4212,6 +4231,21 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
                 "w_bdsky_re_slide": p.bdsky_re_weight, "w_bdsky_delta_slide": p.bdsky_delta_weight, "w_bdsky_s_slide": p.bdsky_s_weight,
             })
         }
+        "bdsir" => serde_json::json!({
+            // BDSIR: R_e(t) pinned by a deterministic SIR RK4 solve; free scalars R_0, δ, s [, N].  bdsir_substeps
+            // -1 ⇒ None ⇒ 20·L.  initial R_0=2/δ=1/s=0.5/conditionOnSampling=true are bdsirTerm defaults.
+            "tree_prior_kind": "bdsir",
+            "bdsir_r0": p.bdsir_initial_r0, "bdsir_delta": p.bdsir_initial_delta, "bdsir_s": p.bdsir_initial_s,
+            "bdsir_n": p.bdsir_population, "sample_bdsir": true, "sample_bdsir_n": p.bdsir_sample_n,
+            "bdsir_intervals": p.bdsir_intervals.max(1), "bdsir_rho": p.bdsir_rho, "bdsir_condition_on_sampling": true,
+            "bdsir_substeps": -1,
+            "bdsir_r0_log_mean": p.bdsir_r0_log_mean, "bdsir_r0_log_sd": p.bdsir_r0_log_sd,
+            "bdsir_delta_prior_rate": p.bdsir_delta_prior,
+            "bdsir_n_log_mean": p.bdsir_n_log_mean, "bdsir_n_log_sd": p.bdsir_n_log_sd,
+            "bdsir_root_age_prior_rate": p.bdsir_root_prior, "bdsir_slide_sigma": p.bdsir_slide_sigma,
+            "w_bdsir_r0_slide": p.bdsir_r0_weight, "w_bdsir_delta_slide": p.bdsir_delta_weight,
+            "w_bdsir_s_slide": p.bdsir_s_weight, "w_bdsir_n_slide": if p.bdsir_sample_n { p.bdsir_n_weight } else { 0.0 },
+        }),
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
 }
@@ -19758,6 +19792,37 @@ impl EngineState {
         m2.bdsky_s = s;
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `bdsirTerm.sampleInitial`'s draws (`bdsir.ts`): R_0 FIRST
+    /// (`exp(r0LogMean + r0LogSd·stdNormal)` LogNormal via `sample_normal`) → δ (`-ln(u)/deltaRate` ~ Exp,
+    /// while-u<=0) → s (`Uniform(0,1)` open) → [N (`exp(nLogMean + nLogSd·stdNormal)`) only if sample_bdsir_n].
+    /// R_e(t) is PINNED by the SIR RK4 solve (no R_e draw).  All PRIOR-only ⇒ NO cur_ll recompute.
+    pub fn sample_initial_bdsir(&mut self) {
+        use crate::detm::DetMath;
+        let (r0_lm, r0_lsd, delta_rate, sample_n, n_lm, n_lsd) = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_bdsir: Mode-2 state absent");
+            debug_assert!(m2.sample_bdsir, "sample_initial_bdsir: not a sampled BDSIR prior");
+            (m2.bdsir_r0_log_mean, m2.bdsir_r0_log_sd, m2.bdsir_delta_prior_rate, m2.sample_bdsir_n, m2.bdsir_n_log_mean, m2.bdsir_n_log_sd)
+        };
+        let r0 = (r0_lm + r0_lsd * sample_normal(&mut self.rng)).dexp();
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let delta = -u.dln() / delta_rate;
+        let mut s = self.rng.random();
+        while s <= 0.0 || s >= 1.0 {
+            s = self.rng.random();
+        }
+        let n = if sample_n { Some((n_lm + n_lsd * sample_normal(&mut self.rng)).dexp()) } else { None };
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.bdsir_r0 = r0;
+        m2.bdsir_delta = delta;
+        m2.bdsir_s = s;
+        if let Some(nv) = n {
+            m2.bdsir_n = nv;
+        }
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23689,6 +23754,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let draw_bdsky = s.mode2.as_ref().map(|m| m.sample_bdsky).unwrap_or(false);
     if draw_bdsky {
         s.sample_initial_bdsky();
+    }
+    let draw_bdsir = s.mode2.as_ref().map(|m| m.sample_bdsir).unwrap_or(false);
+    if draw_bdsir {
+        s.sample_initial_bdsir();
     }
     engine_move_chain_inner(s, cfg.n)
 }

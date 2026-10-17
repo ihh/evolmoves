@@ -538,6 +538,47 @@ enum Cmd {
         /// With --bdsky: move weight of the sampling-proportion (s) slide.
         #[arg(long = "weight-bdsky-sampling-proportion", default_value_t = 1.0)]
         weight_bdsky_sampling_proportion: f64,
+        /// Time-tree prior: birth-death SIR (BDSIR) — the skyline with per-interval R_e driven by a deterministic
+        /// SIR solve, so R_e(t)=R_0·S(t)/N declines as susceptibles deplete.  Infers R_0, δ, s (population N fixed
+        /// by default, or sampled with --bdsir-sample-n).  Dated tips via --dates.  IMPLIES --time-tree.
+        #[arg(long = "bdsir", default_value_t = false)]
+        bdsir: bool,
+        /// With --bdsir: number of equidistant intervals discretising the SIR-driven R_e(t) curve.
+        #[arg(long = "bdsir-intervals", default_value_t = 10)]
+        bdsir_intervals: usize,
+        /// With --bdsir: total population size N (susceptible + infected); fixed unless --bdsir-sample-n.
+        #[arg(long = "bdsir-population", default_value_t = 1000.0)]
+        bdsir_population: f64,
+        /// With --bdsir: also sample the population size N (opt-in; LogNormal prior centred on --bdsir-population).
+        #[arg(long = "bdsir-sample-n", default_value_t = false)]
+        bdsir_sample_n: bool,
+        /// With --bdsir: log-mean of the LogNormal prior on R_0 (default log 2 ⇒ median 2).
+        #[arg(long = "bdsir-r0-mean", default_value_t = 0.6931471805599453)]
+        bdsir_r0_mean: f64,
+        /// With --bdsir: log-sd of the LogNormal prior on R_0.
+        #[arg(long = "bdsir-r0-sd", default_value_t = 0.5)]
+        bdsir_r0_sd: f64,
+        /// With --bdsir: rate of the Exponential prior on the becoming-uninfectious rate δ.
+        #[arg(long = "bdsir-delta-prior", default_value_t = 1.0)]
+        bdsir_delta_prior: f64,
+        /// With --bdsir: present-day sampling fraction ρ∈[0,1] (0 = ongoing serial epidemic).
+        #[arg(long = "bdsir-rho", default_value_t = 0.0)]
+        bdsir_rho: f64,
+        /// With --bdsir: rate of the Exponential prior on the root age (= epidemic origin).
+        #[arg(long = "bdsir-root-prior", default_value_t = 1.0)]
+        bdsir_root_prior: f64,
+        /// With --bdsir: move weight of the R_0 slide.
+        #[arg(long = "weight-bdsir-r0", default_value_t = 1.0)]
+        weight_bdsir_r0: f64,
+        /// With --bdsir: move weight of the δ slide.
+        #[arg(long = "weight-bdsir-delta", default_value_t = 1.0)]
+        weight_bdsir_delta: f64,
+        /// With --bdsir: move weight of the sampling-proportion (s) slide.
+        #[arg(long = "weight-bdsir-sampling-proportion", default_value_t = 1.0)]
+        weight_bdsir_sampling_proportion: f64,
+        /// With --bdsir --bdsir-sample-n: move weight of the population-size (N) slide.
+        #[arg(long = "weight-bdsir-n", default_value_t = 1.0)]
+        weight_bdsir_n: f64,
     },
 }
 
@@ -761,11 +802,14 @@ fn main() {
             fbd_removal_prob, weight_fbd_diversification, weight_fbd_turnover, weight_fbd_serial_rate, weight_fbd_sa,
             bdsky, bdsky_intervals, bdsky_change_times, bdsky_rho, bdsky_re_sd, bdsky_delta_prior, bdsky_root_prior,
             weight_bdsky_re, weight_bdsky_delta, weight_bdsky_sampling_proportion,
+            bdsir, bdsir_intervals, bdsir_population, bdsir_sample_n, bdsir_r0_mean, bdsir_r0_sd, bdsir_delta_prior,
+            bdsir_rho, bdsir_root_prior, weight_bdsir_r0, weight_bdsir_delta, weight_bdsir_sampling_proportion, weight_bdsir_n,
         } => {
+            use evolmoves::detm::DetMath; // ln(N) for the BDSIR nLogMean, bit-identical to TS Util.log
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
-            // …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2 derivation +
+            // --bdsir / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2 derivation +
             // move-forcing fire; the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky;
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1188,7 +1232,7 @@ fn main() {
                 // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
                     else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
-                    else if fbd { "fbd" } else if bdsky { "bdsky" } else { "coalescent" };
+                    else if fbd { "fbd" } else if bdsky { "bdsky" } else if bdsir { "bdsir" } else { "coalescent" };
                 // --bdsky-change-times "t1,t2,..." → Vec<f64> (empty ⇒ equidistant grid over --bdsky-intervals).
                 let bdsky_ct: Vec<f64> = bdsky_change_times.as_ref()
                     .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdsky-change-times: bad number {x:?}")))).collect())
@@ -1224,6 +1268,15 @@ fn main() {
                     bdsky_delta_prior, bdsky_root_prior, bdsky_slide_sigma: 0.3,
                     bdsky_initial_re: 1.0, bdsky_initial_delta: 1.0, bdsky_initial_s: 0.5, bdsky_condition_on_sampling: true,
                     bdsky_re_weight: weight_bdsky_re, bdsky_delta_weight: weight_bdsky_delta, bdsky_s_weight: weight_bdsky_sampling_proportion,
+                    // BDSIR: nLogMean=ln(N) (det-math, matching TS Util.log); nLogSd=1 / initial R_0=2/δ=1/s=0.5 /
+                    // σ=0.3 / conditionOnSampling=true are bdsirTerm defaults.  --bdsir-sample-n gate is DEFERRED-BY-NAME
+                    // (the sampleN N-draw path; the default sampleN=false is the shipped+gated config).
+                    bdsir_intervals, bdsir_rho, bdsir_population, bdsir_sample_n,
+                    bdsir_r0_log_mean: bdsir_r0_mean, bdsir_r0_log_sd: bdsir_r0_sd, bdsir_delta_prior,
+                    bdsir_n_log_mean: bdsir_population.dln(), bdsir_n_log_sd: 1.0, bdsir_root_prior, bdsir_slide_sigma: 0.3,
+                    bdsir_initial_r0: 2.0, bdsir_initial_delta: 1.0, bdsir_initial_s: 0.5,
+                    bdsir_r0_weight: weight_bdsir_r0, bdsir_delta_weight: weight_bdsir_delta,
+                    bdsir_s_weight: weight_bdsir_sampling_proportion, bdsir_n_weight: weight_bdsir_n,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS
