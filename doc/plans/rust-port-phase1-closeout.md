@@ -291,6 +291,23 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     `leaf_trait = (node,state-index)` reference wire, 29/29 suite).  DEFERRED-BY-NAME: `--trait-kind` (MASCO
     annotation-kind collision — MASCO isn't native yet); trait × a 2nd sampled prior family / `--bl-prior-rate` /
     Mode-2 (the #101 `trait_prior`-into-`engine_prior` fold — the §A5 header's standing deferral).
+    **★ N7 SEVENTEENTH SLICE — Mode-2 (dated time-tree) config-struct (sub-inc 1 of 2) SHIPPED (2026-10-17):** the
+    engine-side native config-struct for the dated time-tree (node ages + per-edge clock rates + explicit root;
+    branch lengths DERIVED B_n=ρ_n·(t_p−t_n)).  `NativeRunConfig` gains `#[serde(default)] mode2_json: String`
+    (Approach X — the engine's existing `parse_mode2_json(&str) -> Option<Mode2State>` seam; the big flat Mode2Wire
+    carries the TreePriorKind + per-prior params + clock config + ALL dated-move weights; `""` ⇒ None ⇒ Mode-1
+    byte-identical).  `run_mcmc_native` parses it into the `mode2` arg of `EngineState::new` (replacing the hardcoded
+    `None`); the two shims + the main.rs literal pass `String::new()`.  NO Mode-2 sampleInitial draw (the state is
+    warm-start-derived / passed-in; `EngineState::new`'s `derive_branch_lengths_into` re-derives lengths deterministically,
+    no rng).  Gated: engine-logsub §N7-Mode2 (the §29-foundation config — dated coalescent × strict clock,
+    nodeHeightSlide+timesScaling+upDown+neGibbs, state SEEDED both sides) == runMCMC **0.00e+0** (final node ages +
+    clock rates + Ne + derived BL + per-move logHR bit-identical).  **Sub-inc 2 (native binary) is NEXT:** the
+    warm-start DERIVATION (steps A–G: root pick → tip ages from --dates → postorder node ages → per-branch ρ=B/dur →
+    M/σ fit → strict exp(M) collapse → coalescent-interval Ne) ported to Rust + `--time-tree`/`--strict-clock`/
+    `--coalescent-ne`/`--clock-mean`/`--clock-sd`/`--dates` + the Mode-1-move forcing + the N9-mode2 gate — with the
+    CLI-default wire (constantCoalescentFixedNe ⇒ w_ne_gibbs=0, timeTreeMoves ⇒ w_root_height=1, UCLN default) and
+    the `logr`-sum canonicalization (ascending BranchKey — the #12/#109 ledger-reproducibility class).  Then the
+    tree-prior increments (Yule → … → the structured BDMM/MASCO/SEIR).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

@@ -7713,6 +7713,121 @@ describe('§29 (Mode-2 foundation) — coalescent×strict-clock dated chain == r
 });
 
 // ============================================================================
+
+// §N7 native config-struct — Mode-2 (dated time-tree) through engine_run_mcmc_native (the NativeRunConfig
+// `mode2_json` field).  The §29 foundation sibling via the ONE native payload: a dated coalescent × strict-clock
+// chain (nodeHeightSlide + timesScaling + upDown + neGibbs); branch lengths DERIVED (B_n=ρ_n·(t_p−t_n)).  The
+// Mode-2 state (node ages / clock rates / root / Ne) is SEEDED both sides (no warm-start derivation — that is the
+// native-binary N9 slice).  All Mode-1 builtins 0.  Final node ages / clock rates / Ne + derived BL + per-move
+// logHR bit-identical to runMCMC {constantCoalescentTerm, strictClockTerm, moves}.
+describe('§N7 native config-struct — engine_run_mcmc_native(--time-tree coalescent×strict) == runMCMC (Mode-2 foundation)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 909090, N = 40, NE0 = 1.0, M = 0.2, SIGMA = 0.5, D = 0.7, NE_RATE = 1.0;
+  const INDEL2: TKF92IndelParams = { lambda: 0.08, mu: 0.11, r: 0.37 };
+  const alphabet: Alphabet = ['0', '1'];
+  const mapping = createDummyAlphabetMapping(alphabet);
+  const rm = new DenseRateMatrix(mapping);
+  rm.setRate(0, 1, 0.5); rm.setRate(1, 0, 0.5); rm.setNegativeDiagonal();
+
+  test('dated coalescent×strict chain via config-struct matches runMCMC (final node ages / clock rates / Ne + BL)', async () => {
+    const h0: History = parseTreeAndMSA(
+      '((A:0.1,B:0.1)P:0.1,C:0.1)R;',
+      new Map<string, string>([['A', '01'], ['B', '01'], ['C', '01'], ['P', '**'], ['R', '**']]),
+      alphabet,
+    ).history;
+    const id = (name: string): number => h0.nodeName.nameToNode.get(name)!;
+    const P = id('P'), R = id('R');
+    const shared = Math.exp(M);
+    const nodeTimes = new Map<number, number>([...h0.nodeName.nodeToName.keys()].map(n => [n, n === P ? 0.3 : n === R ? 1.0 : 0]));
+    const clockRates = new Map([...h0.tree].map(bk => [bk, shared] as const));
+    const slots = new Map<string, StateSlot>([
+      ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+      ['tree.clockRates', clockRatesStateSlot(clockRates)],
+      ['tree.root', rootStateSlot(R)],
+      ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+    ]);
+    const moves: LogTargetTerm = {
+      name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+      operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+      sampleInitial: () => new Map<string, StateSlot>(),
+    };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL2 },
+      betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+      moveWeights: {
+        treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+        pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+      } as Record<string, number>,
+      resumeExtra: slots,
+      priorTerms: [constantCoalescentTerm({ neHyperRate: NE_RATE }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect(rec.length).toBe(N);
+
+    const { q, pi } = qFlatAndPi(rm);
+    const ntArr = [...nodeTimes.entries()].map(([n, t]) => [n, t]);
+    const crArr = [...clockRates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+    const mode2Json = JSON.stringify({
+      root: R, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+      clock_log_mean: M, clock_log_sd: SIGMA,
+      w_node_height: 1, w_times_scaling: 1, w_root_height: 0, w_up_down: 1, w_ne_gibbs: 1,
+      time_log_scale_bound: D, ud_log_scale_bound: D,
+    });
+    const cfg = {
+      lambda: INDEL2.lambda, mu: INDEL2.mu, r: INDEL2.r, seed: SEED, n: N,
+      w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+      indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+      has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+      has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+      gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+      branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+      trait_json: '', mode2_json: mode2Json,
+    };
+    const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_node_times: [number, number][] | null;
+      final_clock_rates: [number, number, number][] | null;
+      final_ne: number | null;
+    };
+    expect(out.trace.length).toBe(N);
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+    const codeCounts: Record<number, number> = {};
+    for (let i = 0; i < N; i++) {
+      codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      if (out.trace[i].accepted) nAcc++;
+    }
+    const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+    const tsClockRates = clockRatesFromState(result.finalExtra)!;
+    const tsNe = (result.finalExtra.get('coalescent.Ne') as { value: number[] }).value[0];
+    let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+    let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+    const neMismatch = out.final_ne !== tsNe ? 1 : 0;
+    let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+    // eslint-disable-next-line no-console
+    console.log(`[engine-native-mode2 foundation] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMis=${ntMismatch} crMis=${crMismatch} neMis=${neMismatch} blMis=${blMismatch}`);
+    expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+    expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(neMismatch).toBe(0); expect(blMismatch).toBe(0);
+    expect(nAcc).toBeGreaterThan(0);
+  });
+});
+
 // §29 (Mode-2 × indel CROSS-BLOCK) — a dated coalescent×strict-clock chain that ALSO samples the TKF92
 // indel rates (`--time-tree --sample-indel`), so TWO prior families are simultaneously nonzero:
 // engine_prior(indel) AND mode2(coalescent+clock).  This is the CROSS-BLOCK case the single-block §29 +

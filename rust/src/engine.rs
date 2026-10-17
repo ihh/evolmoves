@@ -22990,6 +22990,7 @@ pub fn run_mcmc_minimal(
         mixfrag: None,
         mixdom_term: None,
         trait_json: String::new(),
+        mode2_json: String::new(),
     })
 }
 
@@ -23111,6 +23112,12 @@ pub struct NativeRunConfig {
     // the 4 term-ops (exch 104 / freq 105 / rate 106 / indicatorFlip 107).  trait's sampleInitial draws no rng.
     #[serde(default)]
     pub trait_json: String,
+    // Mode-2 (dated time-tree) — the Mode2Wire JSON (node ages + per-edge clock rates + explicit root + the
+    // TreePriorKind + per-prior params + clock config + dated-move weights).  Carried as a string (the engine's
+    // existing `parse_mode2_json(&str) -> Option<Mode2State>` seam); "" ⇒ None ⇒ Mode-1 (byte-identical).  The
+    // dated moves + tree-prior param-ops ride INSIDE the wire; branch lengths are DERIVED (B_n=ρ_n·(t_p−t_n)).
+    #[serde(default)]
+    pub mode2_json: String,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -23150,6 +23157,8 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     };
     // MixDom: wire → resident via the shared conversion (ψ left empty; EngineState::new seeds it by SamplePaths).
     let mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
+    // Mode-2 (dated time-tree): parse the Mode2Wire JSON → Mode2State ("" ⇒ None ⇒ Mode-1 byte-identical).
+    let mode2 = parse_mode2_json(&cfg.mode2_json);
     let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
@@ -23162,7 +23171,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, 0.5, cfg.w_prune_graft,
         2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
         0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", &cfg.trait_json,
-        sub, gtr, gy94, obs_table, None, cfg.indel_off,
+        sub, gtr, gy94, obs_table, mode2, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
         mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, None,
@@ -23248,6 +23257,7 @@ pub fn run_mcmc_minimal_mix(
         mixfrag: None,
         mixdom_term: None,
         trait_json: String::new(),
+        mode2_json: String::new(),
     })
 }
 
