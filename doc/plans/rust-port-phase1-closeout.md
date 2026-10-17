@@ -32,7 +32,14 @@ e2e parity suite **[M, the gate — needs default-alignment + I4 input-pipeline 
 electric-monk gaps-as-missing (`87496357`), **I3 resume base-TKF92 skeleton** (`--checkpoint/--resume/--snapshot-interval`,
 `bf207ad3`; I3b deferred), **I7 score-msa** subcommand (`14af88cf`, 15/15 byte-for-byte vs the real TS CLI),
 **SimulateHistory** forward TKF92 simulator (`0ca86d4d`, `engine_simulate_history`, 6/6 byte-for-byte; single-class,
-mixture + maxSeqLength-arm deferred).  Both reachable single-chain silent-wrong-answers CLOSED.
+mixture + maxSeqLength-arm deferred), **loadModel** dense-model-JSON loader (`c4bb652f`, `engine_load_model_dense`,
+4/4 toBe-exact) + **ordered_edges** (`e698f620`, `parse_newick().ordered_edges` == TS tree-Set order, 4/4),
+**I7 posterior-predictive** subcommand (`053f42c6`, 9/9 native==TS byte-for-byte incl. `-o` .tsv+.html + the
+missing-file/empty-trace error contract; `simulate_history_capped` ports the maxSeqLength arm), and
+**I7 consensus-tree / MCC** subcommand (`f844b9b1`, `rust/src/consensus.rs`, 5/5 native==TS byte-for-byte incl.
+`-o` .nex/.nwk/.clades.tsv + error contract; annotated-Newick floats via `js_number_to_string(round-to-N)`).
+Both reachable single-chain silent-wrong-answers CLOSED; 3 standalone trace-analytics now native
+(score-msa + posterior-predictive + consensus-tree).
 
 **★ THE ANALYTICS/REPLICA TAIL IS AN INTERDEPENDENT WEB — the next-unlock dependency graph (2026-10-17):**
 Two forks (I2 replica, posterior-predictive) correctly DECLINED one-shot ports and mapped prerequisites —
@@ -46,11 +53,18 @@ normal for a deep dependency tree.  The SHARED-INFRA unlocks + what they gate:
   dual-use `engine_likelihood` change, I2's checkpoint-1, needs a full ~65-min β=1 backstop) → replica MC³ +
   marginal-likelihood/stepping-stone.  **bionjHistoryFromAlignedMSA driver** (NJ core ported) → model-finder +
   I4 warm-start/treeless input.
-- Then the leaf subcommands: posterior-predictive (loadModel + SimulateHistory + 4 MSA summary stats + K-loop +
-  quantiles + TSV; maxSeqLength-arm deferred), calibrate-weights (SimulateHistory + trace-ESS), model-finder
-  (loadModel + BioNJ + the coordinate-golden ML fitter + IC menu), MCC consensus-tree (moderate), MEA
-  consensus-alignment (HARD — beam lattice DP + degradation + backbone), NEXUS/BEAST import, FASTA read, B6
-  multifurcation reject.  I2 replica + I3b + marginal-likelihood are the betaPower-gated cluster (do last).
+- Then the leaf subcommands: posterior-predictive ✅ (`053f42c6`), MCC consensus-tree ✅ (`f844b9b1`).  REMAINING
+  leaf subcommands, each its own focused gated increment (all byte-matchable, none a rhythm-sized quick win):
+  **model-finder** (loadModel ✅ + **BioNJ** [`bionjHistoryFromAlignedMSA`, UNPORTED — shared with init/I4] + the
+  coordinate-golden ML fitter + IC menu; pure f64, byte-hazard = the golden-section/logSumExp op order);
+  **MEA consensus-alignment** (HARD — `buildColumnDAG`+`decodeConsensus` frontier-lattice beam DP + `decodeMEA`
+  escalation + `backboneConsensus`/`representativeSampleKeys` + the `--method fsa` `fsaConsensusFromTrace` +
+  `renderBaliPhyMAP`; byte-hazard = many Map-iteration/beam-tie-break #12 surfaces feeding the path pick);
+  **init** (full warm-start pipeline: BioNJ + Viterbi/AMAP sequence-annealing + NR distance fit — heaviest);
+  NEXUS/BEAST **import** (XML parse + builder-config); FASTA read; B6 multifurcation reject.  **calibrate-weights**
+  (SimulateHistory ✅ + trace-ESS + a grid search that RUNS chains → needs the N7 config bulk) and **I2 replica +
+  I3b + marginal-likelihood** are the betaPower-gated / chain-running cluster (do last).  Recommended next:
+  BioNJ → model-finder (shared unlock, fewest #12 hazards), then MEA consensus-alignment.
 - **Fork reliability degrades after ~8 delegations in a session** (a no-op mis-fire + a "fork-delegation limit"
   signal) — continuation should port `loadModel` inline or in a fresh session, then the leaf subcommands on top.
 **Maximal scope (literal "all of TS ported"):** + I4 warm-start **[L]** + I3 resume **[L]** + I2 replica/
