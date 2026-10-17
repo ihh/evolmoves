@@ -21,10 +21,17 @@ re-mapped what remains for Phase-1 "port complete, ready for perf".  Headline fi
 
 **Minimal critical path ("core single-chain native CLI byte-for-byte", the defensible exit):**
 (1) ✅ B5 doc retire + ✅ `strip_newick_metadata` bracket fix (2026-10-17, `55f17261`); (2) N5+N7 the
-remaining single-chain flag buckets (excl. the DROPPED dynfield family) **[L]**; (3) io gaps-as-missing
-IUPAC decoder → N6 validateComposition + electric-monk ingest + kappa-max **[M, REAL]**; (4) FASTA read +
-generic leaf-annotations **[L]**; (5) **I1-WIRE** runner→binary trace/ESS emission **[L]**; (6) B1 burnIn>0
-adaptation (rides I1-WIRE) **[M, REAL]**; (7) the honest native-vs-TS-CLI e2e parity suite **[M, the gate]**.
+remaining single-chain flag buckets (excl. the DROPPED dynfield family) **[L]**; (3) ✅ io gaps-as-missing
+IUPAC decoder + electric-monk ingest (2026-10-17, `87496357`) — the N6 exclusivity SUBSET is already
+faithfully ad-hoc-guarded natively (die+exit-1, no panic); `--indel-kappa-max`/`--indel-rate-prior-mean`
+are non-default-only guards, deferred-by-name; (4) FASTA read + generic leaf-annotations **[L]**;
+(5) ✅ **I1-WIRE** runner→binary trace emission (`--trace/--thinning/--burn-in`, 2026-10-17, `fe3af861`);
+(6) B1 burnIn>0 adaptation (rides I1-WIRE) **[M, REAL, deferred-by-name]**; (7) the honest native-vs-TS-CLI
+e2e parity suite **[M, the gate — needs default-alignment + I4 input-pipeline match]**.
+**★ LANDED SINCE THE AUDIT (2026-10-17):** B5-retire + stripNewickMetadata (`55f17261`), I1-WIRE (`fe3af861`),
+electric-monk gaps-as-missing (`87496357`), **I3 resume base-TKF92 skeleton** (`--checkpoint/--resume/--snapshot-interval`,
+`bf207ad3`; I3b = per-op moveState + extra-slot codec + --gtr adapting resume + TS-exact sha256 manifestDigest +
+periodic snapshot-interval, deferred-by-name).  Both reachable single-chain silent-wrong-answers CLOSED.
 **Maximal scope (literal "all of TS ported"):** + I4 warm-start **[L]** + I3 resume **[L]** + I2 replica/
 multi-family **[XL]** + I7 analytics (7 subcommands) **[XL]** + NEXUS/BEAST import **[M]** + B6 multifurcation
 reject **[S]**.  Honest sizing: the minimal path is a multi-piece program (each L/M lands as its own
