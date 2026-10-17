@@ -1540,6 +1540,42 @@ pub fn engine_parse_tree_and_msa(newick: &str, rows_json: &str, alphabet_json: &
     }
 }
 
+/// §I7 forward TKF92 simulator (`crate::simulator::simulate_history`, port of `ts/simulator.ts`
+/// `SimulateHistory`) — draws a random history under the TKF92 prior, bit-identical to TS on the SAME
+/// MT19937 seed.  `edges_json` = `[[lo,hi],…]` in the TS `tree` Set iteration order (so the BFS branch
+/// visit order — hence the rng draw order — matches TS); `bl_json` = `[[lo,hi,len],…]`; `q`/`pi` the
+/// (reversible, single-class) substitution generator row-major + its stationary.  Returns a serialized
+/// `HistoryData` (canonical-sorted) or `{"err":…}`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_simulate_history(
+    edges_json: &str,
+    bl_json: &str,
+    root: u32,
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    q: &[f64],
+    pi: &[f64],
+    seed: u32,
+) -> String {
+    let edges: Vec<[crate::tree::Node; 2]> = match serde_json::from_str(edges_json) {
+        Ok(e) => e,
+        Err(e) => return format!("{{\"err\":\"edges_json: {e}\"}}"),
+    };
+    let bl_vec: Vec<(crate::tree::Node, crate::tree::Node, f64)> = match serde_json::from_str(bl_json) {
+        Ok(b) => b,
+        Err(e) => return format!("{{\"err\":\"bl_json: {e}\"}}"),
+    };
+    let mut bl: rustc_hash::FxHashMap<crate::tree::BranchKey, f64> = rustc_hash::FxHashMap::default();
+    for (a, b, l) in &bl_vec {
+        bl.insert(crate::tree::make_branch_key(*a, *b), *l);
+    }
+    let mut rng = crate::rng::MersenneTwister::new(seed);
+    let hd = crate::simulator::simulate_history(&mut rng, &edges, &bl, root as crate::tree::Node, lambda, mu, r, q, pi);
+    serde_json::to_string(&hd).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
+}
+
 /// N2 (native-CLI output): a `HistoryData` + id→name table → a Stockholm string
 /// (`crate::engine::history_to_stockholm`, port of `historyToStockholm`) — the native binary's output
 /// writer.  `names_json` = JSON `[name,...]` indexed by node id (empty string ⇒ `Node{i}`); `gap`/`wild`

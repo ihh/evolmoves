@@ -59,6 +59,7 @@ pub mod raser;
 pub mod rng;
 pub mod runner;
 pub mod sequence;
+pub mod simulator;
 pub mod smide;
 pub mod smide_probspace;
 pub mod stockholm_annotations;
