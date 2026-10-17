@@ -302,6 +302,71 @@ fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<
     msa
 }
 
+// --- §I1-WIRE trace diagnostics: ports of ts/diagnostics.ts treeHeight / totalTreeLength /
+// totalAlignmentLength, for the native binary's `--trace` TSV (the per-thinned-sample rows). ---
+
+/// Port of `ts/diagnostics.ts treeHeight`: the longest WEIGHTED root-to-leaf path, BFS from the root
+/// (= `Math.max(...nodes)`, the max node id = `canonical_root`), undirected adjacency, per-edge length
+/// `branchLength.get(bk) || 0`.  Order-independent (a tree ⇒ each node has a unique distance from root),
+/// so the FxHashMap/FxHashSet iteration order does not affect the result.
+fn trace_tree_height(h: &History) -> f64 {
+    let nodes = get_tree_nodes(&h.tree);
+    if nodes.is_empty() {
+        return 0.0;
+    }
+    let root = *nodes.iter().max().unwrap(); // TS `Math.max(...nodes)`
+    let mut adj: FxHashMap<Node, Vec<(Node, f64)>> = FxHashMap::default();
+    for &bk in h.tree.iter() {
+        let (u, v) = parse_branch(bk);
+        let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        adj.entry(u).or_default().push((v, len));
+        adj.entry(v).or_default().push((u, len));
+    }
+    let mut max_dist = 0.0f64;
+    let mut visited: FxHashSet<Node> = FxHashSet::default();
+    let mut queue: std::collections::VecDeque<(Node, f64)> = std::collections::VecDeque::new();
+    visited.insert(root);
+    queue.push_back((root, 0.0));
+    while let Some((node, dist)) = queue.pop_front() {
+        if dist > max_dist {
+            max_dist = dist;
+        }
+        if let Some(neigh) = adj.get(&node) {
+            for &(nb, len) in neigh {
+                if visited.insert(nb) {
+                    queue.push_back((nb, dist + len));
+                }
+            }
+        }
+    }
+    max_dist
+}
+
+/// Port of `ts/diagnostics.ts totalTreeLength`: the sum of all branch lengths.  Summed in CANONICAL
+/// ascending-BranchKey order (deterministic + ledger-reproducible — the #12 discipline), so the native
+/// trace is build-order-independent and native == wasm bit-for-bit.  (TS sums in `branchLength` Map
+/// insertion order; a byte-match to the TS CLI trace would need TS canonicalised too — a capstone item.)
+fn trace_total_tree_length(h: &History) -> f64 {
+    let mut keys: Vec<BranchKey> = h.branch_length.keys().copied().collect();
+    keys.sort_unstable();
+    let mut total = 0.0f64;
+    for bk in keys {
+        total += h.branch_length[&bk];
+    }
+    total
+}
+
+/// Port of `ts/diagnostics.ts totalAlignmentLength`: the number of MSA columns = `BuildMSA(history).length`.
+fn trace_alignment_length(h: &History) -> usize {
+    if h.tree.is_empty() {
+        return 0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    build_msa(h, root, &dir, &post).len()
+}
+
 /// Port of `ts/tree.ts` `SubtreeRoot`: BFS down from `root`, the FIRST column-present
 /// node reached — the read-out node for the column's induced subtree (reversible-Q
 /// root-independence holds within it).  `present` is the column's node set.
@@ -18411,6 +18476,14 @@ pub struct MoveChainOut {
     /// §I1 R3 — the thinned post-burn-in sampled-History snapshots (TS `result.sampledHistories`), in
     /// thinned-record order.  Empty unless `record_sampled` (x5_json) is on ⇒ byte-identical by default.
     pub sampled_histories: Vec<HistoryRecord>,
+    /// §I1-WIRE — per-thinned-post-burn-in-sample trace rows for the native `--trace` TSV (parallel to
+    /// `log_likelihood_thinned`): the 0-based iteration index, treeHeight, totalTreeLength, alignmentLength
+    /// (TS `onThinnedSample`→`writeTraceRow(it+1, ll, treeHeight, totalTreeLength, alignmentLength, 0,0,0)`).
+    /// Empty unless `record_sampled` ⇒ byte-neutral by default.
+    pub thinned_iters: Vec<usize>,
+    pub thinned_tree_height: Vec<f64>,
+    pub thinned_total_tree_length: Vec<f64>,
+    pub thinned_alignment_length: Vec<usize>,
     /// §I1 R4 — `lengthCapRejections` (TS `result.lengthCapRejections` = iters where the raw MH accept was
     /// flipped to reject by the length cap; counted via the respects_length_cap thread-local — always on,
     /// free), + the per-iteration move-type (builtin code / term-op code) and accept flag (TS
@@ -23958,6 +24031,9 @@ pub fn run_mcmc_minimal(
         mixdom_term: None,
         trait_json: String::new(),
         mode2_json: String::new(),
+        record_trace: false, // §I1-WIRE — legacy wrapper: no trace (byte-neutral)
+        thinning: 1,
+        burn_in: 0,
     })
 }
 
@@ -24085,6 +24161,16 @@ pub struct NativeRunConfig {
     // dated moves + tree-prior param-ops ride INSIDE the wire; branch lengths are DERIVED (B_n=ρ_n·(t_p−t_n)).
     #[serde(default)]
     pub mode2_json: String,
+    // §I1-WIRE — native `--trace` recording config.  record_trace turns on the runner's sampled-history
+    // recording (+ the per-thinned-sample trace diagnostics: iter/treeHeight/totalTreeLength/alignmentLength);
+    // thinning/burn_in match TS `config.thinning ?? 1` / `config.burnIn ?? 0` (iterations).  ALL default
+    // (false, 1, 0) ⇒ no recording ⇒ byte-identical to the pre-trace native path.
+    #[serde(default)]
+    pub record_trace: bool,
+    #[serde(default = "x5_one_usize")]
+    pub thinning: usize,
+    #[serde(default)]
+    pub burn_in: usize,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -24143,6 +24229,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
         mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, None,
     );
+    // §I1-WIRE — native --trace recording config (default false/1/0 ⇒ byte-identical to the pre-trace path).
+    s.thinning = cfg.thinning.max(1);
+    s.burn_in_iters = cfg.burn_in;
+    s.record_sampled = cfg.record_trace;
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
     if cfg.has_gamma {
@@ -24274,6 +24364,9 @@ pub fn run_mcmc_minimal_mix(
         mixdom_term: None,
         trait_json: String::new(),
         mode2_json: String::new(),
+        record_trace: false, // §I1-WIRE — legacy wrapper: no trace (byte-neutral)
+        thinning: 1,
+        burn_in: 0,
     })
 }
 
@@ -24331,6 +24424,13 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let mut log_prior_thinned: Vec<f64> = Vec::new();
     let mut burn_in_records: usize = 0;
     let mut sampled_histories: Vec<HistoryRecord> = Vec::new(); // §I1 R3 (empty unless record_sampled)
+    // §I1-WIRE — per-thinned-post-burn-in-sample trace diagnostics for the native `--trace` TSV: the 0-based
+    // iteration index + treeHeight/totalTreeLength/alignmentLength (TS onThinnedSample → writeTraceRow).
+    // Populated under the SAME `record_sampled` gate ⇒ empty by default ⇒ byte-neutral.
+    let mut thinned_iters: Vec<usize> = Vec::new();
+    let mut thinned_tree_height: Vec<f64> = Vec::new();
+    let mut thinned_total_tree_length: Vec<f64> = Vec::new();
+    let mut thinned_alignment_length: Vec<usize> = Vec::new();
     // §I1 R8 — per-sampled-history seqLen Σ/max (parallel to sampled_histories; TS trace.totalSeqLength/maxSeqLength).
     let mut total_seq_length: Vec<usize> = Vec::new();
     let mut max_seq_length: Vec<usize> = Vec::new();
@@ -24378,6 +24478,12 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                     // §I1 R8 — per-sampled-history seqLen Σ/max over ALL nodes (integer ⇒ order-independent).
                     total_seq_length.push(s.history.seq_len.values().map(|&v| v as usize).sum());
                     max_seq_length.push(s.history.seq_len.values().map(|&v| v as usize).max().unwrap_or(0));
+                    // §I1-WIRE — the native --trace row diagnostics (TS onThinnedSample passes `iter`; the row
+                    // uses `iter+1`).  treeHeight/totalTreeLength/alignmentLength of THIS thinned post-burn-in history.
+                    thinned_iters.push(iter);
+                    thinned_tree_height.push(trace_tree_height(&s.history));
+                    thinned_total_tree_length.push(trace_total_tree_length(&s.history));
+                    thinned_alignment_length.push(trace_alignment_length(&s.history));
                 }
                 // §I1 R5b — the parallel structure signature (TS sampledHistories feeding the structure ESS),
                 // pushed BEFORE the ESS check so it includes the current thinned sample (TS pushes
@@ -24514,12 +24620,43 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_diagnostics_tree_height_and_total_length() {
+        use crate::tree::make_branch_key;
+        // Tree ((A=0,B=1)P=2,C=3)R=4; branch lengths A-P=1, B-P=2, P-R=0.5, C-R=1.5.
+        let mut tree = Tree::default();
+        for (a, b) in [(0u32, 2u32), (1, 2), (2, 4), (3, 4)] {
+            tree.insert(make_branch_key(a, b));
+        }
+        let mut bl: FxHashMap<BranchKey, f64> = FxHashMap::default();
+        bl.insert(make_branch_key(0, 2), 1.0);
+        bl.insert(make_branch_key(1, 2), 2.0);
+        bl.insert(make_branch_key(2, 4), 0.5);
+        bl.insert(make_branch_key(3, 4), 1.5);
+        let h = History {
+            tree,
+            branch_length: bl,
+            seq_len: FxHashMap::default(),
+            seqs: FxHashMap::default(),
+            pairwise: FxHashMap::default(),
+        };
+        // totalTreeLength = 1 + 2 + 0.5 + 1.5 = 5.0 (exact; canonical sorted-key sum).
+        assert_eq!(trace_total_tree_length(&h), 5.0);
+        // treeHeight: root = max id = 4 (R); longest weighted path R→P→B = 0.5 + 2.0 = 2.5.
+        assert_eq!(trace_tree_height(&h), 2.5);
+        // Empty tree ⇒ 0 (TS guard).
+        let empty = History { tree: Tree::default(), branch_length: FxHashMap::default(), seq_len: FxHashMap::default(), seqs: FxHashMap::default(), pairwise: FxHashMap::default() };
+        assert_eq!(trace_tree_height(&empty), 0.0);
+        assert_eq!(trace_total_tree_length(&empty), 0.0);
+        assert_eq!(trace_alignment_length(&empty), 0);
+    }
 
     #[test]
     fn draw_categorical_log_convention() {

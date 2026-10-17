@@ -38,6 +38,16 @@ enum Cmd {
         /// RNG seed.
         #[arg(short, long, default_value_t = 42)]
         seed: u32,
+        /// Write per-iteration (thinned, post-burn-in) trace to a TSV file (iteration, log_likelihood,
+        /// tree_height, total_tree_length, alignment_length, tree_distance, alignment_distance, wall_clock_ms).
+        #[arg(long = "trace")]
+        trace: Option<String>,
+        /// Record a thinned trace sample every N iterations (TS `--thinning`, default 10).
+        #[arg(short = 't', long = "thinning", default_value_t = 10)]
+        thinning: usize,
+        /// Discard the first N iterations' thinned records as burn-in (TS `--burn-in`, default 0).
+        #[arg(short = 'b', long = "burn-in", default_value_t = 0)]
+        burn_in: usize,
         /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein).
         #[arg(short = 'm', long, default_value = "jc69")]
         model: String,
@@ -983,7 +993,7 @@ fn main() {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Mcmc {
-            input, output, iterations, seed, model,
+            input, output, iterations, seed, model, trace, thinning, burn_in,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
@@ -1786,10 +1796,33 @@ fn main() {
                 mixdom_term: mixdom_wire,
                 trait_json,
                 mode2_json,
+                // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).
+                record_trace: trace.is_some(),
+                thinning,
+                burn_in,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
             fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+            // §I1-WIRE — emit the trace TSV (TS writeTraceHeader + per-thinned-post-burn-in writeTraceRow:
+            // `iteration=iter+1, log_likelihood, tree_height, total_tree_length, alignment_length, 0, 0, 0`).
+            // Floats formatted as JS `String(num)` (= Rust `{}` in the branch-length range the values inhabit),
+            // matching the TS CLI's `[...].join('\t')`; tree_distance/alignment_distance/wall_clock_ms are 0.
+            if let Some(trace_path) = trace {
+                let mut t = String::new();
+                t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
+                for i in 0..out.thinned_iters.len() {
+                    t.push_str(&format!(
+                        "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
+                        out.thinned_iters[i] + 1,
+                        out.log_likelihood_thinned[i],
+                        out.thinned_tree_height[i],
+                        out.thinned_total_tree_length[i],
+                        out.thinned_alignment_length[i],
+                    ));
+                }
+                fs::write(&trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
+            }
         }
     }
 }

@@ -10,7 +10,8 @@
  * bit-identity check (different build targets).  Skips cleanly if the native binary isn't built.
  */
 import '../wasm/node-preload';
-import { parseTreeAndMSA } from '../history';
+import { parseTreeAndMSA, parseStockholm } from '../history';
+import { treeHeight, totalTreeLength, totalAlignmentLength } from '../diagnostics';
 import { GetTreeNodes, parseBranch, canonicalRoot } from '../tree';
 import { foregroundBranchSet } from '../substmodels/branch-omega';
 import { resolveClades } from '../timetree/monophyly';
@@ -316,6 +317,72 @@ describe('N-stripmeta: native binary strips [&…] newick metadata (bracketed tr
       expect(outBracketed).toBe(outClean);           // strip ⇒ same clean tree ⇒ identical chain + output
       expect(outClean).toContain('# STOCKHOLM 1.0');  // sanity: a real run happened
     });
+  });
+});
+
+// N-trace (I1-WIRE): the native binary's `--trace` TSV emission == the engine's thinned recording.  Two
+// assertions: (1) native `--trace` output == a reference TSV built from engine_run_mcmc_native (the SAME
+// run_mcmc_native path, via wasm) with record_trace, BYTE-FOR-BYTE — validates the native TSV emission +
+// the float formatting (Rust `{}` == JS `String(num)`); (2) a direct TS cross-check that the engine's
+// per-sample treeHeight/totalTreeLength/alignmentLength == the TS diagnostics fns on the native FINAL
+// history (parsed from -o), tying the Rust stat ports to ts/diagnostics.  Covers thin + burn-in.
+describe('N-trace (I1-WIRE): native --trace TSV == engine thinned recording', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ready = !!(mod && mod.engine_run_mcmc_native && mod.engine_parse_tree_and_msa) && existsSync(BIN);
+  (ready ? describe : describe.skip)(`native + wasm present (${existsSync(BIN) ? 'bin ok' : 'NO BIN'})`, () => {
+    const NTR = [
+      { name: 'DNA-4 jc69 (thin=10,burn=0)', newick: '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;',
+        rows: [['A', 'ACGTACGT'], ['B', 'ACGTACGA'], ['C', 'AGGTACGT'], ['D', 'ACGTTCGT']] as [string, string][], n: 60, seed: 4242, thin: 10, burn: 0 },
+      { name: 'DNA-4 jc69 (thin=5,burn=20)', newick: '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;',
+        rows: [['A', 'ACGTACGT'], ['B', 'ACGTACGA'], ['C', 'AGGTACGT'], ['D', 'ACGTTCGT']] as [string, string][], n: 60, seed: 99, thin: 5, burn: 20 },
+    ];
+    for (const c of NTR) {
+      test(c.name, () => {
+        const { q, pi } = resolveModel(mod!, 'jc69');
+        const dir = mkdtempSync(join(tmpdir(), 'evm-ntr-'));
+        const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), tracePath = join(dir, 'trace.tsv');
+        writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${c.newick}\n${c.rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+        // Explicit move weights so the native defaults (scale=2/slide=3/…) match the reference cfg (all 1);
+        // the flag→cfg mapping is scale→tree_scale, slide→branch_slide, branch→align_branch, node→align_node,
+        // align→align_subtree, spr→prune_graft, spra-pendant-mtm→reattach_mtm.
+        execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', String(c.n), '--seed', String(c.seed),
+          '--trace', tracePath, '--thinning', String(c.thin), '--burn-in', String(c.burn),
+          '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '1', '--weight-align', '1', '--weight-spr', '1', '--weight-spra-pendant-mtm', '1']);
+        const nativeTrace = readFileSync(tracePath, 'utf8');
+
+        // Reference: the SAME run via engine_run_mcmc_native (wasm) with record_trace ⇒ the thinned stat arrays.
+        const histJson = mod!.engine_parse_tree_and_msa!(c.newick, JSON.stringify(c.rows), JSON.stringify(DNA), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: c.seed, n: c.n,
+          w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 1, w_align_node: 1, w_align_subtree: 1, w_prune_graft: 1, w_reattach_mtm: 1,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+          trait_json: '', mode2_json: '', record_trace: true, thinning: c.thin, burn_in: c.burn,
+        };
+        const out = JSON.parse(mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg))) as {
+          thinned_iters: number[]; log_likelihood_thinned: number[]; thinned_tree_height: number[];
+          thinned_total_tree_length: number[]; thinned_alignment_length: number[];
+        };
+        let ref = 'iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n';
+        for (let i = 0; i < out.thinned_iters.length; i++) {
+          ref += [out.thinned_iters[i] + 1, out.log_likelihood_thinned[i], out.thinned_tree_height[i], out.thinned_total_tree_length[i], out.thinned_alignment_length[i], 0, 0, 0].join('\t') + '\n';
+        }
+        expect(nativeTrace).toBe(ref);               // two-hop: native TSV == engine thinned recording, byte-for-byte (validates the Rust `{}` float formatting == JS String)
+        expect(out.thinned_iters.length).toBeGreaterThan(0);
+
+        // Direct TS cross-check: the native FINAL history (out.sto) under ts/diagnostics == the LAST trace row
+        // (n is a multiple of thin ⇒ the last thinned sample IS the final history).
+        const h = parseStockholm(readFileSync(stoOut, 'utf8'), DNA).history;
+        const last = out.thinned_iters.length - 1;
+        expect(String(treeHeight(h))).toBe(String(out.thinned_tree_height[last]));     // float max (order-independent) ⇒ exact
+        expect(totalAlignmentLength(h)).toBe(out.thinned_alignment_length[last]);       // integer column count
+        expect(totalTreeLength(h)).toBeCloseTo(out.thinned_total_tree_length[last], 9); // sum: TS Map-order vs Rust canonical ⇒ ~ULP
+      });
+    }
   });
 });
 
