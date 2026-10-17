@@ -24034,6 +24034,8 @@ pub fn run_mcmc_minimal(
         record_trace: false, // §I1-WIRE — legacy wrapper: no trace (byte-neutral)
         thinning: 1,
         burn_in: 0,
+        gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
+        alphabet: Vec::new(),
     })
 }
 
@@ -24171,6 +24173,18 @@ pub struct NativeRunConfig {
     pub thinning: usize,
     #[serde(default)]
     pub burn_in: usize,
+    // §A2 Electric-Monk GAPS-AS-MISSING: the leaf observations carry the extended-alphabet WILDCARD index
+    // (= A = pi.len()) at gap positions (a fully-ambiguous / missing-data residue).  `run_mcmc_native` builds
+    // the matching CSR `ObsTable` (idx A → {0..A-1}; idx o<A → {o}) so the Felsenstein peel lights all base
+    // states for a gap.  Single-class only (aug_dim=A); a rate mixture (+Γ/+I) is refused upstream (main.rs).
+    // Default false ⇒ empty ObsTable ⇒ byte-identical to the pre-EM native path.
+    #[serde(default)]
+    pub gaps_as_missing: bool,
+    // The BASE alphabet tokens (single-char DNA/protein or codon strings) — needed by `gaps_as_missing` to
+    // build the IUPAC `obs_expansion_table_csr` (the full extended-alphabet expansion).  Empty by default
+    // (only consulted when `gaps_as_missing`); so a non-EM native/wasm run is byte-identical.
+    #[serde(default)]
+    pub alphabet: Vec<String>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -24212,7 +24226,18 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
     // Mode-2 (dated time-tree): parse the Mode2Wire JSON → Mode2State ("" ⇒ None ⇒ Mode-1 byte-identical).
     let mode2 = parse_mode2_json(&cfg.mode2_json);
-    let obs_table = ObsTable { offsets: Vec::new(), flat: Vec::new() };
+    // §A2 Electric-Monk gaps-as-missing: the FULL IUPAC CSR obs-table (the §27b `obs_expansion_table_csr`,
+    // byte-identical to TS `obsExpansionTableCSR`): each extended observed index (base symbol / IUPAC
+    // degenerate code / the full-wildcard 'N'/'X') lights its base-state set, so a gap-as-missing leaf
+    // residue (= ext.wildcard_index, e.g. DNA 'N' = 14) lights ALL base states (missing data = flat CLV).
+    // Built from the BASE alphabet (threaded in `cfg.alphabet`).  Off ⇒ empty ⇒ the legacy identity fallback
+    // (byte-identical to the pre-EM native path).
+    let obs_table = if cfg.gaps_as_missing {
+        let (offsets, flat) = crate::iupac::obs_expansion_table_csr(&cfg.alphabet);
+        ObsTable { offsets, flat }
+    } else {
+        ObsTable { offsets: Vec::new(), flat: Vec::new() }
+    };
     let indel = if cfg.indel_prior_h > 0.0 {
         Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
     } else {
@@ -24367,6 +24392,8 @@ pub fn run_mcmc_minimal_mix(
         record_trace: false, // §I1-WIRE — legacy wrapper: no trace (byte-neutral)
         thinning: 1,
         burn_in: 0,
+        gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
+        alphabet: Vec::new(),
     })
 }
 

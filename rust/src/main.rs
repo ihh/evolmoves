@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
 use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire, TreePriorCliParams};
 use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
-use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
+use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa, parse_tree_and_msa_fixed_gaps_as_missing};
 use std::fs;
 use std::process::exit;
 
@@ -1051,7 +1051,14 @@ fn main() {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
-            let parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
+            // §A2 Electric Monk: a fixed, gaps-as-missing alignment — gaps are a fully-ambiguous (missing-data)
+            // residue, every leaf present in every column, rectangular (TS build-run.ts fixedAlignmentHistory +
+            // decodeResidue gapsAsMissing).  Else the ordinary gaps-as-absent / statistical-alignment parse.
+            let parsed = if electric_monk {
+                parse_tree_and_msa_fixed_gaps_as_missing(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+            } else {
+                parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+            };
             // Move weights from the CLI (TS defaults: scale 2 / slide 3 / branch 3 / node 3 / align 5 /
             // spr 0 / reattachMtm 4).  TKF92 indel λ=0.05, μ=0.06, r=0.4 (the exact TS default indel rates
             // for a built-in model are reconciled in the full N7 config port).
@@ -1143,6 +1150,13 @@ fn main() {
             // C-mixture) carry their own class structure ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
             if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom) && (has_gamma || invariable) {
                 die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture / --mixdom carry their own class structure — incompatible with --gamma / --invariable".into());
+            }
+            // §A2 Electric-Monk gaps-as-missing uses a SINGLE-CLASS wildcard obs-table (idx A → {0..A-1},
+            // aug_dim=A).  A rate mixture (+Γ/+I) or any multi-class substitution owner needs the C·A
+            // expansion (a named follow-up), so refuse the compose rather than silently mis-light the peel.
+            // (Base model + --gtr are single-class ⇒ allowed — the common fixed-alignment case.)
+            if electric_monk && (has_gamma || invariable || sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom) {
+                die("--electric-monk gaps-as-missing composes with a SINGLE-CLASS substitution model only (base / --gtr) in the native binary; --gamma / --invariable / the per-column & profile-mixture owners need the C·A wildcard expansion (deferred-by-name).".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -1800,6 +1814,9 @@ fn main() {
                 record_trace: trace.is_some(),
                 thinning,
                 burn_in,
+                // §A2 Electric-Monk gaps-as-missing ⇒ run_mcmc_native builds the IUPAC obs-table from `alphabet`.
+                gaps_as_missing: electric_monk,
+                alphabet: alphabet.clone(),
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

@@ -90,6 +90,118 @@ fn is_gap_token(t: &str, gap_char: char) -> bool {
     it.next() == Some(gap_char) && it.next().is_none()
 }
 
+/// §A2 Electric-Monk GAPS-AS-MISSING fixed-alignment parse — port of `ts/evolbrew/build-run.ts`
+/// `fixedAlignmentHistory` + the `decodeResidue(..., gapsAsMissing=true)` ingest (`ts/iupac.ts:175`).
+/// Under `--electric-monk` a gap is NOT an absence/indel but a FULLY-AMBIGUOUS (missing-data) residue =
+/// the extended-alphabet WILDCARD index (`= alphabet.len()`, all base symbols lit via the engine's CSR
+/// `ObsTable`), so every leaf is PRESENT in every column, the alignment is gap-free/rectangular, and the
+/// Felsenstein peel spans the whole tree at every column (BEAST/RevBayes semantics).  The History is the
+/// trivial rectangular block: every node present in every column at position=col ⇒ `seqLen = width` for ALL
+/// nodes + identity pairwise `[[0,0],…,[W-1,W-1]]` on every branch (`build-run.ts:82-97`).  The matching
+/// wildcard `ObsTable` (idx A → {0..A-1}) is built in `run_mcmc_native` under `cfg.gaps_as_missing`.
+///
+/// Preconditions (TS `assertRectangularFixedAlignment` + `fixedAlignmentHistory`): every observed row the
+/// SAME token width (ragged ⇒ clean error); every LEAF (degree-1 node) must carry a row.  Single-char
+/// alphabet only (tw=1) in v1 — a codon/gapped-codon fixed alignment is a later increment.
+pub fn parse_tree_and_msa_fixed_gaps_as_missing(
+    newick: &str,
+    rows: &[(String, String)],
+    alphabet: &[String],
+    gap_char: char,
+) -> Result<ParsedTreeMsa, String> {
+    let parsed = parse_newick(newick);
+    let tree = parsed.tree;
+    let node_names = parsed.node_names;
+    let tw = fixed_token_width(alphabet)?;
+    if tw != 1 {
+        return Err("--electric-monk gaps-as-missing: multi-char (codon) fixed alignments are a later increment".into());
+    }
+    // The EXTENDED observed alphabet (base + IUPAC degenerate codes + the full-wildcard symbol) — a gap
+    // decodes to `ext.wildcard_index` (the extended-alphabet index, e.g. DNA 'N' = 14, NOT base.len()=4), so
+    // the seqs carry the SAME indices TS `parseTreeAndMSA` emits under `decodeResidue(gapsAsMissing=true)`;
+    // the engine's matching CSR obs-table (`obs_expansion_table_csr`, built in `run_mcmc_native` from the
+    // alphabet) lights the base states for each extended index.  Port of `ts/iupac.ts` (§27b-validated).
+    let ext = crate::iupac::extended_observed_alphabet(alphabet);
+
+    let mut name_to_id: FxHashMap<&str, Node> = FxHashMap::default();
+    for (id, name) in node_names.iter().enumerate() {
+        name_to_id.insert(name.as_str(), id as Node);
+    }
+    // node_rows for rows whose name IS a tree node (input order).
+    let mut node_rows: Vec<(Node, &str)> = Vec::new();
+    for (name, row) in rows {
+        if let Some(&id) = name_to_id.get(name.as_str()) {
+            node_rows.push((id, row.as_str()));
+        }
+    }
+    // Decode each row to a FULL-LENGTH sequence: gap → wildcard, known residue → index, unknown (lenient)
+    // → wildcard (matches decodeResidue's lenient default).  No position is dropped ⇒ every row length = W.
+    let mut width: Option<usize> = None;
+    let mut seqs_by_node: FxHashMap<Node, Vec<u32>> = FxHashMap::default();
+    for (node, row) in &node_rows {
+        let toks = tokenize_fixed_width(row, tw, gap_char)?;
+        match width {
+            None => width = Some(toks.len()),
+            Some(w) if toks.len() != w => {
+                return Err(format!(
+                    "Fixed-alignment mode requires a rectangular alignment — every row the same length — \
+                     but the input rows differ in length ({w} vs {}). Provide a fixed MSA with all rows \
+                     (including gaps) equal length, or drop --electric-monk to co-sample the alignment.",
+                    toks.len()
+                ));
+            }
+            _ => {}
+        }
+        let mut seq: Vec<u32> = Vec::with_capacity(toks.len());
+        for t in &toks {
+            // decodeResidue(gapsAsMissing=true): gap → ext.wildcard_index, known base/IUPAC → its extended
+            // index, unknown → wildcard (lenient).  Every position decodes to a residue ⇒ full-length W.
+            let idx = crate::iupac::decode_residue(t, &ext, crate::iupac::InputTolerance::Lenient, true)?;
+            seq.push(idx as u32);
+        }
+        seqs_by_node.insert(*node, seq);
+    }
+    let width = width.unwrap_or(0);
+
+    // fixedAlignmentHistory: every LEAF must have a row.
+    let tree_nodes = get_tree_nodes(&tree);
+    for &n in &tree_nodes {
+        if degree(n, &tree) == 1 && !seqs_by_node.contains_key(&n) {
+            let nm = node_names.get(n as usize).cloned().unwrap_or_else(|| n.to_string());
+            return Err(format!("Fixed-alignment mode requires an observed row for leaf '{nm}'."));
+        }
+    }
+
+    // Assemble the trivial rectangular HistoryData: seq_len = width for ALL nodes; identity pairwise on
+    // every branch (position col ↔ col for every column); seqs = leaf rows (full-length, wildcard-filled).
+    let mut branch_keys: Vec<_> = tree.iter().copied().collect();
+    branch_keys.sort_unstable();
+    let identity_pairs: Vec<[usize; 2]> = (0..width).map(|c| [c, c]).collect();
+    let mut edges: Vec<[Node; 2]> = Vec::with_capacity(branch_keys.len());
+    let mut branch_length: Vec<(Node, Node, f64)> = Vec::with_capacity(branch_keys.len());
+    let mut pairwise: Vec<PairwiseData> = Vec::with_capacity(branch_keys.len());
+    for &bk in &branch_keys {
+        let (lo, hi) = parse_branch(bk);
+        edges.push([lo, hi]);
+        let len = *parsed.branch_lengths.get(&bk)
+            .ok_or_else(|| format!("parse_tree_and_msa_fixed_gaps_as_missing: no branch length for edge ({lo},{hi})"))?;
+        branch_length.push((lo, hi, len));
+        pairwise.push(PairwiseData { lo, hi, pairs: identity_pairs.clone() });
+    }
+    let mut seq_len: Vec<(Node, usize)> = tree_nodes.iter().map(|&n| (n, width)).collect();
+    seq_len.sort_unstable_by_key(|&(n, _)| n);
+    // seqs = observed rows ∩ degree-1 leaves (the only observed nodes), sorted by node id.
+    let mut seqs: Vec<(Node, Vec<u32>)> = seqs_by_node.into_iter()
+        .filter(|&(n, _)| degree(n, &tree) == 1)
+        .collect();
+    seqs.sort_unstable_by_key(|(n, _)| *n);
+
+    Ok(ParsedTreeMsa {
+        history: HistoryData { edges, branch_length, seq_len, seqs, pairwise },
+        node_names,
+    })
+}
+
 pub fn parse_tree_and_msa(
     newick: &str,
     rows: &[(String, String)],
