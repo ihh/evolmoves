@@ -289,6 +289,36 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
   });
 });
 
+// N-stripmeta: the native binary strips BEAST/FigTree `[&…]` bracket comments from the `#=GF NH` tree
+// (parse_stockholm_min → strip_newick_metadata, mirroring TS parseStockholm's stripNewickMetadata at
+// ts/history.ts:535) BEFORE parse_newick folds them into leaf names.  A silent-wrong-answer fix: without
+// stripping, a `#=GF NH` tree carrying `[&kind=…]` leaf comments parses `A[&kind=x]` as the leaf name ⇒
+// name mismatch vs the alignment rows ⇒ wrong (or failed) run.  The gate: the native binary on a BRACKETED
+// tree produces output BYTE-FOR-BYTE identical to the SAME tree with the brackets removed (stripping makes
+// them the same clean tree ⇒ identical chain), and the bracket-free run is unchanged (no-op on clean input).
+describe('N-stripmeta: native binary strips [&…] newick metadata (bracketed tree == bracket-free)', () => {
+  const ready = existsSync(BIN);
+  (ready ? describe : describe.skip)(`native binary present (${ready ? 'bin ok' : 'NO BIN'})`, () => {
+    const clean = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
+    const bracketed = '((A[&kind=Asia]:0.35,B[&kind=Europe]:0.4)P:0.25,(C:0.5,D[&rate=1.2]:0.6)Q[&prob=0.9]:0.2)R;';
+    const rows: [string, string][] = [['A', 'ACGT'], ['B', 'ACGA'], ['C', 'AGGT'], ['D', 'ACGT']];
+    const body = rows.map(([n, s]) => `${n} ${s}`).join('\n');
+    const run = (nwk: string, tag: string): string => {
+      const dir = mkdtempSync(join(tmpdir(), `evm-strip-${tag}-`));
+      const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${body}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', '40', '--seed', '12321']);
+      return readFileSync(stoOut, 'utf8');
+    };
+    test('bracketed-tree Stockholm runs byte-for-byte identically to the bracket-free tree', () => {
+      const outClean = run(clean, 'clean');
+      const outBracketed = run(bracketed, 'bracketed');
+      expect(outBracketed).toBe(outClean);           // strip ⇒ same clean tree ⇒ identical chain + output
+      expect(outClean).toContain('# STOCKHOLM 1.0');  // sanity: a real run happened
+    });
+  });
+});
+
 // N9-codon (GY94-b): the native binary `-m <codon.json> --sample-gy-omega` END-TO-END == the via-wasm
 // engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the codon model-JSON loader, the
 // 3-char codon tokenizer in parse_tree_and_msa, the Gy94ModelWire build, and the --sample-gy-omega wiring.

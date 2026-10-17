@@ -380,12 +380,15 @@ fn build_felsenstein_params(
     // Rate MIXTURES (+Γ / +I / +I+Γ) — INCLUDING at the codon alphabet (A=61, "codon-blocky") — are
     // handled by [`build_felsenstein_params_mixture`] (a BlockyRateMatrix of rate-scaled copies of one
     // reversible base Q); IUPAC / gaps-as-missing leaf observations are handled by the CSR observation
-    // table threaded into `FelsensteinParams` (`ObsTable`/`light_up`).  Genuinely OUT of scope: a
-    // BlockyRateMatrix whose C blocks are DIFFERENT generators (`mix.*` C-mixture / CAT-GTR, per-class
-    // π_c — future step 10), and a NON-reversible `Q` (bit-identity to TS `math.expm` is infeasible +
-    // no production model triggers it ⇒ GATED, not ported — §27).  A non-reversible `Q` here would give
-    // SILENTLY WRONG results (ReversibleExp force-symmetrises), so assert reversibility.  (rust-port.md
-    // §15/§27 substitution-scope.)
+    // table threaded into `FelsensteinParams` (`ObsTable`/`light_up`).  A BlockyRateMatrix whose C blocks
+    // are DIFFERENT generators (`mix.*` C-mixture / CAT-GTR, per-class π_c) IS shipped — but each block is a
+    // per-class REVERSIBLE GTR `build_gtr_q(ρ, π_c)` (detailed-balance to ~1e-14), so the whole block-diagonal
+    // is reversible w.r.t. the concatenated per-class stationary and passes the assert below unchanged.  The
+    // only thing still OUT of scope is a GENUINELY non-reversible `Q` (bit-identity to TS `math.expm` is
+    // infeasible + NO reachable production model triggers it ⇒ GATED, not ported — §27).  A non-reversible
+    // `Q` here would give SILENTLY WRONG results (ReversibleExp force-symmetrises), so the assert is an inert
+    // CORRECT backstop (never fires on any reachable model).  (rust-port.md §15/§27 substitution-scope; the
+    // closeout's "B5 non-reversible-Q correctness gap" was a FALSE alarm — retired 2026-10-17.)
     debug_assert!(
         {
             let mut ok = true;

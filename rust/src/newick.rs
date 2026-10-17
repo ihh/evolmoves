@@ -22,6 +22,46 @@ pub struct ParsedNewick {
     pub node_names: Vec<String>,
 }
 
+/// Port of `ts/io/newick-meta.ts stripNewickMetadata` (= `stripAndIndexMetadata(s).plain`): strip every
+/// `[...]` bracket comment (BEAST/FigTree `[&key=value,...]` metadata AND plain comments), returning a
+/// plain-Newick string that [`parse_newick`] tokenises correctly.  `parse_newick`'s tokeniser treats `[` as
+/// an ordinary name character, so a `#=GF NH` tree carrying `[&kind=…]` leaf comments would otherwise parse
+/// the bracket INTO the leaf name (`a[&kind=Asia]`).  Brackets nest (depth-counted, matching
+/// `parseBracketComment`); an unterminated bracket is an error.  A bracket-free Newick is returned
+/// byte-for-byte unchanged (DB-neutral no-op on the common case).  The native `parse_stockholm_min` calls
+/// this exactly where TS `parseStockholm` does — after extracting the `#=GF NH` line (`ts/history.ts:535`).
+pub fn strip_newick_metadata(s: &str) -> Result<String, String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '[' {
+            // Consume the (possibly nested) bracket comment: depth 1 at the opening `[`, `[` increments,
+            // `]` decrements; advance past the matching `]`.  Mirrors `parseBracketComment`'s scan.
+            let mut depth = 1i32;
+            let mut end = i + 1;
+            while end < chars.len() && depth > 0 {
+                if chars[end] == '[' {
+                    depth += 1;
+                } else if chars[end] == ']' {
+                    depth -= 1;
+                }
+                if depth > 0 {
+                    end += 1;
+                }
+            }
+            if end >= chars.len() {
+                return Err("strip_newick_metadata: unterminated bracket comment".into());
+            }
+            i = end + 1; // past the closing `]`
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    Ok(out)
+}
+
 /// Port of `ts/tree.ts parseNewick`.
 pub fn parse_newick(newick: &str) -> ParsedNewick {
     let chars: Vec<char> = newick.chars().collect();
@@ -302,5 +342,29 @@ mod tests {
         assert_eq!(p.node_names[3], "C");
         assert_eq!(p.node_names[4], "*2");
         assert_eq!(p.tree.len(), 4);
+    }
+
+    #[test]
+    fn strip_newick_metadata_removes_brackets_and_is_noop_on_clean() {
+        // Bracket-free ⇒ byte-identical (the common case).
+        let clean = "(((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,((D:0.5,E:0.6)Q:0.4,F:0.8)V:0.4)R;";
+        assert_eq!(strip_newick_metadata(clean).unwrap(), clean);
+        // BEAST/FigTree `[&…]` leaf + branch comments stripped ⇒ the plain tree.
+        assert_eq!(
+            strip_newick_metadata("((A[&kind=Asia]:0.1,B[&kind=Europe]:0.2)P:0.3,C:0.4)R;").unwrap(),
+            "((A:0.1,B:0.2)P:0.3,C:0.4)R;"
+        );
+        // Nested brackets + a comment after a :length.
+        assert_eq!(
+            strip_newick_metadata("((A:0.1[&rate=1.2[nested]],B:0.2)P,C:0.4)R;").unwrap(),
+            "((A:0.1,B:0.2)P,C:0.4)R;"
+        );
+        // Without stripping, parse_newick folds the bracket INTO the leaf name — the bug this fixes.
+        let p_raw = parse_newick("((A[&kind=x]:0.1,B:0.2)P,C:0.3)R;");
+        assert_eq!(p_raw.node_names[0], "A[&kind=x]"); // tokeniser treats `[` as a name char
+        let p_stripped = parse_newick(&strip_newick_metadata("((A[&kind=x]:0.1,B:0.2)P,C:0.3)R;").unwrap());
+        assert_eq!(p_stripped.node_names[0], "A"); // clean after strip
+        // Unterminated bracket errors.
+        assert!(strip_newick_metadata("(A[&kind=x:0.1,B:0.2)R;").is_err());
     }
 }

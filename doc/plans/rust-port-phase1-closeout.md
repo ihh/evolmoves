@@ -7,7 +7,10 @@ BMTR, every substitution model, all 13 Mode-2 tree priors + clocks + calibration
 onHistoryProposed hooks, ancestral, Rate4Site). **§A is NOT owed.** The genuine remaining Phase-1 work is the
 **§C INFRA** that turns the parity-validated engine into a standalone native `evolmoves` binary whose output is
 **byte-for-byte identical to the TS CLI**. It is marshalling / I/O / orchestration / resume — NOT new engine
-numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a real correctness gap).
+numerics (one exception: I2 needs a tempering knob). **★ B5 "non-reversible Q correctness gap" was a FALSE
+ALARM (retired 2026-10-17, audit `wf_196936c4-6bd`):** CAT-GTR / C-mixture are SHIPPED with per-class
+REVERSIBLE generators (`build_gtr_q(ρ, π_c)`, detailed-balance ~1e-14) ⇒ the `ReversibleExp` reversibility
+assert is an inert CORRECT backstop that never fires on any reachable model; nothing to port.
 
 **Status (2026-10-15):**
 - **I1 single-chain runner loop — SHIPPED** (the loop + R1–R8 recording + ESS/target-ESS stop + move-weight
@@ -32,10 +35,11 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
   forward `SimulateHistory`.
 - **§A2 Electric Monk — engine SHIPPED**; 3 CLI-layer pieces re-wire in the native CLI (gaps-as-missing ingest,
   `ELECTRIC_MONK_DISABLED_MOVES`, rectangular precondition).
-- **§B corners:** OPEN — **B5 non-reversible Q (CAT-GTR / C-mixture) panics today, reachable via
-  `--sample-cmixture`/CAT-GTR → a REAL correctness gap**; B1 burnIn>0 adaptation + non-default kappa-range +
-  lognormal α-prior; B3 candidateScorer/candidateFilter (no consumer); B6 throw-vs-reject tail (#28, unreachable
-  on valid input); B7 Mode-2 test holes; B4 degree-2 peel repair (perf). B2 band-width SHIPPED (stale in list).
+- **§B corners:** OPEN — **B5 RETIRED (FALSE alarm, 2026-10-17): CAT-GTR / C-mixture use per-class REVERSIBLE
+  generators ⇒ the reversibility assert never fires on a reachable model; nothing to port**; B1 burnIn>0
+  adaptation + non-default kappa-range (lognormal α-prior is NOT CLI-reachable ⇒ deferred-by-name, no gap);
+  B3 candidateScorer (no consumer; Mode-2 candidateFilter already ported via Inc 17); B6 throw-vs-reject tail
+  (#28, unreachable on valid input); B7 Mode-2 test holes; B4 degree-2 peel repair (perf). B2 band-width SHIPPED.
 
 **Execution order (dependency-first; each gate = native-CLI invocation output == TS-CLI output byte-for-byte):**
 - **Phase 0 — minimal reachable binary — ✅ SHIPPED (2026-10-15, M0 reached).** N1 `parse_tree_and_msa`

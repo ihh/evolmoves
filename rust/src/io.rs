@@ -281,7 +281,10 @@ pub fn parse_stockholm_min(text: &str) -> Result<(String, Vec<(String, String)>)
         }
     }
     match newick {
-        Some(nwk) => Ok((nwk, rows)),
+        // Strip BEAST/FigTree `[&…]` (or plain `[…]`) bracket comments so the topology parses with CLEAN
+        // node names — exactly where TS `parseStockholm` strips (`ts/history.ts:535`); otherwise
+        // `parse_newick`'s tokeniser folds `[&kind=Asia]` into the leaf name.  Bracket-free ⇒ byte-identical.
+        Some(nwk) => Ok((crate::newick::strip_newick_metadata(&nwk)?, rows)),
         None => Err("parse_stockholm_min: no `#=GF NH <newick>` tree line found".into()),
     }
 }
