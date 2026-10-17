@@ -359,6 +359,19 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     99-101/120 accepts) + native-cli-parity **N9-crbd** (binary `--birth-death [--strict-clock]` byte-for-byte,
     UCLN + strict).  The refactor re-verified: §N7-Mode2-derive + N9-mode2 + N9-yule all still 0.00e+0 /
     byte-for-byte under the new `(tree_prior, params_json)` signature.
+    **★ N7 TWENTIETH SLICE — exponential-growth coalescent (`--growth-coalescent-exp`) SHIPPED (2026-10-17); the
+    first Box-Muller-draw tree prior.** Third selector.  Overlay arm "growth_exp" (sample_growth + Ne0/g
+    placeholders + growth_ne_hyper_rate/growth_rate_sd/growth_slide_sigma/weights).  `sample_initial_growth_exp`
+    reproduces growthCoalescentExpTerm.sampleInitial's TWO draws: Ne0 FIRST (`1/(-ln(u)/neHyperRate)` with the
+    while-u<=0 reject ⇒ 1/Ne0 ~ Exp) THEN g (`σ_g·stdNormal`).  ★ KEY: TS `stdNormal` CLAMPS u1 to 1e-300 (NOT a
+    while-loop) ⇒ it is byte-identical to the engine's `sample_normal` (the indel/clamp Box-Muller), NOT
+    `standard_normal` (the reattach-pendant while-loop version) — the g-draw uses `sample_normal`, the Ne0-draw
+    uses the while-reject, exactly as TS.  Both PRIOR-only ⇒ no cur_ll recompute.  main.rs `--growth-coalescent-exp`/
+    `--growth-exp-ne-prior`/`--growth-exp-rate-sd`/`--weight-growth-exp-ne`/`--weight-growth-exp-rate` (initial Ne0=1/
+    g=0/σ=0.3 are the term DEFAULTS, matching the registry build).  Double-gate: engine-logsub
+    **§N7-Mode2-growth-exp** (Ne0/g DRAWN == runMCMC {growthCoalescentExpTerm}, N=120, 4/6/8 × DNA/protein strict —
+    **maxHRΔ=0.00e+0**, final ages/rates/**Ne0/g**/BL bit-identical, 82-95/120 accepts, g drawn incl. negatives) +
+    native-cli-parity **N9-growth-exp** (binary `--growth-coalescent-exp [--strict-clock]` byte-for-byte, UCLN + strict).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

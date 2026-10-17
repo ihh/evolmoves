@@ -428,6 +428,23 @@ enum Cmd {
         /// With --birth-death: move weight of the turnover (ε) slide.
         #[arg(long = "weight-bd-turnover", default_value_t = 1.0)]
         weight_bd_turnover: f64,
+        /// Time-tree prior: an EXPONENTIAL-growth coalescent, Ne(t)=Ne0·exp(−g·t) back from the present —
+        /// estimates the growth rate g (>0 growing, <0 declining) and present size Ne0.  Reduces to the
+        /// constant-Ne coalescent at g=0.  IMPLIES --time-tree.
+        #[arg(long = "growth-coalescent-exp", default_value_t = false)]
+        growth_coalescent_exp: bool,
+        /// With --growth-coalescent-exp: rate of the Exponential prior on 1/Ne0 (the present size).
+        #[arg(long = "growth-exp-ne-prior", default_value_t = 1.0)]
+        growth_exp_ne_prior: f64,
+        /// With --growth-coalescent-exp: SD of the Normal(0, sd) prior on the (signed) growth rate g.
+        #[arg(long = "growth-exp-rate-sd", default_value_t = 1.0)]
+        growth_exp_rate_sd: f64,
+        /// With --growth-coalescent-exp: move weight of the Ne0 conjugate-Gibbs draw.
+        #[arg(long = "weight-growth-exp-ne", default_value_t = 1.0)]
+        weight_growth_exp_ne: f64,
+        /// With --growth-coalescent-exp: move weight of the growth-rate g slide.
+        #[arg(long = "weight-growth-exp-rate", default_value_t = 1.0)]
+        weight_growth_exp_rate: f64,
     },
 }
 
@@ -644,10 +661,12 @@ fn main() {
             time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd,
             yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
             birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
+            growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
         } => {
-            // A tree-prior selector (--yule / --birth-death / …) implies --time-tree (it scores node times).
-            // Rebind time_tree so the Mode-2 derivation + move-forcing fire; the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death;
+            // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp / …) implies --time-tree
+            // (it scores node times).  Rebind time_tree so the Mode-2 derivation + move-forcing fire; the overlay
+            // switches the engine arm.
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1068,13 +1087,19 @@ fn main() {
                 // Tree-prior overlay: --yule ⇒ Yule arm, --birth-death ⇒ crBD arm, else the default coalescent.
                 // conditionOnSurvival=true / slide σ=0.3 / initial d=1 / initial ε=0.5 are the birthDeathTerm
                 // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
-                let tp_kind = if yule { "yule" } else if birth_death { "birth_death" } else { "coalescent" };
+                let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
+                    else if growth_coalescent_exp { "growth_exp" } else { "coalescent" };
+                // growth: initial Ne0=1 / g=0 / slide σ=0.3 are the growthCoalescentExpTerm DEFAULTS (not
+                // CLI-exposed; the registry build passes only neHyperRate/growthRateSd + the two weights).
                 let tp_params = TreePriorCliParams {
                     yule_lambda_prior, yule_root_prior, yule_weight: weight_yule_lambda,
                     bd_diversification_prior, bd_rho: bd_sampling_fraction, bd_root_prior,
                     bd_condition_on_survival: true, bd_slide_sigma: 0.3,
                     bd_initial_diversification: 1.0, bd_initial_turnover: 0.5,
                     bd_diversification_weight: weight_bd_diversification, bd_turnover_weight: weight_bd_turnover,
+                    growth_ne_hyper_rate: growth_exp_ne_prior, growth_rate_sd: growth_exp_rate_sd,
+                    growth_slide_sigma: 0.3, growth_initial_ne0: 1.0, growth_initial_rate: 0.0,
+                    growth_ne0_weight: weight_growth_exp_ne, growth_rate_weight: weight_growth_exp_rate,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 derive_mode2_wire_from_data(&parsed.history, &[], strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)

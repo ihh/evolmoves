@@ -4091,6 +4091,14 @@ pub struct TreePriorCliParams {
     #[serde(default)] pub bd_initial_turnover: f64,
     #[serde(default)] pub bd_diversification_weight: f64,
     #[serde(default)] pub bd_turnover_weight: f64,
+    // Exponential-growth coalescent.
+    #[serde(default)] pub growth_ne_hyper_rate: f64,
+    #[serde(default)] pub growth_rate_sd: f64,
+    #[serde(default)] pub growth_slide_sigma: f64,
+    #[serde(default)] pub growth_initial_ne0: f64,
+    #[serde(default)] pub growth_initial_rate: f64,
+    #[serde(default)] pub growth_ne0_weight: f64,
+    #[serde(default)] pub growth_rate_weight: f64,
 }
 
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
@@ -4118,6 +4126,15 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
             "bd_condition_on_survival": p.bd_condition_on_survival, "bd_root_age_prior_rate": p.bd_root_prior,
             "bd_slide_sigma": p.bd_slide_sigma,
             "w_bd_diversification_slide": p.bd_diversification_weight, "w_bd_turnover_slide": p.bd_turnover_weight,
+        }),
+        "growth_exp" => serde_json::json!({
+            "tree_prior_kind": "growth_exp",
+            // sampled (Ne0, g) (growthCoalescentExpTerm): 1/Ne0 ~ Exp(growth_ne_hyper_rate), g ~ Normal(0, growth_rate_sd).
+            // The Ne0/g placeholders (the term's initial defaults) are overwritten by sample_initial_growth_exp.
+            "growth_ne0": p.growth_initial_ne0, "growth_rate": p.growth_initial_rate, "sample_growth": true,
+            "growth_ne_hyper_rate": p.growth_ne_hyper_rate, "growth_rate_sd": p.growth_rate_sd,
+            "growth_slide_sigma": p.growth_slide_sigma,
+            "w_growth_ne0_gibbs": p.growth_ne0_weight, "w_growth_rate_slide": p.growth_rate_weight,
         }),
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
@@ -19548,6 +19565,31 @@ impl EngineState {
         m2.bd_turnover = eps;
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `growthCoalescentExpTerm.sampleInitial`'s TWO draws
+    /// (`growth-coalescent.ts:469-478`): Ne0 FIRST (`let u=rng(); while(u<=0) u=rng(); Ne0=1/(-ln(u)/neHyperRate)`
+    /// ⇒ 1/Ne0 ~ Exp(neHyperRate)), then g (`g = σ_g · stdNormal(rng)`).  TS `stdNormal` CLAMPS u1 to 1e-300
+    /// (NOT a while-loop) ⇒ it is byte-identical to the engine's `sample_normal` (the indel/clamp Box-Muller),
+    /// NOT `standard_normal` (the reattach-pendant while-loop version) — the Ne0 draw and g draw use DIFFERENT
+    /// u-handling, matching TS.  Both PRIOR-only (GrowthExp tree_prior_log_density arm) ⇒ NO cur_ll recompute.
+    /// Fires after gamma/invariable/yule/bd in run_mcmc_native (the tree-prior registration slot).
+    pub fn sample_initial_growth_exp(&mut self) {
+        use crate::detm::DetMath;
+        let (ne_rate, sigma_g) = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_growth_exp: Mode-2 state absent");
+            debug_assert!(m2.sample_growth, "sample_initial_growth_exp: not a sampled growth-coalescent prior");
+            (m2.growth_ne_hyper_rate, m2.growth_rate_sd)
+        };
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let ne0 = 1.0 / (-u.dln() / ne_rate);
+        let g = sigma_g * sample_normal(&mut self.rng); // TS stdNormal == sample_normal (clamp Box-Muller)
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.growth_ne0 = ne0;
+        m2.growth_rate = g;
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23462,6 +23504,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let draw_bd = s.mode2.as_ref().map(|m| m.sample_bd).unwrap_or(false);
     if draw_bd {
         s.sample_initial_bd();
+    }
+    let draw_growth = s.mode2.as_ref().map(|m| m.sample_growth).unwrap_or(false);
+    if draw_growth {
+        s.sample_initial_growth_exp();
     }
     engine_move_chain_inner(s, cfg.n)
 }
