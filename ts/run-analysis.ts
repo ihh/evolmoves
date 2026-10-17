@@ -1223,7 +1223,11 @@ export async function buildAnalysisConfig(
             const { makeBranchKey, Children, degree } = await import('./tree');
             let tree = initialHistory.tree;
             let nodes = [...GetTreeNodes(tree)];
-            let root = nodes.find(n => degree(n, tree) === 2);
+            // Root pick canonicalised to the LOWEST-id degree-2 node (else lowest-id degree≥3): `nodes.find`
+            // picked the first in Set-iteration (build-history-dependent) order — a latent ledger-reproducibility
+            // hazard (the #12/#109 class) + a native-CLI-port divergence point.  Unique for the common single-root
+            // case (byte-neutral); canonical when multiple degree-2 nodes exist.
+            let root = nodes.filter(n => degree(n, tree) === 2).sort((a, b) => a - b)[0];
             if (root === undefined) root = nodes.filter(n => degree(n, tree) >= 3).sort((a, b) => a - b)[0];
             if (root === undefined) { log('Error: --time-tree needs an internal node (tree too small)\n'); fail(); }
             // Layer 1 — tree-arity plugin compatibility (`PluginDescriptor.requiresBinaryTree`): the
@@ -1272,7 +1276,11 @@ export async function buildAnalysisConfig(
             // Per-branch clock rate ρ = B / duration (exact: deriveBranchLengths(extra) reproduces B).
             const clockRates = new Map<BranchKey, number>();
             const logr: number[] = [];
-            for (const bk of tree) {
+            // Iterate in ASCENDING BranchKey order (not Set-insertion order): `logr` is summed into the clock
+            // prior's M/σ fit below, and f64 + is non-associative, so a build-history-dependent order is a
+            // ledger-reproducibility hazard (the #12/#109 class) AND a native-CLI-port divergence point (the
+            // native binary sums ascending).  clockRates is a hashmap downstream so its insertion order is inert.
+            for (const bk of [...tree].sort((a, b) => a - b)) {
                 const [a, b] = parseBranch(bk);
                 const [p, c] = (nodeTimes.get(a)! > nodeTimes.get(b)!) ? [a, b] : [b, a];
                 const dur = nodeTimes.get(p)! - nodeTimes.get(c)!;

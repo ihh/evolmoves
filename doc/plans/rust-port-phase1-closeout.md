@@ -301,13 +301,29 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     warm-start-derived / passed-in; `EngineState::new`'s `derive_branch_lengths_into` re-derives lengths deterministically,
     no rng).  Gated: engine-logsub §N7-Mode2 (the §29-foundation config — dated coalescent × strict clock,
     nodeHeightSlide+timesScaling+upDown+neGibbs, state SEEDED both sides) == runMCMC **0.00e+0** (final node ages +
-    clock rates + Ne + derived BL + per-move logHR bit-identical).  **Sub-inc 2 (native binary) is NEXT:** the
-    warm-start DERIVATION (steps A–G: root pick → tip ages from --dates → postorder node ages → per-branch ρ=B/dur →
-    M/σ fit → strict exp(M) collapse → coalescent-interval Ne) ported to Rust + `--time-tree`/`--strict-clock`/
-    `--coalescent-ne`/`--clock-mean`/`--clock-sd`/`--dates` + the Mode-1-move forcing + the N9-mode2 gate — with the
-    CLI-default wire (constantCoalescentFixedNe ⇒ w_ne_gibbs=0, timeTreeMoves ⇒ w_root_height=1, UCLN default) and
-    the `logr`-sum canonicalization (ascending BranchKey — the #12/#109 ledger-reproducibility class).  Then the
-    tree-prior increments (Yule → … → the structured BDMM/MASCO/SEIR).
+    clock rates + Ne + derived BL + per-move logHR bit-identical).
+    **★ Sub-inc 2 (native binary) SHIPPED (2026-10-17) — the warm-start DERIVATION is bit-identical.** Ported
+    steps A–G (`engine::derive_mode2_wire` + `derive_mode2_wire_from_data(&HistoryData)`): root = lowest-id degree-2
+    node else lowest-id degree≥3 → tip ages from dates (dateOrigin=max, age=origin−date, 0 contemporaneous) →
+    postorder node ages t_n=max_c(t_c+B(n,c)) via canonical Children → per-branch ρ=B/dur (floor 1e-6), **`logr`
+    accumulated in ASCENDING-BranchKey order** → M=mean(logr) / σ=max(0.25,√popVar) (or --clock-mean/--clock-sd) →
+    strict ⇒ all rates=exp(M) → Ne=max(1e-3,S/max(1,N-1)) via `coalescent_intervals` (or --coalescent-ne); emits
+    the Coalescent-kind Mode2Wire with the CLI-DEFAULT weights (constantCoalescentFixedNe ⇒ sample_ne=false
+    w_ne_gibbs=0; timeTreeMoves ⇒ w_node_height=w_times_scaling=w_root_height=1; timeTreeRateMoves ⇒ w_up_down=1,
+    UCLN ⇒ w_clock_rate_slide/swap=1; scale_bound=--scale-bound dflt 0.1 → time_log_scale_bound AND
+    ud_log_scale_bound).  Uses `.dln()`/`.dexp()` (= TS `Util.log`/`Util.exp`).  main.rs `--time-tree`/`--strict-clock`/
+    `--coalescent-ne`/`--clock-mean`/`--clock-sd` + Mode-1-move forcing (`eff_tree_scale`=`eff_branch_slide`=
+    `eff_prune_graft`=`eff_reattach_mtm`=0 under time_tree; align STAYS) + `--strict-clock` requires `--time-tree`.
+    wasm `engine_derive_mode2_wire(history,dates,strict,cm,cs,ne,sb)` (NaN⇒None, dates=`[[node,date]]` or "")
+    shares the one derivation.  ★ The `logr`-sum ledger-reproducibility fix landed in TS too: canonicalized
+    run-analysis's root pick (`nodes.filter(deg2).sort[0]`) + the `logr` loop (`for(bk of [...tree].sort())`) to
+    ascending BranchKey (the #12/#109 class — Set-insertion order is build-history-dependent + a native-divergence
+    point); BYTE-NEUTRAL (fast suite green, no golden re-baseline).  Double-gate: engine-logsub **§N7-Mode2-derive**
+    (engine_derive_mode2_wire == the TS derivation — root/node-ages/clock-rates/Ne/M/σ all **0.00e+0**, strict+UCLN) +
+    native-cli-parity **N9-mode2** (binary `--time-tree [--strict-clock]` byte-for-byte vs via-wasm, strict+UCLN).
+    --dates tip-dating INGEST (decimal-year) is deferred-by-name (parse-layer; the derivation already accepts
+    `leaf_dates`, just unwired in the binary).  **NEXT:** the 11 Mode-2 tree-prior increments (Yule → … → the
+    structured BDMM/MASCO/SEIR), then N4/N5/N6.
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

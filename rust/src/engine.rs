@@ -3929,6 +3929,153 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
     })
 }
 
+/// Port of the TS Mode-2 warm-start derivation (`ts/run-analysis.ts:1224-1306`, the `if(opts.timeTree)` block):
+/// build the Mode2Wire JSON from a warm-start tree + branch lengths + optional per-leaf decimal-year dates.
+/// The FOUNDATION: constant-coalescent (FIXED Ne = the warm-start MLE) + strict|UCLN clock.  Deterministic (no
+/// rng).  Steps (A–G): (A) root = lowest-id degree-2 node, else lowest-id degree≥3; (B) tip ages from dates
+/// (dateOrigin = max date, age = origin−date; 0 if contemporaneous); (C) node ages by depth-from-leaves
+/// t_n = max_c(t_c + B(n,c)) in canonical (ascending) child order; (D) per-branch ρ = B/dur (floor 1e-6),
+/// `logr` accumulated in ASCENDING BranchKey order (the ledger-reproducibility convention — matches the
+/// canonicalized TS `for(bk of [...tree].sort())`, the #12/#109 class); (E) M = mean(logr) / σ = max(0.25,
+/// √popVar) unless overridden; (F) strict ⇒ all rates = exp(M); (G) Ne = max(1e-3, S/max(1,N−1)) from the
+/// coalescent intervals, unless overridden.  Emits the Coalescent-kind wire (per-prior fields omitted ⇒ serde
+/// defaults) with the CLI-default move weights (constantCoalescentFixedNe ⇒ sample_ne=false, w_ne_gibbs=0;
+/// timeTreeMoves ⇒ w_node_height=w_times_scaling=w_root_height=1; timeTreeRateMoves ⇒ w_up_down=1, and for UCLN
+/// w_clock_rate_slide=w_clock_rate_swap=1).  `""`-equivalent (empty return) never happens — errors are Err.
+#[allow(clippy::too_many_arguments)]
+pub fn derive_mode2_wire(
+    tree: &Tree,
+    branch_length: &FxHashMap<BranchKey, f64>,
+    leaf_dates: &[(Node, f64)],
+    strict: bool,
+    clock_mean: Option<f64>,
+    clock_sd: Option<f64>,
+    coalescent_ne: Option<f64>,
+    scale_bound: f64,
+) -> Result<String, String> {
+    use crate::detm::DetMath;
+    // (A) root: lowest-id degree-2 node if any, else lowest-id degree≥3 (canonical; matches the TS `.find`
+    // for a unique degree-2 root + the sorted degree≥3 fallback).
+    let nodes = get_tree_nodes(tree);
+    let mut deg2: Vec<Node> = nodes.iter().copied().filter(|&n| degree(n, tree) == 2).collect();
+    deg2.sort_unstable();
+    let root: Node = if let Some(&r) = deg2.first() {
+        r
+    } else {
+        let mut deg3: Vec<Node> = nodes.iter().copied().filter(|&n| degree(n, tree) >= 3).collect();
+        deg3.sort_unstable();
+        *deg3.first().ok_or_else(|| "--time-tree needs an internal node (tree too small)".to_string())?
+    };
+    let dir = directed_topology(tree, root);
+    // (B) tip ages from dates.
+    let dates: FxHashMap<Node, f64> = leaf_dates.iter().copied().collect();
+    let tip_dated = !dates.is_empty();
+    let date_origin = if tip_dated {
+        dates.values().copied().fold(f64::NEG_INFINITY, f64::max)
+    } else {
+        0.0
+    };
+    // (C) node ages by depth-from-leaves (postorder ⇒ children computed first; max over canonical children).
+    let mut node_times: FxHashMap<Node, f64> = FxHashMap::default();
+    for &n in postorder(tree, root).iter() {
+        let kids: &[Node] = dir.children.get(&n).map(|v| v.as_slice()).unwrap_or(&[]);
+        if kids.is_empty() {
+            let age = if tip_dated {
+                date_origin - *dates.get(&n).ok_or_else(|| format!("--dates: leaf {n} has no sampling date"))?
+            } else {
+                0.0
+            };
+            node_times.insert(n, age);
+        } else {
+            let mut t = 0.0f64;
+            for &c in kids {
+                let b = *branch_length
+                    .get(&make_branch_key(n, c))
+                    .ok_or_else(|| format!("derive_mode2_wire: missing branch length ({n},{c})"))?;
+                t = t.max(node_times[&c] + b);
+            }
+            node_times.insert(n, t);
+        }
+    }
+    // (D) per-branch clock rates ρ = B/dur, `logr` in ASCENDING BranchKey order.
+    let mut keys: Vec<BranchKey> = tree.iter().copied().collect();
+    keys.sort_unstable();
+    let mut clock_rates: FxHashMap<BranchKey, f64> = FxHashMap::default();
+    let mut logr: Vec<f64> = Vec::with_capacity(keys.len());
+    for &bk in &keys {
+        let (a, b) = parse_branch(bk);
+        let (p, c) = if node_times[&a] > node_times[&b] { (a, b) } else { (b, a) };
+        let dur = node_times[&p] - node_times[&c];
+        let rho = if dur > 0.0 { branch_length[&bk] / dur } else { 1.0 };
+        let rho = if rho > 0.0 { rho } else { 1e-6 };
+        clock_rates.insert(bk, rho);
+        logr.push(rho.dln());
+    }
+    // (E) clock-prior fit M / σ (or the --clock-mean / --clock-sd overrides).
+    let n_r = logr.len() as f64;
+    let m = clock_mean.unwrap_or_else(|| logr.iter().sum::<f64>() / n_r);
+    let sigma = clock_sd.unwrap_or_else(|| {
+        let var = logr.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / n_r;
+        0.25f64.max(var.sqrt())
+    });
+    // (F) strict ⇒ collapse all per-branch rates to the shared exp(M).
+    if strict {
+        let shared = m.dexp();
+        for v in clock_rates.values_mut() {
+            *v = shared;
+        }
+    }
+    // (G) coalescent Ne — fixed MLE S/(N−1), floored 1e-3 (or the --coalescent-ne override).
+    let (n_coal, s_coal) = coalescent_intervals(tree, &node_times);
+    let ne = coalescent_ne.unwrap_or_else(|| 1e-3f64.max(s_coal / 1.0f64.max(n_coal as f64 - 1.0)));
+    // Emit the Mode2Wire JSON (Coalescent kind; CLI-default weights).
+    let ucln = !strict;
+    let mut nt: Vec<(Node, f64)> = node_times.iter().map(|(&n, &t)| (n, t)).collect();
+    nt.sort_by_key(|x| x.0);
+    let cr: Vec<(Node, Node, f64)> = keys
+        .iter()
+        .map(|&bk| {
+            let (lo, hi) = parse_branch(bk);
+            (lo, hi, clock_rates[&bk])
+        })
+        .collect();
+    let wire = serde_json::json!({
+        "root": root,
+        "node_times": nt,
+        "clock_rates": cr,
+        "ne": ne, "sample_ne": false, "ne_hyper_rate": 1.0,
+        "clock_log_mean": m, "clock_log_sd": sigma,
+        "w_node_height": 1.0, "w_times_scaling": 1.0, "w_root_height": 1.0, "w_up_down": 1.0, "w_ne_gibbs": 0.0,
+        "time_log_scale_bound": scale_bound, "ud_log_scale_bound": scale_bound,
+        "ucln": ucln,
+        "clock_rate_log_scale_bound": scale_bound,
+        "w_clock_rate_slide": if ucln { 1.0 } else { 0.0 },
+        "w_clock_rate_swap": if ucln { 1.0 } else { 0.0 },
+    });
+    Ok(wire.to_string())
+}
+
+/// Convenience wrapper: [`derive_mode2_wire`] from a `HistoryData` (builds the Tree + branch-length map from
+/// `d.edges`/`d.branch_length`).  Shared by the native CLI (`main.rs`) and the wasm `engine_derive_mode2_wire`
+/// gate entry so both produce byte-identical Mode2Wire JSON.
+#[allow(clippy::too_many_arguments)]
+pub fn derive_mode2_wire_from_data(
+    d: &HistoryData,
+    leaf_dates: &[(Node, f64)],
+    strict: bool,
+    clock_mean: Option<f64>,
+    clock_sd: Option<f64>,
+    coalescent_ne: Option<f64>,
+    scale_bound: f64,
+) -> Result<String, String> {
+    let tree: Tree = d.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+    let mut bl: FxHashMap<BranchKey, f64> = FxHashMap::default();
+    for &(a, b, l) in &d.branch_length {
+        bl.insert(make_branch_key(a, b), l);
+    }
+    derive_mode2_wire(&tree, &bl, leaf_dates, strict, clock_mean, clock_sd, coalescent_ne, scale_bound)
+}
+
 /// Port of `ts/tree-state.ts deriveBranchLengths`: `B_n = clockRate_n·(t_parent − t_n)`
 /// for every non-root node, keyed by the canonical parent-edge `BranchKey`. The parent
 /// orientation comes from the EXPLICIT `root` (NOT `canonical_root`).

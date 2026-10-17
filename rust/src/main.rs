@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
 use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
@@ -373,6 +373,26 @@ enum Cmd {
         /// Selection weight of the BSSVS indicator bit-flip (with --trait-ctmc --trait-bssvs).
         #[arg(long = "weight-trait-bssvs", default_value_t = 1.0)]
         weight_trait_bssvs: f64,
+
+        // ── Mode-2 (dated time-tree) foundation: constant coalescent + clock (UCLN default / --strict-clock) ──
+        /// Dated time-tree mode: reparameterize branch lengths as (node age × per-edge clock rate).  Samples
+        /// node ages + clock rates with the dated moves instead of the Mode-1 branch-length / topology moves.
+        /// v1 foundation: constant-size coalescent (fixed Ne = the warm-start MLE) + the relaxed UCLN clock
+        /// (default) or --strict-clock.  (--dates tip-dating + the tree-prior selectors are later increments.)
+        #[arg(long = "time-tree", default_value_t = false)]
+        time_tree: bool,
+        /// With --time-tree: a STRICT (single shared rate) molecular clock instead of the default UCLN relaxed clock.
+        #[arg(long = "strict-clock", default_value_t = false)]
+        strict_clock: bool,
+        /// With --time-tree: fix the coalescent effective size Ne (default = the warm-start MLE S/(N−1)).
+        #[arg(long = "coalescent-ne")]
+        coalescent_ne: Option<f64>,
+        /// With --time-tree: the clock-rate log-normal prior log-mean M (default = fit to the warm-start rates).
+        #[arg(long = "clock-mean")]
+        clock_mean: Option<f64>,
+        /// With --time-tree: the clock-rate log-normal prior log-sd σ (default = max(0.25, fitted sd)).
+        #[arg(long = "clock-sd")]
+        clock_sd: Option<f64>,
     },
 }
 
@@ -586,6 +606,7 @@ fn main() {
             mixfrag, sample_mixfrag,
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
+            time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -999,6 +1020,19 @@ fn main() {
                 }
                 String::new()
             };
+            // Mode-2 (--time-tree): derive the warm-start Mode2Wire (node ages + per-edge clock rates + root
+            // + fixed-Ne coalescent + strict|UCLN clock) from the input tree via the shared
+            // derive_mode2_wire_from_data (steps A–G; contemporaneous v1 — --dates tip-dating is a later slice).
+            // scale_bound 0.1 = the CLI --scale-bound default (= run_mcmc_native's hardcoded logScaleBound).
+            let mode2_json: String = if time_tree {
+                derive_mode2_wire_from_data(&parsed.history, &[], strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1)
+                    .unwrap_or_else(|e| die(format!("--time-tree: {e}")))
+            } else {
+                if strict_clock {
+                    die("--strict-clock requires --time-tree".into());
+                }
+                String::new()
+            };
             // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
             // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
             // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
@@ -1013,8 +1047,14 @@ fn main() {
             // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
             // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
             let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom;
-            let eff_reattach_mtm = if fixed_topology || electric_monk { 0.0 } else { weight_spra_pendant_mtm };
-            let eff_prune_graft = if fixed_topology { 0.0 } else { weight_spr };
+            // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
+            // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
+            // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
+            // the dated moves ride inside the Mode2Wire.  Alignment moves STAY (topology/length-preserving).
+            let eff_reattach_mtm = if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_spra_pendant_mtm };
+            let eff_prune_graft = if fixed_topology || time_tree { 0.0 } else { weight_spr };
+            let eff_tree_scale = if time_tree { 0.0 } else { weight_scale };
+            let eff_branch_slide = if time_tree { 0.0 } else { weight_slide };
             if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
                 eprintln!("note: the active owner disables topology move(s) (reattachMtm{})", if fixed_topology { " + pruneGraft" } else { "" });
             }
@@ -1031,7 +1071,7 @@ fn main() {
             };
             let out = run_mcmc_native(&parsed.history, &q, &pi, NativeRunConfig {
                 lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
-                w_tree_scale: weight_scale, w_branch_slide: weight_slide, w_align_branch: eff_align_branch,
+                w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
                 w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
                 w_reattach_mtm: eff_reattach_mtm,
                 indel_prior_h: indel_h, w_indel_kappa: weight_indel_kappa, w_indel_rate: weight_indel_rate,
@@ -1053,7 +1093,7 @@ fn main() {
                 mixfrag: mixfrag_wire,
                 mixdom_term: mixdom_wire,
                 trait_json,
-                mode2_json: String::new(), // --time-tree native CLI wiring is the next slice
+                mode2_json,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

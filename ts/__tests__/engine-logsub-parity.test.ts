@@ -68,7 +68,7 @@ import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { LogTargetTerm } from '../priors';
 import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, nodeTimesFromState, clockRatesFromState } from '../tree-state';
-import { constantCoalescentTerm, constantCoalescentTermFixedNe, coalescentRootAgeMarginalProvider, coalescentMonophyleticCladeAgeMarginalProvider } from '../timetree/coalescent';
+import { constantCoalescentTerm, constantCoalescentTermFixedNe, coalescentRootAgeMarginalProvider, coalescentMonophyleticCladeAgeMarginalProvider, coalescentIntervals } from '../timetree/coalescent';
 import { yuleTerm } from '../timetree/yule';
 import { growthCoalescentExpTerm, growthCoalescentLogisticTerm } from '../timetree/growth-coalescent';
 import { birthDeathTerm } from '../timetree/birth-death';
@@ -18167,6 +18167,86 @@ describe('§N7 native config-struct — engine_run_mcmc_native(--trait-ctmc + re
       expect(nAcc).toBeGreaterThan(0);
       expect(c9).toBe(true);
       expect(c104).toBe(true); expect(c105).toBe(true); expect(c106).toBe(true); expect(c107).toBe(true);
+    });
+  }
+});
+
+
+// §N7-Mode2-derive — DIRECT-VALUE gate for the Mode-2 warm-start DERIVATION (the native-binary path's hard
+// part).  engine_derive_mode2_wire (the Rust port of run-analysis.ts:1224-1306, shared by the native binary)
+// must produce node ages / per-edge clock rates / Ne / clock M,σ that EQUAL the TS derivation bit-for-bit.
+// The §29/§N7-Mode2 chain gates SEED the Mode-2 state (they never exercise the derivation); THIS gate pins it.
+// Replicated here with the SAME formulas + det-math (Util.log/Util.exp, = the engine's .dln()/.dexp()) +
+// ASCENDING-BranchKey logr sum (the canonicalised run-analysis).
+describe('§N7-Mode2-derive — engine_derive_mode2_wire == TS warm-start derivation (node ages / clock rates / Ne / M,σ)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_derive_mode2_wire?: (h: string, dates: string, strict: boolean, cm: number, cs: number, ne: number, sb: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_derive_mode2_wire !== 'function') {
+    test.skip('WASM engine_derive_mode2_wire unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const alphabet: Alphabet = ['0', '1'];
+  // Degree-2 root (R has children U,V) — exercises the degree-2 root pick + a non-trivial depth recursion.
+  const newick = '(((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,((D:0.5,E:0.6)Q:0.4,F:0.8)V:0.4)R;';
+  const rows = new Map<string, string>([['A', '01'], ['B', '01'], ['C', '01'], ['D', '01'], ['E', '01'], ['F', '01'],
+    ['P', '**'], ['Q', '**'], ['U', '**'], ['V', '**'], ['R', '**']]);
+  for (const strict of [false, true]) {
+    test(`${strict ? 'strict' : 'UCLN'} clock: derive_mode2_wire matches the TS derivation`, () => {
+      const h0: History = parseTreeAndMSA(newick, rows, alphabet).history;
+      const tree = h0.tree;
+      const nodes = [...GetTreeNodes(tree)];
+      const root = (nodes.filter(n => degree(n, tree) === 2).sort((a, b) => a - b)[0])
+        ?? nodes.filter(n => degree(n, tree) >= 3).sort((a, b) => a - b)[0];
+      // node ages: postorder depth-from-leaves (contemporaneous — leaf ages 0).
+      const nodeTimes = new Map<number, number>();
+      const visit = (n: number): number => {
+        const kids = Children(n, tree, root);
+        if (kids.length === 0) { nodeTimes.set(n, 0); return 0; }
+        let t = 0;
+        for (const c of kids) t = Math.max(t, visit(c) + h0.branchLength.get(makeBranchKey(n, c))!);
+        nodeTimes.set(n, t); return t;
+      };
+      visit(root);
+      // per-branch ρ = B/dur, logr ASCENDING.
+      const clockRates = new Map<number, number>();
+      const logr: number[] = [];
+      for (const bk of [...tree].sort((a, b) => a - b)) {
+        const [a, b] = parseBranch(bk);
+        const [p, c] = nodeTimes.get(a)! > nodeTimes.get(b)! ? [a, b] : [b, a];
+        const dur = nodeTimes.get(p)! - nodeTimes.get(c)!;
+        const rho0 = dur > 0 ? h0.branchLength.get(bk)! / dur : 1;
+        const rho = rho0 > 0 ? rho0 : 1e-6;
+        clockRates.set(bk, rho);
+        logr.push(Util.log(rho));
+      }
+      const M = logr.reduce((s, x) => s + x, 0) / logr.length;
+      const sigma = Math.max(0.25, Math.sqrt(logr.reduce((s, x) => s + (x - M) * (x - M), 0) / logr.length));
+      if (strict) { const shared = Util.exp(M); for (const bk of [...clockRates.keys()]) clockRates.set(bk, shared); }
+      const { N, S } = coalescentIntervals(tree, nodeTimes);
+      const ne = Math.max(1e-3, S / Math.max(1, N - 1));
+
+      const wireJson = mod.engine_derive_mode2_wire!(serializeHistory(h0), '', strict, NaN, NaN, NaN, 0.1);
+      expect(wireJson.startsWith('{"err"')).toBe(false);
+      const w = JSON.parse(wireJson) as {
+        root: number; node_times: [number, number][]; clock_rates: [number, number, number][];
+        ne: number; clock_log_mean: number; clock_log_sd: number; ucln: boolean;
+      };
+      let ntMis = 0, maxNt = 0;
+      for (const [n, t] of w.node_times) { if (!nodeTimes.has(n)) { ntMis++; continue; } maxNt = Math.max(maxNt, Math.abs(nodeTimes.get(n)! - t)); }
+      let crMis = 0, maxCr = 0;
+      for (const [lo, hi, r] of w.clock_rates) { const bk = makeBranchKey(lo, hi); if (!clockRates.has(bk)) { crMis++; continue; } maxCr = Math.max(maxCr, Math.abs(clockRates.get(bk)! - r)); }
+      const rootMis = w.root === root ? 0 : 1;
+      const neD = Math.abs(w.ne - ne), mD = Math.abs(w.clock_log_mean - M), sD = Math.abs(w.clock_log_sd - sigma);
+      // eslint-disable-next-line no-console
+      console.log(`[mode2-derive ${strict ? 'strict' : 'UCLN'}] rootMis=${rootMis} ntMis=${ntMis} maxNtΔ=${maxNt.toExponential(2)} crMis=${crMis} maxCrΔ=${maxCr.toExponential(2)} neΔ=${neD.toExponential(2)} MΔ=${mD.toExponential(2)} σΔ=${sD.toExponential(2)} ucln=${w.ucln} N=${w.node_times.length} nBr=${w.clock_rates.length}`);
+      expect(rootMis).toBe(0);
+      expect(ntMis).toBe(0); expect(maxNt).toBe(0);
+      expect(crMis).toBe(0); expect(maxCr).toBe(0);
+      expect(neD).toBe(0); expect(mD).toBe(0); expect(sD).toBe(0);
+      expect(w.ucln).toBe(!strict);
+      expect(w.node_times.length).toBe(nodes.length);     // non-vacuity: every node timed
+      expect(w.clock_rates.length).toBe([...tree].length); // every edge rated
     });
   }
 });

@@ -1667,6 +1667,40 @@ pub fn engine_run_mcmc_native(history_json: &str, q_row_major: &[f64], pi: &[f64
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
+/// N7 (native-CLI, Mode-2): the warm-start Mode2Wire DERIVATION — build the Mode2Wire JSON from a warm-start
+/// `history_json` (HistoryData) + optional per-leaf decimal-year dates (`dates_json` = `[[node,date],…]`, "" ⇒
+/// contemporaneous).  `clock_mean`/`clock_sd`/`coalescent_ne` NaN ⇒ auto-fit (the TS `undefined` overrides).
+/// Shared by the native binary (which calls `derive_mode2_wire_from_data` directly) + the §N7-Mode2-derive gate
+/// so both produce byte-identical wires; the gate pins it against the TS run-analysis derivation.
+#[wasm_bindgen]
+pub fn engine_derive_mode2_wire(
+    history_json: &str,
+    dates_json: &str,
+    strict: bool,
+    clock_mean: f64,
+    clock_sd: f64,
+    coalescent_ne: f64,
+    scale_bound: f64,
+) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let leaf_dates: Vec<(crate::tree::Node, f64)> = if dates_json.is_empty() {
+        Vec::new()
+    } else {
+        match serde_json::from_str(dates_json) {
+            Ok(v) => v,
+            Err(e) => return format!("{{\"err\":\"dates_json: {e}\"}}"),
+        }
+    };
+    let opt = |x: f64| if x.is_nan() { None } else { Some(x) };
+    match crate::engine::derive_mode2_wire_from_data(&d, &leaf_dates, strict, opt(clock_mean), opt(clock_sd), opt(coalescent_ne), scale_bound) {
+        Ok(s) => s,
+        Err(e) => format!("{{\"err\":\"{e}\"}}"),
+    }
+}
+
 /// N8 (native-CLI, I5): a built-in empirical protein rate matrix → JSON `[q_row_major[400], pi[20]]` in
 /// PAML amino-acid order, for a byte-identity check vs TS `buildBuiltInMatrix(name)` →
 /// `denseRateMatrixFromJSON` → `getMatrix()`/`getEqmProbs()`.  `{"err":...}` on an unknown / not-yet-ported model.
