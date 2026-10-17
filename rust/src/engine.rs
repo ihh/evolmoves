@@ -4070,21 +4070,54 @@ pub fn derive_mode2_wire(
     Ok(serde_json::Value::Object(wmap).to_string())
 }
 
+/// All Mode-2 tree-prior CLI params (the `--yule-*`/`--bd-*`/… flag values), flat so the wasm
+/// `engine_derive_mode2_wire` gate can pass them as ONE JSON string (a fixed wasm signature as the
+/// tree-prior family grows).  `#[serde(default)]` everywhere ⇒ a prior reads only the fields its arm needs;
+/// an absent field defaults to 0/false (the gate / main.rs supply the active prior's fields).  Each new
+/// tree prior adds its fields here + an arm in [`tree_prior_overlay`].
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct TreePriorCliParams {
+    // Yule.
+    #[serde(default)] pub yule_lambda_prior: f64,
+    #[serde(default)] pub yule_root_prior: f64,
+    #[serde(default)] pub yule_weight: f64,
+    // Constant-rate birth-death (crBD).
+    #[serde(default)] pub bd_diversification_prior: f64,
+    #[serde(default)] pub bd_rho: f64,
+    #[serde(default)] pub bd_root_prior: f64,
+    #[serde(default)] pub bd_condition_on_survival: bool,
+    #[serde(default)] pub bd_slide_sigma: f64,
+    #[serde(default)] pub bd_initial_diversification: f64,
+    #[serde(default)] pub bd_initial_turnover: f64,
+    #[serde(default)] pub bd_diversification_weight: f64,
+    #[serde(default)] pub bd_turnover_weight: f64,
+}
+
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
-/// + its params.  `""`/`"coalescent"` ⇒ Null (the default constant-coalescent common wire is used as-is).
+/// + its CLI params.  `""`/`"coalescent"` ⇒ Null (the default constant-coalescent common wire is used as-is).
 /// ONE source of truth so the native binary (`main.rs`) and the wasm `engine_derive_mode2_wire` reference
 /// produce byte-identical wires.  Each future tree prior adds an arm here (its flat Mode2Wire param block).
-pub fn tree_prior_overlay(kind: &str, yule_lambda_prior: f64, yule_root_prior: f64, yule_weight: f64) -> serde_json::Value {
+pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Value {
     match kind {
         "yule" => serde_json::json!({
             "tree_prior_kind": "yule",
             // sampled λ (yuleTerm): λ ~ Exp(yule_lambda_prior); the Gibbs move resamples it.  The placeholder
             // (the prior mean) is overwritten by sample_initial_yule_lambda — only the field's presence matters.
-            "yule_lambda": 1.0 / yule_lambda_prior,
+            "yule_lambda": 1.0 / p.yule_lambda_prior,
             "sample_yule_lambda": true,
-            "yule_lambda_prior_rate": yule_lambda_prior,
-            "yule_root_age_prior_rate": yule_root_prior,
-            "w_yule_lambda_gibbs": yule_weight,
+            "yule_lambda_prior_rate": p.yule_lambda_prior,
+            "yule_root_age_prior_rate": p.yule_root_prior,
+            "w_yule_lambda_gibbs": p.yule_weight,
+        }),
+        "birth_death" => serde_json::json!({
+            "tree_prior_kind": "birth_death",
+            // sampled (d, ε) (birthDeathTerm): d ~ Exp(bd_diversification_prior), ε ~ Uniform(0,1).  The d/ε
+            // placeholders (the term's initial defaults) are overwritten by sample_initial_bd — only presence matters.
+            "bd_diversification": p.bd_initial_diversification, "bd_turnover": p.bd_initial_turnover, "sample_bd": true,
+            "bd_diversification_prior_rate": p.bd_diversification_prior, "bd_rho": p.bd_rho,
+            "bd_condition_on_survival": p.bd_condition_on_survival, "bd_root_age_prior_rate": p.bd_root_prior,
+            "bd_slide_sigma": p.bd_slide_sigma,
+            "w_bd_diversification_slide": p.bd_diversification_weight, "w_bd_turnover_slide": p.bd_turnover_weight,
         }),
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
@@ -19488,6 +19521,33 @@ impl EngineState {
         self.mode2.as_mut().unwrap().yule_lambda = lambda;
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `birthDeathTerm.sampleInitial`'s TWO draws
+    /// (`birth-death.ts:380-389`): d FIRST (`let u=rng(); while(u<=0) u=rng(); d=-ln(u)/dRate` ⇒ d ~ Exp(dRate)),
+    /// then ε (`let eps=rng(); while(eps<=0||eps>=1) eps=rng()` ⇒ ε ~ Uniform(0,1) on the OPEN interval so the
+    /// logit slide starts finite).  Both PRIOR-only params (tree_prior_log_density's BirthDeath arm, recomputed
+    /// fresh by mode2_log_prior_onto) ⇒ NO cur_ll recompute.  Fires AFTER gamma/invariable in run_mcmc_native
+    /// (the Yule/tree-prior registration slot).  The d-then-ε order matches the TS sampleInitial draw order.
+    pub fn sample_initial_bd(&mut self) {
+        use crate::detm::DetMath;
+        let rate = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_bd: Mode-2 state absent");
+            debug_assert!(m2.sample_bd, "sample_initial_bd: not a sampled crBD prior");
+            m2.bd_diversification_prior_rate
+        };
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let d = -u.dln() / rate;
+        let mut eps = self.rng.random();
+        while eps <= 0.0 || eps >= 1.0 {
+            eps = self.rng.random();
+        }
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.bd_diversification = d;
+        m2.bd_turnover = eps;
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23398,6 +23458,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let draw_yule = s.mode2.as_ref().map(|m| m.sample_yule_lambda).unwrap_or(false);
     if draw_yule {
         s.sample_initial_yule_lambda();
+    }
+    let draw_bd = s.mode2.as_ref().map(|m| m.sample_bd).unwrap_or(false);
+    if draw_bd {
+        s.sample_initial_bd();
     }
     engine_move_chain_inner(s, cfg.n)
 }

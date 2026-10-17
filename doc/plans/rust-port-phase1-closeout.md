@@ -342,6 +342,23 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     ≠ the placeholder) + native-cli-parity **N9-yule** (binary `--yule [--strict-clock]` byte-for-byte vs
     via-wasm, UCLN + strict).  The tree_prior_overlay + the sampleInitial-draw phase are the REUSABLE template
     for the remaining 10 tree priors (each adds its overlay arm + — if its term draws — a `sample_initial_*`).
+    **★ N7 NINETEENTH SLICE — crBD constant-rate birth-death (`--birth-death`) SHIPPED (2026-10-17); + the
+    overlay-param REFACTOR.** The second tree-prior selector + the first TWO-draw tree prior.  Refactored
+    `tree_prior_overlay(kind, &TreePriorCliParams)` (a flat all-`#[serde(default)]` params struct) + the wasm
+    `engine_derive_mode2_wire(…, tree_prior, tree_prior_params_json)` — a FIXED wasm signature as the family grows
+    (vs the growing per-prior scalar args the Yule slice used).  crBD overlay: tree_prior_kind="birth_death" +
+    sample_bd + d/ε placeholders + bd_diversification_prior_rate/bd_rho/bd_condition_on_survival/bd_root_age_prior_
+    rate/bd_slide_sigma/weights (conditionOnSurvival=true / σ=0.3 / initial d=1 / ε=0.5 are the birthDeathTerm
+    DEFAULTS, matching the registry build which passes only priors+weights).  `sample_initial_bd` reproduces
+    birthDeathTerm.sampleInitial's TWO draws in order — d FIRST (`-ln(u)/dRate` ~ Exp(dRate)) then ε (`Uniform(0,1)`
+    open-interval reject) — fired after gamma/invariable in run_mcmc_native (the tree-prior slot); both PRIOR-only
+    ⇒ no cur_ll recompute.  main.rs `--birth-death`/`--bd-diversification-prior`/`--bd-sampling-fraction`/
+    `--bd-root-prior`/`--weight-bd-diversification`/`--weight-bd-turnover`.  Double-gate: engine-logsub
+    **§N7-Mode2-crBD** (engine_run_mcmc_native d/ε DRAWN == runMCMC {birthDeathTerm}, N=120 so the slide σ adapts
+    at iter 99, 4/6/8 × DNA/protein strict — **maxHRΔ=0.00e+0**, final ages/rates/**d/ε**/BL bit-identical,
+    99-101/120 accepts) + native-cli-parity **N9-crbd** (binary `--birth-death [--strict-clock]` byte-for-byte,
+    UCLN + strict).  The refactor re-verified: §N7-Mode2-derive + N9-mode2 + N9-yule all still 0.00e+0 /
+    byte-for-byte under the new `(tree_prior, params_json)` signature.
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

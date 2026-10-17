@@ -1683,9 +1683,7 @@ pub fn engine_derive_mode2_wire(
     coalescent_ne: f64,
     scale_bound: f64,
     tree_prior: &str,
-    yule_lambda_prior: f64,
-    yule_root_prior: f64,
-    yule_weight: f64,
+    tree_prior_params_json: &str,
 ) -> String {
     let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => d,
@@ -1699,10 +1697,20 @@ pub fn engine_derive_mode2_wire(
             Err(e) => return format!("{{\"err\":\"dates_json: {e}\"}}"),
         }
     };
+    // The tree-prior CLI params (all `--yule-*`/`--bd-*`/… flag values) ride as ONE JSON object (fixed wasm
+    // signature as the family grows); "" ⇒ all-default (coalescent uses none).
+    let params: crate::engine::TreePriorCliParams = if tree_prior_params_json.is_empty() {
+        crate::engine::TreePriorCliParams::default()
+    } else {
+        match serde_json::from_str(tree_prior_params_json) {
+            Ok(p) => p,
+            Err(e) => return format!("{{\"err\":\"tree_prior_params_json: {e}\"}}"),
+        }
+    };
     let opt = |x: f64| if x.is_nan() { None } else { Some(x) };
     // Build the tree-prior overlay via the SAME engine helper the native binary uses ⇒ the N9 reference wire
     // is byte-identical to the binary's derived wire ("" / "coalescent" ⇒ the default fixed-Ne coalescent).
-    let overlay = crate::engine::tree_prior_overlay(tree_prior, yule_lambda_prior, yule_root_prior, yule_weight);
+    let overlay = crate::engine::tree_prior_overlay(tree_prior, &params);
     match crate::engine::derive_mode2_wire_from_data(&d, &leaf_dates, strict, opt(clock_mean), opt(clock_sd), opt(coalescent_ne), scale_bound, overlay) {
         Ok(s) => s,
         Err(e) => format!("{{\"err\":\"{e}\"}}"),

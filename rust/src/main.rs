@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire, TreePriorCliParams};
 use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
@@ -407,6 +407,27 @@ enum Cmd {
         /// With --yule: selection weight of the birth-rate λ Gibbs move.
         #[arg(long = "weight-yule-lambda", default_value_t = 1.0)]
         weight_yule_lambda: f64,
+        /// Time-tree prior: the constant-rate birth-death process (the death-augmented Yule) instead of the
+        /// coalescent — lineages split at birth rate λ and die at rate μ (0≤μ<λ), present-day sampling ρ.  The
+        /// identifiable net diversification d=λ−μ and turnover ε=μ/λ are inferred by Metropolis slides, with a
+        /// default Exponential root-age prior fixing the time scale.  IMPLIES --time-tree.
+        #[arg(long = "birth-death", default_value_t = false)]
+        birth_death: bool,
+        /// With --birth-death: rate of the Exponential prior on net diversification d=λ−μ.
+        #[arg(long = "bd-diversification-prior", default_value_t = 1.0)]
+        bd_diversification_prior: f64,
+        /// With --birth-death: present-day sampling fraction ρ∈(0,1] (1 = complete sampling).
+        #[arg(long = "bd-sampling-fraction", default_value_t = 1.0)]
+        bd_sampling_fraction: f64,
+        /// With --birth-death: rate of the Exponential prior on the root age (sets the time scale).
+        #[arg(long = "bd-root-prior", default_value_t = 1.0)]
+        bd_root_prior: f64,
+        /// With --birth-death: move weight of the net-diversification (d) slide.
+        #[arg(long = "weight-bd-diversification", default_value_t = 1.0)]
+        weight_bd_diversification: f64,
+        /// With --birth-death: move weight of the turnover (ε) slide.
+        #[arg(long = "weight-bd-turnover", default_value_t = 1.0)]
+        weight_bd_turnover: f64,
     },
 }
 
@@ -622,10 +643,11 @@ fn main() {
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
             time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd,
             yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
+            birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
         } => {
-            // --yule implies --time-tree (the Yule prior scores node times).  Rebind time_tree so the
-            // Mode-2 derivation + move-forcing fire; the tree-prior overlay switches the engine arm.
-            let time_tree = time_tree || yule;
+            // A tree-prior selector (--yule / --birth-death / …) implies --time-tree (it scores node times).
+            // Rebind time_tree so the Mode-2 derivation + move-forcing fire; the overlay switches the engine arm.
+            let time_tree = time_tree || yule || birth_death;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1043,8 +1065,18 @@ fn main() {
             // derive_mode2_wire_from_data (steps A–G; contemporaneous v1 — --dates tip-dating is a later slice).
             // scale_bound 0.1 = the CLI --scale-bound default (= run_mcmc_native's hardcoded logScaleBound).
             let mode2_json: String = if time_tree {
-                // Tree-prior overlay: --yule ⇒ the Yule arm (λ params); else the default constant coalescent.
-                let overlay = tree_prior_overlay(if yule { "yule" } else { "coalescent" }, yule_lambda_prior, yule_root_prior, weight_yule_lambda);
+                // Tree-prior overlay: --yule ⇒ Yule arm, --birth-death ⇒ crBD arm, else the default coalescent.
+                // conditionOnSurvival=true / slide σ=0.3 / initial d=1 / initial ε=0.5 are the birthDeathTerm
+                // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
+                let tp_kind = if yule { "yule" } else if birth_death { "birth_death" } else { "coalescent" };
+                let tp_params = TreePriorCliParams {
+                    yule_lambda_prior, yule_root_prior, yule_weight: weight_yule_lambda,
+                    bd_diversification_prior, bd_rho: bd_sampling_fraction, bd_root_prior,
+                    bd_condition_on_survival: true, bd_slide_sigma: 0.3,
+                    bd_initial_diversification: 1.0, bd_initial_turnover: 0.5,
+                    bd_diversification_weight: weight_bd_diversification, bd_turnover_weight: weight_bd_turnover,
+                };
+                let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 derive_mode2_wire_from_data(&parsed.history, &[], strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
                     .unwrap_or_else(|e| die(format!("--time-tree: {e}")))
             } else {
