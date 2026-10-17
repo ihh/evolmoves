@@ -445,6 +445,29 @@ enum Cmd {
         /// With --growth-coalescent-exp: move weight of the growth-rate g slide.
         #[arg(long = "weight-growth-exp-rate", default_value_t = 1.0)]
         weight_growth_exp_rate: f64,
+        /// Time-tree prior: a LOGISTIC-growth coalescent, Ne(t)=K/(1+q·exp(−g·t)) with q=(K−N0)/N0 — a growing
+        /// population that saturates at carrying capacity K (present size N0, growth rate g).  Reduces to the
+        /// constant-N0 coalescent at g=0.  IMPLIES --time-tree.
+        #[arg(long = "growth-coalescent-logistic", default_value_t = false)]
+        growth_coalescent_logistic: bool,
+        /// With --growth-coalescent-logistic: rate of the Exponential prior on 1/N0 (present size).
+        #[arg(long = "growth-logistic-n0-prior", default_value_t = 1.0)]
+        growth_logistic_n0_prior: f64,
+        /// With --growth-coalescent-logistic: rate of the Exponential prior on 1/K (carrying capacity).
+        #[arg(long = "growth-logistic-k-prior", default_value_t = 1.0)]
+        growth_logistic_k_prior: f64,
+        /// With --growth-coalescent-logistic: SD of the Normal(0, sd) prior on the (signed) growth rate g.
+        #[arg(long = "growth-logistic-rate-sd", default_value_t = 1.0)]
+        growth_logistic_rate_sd: f64,
+        /// With --growth-coalescent-logistic: move weight of the N0 slide.
+        #[arg(long = "weight-growth-logistic-n0", default_value_t = 1.0)]
+        weight_growth_logistic_n0: f64,
+        /// With --growth-coalescent-logistic: move weight of the K slide.
+        #[arg(long = "weight-growth-logistic-k", default_value_t = 1.0)]
+        weight_growth_logistic_k: f64,
+        /// With --growth-coalescent-logistic: move weight of the growth-rate g slide.
+        #[arg(long = "weight-growth-logistic-rate", default_value_t = 1.0)]
+        weight_growth_logistic_rate: f64,
     },
 }
 
@@ -662,11 +685,13 @@ fn main() {
             yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
             birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
             growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
+            growth_coalescent_logistic, growth_logistic_n0_prior, growth_logistic_k_prior, growth_logistic_rate_sd,
+            weight_growth_logistic_n0, weight_growth_logistic_k, weight_growth_logistic_rate,
         } => {
-            // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp / …) implies --time-tree
-            // (it scores node times).  Rebind time_tree so the Mode-2 derivation + move-forcing fire; the overlay
-            // switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp;
+            // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / …) implies
+            // --time-tree (it scores node times).  Rebind time_tree so the Mode-2 derivation + move-forcing fire;
+            // the overlay switches the engine arm.
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1088,18 +1113,28 @@ fn main() {
                 // conditionOnSurvival=true / slide σ=0.3 / initial d=1 / initial ε=0.5 are the birthDeathTerm
                 // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
-                    else if growth_coalescent_exp { "growth_exp" } else { "coalescent" };
-                // growth: initial Ne0=1 / g=0 / slide σ=0.3 are the growthCoalescentExpTerm DEFAULTS (not
-                // CLI-exposed; the registry build passes only neHyperRate/growthRateSd + the two weights).
+                    else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
+                    else { "coalescent" };
+                // growth: initial Ne0/N0=1 / K=2 / g=0 / slide σ=0.3 are the growthCoalescent{Exp,Logistic}Term
+                // DEFAULTS (not CLI-exposed; the registry build passes only the hyper-rates/growthRateSd + weights).
+                // growth_rate_sd/slide_sigma are SHARED by the two growth arms — set from the active one's flags.
+                let (growth_rate_sd, growth_rate_weight) = if growth_coalescent_logistic {
+                    (growth_logistic_rate_sd, weight_growth_logistic_rate)
+                } else {
+                    (growth_exp_rate_sd, weight_growth_exp_rate)
+                };
                 let tp_params = TreePriorCliParams {
                     yule_lambda_prior, yule_root_prior, yule_weight: weight_yule_lambda,
                     bd_diversification_prior, bd_rho: bd_sampling_fraction, bd_root_prior,
                     bd_condition_on_survival: true, bd_slide_sigma: 0.3,
                     bd_initial_diversification: 1.0, bd_initial_turnover: 0.5,
                     bd_diversification_weight: weight_bd_diversification, bd_turnover_weight: weight_bd_turnover,
-                    growth_ne_hyper_rate: growth_exp_ne_prior, growth_rate_sd: growth_exp_rate_sd,
+                    growth_ne_hyper_rate: growth_exp_ne_prior, growth_rate_sd,
                     growth_slide_sigma: 0.3, growth_initial_ne0: 1.0, growth_initial_rate: 0.0,
-                    growth_ne0_weight: weight_growth_exp_ne, growth_rate_weight: weight_growth_exp_rate,
+                    growth_ne0_weight: weight_growth_exp_ne, growth_rate_weight,
+                    growth_n0_hyper_rate: growth_logistic_n0_prior, growth_k_hyper_rate: growth_logistic_k_prior,
+                    growth_initial_n0: 1.0, growth_initial_k: 2.0,
+                    growth_n0_weight: weight_growth_logistic_n0, growth_k_weight: weight_growth_logistic_k,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 derive_mode2_wire_from_data(&parsed.history, &[], strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)

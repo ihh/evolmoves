@@ -372,6 +372,18 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     **§N7-Mode2-growth-exp** (Ne0/g DRAWN == runMCMC {growthCoalescentExpTerm}, N=120, 4/6/8 × DNA/protein strict —
     **maxHRΔ=0.00e+0**, final ages/rates/**Ne0/g**/BL bit-identical, 82-95/120 accepts, g drawn incl. negatives) +
     native-cli-parity **N9-growth-exp** (binary `--growth-coalescent-exp [--strict-clock]` byte-for-byte, UCLN + strict).
+    **★ N7 TWENTY-FIRST SLICE — logistic-growth coalescent (`--growth-coalescent-logistic`) SHIPPED (2026-10-17).**
+    Fourth selector; the growth-exp sibling (shares the growth_* wire + the shared signed-g slide; adds N0, K).
+    Overlay arm "growth_logistic".  `sample_initial_growth_logistic` draws THREE in order: N0 (`1/(-ln(u)/n0HyperRate)`,
+    while-reject) → K (`1/(-ln(v)/kHyperRate)`, while-reject) → g (`σ_g·sample_normal`).  ★ `run_mcmc_native`'s
+    `draw_growth` guard now DISPATCHES on `tree_prior_kind` (GrowthExp → Ne0,g / GrowthLogistic → N0,K,g — both set
+    sample_growth but draw different param sets).  main.rs `--growth-coalescent-logistic`/`--growth-logistic-{n0,k}-prior`/
+    `--growth-logistic-rate-sd`/`--weight-growth-logistic-{n0,k,rate}` (initial N0=1/K=2/g=0/σ=0.3 term defaults;
+    growth_rate_sd/weight are SHARED by the two growth arms — set from the active one's flags).  Double-gate:
+    engine-logsub **§N7-Mode2-growth-logistic** (N0/K/g DRAWN == runMCMC {growthCoalescentLogisticTerm}, N=120,
+    4/6/8 × DNA/protein strict — **maxHRΔ=0.00e+0**, final ages/rates/**N0/K/g**/BL bit-identical, 84-90/120 accepts) +
+    native-cli-parity **N9-growth-logistic** (byte-for-byte, UCLN + strict).  growth-exp re-verified green under the
+    new dispatch.  [batched full engine-logsub backstop covers growth-exp + growth-logistic together.]
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

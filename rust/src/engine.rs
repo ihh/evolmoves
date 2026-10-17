@@ -4099,6 +4099,13 @@ pub struct TreePriorCliParams {
     #[serde(default)] pub growth_initial_rate: f64,
     #[serde(default)] pub growth_ne0_weight: f64,
     #[serde(default)] pub growth_rate_weight: f64,
+    // Logistic-growth coalescent (adds N0, K to the shared signed g; growth_rate_sd/slide_sigma shared).
+    #[serde(default)] pub growth_n0_hyper_rate: f64,
+    #[serde(default)] pub growth_k_hyper_rate: f64,
+    #[serde(default)] pub growth_initial_n0: f64,
+    #[serde(default)] pub growth_initial_k: f64,
+    #[serde(default)] pub growth_n0_weight: f64,
+    #[serde(default)] pub growth_k_weight: f64,
 }
 
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
@@ -4135,6 +4142,16 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
             "growth_ne_hyper_rate": p.growth_ne_hyper_rate, "growth_rate_sd": p.growth_rate_sd,
             "growth_slide_sigma": p.growth_slide_sigma,
             "w_growth_ne0_gibbs": p.growth_ne0_weight, "w_growth_rate_slide": p.growth_rate_weight,
+        }),
+        "growth_logistic" => serde_json::json!({
+            "tree_prior_kind": "growth_logistic",
+            // sampled (N0, K, g) (growthCoalescentLogisticTerm): 1/N0 ~ Exp(n0HyperRate), 1/K ~ Exp(kHyperRate),
+            // g ~ Normal(0, growth_rate_sd).  The N0/K/g placeholders are overwritten by sample_initial_growth_logistic.
+            "growth_n0": p.growth_initial_n0, "growth_k": p.growth_initial_k, "growth_rate": p.growth_initial_rate,
+            "sample_growth": true,
+            "growth_n0_hyper_rate": p.growth_n0_hyper_rate, "growth_k_hyper_rate": p.growth_k_hyper_rate,
+            "growth_rate_sd": p.growth_rate_sd, "growth_slide_sigma": p.growth_slide_sigma,
+            "w_growth_n0_slide": p.growth_n0_weight, "w_growth_k_slide": p.growth_k_weight, "w_growth_rate_slide": p.growth_rate_weight,
         }),
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
@@ -19590,6 +19607,35 @@ impl EngineState {
         m2.growth_rate = g;
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `growthCoalescentLogisticTerm.sampleInitial`'s THREE draws
+    /// (`growth-coalescent.ts:66-71`) in order: N0 FIRST (`1/(-ln(u)/n0HyperRate)`, while-u<=0 reject), THEN K
+    /// (`1/(-ln(v)/kHyperRate)`, while-v<=0 reject), THEN g (`σ_g·stdNormal` ⇒ `sample_normal`, the clamp
+    /// Box-Muller — see `sample_initial_growth_exp`).  Both N0/K prior-only + g prior-only (GrowthLogistic
+    /// tree_prior_log_density arm) ⇒ NO cur_ll recompute.  Fires at the tree-prior registration slot.
+    pub fn sample_initial_growth_logistic(&mut self) {
+        use crate::detm::DetMath;
+        let (n0_rate, k_rate, sigma_g) = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_growth_logistic: Mode-2 state absent");
+            debug_assert!(m2.sample_growth, "sample_initial_growth_logistic: not a sampled growth-coalescent prior");
+            (m2.growth_n0_hyper_rate, m2.growth_k_hyper_rate, m2.growth_rate_sd)
+        };
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let n0 = 1.0 / (-u.dln() / n0_rate);
+        let mut v = self.rng.random();
+        while v <= 0.0 {
+            v = self.rng.random();
+        }
+        let k = 1.0 / (-v.dln() / k_rate);
+        let g = sigma_g * sample_normal(&mut self.rng);
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.growth_n0 = n0;
+        m2.growth_k = k;
+        m2.growth_rate = g;
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23505,9 +23551,13 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if draw_bd {
         s.sample_initial_bd();
     }
-    let draw_growth = s.mode2.as_ref().map(|m| m.sample_growth).unwrap_or(false);
-    if draw_growth {
-        s.sample_initial_growth_exp();
+    // Growth coalescent: both exp + logistic set sample_growth; dispatch on the TreePriorKind (their
+    // sampleInitial draw a DIFFERENT param set — exp: Ne0,g / logistic: N0,K,g).
+    let growth_kind = s.mode2.as_ref().filter(|m| m.sample_growth).map(|m| m.tree_prior_kind);
+    match growth_kind {
+        Some(TreePriorKind::GrowthExp) => s.sample_initial_growth_exp(),
+        Some(TreePriorKind::GrowthLogistic) => s.sample_initial_growth_logistic(),
+        _ => {}
     }
     engine_move_chain_inner(s, cfg.n)
 }
