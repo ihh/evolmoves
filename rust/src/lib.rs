@@ -50,6 +50,7 @@ pub mod math;
 pub mod matexp;
 pub mod matexp_pade;
 pub mod mixdom;
+pub mod mixdom_d3f1;
 pub mod mixfrag;
 pub mod newick;
 pub mod protein_matrices;

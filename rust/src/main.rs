@@ -9,7 +9,8 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
 use std::process::exit;
@@ -334,6 +335,18 @@ enum Cmd {
         /// there.  Mutually exclusive with --mixfrag.
         #[arg(long = "sample-mixfrag", num_args = 0..=1, default_missing_value = "")]
         sample_mixfrag: Option<String>,
+
+        // ── MixDom generalised Phylo-HMM (--mixdom ordered / --sample-mixdom train) ──
+        /// Use the MixDom generalised Phylo-HMM as the JOINT substitution+indel target (the bundled d3f1 model:
+        /// 3 contiguous-domain classes, each its own TKF92 indel + profile).  Within-gap ordering ψ is
+        /// co-sampled (resampleOrdering).  Requires the 20-aa PAML residue order (-m lg/wag/jtt/dayhoff);
+        /// FIXED-topology (keeps the realigning + branch-length moves).  Owns BOTH likelihood factors.
+        #[arg(long = "mixdom", default_value_t = false)]
+        mixdom: bool,
+        /// Use MixDom (as --mixdom) AND RESAMPLE its per-domain parameters (π/exch Holmes-Rubin block-Gibbs,
+        /// λ/μ slides, ν Dirichlet, κ_main Beta).  Mutually exclusive with --mixdom.
+        #[arg(long = "sample-mixdom", default_value_t = false)]
+        sample_mixdom: bool,
     },
 }
 
@@ -545,6 +558,7 @@ fn main() {
             sample_cmixture, weight_cmixture_weights, weight_cmixture_profiles, weight_cmixture_exch, no_cmixture_normalize,
             electric_monk,
             mixfrag, sample_mixfrag,
+            mixdom, sample_mixdom,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -634,13 +648,13 @@ fn main() {
                      --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
             }
             // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on, sample_cat, sample_cmixture].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture) may be set".into());
+            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on, sample_cat, sample_cmixture, mixdom || sample_mixdom].iter().filter(|&&b| b).count() > 1 {
+                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture / --mixdom) may be set (MixDom owns BOTH the substitution AND indel factors)".into());
             }
             // The override owners (gy94/raser/mutsel/site-ω/mutsel-sites/branch-ω/branch-site-ω/partition/CAT/
             // C-mixture) carry their own class structure ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
-            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture are single-class substitution owners — incompatible with --gamma / --invariable".into());
+            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom) && (has_gamma || invariable) {
+                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture / --mixdom carry their own class structure — incompatible with --gamma / --invariable".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
             // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
@@ -892,6 +906,28 @@ fn main() {
             } else {
                 None
             };
+            // MixDom (--mixdom ordered / --sample-mixdom train): the bundled d3f1 model (3 contiguous-domain
+            // classes), owns BOTH the substitution AND indel factors.  Mutually exclusive with each other, the
+            // other sub owners (counted above), AND the indel owners.  Requires the 20-aa PAML residue order (the
+            // d3f1 arrays' index order); FIXED-topology (keeps the realigning + branch-length moves).  ψ is
+            // seeded by a sampleInitial whole-tree SamplePaths inside run_mcmc_native's EngineState::new.
+            if mixdom && sample_mixdom {
+                die("use either --mixdom (fixed params) or --sample-mixdom (resampled), not both".into());
+            }
+            if (mixdom || sample_mixdom) && (electric_monk || mixfrag_wire.is_some()) {
+                die("--mixdom/--sample-mixdom own BOTH likelihood factors — incompatible with the indel owners (--electric-monk / --mixfrag / --sample-mixfrag)".into());
+            }
+            let mixdom_wire = if mixdom || sample_mixdom {
+                let alph: String = alphabet.iter().map(|t| t.as_str()).collect::<String>().to_uppercase();
+                if alph != MIXDOM_D3F1_ALPHABET {
+                    die(format!("--mixdom requires the 20-amino-acid PAML residue order '{MIXDOM_D3F1_ALPHABET}' (the bundled d3f1 model's index order); the -m model alphabet is '{alph}' (use -m lg/wag/jtt/dayhoff)"));
+                }
+                let leaf_names: Vec<(i64, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as i64, n.clone())).collect();
+                Some(mixdom_d3f1_term_wire(leaf_names, sample_mixdom))
+            } else {
+                None
+            };
             // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
             // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
             // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
@@ -905,7 +941,7 @@ fn main() {
             }
             // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
             // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
-            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture;
+            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom;
             let eff_reattach_mtm = if fixed_topology || electric_monk { 0.0 } else { weight_spra_pendant_mtm };
             let eff_prune_graft = if fixed_topology { 0.0 } else { weight_spr };
             if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
@@ -944,7 +980,7 @@ fn main() {
                 cmixture: cmixture_wire,
                 indel_off: electric_monk,
                 mixfrag: mixfrag_wire,
-                mixdom_term: None, // --mixdom/--sample-mixdom native CLI wiring is the next slice
+                mixdom_term: mixdom_wire,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);

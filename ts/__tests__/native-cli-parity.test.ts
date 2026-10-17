@@ -24,6 +24,7 @@ import { buildBuiltInMatrix } from '../io/protein-matrices';
 import { tokenizeCodonRow } from '../substmodels/codon';
 import { nucFreqsFromCodonEqm } from '../substmodels/mutsel';
 import { defaultOmegaGrid } from '../substmodels/codon-site-omega';
+import { loadMixDomD3f1 } from '../io/mixdom-d3f1';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1024,5 +1025,80 @@ describe('N9-mixfrag: native -m lg --mixfrag == via-wasm engine_run_mcmc_native'
       expect(outNative).toContain('# STOCKHOLM 1.0');
       expect(outNative).toContain('//');
     });
+  });
+});
+
+// N9-mixdom (owns BOTH factors): the native binary `-m lg --mixdom` / `--sample-mixdom` END-TO-END == the
+// via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the bundled Rust d3f1 asset
+// (mixdom_d3f1_term_wire) + the NativeRunConfig.mixdom_term wire + the fixed-topology forcing (reattach+pg off,
+// align KEPT).  The reference wire is the AUTHORITATIVE TS CLI wire: loadMixDomD3f1 → per-domain
+// extractExchFlat (exch = Q[a][b]/pi[b] with Q=sExch·pi) + pi — the SAME round-trip the native reproduces, so
+// a byte-match proves the Rust-embedded d3f1 == TS d3f1 AND the wire assembly matches.
+describe('N9-mixdom: native -m lg --mixdom / --sample-mixdom == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
+  (ready ? describe : describe.skip)('native binary + wasm present', () => {
+    const newick = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
+    // 4-taxon protein (PAML 20-aa residues; gaps exercise the per-domain TKF92 indel).
+    const rows: [string, string][] = [
+      ['A', 'ACDEFG-HIKL'], ['B', 'AD-EFGAIKL-'], ['C', 'ACDEWGHI-KM'], ['D', 'ACNEFG-HIKL'],
+    ];
+    // The authoritative d3f1 wire (loadMixDomD3f1 → extractExchFlat, the TS CLI path the native reproduces).
+    const names = denseNames(newick, rows, PAML_AA);
+    const leafNamePairs: Array<[number, string]> = names.map((nm, i) => [i, nm] as [number, string]).filter(([, nm]) => nm !== '');
+    const d3f1Wire = (train: boolean) => {
+      const p = loadMixDomD3f1();
+      const A = p.domains[0].rateMatrix.getSize();
+      const domains = p.domains.map((dom) => {
+        const M = dom.rateMatrix.getMatrix(), piD = dom.rateMatrix.getEqmProbs();
+        const exch: number[] = [];
+        for (let a = 0; a < A; a++) for (let b = a + 1; b < A; b++) exch.push((M.get([a, b]) as number) / piD[b]);
+        return { ins_rate: dom.insRate, del_rate: dom.delRate, exch, freq: [...piD], ext: dom.extMatrix.flat(), frag: [...dom.fragDist] };
+      });
+      const w: Record<string, unknown> = {
+        kappa_main: p.kappaMain, dom_dist: [...p.domDist], domains, leaf_names: leafNamePairs, w_resample: 1,
+      };
+      if (train) Object.assign(w, { w_freq: 1, w_exch: 1, w_indel_kappa: 1, w_indel_rate: 1, w_nu: 1, w_kappa_main: 1 });
+      return w;
+    };
+    const baseCfg = (seed: number, n: number) => ({
+      lambda: 0.05, mu: 0.06, r: 0.4, seed, n,
+      w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 1, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+      indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+      has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+      has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+      gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+      branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null,
+    });
+    const run = (flag: string, train: boolean, seed: number, n: number) => {
+      const { q, pi } = resolveModel(mod!, 'lg');
+      const dir = mkdtempSync(join(tmpdir(), 'evm-md-'));
+      const stoIn = join(dir, 'in.sto');
+      const stoOut = join(dir, 'out.sto');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([nm, s]) => `${nm} ${s}`).join('\n')}\n//\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(n), '--seed', String(seed),
+        '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '0', '--weight-align', '0',
+        '--weight-spra-pendant-mtm', '0', flag]);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const cfg = { ...baseCfg(seed, n), mixdom_term: d3f1Wire(train) };
+      const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+      expect(outNative).toBe(outRef);   // byte-for-byte (d3f1 wire + MixDom ordered/train, fixed-topology)
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    };
+    test('protein-4 LG, --mixdom ordered (treeScale+branchSlide+alignBranch+resampleOrdering)', () => run('--mixdom', false, 20260601, 60));
+    test('protein-4 LG, --sample-mixdom train (N=120, 6 param moves)', () => run('--sample-mixdom', true, 20260602, 120));
   });
 });

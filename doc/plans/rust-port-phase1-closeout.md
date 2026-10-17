@@ -252,6 +252,26 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     all **0.00e+0** (topology+BL+MSA / final mixture bit-identical) + native-cli-parity N9-mixfrag (binary
     `-m lg --mixfrag` realign chain byte-for-byte, GAPPED protein-4, 26/26 suite).  **Both INDEL owners (Electric
     Monk, MixFrag) are now config-struct + native-binary bit-identical.**
+    **★ N7 FIFTEENTH SLICE — MixDom generalised Phylo-HMM (`--mixdom` ordered / `--sample-mixdom` train) SHIPPED
+    (2026-10-16, TWO sub-increments) — the LAST owner, and the ONLY one that owns BOTH the substitution AND indel
+    factors.**  Sub-inc 1 (config-struct, `d63008dc`): extracted the inline wire→resident conversion into
+    `MixDomTermWire::to_resident(self) -> Option<MixDomResident>` (MixDom alone had it baked inside
+    `parse_mixdom_resident_json`; now matches the sibling `XWire::to_resident` pattern — behaviour-preserving,
+    full backstop 842/842) + `NativeRunConfig.mixdom_term: Option<MixDomTermWire>` mapped via `.and_then(to_resident)`
+    (ψ seeded by a sampleInitial whole-tree SamplePaths INSIDE EngineState::new ⇒ the native path just passes Some).
+    Gated engine-logsub §N7-MixDom ORDERED (treeScale+branchSlide+alignBranch+resampleOrdering == runMCMC
+    {mixdomOrderedTarget}) + TRAIN (N=120, the 6 data-informed param moves == runMCMC {mixdomTrainTarget}, final
+    MSA+ψ+BL + the 5 final_mixdom.* slots) — all **0.00e+0** on DNA-4/protein-6/8.  Sub-inc 2 (native binary): the
+    bundled d3f1 model embedded as `rust/src/mixdom_d3f1.rs` (GENERATED from ts/io/mixdom-d3f1.data.ts — no
+    hand-copy; `num.toString()` round-trips to the identical f64) + `mixdom_d3f1_term_wire(leaf_names, train)`
+    (per-domain `exch` = the extractExchFlat round-trip `(sExch·pi)/pi` upper-tri — reproducing the TS CLI's
+    Q-then-extract so the native wire is byte-for-byte with `--mixdom`), `main.rs --mixdom`/`--sample-mixdom`
+    (owns both factors ⇒ counted in `n_sub_owners` + refused vs electric-monk/mixfrag + the two mutually exclusive;
+    requires the 20-aa PAML residue order; FIXED-topology via `fixed_topology` ⇒ reattach+pruneGraft off, align
+    KEPT).  Gated native-cli-parity N9-mixdom (binary `-m lg --mixdom` ordered + `--sample-mixdom` train
+    byte-for-byte via the authoritative `loadMixDomD3f1`→extractExchFlat reference wire, 28/28 suite).  **The
+    ENTIRE substitution + indel owner family (11 sub, 2 indel, MixDom-both) is now config-struct + native-binary
+    bit-identical.**
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
