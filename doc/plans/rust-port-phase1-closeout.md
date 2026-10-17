@@ -1,5 +1,36 @@
 # Rust-port Phase-1 closeout checklist
 
+## ★ REMAINING-SURFACE AUDIT REFRESH (2026-10-17, audit `wf_196936c4-6bd`)
+
+The full Mode-2 tree-prior SELECTOR family is now COMPLETE for the native CLI (all 13 priors:
+coalescent/yule/crBD/growth-exp/growth-logistic/FBD/BDSKY/BDSIR/PhyDyn/EpiInf + BDMM/MASCO/SEIR),
+each §N7 engine-gate + N9 binary-gate at 0.00e+0 / byte-for-byte.  An 11-way comprehension sweep
+re-mapped what remains for Phase-1 "port complete, ready for perf".  Headline findings:
+
+- **B5 was a FALSE alarm** — retired (see §B corners below). No non-reversible-Q gap exists.
+- **The under-weighted critical item is I1-WIRE:** the single-chain runner's recording layer
+  (`runner.rs`/`trace_diag.rs`: thinning, burn-in, ESS/R-hat, `--target-ess` stop, adaptive weights,
+  **trace-TSV / diagnostics emission**) is validated in the parity harness but NOT wired into the
+  native binary — `main.rs` extracts only `final_history`.  The native CLI today emits only the final
+  Stockholm; it cannot emit a trace or honor `--target-ess`.
+- **The DEFINING exit gate does not yet exist as a test:** a direct native-vs-TS-**CLI** full-output
+  byte-for-byte diff (final Stockholm + trace + diagnostics) across the full matrix.  Today's parity is
+  a two-hop proxy (engine-vs-wasm + native-vs-wasm); it structurally cannot catch trace/diagnostics/
+  orchestration drift, and the honest gate needs the native input pipeline + flag-semantics to match
+  the TS CLI (`--subst-model`/`--alphabet` vs native `-m`; TS warm-start/reroot preprocessing = I4).
+
+**Minimal critical path ("core single-chain native CLI byte-for-byte", the defensible exit):**
+(1) ✅ B5 doc retire + ✅ `strip_newick_metadata` bracket fix (2026-10-17, `55f17261`); (2) N5+N7 the
+remaining single-chain flag buckets (excl. the DROPPED dynfield family) **[L]**; (3) io gaps-as-missing
+IUPAC decoder → N6 validateComposition + electric-monk ingest + kappa-max **[M, REAL]**; (4) FASTA read +
+generic leaf-annotations **[L]**; (5) **I1-WIRE** runner→binary trace/ESS emission **[L]**; (6) B1 burnIn>0
+adaptation (rides I1-WIRE) **[M, REAL]**; (7) the honest native-vs-TS-CLI e2e parity suite **[M, the gate]**.
+**Maximal scope (literal "all of TS ported"):** + I4 warm-start **[L]** + I3 resume **[L]** + I2 replica/
+multi-family **[XL]** + I7 analytics (7 subcommands) **[XL]** + NEXUS/BEAST import **[M]** + B6 multifurcation
+reject **[S]**.  Honest sizing: the minimal path is a multi-piece program (each L/M lands as its own
+gated+committed increment, never half-wired); the maximal tail is several more largely-independent
+subsystems.  Full synthesis: workflow `wf_196936c4-6bd` output (persisted in the session transcript dir).
+
 ## ★ CURRENT STATE + EXECUTION ORDER (2026-10-15, audit `wf_9ab3e40c-c2f`)
 
 The entire **§A plugin/move/model/prior surface is COMPLETE and bit-identical** (all align/topology moves incl.
