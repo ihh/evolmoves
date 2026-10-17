@@ -506,6 +506,38 @@ enum Cmd {
         /// With --fbd and --fbd-removal-prob below 1: move weight of the add/remove-sampled-ancestor toggle.
         #[arg(long = "weight-fbd-sa", default_value_t = 0.0)]
         weight_fbd_sa: f64,
+        /// Time-tree prior: birth-death skyline (BDSKY) — the piecewise-constant R_e(t) estimator.  Backward time
+        /// is split into L equal intervals; per-interval R_e + shared becoming-uninfectious rate δ=μ+ψ + sampling
+        /// proportion s=ψ/δ are inferred.  Dated tips via --dates (default ρ=0 serial epidemic).  IMPLIES --time-tree.
+        #[arg(long = "bdsky", default_value_t = false)]
+        bdsky: bool,
+        /// With --bdsky: number of equidistant skyline intervals L.
+        #[arg(long = "bdsky-intervals", default_value_t = 5)]
+        bdsky_intervals: usize,
+        /// With --bdsky: explicit absolute interval change-times (ascending, comma-separated; L−1 values).
+        #[arg(long = "bdsky-change-times")]
+        bdsky_change_times: Option<String>,
+        /// With --bdsky: present-day sampling fraction ρ∈[0,1] (0 = ongoing serial epidemic).
+        #[arg(long = "bdsky-rho", default_value_t = 0.0)]
+        bdsky_rho: f64,
+        /// With --bdsky: log-sd of the LogNormal prior on each per-interval R_e (log-mean 0 ⇒ median 1).
+        #[arg(long = "bdsky-re-sd", default_value_t = 1.0)]
+        bdsky_re_sd: f64,
+        /// With --bdsky: rate of the Exponential prior on the shared becoming-uninfectious rate δ.
+        #[arg(long = "bdsky-delta-prior", default_value_t = 1.0)]
+        bdsky_delta_prior: f64,
+        /// With --bdsky: rate of the Exponential prior on the root age (sets the time scale).
+        #[arg(long = "bdsky-root-prior", default_value_t = 1.0)]
+        bdsky_root_prior: f64,
+        /// With --bdsky: move weight of the per-interval R_e slide.
+        #[arg(long = "weight-bdsky-re", default_value_t = 1.0)]
+        weight_bdsky_re: f64,
+        /// With --bdsky: move weight of the becoming-uninfectious-rate (δ) slide.
+        #[arg(long = "weight-bdsky-delta", default_value_t = 1.0)]
+        weight_bdsky_delta: f64,
+        /// With --bdsky: move weight of the sampling-proportion (s) slide.
+        #[arg(long = "weight-bdsky-sampling-proportion", default_value_t = 1.0)]
+        weight_bdsky_sampling_proportion: f64,
     },
 }
 
@@ -727,11 +759,13 @@ fn main() {
             weight_growth_logistic_n0, weight_growth_logistic_k, weight_growth_logistic_rate,
             fbd, fbd_diversification_prior, fbd_serial_rate_prior, fbd_sampling_fraction, fbd_root_prior,
             fbd_removal_prob, weight_fbd_diversification, weight_fbd_turnover, weight_fbd_serial_rate, weight_fbd_sa,
+            bdsky, bdsky_intervals, bdsky_change_times, bdsky_rho, bdsky_re_sd, bdsky_delta_prior, bdsky_root_prior,
+            weight_bdsky_re, weight_bdsky_delta, weight_bdsky_sampling_proportion,
         } => {
-            // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / …) implies
-            // --time-tree (it scores node times).  Rebind time_tree so the Mode-2 derivation + move-forcing fire;
-            // the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd;
+            // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
+            // …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2 derivation +
+            // move-forcing fire; the overlay switches the engine arm.
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1154,7 +1188,11 @@ fn main() {
                 // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
                     else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
-                    else if fbd { "fbd" } else { "coalescent" };
+                    else if fbd { "fbd" } else if bdsky { "bdsky" } else { "coalescent" };
+                // --bdsky-change-times "t1,t2,..." → Vec<f64> (empty ⇒ equidistant grid over --bdsky-intervals).
+                let bdsky_ct: Vec<f64> = bdsky_change_times.as_ref()
+                    .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdsky-change-times: bad number {x:?}")))).collect())
+                    .unwrap_or_default();
                 // growth: initial Ne0/N0=1 / K=2 / g=0 / slide σ=0.3 are the growthCoalescent{Exp,Logistic}Term
                 // DEFAULTS (not CLI-exposed; the registry build passes only the hyper-rates/growthRateSd + weights).
                 // growth_rate_sd/slide_sigma are SHARED by the two growth arms — set from the active one's flags.
@@ -1180,6 +1218,12 @@ fn main() {
                     fbd_removal_prob, fbd_initial_serial_rate: 0.5,
                     fbd_diversification_weight: weight_fbd_diversification, fbd_turnover_weight: weight_fbd_turnover,
                     fbd_serial_rate_weight: weight_fbd_serial_rate, fbd_sa_weight: weight_fbd_sa,
+                    // BDSKY: re_log_mean=0 / initial Re=1 / δ=1 / s=0.5 / σ=0.3 / conditionOnSampling=true are
+                    // bdskyTerm defaults (registry passes only reSd/deltaPrior/rootPrior/ρ/intervals/changeTimes + weights).
+                    bdsky_intervals, bdsky_change_times: bdsky_ct, bdsky_rho, bdsky_re_log_mean: 0.0, bdsky_re_log_sd: bdsky_re_sd,
+                    bdsky_delta_prior, bdsky_root_prior, bdsky_slide_sigma: 0.3,
+                    bdsky_initial_re: 1.0, bdsky_initial_delta: 1.0, bdsky_initial_s: 0.5, bdsky_condition_on_sampling: true,
+                    bdsky_re_weight: weight_bdsky_re, bdsky_delta_weight: weight_bdsky_delta, bdsky_s_weight: weight_bdsky_sampling_proportion,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS

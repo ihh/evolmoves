@@ -408,6 +408,18 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     **N9-fbd** (binary `--fbd --dates <tsv>` [real serial tips] byte-for-byte, UCLN + strict).  DEFERRED-BY-NAME:
     the r<1 sampled-ancestor RJ-toggle native gate (`--fbd-removal-prob <1` + `--weight-fbd-sa`; the engine has
     Inc-18, the SA-node-set warm-start + toggle binary gate is a distinct follow-up).
+    **★ N7 TWENTY-FOURTH SLICE — BDSKY birth-death skyline (`--bdsky`) SHIPPED (2026-10-17); first VECTOR-param +
+    first R_e(t) estimator.** Sixth tree-prior selector.  Overlay arm "bdsky": L = #intervals (explicit
+    change-times ⇒ len+1; else `--bdsky-intervals`); `bdsky_re` carries L placeholders so the engine reads
+    L=bdsky_re.len().  `sample_initial_bdsky` reproduces bdskyTerm.sampleInitial: per-interval R_e FIRST (L LogNormal
+    via `sample_normal`) → δ (Exp, while-reject) → s (Uniform(0,1) open).  All PRIOR-only.  main.rs `--bdsky`/
+    `--bdsky-intervals`/`--bdsky-change-times`(comma-list→Vec<f64>)/`--bdsky-rho`(0 serial default)/`--bdsky-re-sd`/
+    `--bdsky-delta-prior`/`--bdsky-root-prior`/`--weight-bdsky-{re,delta,sampling-proportion}` (re_log_mean=0 /
+    initial Re=1/δ=1/s=0.5/σ=0.3/conditionOnSampling=true are bdskyTerm defaults).  Double-gate: engine-logsub
+    **§N7-Mode2-BDSKY** (R_e[]/δ/s DRAWN == runMCMC {bdskyTerm}, L=3, ρ=0.5 serial+extant, N=120, 4/6/8 × DNA/protein
+    strict — **maxHRΔ=0.00e+0**, final ages/rates/**Re[0..L]/δ/s**/BL bit-identical, R_e moved off the placeholder
+    ⇒ non-vacuous) + native-cli-parity **N9-bdsky** (binary `--bdsky --bdsky-intervals 3 --bdsky-rho 0.5 --dates`
+    byte-for-byte, UCLN + strict).  `final_tree_prior_params`[Bdsky]=[Re[0..L],δ,s].
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
