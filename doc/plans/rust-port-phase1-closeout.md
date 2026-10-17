@@ -447,6 +447,27 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     DNA/protein strict — **maxHRΔ=0.00e+0 first-try, incl. the valid-origin bump**, final ages/rates/**R_0/γ/origin**/BL
     bit-identical, 60-69/120 accepts) + native-cli-parity **N9-phydyn** (binary `--phydyn --dates` byte-for-byte,
     UCLN + strict).
+    **★ N7 TWENTY-SEVENTH SLICE — EpiInf exact stochastic-epidemic density (`--epiinf`) SHIPPED (2026-10-17); the
+    LAST RK4 tree prior + the tenth tree-prior selector, completing the Mode-2 tree-prior-SELECTOR family.** The
+    exact sampled-tree density under a stochastic epidemic (Vaughan et al. 2019), v1 = the analytically-tractable
+    linear birth-death-sampling limit (= the serially-sampled BD density, via RK4 integration of the master-eq
+    carriers E(τ)/logQ(τ) rather than the FBD closed form).  Scalar R_e/δ/s (reparam R_e=λ/δ, δ=μ+ψ, s=ψ/δ); ρ
+    default 0 (ongoing serial epidemic — most-recent tip is a ψ-sample); origin = root age (NOT sampled, so the
+    SIMPLEST sampleInitial of the RK4 priors — no origin construction, unlike PhyDyn).  Overlay arm "epiinf"
+    (tree_prior_kind="epiinf", R_e/δ/s placeholders, ρ, conditionOnSampling=true, substeps, R_e LogNormal
+    hyper-mean/sd, δ Exp rate, root-age Exp rate, slide σ, 3 slide weights).  `sample_initial_epiinf`: R_e
+    (`exp(reLogMean + reLogSd·sample_normal)` LogNormal) → δ (`-ln(u)/deltaRate` Exp, while-reject) → s
+    (`Uniform(0,1)` open, while-reject) — all PRIOR-only ⇒ NO cur_ll recompute; gated on sample_epiinf; draw-guard
+    `draw_epiinf` after `draw_phydyn`.  main.rs `--epiinf`/`--epiinf-rho`/`--epiinf-substeps`(i64, default 100)/
+    `--epiinf-re-{mean,sd}`/`--epiinf-delta-prior`/`--epiinf-root-prior`/`--weight-epiinf-{re,delta,sampling-proportion}`
+    (slide σ=0.3 hardcoded, term default).  Double-gate: engine-logsub **§N7-Mode2-EpiInf** (R_e/δ/s DRAWN by
+    sampleInitial == runMCMC {epiinfTerm}, N=120, serial ρ=0, 4/6/8 × DNA/protein strict — **maxHRΔ=0.00e+0
+    first-try**, final ages/rates/**R_e/δ/s**/BL bit-identical, 87-93/120 accepts) + native-cli-parity **N9-epiinf**
+    (binary `--epiinf --epiinf-rho 0.5 --dates` byte-for-byte, extant+serial, UCLN + strict).  **The Mode-2
+    tree-prior SELECTOR family is now COMPLETE for the native CLI** (all 10 non-structured priors: coalescent
+    [default] / yule / crBD / growth-exp / growth-logistic / FBD / BDSKY / BDSIR / PhyDyn / EpiInf).  Still owed:
+    the 3 STRUCTURED priors (BDMM / MASCO / SEIR-PhyDyn — need per-leaf deme-TSV ingest + `insertBinaryRoot`),
+    then the sampleN variants (BDSIR/PhyDyn --…-sample-n) + the FBD r<1 sampled-ancestor toggle (deferred-by-name).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

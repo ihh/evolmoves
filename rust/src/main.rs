@@ -617,6 +617,37 @@ enum Cmd {
         /// With --phydyn --phydyn-sample-n: move weight of the population-size (N) slide.
         #[arg(long = "weight-phydyn-n", default_value_t = 1.0)]
         weight_phydyn_n: f64,
+        /// Time-tree prior: EpiInf — the EXACT stochastic-epidemic tree density (Vaughan et al. 2019), v1 linear
+        /// birth-death-sampling limit (R_e=λ/δ, δ, s).  Dated tips via --dates.  IMPLIES --time-tree.
+        #[arg(long = "epiinf", default_value_t = false)]
+        epiinf: bool,
+        /// With --epiinf: present-day sampling fraction ρ∈[0,1] (0 = ongoing serial epidemic).
+        #[arg(long = "epiinf-rho", default_value_t = 0.0)]
+        epiinf_rho: f64,
+        /// With --epiinf: number of RK4 sub-steps integrating the master-equation carriers E(τ), logQ(τ).
+        #[arg(long = "epiinf-substeps", default_value_t = 100)]
+        epiinf_substeps: i64,
+        /// With --epiinf: log-mean of the LogNormal prior on R_e (default log 2 ⇒ median 2).
+        #[arg(long = "epiinf-re-mean", default_value_t = 0.6931471805599453)]
+        epiinf_re_mean: f64,
+        /// With --epiinf: log-sd of the LogNormal prior on R_e.
+        #[arg(long = "epiinf-re-sd", default_value_t = 0.5)]
+        epiinf_re_sd: f64,
+        /// With --epiinf: rate of the Exponential prior on the becoming-uninfectious rate δ.
+        #[arg(long = "epiinf-delta-prior", default_value_t = 1.0)]
+        epiinf_delta_prior: f64,
+        /// With --epiinf: rate of the Exponential prior on the root age (sets the time scale).
+        #[arg(long = "epiinf-root-prior", default_value_t = 1.0)]
+        epiinf_root_prior: f64,
+        /// With --epiinf: move weight of the R_e slide.
+        #[arg(long = "weight-epiinf-re", default_value_t = 1.0)]
+        weight_epiinf_re: f64,
+        /// With --epiinf: move weight of the δ slide.
+        #[arg(long = "weight-epiinf-delta", default_value_t = 1.0)]
+        weight_epiinf_delta: f64,
+        /// With --epiinf: move weight of the sampling-proportion (s) slide.
+        #[arg(long = "weight-epiinf-sampling-proportion", default_value_t = 1.0)]
+        weight_epiinf_sampling_proportion: f64,
     },
 }
 
@@ -844,12 +875,14 @@ fn main() {
             bdsir_rho, bdsir_root_prior, weight_bdsir_r0, weight_bdsir_delta, weight_bdsir_sampling_proportion, weight_bdsir_n,
             phydyn, phydyn_population, phydyn_sample_n, phydyn_r0_mean, phydyn_r0_sd, phydyn_gamma_prior,
             phydyn_origin_prior, phydyn_substeps, weight_phydyn_r0, weight_phydyn_gamma, weight_phydyn_origin, weight_phydyn_n,
+            epiinf, epiinf_rho, epiinf_substeps, epiinf_re_mean, epiinf_re_sd, epiinf_delta_prior, epiinf_root_prior,
+            weight_epiinf_re, weight_epiinf_delta, weight_epiinf_sampling_proportion,
         } => {
             use evolmoves::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
             // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
             // derivation + move-forcing fire; the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn;
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1273,7 +1306,7 @@ fn main() {
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
                     else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
                     else if fbd { "fbd" } else if bdsky { "bdsky" } else if bdsir { "bdsir" }
-                    else if phydyn { "phydyn" } else { "coalescent" };
+                    else if phydyn { "phydyn" } else if epiinf { "epiinf" } else { "coalescent" };
                 // --bdsky-change-times "t1,t2,..." → Vec<f64> (empty ⇒ equidistant grid over --bdsky-intervals).
                 let bdsky_ct: Vec<f64> = bdsky_change_times.as_ref()
                     .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdsky-change-times: bad number {x:?}")))).collect())
@@ -1327,6 +1360,15 @@ fn main() {
                     phydyn_n_log_mean: phydyn_population.dln(), phydyn_n_log_sd: 1.0, phydyn_slide_sigma: 0.3,
                     phydyn_r0_weight: weight_phydyn_r0, phydyn_gamma_weight: weight_phydyn_gamma,
                     phydyn_origin_weight: weight_phydyn_origin, phydyn_n_weight: weight_phydyn_n,
+                    // EpiInf: substeps omitted via -1? CLI default 100 (the i64 flag's default is 100, not an
+                    // Option).  slide σ=0.3 (term default; no CLI flag).  R_e/δ/s initial placeholders are drawn
+                    // by sample_initial_epiinf; origin = root age (NOT sampled, no origin draw).
+                    epiinf_rho, epiinf_substeps,
+                    epiinf_re_log_mean: epiinf_re_mean, epiinf_re_log_sd: epiinf_re_sd,
+                    epiinf_delta_prior, epiinf_root_prior, epiinf_slide_sigma: 0.3,
+                    epiinf_initial_re: 0.0, epiinf_initial_delta: 0.0, epiinf_initial_s: 0.0,
+                    epiinf_re_weight: weight_epiinf_re, epiinf_delta_weight: weight_epiinf_delta,
+                    epiinf_s_weight: weight_epiinf_sampling_proportion,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS

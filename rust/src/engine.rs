@@ -4167,6 +4167,20 @@ pub struct TreePriorCliParams {
     #[serde(default)] pub phydyn_gamma_weight: f64,
     #[serde(default)] pub phydyn_origin_weight: f64,
     #[serde(default)] pub phydyn_n_weight: f64,
+    // EpiInf (exact stochastic-epidemic tree density, v1 linear-BD limit): scalar R_e, δ, s.
+    #[serde(default)] pub epiinf_rho: f64,
+    #[serde(default)] pub epiinf_substeps: i64,
+    #[serde(default)] pub epiinf_re_log_mean: f64,
+    #[serde(default)] pub epiinf_re_log_sd: f64,
+    #[serde(default)] pub epiinf_delta_prior: f64,
+    #[serde(default)] pub epiinf_root_prior: f64,
+    #[serde(default)] pub epiinf_slide_sigma: f64,
+    #[serde(default)] pub epiinf_initial_re: f64,
+    #[serde(default)] pub epiinf_initial_delta: f64,
+    #[serde(default)] pub epiinf_initial_s: f64,
+    #[serde(default)] pub epiinf_re_weight: f64,
+    #[serde(default)] pub epiinf_delta_weight: f64,
+    #[serde(default)] pub epiinf_s_weight: f64,
 }
 
 /// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
@@ -4275,6 +4289,18 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
             "w_phydyn_r0_slide": p.phydyn_r0_weight, "w_phydyn_gamma_slide": p.phydyn_gamma_weight,
             "w_phydyn_origin_slide": p.phydyn_origin_weight,
             "w_phydyn_n_slide": if p.phydyn_sample_n { p.phydyn_n_weight } else { 0.0 },
+        }),
+        "epiinf" => serde_json::json!({
+            // EpiInf: exact stochastic-epidemic density (v1 linear BD-sampling limit); origin = root age (NOT
+            // sampled).  R_e/δ/s placeholders overwritten by sample_initial_epiinf.  substeps −1 ⇒ None ⇒ 100.
+            "tree_prior_kind": "epiinf",
+            "epiinf_re": p.epiinf_initial_re, "epiinf_delta": p.epiinf_initial_delta, "epiinf_s": p.epiinf_initial_s,
+            "sample_epiinf": true, "epiinf_rho": p.epiinf_rho, "epiinf_condition_on_sampling": true,
+            "epiinf_substeps": p.epiinf_substeps,
+            "epiinf_re_log_mean": p.epiinf_re_log_mean, "epiinf_re_log_sd": p.epiinf_re_log_sd,
+            "epiinf_delta_prior_rate": p.epiinf_delta_prior, "epiinf_root_age_prior_rate": p.epiinf_root_prior,
+            "epiinf_slide_sigma": p.epiinf_slide_sigma,
+            "w_epiinf_re_slide": p.epiinf_re_weight, "w_epiinf_delta_slide": p.epiinf_delta_weight, "w_epiinf_s_slide": p.epiinf_s_weight,
         }),
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
@@ -19908,6 +19934,33 @@ impl EngineState {
         }
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `epiinfTerm.sampleInitial` (`epiinf.ts`): R_e FIRST
+    /// (`exp(reLogMean + reLogSd·stdNormal)` LogNormal via `sample_normal`) → δ (`-ln(u)/deltaRate` ~ Exp,
+    /// while-u<=0) → s (`Uniform(0,1)` open).  Origin = the root age (NOT sampled), so no origin draw.  All
+    /// PRIOR-only ⇒ NO cur_ll recompute.  Gated on sample_epiinf.
+    pub fn sample_initial_epiinf(&mut self) {
+        use crate::detm::DetMath;
+        let (re_lm, re_lsd, delta_rate) = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_epiinf: Mode-2 state absent");
+            debug_assert!(m2.sample_epiinf, "sample_initial_epiinf: not a sampled EpiInf prior");
+            (m2.epiinf_re_log_mean, m2.epiinf_re_log_sd, m2.epiinf_delta_prior_rate)
+        };
+        let re = (re_lm + re_lsd * sample_normal(&mut self.rng)).dexp();
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let delta = -u.dln() / delta_rate;
+        let mut s = self.rng.random();
+        while s <= 0.0 || s >= 1.0 {
+            s = self.rng.random();
+        }
+        let m2 = self.mode2.as_mut().unwrap();
+        m2.epiinf_re = re;
+        m2.epiinf_delta = delta;
+        m2.epiinf_s = s;
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23847,6 +23900,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let draw_phydyn = s.mode2.as_ref().map(|m| m.sample_phydyn).unwrap_or(false);
     if draw_phydyn {
         s.sample_initial_phydyn();
+    }
+    let draw_epiinf = s.mode2.as_ref().map(|m| m.sample_epiinf).unwrap_or(false);
+    if draw_epiinf {
+        s.sample_initial_epiinf();
     }
     engine_move_chain_inner(s, cfg.n)
 }
