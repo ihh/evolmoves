@@ -25,6 +25,7 @@ import { tokenizeCodonRow } from '../substmodels/codon';
 import { nucFreqsFromCodonEqm } from '../substmodels/mutsel';
 import { defaultOmegaGrid } from '../substmodels/codon-site-omega';
 import { loadMixDomD3f1 } from '../io/mixdom-d3f1';
+import { parseSamplingDate } from '../io/decimal-year';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1423,6 +1424,65 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
         const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
         expect(outRef.startsWith('{"err"')).toBe(false);
         expect(outNative).toBe(outRef);   // byte-for-byte (growth_logistic overlay + N0/K/g draws + dated chain)
+        expect(outNative).toContain('# STOCKHOLM 1.0');
+      });
+    }
+
+    // N9-dates: the native `--dates <tsv>` tip-date ingest (the serial/heterochronous coalescent — dated tips
+    // give distinct leaf AGES, so the warm-start derivation + the chain run serially).  Exercises the binary's
+    // TSV parse (skip empty/#, strip \r, 2 tab-cols, name→node) + the decimal-year coercion (parse_sampling_date
+    // — BARE DECIMAL years AND YYYY[-MM[-DD]] CALENDAR strings).  The reference parses the SAME dates via TS
+    // parseSamplingDate → (node, decimal-year) pairs passed as engine_derive_mode2_wire's dates_json, so a
+    // byte-match proves the Rust decimal_year port == TS parseSamplingDate + the node mapping is faithful.
+    for (const strict of [false, true]) {
+      test(`protein-6 LG, --dates serial coalescent, ${strict ? 'strict' : 'UCLN'} clock dated chain`, () => {
+        const { q, pi } = resolveModel(mod!, 'lg');
+        const dir = mkdtempSync(join(tmpdir(), 'evm-dates-'));
+        const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), datesPath = join(dir, 'dates.tsv');
+        writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+        // Mix bare-decimal + calendar forms to exercise both parse_sampling_date branches; a #-comment + blank line.
+        const dateStr: Record<string, string> = { A: '2000.0', B: '2001.5', C: '2002-07-01', D: '2003', E: '2004-06', F: '2005.25' };
+        writeFileSync(datesPath, `# tip sampling dates\nA\t${dateStr.A}\n\nB\t${dateStr.B}\nC\t${dateStr.C}\nD\t${dateStr.D}\nE\t${dateStr.E}\nF\t${dateStr.F}\n`);
+        const args = ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+          '--time-tree', '--dates', datesPath, '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
+          '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
+        if (strict) args.push('--strict-clock');
+        execFileSync(BIN, args);
+        const outNative = readFileSync(stoOut, 'utf8');
+
+        // Reference node ids via the SAME parser the binary uses; dates via TS parseSamplingDate (the authority).
+        const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
+        const datePairs = rows.map(([name]) => {
+          const r = parseSamplingDate(dateStr[name]);
+          if (!('value' in r)) throw new Error(`bad date for ${name}: ${JSON.stringify(r)}`);
+          return [nameToNode.get(name)!, r.value];
+        });
+        const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, JSON.stringify(datePairs), strict, NaN, NaN, NaN, 0.1, '', '');
+        expect(mode2Json.startsWith('{"err"')).toBe(false);
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+          w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+          trait_json: '', mode2_json: mode2Json,
+        };
+        const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        expect(outJson.startsWith('{"err"')).toBe(false);
+        const out = JSON.parse(outJson) as Out;
+        const fh = out.final_history;
+        const historyData = {
+          edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+          pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+        };
+        const names = denseNames(newick, rows, PAML_AA);
+        const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+        expect(outRef.startsWith('{"err"')).toBe(false);
+        expect(outNative).toBe(outRef);   // byte-for-byte (--dates TSV parse + decimal-year coercion + node map)
         expect(outNative).toContain('# STOCKHOLM 1.0');
       });
     }

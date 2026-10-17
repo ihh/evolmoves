@@ -393,6 +393,11 @@ enum Cmd {
         /// With --time-tree: the clock-rate log-normal prior log-sd σ (default = max(0.25, fitted sd)).
         #[arg(long = "clock-sd")]
         clock_sd: Option<f64>,
+        /// With --time-tree: a TSV of per-leaf sampling dates (name<TAB>date; date = a decimal year e.g.
+        /// 2003.5, or a YYYY[-MM[-DD]] calendar string).  Serial (dated) tips make the heterochronous
+        /// coalescent / fossilised-birth-death / epi priors.  Absent ⇒ all tips contemporaneous (age 0).
+        #[arg(long = "dates")]
+        dates: Option<String>,
         /// Time-tree prior: the Yule pure-birth process (a diversification prior) instead of the coalescent —
         /// every lineage splits at a constant birth rate λ (no extinction), λ inferred by a conjugate-Gamma
         /// resample, with a default Exponential root-age prior fixing the time scale.  IMPLIES --time-tree.
@@ -681,7 +686,7 @@ fn main() {
             mixfrag, sample_mixfrag,
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
-            time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd,
+            time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates,
             yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
             birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
             growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
@@ -1137,7 +1142,33 @@ fn main() {
                     growth_n0_weight: weight_growth_logistic_n0, growth_k_weight: weight_growth_logistic_k,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
-                derive_mode2_wire_from_data(&parsed.history, &[], strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
+                // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS
+                // loadLeafAnnotationsTSV (skip empty/#-comment lines, strip \r, exactly 2 \t-cols, name→node via
+                // parsed.node_names) + the SAME decimal-year coercion (parse_sampling_date — decimal OR YYYY[-MM[-DD]]).
+                // derive_mode2_wire's step B sets dateOrigin=max(date) + age=origin−date; absent ⇒ contemporaneous.
+                let leaf_dates: Vec<(evolmoves::tree::Node, f64)> = match dates.as_ref() {
+                    None => Vec::new(),
+                    Some(path) => {
+                        let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --dates {path}: {e}")));
+                        let mut out: Vec<(evolmoves::tree::Node, f64)> = Vec::new();
+                        for (lineno, raw) in tsv.lines().enumerate() {
+                            let line = raw.strip_suffix('\r').unwrap_or(raw);
+                            if line.is_empty() || line.starts_with('#') { continue; }
+                            let cols: Vec<&str> = line.split('\t').collect();
+                            if cols.len() != 2 {
+                                die(format!("--dates {path} line {}: expected exactly 2 tab-separated columns (name<TAB>date)", lineno + 1));
+                            }
+                            let name = cols[0];
+                            let node = parsed.node_names.iter().position(|n| n == name)
+                                .unwrap_or_else(|| die(format!("--dates {path}: taxon {name:?} is not a leaf of the input tree")));
+                            let date = evolmoves::decimal_year::parse_sampling_date(cols[1])
+                                .unwrap_or_else(|e| die(format!("--dates {path} line {}: {e}", lineno + 1)));
+                            out.push((node as evolmoves::tree::Node, date));
+                        }
+                        out
+                    }
+                };
+                derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
                     .unwrap_or_else(|e| die(format!("--time-tree: {e}")))
             } else {
                 if strict_clock {

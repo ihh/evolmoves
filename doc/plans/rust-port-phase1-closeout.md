@@ -384,6 +384,16 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     4/6/8 × DNA/protein strict — **maxHRΔ=0.00e+0**, final ages/rates/**N0/K/g**/BL bit-identical, 84-90/120 accepts) +
     native-cli-parity **N9-growth-logistic** (byte-for-byte, UCLN + strict).  growth-exp re-verified green under the
     new dispatch.  [batched full engine-logsub backstop covers growth-exp + growth-logistic together.]
+    **★ N7 TWENTY-SECOND SLICE — `--dates` tip-date ingest SHIPPED (2026-10-17); engine-neutral, unblocks the
+    serial priors.** The native binary now reads a `--dates <tsv>` per-leaf sampling-date map → the serial/
+    heterochronous coalescent (+ the FBD / BDSKY / BDSIR / EpiInf serial priors next).  PURE main.rs wiring (the
+    `decimal_year` Rust module + `derive_mode2_wire`'s `leaf_dates` step B were already shipped): parse the TSV
+    like TS `loadLeafAnnotationsTSV` (skip empty/`#`-comment lines, strip `\r`, exactly 2 tab-cols, name→node via
+    `parsed.node_names`) + the SAME decimal-year coercion `decimal_year::parse_sampling_date` (bare decimal OR
+    `YYYY[-MM[-DD]]` calendar, dateOrigin=max → age=origin−date).  NO engine.rs change ⇒ no full backstop needed.
+    Gate: native-cli-parity **N9-dates** (binary `--dates` [mixed decimal + calendar forms] byte-for-byte vs
+    via-wasm `engine_derive_mode2_wire(dates_json)` where the reference parses the SAME strings via TS
+    `parseSamplingDate` → proving the Rust `decimal_year` port == TS + the node map is faithful; UCLN + strict).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
