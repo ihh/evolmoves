@@ -24036,6 +24036,8 @@ pub fn run_mcmc_minimal(
         burn_in: 0,
         gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
         alphabet: Vec::new(),
+        resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
+        resume_iter: 0,
     })
 }
 
@@ -24185,6 +24187,17 @@ pub struct NativeRunConfig {
     // (only consulted when `gaps_as_missing`); so a non-EM native/wasm run is byte-identical.
     #[serde(default)]
     pub alphabet: Vec<String>,
+    // §I3 checkpoint/resume (base-TKF92 native→native).  `resume_rng_hex` = the MT state hex from a snapshot
+    // (`MersenneTwister::save_state_hex`); when present the engine SEEDS the rng from it (not `new(seed)`) and
+    // starts the iteration counter at `resume_iter`, continuing the exact stream/phase.  The resumed History
+    // comes from the snapshot (main.rs feeds it as `d`).  Both default None/0 ⇒ a fresh run is byte-identical.
+    // v1 scope = chains with NO resident sampled slots + NO adapting ops (the `sampleInitial` draw phase is a
+    // no-op), so seeding the rng post-construction fully restores the state; sampled-param resume (restore the
+    // resident slots + per-op moveState) is I3b, DEFERRED-BY-NAME (main.rs refuses it).
+    #[serde(default)]
+    pub resume_rng_hex: Option<String>,
+    #[serde(default)]
+    pub resume_iter: usize,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -24315,6 +24328,13 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if draw_seir {
         s.sample_initial_seir();
     }
+    // §I3 resume — SEED the rng from the snapshot's MT state (continuing the exact f64 stream) + set the
+    // absolute iteration counter.  Applied AFTER construction (the `sampleInitial` draw phase is a no-op for
+    // the base-TKF92 resume scope ⇒ this fully restores the chain state).  Same module ⇒ direct field set.
+    if let Some(hex) = &cfg.resume_rng_hex {
+        s.rng = MersenneTwister::from_hex(hex).unwrap_or_else(|e| panic!("resume_rng_hex: {e}"));
+        s.iter = cfg.resume_iter;
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -24394,6 +24414,8 @@ pub fn run_mcmc_minimal_mix(
         burn_in: 0,
         gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
         alphabet: Vec::new(),
+        resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
+        resume_iter: 0,
     })
 }
 

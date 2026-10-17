@@ -55,6 +55,48 @@ impl MersenneTwister {
         (self.mt.to_vec(), self.mti)
     }
 
+    /// §I3 resume — reconstruct at an exact stream position from a saved `(mt, mti)` state (TS
+    /// `checkpointMTRNG(MTState)`, `ts/rng.ts:58-67`): the 624 words ARE the state, `mti` the index.
+    /// Byte-compatible resume — the next draw continues the identical f64 stream.  `mt` MUST have length
+    /// `N`=624 (the `save_state()`/`from_hex` output); a shorter slice panics (a corrupt snapshot).
+    pub fn from_state(mt: &[u32], mti: usize) -> Self {
+        assert_eq!(mt.len(), N, "from_state: expected {N} MT words, got {}", mt.len());
+        let mut arr = [0u32; N];
+        arr.copy_from_slice(mt);
+        MersenneTwister { mt: arr, mti }
+    }
+
+    /// §I3 resume — the compact hex wire form (port of `ts/rng.ts mtStateToHex`): `mti` as 8 hex chars
+    /// FIRST, then the 624 words big-endian (8 hex each), unsigned-canonical — 5000 hex chars total, byte
+    /// -identical to TS `mtStateToHex(saveState())`.
+    pub fn save_state_hex(&self) -> String {
+        let mut s = String::with_capacity(8 + N * 8);
+        s.push_str(&format!("{:08x}", self.mti as u32));
+        for &w in self.mt.iter() {
+            s.push_str(&format!("{:08x}", w));
+        }
+        s
+    }
+
+    /// §I3 resume — parse the hex wire form (port of `ts/rng.ts mtStateFromHex`): `mti` (8 hex) then the
+    /// words; errors on a malformed length / word count (a corrupt checkpoint).
+    pub fn from_hex(hex: &str) -> Result<Self, String> {
+        if hex.len() % 8 != 0 || hex.len() < 8 {
+            return Err(format!("invalid MTState hex (length {})", hex.len()));
+        }
+        let mti = u32::from_str_radix(&hex[0..8], 16).map_err(|e| format!("bad MTState mti hex: {e}"))? as usize;
+        let mut words: Vec<u32> = Vec::with_capacity((hex.len() - 8) / 8);
+        let mut i = 8;
+        while i < hex.len() {
+            words.push(u32::from_str_radix(&hex[i..i + 8], 16).map_err(|e| format!("bad MTState word hex: {e}"))?);
+            i += 8;
+        }
+        if words.len() != N {
+            return Err(format!("MTState hex has {} words, expected {N}", words.len()));
+        }
+        Ok(Self::from_state(&words, mti))
+    }
+
     /// A random unsigned 32-bit integer (`int()` / `genrand_int32`).
     pub fn next_u32(&mut self) -> u32 {
         let mag01 = [0u32, MATRIX_A];
@@ -118,5 +160,30 @@ mod tests {
         // The canonical MT19937(42) first random ≈ 0.3745401.
         let mut rng = MersenneTwister::new(42);
         assert!((rng.random() - 0.37454011430963874).abs() < 1e-15);
+    }
+
+    #[test]
+    fn resume_state_roundtrip_continues_identical_stream() {
+        // §I3: save mid-stream, reconstruct via (mt,mti) AND via the hex codec, and confirm the resumed
+        // stream is BIT-identical to the straight stream's continuation.
+        let mut straight = MersenneTwister::new(42);
+        for _ in 0..137 {
+            straight.random();
+        }
+        let (mt, mti) = straight.save_state();
+        let hex = straight.save_state_hex();
+        assert_eq!(hex.len(), 8 + N * 8); // 5000 hex chars (mti + 624 words)
+        // from_state resume
+        let mut r1 = MersenneTwister::from_state(&mt, mti);
+        // from_hex resume
+        let mut r2 = MersenneTwister::from_hex(&hex).expect("from_hex");
+        for k in 0..200 {
+            let want = straight.random();
+            assert_eq!(r1.random().to_bits(), want.to_bits(), "from_state draw {k}");
+            assert_eq!(r2.random().to_bits(), want.to_bits(), "from_hex draw {k}");
+        }
+        // Malformed hex errors.
+        assert!(MersenneTwister::from_hex("deadbee").is_err()); // not a multiple of 8
+        assert!(MersenneTwister::from_hex("00000000").is_err()); // 0 words
     }
 }

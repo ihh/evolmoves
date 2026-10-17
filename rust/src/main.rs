@@ -11,9 +11,27 @@ use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
 use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire, TreePriorCliParams};
 use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
-use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa, parse_tree_and_msa_fixed_gaps_as_missing};
+use evolmoves::engine::HistoryData;
+use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa, parse_tree_and_msa_fixed_gaps_as_missing, ParsedTreeMsa};
 use std::fs;
 use std::process::exit;
+
+/// §I3 — a resumable native checkpoint (base TKF92, native→native).  Mirrors the fields of TS
+/// `MCMCSnapshot` (ts/mcmc-runner.ts) that a non-adapting single-chain resume needs: the absolute iteration,
+/// the evolved History (node-pair `HistoryData` JSON, canonical), the id→name table (for the output writer),
+/// the exact MT stream position (hex), a run-identity fingerprint (refuse resume on mismatch), + the alphabet/
+/// model (for a self-contained reload).  The sampled-param extra-slot + per-op moveState codecs are I3b.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Snapshot {
+    iter: usize,
+    num_iterations: usize,
+    history: HistoryData,
+    node_names: Vec<String>,
+    rng_hex: String,
+    fingerprint: String,
+    alphabet: Vec<String>,
+    model: String,
+}
 
 #[derive(Parser)]
 #[command(name = "evolmoves", version, about = "EvolMoves native MCMC (native-CLI M0 slice)")]
@@ -48,6 +66,17 @@ enum Cmd {
         /// Discard the first N iterations' thinned records as burn-in (TS `--burn-in`, default 0).
         #[arg(short = 'b', long = "burn-in", default_value_t = 0)]
         burn_in: usize,
+        /// §I3 checkpoint/resume (base TKF92, native→native).  `--checkpoint <file>` writes a resumable
+        /// snapshot (final + every `--snapshot-interval` iterations); `--resume <file>` reloads it and
+        /// continues for `--iterations` MORE (numIterations = startIter + iterations), BYTE-IDENTICAL to a
+        /// straight run.  Refused for sampled-param / Mode-2 / plugin chains (I3b, DEFERRED-BY-NAME).
+        #[arg(long = "checkpoint")]
+        checkpoint: Option<String>,
+        #[arg(long = "resume")]
+        resume: Option<String>,
+        /// With `--checkpoint`: write a snapshot every N iterations (0 = only at end).
+        #[arg(long = "snapshot-interval", default_value_t = 0)]
+        snapshot_interval: usize,
         /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein).
         #[arg(short = 'm', long, default_value = "jc69")]
         model: String,
@@ -994,6 +1023,7 @@ fn main() {
     match cli.cmd {
         Cmd::Mcmc {
             input, output, iterations, seed, model, trace, thinning, burn_in,
+            checkpoint, resume, snapshot_interval,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
@@ -1785,7 +1815,7 @@ fn main() {
             } else {
                 (weight_branch, weight_node, weight_align)
             };
-            let out = run_mcmc_native(&parsed.history, &q, &pi, NativeRunConfig {
+            let mut cfg = NativeRunConfig {
                 lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
                 w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
                 w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
@@ -1817,10 +1847,67 @@ fn main() {
                 // §A2 Electric-Monk gaps-as-missing ⇒ run_mcmc_native builds the IUPAC obs-table from `alphabet`.
                 gaps_as_missing: electric_monk,
                 alphabet: alphabet.clone(),
-            });
+                // §I3 — set by the resume path below; None/0 ⇒ a fresh run (byte-identical).
+                resume_rng_hex: None,
+                resume_iter: 0,
+            };
+            // §I3 checkpoint/resume (base TKF92, native→native).  is_base: resume/checkpoint v1 supports ONLY a
+            // base-TKF92 chain (free branch lengths, no resident sampled slots + no adapting ops) — the
+            // `sampleInitial` draw phase is a no-op, so seeding the rng post-construction fully restores the
+            // state.  Any sampled-param / Mode-2 / plugin / Electric-Monk run is refused (I3b, DEFERRED-BY-NAME).
+            let is_base = !cfg.has_gamma && !cfg.has_invariable && cfg.gtr.is_none() && cfg.gy94.is_none()
+                && cfg.raser.is_none() && cfg.mutsel.is_none() && cfg.site_omega.is_none() && cfg.mutsel_sites.is_none()
+                && cfg.branch_omega.is_none() && cfg.branch_site_omega.is_none() && cfg.partition.is_none()
+                && cfg.cat.is_none() && cfg.cmixture.is_none() && cfg.mixfrag.is_none() && cfg.mixdom_term.is_none()
+                && cfg.trait_json.is_empty() && cfg.mode2_json.is_empty() && !cfg.indel_off && cfg.indel_prior_h == 0.0;
+            if (checkpoint.is_some() || resume.is_some()) && !is_base {
+                die("--checkpoint/--resume: v1 supports base TKF92 only (free branch lengths, no sampled params / Mode-2 / plugins / electric-monk); sampled-param resume is I3b, deferred-by-name".into());
+            }
+            // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
+            // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
+            // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
+            let run_fp = format!(
+                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};si={sample_indel}"
+            );
+            // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
+            let parsed = if let Some(resume_path) = &resume {
+                let txt = fs::read_to_string(resume_path).unwrap_or_else(|e| die(format!("--resume read {resume_path}: {e}")));
+                let snap: Snapshot = serde_json::from_str(&txt).unwrap_or_else(|e| die(format!("--resume {resume_path}: corrupt snapshot ({e})")));
+                if snap.fingerprint != run_fp {
+                    die(format!("--resume {resume_path}: run-identity fingerprint mismatch (the checkpoint was written for a different model/seed/weights; refusing to resume)"));
+                }
+                // Validate the MT hex is parseable before the engine (which would otherwise panic).
+                evolmoves::rng::MersenneTwister::from_hex(&snap.rng_hex).unwrap_or_else(|e| die(format!("--resume {resume_path}: {e}")));
+                cfg.resume_rng_hex = Some(snap.rng_hex);
+                cfg.resume_iter = snap.iter;
+                ParsedTreeMsa { history: snap.history, node_names: snap.node_names }
+            } else {
+                parsed
+            };
+            let resume_start_iter = cfg.resume_iter;
+            let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
             fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+            // --checkpoint: write a resumable snapshot (the evolved History + the exact MT stream position +
+            // the absolute iteration = resume_start + iterations).  v1 writes at END only; periodic mid-run
+            // snapshots (--snapshot-interval) need an engine callback ⇒ DEFERRED-BY-NAME (flag accepted, inert).
+            if let Some(cp_path) = &checkpoint {
+                let total_iter = resume_start_iter + iterations;
+                let rng_hex = evolmoves::rng::MersenneTwister::from_state(&out.final_rng_state.0, out.final_rng_state.1).save_state_hex();
+                let snap = Snapshot {
+                    iter: total_iter,
+                    num_iterations: total_iter,
+                    history: out.final_history.to_history_data(),
+                    node_names: parsed.node_names.clone(),
+                    rng_hex,
+                    fingerprint: run_fp,
+                    alphabet: alphabet.clone(),
+                    model: model.clone(),
+                };
+                let js = serde_json::to_string(&snap).unwrap_or_else(|e| die(format!("--checkpoint serialize: {e}")));
+                fs::write(cp_path, js).unwrap_or_else(|e| die(format!("--checkpoint write {cp_path}: {e}")));
+            }
             // §I1-WIRE — emit the trace TSV (TS writeTraceHeader + per-thinned-post-burn-in writeTraceRow:
             // `iteration=iter+1, log_likelihood, tree_height, total_tree_length, alignment_length, 0, 0, 0`).
             // Floats formatted as JS `String(num)` (= Rust `{}` in the branch-length range the values inhabit),
