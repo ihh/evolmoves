@@ -579,6 +579,44 @@ enum Cmd {
         /// With --bdsir --bdsir-sample-n: move weight of the population-size (N) slide.
         #[arg(long = "weight-bdsir-n", default_value_t = 1.0)]
         weight_bdsir_n: f64,
+        /// Time-tree prior: PhyDyn — the SIR COALESCENT (Volz), a deterministic SIR pinning the coalescent Ne(t)
+        /// with pure-recovery γ (no sampling) and a SAMPLED origin above the root.  Delivers R_0, γ, prevalence
+        /// I(t).  Dated tips via --dates.  IMPLIES --time-tree.
+        #[arg(long = "phydyn", default_value_t = false)]
+        phydyn: bool,
+        /// With --phydyn: total population size N (fixed unless --phydyn-sample-n).
+        #[arg(long = "phydyn-population", default_value_t = 1000.0)]
+        phydyn_population: f64,
+        /// With --phydyn: also sample the population size N (opt-in; LogNormal prior centred on --phydyn-population).
+        #[arg(long = "phydyn-sample-n", default_value_t = false)]
+        phydyn_sample_n: bool,
+        /// With --phydyn: log-mean of the LogNormal prior on R_0 (default log 2 ⇒ median 2).
+        #[arg(long = "phydyn-r0-mean", default_value_t = 0.6931471805599453)]
+        phydyn_r0_mean: f64,
+        /// With --phydyn: log-sd of the LogNormal prior on R_0.
+        #[arg(long = "phydyn-r0-sd", default_value_t = 0.5)]
+        phydyn_r0_sd: f64,
+        /// With --phydyn: rate of the Exponential prior on the recovery rate γ.
+        #[arg(long = "phydyn-gamma-prior", default_value_t = 1.0)]
+        phydyn_gamma_prior: f64,
+        /// With --phydyn: rate of the Exponential prior on the (above-root) epidemic origin time.
+        #[arg(long = "phydyn-origin-prior", default_value_t = 1.0)]
+        phydyn_origin_prior: f64,
+        /// With --phydyn: number of RK4 sub-steps for the SIR solve (omit ⇒ adaptive phydyn_substeps_for).
+        #[arg(long = "phydyn-substeps")]
+        phydyn_substeps: Option<i64>,
+        /// With --phydyn: move weight of the R_0 slide.
+        #[arg(long = "weight-phydyn-r0", default_value_t = 1.0)]
+        weight_phydyn_r0: f64,
+        /// With --phydyn: move weight of the recovery-rate (γ) slide.
+        #[arg(long = "weight-phydyn-gamma", default_value_t = 1.0)]
+        weight_phydyn_gamma: f64,
+        /// With --phydyn: move weight of the origin slide.
+        #[arg(long = "weight-phydyn-origin", default_value_t = 1.0)]
+        weight_phydyn_origin: f64,
+        /// With --phydyn --phydyn-sample-n: move weight of the population-size (N) slide.
+        #[arg(long = "weight-phydyn-n", default_value_t = 1.0)]
+        weight_phydyn_n: f64,
     },
 }
 
@@ -804,12 +842,14 @@ fn main() {
             weight_bdsky_re, weight_bdsky_delta, weight_bdsky_sampling_proportion,
             bdsir, bdsir_intervals, bdsir_population, bdsir_sample_n, bdsir_r0_mean, bdsir_r0_sd, bdsir_delta_prior,
             bdsir_rho, bdsir_root_prior, weight_bdsir_r0, weight_bdsir_delta, weight_bdsir_sampling_proportion, weight_bdsir_n,
+            phydyn, phydyn_population, phydyn_sample_n, phydyn_r0_mean, phydyn_r0_sd, phydyn_gamma_prior,
+            phydyn_origin_prior, phydyn_substeps, weight_phydyn_r0, weight_phydyn_gamma, weight_phydyn_origin, weight_phydyn_n,
         } => {
-            use evolmoves::detm::DetMath; // ln(N) for the BDSIR nLogMean, bit-identical to TS Util.log
+            use evolmoves::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
-            // --bdsir / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2 derivation +
-            // move-forcing fire; the overlay switches the engine arm.
-            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir;
+            // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
+            // derivation + move-forcing fire; the overlay switches the engine arm.
+            let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1232,7 +1272,8 @@ fn main() {
                 // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
                 let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
                     else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
-                    else if fbd { "fbd" } else if bdsky { "bdsky" } else if bdsir { "bdsir" } else { "coalescent" };
+                    else if fbd { "fbd" } else if bdsky { "bdsky" } else if bdsir { "bdsir" }
+                    else if phydyn { "phydyn" } else { "coalescent" };
                 // --bdsky-change-times "t1,t2,..." → Vec<f64> (empty ⇒ equidistant grid over --bdsky-intervals).
                 let bdsky_ct: Vec<f64> = bdsky_change_times.as_ref()
                     .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdsky-change-times: bad number {x:?}")))).collect())
@@ -1277,6 +1318,15 @@ fn main() {
                     bdsir_initial_r0: 2.0, bdsir_initial_delta: 1.0, bdsir_initial_s: 0.5,
                     bdsir_r0_weight: weight_bdsir_r0, bdsir_delta_weight: weight_bdsir_delta,
                     bdsir_s_weight: weight_bdsir_sampling_proportion, bdsir_n_weight: weight_bdsir_n,
+                    // PhyDyn: substeps omitted ⇒ -1 ⇒ adaptive phydyn_substeps_for; nLogMean=ln(N) via DetMath;
+                    // nLogSd=1 (term default; no CLI flag).  R_0/γ/origin initial placeholders are drawn by
+                    // sample_initial_phydyn (origin via the valid-by-construction growth-floor + bump).
+                    phydyn_population, phydyn_sample_n, phydyn_substeps: phydyn_substeps.unwrap_or(-1),
+                    phydyn_r0_log_mean: phydyn_r0_mean, phydyn_r0_log_sd: phydyn_r0_sd,
+                    phydyn_gamma_prior, phydyn_origin_prior,
+                    phydyn_n_log_mean: phydyn_population.dln(), phydyn_n_log_sd: 1.0, phydyn_slide_sigma: 0.3,
+                    phydyn_r0_weight: weight_phydyn_r0, phydyn_gamma_weight: weight_phydyn_gamma,
+                    phydyn_origin_weight: weight_phydyn_origin, phydyn_n_weight: weight_phydyn_n,
                 };
                 let overlay = tree_prior_overlay(tp_kind, &tp_params);
                 // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS

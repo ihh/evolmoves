@@ -433,6 +433,20 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     bit-identical) + native-cli-parity **N9-bdsir** (binary `--bdsir --bdsir-intervals 5 --bdsir-rho 0.5 --dates`
     byte-for-byte, UCLN + strict).  DEFERRED-BY-NAME: the `--bdsir-sample-n` native gate (the sampleN N-draw path;
     the shipped+gated config is the default sampleN=false).
+    **★ N7 TWENTY-SIXTH SLICE — PhyDyn SIR-coalescent (`--phydyn`) SHIPPED (2026-10-17); the session's most
+    intricate sampleInitial.** Eighth tree-prior selector.  Ne(t) PINNED by the SIR RK4 (Volz); free scalars R_0,
+    γ (pure recovery), origin (SAMPLED, above the root) [, N].  Overlay arm "phydyn".  `sample_initial_phydyn` is
+    the hard one: R_0 = max(1.5, LogNormal via `sample_normal`) → γ (Exp, while-reject) → v (origin jitter,
+    while-reject) → [N0 if sample_phydyn_n], THEN the origin = valid-BY-CONSTRUCTION from the tree — a rootAge /
+    frozen-S growth-floor + the Exp(originRate) `v`-jitter, then a DETERMINISTIC geometric bump (no rng, ≤60 tries)
+    calling `phydyn_log_density` (via the engine's `coalescent_interval_list` + `phydyn_substeps_for`) until finite
+    — a faithful port of the TS seed-validity landmine construction.  main.rs `--phydyn`/`--phydyn-population`/
+    `--phydyn-sample-n`/`--phydyn-r0-{mean,sd}`/`--phydyn-gamma-prior`/`--phydyn-origin-prior`/`--phydyn-substeps`(Option,
+    −1⇒adaptive)/`--weight-phydyn-{r0,gamma,origin,n}` (nLogMean=ln(N) via DetMath; nLogSd=1).  Double-gate:
+    engine-logsub **§N7-Mode2-PhyDyn** (R_0/γ/origin DRAWN == runMCMC {phydynTerm}, N=120, serial tips, 4/6/8 ×
+    DNA/protein strict — **maxHRΔ=0.00e+0 first-try, incl. the valid-origin bump**, final ages/rates/**R_0/γ/origin**/BL
+    bit-identical, 60-69/120 accepts) + native-cli-parity **N9-phydyn** (binary `--phydyn --dates` byte-for-byte,
+    UCLN + strict).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the
