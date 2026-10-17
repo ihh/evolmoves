@@ -272,6 +272,25 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     byte-for-byte via the authoritative `loadMixDomD3f1`→extractExchFlat reference wire, 28/28 suite).  **The
     ENTIRE substitution + indel owner family (11 sub, 2 indel, MixDom-both) is now config-struct + native-binary
     bit-identical.**
+    **★ N7 SIXTEENTH SLICE — trait-CTMC (Lemey discrete-trait phylogeography) (`--trait-ctmc <states> --trait-data
+    <tsv>`) SHIPPED (2026-10-16) — the FIRST ADDITIVE likelihood FACTOR (not an owner):** the trait DATA likelihood
+    is a THIRD additive term (`engine_likelihood = logSub + logIndel + traitLogLikelihood`), so it COMPOSES with any
+    substitution/indel model + MASCO — NOT in `n_sub_owners`, NO move-forcing; it only ADDS the 4 term-ops
+    (exch 104 / freq 105 / rate 106 / indicatorFlip 107).  Carried via a new `#[serde(default)] NativeRunConfig.trait_json:
+    String` (Approach X — the engine's existing `trait_json: &str` seam; `run_mcmc_native` threads `&cfg.trait_json`,
+    `""` ⇒ None ⇒ byte-identical; shims pass `String::new()`).  `main.rs` adds `--trait-ctmc`/`--trait-data`/
+    `--trait-bssvs`/`--weight-trait-{exch,freq,rate,bssvs}`: parses the comma-state list (position = state index),
+    ingests the `name<TAB>state` TSV (name→node via `parsed.node_names`, label→index via the state position; absent
+    leaves ⇒ wildcard), and builds the `TraitCfg`-shaped JSON via `serde_json::json!` (FLAT default init — exch/freq/
+    rate/κ/σ OMITTED ⇒ `parse_trait` defaults, matching the TS flat-init CLI; `indicators` all-on iff `--trait-bssvs`;
+    `poisson_mean=D-1`).  trait's `sampleInitial(_rng)` draws no rng ⇒ no init-draw to reproduce.  Gated: engine-logsub
+    §N7-Trait (base: treeScale+branchSlide+4 trait moves, N=120 κ/σ-adapt; reattach: +reattachMtm uniform) ==
+    runMCMC {traitCTMCTerm} **0.00e+0** on DNA-4/protein-6/8 (final exch/freq/rate/indicators + BL + MSA + per-move
+    logHR bit-identical, non-vacuous: all 4 ops fire + params moved ~2 nats, reattach accepts) + native-cli-parity
+    N9-trait (binary `-m lg --trait-ctmc us,uk,china --trait-data <tsv> --trait-bssvs` byte-for-byte via the
+    `leaf_trait = (node,state-index)` reference wire, 29/29 suite).  DEFERRED-BY-NAME: `--trait-kind` (MASCO
+    annotation-kind collision — MASCO isn't native yet); trait × a 2nd sampled prior family / `--bl-prior-rate` /
+    Mode-2 (the #101 `trait_prior`-into-`engine_prior` fold — the §A5 header's standing deferral).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

@@ -22989,6 +22989,7 @@ pub fn run_mcmc_minimal(
         indel_off: false,
         mixfrag: None,
         mixdom_term: None,
+        trait_json: String::new(),
     })
 }
 
@@ -23103,6 +23104,13 @@ pub struct NativeRunConfig {
     // is seeded by a sampleInitial whole-tree SamplePaths INSIDE EngineState::new (the native path just passes
     // Some(resident) via MixDomTermWire::to_resident).
     pub mixdom_term: Option<MixDomTermWire>,
+    // §A5 trait-CTMC (Lemey discrete-trait phylogeography) — a THIRD additive likelihood factor
+    // (engine_likelihood = logSub + logIndel + traitLogLikelihood).  Carried as a TraitCfg-shaped JSON string
+    // (the engine's existing `trait_json: &str` seam; `parse_trait` handles it, "" ⇒ None ⇒ byte-identical).
+    // ADDITIVE: composes with any substitution/indel owner (NOT in n_sub_owners, no move-forcing); it only ADDS
+    // the 4 term-ops (exch 104 / freq 105 / rate 106 / indicatorFlip 107).  trait's sampleInitial draws no rng.
+    #[serde(default)]
+    pub trait_json: String,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -23153,7 +23161,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, 0.1, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
         cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, 0.5, cfg.w_prune_graft,
         2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
-        0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "",
+        0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", &cfg.trait_json,
         sub, gtr, gy94, obs_table, None, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
@@ -23239,6 +23247,7 @@ pub fn run_mcmc_minimal_mix(
         indel_off: false,
         mixfrag: None,
         mixdom_term: None,
+        trait_json: String::new(),
     })
 }
 

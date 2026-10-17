@@ -17832,6 +17832,230 @@ describe('P2 §A5d — Rust engine trait-CTMC × reattachMtm LIKELIHOOD-attach (
   }
 });
 
+
+// §N7 native config-struct — trait-CTMC (--trait-ctmc) through engine_run_mcmc_native (the NativeRunConfig
+// `trait_json` field).  The §A5 sibling driven via the ONE native payload: the trait factor is a THIRD
+// ADDITIVE likelihood factor, composing with base TKF92; treeScale+branchSlide + the 4 trait term-ops
+// (exch 104 / freq 105 / rate 106 / indicatorFlip 107).  N=120 ⇒ κ/σ adaptation fires.  Final exch/freq/rate/
+// indicators + BL + per-move logHR bit-identical to runMCMC {traitCTMCTerm}.
+describe('§N7 native config-struct — engine_run_mcmc_native(--trait-ctmc) == runMCMC {traitCTMCTerm}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 7731, N = 120;
+  const DEMES = ['A', 'B', 'C'], D = 3, nExch = 3;
+  const EXCH0 = [0.5, 0.3, 0.2], FREQ0 = [0.5, 0.3, 0.2], RATE0 = 1.0;
+  const EXCH_KAPPA = 100, FREQ_KAPPA = 100, RATE_SIGMA = 0.3, POISSON = D - 1;
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+trait{exch,freq,rate,indicator} via config-struct matches runMCMC`, async () => {
+      const h0base = cse.hist();
+      const rm = cse.rm();
+      const leaves = [...GetTreeNodes(h0base.tree)].filter((n) => degree(n, h0base.tree) === 1).sort((a, b) => a - b);
+      const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % D]]));
+      const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
+      const leafTrait = leafDemes(h0, 'phylogeography.deme', DEMES);
+      const resumeExtra = new Map<string, StateSlot>([
+        ['trait.exchangeabilities', { kind: 'RealArray', value: [...EXCH0] }],
+        ['trait.frequencies', { kind: 'RealArray', value: [...FREQ0] }],
+        ['trait.rate', { kind: 'RealArray', value: [RATE0] }],
+        ['trait.indicators', { kind: 'IntegerArray', value: new Array<number>(nExch).fill(1) }],
+      ]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [traitCTMCTerm({
+          states: DEMES, init: { exchangeabilities: EXCH0, frequencies: FREQ0, rate: RATE0 },
+          exchKappa: EXCH_KAPPA, freqKappa: FREQ_KAPPA, rateSigma: RATE_SIGMA, bssvs: true, bssvsPoissonMean: POISSON,
+        })],
+        resumeExtra, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const leafTraitArr = [...leafTrait.entries()].map(([n, d]) => [n, d]);
+      const traitJson = JSON.stringify({
+        d: D, exch: EXCH0, freq: FREQ0, rate: RATE0, indicators: new Array<number>(nExch).fill(1),
+        leaf_trait: leafTraitArr, poisson_mean: POISSON,
+        exch_kappa: EXCH_KAPPA, freq_kappa: FREQ_KAPPA, rate_sigma: RATE_SIGMA, w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
+      });
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+        trait_json: traitJson,
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_trait: [number[], number[], number, number[] | null];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsExch = result.finalExtra.get('trait.exchangeabilities')!.value as number[];
+      const tsFreq = result.finalExtra.get('trait.frequencies')!.value as number[];
+      const tsRate = (result.finalExtra.get('trait.rate')!.value as number[])[0];
+      const tsInd = result.finalExtra.get('trait.indicators')!.value as number[];
+      const [eExch, eFreq, eRate, eInd] = out.final_trait;
+      let maxParam = Math.abs(eRate - tsRate);
+      for (let k = 0; k < D; k++) maxParam = Math.max(maxParam, Math.abs(eFreq[k] - tsFreq[k]));
+      for (let k = 0; k < nExch; k++) maxParam = Math.max(maxParam, Math.abs(eExch[k] - tsExch[k]));
+      let indMismatch = 0; for (let k = 0; k < nExch; k++) if ((eInd?.[k] ?? -1) !== tsInd[k]) indMismatch++;
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      const c104 = (codeCounts[104] ?? 0) > 0, c105 = (codeCounts[105] ?? 0) > 0, c106 = (codeCounts[106] ?? 0) > 0, c107 = (codeCounts[107] ?? 0) > 0;
+      const moved = Math.abs(eRate - RATE0) + EXCH0.reduce((s, v, k) => s + Math.abs(tsExch[k] - v), 0) + FREQ0.reduce((s, v, k) => s + Math.abs(tsFreq[k] - v), 0);
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-trait ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} indMis=${indMismatch} maxBLΔ=${maxBL.toExponential(2)} moved=${moved.toExponential(2)}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(maxParam).toBe(0); expect(indMismatch).toBe(0); expect(maxBL).toBe(0);
+      expect(nAcc).toBeGreaterThan(0);
+      expect(c104).toBe(true); expect(c105).toBe(true); expect(c106).toBe(true); expect(c107).toBe(true);
+      expect(moved).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
+// §N7 native config-struct — trait-CTMC × reattachMtm (the §A5b sibling via engine_run_mcmc_native).  The trait
+// data likelihood scored under topology change (reattachMtm, uniform attach — run_mcmc_native's hardcoded K=4,
+// σ=1, attach=None corner).  Final MSA + topology + BL + trait params + per-move logHR bit-identical.
+describe('§N7 native config-struct — engine_run_mcmc_native(--trait-ctmc + reattachMtm) == runMCMC {traitCTMCTerm}', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 4517, N = 120;
+  const DEMES = ['A', 'B', 'C'], D = 3, nExch = 3;
+  const EXCH0 = [0.5, 0.3, 0.2], FREQ0 = [0.5, 0.3, 0.2], RATE0 = 1.0;
+  const EXCH_KAPPA = 100, FREQ_KAPPA = 100, RATE_SIGMA = 0.3, POISSON = D - 1;
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+reattachMtm+trait via config-struct matches runMCMC`, async () => {
+      const h0base = cse.hist();
+      const rm = cse.rm();
+      const leaves = [...GetTreeNodes(h0base.tree)].filter((n) => degree(n, h0base.tree) === 1).sort((a, b) => a - b);
+      const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % D]]));
+      const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
+      const leafTrait = leafDemes(h0, 'phylogeography.deme', DEMES);
+      const resumeExtra = new Map<string, StateSlot>([
+        ['trait.exchangeabilities', { kind: 'RealArray', value: [...EXCH0] }],
+        ['trait.frequencies', { kind: 'RealArray', value: [...FREQ0] }],
+        ['trait.rate', { kind: 'RealArray', value: [RATE0] }],
+        ['trait.indicators', { kind: 'IntegerArray', value: new Array<number>(nExch).fill(1) }],
+      ]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        moveWeights: { treeScale: 1, branchSlide: 1, reattachMtm: 1 },
+        bandWidth: Infinity, pendantSigma: 1, reattachAttach: 'uniform',
+        priorTerms: [traitCTMCTerm({
+          states: DEMES, init: { exchangeabilities: EXCH0, frequencies: FREQ0, rate: RATE0 },
+          exchKappa: EXCH_KAPPA, freqKappa: FREQ_KAPPA, rateSigma: RATE_SIGMA, bssvs: true, bssvsPoissonMean: POISSON,
+        })],
+        resumeExtra, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const leafTraitArr = [...leafTrait.entries()].map(([n, d]) => [n, d]);
+      const traitJson = JSON.stringify({
+        d: D, exch: EXCH0, freq: FREQ0, rate: RATE0, indicators: new Array<number>(nExch).fill(1),
+        leaf_trait: leafTraitArr, poisson_mean: POISSON,
+        exch_kappa: EXCH_KAPPA, freq_kappa: FREQ_KAPPA, rate_sigma: RATE_SIGMA, w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
+      });
+      const cfg = {
+        lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 1,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+        trait_json: traitJson,
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_pairwise: [number, number, number[][]][];
+        final_trait: [number[], number[], number, number[] | null];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 9 ? 'reattachMtm' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, nReattachAcc = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+        if (out.trace[i].move_type === 9 && out.trace[i].accepted) nReattachAcc++;
+      }
+      const tsExch = result.finalExtra.get('trait.exchangeabilities')!.value as number[];
+      const tsFreq = result.finalExtra.get('trait.frequencies')!.value as number[];
+      const tsRate = (result.finalExtra.get('trait.rate')!.value as number[])[0];
+      const tsInd = result.finalExtra.get('trait.indicators')!.value as number[];
+      const [eExch, eFreq, eRate, eInd] = out.final_trait;
+      let maxParam = Math.abs(eRate - tsRate);
+      for (let k = 0; k < D; k++) maxParam = Math.max(maxParam, Math.abs(eFreq[k] - tsFreq[k]));
+      for (let k = 0; k < nExch; k++) maxParam = Math.max(maxParam, Math.abs(eExch[k] - tsExch[k]));
+      let indMismatch = 0; for (let k = 0; k < nExch; k++) if ((eInd?.[k] ?? -1) !== tsInd[k]) indMismatch++;
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0, blKeyMismatch = 0;
+      if (out.final_branch_lengths.length !== tsFinalBL.length) blKeyMismatch++;
+      for (let i = 0; i < Math.min(out.final_branch_lengths.length, tsFinalBL.length); i++) {
+        if (out.final_branch_lengths[i][0] !== tsFinalBL[i][0] || out.final_branch_lengths[i][1] !== tsFinalBL[i][1]) blKeyMismatch++;
+        maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = result.finalHistory.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      const c9 = (codeCounts[9] ?? 0) > 0, c104 = (codeCounts[104] ?? 0) > 0, c105 = (codeCounts[105] ?? 0) > 0, c106 = (codeCounts[106] ?? 0) > 0, c107 = (codeCounts[107] ?? 0) > 0;
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-trait-reattach ${cse.name}] N=${N} accepted=${nAcc} reattachAcc=${nReattachAcc} codes=${JSON.stringify(codeCounts)} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} indMis=${indMismatch} blKeyMis=${blKeyMismatch} maxBLΔ=${maxBL.toExponential(2)} pwMis=${pwMismatch}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(maxParam).toBe(0); expect(indMismatch).toBe(0); expect(blKeyMismatch).toBe(0); expect(maxBL).toBe(0); expect(pwMismatch).toBe(0);
+      expect(nAcc).toBeGreaterThan(0);
+      expect(c9).toBe(true);
+      expect(c104).toBe(true); expect(c105).toBe(true); expect(c106).toBe(true); expect(c107).toBe(true);
+    });
+  }
+});
+
 // ============================================================================
 // §A2-Ancestral-OnHP (INC-4) — the STANDALONE ancestral `onHistoryProposed` plain-hook on the reattachMtm
 // MTM move, at the DB-validated SINGLE-TRY (K=1) corner.  The §A7 gate runs an ISOLATED resampleAncestral

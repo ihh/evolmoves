@@ -1102,3 +1102,66 @@ describe('N9-mixdom: native -m lg --mixdom / --sample-mixdom == via-wasm engine_
     test('protein-4 LG, --sample-mixdom train (N=120, 6 param moves)', () => run('--sample-mixdom', true, 20260602, 120));
   });
 });
+
+// N9-trait (§A5 additive factor): the native binary `-m lg --trait-ctmc us,uk,china --trait-data <tsv>
+// --trait-bssvs` END-TO-END == the via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).
+// Exercises the per-leaf trait-TSV ingest (name→node via parse_tree_and_msa ids, label→index via the
+// --trait-ctmc position) + the NativeRunConfig.trait_json wire + the ADDITIVE factor (no forcing; trait only
+// ADDS the 4 term-ops).  FLAT default init (exch/freq/rate omitted ⇒ engine defaults), matching the TS CLI.
+describe('N9-trait: native --trait-ctmc --trait-data == via-wasm engine_run_mcmc_native', () => {
+  const mod = getWasmModuleSync() as unknown as Mod | null;
+  const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
+  (ready ? describe : describe.skip)('native binary + wasm present', () => {
+    const newick = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
+    const rows: [string, string][] = [['A', 'ACDEFGHIKL'], ['B', 'AC-EFAGIKL'], ['C', 'ADDE-FHIKL'], ['D', 'ACE-FGHIKL']];
+    const STATES = ['us', 'uk', 'china'], D = 3, nExch = 3;
+    const demeOf: Record<string, string> = { A: 'us', B: 'uk', C: 'china', D: 'us' };
+    const SEED = 51515, N = 120;
+    test('protein-4 LG + trait CTMC (treeScale+branchSlide+exch/freq/rate/indicator)', () => {
+      const { q, pi } = resolveModel(mod!, 'lg');
+      const dir = mkdtempSync(join(tmpdir(), 'evm-trait-'));
+      const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), tsv = join(dir, 'demes.tsv');
+      writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      writeFileSync(tsv, `# taxon\tdeme\n${rows.map(([n]) => `${n}\t${demeOf[n]}`).join('\n')}\n`);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+        '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0',
+        '--weight-spra-pendant-mtm', '0', '--trait-ctmc', STATES.join(','), '--trait-data', tsv, '--trait-bssvs']);
+      const outNative = readFileSync(stoOut, 'utf8');
+
+      // Reference wire: the SAME TraitCfg the native builds — leaf_trait = (node_id, state index), FLAT init
+      // (exch/freq/rate omitted ⇒ engine defaults), poisson_mean=D-1, indicators all-on (--trait-bssvs), w_*=1.
+      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      expect(histJson.startsWith('{"err"')).toBe(false);
+      const hTs = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history;
+      const leafTrait: [number, number][] = rows.map(([n]) => [hTs.nodeName.nameToNode.get(n)!, STATES.indexOf(demeOf[n])]);
+      const traitJson = JSON.stringify({
+        d: D, leaf_trait: leafTrait, poisson_mean: D - 1, indicators: new Array<number>(nExch).fill(1),
+        w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
+      });
+      const cfg = {
+        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+        trait_json: traitJson,
+      };
+      const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const out = JSON.parse(outJson) as Out;
+      const fh = out.final_history;
+      const historyData = {
+        edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+        pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+      };
+      const names = denseNames(newick, rows, PAML_AA);
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+      expect(outRef.startsWith('{"err"')).toBe(false);
+      expect(outNative).toBe(outRef);   // byte-for-byte (trait-TSV ingest + additive trait factor)
+      expect(outNative).toContain('# STOCKHOLM 1.0');
+      expect(outNative).toContain('//');
+    });
+  });
+});

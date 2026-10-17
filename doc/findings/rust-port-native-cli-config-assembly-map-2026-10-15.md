@@ -34,6 +34,11 @@ BOTH substitution AND indel factors: MixDomTermWire::to_resident + NativeRunConf
 EngineState::new], the bundled d3f1 model GENERATED into rust/src/mixdom_d3f1.rs, per-domain exch = extractExchFlat
 round-trip (sExch·pi)/pi; in n_sub_owners + refused vs the indel owners; 20-aa PAML required; FIXED-topology keeps
 align);
+trait-CTMC / Lemey discrete-trait phylogeography (--trait-ctmc <states> --trait-data <tsv> [--trait-bssvs] — the
+FIRST ADDITIVE likelihood FACTOR, not an owner: `#[serde(default)] NativeRunConfig.trait_json: String` [Approach X,
+the engine's trait_json:&str seam], main.rs ingests the name<TAB>state TSV → leaf_trait=(node,state-index) + builds
+the TraitCfg JSON via serde_json::json! [FLAT default init]; composes with any model — NO n_sub_owners / NO forcing,
+adds the 4 term-ops 104-107; the 4th additive factor after sub/indel);
 earlier:
 base model selection, move weights, --sample-indel, --bl-prior-rate, +Γ/+I (the
 sampleInitial phase).  Each is a `NativeRunConfig` Option field + main.rs flags + owner-exclusivity /

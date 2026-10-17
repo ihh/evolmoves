@@ -347,6 +347,32 @@ enum Cmd {
         /// λ/μ slides, ν Dirichlet, κ_main Beta).  Mutually exclusive with --mixdom.
         #[arg(long = "sample-mixdom", default_value_t = false)]
         sample_mixdom: bool,
+
+        // ── §A5 trait-CTMC (Lemey discrete-trait phylogeography) — a THIRD additive likelihood factor ──
+        /// Lemey discrete-trait phylogeography CTMC as an ADDITIVE tempered likelihood factor: a comma-separated
+        /// list of trait STATES in index order (e.g. "us,uk,china"), scored by Felsenstein pruning over a
+        /// one-column trait alignment.  Requires --trait-data.  Composes with any substitution/indel model.
+        #[arg(long = "trait-ctmc")]
+        trait_ctmc: Option<String>,
+        /// With --trait-ctmc: a TSV mapping each leaf NAME to its trait state (name<TAB>state; #/blank lines
+        /// skipped).  Leaves absent from the file are treated as missing (full wildcard).
+        #[arg(long = "trait-data")]
+        trait_data: Option<String>,
+        /// With --trait-ctmc: enable BSSVS sparse-route indicators + the bit-flip move.
+        #[arg(long = "trait-bssvs", default_value_t = false)]
+        trait_bssvs: bool,
+        /// Selection weight of the trait exchangeability Dirichlet move (with --trait-ctmc).
+        #[arg(long = "weight-trait-exch", default_value_t = 1.0)]
+        weight_trait_exch: f64,
+        /// Selection weight of the trait frequency Dirichlet move (with --trait-ctmc).
+        #[arg(long = "weight-trait-freq", default_value_t = 1.0)]
+        weight_trait_freq: f64,
+        /// Selection weight of the trait clock-rate slide (with --trait-ctmc).
+        #[arg(long = "weight-trait-rate", default_value_t = 1.0)]
+        weight_trait_rate: f64,
+        /// Selection weight of the BSSVS indicator bit-flip (with --trait-ctmc --trait-bssvs).
+        #[arg(long = "weight-trait-bssvs", default_value_t = 1.0)]
+        weight_trait_bssvs: f64,
     },
 }
 
@@ -559,6 +585,7 @@ fn main() {
             electric_monk,
             mixfrag, sample_mixfrag,
             mixdom, sample_mixdom,
+            trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
         } => {
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -928,6 +955,50 @@ fn main() {
             } else {
                 None
             };
+            // §A5 trait-CTMC (--trait-ctmc <states> --trait-data <tsv>): a THIRD ADDITIVE likelihood factor
+            // (NOT an owner ⇒ no n_sub_owners / no forcing; composes with any substitution/indel model).  Build
+            // the TraitCfg-shaped JSON: `d` + the per-leaf (node_id, state_index) `leaf_trait` pairs (name→node
+            // via parsed.node_names, state label→index via the --trait-ctmc position) + the 4 move weights +
+            // (if --trait-bssvs) all-on indicators + poisson_mean=D-1.  exch/freq/rate/kappas/sigma OMITTED ⇒
+            // parse_trait's defaults (flat init, κ=100, σ=0.3) — exactly the TS flat-init CLI path.  "" ⇒ no trait.
+            let trait_json: String = if let Some(states_arg) = trait_ctmc.as_ref() {
+                let states: Vec<&str> = states_arg.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+                let d = states.len();
+                if d < 2 {
+                    die("--trait-ctmc requires at least 2 comma-separated trait states (e.g. \"us,uk,china\")".into());
+                }
+                let tsv_path = trait_data.as_ref().unwrap_or_else(|| die("--trait-ctmc requires --trait-data <tsv> (a leaf-name<TAB>state map)".into()));
+                let tsv = fs::read_to_string(tsv_path).unwrap_or_else(|e| die(format!("read --trait-data {tsv_path}: {e}")));
+                let mut leaf_trait: Vec<(u32, usize)> = Vec::new();
+                for (lineno, line) in tsv.lines().enumerate() {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') { continue; }
+                    let cols: Vec<&str> = line.split('\t').collect();
+                    if cols.len() != 2 {
+                        die(format!("--trait-data {tsv_path} line {}: expected exactly 2 tab-separated columns (name<TAB>state)", lineno + 1));
+                    }
+                    let (name, label) = (cols[0].trim(), cols[1].trim());
+                    let node = parsed.node_names.iter().position(|n| n == name)
+                        .unwrap_or_else(|| die(format!("--trait-data {tsv_path}: taxon {name:?} is not a leaf of the input tree")));
+                    let idx = states.iter().position(|s| *s == label)
+                        .unwrap_or_else(|| die(format!("--trait-data {tsv_path}: state {label:?} (taxon {name:?}) is not in --trait-ctmc {states_arg:?}")));
+                    leaf_trait.push((node as u32, idx));
+                }
+                let n_exch = d * (d - 1) / 2;
+                let mut obj = serde_json::json!({
+                    "d": d, "leaf_trait": leaf_trait, "poisson_mean": (d - 1) as f64,
+                    "w_exch": weight_trait_exch, "w_freq": weight_trait_freq, "w_rate": weight_trait_rate, "w_bssvs": weight_trait_bssvs,
+                });
+                if trait_bssvs {
+                    obj["indicators"] = serde_json::json!(vec![1u8; n_exch]);
+                }
+                obj.to_string()
+            } else {
+                if trait_data.is_some() {
+                    die("--trait-data requires --trait-ctmc <states>".into());
+                }
+                String::new()
+            };
             // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
             // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
             // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
@@ -981,6 +1052,7 @@ fn main() {
                 indel_off: electric_monk,
                 mixfrag: mixfrag_wire,
                 mixdom_term: mixdom_wire,
+                trait_json,
             });
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
