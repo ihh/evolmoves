@@ -3952,6 +3952,7 @@ pub fn derive_mode2_wire(
     clock_sd: Option<f64>,
     coalescent_ne: Option<f64>,
     scale_bound: f64,
+    tree_prior_overlay: serde_json::Value,
 ) -> Result<String, String> {
     use crate::detm::DetMath;
     // (A) root: lowest-id degree-2 node if any, else lowest-id degree≥3 (canonical; matches the TS `.find`
@@ -4052,7 +4053,41 @@ pub fn derive_mode2_wire(
         "w_clock_rate_slide": if ucln { 1.0 } else { 0.0 },
         "w_clock_rate_swap": if ucln { 1.0 } else { 0.0 },
     });
-    Ok(wire.to_string())
+    // Overlay the selected non-coalescent tree prior's fields (tree_prior_kind + its params, e.g. the
+    // Yule λ-prior block) over the common wire; a non-object overlay (Null for the default coalescent) is
+    // inert.  The overlay's `tree_prior_kind` switches the engine's tree_prior_log_density arm; any
+    // SAMPLED tree-prior param (yule_lambda) is a placeholder here — run_mcmc_native draws it in
+    // registration order (after +Γ/+I), matching the TS term's `sampleInitial`.
+    let mut wmap = match wire {
+        serde_json::Value::Object(m) => m,
+        _ => unreachable!("mode2 wire is an object"),
+    };
+    if let serde_json::Value::Object(ov) = tree_prior_overlay {
+        for (k, v) in ov {
+            wmap.insert(k, v);
+        }
+    }
+    Ok(serde_json::Value::Object(wmap).to_string())
+}
+
+/// Build the tree-prior overlay for [`derive_mode2_wire`] from a `--yule`/`--birth-death`/… selector string
+/// + its params.  `""`/`"coalescent"` ⇒ Null (the default constant-coalescent common wire is used as-is).
+/// ONE source of truth so the native binary (`main.rs`) and the wasm `engine_derive_mode2_wire` reference
+/// produce byte-identical wires.  Each future tree prior adds an arm here (its flat Mode2Wire param block).
+pub fn tree_prior_overlay(kind: &str, yule_lambda_prior: f64, yule_root_prior: f64, yule_weight: f64) -> serde_json::Value {
+    match kind {
+        "yule" => serde_json::json!({
+            "tree_prior_kind": "yule",
+            // sampled λ (yuleTerm): λ ~ Exp(yule_lambda_prior); the Gibbs move resamples it.  The placeholder
+            // (the prior mean) is overwritten by sample_initial_yule_lambda — only the field's presence matters.
+            "yule_lambda": 1.0 / yule_lambda_prior,
+            "sample_yule_lambda": true,
+            "yule_lambda_prior_rate": yule_lambda_prior,
+            "yule_root_age_prior_rate": yule_root_prior,
+            "w_yule_lambda_gibbs": yule_weight,
+        }),
+        _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
+    }
 }
 
 /// Convenience wrapper: [`derive_mode2_wire`] from a `HistoryData` (builds the Tree + branch-length map from
@@ -4067,13 +4102,14 @@ pub fn derive_mode2_wire_from_data(
     clock_sd: Option<f64>,
     coalescent_ne: Option<f64>,
     scale_bound: f64,
+    tree_prior_overlay: serde_json::Value,
 ) -> Result<String, String> {
     let tree: Tree = d.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
     let mut bl: FxHashMap<BranchKey, f64> = FxHashMap::default();
     for &(a, b, l) in &d.branch_length {
         bl.insert(make_branch_key(a, b), l);
     }
-    derive_mode2_wire(&tree, &bl, leaf_dates, strict, clock_mean, clock_sd, coalescent_ne, scale_bound)
+    derive_mode2_wire(&tree, &bl, leaf_dates, strict, clock_mean, clock_sd, coalescent_ne, scale_bound, tree_prior_overlay)
 }
 
 /// Port of `ts/tree-state.ts deriveBranchLengths`: `B_n = clockRate_n·(t_parent − t_n)`
@@ -19428,6 +19464,30 @@ impl EngineState {
         self.recompute_cur_ll_folded();
     }
 
+    /// §N7 native-CLI `sampleInitial` — reproduce `yuleTerm.sampleInitial`'s birth-rate draw
+    /// (`yule.ts:178-182`: `let u=rng(); while(u<=0) u=rng(); λ = -Util.log(u)/lambdaRate` ⇒ `λ ~ Exp(lambdaRate)`)
+    /// on the SAME chain rng.  Unlike the +Γ/+I folded-mixture draws this is a Mode-2 TREE-PRIOR param: it
+    /// feeds `tree_prior_log_density` (the Yule arm), which `mode2_log_prior_onto` RECOMPUTES fresh from
+    /// `mode2.yule_lambda` every step ⇒ NO carried-likelihood recompute (the prior is never carried).  Fires
+    /// AFTER `sample_initial_gamma_alpha`/`sample_initial_pinv` in `run_mcmc_native` — CLI registration order
+    /// is gammaIidRateMixture(595) / invariableSitesPrior(600) BEFORE the tree prior(1334), so the chain-rng
+    /// stream matches TS's registration-order `sampleInitial` walk.  Composes with any substitution model
+    /// (the tree prior is orthogonal) ⇒ no owner-exclusion precondition (unlike the folded-mixture draws).
+    pub fn sample_initial_yule_lambda(&mut self) {
+        use crate::detm::DetMath;
+        let rate = {
+            let m2 = self.mode2.as_ref().expect("sample_initial_yule_lambda: Mode-2 state absent");
+            debug_assert!(m2.sample_yule_lambda, "sample_initial_yule_lambda: not a sampled-λ Yule prior");
+            m2.yule_lambda_prior_rate
+        };
+        let mut u = self.rng.random();
+        while u <= 0.0 {
+            u = self.rng.random();
+        }
+        let lambda = -u.dln() / rate;
+        self.mode2.as_mut().unwrap().yule_lambda = lambda;
+    }
+
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
     /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
@@ -23330,6 +23390,14 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     }
     if cfg.has_invariable {
         s.sample_initial_pinv(cfg.beta_a, cfg.beta_b);
+    }
+    // Mode-2 tree-prior sampleInitial (registration order: the tree prior at 1334, AFTER gamma/invariable).
+    // The Yule λ is DRAWN (λ ~ Exp) — yuleTerm.sampleInitial — since run-analysis seeds only the tree.*
+    // warm-start slots, not yule.lambda; the wire carries sample_yule_lambda + a placeholder λ.  The default
+    // constant-coalescent (fixed Ne) draws nothing here (⇒ byte-identical to the pre-Yule native path).
+    let draw_yule = s.mode2.as_ref().map(|m| m.sample_yule_lambda).unwrap_or(false);
+    if draw_yule {
+        s.sample_initial_yule_lambda();
     }
     engine_move_chain_inner(s, cfg.n)
 }

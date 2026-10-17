@@ -324,6 +324,24 @@ numerics (two exceptions: I2 needs a tempering knob; §B5 non-reversible Q is a 
     --dates tip-dating INGEST (decimal-year) is deferred-by-name (parse-layer; the derivation already accepts
     `leaf_dates`, just unwired in the binary).  **NEXT:** the 11 Mode-2 tree-prior increments (Yule → … → the
     structured BDMM/MASCO/SEIR), then N4/N5/N6.
+    **★ N7 EIGHTEENTH SLICE — Yule tree prior (`--yule`), the FIRST tree-prior SELECTOR + the Mode-2 tree-prior
+    sampleInitial-DRAW pattern SHIPPED (2026-10-17).** `--yule` (implies `--time-tree`) switches the derived
+    Mode2Wire's `tree_prior_kind` to Yule via `engine::tree_prior_overlay("yule", λ_prior, root_prior, weight)`
+    (ONE helper merged over the common wire by `derive_mode2_wire`; the wasm `engine_derive_mode2_wire` gained
+    the `tree_prior`+params args so the N9 reference wire is byte-identical).  Unlike the fixed-Ne coalescent
+    DEFAULT (no sampleInitial draw), the Yule λ is DRAWN (`λ ~ Exp(λ_prior)`, `yuleTerm.sampleInitial`) at run
+    start — run-analysis seeds only the tree.* warm-start slots, not `yule.lambda` — so this slice establishes
+    the Mode-2 tree-prior DRAW: `EngineState::sample_initial_yule_lambda` (the `yule.ts:178-182` while-u<=0 ·
+    `-ln(u)/rate` form, `.dln()`), fired in `run_mcmc_native` AFTER `sample_initial_gamma_alpha`/`sample_initial_pinv`
+    (CLI registration gamma(595)/invariable(600) BEFORE the tree prior(1334)).  It's a PRIOR-only param
+    (`tree_prior_log_density`'s Yule arm, recomputed fresh each step by `mode2_log_prior_onto`) ⇒ NO cur_ll
+    recompute (unlike the +Γ/+I folded draws).  main.rs `--yule`/`--yule-lambda-prior`/`--yule-root-prior`/
+    `--weight-yule-lambda` (all defaults 1) + the Mode-1-move forcing (via the rebound `time_tree`).  Double-gate:
+    engine-logsub **§N7-Mode2-Yule** (engine_run_mcmc_native with λ DRAWN both sides == runMCMC {yuleTerm}, 4/6/8
+    × DNA/protein, strict clock — **maxHRΔ=0.00e+0**, final ages/rates/**λ**/BL bit-identical, λ genuinely drawn
+    ≠ the placeholder) + native-cli-parity **N9-yule** (binary `--yule [--strict-clock]` byte-for-byte vs
+    via-wasm, UCLN + strict).  The tree_prior_overlay + the sampleInitial-draw phase are the REUSABLE template
+    for the remaining 10 tree priors (each adds its overlay arm + — if its term draws — a `sample_initial_*`).
     **★ Remaining N7 = the rest of the opts→WIRE CONFIG-ASSEMBLY (each a `NativeRunConfig` field + main.rs flags +
     a gate, the GTR/GY94 pattern):** the §A substitution-axis plugins (codon-ω / MutSel / RASER / partition / CAT /
     cmixture — codon infra now in place), Mode-2 tree-priors + clocks + dated moves (state transport), the

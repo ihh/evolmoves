@@ -1673,6 +1673,7 @@ pub fn engine_run_mcmc_native(history_json: &str, q_row_major: &[f64], pi: &[f64
 /// Shared by the native binary (which calls `derive_mode2_wire_from_data` directly) + the §N7-Mode2-derive gate
 /// so both produce byte-identical wires; the gate pins it against the TS run-analysis derivation.
 #[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
 pub fn engine_derive_mode2_wire(
     history_json: &str,
     dates_json: &str,
@@ -1681,6 +1682,10 @@ pub fn engine_derive_mode2_wire(
     clock_sd: f64,
     coalescent_ne: f64,
     scale_bound: f64,
+    tree_prior: &str,
+    yule_lambda_prior: f64,
+    yule_root_prior: f64,
+    yule_weight: f64,
 ) -> String {
     let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => d,
@@ -1695,7 +1700,10 @@ pub fn engine_derive_mode2_wire(
         }
     };
     let opt = |x: f64| if x.is_nan() { None } else { Some(x) };
-    match crate::engine::derive_mode2_wire_from_data(&d, &leaf_dates, strict, opt(clock_mean), opt(clock_sd), opt(coalescent_ne), scale_bound) {
+    // Build the tree-prior overlay via the SAME engine helper the native binary uses ⇒ the N9 reference wire
+    // is byte-identical to the binary's derived wire ("" / "coalescent" ⇒ the default fixed-Ne coalescent).
+    let overlay = crate::engine::tree_prior_overlay(tree_prior, yule_lambda_prior, yule_root_prior, yule_weight);
+    match crate::engine::derive_mode2_wire_from_data(&d, &leaf_dates, strict, opt(clock_mean), opt(clock_sd), opt(coalescent_ne), scale_bound, overlay) {
         Ok(s) => s,
         Err(e) => format!("{{\"err\":\"{e}\"}}"),
     }

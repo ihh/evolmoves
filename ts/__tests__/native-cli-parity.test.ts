@@ -1175,7 +1175,7 @@ describe('N9-trait: native --trait-ctmc --trait-data == via-wasm engine_run_mcmc
 // §N7-Mode2-derive direct-value gate separately pins engine_derive_mode2_wire == the TS derivation.
 describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () => {
   const mod = getWasmModuleSync() as unknown as (Mod & {
-    engine_derive_mode2_wire?: (h: string, dates: string, strict: boolean, cm: number, cs: number, ne: number, sb: number) => string;
+    engine_derive_mode2_wire?: (h: string, dates: string, strict: boolean, cm: number, cs: number, ne: number, sb: number, tp: string, ylp: number, yrp: number, yw: number) => string;
   }) | null;
   const ready = !!(mod?.engine_run_mcmc_native && mod.engine_derive_mode2_wire && mod.engine_parse_tree_and_msa
     && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
@@ -1200,7 +1200,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
 
         const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
         expect(histJson.startsWith('{"err"')).toBe(false);
-        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, '', strict, NaN, NaN, NaN, 0.1);
+        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, '', strict, NaN, NaN, NaN, 0.1, '', 0, 0, 0);
         expect(mode2Json.startsWith('{"err"')).toBe(false);
         const cfg = {
           lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
@@ -1226,6 +1226,54 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
         expect(outNative).toBe(outRef);   // byte-for-byte (warm-start derivation + Mode-2 dated chain)
         expect(outNative).toContain('# STOCKHOLM 1.0');
         expect(outNative).toContain('//');
+      });
+    }
+
+    // N9-yule: the native `--yule` tree-prior SELECTOR (implies --time-tree) end-to-end == the via-wasm
+    // engine_run_mcmc_native with the SAME derived Yule wire (engine_derive_mode2_wire tree_prior='yule' →
+    // tree_prior_overlay, the one source the binary uses).  Exercises the Yule λ DRAW (sample_initial_yule_lambda)
+    // + the Yule tree_prior_log_density arm through the binary — a byte-match proves the overlay + draw + scoring.
+    for (const strict of [false, true]) {
+      test(`protein-6 LG, Yule prior, ${strict ? 'strict' : 'UCLN'} clock dated chain`, () => {
+        const { q, pi } = resolveModel(mod!, 'lg');
+        const dir = mkdtempSync(join(tmpdir(), 'evm-yule-'));
+        const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto');
+        writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+        const args = ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+          '--yule', '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
+          '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
+        if (strict) args.push('--strict-clock');
+        execFileSync(BIN, args);
+        const outNative = readFileSync(stoOut, 'utf8');
+
+        const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        // tree_prior='yule' + the three Yule defaults (--yule-lambda-prior/-root-prior/--weight-yule-lambda all 1).
+        const mode2Json = mod!.engine_derive_mode2_wire!(histJson, '', strict, NaN, NaN, NaN, 0.1, 'yule', 1, 1, 1);
+        expect(mode2Json.startsWith('{"err"')).toBe(false);
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+          w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+          indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+          has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+          has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+          gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+          branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+          trait_json: '', mode2_json: mode2Json,
+        };
+        const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
+        expect(outJson.startsWith('{"err"')).toBe(false);
+        const out = JSON.parse(outJson) as Out;
+        const fh = out.final_history;
+        const historyData = {
+          edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs,
+          pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+        };
+        const names = denseNames(newick, rows, PAML_AA);
+        const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(PAML_AA), JSON.stringify(names), '-', '*');
+        expect(outRef.startsWith('{"err"')).toBe(false);
+        expect(outNative).toBe(outRef);   // byte-for-byte (Yule overlay + λ draw + dated chain)
+        expect(outNative).toContain('# STOCKHOLM 1.0');
       });
     }
   });

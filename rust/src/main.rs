@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
+use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire};
 use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
 use std::fs;
@@ -393,6 +393,20 @@ enum Cmd {
         /// With --time-tree: the clock-rate log-normal prior log-sd σ (default = max(0.25, fitted sd)).
         #[arg(long = "clock-sd")]
         clock_sd: Option<f64>,
+        /// Time-tree prior: the Yule pure-birth process (a diversification prior) instead of the coalescent —
+        /// every lineage splits at a constant birth rate λ (no extinction), λ inferred by a conjugate-Gamma
+        /// resample, with a default Exponential root-age prior fixing the time scale.  IMPLIES --time-tree.
+        #[arg(long = "yule", default_value_t = false)]
+        yule: bool,
+        /// With --yule: rate of the Exponential prior on the birth rate λ.
+        #[arg(long = "yule-lambda-prior", default_value_t = 1.0)]
+        yule_lambda_prior: f64,
+        /// With --yule: rate of the Exponential prior on the root age (sets the time scale).
+        #[arg(long = "yule-root-prior", default_value_t = 1.0)]
+        yule_root_prior: f64,
+        /// With --yule: selection weight of the birth-rate λ Gibbs move.
+        #[arg(long = "weight-yule-lambda", default_value_t = 1.0)]
+        weight_yule_lambda: f64,
     },
 }
 
@@ -607,7 +621,11 @@ fn main() {
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
             time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd,
+            yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
         } => {
+            // --yule implies --time-tree (the Yule prior scores node times).  Rebind time_tree so the
+            // Mode-2 derivation + move-forcing fire; the tree-prior overlay switches the engine arm.
+            let time_tree = time_tree || yule;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
@@ -1025,7 +1043,9 @@ fn main() {
             // derive_mode2_wire_from_data (steps A–G; contemporaneous v1 — --dates tip-dating is a later slice).
             // scale_bound 0.1 = the CLI --scale-bound default (= run_mcmc_native's hardcoded logScaleBound).
             let mode2_json: String = if time_tree {
-                derive_mode2_wire_from_data(&parsed.history, &[], strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1)
+                // Tree-prior overlay: --yule ⇒ the Yule arm (λ params); else the default constant coalescent.
+                let overlay = tree_prior_overlay(if yule { "yule" } else { "coalescent" }, yule_lambda_prior, yule_root_prior, weight_yule_lambda);
+                derive_mode2_wire_from_data(&parsed.history, &[], strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
                     .unwrap_or_else(|e| die(format!("--time-tree: {e}")))
             } else {
                 if strict_clock {

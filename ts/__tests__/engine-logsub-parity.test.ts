@@ -7828,6 +7828,134 @@ describe('§N7 native config-struct — engine_run_mcmc_native(--time-tree coale
   });
 });
 
+// §N7-Mode2-Yule — the FIRST native-CLI tree-prior SELECTOR (`--yule`) via engine_run_mcmc_native.  Unlike
+// the §29/§N7-Mode2 foundation gates (fixed-Ne coalescent ⇒ NO sampleInitial draw), the Yule λ is DRAWN
+// (λ ~ Exp(lambdaRate), yuleTerm.sampleInitial) at run start since run-analysis seeds only the tree.* warm-start
+// slots, not yule.lambda — so this gate exercises `sample_initial_yule_lambda` (the NEW Mode-2 tree-prior draw,
+// after +Γ/+I in registration order) + the engine's Yule tree_prior_log_density arm.  BOTH sides draw λ: the
+// engine via run_mcmc_native (the wire carries sample_yule_lambda + a placeholder λ), TS via yuleTerm's
+// sampleInitial (resumeExtra omits yule.lambda).  Strict clock; CASES = 4/6/8-taxon × DNA/protein.
+// ============================================================================
+describe('§N7-Mode2-Yule — engine_run_mcmc_native(--yule, λ DRAWN) == runMCMC {yuleTerm} (first tree-prior selector)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function') {
+    test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 515151, N = 50, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.3, LRATE = 1.0, RRATE = 1.0;
+  const INDELY: TKF92IndelParams = { lambda: 0.05, mu: 0.06, r: 0.4 };
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: dated Yule chain (λ DRAWN) via config-struct matches runMCMC (final ages/rates/λ + BL)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates } = datedSlots(h0);
+      // resumeExtra seeds ONLY the tree.* warm-start slots — NOT yule.lambda — so TS's partial-resume calls
+      // yuleTerm.sampleInitial to DRAW λ (the native-CLI situation; the §29 Yule gate pre-seeded λ to avoid it).
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+      ]);
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDELY },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+        } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [yuleTerm({ lambdaPriorRate: LRATE, rootAgePriorRate: RRATE, lambdaWeight: 1 }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr,
+        tree_prior_kind: 'yule',
+        ne: 1.0, sample_ne: false, ne_hyper_rate: 1.0,
+        yule_lambda: 1.0 / LRATE, sample_yule_lambda: true, yule_lambda_prior_rate: LRATE, yule_root_age_prior_rate: RRATE, w_yule_lambda_gibbs: 1,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+        time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
+      });
+      const cfg = {
+        lambda: INDELY.lambda, mu: INDELY.mu, r: INDELY.r, seed: SEED, n: N,
+        w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
+        indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+        has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+        gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
+        branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null, indel_off: false, mixfrag: null, mixdom_term: null,
+        trait_json: '', mode2_json: mode2Json,
+      };
+      const out = JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify(cfg))) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_tree_prior_params: number[];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsLambda = (result.finalExtra.get('yule.lambda') as { value: number[] }).value[0];
+      let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      const engLambda = out.final_tree_prior_params[0];
+      const lambdaMismatch = engLambda !== tsLambda ? 1 : 0;
+      let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      // eslint-disable-next-line no-console
+      console.log(`[engine-native-yule ${cse.name}] N=${N} accepted=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMis=${ntMismatch} crMis=${crMismatch} λMis=${lambdaMismatch} engλ=${engLambda.toFixed(6)} tsλ=${tsLambda.toFixed(6)} blMis=${blMismatch}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(lambdaMismatch).toBe(0); expect(blMismatch).toBe(0);
+      expect(Number.isFinite(engLambda)).toBe(true);      // non-vacuity: λ was DRAWN (finite) + matched
+      expect(engLambda).not.toBe(1.0 / LRATE);            // the drawn λ ≠ the wire placeholder (draw happened)
+      expect(nAcc).toBeGreaterThan(0);
+    });
+  }
+});
+
 // §29 (Mode-2 × indel CROSS-BLOCK) — a dated coalescent×strict-clock chain that ALSO samples the TKF92
 // indel rates (`--time-tree --sample-indel`), so TWO prior families are simultaneously nonzero:
 // engine_prior(indel) AND mode2(coalescent+clock).  This is the CROSS-BLOCK case the single-block §29 +
@@ -18180,7 +18308,7 @@ describe('§N7 native config-struct — engine_run_mcmc_native(--trait-ctmc + re
 // ASCENDING-BranchKey logr sum (the canonicalised run-analysis).
 describe('§N7-Mode2-derive — engine_derive_mode2_wire == TS warm-start derivation (node ages / clock rates / Ne / M,σ)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_derive_mode2_wire?: (h: string, dates: string, strict: boolean, cm: number, cs: number, ne: number, sb: number) => string;
+    engine_derive_mode2_wire?: (h: string, dates: string, strict: boolean, cm: number, cs: number, ne: number, sb: number, tp: string, ylp: number, yrp: number, yw: number) => string;
   } | null;
   if (!mod || typeof mod.engine_derive_mode2_wire !== 'function') {
     test.skip('WASM engine_derive_mode2_wire unavailable — build with `npm run build:wasm`', () => {});
@@ -18226,7 +18354,7 @@ describe('§N7-Mode2-derive — engine_derive_mode2_wire == TS warm-start deriva
       const { N, S } = coalescentIntervals(tree, nodeTimes);
       const ne = Math.max(1e-3, S / Math.max(1, N - 1));
 
-      const wireJson = mod.engine_derive_mode2_wire!(serializeHistory(h0), '', strict, NaN, NaN, NaN, 0.1);
+      const wireJson = mod.engine_derive_mode2_wire!(serializeHistory(h0), '', strict, NaN, NaN, NaN, 0.1, '', 0, 0, 0);
       expect(wireJson.startsWith('{"err"')).toBe(false);
       const w = JSON.parse(wireJson) as {
         root: number; node_times: [number, number][]; clock_rates: [number, number, number][];
