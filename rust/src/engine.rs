@@ -24751,9 +24751,11 @@ pub struct NativeRunConfig {
     pub w_indel_rate: f64,
     pub w_indel_r: f64,
     pub bl_prior_rate: f64,
-    // F4.4 betaPower (stepping-stone / power-posterior): the likelihood exponent β∈[0,1].  Default 1.0 ⇒
-    // `temper(1,·)` identity ⇒ byte-identical to the pre-betaPower native run.  (The β<1 gate rides the
-    // wasm engine_move_chain x5_json channel; this wires the native binary for the marginal-likelihood path.)
+    // F4.4 betaPower (stepping-stone / power-posterior): the likelihood exponent β∈[0,1].  The SERDE default
+    // (a JSON config omitting it) is `nrc_one` = 1.0 ⇒ `temper(1,·)` identity ⇒ byte-identical to the
+    // pre-betaPower native run.  ⚠ FOOTGUN: the `#[derive(Default)]` default is `f64::default()` = **0.0**
+    // (NOT 1.0) — and β=0 ZEROES the likelihood (prior-only chains).  So any `NativeRunConfig { … ..Default::
+    // default() }` construction MUST set `beta_power: 1.0` explicitly (or run a β=0 chain by accident).
     #[serde(default = "nrc_one")] pub beta_power: f64,
     // Folded rate mixture (+Γ / +I) — the two sampleInitial-drawing modifiers (α ~ Exp, p_inv ~ Beta).
     pub has_gamma: bool,

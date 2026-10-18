@@ -284,6 +284,9 @@ fn run_pilot(fx: &CalibFixture, g: f64, iterations: usize, seed: u32) -> (f64, f
         thinning: 1,
         burn_in,
         alphabet: Vec::new(), // no gaps-as-missing ⇒ obs-table not built ⇒ alphabet unused
+        beta_power: 1.0, // F4.4: Default::default() gives 0.0 (f64) which would ZERO the likelihood; the
+                         // untempered chain needs β=1 (the serde default is nrc_one=1.0, but `..Default`
+                         // uses the derive's f64 default — this MUST be set explicitly).
         ..Default::default()
     };
     let out = run_mcmc_native(&fx.data, &fx.q_flat, &fx.pi, cfg);
