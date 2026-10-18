@@ -24765,6 +24765,7 @@ pub fn run_mcmc_minimal(
         resume_iter: 0,
         resume_indel_sigma: None,
         resume_indel_window: None,
+        resume_sub_mix: None,
     })
 }
 
@@ -24977,6 +24978,12 @@ pub struct NativeRunConfig {
     pub resume_indel_sigma: Option<[f64; 3]>,
     #[serde(default)]
     pub resume_indel_window: Option<[(u32, u32); 3]>,
+    /// §I3b — `--gamma`/`--invariable` resume: the drifted folded rate-mixture state `[p_inv, gamma_alpha]`.
+    /// `None` ⇒ not a +Γ/+I resume.  The +Γ α-slide / +I p_inv-slide are NON-adapting (fixed σ ⇒ no window
+    /// to restore), so the ONLY state is these two scalars; they are applied AFTER the (rng-drawing, then
+    /// discarded) `sampleInitial` phase + a `recompute_cur_ll_folded()` re-score.
+    #[serde(default)]
+    pub resume_sub_mix: Option<[f64; 2]>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25151,6 +25158,13 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if let Some(win) = cfg.resume_indel_window {
         s.indel_window = win;
     }
+    // §I3b `--gamma`/`--invariable` resume: restore the drifted [p_inv, gamma_alpha] + re-score cur_ll (the
+    // sampleInitial phase above drew a FRESH α/p_inv — discarded here, like its rng draw [rng was overwritten]).
+    if let Some([pinv, alpha]) = cfg.resume_sub_mix {
+        s.sub.mix.p_inv = pinv;
+        s.sub.mix.gamma_alpha = alpha;
+        s.recompute_cur_ll_folded();
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25240,6 +25254,7 @@ pub fn run_mcmc_minimal_mix(
         resume_iter: 0,
         resume_indel_sigma: None,
         resume_indel_window: None,
+        resume_sub_mix: None,
     })
 }
 

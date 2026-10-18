@@ -95,10 +95,22 @@ with the 3 indel weights + prior h.  Gate `native-cli-resume-indel` (3/3): strai
 BEFORE iter 99 — the window-carry test) == 150+resume-50 (post-adapt), byte-for-byte + non-vacuous + a
 changed-indel-weight resume refused on fingerprint mismatch.  No regression: native-cli-{parity 67/67,
 suppress-degree2 [base resume intact], treeless, modelless, target-ess} + engine-logsub §I1-runner 35/35 all
-green with the rebuilt wasm.  DEFERRED-BY-NAME (remaining I3b): every OTHER sampled family's resident-slot +
-per-op moveState codec (+Γ/+I α/p_inv + σ, GTR exch/freq + K/S, codon ω/κ, CAT/MixDom/…), Mode-2 tree-state,
-the periodic `--snapshot-interval` mid-run write (still end-only), and the TS-exact `manifestDigest` sha256
-fingerprint.
+green with the rebuilt wasm.
+
+**★ C1 cont. — `--gamma`/`--invariable` (folded rate mixture) resume — SHIPPED byte-identical (2026-10-18).**
+The second I3b family.  The +Γ α-slide / +I p_inv-slide are NON-adapting (fixed σ ⇒ NO window/σ to carry), so
+the only drifted state is `[p_inv, gamma_alpha]`: `Snapshot.sub_mix: Option<[f64;2]>` + `NativeRunConfig.
+resume_sub_mix`; the `is_resumable` guard drops `!has_gamma && !has_invariable`.  ★ Unlike indel, +Γ/+I DRAW
+a `sampleInitial` α/p_inv (rng) at iter 0 — the resume lets it run (harmless: the rng is overwritten by the
+snapshot state), then OVERRIDES α/p_inv from the snapshot + calls `recompute_cur_ll_folded()` (the same rescore
+`sample_initial_gamma_alpha` uses).  Composes with `--sample-indel` (both snapshot fields set; the override
+order — indel first, then sub_mix + the folded rescore reading the already-restored drifted λ/μ/r — is correct).
+Fingerprint += gamma-K / invariable / their slide weights.  Gate `native-cli-resume-mixture` (4/4): +Γ, +I, +I+Γ
+straight-100 == 40+resume-60 byte-for-byte + non-vacuous + a changed-K resume refused on fingerprint mismatch.
+No regression (resume-indel + suppress-degree2 base resume green).  DEFERRED-BY-NAME (remaining I3b): the
+per-family resident-slot + per-op moveState codec for GTR (exch/freq + K/S adaptation), codon ω/κ, CAT/MixDom/
+RASER/MutSel/…, Mode-2 tree-state; the periodic `--snapshot-interval` mid-run write (still end-only); and the
+TS-exact `manifestDigest` sha256 fingerprint.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**
