@@ -136,6 +136,11 @@ enum Cmd {
         /// iid Exp(rate) per-branch length prior folded into the accept (0 = off).
         #[arg(long = "bl-prior-rate", default_value_t = 0.0)]
         bl_prior_rate: f64,
+        /// F4.4 betaPower: temper the LIKELIHOOD by β∈[0,1] (the chain targets p(D|θ)^β·p(θ); the PRIOR is
+        /// un-tempered).  1 = untempered (default).  For the full stepping-stone marginal likelihood use the
+        /// `marginal-likelihood` subcommand (this is the single-rung primitive).
+        #[arg(long = "beta-power", default_value_t = 1.0)]
+        beta_power: f64,
         /// Discretised-Γ rate-mixture category count (≥2 enables +Γ; 0/1 = off).  The shape α is drawn
         /// from its Exp(1) prior in a sampleInitial phase and resampled by the alphaSlide move.
         #[arg(long = "gamma", default_value_t = 0)]
@@ -1579,7 +1584,7 @@ fn dispatch(cli: Cli) {
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
-            bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
+            bl_prior_rate, beta_power, gamma, weight_gamma_alpha, invariable, weight_pinv,
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
             sample_gy_omega, sample_gy_kappa, weight_gy_omega, weight_gy_kappa,
             sample_raser, raser_classes, raser_alpha, sample_raser_alpha, weight_raser_nu, weight_raser_alpha,
@@ -1630,6 +1635,12 @@ fn dispatch(cli: Cli) {
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
             // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
             // derivation + move-forcing fire; the overlay switches the engine arm.
+            // F4.4 betaPower validation (TS runMCMC mcmc-runner.ts:3789): β∈[0,1], finite.  (The TS
+            // `β≠1 × temperatureSub/Indel` reject is a replica-only concern — the native single-chain mcmc has
+            // no temperature flags — so only the range check applies here.)
+            if !(beta_power >= 0.0 && beta_power <= 1.0 && beta_power.is_finite()) {
+                die(format!("--beta-power must be in [0, 1], got {beta_power}"));
+            }
             let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -2439,7 +2450,7 @@ fn dispatch(cli: Cli) {
                 w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
                 indel_prior_h: indel_h, w_indel_kappa: weight_indel_kappa, w_indel_rate: weight_indel_rate,
                 w_indel_r: weight_indel_r, bl_prior_rate,
-                beta_power: 1.0, // F4.4 betaPower — native default (no tempering); the --beta-power flag + marginal-likelihood subcommand are a follow-up (2b)
+                beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                 gtr: gtr_wire,
@@ -2485,7 +2496,7 @@ fn dispatch(cli: Cli) {
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
             // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
             let run_fp = format!(
-                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
+                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {

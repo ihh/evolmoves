@@ -2177,3 +2177,38 @@ describe('N-marginal-likelihood: native subcommand == wasm stepping-stone (engin
     });
   });
 });
+
+// N-beta-power (F4.4): the native `mcmc --beta-power β` single-rung tempering flag (the chain targets
+// p(D|θ)^β·p(θ)).  The betaPower engine logic is gated bit-identical by engine-logsub-parity "P2 F4.4";
+// this confirms the native flag → NativeRunConfig.beta_power wiring + the [0,1] validation.
+describe('N-beta-power: native `mcmc --beta-power` flag (validation + non-vacuity + β=1 no-op)', () => {
+  const ready = existsSync(BIN);
+  (ready ? describe : describe.skip)(`native binary present (${ready ? 'bin ok' : 'NO BIN'})`, () => {
+    const nwk = '((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);';
+    const body = [['A', 'ACGTACGTAC'], ['B', 'ACGTACGTTC'], ['C', 'AGGTACGTAC'], ['D', 'ACGTACCTAC']]
+      .map(([n, s]) => `${n} ${s}`).join('\n');
+    const mkIn = () => { const d = mkdtempSync(join(tmpdir(), 'evm-bp-')); const p = join(d, 'in.sto'); writeFileSync(p, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${body}\n//\n`); return [d, p] as const; };
+    const run = (dir: string, beta: string | null, seed = 7) => {
+      const out = join(dir, `o${beta ?? 'def'}.sto`);
+      const args = ['mcmc', '--input', join(dir, 'in.sto'), '-o', out, '-m', 'jc69', '--iterations', '60', '--seed', String(seed)];
+      if (beta !== null) args.push('--beta-power', beta);
+      execFileSync(BIN, args);
+      return readFileSync(out, 'utf8');
+    };
+    test('--beta-power 1.5 is rejected (exit 1, [0,1] message)', () => {
+      const [, p] = mkIn();
+      let err: unknown;
+      try { execFileSync(BIN, ['mcmc', '--input', p, '-o', join(tmpdir(), 'x.sto'), '-m', 'jc69', '--iterations', '10', '--beta-power', '1.5'], { encoding: 'utf8', stdio: 'pipe' }); }
+      catch (e) { err = e; }
+      expect(err).toBeDefined();
+      const msg = String((err as { stderr?: Buffer }).stderr ?? (err as Error).message);
+      expect(msg).toMatch(/beta-power must be in \[0, 1\]/);
+    });
+    test('β=0.5 differs from β=1.0 (non-vacuous) and β=1.0 == default (no-op)', () => {
+      const [dir] = mkIn();
+      const b05 = run(dir, '0.5'), b10 = run(dir, '1.0'), bdef = run(dir, null);
+      expect(b05).not.toBe(b10);   // tempering actually changes the chain
+      expect(b10).toBe(bdef);      // --beta-power 1.0 is byte-identical to the default
+    });
+  });
+});
