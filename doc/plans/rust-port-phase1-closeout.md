@@ -808,6 +808,18 @@ Deferred-by-name corners inside otherwise-bit-identical paths — mostly non-def
   channel — named gaps where TS aborts loudly but Rust rejects/panics on malformed/measure-zero input
   (align_subtree bail-vs-throw, post-accept isValidHistory, NaN-logHR throw, traceback errors, NNI count-mismatch).
   All unreachable on valid binary-tree input.
+  - **★ Multifurcation reproduced + it is a DECISION POINT, not a clean port (2026-10-17):** on a tree with a
+    degree-4 internal node (`((A,B,C,D)X,E,F)R;`, 6 leaves), the native binary PANICS (`Option::unwrap()` on
+    `None` at `engine.rs:18114` — the reattachMtm K-trial `make_branch_key(lr,nr)` lookup, since the degree-4
+    prune doesn't yield the degree-3 structure the K-loop assumes). But the TS CLI "succeeds" (exit 0) WHILE
+    MANGLING the tree — output `(B,(A,F)X,E)R;` DROPS leaves C and D (likely a latent TS bug: Mode-1 ingest
+    merges degree-2 nodes but neither rejects nor cleanly binarizes a degree>3 node, and a topology move then
+    corrupts it). So faithful-port here has no clean target: (1) reproduce TS's leaf-dropping behavior exactly
+    (reproduce a TS bug), (2) make BOTH reject multifurcating input cleanly (a TS-side change — diverges from
+    current TS exit-0), or (3) investigate what TS "should" do. **Needs Ian's call.** The degenerate 5-leaf STAR
+    is separate: TS rejects it (exit 1) under some seeds; native runs it. Minimal defensible native fix pending
+    the decision: replace the panic with a clean reject at ingest (detect a degree>3 internal node) — but that
+    diverges from TS's exit-0, so it is gated on the decision above.
 - **B7 Mode-2 test-coverage holes** (no active divergence): BDSIR mid-chain −∞ reject; EpiInf sSlide boundary;
   BDMM mig-slide σ-clamp edges; FBD-SA multi-residue RJ alignment integral + a generative SA SBC.
 
