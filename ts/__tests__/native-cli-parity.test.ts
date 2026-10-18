@@ -10,7 +10,7 @@
  * bit-identity check (different build targets).  Skips cleanly if the native binary isn't built.
  */
 import '../wasm/node-preload';
-import { parseTreeAndMSA, parseStockholm, serializeHistoryData, GetPairwiseAlignmentMap } from '../history';
+import { parseTreeAndMSA, parseStockholm, serializeHistoryData, GetPairwiseAlignmentMap, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue } from '../iupac';
 import { treeHeight, totalTreeLength, totalAlignmentLength } from '../diagnostics';
 import { GetTreeNodes, parseBranch, canonicalRoot } from '../tree';
@@ -54,6 +54,7 @@ type Out = { final_history: Rec };
 
 type Mod = {
   engine_parse_tree_and_msa?: (newick: string, rowsJson: string, alphJson: string, gap: string) => string;
+  engine_suppress_degree2_nodes?: (historyJson: string) => string;
   engine_run_mcmc_minimal?: (...a: unknown[]) => string;
   engine_run_mcmc_minimal_gamma?: (...a: unknown[]) => string;
   engine_run_mcmc_minimal_mix?: (...a: unknown[]) => string;
@@ -207,7 +208,11 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         const body = cse.rows.map(([nm, sq]) => `${nm} ${sq}`).join('\n');
         writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${cse.newick}\n${body}\n//\n`);
         const w = cse.weights ?? WDEFAULT;
-        const wArgs = cse.weights ? cse.weights.flatMap((v, i) => [WFLAGS[i], String(v)]) : [];
+        // The native binary applies the DEFAULT cross-class weighting (C_topology=3), but the wasm
+        // reference shims (run_mcmc_minimal*) take RAW effective weights.  Neutralize C to 1 on the
+        // native side so this gate stays a pure native-binary == engine consistency check (the C=3
+        // DEFAULT is covered end-to-end by native-cli-suppress-degree2 vs the TS CLI).
+        const wArgs = ['--class-weight-topology', '1', ...(cse.weights ? cse.weights.flatMap((v, i) => [WFLAGS[i], String(v)]) : [])];
         if (cse.sampleIndel) wArgs.push('--sample-indel');
         if (cse.blPriorRate) wArgs.push('--bl-prior-rate', String(cse.blPriorRate));
         if (cse.gammaK) wArgs.push('--gamma', String(cse.gammaK));
@@ -223,7 +228,12 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         // --gamma K ⇒ the gamma entry (K, wGammaAlpha 1, σ 0.3, Exp α-prior rate 1 — main.rs's hardcoded
         // TS defaults); the α is drawn in a sampleInitial phase, so this validates the main.rs --gamma wiring.
         const indelH = cse.sampleIndel ? 1 / 0.05 : 0;
-        const histJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
+        let histJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
+        expect(histJson.startsWith('{"err"')).toBe(false);
+        // Mirror the native binary's Mode-1 CLI ingest: parse → suppressDegree2Nodes → run.  All N3 fixtures
+        // are rooted-binary (degree-2 root), so this is non-trivial; without it the reference would keep the
+        // degree-2 root while the binary suppresses it, and the chains would diverge.
+        histJson = mod!.engine_suppress_degree2_nodes!(histJson);
         expect(histJson.startsWith('{"err"')).toBe(false);
         // --gtr ⇒ the config-struct entry engine_run_mcmc_native; the reference GTR seed is the AUTHORITATIVE
         // TS gtrParamsFromRateMatrix(model Q) (the binary computes its own Rust seed, so a byte-match proves
@@ -254,6 +264,7 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
             lambda: 0.05, mu: 0.06, r: 0.4, seed: cse.seed, n: cse.n,
             w_tree_scale: w[0], w_branch_slide: w[1], w_align_branch: w[2], w_align_node: w[3],
             w_align_subtree: w[4], w_prune_graft: w[5], w_reattach_mtm: w[6],
+            reattach_attach_beta: 0.1, // the native mcmc --reattach-attach likelihood default (reattachMtm active)
             indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
             has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
             has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
@@ -351,11 +362,11 @@ describe('N-trace (I1-WIRE): native --trace TSV == engine thinned recording', ()
         // align→align_subtree, spr→prune_graft, spra-pendant-mtm→reattach_mtm.
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', String(c.n), '--seed', String(c.seed),
           '--trace', tracePath, '--thinning', String(c.thin), '--burn-in', String(c.burn),
-          '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '1', '--weight-align', '1', '--weight-spr', '1', '--weight-spra-pendant-mtm', '1']);
+          '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '1', '--weight-align', '1', '--weight-spr', '1', '--weight-spra-pendant-mtm', '1', '--class-weight-topology', '1']);
         const nativeTrace = readFileSync(tracePath, 'utf8');
 
         // Reference: the SAME run via engine_run_mcmc_native (wasm) with record_trace ⇒ the thinned stat arrays.
-        const histJson = mod!.engine_parse_tree_and_msa!(c.newick, JSON.stringify(c.rows), JSON.stringify(DNA), '-');
+        const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(c.newick, JSON.stringify(c.rows), JSON.stringify(DNA), '-'));
         expect(histJson.startsWith('{"err"')).toBe(false);
         const cfg = {
           lambda: 0.05, mu: 0.06, r: 0.4, seed: c.seed, n: c.n,
@@ -421,7 +432,7 @@ describe('N9-codon: native -m ecm-rest.json --sample-gy-omega == via-wasm engine
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-gy-omega']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const cfg = {
         lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
@@ -487,7 +498,7 @@ describe('N9-codon-mutsel: native -m ecm-rest.json --sample-mutsel == via-wasm e
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-mutsel']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const phi = nucFreqsFromCodonEqm(freqs);   // byte-identical to the binary's nuc_freqs_from_codon_eqm(pi)
       const cfg = {
@@ -557,7 +568,7 @@ describe('N9-codon-site-omega: native -m ecm-rest.json --sample-site-omega == vi
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-site-omega']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       // Reference leaf_names from the TS codon parse (same newick ⇒ same node ids ⇒ same name-primary keys).
       const hTs = parseTreeAndMSA(newick, new Map(codonRows), alphabet, '-', undefined, (r) => tokenizeCodonRow(r)).history;
@@ -627,7 +638,7 @@ describe('N9-codon-mutsel-sites: native -m ecm-rest.json --sample-mutsel-sites 2
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-mutsel-sites', '2']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(codonRows), alphabet, '-', undefined, (r) => tokenizeCodonRow(r)).history;
       const nuc = nucFreqsFromCodonEqm(freqs);   // byte-identical to the binary's nuc_freqs_from_codon_eqm(pi)
@@ -698,7 +709,7 @@ describe('N9-codon-branch-omega: native -m ecm-rest.json --branch-omega A,B == v
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--branch-omega', 'A,B']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(codonRows), alphabet, '-', undefined, (r) => tokenizeCodonRow(r)).history;
       // Reference foreground pairs: the SAME canonical-root foregroundBranchSet the native binary ports.
@@ -769,7 +780,7 @@ describe('N9-codon-branch-site-omega: native -m ecm-rest.json --branch-site-omeg
         '--weight-scale', '1', '--weight-slide', '1', '--branch-site-omega', 'A,B']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(codonRows), JSON.stringify(alphabet), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(codonRows), alphabet, '-', undefined, (r) => tokenizeCodonRow(r)).history;
       const root = canonicalRoot(hTs.tree);
@@ -838,7 +849,7 @@ describe('N9-partition: native -m jc69 --partition codon == via-wasm engine_run_
         '--weight-scale', '1', '--weight-slide', '1', '--partition', 'codon']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(DNA), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(DNA), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(rows), DNA).history;
       const ctx = buildClusterContext(hTs);
@@ -902,7 +913,7 @@ describe('N9-cat: native -m lg --sample-cat == via-wasm engine_run_mcmc_native',
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0', '--sample-cat']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history;
       const cfg = {
@@ -975,7 +986,7 @@ describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engin
         '--sample-cmixture', '--weight-cmixture-weights', '1', '--weight-cmixture-profiles', '1']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(alphabet), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(rows), alphabet).history;
       const cfg = {
@@ -1030,7 +1041,9 @@ describe('N9-electric-monk-GAPPED: native --electric-monk gaps-as-missing == TS 
   const buildRef = (newick: string, rows: [string, string][], base: string[]): string => {
     const ext = extendedObservedAlphabet(base);
     const decodeChar = (c: string) => decodeResidue(c, ext, 'lenient', true); // gap → ext.wildcardIndex (= A)
-    const h0 = parseTreeAndMSA(newick, new Map(rows), ext.alphabet, '-', decodeChar).history;
+    // Mode-1 CLI ingest suppresses the degree-2 root BEFORE the fixed-alignment build (native main.rs:
+    // parse → suppress → run_mcmc_native builds fixedAlignmentHistory on the suppressed tree).
+    const h0 = suppressDegree2Nodes(parseTreeAndMSA(newick, new Map(rows), ext.alphabet, '-', decodeChar).history);
     // fixedAlignmentHistory (build-run.ts:82-97): every node present in every column at position=col ⇒
     // identity pairwise + seqLen=width for ALL nodes.
     const nodes = [...GetTreeNodes(h0.tree)];
@@ -1049,6 +1062,9 @@ describe('N9-electric-monk-GAPPED: native --electric-monk gaps-as-missing == TS 
     has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
     gtr: null, gy94: null, raser: null, mutsel: null, site_omega: null, mutsel_sites: null,
     branch_omega: null, branch_site_omega: null, partition: null, cat: null, cmixture: null,
+    // pruneGraft (--weight-spr 1) is a topology move that uses the attach policy; the native mcmc
+    // defaults to likelihood β=0.1 (--reattach-attach), so the reference must set it too (serde default 0.0=uniform).
+    reattach_attach_beta: 0.1,
     indel_off: true, gaps_as_missing: true, alphabet: base,
   });
   (ready ? describe : describe.skip)('native binary + wasm present', () => {
@@ -1070,7 +1086,7 @@ describe('N9-electric-monk-GAPPED: native --electric-monk gaps-as-missing == TS 
         const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto');
         writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${c.newick}\n${c.rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
         execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', c.model, '--iterations', String(c.n), '--seed', String(c.seed),
-          '--weight-scale', '1', '--weight-slide', '1', '--weight-spr', '1', '--electric-monk']);
+          '--weight-scale', '1', '--weight-slide', '1', '--weight-spr', '1', '--class-weight-topology', '1', '--electric-monk']);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const histJson = buildRef(c.newick, c.rows, c.base);
@@ -1127,10 +1143,10 @@ describe('N9-mixfrag: native -m lg --mixfrag == via-wasm engine_run_mcmc_native'
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
       execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '1', '--weight-align', '1',
-        '--weight-spra-pendant-mtm', '1', '--mixfrag']);
+        '--weight-spra-pendant-mtm', '1', '--class-weight-topology', '1', '--mixfrag']);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const cfg = {
         lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
@@ -1214,7 +1230,7 @@ describe('N9-mixdom: native -m lg --mixdom / --sample-mixdom == via-wasm engine_
         '--weight-spra-pendant-mtm', '0', flag]);
       const outNative = readFileSync(stoOut, 'utf8');
 
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const cfg = { ...baseCfg(seed, n), mixdom_term: d3f1Wire(train) };
       const outJson = mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg));
@@ -1263,7 +1279,7 @@ describe('N9-trait: native --trait-ctmc --trait-data == via-wasm engine_run_mcmc
 
       // Reference wire: the SAME TraitCfg the native builds — leaf_trait = (node_id, state index), FLAT init
       // (exch/freq/rate omitted ⇒ engine defaults), poisson_mean=D-1, indicators all-on (--trait-bssvs), w_*=1.
-      const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-'));
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history;
       const leafTrait: [number, number][] = rows.map(([n]) => [hTs.nodeName.nameToNode.get(n)!, STATES.indexOf(demeOf[n])]);
@@ -2148,7 +2164,7 @@ describe('N-marginal-likelihood: native subcommand == wasm stepping-stone (engin
         };
       // --- wasm two-hop: the SAME engine_run_mcmc_native per rung + the SAME estimator ---
       const { alphabet, q, pi } = resolveModel(mod!, 'jc69');
-      const histJson = mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-'));
       const betas = betaLadder(K, ALPHA);
       const perRung: number[][] = [];
       for (let k = 0; k <= K; k++) {
@@ -2242,7 +2258,7 @@ describe('N-loadmodel-dense: native `mcmc -m <dense.json>` == wasm engine_run_mc
       const stoIn = join(dir, 'in.sto'); writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
       const stoOut = join(dir, 'out.sto');
       // --- native binary: default move weights (no --weight flags), the dense model file ---
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', mj, '--iterations', String(N), '--seed', String(SEED)]);
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', mj, '--iterations', String(N), '--seed', String(SEED), '--class-weight-topology', '1']);
       const outNative = readFileSync(stoOut, 'utf8');
       // --- reference: TS loadModel(dense.json) → rescaled Q/π + λ/μ/r; the SAME engine via wasm ---
       const { params } = loadModel(mj);
@@ -2251,11 +2267,12 @@ describe('N-loadmodel-dense: native `mcmc -m <dense.json>` == wasm engine_run_mc
       const q = new Float64Array(k * k);
       for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) q[i * k + j] = M.get([i, j]) as number;
       const w = WDEFAULT;
-      const histJson = mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-');
+      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-'));
       const cfg = {
         lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r, seed: SEED, n: N,
         w_tree_scale: w[0], w_branch_slide: w[1], w_align_branch: w[2], w_align_node: w[3],
         w_align_subtree: w[4], w_prune_graft: w[5], w_reattach_mtm: w[6],
+        reattach_attach_beta: 0.1, // the native mcmc --reattach-attach likelihood default (reattachMtm active, w[6]=4)
       };
       const outJson = mod!.engine_run_mcmc_native!(histJson, q, new Float64Array(pi), JSON.stringify(cfg));
       expect(outJson.startsWith('{"err"')).toBe(false);

@@ -51,7 +51,7 @@ enum Cmd {
         #[arg(short = 'o', long)]
         output: String,
         /// Number of MCMC iterations.
-        #[arg(short = 'n', long, default_value_t = 100)]
+        #[arg(short = 'n', long, default_value_t = 1000)]  // TS options-spec mcmc default (a no-`-n` run must match)
         iterations: usize,
         /// RNG seed.
         #[arg(short, long, default_value_t = 42)]
@@ -97,6 +97,13 @@ enum Cmd {
         weight_spr: f64,
         #[arg(long = "weight-spra-pendant-mtm", default_value_t = 4.0)]
         weight_spra_pendant_mtm: f64,
+        /// reattachMtm attachment-point selection policy: `likelihood` (∝ exp(β·s_sub), the DEFAULT, matches
+        /// the TS CLI) or `uniform`.  (`nn` is not ported.)
+        #[arg(long = "reattach-attach", default_value = "likelihood")]
+        reattach_attach: String,
+        /// β for `--reattach-attach likelihood` (attachment logits ∝ β·s_sub).  Default 0.1 (matches TS).
+        #[arg(long = "reattach-attach-beta", default_value_t = 0.1)]
+        reattach_attach_beta: f64,
         /// Weight for NNI (topology-only) moves. Default 0 — subsumed by reattachMtm.
         #[arg(long = "weight-nni", default_value_t = 0.0)]
         weight_nni: f64,
@@ -118,6 +125,20 @@ enum Cmd {
         /// Subtree expansion probability for SampleSubtree (alignSubtree / SPRA / NNIA). Default 0.5.
         #[arg(long = "expansion-prob", default_value_t = 0.5)]
         expansion_prob: f64,
+        /// Cross-class effort share C_class (effective move weight w_i = C_class·m_i; TS run-analysis).
+        /// ALIGNMENT moves (alignBranch/Node/Subtree).  Default 1.
+        #[arg(long = "class-weight-alignment", default_value_t = 1.0)]
+        class_weight_alignment: f64,
+        /// Cross-class effort share for TOPOLOGY moves (reattachMtm/pruneGraft/nni/…).  Default 3
+        /// (DEFAULT_CLASS_WEIGHT_TOPOLOGY — the data-driven CLI default; matches the TS CLI).
+        #[arg(long = "class-weight-topology", default_value_t = 3.0)]
+        class_weight_topology: f64,
+        /// Cross-class effort share for BRANCH-LENGTH moves (treeScale/branchSlide/sliceBranch).  Default 1.
+        #[arg(long = "class-weight-branch-length", default_value_t = 1.0)]
+        class_weight_branch_length: f64,
+        /// Cross-class effort share for model-PARAMETER moves (substitution/indel/phylodynamic scalars). Default 1.
+        #[arg(long = "class-weight-param", default_value_t = 1.0)]
+        class_weight_param: f64,
         /// Resample the TKF92 indel parameters (λ, μ, r) under their priors (three Metropolis moves).
         #[arg(long = "sample-indel", default_value_t = false)]
         sample_indel: bool,
@@ -1608,7 +1629,9 @@ fn dispatch(cli: Cli) {
             input, output, iterations, seed, model, trace, thinning, burn_in,
             checkpoint, resume, snapshot_interval,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+            reattach_attach, reattach_attach_beta,
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
+            class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, beta_power, gamma, weight_gamma_alpha, invariable, weight_pinv,
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
@@ -1667,6 +1690,14 @@ fn dispatch(cli: Cli) {
             if !(beta_power >= 0.0 && beta_power <= 1.0 && beta_power.is_finite()) {
                 die(format!("--beta-power must be in [0, 1], got {beta_power}"));
             }
+            // reattachMtm attach-selection policy (TS run-analysis.ts:1591 — default `likelihood`, β 0.1).
+            // The engine's `attach_likelihood: Option<f64>` encodes it: `uniform ⇒ 0.0 (→ None)`, else β>0.
+            let eff_attach_beta: f64 = match reattach_attach.as_str() {
+                "likelihood" => reattach_attach_beta,
+                "uniform" => 0.0,
+                "nn" => die("--reattach-attach nn is not ported (use likelihood or uniform)".into()),
+                other => die(format!("--reattach-attach must be likelihood|uniform, got {other}")),
+            };
             let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -1676,11 +1707,18 @@ fn dispatch(cli: Cli) {
             // §A2 Electric Monk: a fixed, gaps-as-missing alignment — gaps are a fully-ambiguous (missing-data)
             // residue, every leaf present in every column, rectangular (TS build-run.ts fixedAlignmentHistory +
             // decodeResidue gapsAsMissing).  Else the ordinary gaps-as-absent / statistical-alignment parse.
-            let parsed = if electric_monk {
+            let mut parsed = if electric_monk {
                 parse_tree_and_msa_fixed_gaps_as_missing(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
             } else {
                 parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
             };
+            // Mode-1 only: collapse degree-2 nodes (the rooted-binary root) exactly as TS build-run.ts
+            // assembleInitialHistory does (suppressDegree2Nodes, BEFORE the multifurcation reject) — so the
+            // initial history (hence the whole chain) matches `tsx evolmoves.ts mcmc` byte-for-byte. Mode-2
+            // (--time-tree) KEEPS its dated degree-2 root. Node ids preserved ⇒ parsed.node_names stays valid.
+            if !time_tree {
+                parsed.history = evolmoves::engine::suppress_degree2_nodes(&parsed.history);
+            }
             // B6 (Ian 2026-10-17): reject a MULTIFURCATING starting tree (any node degree>3) cleanly at
             // run-ingest — matching TS `build-run.ts assembleInitialHistory` — instead of panicking later
             // in the reattachMtm K-trial.  High-degree hubs are LEGITIMATE in internal/parity contexts
@@ -2438,10 +2476,24 @@ fn dispatch(cli: Cli) {
             // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
             // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
             // the dated moves ride inside the Mode2Wire.  Alignment moves STAY (topology/length-preserving).
-            let eff_reattach_mtm = if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_spra_pendant_mtm };
-            let eff_prune_graft = if fixed_topology || time_tree { 0.0 } else { weight_spr };
-            let eff_tree_scale = if time_tree { 0.0 } else { weight_scale };
-            let eff_branch_slide = if time_tree { 0.0 } else { weight_slide };
+            // Cross-class effort weighting w_i = C_class·m_i (TS run-analysis `classWeightOf`).  The move→class
+            // map (moveClassOf = descriptor.class ?? samples[0]): reattachMtm/pruneGraft/nni/nniAlign/SPRA/
+            // slideNode/slideNodeAlign → TOPOLOGY; alignBranch/Node/Subtree → ALIGNMENT; treeScale/branchSlide/
+            // sliceBranch → BRANCH-LENGTH.  C_topology defaults to 3 (DEFAULT_CLASS_WEIGHT_TOPOLOGY) ⇒ the DEFAULT
+            // CLI run up-weights topology 3× — a chain-shaping scalar the native MUST apply to match the TS CLI.
+            // The disabling (→0 under fixed_topology/alignment/time_tree) wins (0·C = 0).  Mode-2 dated moves ride
+            // the mode2 wire with their own weights; class-scaling those is DEFERRED-BY-NAME (Mode-2 × non-unit C).
+            let c_align = class_weight_alignment;
+            let c_topo = class_weight_topology;
+            let c_bl = class_weight_branch_length;
+            // PARAM-class term-ops (indel λ/μ/r slides; the plugin scalar movers) — primary effectClass 'param'.
+            // Applied to the indel slide weights below; the plugin-wire term-op weights × c_param is
+            // DEFERRED-BY-NAME (a no-op at the default c_param=1, which every current gate uses).
+            let c_param = class_weight_param;
+            let eff_reattach_mtm = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_spra_pendant_mtm };
+            let eff_prune_graft = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_spr };
+            let eff_tree_scale = c_bl * if time_tree { 0.0 } else { weight_scale };
+            let eff_branch_slide = c_bl * if time_tree { 0.0 } else { weight_slide };
             if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
                 eprintln!("note: the active owner disables topology move(s) (reattachMtm{})", if fixed_topology { " + pruneGraft" } else { "" });
             }
@@ -2454,7 +2506,7 @@ fn dispatch(cli: Cli) {
                 }
                 (0.0, 0.0, 0.0)
             } else {
-                (weight_branch, weight_node, weight_align)
+                (c_align * weight_branch, c_align * weight_node, c_align * weight_align)
             };
             // §X5 move gating (matches ts/run-analysis move-class disabling): nni + slideNode are
             // NON-realigning topology (kept under electric-monk, like pruneGraft) ⇒ off under fixed_topology
@@ -2462,23 +2514,24 @@ fn dispatch(cli: Cli) {
             // includes electric_monk).  sliceBranch is a branch-length move but its peeled fast-path is
             // disabled under the fixed-alignment factor-override owners + Mode-2 (F1.7 ELECTRIC_MONK_DISABLED_MOVES
             // ∪ sliceBranch).  No-owner runs ⇒ eff == raw weight.
-            let eff_nni = if fixed_topology || time_tree { 0.0 } else { weight_nni };
-            let eff_slide_node = if fixed_topology || time_tree { 0.0 } else { weight_slide_node };
-            let eff_nnia = if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_nnia };
-            let eff_spra = if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
-            let eff_slide_node_align = if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
-            let eff_slice_branch = if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
+            let eff_nni = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_nni };
+            let eff_slide_node = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_slide_node };
+            let eff_nnia = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_nnia };
+            let eff_spra = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
+            let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
+            let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
             let mut cfg = NativeRunConfig {
                 // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
                 lambda: model_indel.map(|x| x.0).unwrap_or(LAMBDA), mu: model_indel.map(|x| x.1).unwrap_or(0.06), r: model_indel.map(|x| x.2).unwrap_or(0.4), seed, n: iterations,
                 w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
                 w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
                 w_reattach_mtm: eff_reattach_mtm,
+                reattach_attach_beta: eff_attach_beta,
                 w_nni: eff_nni, w_nni_align: eff_nnia, subtree_expansion_prob: expansion_prob,
                 w_prune_graft_align: eff_spra, w_slice_branch: eff_slice_branch,
                 w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
-                indel_prior_h: indel_h, w_indel_kappa: weight_indel_kappa, w_indel_rate: weight_indel_rate,
-                w_indel_r: weight_indel_r, bl_prior_rate,
+                indel_prior_h: indel_h, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
+                w_indel_r: c_param * weight_indel_r, bl_prior_rate,
                 beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
@@ -2525,7 +2578,7 @@ fn dispatch(cli: Cli) {
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
             // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
             let run_fp = format!(
-                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
+                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {
@@ -2736,7 +2789,10 @@ fn dispatch(cli: Cli) {
             let lam = model_indel.map(|x| x.0).unwrap_or(0.05);
             let muv = model_indel.map(|x| x.1).unwrap_or(0.06);
             let rv = model_indel.map(|x| x.2).unwrap_or(0.4);
-            let parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
+            let mut parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
+            // marginal-likelihood is always Mode-1 ⇒ suppress degree-2 nodes exactly as TS (before reject),
+            // matching `assembleInitialHistory` so the stepping-stone chains start from the TS initial history.
+            parsed.history = evolmoves::engine::suppress_degree2_nodes(&parsed.history);
             {
                 let tree_set: evolmoves::tree::Tree = parsed.history.edges.iter()
                     .map(|e| evolmoves::tree::make_branch_key(e[0], e[1]))

@@ -23,12 +23,22 @@ native binary** (main.rs ~3371 lines, 11 clap subcommands), **§I7 analytics**, 
 base-TKF92 --checkpoint/--resume** (`native-cli-resume.test.ts`), **--trace TSV**, **#48 logGapProb** (byte-
 identical to origin/main + ported bit-identical `5a6bf059`).
 
-**THE TRUE REMAINING SURFACE** (ranked): **A1 — the I4 capstone = native `mcmc` ≠ TS `mcmc` (LIVE
-CORRECTNESS DIVERGENCE):** native ingest SKIPS `suppressDegree2Nodes` (ts/history.ts~905, Mode-1 only) ⇒
-keeps the degree-2 root ⇒ different initial history ⇒ chains diverge (probe: native `(…,D)*3` rooted vs TS
-`(B,(A,D),C)*2;` unrooted on `-m dense.json`). **This is the MSA-benchmark-critical fix** (native mcmc must
-produce the same posteriors TS does for consensus-alignment/score-msa to be faithful). Also A1: `-n`
-default 100→1000, `--snapshot-interval` 0→1000; **A3:** `--alphabet` + `detectAlphabet`/`buildModellessParams`
+**★ A1 — the I4 capstone = native `mcmc` == TS `mcmc` — SHIPPED byte-identical (2026-10-18).** Gate
+`native-cli-suppress-degree2.test.ts` (native binary vs `tsx ts/cli/evolmoves.ts mcmc`, `-m <dense.json>`).
+THREE divergences fixed: (1) `suppressDegree2Nodes` ported + wired into the native mcmc handler (`if !time_tree`,
+before the B6 reject) + mirrored into every Mode-1 parity reference via the NEW `engine_suppress_degree2_nodes`
+wasm export; (2) **the move-SELECTION divergence was `classWeights {topology:3}`** — TS CLI applies
+`DEFAULT_CLASS_WEIGHT_TOPOLOGY=3` (effective weight `w_i=C_class·m_i` ⇒ reattachMtm 4→12), so added
+`--class-weight-{alignment,topology,branch-length,param}` flags (topology default 3) folded into every `eff_*`
+weight by move class; (3) reattachMtm attach default — `--reattach-attach likelihood|uniform`+`--reattach-attach-beta`
+(native default likelihood 0.1 set EXPLICITLY; the engine serde/derive default is 0.0=uniform, preserving the
+engine-logsub `reattachAttach:'uniform'` cfgs) + `-n` default 100→1000.  Gates: suppress 3/3 (incl. a no-`-n`
+default-iterations guard), native-cli-parity 67/67, §N7 142/0, betaPower/stepping-stone 15/15.  See
+[[rust-port-native-cli-faithfulness]].  **DEFERRED-BY-NAME:** electric-monk gaps-as-missing OUTPUT renders the
+leaf wildcard as `*` vs TS CLI's `N`/`X` (`history_to_stockholm` passes base alphabet + `'*'`, not the extended
+alphabet) — pre-existing, electric-monk-only, no effect on the default MSA workflow. `--snapshot-interval`
+default stays 0 (checkpoint unported in the native ⇒ the flag is a no-op; cosmetic). **A3 next:** `--alphabet`
++ `detectAlphabet`/`buildModellessParams`
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**

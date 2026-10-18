@@ -1540,6 +1540,21 @@ pub fn engine_parse_tree_and_msa(newick: &str, rows_json: &str, alphabet_json: &
     }
 }
 
+/// CLI ingest step (TS `build-run.ts assembleInitialHistory` → `suppressDegree2Nodes`, Mode-1 only):
+/// collapse every degree-2 node (the rooted-binary root) by merging its two incident branches, yielding
+/// the unrooted degree-3 topology the sampler runs on.  Exposed so a parity test can mirror the native
+/// binary's exact parse→suppress→run pipeline on the reference side.  `history_json` = a serialized
+/// `HistoryData`; returns the suppressed `HistoryData` (canonical-sorted) or `{"err":…}`.
+#[wasm_bindgen]
+pub fn engine_suppress_degree2_nodes(history_json: &str) -> String {
+    let hd: crate::engine::HistoryData = match serde_json::from_str(history_json) {
+        Ok(h) => h,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let out = crate::engine::suppress_degree2_nodes(&hd);
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
+}
+
 /// §I7 forward TKF92 simulator (`crate::simulator::simulate_history`, port of `ts/simulator.ts`
 /// `SimulateHistory`) — draws a random history under the TKF92 prior, bit-identical to TS on the SAME
 /// MT19937 seed.  `edges_json` = `[[lo,hi],…]` in the TS `tree` Set iteration order (so the BFS branch

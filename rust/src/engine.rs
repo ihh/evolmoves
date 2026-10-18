@@ -13599,6 +13599,59 @@ fn compose_pairwise(a_lm: &[[usize; 2]], a_mn: &[[usize; 2]]) -> Vec<[usize; 2]>
     out
 }
 
+/// Serialize a bare `History` back to `HistoryData` (the inverse of `History::from_data`), with every
+/// vector canonically sorted (edges/branch_length/pairwise by (lo,hi); seq_len/seqs by node id) so the
+/// native `-o` Stockholm stays deterministic.  Node ids are preserved by construction (suppression drops
+/// only the eliminated node) ⇒ the caller's `node_names` Vec (id-indexed) stays valid untouched.
+fn history_to_data(h: &History) -> HistoryData {
+    let mut edges: Vec<[Node; 2]> = h.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
+    edges.sort_unstable();
+    let mut branch_length: Vec<(Node, Node, f64)> = h.branch_length.iter()
+        .map(|(&bk, &l)| { let (a, b) = parse_branch(bk); (a, b, l) }).collect();
+    branch_length.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    let mut seq_len: Vec<(Node, usize)> = h.seq_len.iter().map(|(&n, &l)| (n, l)).collect();
+    seq_len.sort_unstable_by_key(|&(n, _)| n);
+    let mut seqs: Vec<(Node, Vec<u32>)> = h.seqs.iter().map(|(&n, s)| (n, s.clone())).collect();
+    seqs.sort_unstable_by_key(|(n, _)| *n);
+    let mut pairwise: Vec<PairwiseData> = h.pairwise.iter()
+        .map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); PairwiseData { lo, hi, pairs: p.clone() } }).collect();
+    pairwise.sort_unstable_by_key(|p| (p.lo, p.hi));
+    HistoryData { edges, branch_length, seq_len, seqs, pairwise }
+}
+
+/// Port of `ts/history.ts suppressDegree2Nodes` (called by `assembleInitialHistory` for Mode-1 only,
+/// `if (!opts.timeTree)`): collapse every degree-2 node — notably the inserted rooted-binary root —
+/// by merging its two incident branches (`merge_branches`), looping to fixpoint, yielding the unrooted
+/// (degree-3) topology.  Picks the lowest-id degree-2 node each pass (TS `GetTreeNodes` ascending-id
+/// order) so a CHAIN's branch-length float-sum reassociates identically to TS (single-root case is
+/// order-free).  Node ids preserved (only the merged-out node's id vanishes).  CALLERS MUST gate this
+/// on `!time_tree` — a dated Mode-2 degree-2 root is a meaningful MRCA and must NOT be suppressed.
+pub fn suppress_degree2_nodes(d: &HistoryData) -> HistoryData {
+    let mut cur = History::from_data(d);
+    loop {
+        let mut nodes: Vec<Node> = get_tree_nodes(&cur.tree).into_iter().collect();
+        nodes.sort_unstable(); // ascending node-id, matches TS GetTreeNodes
+        let mut found: Option<(Node, Node, Node)> = None;
+        for node in nodes {
+            let mut nbrs: Vec<Node> = Vec::new();
+            for &bk in cur.tree.iter() {
+                let (u, v) = parse_branch(bk);
+                if u == node { nbrs.push(v); } else if v == node { nbrs.push(u); }
+            }
+            if nbrs.len() == 2 {
+                // Neighbour order is irrelevant: (a_lm∘a_mn)ᵀ = a_nm∘a_ml and add_branch canonicalizes,
+                // so merge_branches(nbrs[0], node, nbrs[1]) lands byte-identical either way.
+                found = Some((nbrs[0], node, nbrs[1]));
+                break;
+            }
+        }
+        match found {
+            None => return history_to_data(&cur),
+            Some((l, m, n)) => cur = merge_branches(l, m, n, &cur),
+        }
+    }
+}
+
 /// Port of `ts/history.ts MergeBranches`: drop the degree-2 node `m`, joining `(l,m)` + `(m,n)`
 /// into `(l,n)` (summed length, composed alignment `a_lm ∘ a_mn`).  Node ids preserved (only `m`
 /// removed).  Returns the merged history.
@@ -24675,6 +24728,7 @@ pub fn run_mcmc_minimal(
         w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
         // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
         w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
+        reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
@@ -24719,6 +24773,13 @@ pub fn run_mcmc_minimal(
 /// `..Default::default()` consumer exists, so the derive's 0.0 is never used — all literals set it.)
 fn nrc_half() -> f64 { 0.5 }
 fn nrc_one() -> f64 { 1.0 } // F4.4 betaPower default (no tempering)
+// reattachMtm attach-selection β.  The ENGINE default is `0.0 ⇒ None` (UNIFORM attach) — matching the
+// pre-port hardcode AND the engine-logsub `engine_run_mcmc_native` cfgs (which omit this field and compare
+// to `runMCMC {reattachAttach:'uniform'}`).  The LIKELIHOOD-attach β=0.1 that a DEFAULT CLI run uses
+// (run-analysis.ts:1591) is set EXPLICITLY by the native-binary mcmc handler (`--reattach-attach likelihood`
+// default) + the `run_mcmc_minimal*` shims (literal 0.1, the N3 native-binary default).  `≤0 ⇒ None`.
+// Serde default == derive-Default (both 0.0) ⇒ no footgun for `..Default::default()` consumers.
+fn nrc_attach_beta() -> f64 { 0.0 }
 
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
@@ -24735,6 +24796,10 @@ pub struct NativeRunConfig {
     pub w_align_subtree: f64,
     pub w_prune_graft: f64,
     pub w_reattach_mtm: f64,
+    // reattachMtm attach-selection β (TS `--reattach-attach likelihood --reattach-attach-beta`).  `≤0 ⇒ None`
+    // (UNIFORM attach) — the serde+derive default (see `nrc_attach_beta`); the native-binary mcmc handler +
+    // the shims set 0.1 explicitly (the CLI default).
+    #[serde(default = "nrc_attach_beta")] pub reattach_attach_beta: f64,
     // §X5 move weights + the SampleSubtree expansion prob — previously hardcoded (0.5 / 0.0,0.0 / "") in the
     // `EngineState::new` call below (so native `mcmc` could not run nni/nniAlign/SPRA/sliceBranch/slideNode/
     // slideNodeAlign nor set expansionProb ≠ 0.5).  Defaults (0.0 / 0.5) ⇒ byte-identical to the pre-wiring path.
@@ -24961,7 +25026,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let mut s = EngineState::new(
         d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, 0.1, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
         cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, cfg.subtree_expansion_prob, cfg.w_prune_graft,
-        2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
+        2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0),
         cfg.w_nni, cfg.w_nni_align, true, f64::INFINITY, false, 0, false, "", &x5, &cfg.trait_json,
         sub, gtr, gy94, obs_table, mode2, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
@@ -25095,6 +25160,7 @@ pub fn run_mcmc_minimal_mix(
         w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
         // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
         w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
+        reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
