@@ -107,10 +107,24 @@ snapshot state), then OVERRIDES α/p_inv from the snapshot + calls `recompute_cu
 order — indel first, then sub_mix + the folded rescore reading the already-restored drifted λ/μ/r — is correct).
 Fingerprint += gamma-K / invariable / their slide weights.  Gate `native-cli-resume-mixture` (4/4): +Γ, +I, +I+Γ
 straight-100 == 40+resume-60 byte-for-byte + non-vacuous + a changed-K resume refused on fingerprint mismatch.
-No regression (resume-indel + suppress-degree2 base resume green).  DEFERRED-BY-NAME (remaining I3b): the
-per-family resident-slot + per-op moveState codec for GTR (exch/freq + K/S adaptation), codon ω/κ, CAT/MixDom/
-RASER/MutSel/…, Mode-2 tree-state; the periodic `--snapshot-interval` mid-run write (still end-only); and the
-TS-exact `manifestDigest` sha256 fingerprint.
+No regression (resume-indel + suppress-degree2 base resume green).
+
+**★ C1 cont. — `--gtr` (GTR substitution, freq/exch block-Gibbs) resume — SHIPPED byte-identical (2026-10-18).**
+The third I3b family + the first with a DERIVED generator.  GTR owns the generator (resident `q`/`pi` derived
+from exch/freq, rebuilt on accept) and its block-Gibbs has K/S ADAPTATION firing once at iter 99 (like indel).
+A shared `engine::GtrResumeState` {exch, freq, + the full K/S adaptation: `freq_k/freq_s/freq_n_adapt/
+freq_last_tput/freq_k_dir/freq_win`, `exch_k/exch_win`} is carried in `MoveChainOut.final_gtr_resume` +
+`Snapshot.gtr` + `NativeRunConfig.resume_gtr`; the `is_resumable` guard drops `cfg.gtr.is_none()`.  ★ The
+resume restores the drifted state into the resident `GtrModel` (`apply_to`, leaving the fixed config
+`normalize`/`a_pi`/`a_rho`/`b_rho`/weights intact), REBUILDS `q=build_gtr_q(exch,freq)`/`pi=freq` (what an
+accepted freq/exch move does), then `recompute_cur_ll_folded()` (single-class GTR ⇒ trivial mix ⇒ the exact
+single-class rescore).  Fingerprint += gtr / weight-gtr-exch / weight-gtr-freq / gtr-block-size / normalize.
+Gate `native-cli-resume-gtr` (3/3): freq-only (default) AND freq+exch (`--weight-gtr-exch 1`) straight-200 ==
+50+resume-150 (split BEFORE iter 99 — the K/S window-carry test) byte-for-byte + non-vacuous + a changed-
+block-size resume refused on fingerprint mismatch.  No regression (resume-indel/mixture + suppress-degree2
+base resume green).  DEFERRED-BY-NAME (remaining I3b): the per-family resident-slot + per-op moveState codec
+for codon ω/κ, CAT/MixDom/RASER/MutSel/…, Mode-2 tree-state; the periodic `--snapshot-interval` mid-run write
+(still end-only); and the TS-exact `manifestDigest` sha256 fingerprint.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**

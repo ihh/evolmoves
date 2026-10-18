@@ -1545,6 +1545,57 @@ pub struct GtrModel {
     pub exch_win: (u32, u32),
 }
 
+/// §I3b — the resumable `--gtr` run-state: the DRIFTED exch/freq + the block-Gibbs K/S ADAPTATION state
+/// (`freq_k`/`freq_s`/`freq_n_adapt`/`freq_last_tput`/`freq_k_dir`/`freq_win`, `exch_k`/`exch_win`).  The FIXED
+/// config (`normalize`/`w_freq`/`a_pi`/`w_exch`/`a_rho`/`b_rho`) is NOT carried — it is rebuilt from the run's
+/// GTR config on resume, so only the drifted + adapted fields round-trip.  Restoring these (then rebuilding
+/// the resident `q=build_gtr_q(exch,freq)` + re-scoring `cur_ll`) makes a GTR checkpoint→resume byte-identical,
+/// including across the once-at-iter-99 K/S adapt (which reads the full-window `freq_win`/`exch_win` counts).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct GtrResumeState {
+    pub exch: Vec<f64>,
+    pub freq: Vec<f64>,
+    pub freq_k: usize,
+    pub freq_s: f64,
+    pub freq_n_adapt: usize,
+    pub freq_last_tput: f64,
+    pub freq_k_dir: i64,
+    pub freq_win: (u32, u32),
+    pub exch_k: usize,
+    pub exch_win: (u32, u32),
+}
+
+impl GtrResumeState {
+    pub fn from_model(gm: &GtrModel) -> Self {
+        GtrResumeState {
+            exch: gm.exch.clone(),
+            freq: gm.freq.clone(),
+            freq_k: gm.freq_k,
+            freq_s: gm.freq_s,
+            freq_n_adapt: gm.freq_n_adapt,
+            freq_last_tput: gm.freq_last_tput,
+            freq_k_dir: gm.freq_k_dir,
+            freq_win: gm.freq_win,
+            exch_k: gm.exch_k,
+            exch_win: gm.exch_win,
+        }
+    }
+    /// Restore the drifted + adapted fields into a freshly-constructed `GtrModel` (leaving its fixed config —
+    /// `normalize`/`w_freq`/`a_pi`/`w_exch`/`a_rho`/`b_rho` — intact).
+    pub fn apply_to(&self, gm: &mut GtrModel) {
+        gm.exch = self.exch.clone();
+        gm.freq = self.freq.clone();
+        gm.freq_k = self.freq_k;
+        gm.freq_s = self.freq_s;
+        gm.freq_n_adapt = self.freq_n_adapt;
+        gm.freq_last_tput = self.freq_last_tput;
+        gm.freq_k_dir = self.freq_k_dir;
+        gm.freq_win = self.freq_win;
+        gm.exch_k = self.exch_k;
+        gm.exch_win = self.exch_win;
+    }
+}
+
 /// The GTR-frequency conditional pseudocount vector `Dirichlet(a_pi,…,a_pi)` (length A) — the term's
 /// frequency prior (`gtrBlockGibbsPrior.logProb`'s Dirichlet part).
 fn gtr_freq_prior_alpha(a: usize, a_pi: f64) -> Vec<f64> {
@@ -19230,6 +19281,9 @@ pub struct MoveChainOut {
     /// The final resident GTR `(exch, freq)` (mutated by freqBlockGibbs/exchBlockGibbs; `None` when the
     /// GTR sampler is off) — for parity vs the runner's `gtr.exchangeabilities` / `gtr.frequencies` slots.
     pub final_gtr: Option<(Vec<f64>, Vec<f64>)>,
+    /// §I3b — the full resumable GTR run-state (drifted exch/freq + the K/S adaptation); `None` for a
+    /// non-GTR chain.  Superset of `final_gtr`, for a byte-identical `--gtr` checkpoint/resume.
+    pub final_gtr_resume: Option<GtrResumeState>,
     /// The final resident GY94 `(omega, kappa)` (mutated by omegaSlide/kappaSlide; `None` when the GY94
     /// sampler is off) — for parity vs the runner's `codon.omega` / `codon.kappa` slots.
     pub final_gy94: Option<(f64, f64)>,
@@ -24766,6 +24820,7 @@ pub fn run_mcmc_minimal(
         resume_indel_sigma: None,
         resume_indel_window: None,
         resume_sub_mix: None,
+        resume_gtr: None,
     })
 }
 
@@ -24984,6 +25039,11 @@ pub struct NativeRunConfig {
     /// discarded) `sampleInitial` phase + a `recompute_cur_ll_folded()` re-score.
     #[serde(default)]
     pub resume_sub_mix: Option<[f64; 2]>,
+    /// §I3b — `--gtr` resume: the drifted exch/freq + the K/S adaptation state.  `None` ⇒ not a GTR resume.
+    /// Applied AFTER construction — restore into the resident `GtrModel`, rebuild `q=build_gtr_q(exch,freq)`
+    /// + `pi=freq`, then re-score `cur_ll`.
+    #[serde(default)]
+    pub resume_gtr: Option<GtrResumeState>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25165,6 +25225,17 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         s.sub.mix.gamma_alpha = alpha;
         s.recompute_cur_ll_folded();
     }
+    // §I3b `--gtr` resume: restore the drifted exch/freq + K/S adaptation into the resident GtrModel, rebuild
+    // the resident generator q=build_gtr_q(exch,freq)/pi=freq (what an accepted freq/exch move does), then
+    // re-score cur_ll (recompute_cur_ll_folded reads the rebuilt q/pi; single-class GTR ⇒ trivial mix).
+    if let Some(gs) = cfg.resume_gtr.as_ref() {
+        if let Some(gm) = s.gtr.as_mut() {
+            gs.apply_to(gm);
+            s.q = crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize);
+            s.pi = gm.freq.clone();
+        }
+        s.recompute_cur_ll_folded();
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25255,6 +25326,7 @@ pub fn run_mcmc_minimal_mix(
         resume_indel_sigma: None,
         resume_indel_window: None,
         resume_sub_mix: None,
+        resume_gtr: None,
     })
 }
 
@@ -25512,7 +25584,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
