@@ -176,11 +176,27 @@ branch_site_omega,mutsel_sites}` + `NativeRunConfig.resume_*`, each mirroring th
 profile length) on restore.  `is_resumable` drops the four terms; fingerprint += the per-column flags.  Gate
 `native-cli-resume-percolumn` (5/5, KGH07 codon, treeScale+branchSlide no-realign weight set): site-ω,
 mutsel-sites, branch-ω, branch-site-ω each straight-120 == 50+resume-70 byte-for-byte + non-vacuous + a
-changed-`--sample-mutsel-sites` resume refused on fingerprint mismatch.  Full resume set 24/24.  **I3b now
-covers 11 sampled-param families.**  DEFERRED-BY-NAME (remaining I3b): MixDom (ψ auxiliary) + Mode-2 tree-state
-+ `--partition`/C-mixture (per-column-ish owners not in this slice's scope); `--sample-raser-persite`/site_nu has
-no native CLI flag (wasm-only); the periodic `--snapshot-interval` mid-run write (still end-only); and the
-TS-exact `manifestDigest` sha256.
+changed-`--sample-mutsel-sites` resume refused on fingerprint mismatch.  Full resume set 24/24.
+
+**★ C1 cont. — `--mixdom`/`--sample-mixdom` (contiguous-domain Phylo-HMM mixture) resume — SHIPPED byte-identical
+(2026-10-18).** The twelfth I3b family + the HARDEST: MixDom OWNS BOTH factors, its drifted state is the ψ
+indel-ordering auxiliary (variable-size `FxHashMap<BranchKey,Vec<u8>>`) + per-domain params (freq/exch/ins/del)
++ dom_dist + kappa_main + the block-Gibbs K/S adaptation.  New shared `engine::MixDomResumeState` {per-domain
+`(freq,exch,ins_rate,del_rate)`, dom_dist, kappa_main, ψ rows (canonical lo→hi), freq_k/s/nadapt/last_tput/kdir
++ exch_k + kappa_sigma + rate_sigma + train_window[4]} in a NEW `MoveChainOut.final_mixdom_resume` +
+`Snapshot.mixdom` + `NativeRunConfig.resume_mixdom` (the lossy flat `final_mixdom` + parity-only `final_psi`
+can't drive it).  ★ q/pi are the FIXED decoupled base (NEVER rebuilt — only a GTR/GY94-style template derives
+them); the resume `apply_to`s the resident (OVERWRITING the rng-seeded ψ — those sampleInitial draws are
+discarded by the snapshot rng overwrite) then RE-SCORES via the ORDERED forward `mixdom_forward_logz_ordered`
+(NOT `recompute_cur_ll_folded`, which would score base-TKF92 on the decoupled q/pi).  `is_resumable` drops
+`cfg.mixdom_term.is_none()`; fingerprint += `md`/`smd` (the only two MixDom knobs — the d3f1 wire is otherwise
+self-contained).  Gate `native-cli-resume-mixdom` (3/3, `-m lg` protein, fixed-topology + align kept): the
+ordered-forward (`--mixdom`, ψ drifts via resampleOrdering+alignBranch) AND the param-training (`--sample-mixdom`)
+chains straight-120 == 50+resume-70 byte-for-byte + a structural ψ-populated non-vacuity assert + a
+`--mixdom`→`--sample-mixdom` fingerprint-mismatch refusal.  Full resume set 27/27.  **I3b now covers 12
+sampled-param families.**  DEFERRED-BY-NAME (remaining I3b): Mode-2 tree-state (L) + `--partition`/C-mixture;
+`--sample-raser-persite`/site_nu has no native CLI flag (wasm-only); the periodic `--snapshot-interval` mid-run
+write (still end-only); and the TS-exact `manifestDigest` sha256.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**

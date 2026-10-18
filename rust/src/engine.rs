@@ -1626,6 +1626,83 @@ impl CatResumeState {
     }
 }
 
+/// §I3b — the resumable `--mixdom` / `--sample-mixdom` run-state.  MixDom OWNS BOTH factors; its drifted state
+/// is the ψ indel-ordering auxiliary (`FxHashMap<BranchKey,Vec<u8>>`, variable-size) + the per-domain params
+/// (freq/exch/ins_rate/del_rate), `dom_dist`, `kappa_main`, AND the block-Gibbs K/S adaptation (freq_k/s +
+/// train_window).  The FIXED config (ext/frag/leaf_names/a/f/weights/priors) is rebuilt from the d3f1 wire, NOT
+/// carried.  The lossy `MoveChainOut.final_mixdom` (flattened, no adaptation) + parity-only `final_psi` can't
+/// drive a byte-identical resume ⇒ this structured state is required.  `q`/`pi` are the FIXED decoupled base
+/// (NOT derived from the mixture params) and are never rebuilt; the resume re-scores via the ORDERED forward.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct MixDomResumeState {
+    /// per-domain `(freq, exch, ins_rate, del_rate)`.
+    pub domains: Vec<(Vec<f64>, Vec<f64>, f64, f64)>,
+    pub dom_dist: Vec<f64>,
+    pub kappa_main: f64,
+    /// ψ rows, canonical lo→hi (same shape/order as `final_psi`).
+    pub psi: Vec<(Node, Node, Vec<u8>)>,
+    pub freq_k: usize,
+    pub freq_s: f64,
+    pub freq_nadapt: u32,
+    pub freq_last_tput: f64,
+    pub freq_kdir: i64,
+    pub exch_k: usize,
+    pub kappa_sigma: f64,
+    pub rate_sigma: f64,
+    pub train_window: [(u32, u32); 4],
+}
+
+impl MixDomResumeState {
+    pub fn from_resident(md: &MixDomResident) -> Self {
+        let domains = md
+            .params
+            .domains
+            .iter()
+            .map(|dm| (dm.freq.clone(), dm.exch.clone(), dm.ins_rate, dm.del_rate))
+            .collect();
+        let mut psi: Vec<(Node, Node, Vec<u8>)> =
+            md.psi.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
+        psi.sort_unstable_by_key(|&(a, b, _)| (a, b));
+        MixDomResumeState {
+            domains,
+            dom_dist: md.params.dom_dist.clone(),
+            kappa_main: md.params.kappa_main,
+            psi,
+            freq_k: md.freq_k,
+            freq_s: md.freq_s,
+            freq_nadapt: md.freq_nadapt,
+            freq_last_tput: md.freq_last_tput,
+            freq_kdir: md.freq_kdir,
+            exch_k: md.exch_k,
+            kappa_sigma: md.kappa_sigma,
+            rate_sigma: md.rate_sigma,
+            train_window: md.train_window,
+        }
+    }
+    /// Restore the drifted params + ψ + adaptation into a freshly-constructed `MixDomResident` (leaving its
+    /// fixed config — ext/frag/leaf_names/a/f/weights/priors — intact).
+    pub fn apply_to(&self, md: &mut MixDomResident) {
+        for (dm, (freq, exch, ins_rate, del_rate)) in md.params.domains.iter_mut().zip(self.domains.iter()) {
+            dm.freq = freq.clone();
+            dm.exch = exch.clone();
+            dm.ins_rate = *ins_rate;
+            dm.del_rate = *del_rate;
+        }
+        md.params.dom_dist = self.dom_dist.clone();
+        md.params.kappa_main = self.kappa_main;
+        md.psi = self.psi.iter().map(|(lo, hi, p)| (make_branch_key(*lo, *hi), p.clone())).collect();
+        md.freq_k = self.freq_k;
+        md.freq_s = self.freq_s;
+        md.freq_nadapt = self.freq_nadapt;
+        md.freq_last_tput = self.freq_last_tput;
+        md.freq_kdir = self.freq_kdir;
+        md.exch_k = self.exch_k;
+        md.kappa_sigma = self.kappa_sigma;
+        md.rate_sigma = self.rate_sigma;
+        md.train_window = self.train_window;
+    }
+}
+
 /// The GTR-frequency conditional pseudocount vector `Dirichlet(a_pi,…,a_pi)` (length A) — the term's
 /// frequency prior (`gtrBlockGibbsPrior.logProb`'s Dirichlet part).
 fn gtr_freq_prior_alpha(a: usize, a_pi: f64) -> Vec<f64> {
@@ -19401,6 +19478,10 @@ pub struct MoveChainOut {
     /// ndom·2, nu ndom, kappa_main)` — for parity vs the runner's `mixdom.*` slots.  `None` off MixDom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub final_mixdom: Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, f64)>,
+    /// §I3b — the full resumable MixDom run-state (per-domain params + ψ + K/S adaptation); `None` for a
+    /// non-MixDom chain.  Lossless (structured per-domain, carries the adaptation `final_mixdom`/`final_psi`
+    /// omit) — for a byte-identical `--mixdom`/`--sample-mixdom` resume.
+    pub final_mixdom_resume: Option<MixDomResumeState>,
     /// §X4a (`--adapt-weights`): the final within-class RAW move weights `m_i` as `(code, m_i)` — for parity
     /// vs the runner's `result.finalMoveWeights` (= the adapted `mwCur`).  `None` off `adaptMoveWeights`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -24891,6 +24972,7 @@ pub fn run_mcmc_minimal(
         resume_branch_omega: None,
         resume_branch_site_omega: None,
         resume_mutsel_sites: None,
+        resume_mixdom: None,
     })
 }
 
@@ -25146,6 +25228,12 @@ pub struct NativeRunConfig {
     pub resume_branch_site_omega: Option<(Vec<(String, usize)>, Vec<f64>, [f64; 2])>,
     #[serde(default)]
     pub resume_mutsel_sites: Option<(Vec<(String, usize)>, Vec<f64>, Vec<f64>)>,
+    /// §I3b — `--mixdom` / `--sample-mixdom` resume: the drifted per-domain params + ψ + K/S adaptation.
+    /// `None` ⇒ not a MixDom resume.  Applied AFTER construction (which rng-seeds ψ — discarded by the
+    /// snapshot rng overwrite): restore into the resident + re-score via the ORDERED forward (`q`/`pi` are the
+    /// FIXED decoupled base — never rebuilt).
+    #[serde(default)]
+    pub resume_mixdom: Option<MixDomResumeState>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25431,6 +25519,20 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         }
         s.recompute_cur_ll_owner();
     }
+    // §I3b `--mixdom`/`--sample-mixdom` resume: restore the drifted per-domain params + ψ (OVERWRITING the
+    // rng-seeded ψ; those seed draws are discarded by the snapshot rng overwrite) + K/S adaptation.  MixDom
+    // owns BOTH factors + q/pi are the FIXED decoupled base (never rebuilt); re-score via the ORDERED forward
+    // (NOT recompute_cur_ll_folded, which would score base-TKF92 on the decoupled q/pi).
+    if let Some(ms) = cfg.resume_mixdom.as_ref() {
+        if let Some(md) = s.mixdom_term.as_mut() {
+            ms.apply_to(md);
+        }
+        let ll = {
+            let md = s.mixdom_term.as_ref().expect("resume_mixdom without a mixdom resident");
+            mixdom_forward_logz_ordered(&s.history, &md.params, &md.psi, &md.leaf_names, &s.obs_table)
+        };
+        s.cur_ll = ll;
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25530,6 +25632,7 @@ pub fn run_mcmc_minimal_mix(
         resume_branch_omega: None,
         resume_branch_site_omega: None,
         resume_mutsel_sites: None,
+        resume_mixdom: None,
     })
 }
 
@@ -25787,7 +25890,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
