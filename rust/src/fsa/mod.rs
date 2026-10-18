@@ -27,6 +27,7 @@ pub mod newton;
 pub mod pair_fb;
 pub mod pair_posteriors;
 pub mod pair_selection;
+pub mod pipeline;
 pub mod viterbi;
 
 // State indices matching `ts/smide.ts` (the FSA modules use these in a few

@@ -1,0 +1,671 @@
+//! Port of `ts/fsa/pipeline.ts` `initialAlignmentPipeline` (the `init` warm-start) + the
+//! `ts/cli/evolmoves.ts` init helpers (`parseFasta` / `isAligned` / `encodeWithGaps`).
+//!
+//! Pure (no wasm).  Produces the SAME `HistoryData` the TS CLI `init` writes via
+//! `initialAlignmentPipelineAuto` → `historyToStockholm`, byte-for-byte on the common
+//! single-char (DNA/protein) path.  The pipeline's ONLY RNG is `select_pairs` (annealing
+//! takes none; viterbi-sl/profile-nj are deterministic given the selected pairs).
+//!
+//! Aligners ported here: `fsa` (pair_posteriors → sequence_annealing) and `viterbi-sl`
+//! (Viterbi at t_ML + single-linkage progressive MSA, the DEFAULT).  `profile-nj` is
+//! DEFERRED-BY-NAME (see the native `init` handler).
+//!
+//! Byte-identity notes:
+//! - `select_pairs` with `fullThreshold=16` + strategy `auto` ⇒ ≤16 seqs take
+//!   `select_pairs_full` (no RNG, fully deterministic).
+//! - the single-linkage `links` are stable-sorted by odds DESC (ties keep pair order),
+//!   matching TS `Array.sort`.  Columns use STABLE ids (TS relies on Map-reference identity
+//!   across splices; Rust indices would shift, so we keep an append-only `col_store` + an
+//!   `order` Vec of ids).
+//! - the assembled `HistoryData` Vec orders are #12-irrelevant (all consumed into maps by
+//!   `History::from_data`; `history_to_stockholm` sorts nodes ascending).
+
+use crate::detm::DetMath;
+use crate::engine::{HistoryData, PairwiseData};
+use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior};
+use crate::fsa::bionj::bionj;
+use crate::fsa::distance::distances_from_msa;
+use crate::fsa::fitch::fitch_presence;
+use crate::fsa::newton::newton_on_log_tau;
+use crate::fsa::pair_fb::{build_pair_hmm_params, forward_backward, PairHMMParams};
+use crate::fsa::pair_posteriors::pair_posteriors;
+use crate::fsa::pair_selection::{select_pairs, FsaRng, Pair, Strategy};
+use crate::fsa::viterbi::pair_viterbi;
+use crate::rng::MersenneTwister;
+use crate::tree::{parse_branch, Node, Tree};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub type Real = f64;
+
+/// The (lambda, mu, r) + dense A×A Q + pi the pipeline needs (the TS `FSAModelParams`).
+pub struct FsaModelParams {
+    pub lambda: Real,
+    pub mu: Real,
+    pub r: Real,
+    pub qsub: Vec<Vec<Real>>,
+    pub pi: Vec<Real>,
+}
+
+pub enum Aligner {
+    Fsa,
+    ViterbiSl,
+}
+
+/// Pre-supplied tree (the `--newick` path): skip BioNJ.
+pub struct PresupTree {
+    pub tree: Tree,
+    pub branch_length: FxHashMap<u64, Real>,
+    /// node id → name (first-appearance / parse order).
+    pub node_names: Vec<String>,
+}
+
+pub struct PipelineInput<'a> {
+    pub sequences: &'a [Vec<u32>],
+    pub names: &'a [String],
+    pub params: FsaModelParams,
+    /// Pre-aligned input (the `isAligned` path): col assignments per leaf + nCols.
+    pub presup_msa: Option<(Vec<Vec<u32>>, u32)>,
+    pub presup_tree: Option<PresupTree>,
+    pub tau_init: Real,
+    pub posterior_threshold: Real,
+    pub n_newton_iters: usize,
+    pub pair_strategy: Strategy,
+    pub aligner: Aligner,
+    pub gap_factor: Real,
+    pub top_k_factor: Option<Real>,
+    pub match_prob_threshold: Option<Real>,
+    pub seed: u32,
+}
+
+/// MT19937 adapter so `select_pairs` can draw (byte-compatible with TS `mersenneTwisterRNG`).
+struct MtRng(MersenneTwister);
+impl FsaRng for MtRng {
+    fn next_f64(&mut self) -> Real {
+        self.0.random()
+    }
+}
+
+const MIN_WARMSTART_BRANCH_LENGTH: Real = 1e-3;
+
+// ============================================================
+// init CLI helpers (ts/cli/evolmoves.ts parseFasta / isAligned / encode)
+// ============================================================
+
+pub struct ParsedFasta {
+    pub names: Vec<String>,
+    pub seqs: Vec<String>,
+}
+
+/// Port of `parseFasta`: `>name …` headers (name = first whitespace token), sequence lines
+/// concatenated; blank lines skipped.
+pub fn parse_fasta(s: &str) -> ParsedFasta {
+    let mut names: Vec<String> = Vec::new();
+    let mut seqs: Vec<String> = Vec::new();
+    for raw in s.split('\n') {
+        let line = raw.trim_end_matches('\r').trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('>') {
+            let name = rest.trim().split_whitespace().next().unwrap_or("").to_string();
+            names.push(name);
+            seqs.push(String::new());
+        } else if !names.is_empty() {
+            let last = seqs.len() - 1;
+            seqs[last].push_str(line);
+        }
+    }
+    ParsedFasta { names, seqs }
+}
+
+/// Port of `isAligned`: ≥2 rows, all equal length, ≥1 gap.
+pub fn is_aligned(seqs: &[String]) -> bool {
+    if seqs.len() < 2 {
+        return false;
+    }
+    let l = seqs[0].chars().count();
+    seqs.iter().all(|s| s.chars().count() == l) && seqs.iter().any(|s| s.contains('-'))
+}
+
+/// Port of `encodeWithGaps` for the common single-char path with the `init` tolerant decode
+/// (uppercase/case-insensitive index; gaps `-`/`.` skipped; IUPAC-collapse DEFERRED — base
+/// residues only, byte-identical for non-ambiguous DNA/protein input).  Returns
+/// (residues, col_map).
+pub fn encode_with_gaps(s: &str, alphabet: &[String]) -> Result<(Vec<u32>, Vec<u32>), String> {
+    let mut residues: Vec<u32> = Vec::new();
+    let mut col_map: Vec<u32> = Vec::new();
+    for (k, ch) in s.chars().enumerate() {
+        if ch == '-' || ch == '.' {
+            continue;
+        }
+        let idx = index_of_residue(alphabet, ch);
+        match idx {
+            Some(i) => {
+                residues.push(i as u32);
+                col_map.push(k as u32);
+            }
+            None => return Err(format!("Symbol '{}' not in alphabet {}", ch, alphabet.join(""))),
+        }
+    }
+    Ok((residues, col_map))
+}
+
+/// Case-insensitive single-char alphabet lookup (mirrors TS `indexOfResidue`).
+fn index_of_residue(alphabet: &[String], ch: char) -> Option<usize> {
+    let cu = ch.to_ascii_uppercase();
+    let cl = ch.to_ascii_lowercase();
+    alphabet.iter().position(|a| {
+        a.len() == 1 && {
+            let ac = a.chars().next().unwrap();
+            ac == ch || ac == cu || ac == cl
+        }
+    })
+}
+
+// ============================================================
+// Pipeline helpers
+// ============================================================
+
+/// MSA = per-column node→residue-position map (TS `MSAColumn[]`).
+type Msa = Vec<FxHashMap<Node, usize>>;
+
+/// Port of `MSALengths`.
+fn msa_lengths(msa: &Msa) -> FxHashMap<Node, usize> {
+    let mut lengths: FxHashMap<Node, usize> = FxHashMap::default();
+    for col in msa {
+        for (&node, &pos) in col {
+            let prev = *lengths.get(&node).unwrap_or(&0);
+            if pos + 1 > prev {
+                lengths.insert(node, pos + 1);
+            }
+        }
+    }
+    lengths
+}
+
+/// Port of `GetPair`: canonical pairs `[loPos, hiPos]` in column order (== sorted-by-loPos,
+/// since a node's residue positions increase monotonically with column index).
+fn get_pair(msa: &Msa, lo: Node, hi: Node) -> Vec<[usize; 2]> {
+    let mut pairs: Vec<[usize; 2]> = Vec::new();
+    for col in msa {
+        if let (Some(&a), Some(&b)) = (col.get(&lo), col.get(&hi)) {
+            pairs.push([a, b]);
+        }
+    }
+    pairs
+}
+
+/// Port of `buildMSAFromColAssignments`.
+fn build_msa_from_col_assignments(
+    col_assignments: &[Vec<u32>],
+    n_cols: usize,
+    internal_nodes: &[Node],
+    internal_presence: Option<&[Vec<bool>]>,
+) -> Msa {
+    let mut msa: Msa = (0..n_cols).map(|_| FxHashMap::default()).collect();
+    for (si, cols) in col_assignments.iter().enumerate() {
+        for (k, &col) in cols.iter().enumerate() {
+            msa[col as usize].insert(si as Node, k);
+        }
+    }
+    if let Some(pres) = internal_presence {
+        let mut internal_pos = vec![0usize; internal_nodes.len()];
+        for col in 0..n_cols {
+            for (ni, &node) in internal_nodes.iter().enumerate() {
+                if pres[col][node as usize] {
+                    msa[col].insert(node, internal_pos[ni]);
+                    internal_pos[ni] += 1;
+                }
+            }
+        }
+    }
+    msa
+}
+
+/// Postorder internal nodes rooted at `root` (children before parents), using ascending-sorted
+/// adjacency.  The internal ORDER is output-irrelevant here (Fitch presence + MSA assignments
+/// are per-node-independent; `history_to_stockholm` sorts rows by node id) — we sort only for
+/// determinism.
+fn postorder_internal(tree: &Tree, root: Node, leaves: &FxHashSet<Node>, n_nodes: usize) -> Vec<Node> {
+    let mut adj: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
+    for &b in tree {
+        let (i, j) = parse_branch(b);
+        adj[i as usize].push(j);
+        adj[j as usize].push(i);
+    }
+    for a in adj.iter_mut() {
+        a.sort_unstable();
+    }
+    let mut order: Vec<Node> = Vec::new();
+    let mut visited = vec![false; n_nodes];
+    // iterative DFS (children before parent)
+    fn dfs(
+        n: Node,
+        parent: i64,
+        adj: &[Vec<Node>],
+        visited: &mut [bool],
+        leaves: &FxHashSet<Node>,
+        order: &mut Vec<Node>,
+    ) {
+        if visited[n as usize] {
+            return;
+        }
+        visited[n as usize] = true;
+        for &c in &adj[n as usize] {
+            if c as i64 != parent {
+                dfs(c, n as i64, adj, visited, leaves, order);
+            }
+        }
+        if !leaves.contains(&n) {
+            order.push(n);
+        }
+    }
+    dfs(root, -1, &adj, &mut visited, leaves, &mut order);
+    order
+}
+
+// ============================================================
+// viterbi-sl aligner (single-linkage progressive MSA)
+// ============================================================
+
+/// One pairwise-alignment column: which residue (if any) of the in-MSA partner / the new seq.
+#[derive(Clone, Copy)]
+struct PairCol {
+    a: Option<usize>, // residue of sequences[link.a] (= X)
+    b: Option<usize>, // residue of sequences[link.b] (= Y)
+}
+
+struct Link {
+    a: usize,
+    b: usize,
+    odds: Real,
+    columns: Vec<PairCol>,
+}
+
+/// t_ML for a pair: FB at tau_init → counts → Newton on log τ (reuses the ported kernels).
+fn estimate_tml(x: &[u32], y: &[u32], p: &FsaModelParams, tau_init: Real, n_iters: usize) -> Real {
+    let params = build_pair_hmm_params(p.lambda, p.mu, p.r, tau_init, &p.qsub, &p.pi);
+    let fb = forward_backward(x, y, &params, 2.0, None);
+    newton_on_log_tau(p.lambda, p.mu, p.r, tau_init, &p.qsub, &fb.n, &fb.w, n_iters, true).tau
+}
+
+/// Reconstruct the ordered PairCol list from the Rust `pair_viterbi` `kinds` (pushed during
+/// traceback ⇒ REVERSE order; walk forward after reversing).  M=1→both, I=2→Y(b), D=3→X(a).
+fn viterbi_columns(x_len: usize, y_len: usize, params: &PairHMMParams, x: &[u32], y: &[u32]) -> (Vec<PairCol>, Real) {
+    let vit = pair_viterbi(x, y, params);
+    // `pair_viterbi` already reverses `kinds` to FORWARD column order, so iterate as-is (a second
+    // `.rev()` here mirrored every alignment — B's lone gap landed at col 9 instead of ~40).
+    let mut cols: Vec<PairCol> = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    for &k in vit.kinds.iter() {
+        match k {
+            1 => {
+                cols.push(PairCol { a: Some(i), b: Some(j) });
+                i += 1;
+                j += 1;
+            }
+            2 => {
+                cols.push(PairCol { a: None, b: Some(j) });
+                j += 1;
+            }
+            3 => {
+                cols.push(PairCol { a: Some(i), b: None });
+                i += 1;
+            }
+            _ => {}
+        }
+    }
+    debug_assert_eq!(i, x_len);
+    debug_assert_eq!(j, y_len);
+    (cols, vit.log_joint)
+}
+
+fn viterbi_single_linkage_msa(
+    sequences: &[Vec<u32>],
+    pairs: &[Pair],
+    p: &FsaModelParams,
+    tau_init: Real,
+    n_iters: usize,
+) -> (Vec<Vec<u32>>, usize) {
+    let n = sequences.len();
+    // Score every candidate link: t_ML, Viterbi alignment, log-odds vs the π·π null.
+    let mut links: Vec<Link> = Vec::new();
+    for &(a, b) in pairs {
+        let (a, b) = (a as usize, b as usize);
+        let x = &sequences[a];
+        let y = &sequences[b];
+        let tau = estimate_tml(x, y, p, tau_init, n_iters);
+        let params = build_pair_hmm_params(p.lambda, p.mu, p.r, tau, &p.qsub, &p.pi);
+        let (cols, log_joint) = viterbi_columns(x.len(), y.len(), &params, x, y);
+        // null_ll via det-math ln (fdlibm == TS Util.log); the odds-sort is tie-sensitive so a
+        // bare f64::ln seam here would flip the attach order → a different MSA.
+        let null_ll: Real = x.iter().map(|&xi| p.pi[xi as usize].dln()).sum::<Real>()
+            + y.iter().map(|&yi| p.pi[yi as usize].dln()).sum::<Real>();
+        links.push(Link { a, b, odds: log_joint - null_ll, columns: cols });
+    }
+    // Stable sort by odds DESC (ties keep pair/insertion order) — matches TS Array.sort.
+    links.sort_by(|p, q| q.odds.partial_cmp(&p.odds).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Growing MSA: stable column ids (col_store append-only) + `order` ids in display order.
+    let mut col_store: Vec<FxHashMap<Node, usize>> = Vec::new();
+    let mut order: Vec<usize> = Vec::new();
+    // locate[seq][res] = column id (stable).
+    let mut locate: Vec<Vec<Option<usize>>> = sequences.iter().map(|s| vec![None; s.len()]).collect();
+    let mut in_msa: FxHashSet<usize> = FxHashSet::default();
+    let idx_of = |order: &[usize], id: usize| -> usize { order.iter().position(|&x| x == id).unwrap() };
+
+    let seed_pair = |lk: &Link,
+                     col_store: &mut Vec<FxHashMap<Node, usize>>,
+                     order: &mut Vec<usize>,
+                     locate: &mut Vec<Vec<Option<usize>>>,
+                     in_msa: &mut FxHashSet<usize>| {
+        for c in &lk.columns {
+            let id = col_store.len();
+            let mut m: FxHashMap<Node, usize> = FxHashMap::default();
+            if let Some(ca) = c.a {
+                m.insert(lk.a as Node, ca);
+                locate[lk.a][ca] = Some(id);
+            }
+            if let Some(cb) = c.b {
+                m.insert(lk.b as Node, cb);
+                locate[lk.b][cb] = Some(id);
+            }
+            col_store.push(m);
+            order.push(id);
+        }
+        in_msa.insert(lk.a);
+        in_msa.insert(lk.b);
+    };
+
+    let attach = |lk: &Link,
+                  col_store: &mut Vec<FxHashMap<Node, usize>>,
+                  order: &mut Vec<usize>,
+                  locate: &mut Vec<Vec<Option<usize>>>,
+                  in_msa: &mut FxHashSet<usize>| {
+        let p_in_msa = in_msa.contains(&lk.a);
+        let (pp, zz) = if p_in_msa { (lk.a, lk.b) } else { (lk.b, lk.a) };
+        let mut after_idx: i64 = -1;
+        for c in &lk.columns {
+            // Orient columns so .p is the in-MSA partner, .z the new one.
+            let (cp, cz) = if p_in_msa { (c.a, c.b) } else { (c.b, c.a) };
+            match (cp, cz) {
+                (Some(cp), Some(cz)) => {
+                    // match: z joins P's residue column
+                    let id = locate[pp][cp].unwrap();
+                    col_store[id].insert(zz as Node, cz);
+                    locate[zz][cz] = Some(id);
+                    after_idx = idx_of(order, id) as i64;
+                }
+                (Some(cp), None) => {
+                    after_idx = idx_of(order, locate[pp][cp].unwrap()) as i64;
+                }
+                (None, Some(cz)) => {
+                    let id = col_store.len();
+                    let mut m: FxHashMap<Node, usize> = FxHashMap::default();
+                    m.insert(zz as Node, cz);
+                    col_store.push(m);
+                    locate[zz][cz] = Some(id);
+                    order.insert((after_idx + 1) as usize, id);
+                    after_idx += 1;
+                }
+                (None, None) => {}
+            }
+        }
+        in_msa.insert(zz);
+    };
+
+    // Prim's single-linkage; seed components by descending odds.
+    let mut progressed = true;
+    while in_msa.len() < n && progressed {
+        progressed = false;
+        if in_msa.is_empty() {
+            if !links.is_empty() {
+                seed_pair(&links[0], &mut col_store, &mut order, &mut locate, &mut in_msa);
+                progressed = true;
+            } else {
+                break;
+            }
+            continue;
+        }
+        // best cross-edge (first in sorted order with exactly one endpoint in MSA)
+        let best = links
+            .iter()
+            .find(|lk| in_msa.contains(&lk.a) != in_msa.contains(&lk.b));
+        if let Some(lk) = best {
+            attach(lk, &mut col_store, &mut order, &mut locate, &mut in_msa);
+            progressed = true;
+        } else {
+            // disconnected: seed a new component with the best edge wholly outside the MSA
+            let seed = links.iter().find(|lk| !in_msa.contains(&lk.a) && !in_msa.contains(&lk.b));
+            if let Some(lk) = seed {
+                seed_pair(lk, &mut col_store, &mut order, &mut locate, &mut in_msa);
+                progressed = true;
+            }
+        }
+    }
+    // Any sequence with no scored link → append as its own columns.
+    for s in 0..n {
+        if !in_msa.contains(&s) {
+            for res in 0..sequences[s].len() {
+                let id = col_store.len();
+                let mut m: FxHashMap<Node, usize> = FxHashMap::default();
+                m.insert(s as Node, res);
+                col_store.push(m);
+                locate[s][res] = Some(id);
+                order.push(id);
+            }
+            in_msa.insert(s);
+        }
+    }
+
+    // Materialise colAssignments: column index = position in `order`.
+    let mut col_assignments: Vec<Vec<u32>> = sequences.iter().map(|s| vec![u32::MAX; s.len()]).collect();
+    for (c, &id) in order.iter().enumerate() {
+        for (&seq, &res) in &col_store[id] {
+            col_assignments[seq as usize][res] = c as u32;
+        }
+    }
+    (col_assignments, order.len())
+}
+
+// ============================================================
+// fsa aligner (pair_posteriors → sequence_annealing)
+// ============================================================
+
+fn fsa_anneal_msa(
+    sequences: &[Vec<u32>],
+    pairs: &[Pair],
+    p: &FsaModelParams,
+    tau_init: Real,
+    posterior_threshold: Real,
+    n_newton_iters: usize,
+    top_k_factor: Option<Real>,
+    gap_factor: Real,
+    match_prob_threshold: Option<Real>,
+) -> (Vec<Vec<u32>>, usize) {
+    let mut pair_map: FxHashMap<(u32, u32), PairPosterior> = FxHashMap::default();
+    for &(i, j) in pairs {
+        let pp = pair_posteriors(
+            &sequences[i as usize],
+            &sequences[j as usize],
+            p.lambda,
+            p.mu,
+            p.r,
+            &p.qsub,
+            &p.pi,
+            tau_init,
+            posterior_threshold,
+            n_newton_iters,
+            top_k_factor,
+        );
+        pair_map.insert(
+            (i, j),
+            PairPosterior {
+                li: sequences[i as usize].len(),
+                lj: sequences[j as usize].len(),
+                matches: pp.match_post,
+            },
+        );
+    }
+    let seq_lengths: Vec<usize> = sequences.iter().map(|s| s.len()).collect();
+    let annealed = sequence_annealing(AnnealingArgs {
+        seq_lengths: &seq_lengths,
+        pair_posteriors: &pair_map,
+        gap_factor,
+        edge_weight_threshold: 0.0,
+        match_prob_threshold: match_prob_threshold.unwrap_or(0.01),
+    });
+    (annealed.col_assignments, annealed.n_cols as usize)
+}
+
+// ============================================================
+// The pipeline
+// ============================================================
+
+pub struct PipelineOutput {
+    pub history: HistoryData,
+    pub n_cols: usize,
+    pub n_branches: usize,
+    /// node id → name (for `history_to_stockholm`'s `names` arg).
+    pub names: Vec<String>,
+}
+
+pub fn initial_alignment_pipeline(input: &PipelineInput) -> PipelineOutput {
+    let n_seqs = input.sequences.len();
+    let p = &input.params;
+
+    // ----- Step A: MSA (unless presupplied) -----
+    let (col_assignments, n_cols): (Vec<Vec<u32>>, usize) = if let Some((ca, nc)) = &input.presup_msa {
+        (ca.clone(), *nc as usize)
+    } else {
+        let mut rng = MtRng(MersenneTwister::new(input.seed));
+        // TS selectPairs: fullThreshold=16, c=2.0 (defaults the pipeline leaves unset).
+        let pairs = select_pairs(n_seqs as u32, &mut rng, input.pair_strategy, 16, 2.0);
+        match input.aligner {
+            Aligner::Fsa => fsa_anneal_msa(
+                input.sequences,
+                &pairs,
+                p,
+                input.tau_init,
+                input.posterior_threshold,
+                input.n_newton_iters,
+                input.top_k_factor,
+                input.gap_factor,
+                input.match_prob_threshold,
+            ),
+            Aligner::ViterbiSl => {
+                viterbi_single_linkage_msa(input.sequences, &pairs, p, input.tau_init, input.n_newton_iters)
+            }
+        }
+    };
+
+    // ----- Step B+C: distances + BioNJ (unless tree supplied) -----
+    let tree: Tree;
+    let mut branch_length: FxHashMap<u64, Real>;
+    let node_names: Vec<String>;
+    if let Some(pt) = &input.presup_tree {
+        tree = pt.tree.clone();
+        branch_length = pt.branch_length.clone();
+        node_names = pt.node_names.clone();
+    } else {
+        let dist = distances_from_msa(
+            input.sequences,
+            &col_assignments,
+            n_cols as u32,
+            p.lambda,
+            p.mu,
+            p.r,
+            &p.qsub,
+            &p.pi,
+            input.tau_init,
+            input.n_newton_iters,
+            false, // subs-only (the TS distancesFromMSA default)
+            crate::fsa::distance::DEFAULT_MIN_ALIGNED_SITES,
+            crate::fsa::distance::DEFAULT_FALLBACK_DISTANCE,
+        );
+        let built = bionj(&dist.d, input.names);
+        tree = built.tree;
+        branch_length = FxHashMap::default();
+        for (&bk, &bl) in &built.branch_lengths {
+            branch_length.insert(bk, if bl < MIN_WARMSTART_BRANCH_LENGTH { MIN_WARMSTART_BRANCH_LENGTH } else { bl });
+        }
+        // node id → name from BioNJ node_names map.
+        let mut max_id: Node = 0;
+        for &id in built.node_names.node_to_name.keys() {
+            if id > max_id {
+                max_id = id;
+            }
+        }
+        let mut nn = vec![String::new(); (max_id as usize) + 1];
+        for (&id, name) in &built.node_names.node_to_name {
+            nn[id as usize] = name.clone();
+        }
+        node_names = nn;
+    }
+
+    // ----- Step D: Fitch parsimony for internal-node presence -----
+    let all_nodes: FxHashSet<Node> = get_all_nodes(&tree);
+    let max_node = *all_nodes.iter().max().unwrap();
+    let n_nodes = (max_node as usize) + 1;
+    let leaf_nodes: Vec<Node> = (0..n_seqs as u32).collect();
+    let leaf_set: FxHashSet<Node> = leaf_nodes.iter().copied().collect();
+    let root = max_node; // project convention: root = max node id
+    let internal_order = postorder_internal(&tree, root, &leaf_set, n_nodes);
+
+    let mut leaf_presence: Vec<Vec<bool>> = (0..n_cols).map(|_| vec![false; n_seqs]).collect();
+    for (si, cols) in col_assignments.iter().enumerate() {
+        for &col in cols {
+            leaf_presence[col as usize][si] = true;
+        }
+    }
+    let fitch = fitch_presence(&leaf_presence, &leaf_nodes, &internal_order, &tree, root);
+
+    // ----- Assemble History -----
+    let mut internal_plus_root = internal_order.clone();
+    internal_plus_root.push(root);
+    let msa = build_msa_from_col_assignments(&col_assignments, n_cols, &internal_plus_root, Some(&fitch.presence));
+
+    // seq_len from MSALengths + 0-fill for Fitch-absent nodes.
+    let mut seq_len_map = msa_lengths(&msa);
+    for &n in &all_nodes {
+        seq_len_map.entry(n).or_insert(0);
+    }
+
+    // Assemble HistoryData (Vec orders are #12-irrelevant: consumed into maps).
+    let edges: Vec<[Node; 2]> = tree
+        .iter()
+        .map(|&b| {
+            let (lo, hi) = parse_branch(b);
+            [lo, hi]
+        })
+        .collect();
+    let branch_length_vec: Vec<(Node, Node, Real)> = branch_length
+        .iter()
+        .map(|(&bk, &bl)| {
+            let (lo, hi) = parse_branch(bk);
+            (lo, hi, bl)
+        })
+        .collect();
+    let seq_len: Vec<(Node, usize)> = seq_len_map.iter().map(|(&n, &l)| (n, l)).collect();
+    let seqs: Vec<(Node, Vec<u32>)> = (0..n_seqs).map(|si| (si as Node, input.sequences[si].clone())).collect();
+    let mut pairwise: Vec<PairwiseData> = Vec::new();
+    for &b in &tree {
+        let (lo, hi) = parse_branch(b);
+        pairwise.push(PairwiseData { lo, hi, pairs: get_pair(&msa, lo, hi) });
+    }
+
+    let history = HistoryData { edges, branch_length: branch_length_vec, seq_len, seqs, pairwise };
+
+    PipelineOutput { history, n_cols, n_branches: tree.len(), names: node_names }
+}
+
+/// All node ids referenced by the tree's branches.
+fn get_all_nodes(tree: &Tree) -> FxHashSet<Node> {
+    let mut s = FxHashSet::default();
+    for &b in tree {
+        let (lo, hi) = parse_branch(b);
+        s.insert(lo);
+        s.insert(hi);
+    }
+    s
+}

@@ -963,6 +963,52 @@ enum Cmd {
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
     },
+    /// Build an initial History from unaligned (or pre-aligned) sequences via the warm-start
+    /// pipeline (FSA/viterbi-sl aligner → BioNJ → Fitch → Stockholm).
+    Init {
+        /// Input FASTA (unaligned or pre-aligned; gaps detected automatically).
+        #[arg(short = 'i', long = "input")]
+        input: String,
+        /// Model parameters JSON (alphabet + TKF92 + dense sub matrix).
+        #[arg(short = 'm', long = "model")]
+        model: String,
+        /// Output Stockholm with #=GF NH tree (default: stdout).
+        #[arg(short = 'o', long = "output")]
+        output: Option<String>,
+        /// Optional Newick tree; if given, skip BioNJ (steps B→C).
+        #[arg(long = "newick")]
+        newick: Option<String>,
+        /// Random seed for AMAP pair selection.
+        #[arg(short = 's', long = "seed", default_value_t = 42)]
+        seed: u32,
+        /// Initial τ for per-pair Newton-Raphson distance fit.
+        #[arg(long = "tau-init", default_value_t = 1.0)]
+        tau_init: f64,
+        /// Sparse-match-posterior reporting threshold (fsa aligner).
+        #[arg(long = "posterior-threshold", default_value_t = 0.01)]
+        posterior_threshold: f64,
+        /// Gap factor for sequence annealing (fsa aligner).
+        #[arg(long = "gap-factor", default_value_t = 1.0)]
+        gap_factor: f64,
+        /// Number of Newton-Raphson iterations per pair.
+        #[arg(long = "newton-iters", default_value_t = 5)]
+        newton_iters: usize,
+        /// Pair selection strategy: full | erdos_renyi | auto.
+        #[arg(long = "pair-strategy", default_value = "auto")]
+        pair_strategy: String,
+        /// Warm-start aligner: viterbi-sl (default) | fsa | profile-nj (DEFERRED).
+        #[arg(long = "aligner", default_value = "viterbi-sl")]
+        aligner: String,
+        /// Keep top ceil(k·L·lnL) match posteriors per pair instead of a fixed threshold (fsa aligner).
+        #[arg(long = "top-k-factor")]
+        top_k_factor: Option<f64>,
+        /// Min match posterior for an annealer merge candidate (fsa aligner; default 0.01).
+        #[arg(long = "match-prob-threshold")]
+        match_prob_threshold: Option<f64>,
+        /// Suppress progress output.
+        #[arg(short = 'q', long = "quiet", default_value_t = false)]
+        quiet: bool,
+    },
 }
 
 /// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
@@ -2536,6 +2582,159 @@ fn main() {
                     .unwrap_or_else(|e| { eprintln!("Error: write {file}: {e}"); exit(1) });
                 if !quiet {
                     eprintln!("Winner hint written to {file}");
+                }
+            }
+        }
+        Cmd::Init {
+            input, model, output, newick, seed, tau_init, posterior_threshold, gap_factor,
+            newton_iters, pair_strategy, aligner, top_k_factor, match_prob_threshold, quiet,
+        } => {
+            use evolmoves::engine::history_to_stockholm;
+            use evolmoves::fsa::pair_selection::Strategy;
+            use evolmoves::fsa::pipeline::{
+                encode_with_gaps, initial_alignment_pipeline, is_aligned, parse_fasta, Aligner,
+                FsaModelParams, PipelineInput, PresupTree,
+            };
+            use evolmoves::io::load_model_dense_json;
+            use evolmoves::newick::{parse_newick, strip_newick_metadata};
+            // Existence checks — input, model, newick (TS order + messages).
+            if !std::path::Path::new(&input).exists() {
+                eprintln!("Error: Input FASTA not found: {input}");
+                exit(1);
+            }
+            if !std::path::Path::new(&model).exists() {
+                eprintln!("Error: Model file not found: {model}");
+                exit(1);
+            }
+            if let Some(nw) = &newick {
+                if !std::path::Path::new(nw).exists() {
+                    eprintln!("Error: Newick file not found: {nw}");
+                    exit(1);
+                }
+            }
+            let model_text = fs::read_to_string(&model)
+                .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
+            let (alphabet, q_flat, pi, lambda, mu, r) = load_model_dense_json(&model_text)
+                .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            // DEFERRED-BY-NAME: multi-char (codon) alphabet init + IUPAC-collapse tolerant decode +
+            // the mixture `getRepresentativeDense` model path (dense single-class model only here).
+            if alphabet.iter().any(|t| t.chars().count() != 1) {
+                eprintln!("Error: codon/multi-char-alphabet init is DEFERRED-BY-NAME in the native port");
+                exit(1);
+            }
+            let a = pi.len();
+            let qsub: Vec<Vec<f64>> = (0..a).map(|i| q_flat[i * a..(i + 1) * a].to_vec()).collect();
+
+            let aligner_kind = match aligner.as_str() {
+                "fsa" => Aligner::Fsa,
+                "viterbi-sl" => Aligner::ViterbiSl,
+                "profile-nj" => {
+                    eprintln!("Error: --aligner profile-nj is DEFERRED-BY-NAME in the native port");
+                    exit(1);
+                }
+                other => {
+                    eprintln!("Error: --aligner must be one of fsa | viterbi-sl | profile-nj (got '{other}')");
+                    exit(1);
+                }
+            };
+            let strategy = match pair_strategy.as_str() {
+                "full" => Strategy::Full,
+                "erdos_renyi" => Strategy::ErdosRenyi,
+                "auto" => Strategy::Auto,
+                other => {
+                    eprintln!("Error: --pair-strategy must be full | erdos_renyi | auto (got '{other}')");
+                    exit(1);
+                }
+            };
+
+            if !quiet {
+                eprintln!("Parsing input FASTA...");
+            }
+            let fasta_text = fs::read_to_string(&input)
+                .unwrap_or_else(|e| { eprintln!("Error: read input {input}: {e}"); exit(1) });
+            let fasta = parse_fasta(&fasta_text);
+            if fasta.names.is_empty() {
+                eprintln!("Error: no sequences found in FASTA input");
+                exit(1);
+            }
+
+            let aligned = is_aligned(&fasta.seqs);
+            let mut sequences: Vec<Vec<u32>> = Vec::new();
+            let mut presup_msa: Option<(Vec<Vec<u32>>, u32)> = None;
+            if aligned {
+                if !quiet {
+                    eprintln!("Input is pre-aligned — skipping sequence annealing (step A)");
+                }
+                let mut col_assignments: Vec<Vec<u32>> = Vec::new();
+                let mut n_cols: u32 = 0;
+                for s in &fasta.seqs {
+                    let (residues, col_map) = encode_with_gaps(s, &alphabet)
+                        .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+                    sequences.push(residues);
+                    col_assignments.push(col_map);
+                    let cols = s.chars().count() as u32;
+                    if cols > n_cols {
+                        n_cols = cols;
+                    }
+                }
+                presup_msa = Some((col_assignments, n_cols));
+            } else {
+                for s in &fasta.seqs {
+                    let (residues, _col_map) = encode_with_gaps(s, &alphabet)
+                        .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+                    sequences.push(residues);
+                }
+            }
+
+            let presup_tree: Option<PresupTree> = match &newick {
+                Some(nw) => {
+                    if !quiet {
+                        eprintln!("Loading tree (skipping BioNJ)");
+                    }
+                    let nw_text = fs::read_to_string(nw)
+                        .unwrap_or_else(|e| { eprintln!("Error: read newick {nw}: {e}"); exit(1) });
+                    let clean = strip_newick_metadata(&nw_text)
+                        .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+                    let parsed = parse_newick(&clean);
+                    Some(PresupTree {
+                        tree: parsed.tree,
+                        branch_length: parsed.branch_lengths,
+                        node_names: parsed.node_names,
+                    })
+                }
+                None => None,
+            };
+
+            let input_pl = PipelineInput {
+                sequences: &sequences,
+                names: &fasta.names,
+                params: FsaModelParams { lambda, mu, r, qsub, pi },
+                presup_msa,
+                presup_tree,
+                tau_init,
+                posterior_threshold,
+                n_newton_iters: newton_iters,
+                pair_strategy: strategy,
+                aligner: aligner_kind,
+                gap_factor,
+                top_k_factor,
+                match_prob_threshold,
+                seed,
+            };
+            let out = initial_alignment_pipeline(&input_pl);
+            if !quiet {
+                eprintln!("Done. Tree has {} branches; MSA has {} columns", out.n_branches, out.n_cols);
+            }
+            let sto = history_to_stockholm(&out.history, &alphabet, &out.names, '-', '*', &[]);
+            match output {
+                Some(path) => {
+                    fs::write(&path, &sto).unwrap_or_else(|e| { eprintln!("Error: write {path}: {e}"); exit(1) });
+                    if !quiet {
+                        eprintln!("Output written to {path}");
+                    }
+                }
+                None => {
+                    print!("{sto}");
                 }
             }
         }
