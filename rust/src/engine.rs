@@ -1596,6 +1596,36 @@ impl GtrResumeState {
     }
 }
 
+/// §I3b — the resumable `--sample-cat` DP run-state: the GROWABLE per-class `profiles` (K×A, K varies with the
+/// DP), the column→class `z_map`, the DP concentration `alpha_z`, and (CAT-GTR only) the shared `rho`.  The
+/// FIXED config (base_eqm/a_pi/α-prior/a_rho/normalize/aux_classes/kappas/widths/weights/leaf_names) is NOT
+/// carried — it is rebuilt from the run's CAT config on resume.  `z_map` is serialized SORTED (its
+/// `FxHashMap` iteration order is non-deterministic) so the checkpoint bytes are stable; `profiles` stays a
+/// NESTED `Vec<Vec<f64>>` (carries K and A exactly — unlike the lossy flattened `MoveChainOut.final_cat`),
+/// and `rho` round-trips as `Option` (None = CAT-Poisson, bit-identical to no-ρ).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct CatResumeState {
+    pub z_map: Vec<(String, usize)>,
+    pub profiles: Vec<Vec<f64>>,
+    pub alpha_z: f64,
+    pub rho: Option<Vec<f64>>,
+}
+
+impl CatResumeState {
+    pub fn from_model(cr: &CatResident) -> Self {
+        let mut z_map: Vec<(String, usize)> = cr.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        z_map.sort_unstable();
+        CatResumeState { z_map, profiles: cr.profiles.clone(), alpha_z: cr.alpha_z, rho: cr.rho.clone() }
+    }
+    /// Restore the drifted DP state into a freshly-constructed `CatResident` (leaving its fixed config intact).
+    pub fn apply_to(&self, cr: &mut CatResident) {
+        cr.z_map = self.z_map.iter().cloned().collect();
+        cr.profiles = self.profiles.clone();
+        cr.alpha_z = self.alpha_z;
+        cr.rho = self.rho.clone();
+    }
+}
+
 /// The GTR-frequency conditional pseudocount vector `Dirichlet(a_pi,…,a_pi)` (length A) — the term's
 /// frequency prior (`gtrBlockGibbsPrior.logProb`'s Dirichlet part).
 fn gtr_freq_prior_alpha(a: usize, a_pi: f64) -> Vec<f64> {
@@ -19324,6 +19354,10 @@ pub struct MoveChainOut {
     /// (mutated by reassignGibbs/alphaZSlice/profileSlide/rhoSlide; `None` when off) — for parity vs the
     /// runner's `column.catClass` / `cat.profiles` / `cat.alphaZ` / `cat.rho` slots.
     pub final_cat: Option<(Vec<(String, usize)>, usize, Vec<f64>, f64, Vec<f64>)>,
+    /// §I3b — the full resumable CAT run-state (growable profiles + z_map + α [+ ρ]); `None` for a non-CAT
+    /// chain.  Lossless (nested profiles, Option rho) — for a byte-identical `--sample-cat` resume (the
+    /// WASM/parity `final_cat` above is lossy-shaped: flattened profiles, None-ρ collapsed to empty).
+    pub final_cat_resume: Option<CatResumeState>,
     /// §A1 the final resident TKF-DP cap-2 packed Potts-H slot (mutated by pottsSlide; `None` when off) —
     /// for parity vs the runner's `cluster.pottsMatrix` slot.
     pub final_tkfdp_potts: Option<Vec<f64>>,
@@ -24822,6 +24856,7 @@ pub fn run_mcmc_minimal(
         resume_sub_mix: None,
         resume_gtr: None,
         resume_gy94: None,
+        resume_cat: None,
     })
 }
 
@@ -25051,6 +25086,12 @@ pub struct NativeRunConfig {
     /// `pi=normalized codon_freqs`, then re-score `cur_ll`.
     #[serde(default)]
     pub resume_gy94: Option<(f64, f64)>,
+    /// §I3b — `--sample-cat` resume: the drifted DP state (growable profiles + z_map + α [+ ρ]).  `None` ⇒
+    /// not a CAT resume.  No derived q/pi (the profiles ARE the generator); applied AFTER construction —
+    /// `apply_to` the resident `CatResident`, then re-score `cur_ll` through `SubFactor::Cat` (NOT the folded
+    /// path).
+    #[serde(default)]
+    pub resume_cat: Option<CatResumeState>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25257,6 +25298,26 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         }
         s.recompute_cur_ll_folded();
     }
+    // §I3b `--sample-cat` resume: restore the drifted DP state (growable K profiles + column→class z_map + α
+    // [+ ρ]).  No derived q/pi to rebuild (the profiles ARE the generator — rebuilt per-eval inside the CAT
+    // peel).  Re-score cur_ll through the CAT OWNER factor (SubFactor::Cat), NOT recompute_cur_ll_folded
+    // (which would score the base folded path + silently corrupt cur_ll).
+    if let Some(cs) = cfg.resume_cat.as_ref() {
+        if let Some(cr) = s.cat.as_mut() {
+            cs.apply_to(cr);
+        }
+        let new_ll = {
+            let cr = s.cat.as_ref().expect("resume_cat without a cat resident");
+            engine_likelihood(
+                &s.history,
+                &SubFactor::Cat(cr),
+                &IndelFactor::Rates { lambda: s.lambda, mu: s.mu, r: s.r },
+                &s.obs_table,
+                s.trait_model.as_ref(),
+            )
+        };
+        s.cur_ll = new_ll;
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25349,6 +25410,7 @@ pub fn run_mcmc_minimal_mix(
         resume_sub_mix: None,
         resume_gtr: None,
         resume_gy94: None,
+        resume_cat: None,
     })
 }
 
@@ -25606,7 +25668,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

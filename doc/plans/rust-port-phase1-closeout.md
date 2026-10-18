@@ -135,10 +135,23 @@ the resident `Gy94Model`, rebuild `q=build_gy94_rate_matrix(…)`/`pi`, `recompu
 += sample-gy-omega / sample-gy-kappa / weight-gy-omega / weight-gy-kappa.  Gate `native-cli-resume-gy94` (3/3,
 KGH07 ecm-rest.json, treeScale+branchSlide+ωSlide no-realign weight set): ω-only AND ω+κ straight-100 ==
 40+resume-60 byte-for-byte + non-vacuous (ω drifts 0.4→0.28, κ 2.0→0.86) + a changed-weight resume refused on
-fingerprint mismatch.  No regression (resume-{indel,mixture,gtr} + base green).  DEFERRED-BY-NAME (remaining
-I3b): the per-family resident-slot + per-op moveState codec for CAT/MixDom (growable/variable-size slots),
-RASER/MutSel + the per-column mixtures (StringMap class + Dirichlet weights), Mode-2 tree-state; the periodic
-`--snapshot-interval` mid-run write (still end-only); and the TS-exact `manifestDigest` sha256 fingerprint.
+fingerprint mismatch.  No regression (resume-{indel,mixture,gtr} + base green).
+
+**★ C1 cont. — `--sample-cat` (PhyloBayes CAT DP site-profile mixture) resume — SHIPPED byte-identical
+(2026-10-18).** The fifth I3b family + the first GROWABLE resident state.  A new shared `engine::CatResumeState`
+{`z_map: Vec<(String,usize)>` [sorted — the `FxHashMap` order is non-deterministic], `profiles: Vec<Vec<f64>>`
+[NESTED — carries the DP-growable K and A exactly, unlike the lossy flattened `MoveChainOut.final_cat`],
+`alpha_z`, `rho: Option<Vec<f64>>` [None = CAT-Poisson]} is carried in a NEW `MoveChainOut.final_cat_resume` +
+`Snapshot.cat` + `NativeRunConfig.resume_cat`; `is_resumable` drops `cfg.cat.is_none()`.  ★ No derived q/pi (the
+profiles ARE the generator, rebuilt per-eval in the CAT peel) + no sampleInitial rng; the resume `apply_to`s the
+resident `CatResident` then RE-SCORES `cur_ll` through the CAT OWNER factor `SubFactor::Cat` — NOT
+`recompute_cur_ll_folded` (which scores the base folded path + would silently corrupt `cur_ll`).  Non-adapting.
+Fingerprint += the 8 CAT flags.  Gate `native-cli-resume-cat` (3/3): CAT-Poisson AND CAT-GTR straight-200 ==
+80+resume-120 byte-for-byte + a structural non-vacuity assert (snapshot shows K>1 / z_map populated — the DP
+actually births classes) + a changed-α resume refused on fingerprint mismatch.  No regression (full resume set
+16/16).  DEFERRED-BY-NAME (remaining I3b): MixDom (ψ auxiliary) + RASER/MutSel + the per-column mixtures
+(StringMap class + Dirichlet weights), Mode-2 tree-state; the periodic `--snapshot-interval` mid-run write
+(still end-only); and the TS-exact `manifestDigest` sha256 fingerprint.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**
