@@ -37,8 +37,17 @@ default-iterations guard), native-cli-parity 67/67, §N7 142/0, betaPower/steppi
 [[rust-port-native-cli-faithfulness]].  **DEFERRED-BY-NAME:** electric-monk gaps-as-missing OUTPUT renders the
 leaf wildcard as `*` vs TS CLI's `N`/`X` (`history_to_stockholm` passes base alphabet + `'*'`, not the extended
 alphabet) — pre-existing, electric-monk-only, no effect on the default MSA workflow. `--snapshot-interval`
-default stays 0 (checkpoint unported in the native ⇒ the flag is a no-op; cosmetic). **A3 next:** `--alphabet`
-+ `detectAlphabet`/`buildModellessParams`
+default stays 0 (checkpoint unported in the native ⇒ the flag is a no-op; cosmetic).
+
+**★ A3 — native `mcmc --alphabet` MODELLESS path — SHIPPED byte-identical (2026-10-18).** Port of TS
+`buildModellessParams`: `--alphabet <dna|rna|protein|custom>` (no `-m` file) → `resolve_alphabet` (presets +
+`parse_alphabet` custom comma/char + prefix-code) → `alphabet_kind` → auto-pick (dna/rna → HKY85(κ=2, uniform
+π) via the ported `build_nucleotide_q`; protein → LG08) + UNIFORM π + modelless indel {0.01,0.011,0.5}.
+Precedence: a `-m` FILE wins; else `--alphabet` wins over a `-m` built-in NAME.  Folded into the resume
+fingerprint.  Gate `native-cli-modelless-alphabet` (native `--alphabet X` == TS CLI byte-for-byte: dna / custom
+ACGT→dna / protein; + codon cleanly deferred exit-1).  DEFERRED-BY-NAME: `codon` (width-3 parse + GY94),
+custom non-standard ('other') + custom non-PAML 20-char protein, `--subst-model` (fixed-matrix selectors +
+the sampled-family front-door aliasing the existing `--gtr`/`--sample-cat`).  **A2 next:** `--target-ess`
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**

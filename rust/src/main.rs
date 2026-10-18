@@ -77,9 +77,20 @@ enum Cmd {
         /// With `--checkpoint`: write a snapshot every N iterations (0 = only at end).
         #[arg(long = "snapshot-interval", default_value_t = 0)]
         snapshot_interval: usize,
-        /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein).
+        /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein) | a dense model .json
+        /// FILE.  A built-in NAME uses the native convenience indel defaults (0.05/0.06/0.4); a dense FILE
+        /// carries its own λ/μ/r.  If `--alphabet` is given AND `-m` is not a FILE, the MODELLESS path wins
+        /// (built-in auto-picked matrix + modelless indel 0.01/0.011/0.5), matching the TS CLI.
         #[arg(short = 'm', long, default_value = "jc69")]
         model: String,
+        /// Modelless path (port of TS `buildModellessParams`): run from a built-in substitution model + the
+        /// modelless indel defaults (0.01/0.011/0.5), no model file needed.  A preset (dna | rna | protein)
+        /// or a custom single-char set (e.g. ACGT).  The matrix is auto-picked by alphabet kind: dna/rna →
+        /// HKY85(κ=2, uniform π), protein → LG08.  Wins over a built-in `-m` NAME (not over a `-m` FILE).
+        /// DEFERRED-BY-NAME: `codon`, custom non-standard ('other') alphabets, custom 20-char non-PAML protein,
+        /// and `--subst-model`.
+        #[arg(long = "alphabet")]
+        alphabet_spec: Option<String>,
         // Move weights (TS options-spec names + defaults): tree-scale, branch-slide, alignBranch,
         // alignNode, alignSubtree, pruneGraft (frozen SPR), reattachMtm.  N5 slice — the full options-spec
         // (375 flags) + the remaining move/plugin flags are later N5/N7 increments.
@@ -1261,6 +1272,133 @@ fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f6
     Ok((a, q, pi, None))
 }
 
+// ─── A3: the modelless `--alphabet` path (port of TS `buildModellessParams`, build-run.ts:225) ──────────
+// Synthesize a proposal (alphabet, Q, π) + the modelless TKF92 indel defaults {0.01,0.011,0.5} from an
+// alphabet spec, with UNIFORM observed freqs (v1 does not re-fit equilibrium from data).  Auto-picks the
+// substitution matrix by alphabet kind, matching TS `autoPickProposalModel`: dna/rna → HKY85(κ=2,uniform π),
+// protein → LG08.  Codon / custom-'other' / custom-non-PAML-protein are DEFERRED-BY-NAME (clean error).
+
+#[derive(PartialEq)]
+enum AlphKind { Dna, Rna, Protein, Codon, Other }
+
+/// Port of TS `alphabetKind` (proposal-models.ts:30): classify by SHAPE.  Single-char & len 4 with {A,C,G,T}
+/// (uppercased) → Dna; with {A,C,G,U} → Rna; single-char & len 20 → Protein (LENGTH ONLY — a custom 20-char
+/// single-char set is classified Protein, the intentional TS quirk); any multi-char token → Codon; else Other.
+fn alphabet_kind(alph: &[String]) -> AlphKind {
+    let single = alph.iter().all(|t| t.chars().count() == 1);
+    if single && alph.len() == 4 {
+        let set: std::collections::HashSet<char> =
+            alph.iter().map(|t| t.chars().next().unwrap().to_ascii_uppercase()).collect();
+        if ['A', 'C', 'G', 'T'].iter().all(|c| set.contains(c)) { return AlphKind::Dna; }
+        if ['A', 'C', 'G', 'U'].iter().all(|c| set.contains(c)) { return AlphKind::Rna; }
+    }
+    if single && alph.len() == 20 { return AlphKind::Protein; }
+    if alph.iter().any(|t| t.chars().count() > 1) { return AlphKind::Codon; }
+    AlphKind::Other
+}
+
+/// Port of TS `parseAlphabet` (sequence.ts:172): an UNESCAPED comma makes a comma-separated TOKEN list
+/// (`\,` is a literal comma inside a token; tokens trimmed, empties dropped); else one Unicode code-point per
+/// token (Rust `chars()` == `Array.from`).  Enforces a prefix code + rejects empty.
+fn parse_alphabet(input: &str) -> Result<Vec<String>, String> {
+    let chars: Vec<char> = input.chars().collect();
+    let has_unescaped_comma = chars.iter().enumerate()
+        .any(|(i, &c)| c == ',' && (i == 0 || chars[i - 1] != '\\'));
+    let tokens: Vec<String> = if has_unescaped_comma {
+        let mut toks: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\\' && i + 1 < chars.len() && chars[i + 1] == ',' { cur.push(','); i += 2; continue; }
+            if c == ',' { toks.push(std::mem::take(&mut cur)); i += 1; continue; }
+            cur.push(c); i += 1;
+        }
+        toks.push(cur);
+        toks.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+    } else {
+        chars.iter().map(|c| c.to_string()).collect()
+    };
+    if tokens.is_empty() { return Err("parseAlphabet: empty alphabet".into()); }
+    // Prefix-code validation (no token may be a prefix of another).
+    for (i, a) in tokens.iter().enumerate() {
+        for (j, b) in tokens.iter().enumerate() {
+            if i != j && b.starts_with(a.as_str()) {
+                return Err(format!("parseAlphabet: token '{a}' is a prefix of token '{b}' (not a valid prefix code)"));
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+/// Port of TS `resolveAlphabet` (build-run.ts:198, the modelless/CLI variant): trim+lowercase for preset
+/// lookup; 'codon'/'codons' → the 61-codon alphabet (DEFERRED here); dna/rna/protein → the preset string;
+/// else parse the ORIGINAL (untrimmed/original-case) spec as a custom alphabet.
+fn resolve_alphabet(spec: &str) -> Result<Vec<String>, String> {
+    let s = spec.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "codon" | "codons" =>
+            Err("--alphabet codon: modelless codon init (GY94 + width-3 parse) is not ported — use `-m <codon.json>` (DEFERRED-BY-NAME)".into()),
+        "dna" => parse_alphabet("ACGT"),
+        "rna" => parse_alphabet("ACGU"),
+        "protein" => parse_alphabet("ARNDCQEGHILKMFPSTWYV"),
+        _ => parse_alphabet(spec), // custom: the ORIGINAL spec (TS passes the untrimmed/original-case string)
+    }
+}
+
+/// Port of TS `buildNucleotideRateMatrix` (nucleotide.ts:45) specialised to UNIFORM freqs: HKY85 with
+/// `Q_ij = π_j·(transition?κ:1)`, unit-rate normalised, negative diagonal.  π = uniform 1/4.  ts/tv per TS
+/// `isNucleotideTransition` (both-purine {A,G} or both-pyrimidine {C,T,U}).  Float op-order mirrors TS
+/// (meanRate = Σ_i Σ_{j≠i} π_i·(π_j·sOf); off-diag = (π_j·sOf)·inv; diag = −Σ_{j≠i}).  Returns (q_row_major, π).
+fn build_nucleotide_q(kappa: f64, alph: &[String]) -> (Vec<f64>, Vec<f64>) {
+    let n = alph.len();
+    let pi = vec![1.0 / (n as f64); n];
+    let letters: Vec<char> = alph.iter().map(|t| t.chars().next().unwrap()).collect();
+    let is_ts = |i: usize, j: usize| -> bool {
+        let pur = |c: char| c == 'A' || c == 'G';
+        let pyr = |c: char| c == 'C' || c == 'T' || c == 'U';
+        (pur(letters[i]) && pur(letters[j])) || (pyr(letters[i]) && pyr(letters[j]))
+    };
+    let mut mean = 0.0f64;
+    for i in 0..n { for j in 0..n { if i != j {
+        let rate = pi[j] * if is_ts(i, j) { kappa } else { 1.0 };
+        mean += pi[i] * rate;
+    }}}
+    let inv = if mean > 0.0 { 1.0 / mean } else { 1.0 };
+    let mut q = vec![0.0f64; n * n];
+    for i in 0..n {
+        let mut rowsum = 0.0f64;
+        for j in 0..n { if i != j {
+            let r = pi[j] * (if is_ts(i, j) { kappa } else { 1.0 }) * inv;
+            q[i * n + j] = r;
+            rowsum += r;
+        }}
+        q[i * n + i] = -rowsum;
+    }
+    (q, pi)
+}
+
+/// A3 modelless builder: (alphabet, Q, π, modelless-indel λ/μ/r).  `substModel` + codon/'other'/custom-non-PAML
+/// protein are DEFERRED-BY-NAME.
+fn build_modelless_params(alphabet_spec: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, (f64, f64, f64)), String> {
+    let alphabet = resolve_alphabet(alphabet_spec)?;
+    let (q, pi) = match alphabet_kind(&alphabet) {
+        AlphKind::Dna | AlphKind::Rna => build_nucleotide_q(2.0, &alphabet), // HKY85, κ=2 default, uniform π
+        AlphKind::Protein => {
+            let paml: Vec<String> = evolmoves::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
+            if alphabet != paml {
+                return Err("--alphabet modelless protein init is ported only for the PAML-order 20-aa preset (`--alphabet protein`); a custom non-PAML 20-char alphabet is DEFERRED-BY-NAME".into());
+            }
+            evolmoves::protein_matrices::built_in_matrix("lg")? // LG08, PAML order
+        }
+        AlphKind::Codon =>
+            return Err("--alphabet codon modelless init is not ported — use `-m <codon.json>` (DEFERRED-BY-NAME)".into()),
+        AlphKind::Other =>
+            return Err(format!("--alphabet modelless init for a custom non-standard ('other') alphabet [{} tokens] is DEFERRED-BY-NAME (dna/rna/protein only)", alphabet.len())),
+    };
+    Ok((alphabet, q, pi, (0.01, 0.011, 0.5)))
+}
+
 /// The seed extracted from a C-mixture profile model file (LG+C-style, e.g. lg-c10.json) for the native
 /// `--sample-cmixture` path — the port of TS `mixtureParamsFromRateMatrix` over a loaded BlockyRateMatrix.
 struct CMixtureLoaded {
@@ -1626,7 +1764,7 @@ fn dispatch(cli: Cli) {
             println!("{}", manifest_path.display());
         }
         Cmd::Mcmc {
-            input, output, iterations, seed, model, trace, thinning, burn_in,
+            input, output, iterations, seed, model, alphabet_spec, trace, thinning, burn_in,
             checkpoint, resume, snapshot_interval,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             reattach_attach, reattach_attach_beta,
@@ -1703,7 +1841,16 @@ fn dispatch(cli: Cli) {
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
             // loadModel (TS build-run.ts): a dense model FILE carries its own indel rates (λ/μ/r) + a #163
             // unit-rate-rescaled Q; `model_indel` is Some for such a file, None for built-in / codon / C-mixture.
-            let (alphabet, q, pi, model_indel) = resolve_model_with_rates(&model).unwrap_or_else(|e| die(e));
+            // A3 modelless path (port of TS buildModellessParams): `--alphabet <spec>` with `-m` NOT an explicit
+            // FILE routes to the auto-picked built-in matrix + modelless indel {0.01,0.011,0.5} (TS precedence:
+            // a `-m` FILE wins; otherwise `--alphabet` wins over a `-m` built-in NAME).
+            let (alphabet, q, pi, model_indel) =
+                if alphabet_spec.is_some() && !std::path::Path::new(&model).is_file() {
+                    let (a, q, pi, ind) = build_modelless_params(alphabet_spec.as_deref().unwrap()).unwrap_or_else(|e| die(e));
+                    (a, q, pi, Some(ind))
+                } else {
+                    resolve_model_with_rates(&model).unwrap_or_else(|e| die(e))
+                };
             // §A2 Electric Monk: a fixed, gaps-as-missing alignment — gaps are a fully-ambiguous (missing-data)
             // residue, every leaf present in every column, rectangular (TS build-run.ts fixedAlignmentHistory +
             // decodeResidue gapsAsMissing).  Else the ordinary gaps-as-absent / statistical-alignment parse.
@@ -2577,8 +2724,9 @@ fn dispatch(cli: Cli) {
             // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
             // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
+            let al_fp = alphabet_spec.as_deref().unwrap_or("");
             let run_fp = format!(
-                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
+                "m={model};al={al_fp};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {
