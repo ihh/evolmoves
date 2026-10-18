@@ -54,8 +54,13 @@ frontier-bucket insertion order via parallel-Vec); **I7 init warm-start** (`835d
 `rust/src/fsa/pipeline.rs`, 5/5 byte-for-byte — viterbi-sl [default] + fsa aligners, pre-aligned +
 --newick + error contract; det-math `null_ll` + viterbi double-reversal bugs chased to byte-identity;
 profile-nj aligner + codon/IUPAC init + mixture-representative deferred-by-name, all clean-error).
-Config-independent leaf subcommands are now DONE. **calibrate-weights** in flight (all deps ported:
-run_mcmc_native + trace_diag topology-ESS + mf_build_guide + SimulateHistory). The remaining tail:
+Config-independent leaf subcommands are now DONE. **★ runner move-weight wiring** (`610f23fb`,
+NativeRunConfig +7 fields: w_nni/w_nni_align/subtree_expansion_prob/w_prune_graft_align/w_slice_branch/
+w_slide_node/w_slide_node_align + 7 clap flags; native `mcmc` can now run nni/nniAlign/SPRA/slice/slide +
+`--expansion-prob` — a core-faithfulness gap closed; gate native-cli-move-weights 3/3, parity byte-neutral).
+**★ calibrate-weights** (`6d452694`, `rust/src/calibrate_weights.rs`, native==TS CLI 4/4 — reference +
+`--simulate` [RNG-order] ranked table + `--emit-weights` JSON; classWeights `w_i=m_i·C_class`; seed-paired
+grid; modelless `--alphabet` default deferred-by-name). The remaining tail:
 the MANIFEST/VALIDATION subsystem (import [BEAST XML + validateComposition + buildRunManifest] +
 launch [manifest consume]) + the betaPower cluster (marginal-likelihood / I2 replica, risky, last) +
 small completeness (profile-nj, codon-init, B6 multifurcation reject).
@@ -866,10 +871,25 @@ separately decide the web app trails.)
 Before starting the Phase-2 perf re-baseline (which mutates the ported files and would make a later merge a
 much bigger conflict), bring the port branch current with upstream. **This pulls forward what `rust-port.md`
 currently files as Phase 3 ("catch up to `main`") — do it at the Phase-1→Phase-2 boundary instead.**
-- **State (2026-09-29):** branch `rust-port-p0-kernel-gaps` is **27 commits behind / 155 ahead** of
-  `origin/main`. Upstream since the last sync: distributed-MC³ design proposals (docs), CI timeout bump, the
-  #38–#54 issue sweep + fixes (#39 resume, #40 Electric-Monk rows, #44 WASM-build docs, #45 path-collision),
-  PR #61/#62 merges.
+- **State (2026-09-29; re-checked 2026-10-17):** branch `rust-port-p0-kernel-gaps` is **27 commits behind /
+  365 ahead** of `origin/main` (merge-base 2026-09-26; the upstream delta is UNCHANGED — origin/main has not
+  advanced since 2026-09-29, only the port branch grew 155→365). Upstream: distributed-MC³ design proposals
+  (docs), CI timeout bump, the #38–#54 issue sweep + fixes (#39 resume, #40 Electric-Monk rows, #44 WASM-build
+  docs, #45 path-collision), PR #61/#62 merges.
+- **★ The reconcile is RE-PORT + RE-BASELINE, not a text merge — and several upstream fixes OVERLAP paths
+  already ported (2026-10-17):** the 27 commits are a TS CORRECTNESS/hardening sweep. Because the port's
+  contract is bit-identical-to-the-TS-reference, every upstream fix that changes a TS code path I have ALREADY
+  ported means my Rust currently reproduces the PRE-FIX (buggy) TS — so at the gate each such fix must be
+  carried INTO the Rust engine + its parity gates re-baselined (a git merge only resolves the TS files). Known
+  overlaps with session-2 ports: **#46** posterior-predictive "simulate from each draw's SAMPLED params" (my pp
+  port simulates from the draw's history as serialized — verify it already matches #46's intent or re-align);
+  **#48** logGapProb underflow → NaN SPR/SPRA Hastings (a KERNEL fix — shifts goldens + the move-weight chains I
+  just wired); **#43** branch-site-ω column-cache crash after a column-changing realign; **#38** `init --newick`
+  map input seqs to tree leaves BY NAME; **#41** init preserve ambiguity codes (my init deferred IUPAC — this is
+  the TS side of that); **#42** BEAST calendar tip dates + **#52/#54** import refusals (feed the not-yet-ported
+  `import`); **#47** score-msa residue-identity check; **#50** IUPAC-ambiguous DNA auto-detect; **#39** resume
+  trace continuation (my I3 resume is a base-TKF92 skeleton). Triage each at the gate: re-port into Rust +
+  re-baseline, OR confirm the port already reproduces the fixed behavior.
 - **Open PRs:** **#64** "Separate engine, GPU and statistical validation fixes from #58" (`fix/issue-54-engine`)
   — the split-out ENGINE half of #58; per the plan this needs closer review + **check with Ian before merging**.
   **#58** "Repair CLI/browser inputs and run lifecycle" (`fix/issue-54-interface-sweep`) — CLI/interface, not the
