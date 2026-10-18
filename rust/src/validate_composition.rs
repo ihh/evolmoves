@@ -1,0 +1,148 @@
+//! N4 (plugin descriptor data) + N6 (composition validation) for the native `mcmc` run path.
+//!
+//! The native `mcmc` rejects invalid plugin COMPOSITIONS exactly as the TS `mcmc` CLI does.  The TS
+//! mcmc path does NOT call the manifest-builder `validateComposition` (that is the launch/import path,
+//! ported later) — it runs the OPTS-LEVEL checks, in this order:
+//!   1. `selectTreePrior` (ts/timetree/tree-prior-registry.ts): > 1 active tree prior ⇒
+//!      `Error: <flags> both own the tree prior; choose one.`
+//!   2. `checkFactorExclusivity` (ts/factor-registry.ts):
+//!      - > 1 substitution-factor owner ⇒ `Error: <cliFlags ' / '> each own the substitution-felsenstein
+//!        likelihood factor; choose one.`
+//!      - > 1 indel-factor owner ⇒ `… each own the indel-pairhmm likelihood factor; choose one.`
+//!      - `--electric-monk` + `--sample-indel` ⇒ the drop-`--sample-indel` message.
+//!   3. `findDeclaredOptsConflict` (ts/plugin-registry.ts): a `conflictsWith` owner active together with
+//!      a conflict target (gamma-rate-mixture / invariable-sites) ⇒
+//!      `Error: <a.cliFlag> and <b.cliFlag> are mutually exclusive (distinct substitution sub-models); choose one.`
+//!
+//! The joined owner lists preserve factorPluginRegistry / treePriorRegistry order (TS `.filter` is
+//! order-preserving), so the message text is byte-identical.  The `Error:`-vs-`evolmoves:` CLI prefix
+//! differs by tier (pre-existing); the message CONTENT matches.
+//!
+//! The manifest-path-only checks (alphabet-mismatch / requiresGroup clock-needs-dated-prior /
+//! requiresInput dates) are NOT run by the TS mcmc CLI, so they are NOT added here (adding them would
+//! diverge — reject where TS mcmc accepts).  They ride with the launch/import port (which does call
+//! the full validateComposition).  DEFERRED-BY-NAME.
+
+/// One active-plugin CLI flag the native mcmc can set, with its factor ownership + conflict metadata.
+/// Order within [`SUBSTITUTION_OWNERS`] / [`INDEL_OWNERS`] mirrors `factorPluginRegistry`; within
+/// [`TREE_PRIORS`] mirrors `treePriorRegistry` — so a joined violation message matches TS exactly.
+pub struct OwnerDesc {
+    pub cli_flag: &'static str,
+    /// whether this owner declares `conflictsWith: ['gamma-rate-mixture', 'invariable-sites']`.
+    pub conflicts_gamma_invariable: bool,
+}
+
+/// Substitution-felsenstein factor owners (ownsSubstitution), in factorPluginRegistry order.
+pub const SUBSTITUTION_OWNERS: &[OwnerDesc] = &[
+    OwnerDesc { cli_flag: "--gtr", conflicts_gamma_invariable: false },
+    OwnerDesc { cli_flag: "--sample-cmixture", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-gy-omega", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-site-omega", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-raser", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-raser-persite", conflicts_gamma_invariable: false },
+    OwnerDesc { cli_flag: "--branch-omega", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--branch-site-omega", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-mutsel", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-mutsel-sites", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--partition", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-cat", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--mixdom", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-mixdom", conflicts_gamma_invariable: true },
+];
+
+/// Indel-pairhmm factor owners (ownsIndel), in factorPluginRegistry order (mixdom/sample-mixdom own
+/// BOTH factors; electric-monk/mixfrag/sample-mixfrag own only indel).
+pub const INDEL_OWNERS: &[&str] = &[
+    "--mixdom", "--sample-mixdom", "--electric-monk", "--mixfrag", "--sample-mixfrag",
+];
+
+/// Tree priors (exclusiveGroup 'tree-prior'), in treePriorRegistry order.
+pub const TREE_PRIORS: &[&str] = &[
+    "--yule", "--birth-death", "--growth-coalescent-exp", "--growth-coalescent-logistic", "--fbd",
+    "--bdsky", "--bdsir", "--phydyn", "--epiinf", "--bdmm", "--masco", "--seir-phydyn",
+];
+
+/// The active-plugin selection for the native mcmc run — which flags are set.
+#[derive(Default)]
+pub struct ActiveComposition {
+    /// CLI flags of ACTIVE substitution owners, in SUBSTITUTION_OWNERS order.
+    pub sub_owners: Vec<&'static str>,
+    /// CLI flags of ACTIVE indel owners, in INDEL_OWNERS order.
+    pub indel_owners: Vec<&'static str>,
+    /// CLI flags of ACTIVE tree priors, in TREE_PRIORS order.
+    pub tree_priors: Vec<&'static str>,
+    /// `--gamma K` (K≥2) active.
+    pub gamma: bool,
+    /// `--invariable` active.
+    pub invariable: bool,
+    pub electric_monk: bool,
+    pub sample_indel: bool,
+}
+
+impl ActiveComposition {
+    /// (M1) The TS `selectTreePrior` two-prior check + `checkFactorExclusivity` (3 sub-checks) +
+    /// `findDeclaredOptsConflict`, in the TS mcmc order.  Returns the first violation message
+    /// (content byte-identical to TS), or Ok(()).
+    pub fn check(&self) -> Result<(), String> {
+        // 1. selectTreePrior: > 1 tree prior.
+        if self.tree_priors.len() > 1 {
+            return Err(format!("{} both own the tree prior; choose one.", self.tree_priors.join(" and ")));
+        }
+        // 2a. checkFactorExclusivity: > 1 substitution-factor owner.
+        if self.sub_owners.len() > 1 {
+            return Err(format!(
+                "{} each own the substitution-felsenstein likelihood factor; choose one.",
+                self.sub_owners.join(" / ")
+            ));
+        }
+        // 2b. > 1 indel-factor owner.
+        if self.indel_owners.len() > 1 {
+            return Err(format!(
+                "{} each own the indel-pairhmm likelihood factor; choose one.",
+                self.indel_owners.join(" / ")
+            ));
+        }
+        // 2c. --electric-monk turns the indel model off ⇒ no rates to sample.
+        if self.electric_monk && self.sample_indel {
+            return Err("--electric-monk turns the indel model off, so there are no indel rates to sample; drop --sample-indel.".to_string());
+        }
+        // 3. findDeclaredOptsConflict: a conflictsWith owner active together with gamma / invariable.
+        //    TS iterates the conflicting owners in registry order; each lists ['gamma-rate-mixture',
+        //    'invariable-sites'] (that order), returning the first [a,b].  So for a given owner, gamma
+        //    (--gamma) is reported before invariable (--invariable).
+        for d in SUBSTITUTION_OWNERS.iter().filter(|d| d.conflicts_gamma_invariable && self.sub_owners.contains(&d.cli_flag)) {
+            if self.gamma {
+                return Err(format!("{} and --gamma are mutually exclusive (distinct substitution sub-models); choose one.", d.cli_flag));
+            }
+            if self.invariable {
+                return Err(format!("{} and --invariable are mutually exclusive (distinct substitution sub-models); choose one.", d.cli_flag));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn two_sub_owners_rejected() {
+        let a = ActiveComposition { sub_owners: vec!["--gtr", "--sample-cat"], ..Default::default() };
+        assert!(a.check().unwrap_err().contains("each own the substitution-felsenstein likelihood factor"));
+    }
+    #[test]
+    fn two_tree_priors_rejected() {
+        let a = ActiveComposition { tree_priors: vec!["--yule", "--birth-death"], ..Default::default() };
+        assert_eq!(a.check().unwrap_err(), "--yule and --birth-death both own the tree prior; choose one.");
+    }
+    #[test]
+    fn conflicts_with_gamma() {
+        let a = ActiveComposition { sub_owners: vec!["--sample-cat"], gamma: true, ..Default::default() };
+        assert_eq!(a.check().unwrap_err(), "--sample-cat and --gamma are mutually exclusive (distinct substitution sub-models); choose one.");
+    }
+    #[test]
+    fn valid_single_owner_ok() {
+        let a = ActiveComposition { sub_owners: vec!["--gtr"], gamma: true, ..Default::default() };
+        assert!(a.check().is_ok());
+    }
+}

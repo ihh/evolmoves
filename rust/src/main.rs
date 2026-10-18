@@ -1460,20 +1460,58 @@ fn main() {
             let branch_omega_on = branch_omega.is_some();
             let bso_on = branch_site_omega.is_some();
             let partition_on = partition.is_some();
+            // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
+            // (rust/src/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
+            // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
+            // electric-monk×sample-indel) + findDeclaredOptsConflict (owner × --gamma/--invariable) —
+            // with BYTE-IDENTICAL message CONTENT (the Error:/evolmoves: prefix differs by tier).
+            // Replaces the earlier ad-hoc per-flag refusals (whose messages diverged from TS).  The
+            // full manifest-builder validateComposition (alphabet-mismatch / requiresGroup clock-needs-
+            // dated / requiresInput dates) is the launch/import path — DEFERRED-BY-NAME to that port.
+            {
+                use evolmoves::validate_composition::ActiveComposition;
+                let mut c = ActiveComposition::default();
+                if gtr { c.sub_owners.push("--gtr"); }
+                if sample_cmixture { c.sub_owners.push("--sample-cmixture"); }
+                if sample_gy_omega { c.sub_owners.push("--sample-gy-omega"); }
+                if sample_site_omega { c.sub_owners.push("--sample-site-omega"); }
+                if sample_raser { c.sub_owners.push("--sample-raser"); }
+                if branch_omega_on { c.sub_owners.push("--branch-omega"); }
+                if bso_on { c.sub_owners.push("--branch-site-omega"); }
+                if sample_mutsel { c.sub_owners.push("--sample-mutsel"); }
+                if mss_on { c.sub_owners.push("--sample-mutsel-sites"); }
+                if partition_on { c.sub_owners.push("--partition"); }
+                if sample_cat { c.sub_owners.push("--sample-cat"); }
+                if mixdom { c.sub_owners.push("--mixdom"); }
+                if sample_mixdom { c.sub_owners.push("--sample-mixdom"); }
+                if mixdom { c.indel_owners.push("--mixdom"); }
+                if sample_mixdom { c.indel_owners.push("--sample-mixdom"); }
+                if electric_monk { c.indel_owners.push("--electric-monk"); }
+                if mixfrag.is_some() { c.indel_owners.push("--mixfrag"); }
+                if sample_mixfrag.is_some() { c.indel_owners.push("--sample-mixfrag"); }
+                if yule { c.tree_priors.push("--yule"); }
+                if birth_death { c.tree_priors.push("--birth-death"); }
+                if growth_coalescent_exp { c.tree_priors.push("--growth-coalescent-exp"); }
+                if growth_coalescent_logistic { c.tree_priors.push("--growth-coalescent-logistic"); }
+                if fbd { c.tree_priors.push("--fbd"); }
+                if bdsky { c.tree_priors.push("--bdsky"); }
+                if bdsir { c.tree_priors.push("--bdsir"); }
+                if phydyn { c.tree_priors.push("--phydyn"); }
+                if epiinf { c.tree_priors.push("--epiinf"); }
+                if bdmm { c.tree_priors.push("--bdmm"); }
+                if masco { c.tree_priors.push("--masco"); }
+                if seir_phydyn { c.tree_priors.push("--seir-phydyn"); }
+                c.gamma = has_gamma;
+                c.invariable = invariable;
+                c.electric_monk = electric_monk;
+                c.sample_indel = sample_indel;
+                c.check().unwrap_or_else(|e| die(e));
+            }
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
             // (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒ satisfy codon-factor too.)
             if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat && !sample_cmixture {
                 die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
                      --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
-            }
-            // Substitution-OWNER exclusivity (the engine asserts n_sub_owners ≤ 1 — reject cleanly, not a panic).
-            if [gtr, sample_gy_omega, sample_raser, sample_mutsel, sample_site_omega, mss_on, branch_omega_on, bso_on, partition_on, sample_cat, sample_cmixture, mixdom || sample_mixdom].iter().filter(|&&b| b).count() > 1 {
-                die("at most one substitution owner (--gtr / --sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture / --mixdom) may be set (MixDom owns BOTH the substitution AND indel factors)".into());
-            }
-            // The override owners (gy94/raser/mutsel/site-ω/mutsel-sites/branch-ω/branch-site-ω/partition/CAT/
-            // C-mixture) carry their own class structure ⇒ incompatible with +Γ/+I.  GTR folds +Γ/+I.
-            if (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom) && (has_gamma || invariable) {
-                die("--sample-gy-omega / --sample-raser / --sample-mutsel / --sample-site-omega / --sample-mutsel-sites / --branch-omega / --branch-site-omega / --partition / --sample-cat / --sample-cmixture / --mixdom carry their own class structure — incompatible with --gamma / --invariable".into());
             }
             // §A2 Electric-Monk gaps-as-missing uses a SINGLE-CLASS wildcard obs-table (idx A → {0..A-1},
             // aug_dim=A).  A rate mixture (+Γ/+I) or any multi-class substitution owner needs the C·A

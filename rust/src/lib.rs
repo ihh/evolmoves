@@ -72,6 +72,7 @@ pub mod submat;
 pub mod tkf92;
 pub mod trace_diag;
 pub mod tree;
+pub mod validate_composition;
 
 #[cfg(feature = "wasm")]
 pub mod wasm_api;
