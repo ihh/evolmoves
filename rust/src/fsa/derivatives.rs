@@ -206,19 +206,23 @@ pub fn tau_objective_derivs(
     qsub_rows: &[Vec<Real>],
     n: &[[Real; 5]; 5],
     w_rows: &[Vec<Real>],
+    use_indels: bool,
 ) -> (Real, Real, Real, Real) {
-    let cm = chi_and_derivs(lambda, mu, r, tau);
+    // --- transition (indel) term; dropped in the substitution-only objective (TS `useIndels=false`) ---
     let mut t1 = 0.0;
     let mut t2 = 0.0;
-    for i in 0..5 {
-        for j in 0..5 {
-            let nij = n[i][j];
-            if nij == 0.0 { continue; }
-            let cij = cm.chi[i][j];
-            if cij <= 0.0 { continue; }
-            let ratio = cm.chi1[i][j] / cij;
-            t1 += nij * ratio;
-            t2 += nij * (cm.chi2[i][j] / cij - ratio * ratio);
+    if use_indels {
+        let cm = chi_and_derivs(lambda, mu, r, tau);
+        for i in 0..5 {
+            for j in 0..5 {
+                let nij = n[i][j];
+                if nij == 0.0 { continue; }
+                let cij = cm.chi[i][j];
+                if cij <= 0.0 { continue; }
+                let ratio = cm.chi1[i][j] / cij;
+                t1 += nij * ratio;
+                t2 += nij * (cm.chi2[i][j] / cij - ratio * ratio);
+            }
         }
     }
     // Emission term: needs P = exp(Q τ), Q·P, Q²·P
@@ -254,16 +258,19 @@ pub fn tau_objective_value(
     pi: &[Real],
     n: &[[Real; 5]; 5],
     w_rows: &[Vec<Real>],
+    use_indels: bool,
 ) -> Real {
-    let cm = chi_and_derivs(lambda, mu, r, tau);
     let mut t_term = 0.0;
-    for i in 0..5 {
-        for j in 0..5 {
-            let nij = n[i][j];
-            if nij == 0.0 { continue; }
-            let cij = cm.chi[i][j];
-            if cij <= 0.0 { continue; }
-            t_term += nij * cij.dln();
+    if use_indels {
+        let cm = chi_and_derivs(lambda, mu, r, tau);
+        for i in 0..5 {
+            for j in 0..5 {
+                let nij = n[i][j];
+                if nij == 0.0 { continue; }
+                let cij = cm.chi[i][j];
+                if cij <= 0.0 { continue; }
+                t_term += nij * cij.dln();
+            }
         }
     }
     let p = expm_q_tau(qsub_rows, tau);
@@ -333,10 +340,10 @@ mod tests {
         ];
         // dQ/dτ via FD on value
         let h = 1e-6;
-        let v0 = tau_objective_value(lambda, mu, r, tau - h, &q_rows, &pi, &n, &w_rows);
-        let v1 = tau_objective_value(lambda, mu, r, tau + h, &q_rows, &pi, &n, &w_rows);
+        let v0 = tau_objective_value(lambda, mu, r, tau - h, &q_rows, &pi, &n, &w_rows, true);
+        let v1 = tau_objective_value(lambda, mu, r, tau + h, &q_rows, &pi, &n, &w_rows, true);
         let fd = (v1 - v0) / (2.0 * h);
-        let (q1, _q2, _gl, _hl) = tau_objective_derivs(lambda, mu, r, tau, &q_rows, &n, &w_rows);
+        let (q1, _q2, _gl, _hl) = tau_objective_derivs(lambda, mu, r, tau, &q_rows, &n, &w_rows, true);
         assert!((q1 - fd).abs() < 1e-7, "Q1 vs FD: {} vs {}", q1, fd);
     }
 

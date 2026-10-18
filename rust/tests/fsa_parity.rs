@@ -120,14 +120,14 @@ fn run_derivatives(case: &str) {
 
     // grad + Hessian
     let (q1, q2, g_log, h_log) = tau_objective_derivs(
-        lambda, mu, r, tau, &qsub, &n_in, &w_in,
+        lambda, mu, r, tau, &qsub, &n_in, &w_in, true,
     );
     assert_close(q1,    o["Q1"].as_f64().unwrap(),    ATOL, &format!("{}: Q1", case));
     assert_close(q2,    o["Q2"].as_f64().unwrap(),    ATOL, &format!("{}: Q2", case));
     assert_close(g_log, o["gLog"].as_f64().unwrap(),  ATOL, &format!("{}: gLog", case));
     assert_close(h_log, o["hLog"].as_f64().unwrap(),  ATOL, &format!("{}: hLog", case));
 
-    let qval = tau_objective_value(lambda, mu, r, tau, &qsub, &pi, &n_in, &w_in);
+    let qval = tau_objective_value(lambda, mu, r, tau, &qsub, &pi, &n_in, &w_in, true);
     assert_close(qval, o["Qval"].as_f64().unwrap(), ATOL, &format!("{}: Qval", case));
 }
 
@@ -151,7 +151,7 @@ fn run_newton(case: &str) {
     let n_in: [[f64; 5]; 5] = parse_2d_5x5(&i["N"]);
     let w_in: Vec<Vec<f64>> = parse_2d_f64(&i["W"]);
 
-    let res = newton_on_log_tau(lambda, mu, r, tau_init, &qsub, &n_in, &w_in, n_iters);
+    let res = newton_on_log_tau(lambda, mu, r, tau_init, &qsub, &n_in, &w_in, n_iters, true);
     assert_close(res.tau, o["tau"].as_f64().unwrap(), ATOL_NR, &format!("{}: tau", case));
     let ts_steps: Vec<f64> = o["steps"].as_array().unwrap().iter().map(parse_sentinel).collect();
     assert_eq!(res.steps.len(), ts_steps.len(), "{}: steps len", case);
@@ -274,7 +274,7 @@ fn run_distance(case: &str) {
         .map(|row| row.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect())
         .collect();
 
-    let res = distances_from_msa(&sequences, &col_assign, n_cols, lambda, mu, r, &qsub, &pi, 1.0, 5);
+    let res = distances_from_msa(&sequences, &col_assign, n_cols, lambda, mu, r, &qsub, &pi, 1.0, 5, true, 0, 0.0);
     let ts_d = parse_2d_f64(&o["d"]);
     for i_ in 0..ts_d.len() {
         for j_ in 0..ts_d.len() {

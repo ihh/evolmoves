@@ -37,7 +37,7 @@ pub fn pair_posteriors(
 
     // NR on log(τ)
     let nr = newton_on_log_tau(
-        lambda, mu, r, tau_init, qsub_rows, &fb1.n, &fb1.w, n_newton_iters,
+        lambda, mu, r, tau_init, qsub_rows, &fb1.n, &fb1.w, n_newton_iters, true,
     );
 
     // Pass #2 at τ*.  When top_k_factor is set, keep the top ceil(k·L·lnL) match

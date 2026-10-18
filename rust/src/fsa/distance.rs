@@ -22,6 +22,14 @@ pub struct DistanceMatrix {
 ///
 /// `col_assignments[i][k]` is the column index for residue k (0-indexed) of
 /// sequence i; columns 0..n_cols−1.
+/// TS `DEFAULT_MIN_ALIGNED_SITES` / `DEFAULT_FALLBACK_DISTANCE` (`ts/fsa/distance.ts`): a pair with
+/// fewer than 3 matched (both-residue) columns has too little substitution signal, so its ML τ is
+/// replaced by the far-apart fallback 10.0.  The joint warm-start wasm path passes `min_aligned_sites=0`
+/// (fallback disabled — the fallback is applied TS-side in `fsa-wasm.ts`), whereas the model-finder guide
+/// uses these defaults.
+pub const DEFAULT_MIN_ALIGNED_SITES: usize = 3;
+pub const DEFAULT_FALLBACK_DISTANCE: Real = 10.0;
+
 pub fn distances_from_msa(
     sequences: &[Vec<u32>],
     col_assignments: &[Vec<u32>],
@@ -31,6 +39,9 @@ pub fn distances_from_msa(
     pi: &[Real],
     tau_init: Real,
     n_newton_iters: usize,
+    use_indels: bool,
+    min_aligned_sites: usize,
+    fallback_distance: Real,
 ) -> DistanceMatrix {
     let n = sequences.len();
     let a_size = pi.len();
@@ -49,18 +60,24 @@ pub fn distances_from_msa(
 
     for i in 0..n {
         for j in (i + 1)..n {
-            let (n_counts, w_counts) = pair_counts_from_msa(
+            let (n_counts, w_counts, matched) = pair_counts_from_msa(
                 &sequences[i], &sequences[j],
                 &col_to_res[i], &col_to_res[j],
                 n_cols, a_size,
             );
-            let nr = newton_on_log_tau(
-                lambda, mu, r, tau_init, qsub_rows, &n_counts, &w_counts, n_newton_iters,
-            );
-            d[i][j] = nr.tau;
-            d[j][i] = nr.tau;
-            q_star[i][j] = nr.tau;
-            q_star[j][i] = nr.tau;
+            // Sparse-overlap fallback (TS `distancesFromMSA`): below `min_aligned_sites` matched columns,
+            // the ML estimate is untrusted → `fallback_distance`.  `min_aligned_sites == 0` disables it.
+            let tau = if min_aligned_sites > 0 && matched < min_aligned_sites {
+                fallback_distance
+            } else {
+                newton_on_log_tau(
+                    lambda, mu, r, tau_init, qsub_rows, &n_counts, &w_counts, n_newton_iters, use_indels,
+                ).tau
+            };
+            d[i][j] = tau;
+            d[j][i] = tau;
+            q_star[i][j] = tau;
+            q_star[j][i] = tau;
         }
     }
     DistanceMatrix { d, q_star }
@@ -71,9 +88,10 @@ fn pair_counts_from_msa(
     x_col_to_res: &FxHashMap<u32, usize>,
     y_col_to_res: &FxHashMap<u32, usize>,
     n_cols: u32, a_size: usize,
-) -> ([[Real; 5]; 5], Vec<Vec<Real>>) {
+) -> ([[Real; 5]; 5], Vec<Vec<Real>>, usize) {
     let mut n = [[0.0; 5]; 5];
     let mut w = vec![vec![0.0_f64; a_size]; a_size];
+    let mut matched = 0usize;
     let mut prev = S;
     for c in 0..n_cols {
         let ki = x_col_to_res.get(&c).copied();
@@ -81,6 +99,7 @@ fn pair_counts_from_msa(
         let cur = match (ki, kj) {
             (Some(ki), Some(kj)) => {
                 w[x_seq[ki] as usize][y_seq[kj] as usize] += 1.0;
+                matched += 1;
                 M
             }
             (Some(_), None) => D,
@@ -91,7 +110,7 @@ fn pair_counts_from_msa(
         prev = cur;
     }
     n[prev][E] += 1.0;
-    (n, w)
+    (n, w, matched)
 }
 
 #[cfg(test)]
@@ -106,7 +125,7 @@ mod tests {
         let col = vec![vec![0u32, 1, 2, 3], vec![0u32, 1, 2, 3]];
         let q_rows = vec![vec![-1.0, 1.0], vec![1.0, -1.0]];
         let pi = vec![0.5, 0.5];
-        let res = distances_from_msa(&seqs, &col, 4, 0.03, 0.032, 0.65, &q_rows, &pi, 1.0, 5);
+        let res = distances_from_msa(&seqs, &col, 4, 0.03, 0.032, 0.65, &q_rows, &pi, 1.0, 5, true, 0, 0.0);
         assert!(res.d[0][1] > 0.0);
         assert!(res.d[0][1].is_finite());
         assert!(res.d[0][1] <= crate::fsa::newton::TAU_MAX);

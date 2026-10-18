@@ -27,13 +27,14 @@ pub fn newton_on_log_tau(
     n: &[[Real; 5]; 5],
     w_rows: &[Vec<Real>],
     n_iters: usize,
+    use_indels: bool,
 ) -> NewtonResult {
     let mut u = tau_init.dln();
     let mut steps = Vec::with_capacity(n_iters);
     for _ in 0..n_iters {
         let tau = u.dexp();
         let (_q1, _q2, g_log, h_log) = tau_objective_derivs(
-            lambda, mu, r, tau, qsub_rows, n, w_rows,
+            lambda, mu, r, tau, qsub_rows, n, w_rows, use_indels,
         );
         let safe = if h_log.abs() > HESSIAN_FLOOR { -h_log } else { 1.0 };
         let mut step = g_log / safe;
@@ -72,7 +73,7 @@ mod tests {
             vec![3.0, 1.0],
             vec![1.0, 3.0],
         ];
-        let result = newton_on_log_tau(lambda, mu, r, 1.0, &q_rows, &n, &w_rows, 5);
+        let result = newton_on_log_tau(lambda, mu, r, 1.0, &q_rows, &n, &w_rows, 5, true);
         assert!(result.tau > TAU_MIN);
         assert!(result.tau < TAU_MAX);
         assert_eq!(result.steps.len(), 5);

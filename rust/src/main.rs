@@ -901,6 +901,39 @@ enum Cmd {
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
     },
+    /// Rank a menu of substitution models + rate schemes for a FIXED alignment by AIC/AICc/BIC (F2.7).
+    ModelFinder {
+        /// Input alignment (FASTA or Stockholm); treated as fixed.
+        #[arg(short = 'i', long = "input")]
+        input: String,
+        /// Information criterion: aic | aicc | bic (default bic).
+        #[arg(long = "ic", default_value = "bic")]
+        ic: String,
+        /// Comma-separated base-model menu (nucleotide: JC69,K80,HKY85,GTR; amino-acid: LG,WAG,JTT,Dayhoff).
+        #[arg(long = "models")]
+        models: Option<String>,
+        /// Comma-separated rate schemes: base (no suffix), +G, +I, +I+G.
+        #[arg(long = "schemes")]
+        schemes: Option<String>,
+        /// Force the alphabet class: nucleotide | amino-acid (default: auto-detect).
+        #[arg(long = "seq-type")]
+        seq_type: Option<String>,
+        /// Discretised-gamma rate categories for +G schemes.
+        #[arg(long = "gamma-categories", default_value_t = 4)]
+        gamma_categories: usize,
+        /// Select a best model+scheme PER partition ('codon' or '1-500:a,501-900:b').
+        #[arg(long = "partition")]
+        partition: Option<String>,
+        /// Write the winning model as a JSON hint to this file.
+        #[arg(long = "emit-model")]
+        emit_model: Option<String>,
+        /// Emit the ranked table as TSV instead of the formatted report.
+        #[arg(long = "tsv", default_value_t = false)]
+        tsv: bool,
+        /// Suppress progress output.
+        #[arg(short = 'q', long = "quiet", default_value_t = false)]
+        quiet: bool,
+    },
 }
 
 /// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
@@ -2251,6 +2284,86 @@ fn main() {
                 print!("{}\n", result.rooted_newick);
                 if !quiet {
                     eprint!("\n--- per-clade support ---\n{}", result.clades_tsv);
+                }
+            }
+        }
+        Cmd::ModelFinder { input, ic, models, schemes, seq_type, gamma_categories, partition, emit_model, tsv, quiet } => {
+            use evolmoves::model_finder::{
+                model_finder, model_finder_partitioned, render_model_finder_table, render_model_finder_tsv,
+                render_partitioned, render_partitioned_tsv, winner_hint_json, partitioned_winner_hint_json,
+                Ic, ModelFinderOptions, SeqType,
+            };
+            if !std::path::Path::new(&input).exists() {
+                eprintln!("Error: alignment not found: {input}");
+                exit(1);
+            }
+            let text = fs::read_to_string(&input)
+                .unwrap_or_else(|e| { eprintln!("Error: read {input}: {e}"); exit(1) });
+            let rows = evolmoves::msa_score::parse_gapped_msa(&text);
+            if rows.len() < 3 {
+                eprintln!("Error: need at least 3 sequences to fit a tree (got {}).", rows.len());
+                exit(1);
+            }
+            let ic_parsed = Ic::parse(&ic).unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            let models_parsed: Option<Vec<String>> = models.as_ref().map(|s| {
+                s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+            });
+            // Rate schemes: 'base'|'none'|'-' → the no-suffix model.
+            let schemes_parsed: Option<Vec<String>> = schemes.as_ref().map(|s| {
+                s.split(',')
+                    .map(|t| {
+                        let t = t.trim();
+                        if t == "base" || t == "none" || t == "-" { String::new() } else { t.to_string() }
+                    })
+                    .collect()
+            });
+            let seq_type_parsed: Option<SeqType> = match seq_type.as_deref() {
+                None => None,
+                Some(s) => Some(SeqType::parse(s).unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) })),
+            };
+            let opts = ModelFinderOptions {
+                models: models_parsed,
+                rate_schemes: schemes_parsed,
+                ic: ic_parsed,
+                seq_type: seq_type_parsed,
+                gamma_categories: Some(gamma_categories),
+            };
+
+            if let Some(spec) = partition.as_ref() {
+                if !quiet {
+                    eprintln!("Fitting model menu PER partition on {} sequences (this can take a while)...", rows.len());
+                }
+                let pres = model_finder_partitioned(&rows, spec, &opts)
+                    .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+                if tsv {
+                    print!("{}", render_partitioned_tsv(&pres));
+                } else {
+                    print!("{}", render_partitioned(&pres));
+                }
+                if let Some(file) = emit_model.as_ref() {
+                    fs::write(file, partitioned_winner_hint_json(&pres))
+                        .unwrap_or_else(|e| { eprintln!("Error: write {file}: {e}"); exit(1) });
+                    if !quiet {
+                        eprintln!("Per-partition winner hints written to {file}");
+                    }
+                }
+                return;
+            }
+
+            if !quiet {
+                eprintln!("Fitting model menu on {} sequences (this can take a while)...", rows.len());
+            }
+            let res = model_finder(&rows, &opts).unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            if tsv {
+                print!("{}", render_model_finder_tsv(&res));
+            } else {
+                print!("{}", render_model_finder_table(&res));
+            }
+            if let Some(file) = emit_model.as_ref() {
+                fs::write(file, winner_hint_json(&res))
+                    .unwrap_or_else(|e| { eprintln!("Error: write {file}: {e}"); exit(1) });
+                if !quiet {
+                    eprintln!("Winner hint written to {file}");
                 }
             }
         }

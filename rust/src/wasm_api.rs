@@ -3333,7 +3333,7 @@ pub fn fsa_newton_log_tau_wasm(
         Some(w) => w,
         None => return f64::NAN,
     };
-    newton_on_log_tau(lambda, mu, r, tau_init, &qsub, &n, &w, n_iters).tau
+    newton_on_log_tau(lambda, mu, r, tau_init, &qsub, &n, &w, n_iters, true).tau
 }
 
 /// Distances from MSA: returns a flat `Float64Array` of length `n_seqs²`,
@@ -3381,6 +3381,9 @@ pub fn fsa_distances_from_msa_wasm(
     let res = distances_from_msa(
         &sequences, &col_assignments, n_cols,
         lambda, mu, r, &qsub, pi, tau_init, n_newton_iters,
+        // Joint (indel+subst) kernel, NO sparse-overlap fallback — the warm-start wasm path applies the
+        // matched-count fallback TS-side (fsa-wasm.ts); byte-identical to the pre-use_indels behavior.
+        true, 0, 0.0,
     );
     let mut out = vec![0.0_f64; n_seqs * n_seqs];
     for i in 0..n_seqs {

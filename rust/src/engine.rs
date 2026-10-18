@@ -8331,6 +8331,265 @@ pub fn engine_rate4site(
     out
 }
 
+// ============================================================================
+// Model-finder guide tree + per-column peel (F2.7) — engine-internal API.
+//
+// The model-finder sweep (`crate::model_finder`) fits a menu of substitution models × rate schemes on
+// ONE shared BioNJ guide tree.  Building the guide + peeling per column needs the private `History` /
+// `build_msa` / `build_felsenstein_params` / `subtree_root` machinery, so the guide context + the
+// per-column log-sub readout live here; the pure orchestration (menu, golden-section, IC, render) is in
+// `model_finder.rs`.  Port of `ts/fsa/bionj-history.ts bionjHistoryFromAlignedMSA` (assembly) + the
+// model-finder `perColumnLogSub` / `constantColumnTable` / `msaColInputColumn` helpers.
+// ============================================================================
+
+/// `MIN_WARMSTART_BRANCH_LENGTH` — the BioNJ guide-tree branch-length floor (`ts/fsa/bionj-history.ts`).
+const MF_MIN_WARMSTART_BRANCH_LENGTH: f64 = 1e-3;
+
+/// Postorder (children-before-parent) traversal collecting INTERNAL nodes only — port of the
+/// `postorderInternal` used in `bionjHistoryFromAlignedMSA`.  `dir_max` is the directed topology rooted at
+/// the MAX-id root (the assembly root, matching TS `Children(n, tree, root=max)`).
+fn mf_postorder_internal(dir_max: &crate::tree::Directed, root: Node, leaves: &FxHashSet<Node>) -> Vec<Node> {
+    fn dfs(
+        n: Node, dir: &crate::tree::Directed, leaves: &FxHashSet<Node>,
+        visited: &mut FxHashSet<Node>, order: &mut Vec<Node>,
+    ) {
+        if !visited.insert(n) {
+            return;
+        }
+        if let Some(kids) = dir.children.get(&n) {
+            for &c in kids {
+                dfs(c, dir, leaves, visited, order);
+            }
+        }
+        if !leaves.contains(&n) {
+            order.push(n);
+        }
+    }
+    let mut order = Vec::new();
+    let mut visited = FxHashSet::default();
+    dfs(root, dir_max, leaves, &mut visited, &mut order);
+    order
+}
+
+/// Port of `buildMSAFromColAssignments` (`ts/fsa/bionj-history.ts`): leaf columns from `col_assignments`
+/// + Fitch-imputed internal-node presence → an MSA (`Vec<col: node→pos>`).  `internal_nodes` is the
+/// internal postorder with the root appended (TS `[...internalOrder, root]`).
+fn mf_build_msa_from_col_assignments(
+    col_assignments: &[Vec<u32>], n_cols: u32, internal_nodes: &[Node], presence: &[Vec<bool>],
+) -> Vec<FxHashMap<Node, usize>> {
+    let mut msa: Vec<FxHashMap<Node, usize>> = vec![FxHashMap::default(); n_cols as usize];
+    for (si, cols) in col_assignments.iter().enumerate() {
+        for (k, &col) in cols.iter().enumerate() {
+            msa[col as usize].insert(si as Node, k);
+        }
+    }
+    let mut internal_pos = vec![0usize; internal_nodes.len()];
+    for col in 0..n_cols as usize {
+        for (ni, &node) in internal_nodes.iter().enumerate() {
+            if presence[col][node as usize] {
+                msa[col].insert(node, internal_pos[ni]);
+                internal_pos[ni] += 1;
+            }
+        }
+    }
+    msa
+}
+
+/// Port of `MSALengths` (`ts/msa.ts`): per-node length = max(pos)+1 over the columns it appears in.
+fn mf_msa_lengths(msa: &[FxHashMap<Node, usize>]) -> FxHashMap<Node, usize> {
+    let mut lengths: FxHashMap<Node, usize> = FxHashMap::default();
+    for col in msa {
+        for (&node, &pos) in col {
+            let prev = *lengths.get(&node).unwrap_or(&0);
+            if pos + 1 > prev {
+                lengths.insert(node, pos + 1);
+            }
+        }
+    }
+    lengths
+}
+
+/// Port of `GetPairwiseAlignmentMap` ∘ `GetPair` (`ts/history.ts` / `ts/msa.ts`): per branch `(lo,hi)`,
+/// the pairs `[col[lo], col[hi]]` over columns where both are present (column order = loPos ascending ⇒
+/// the canonical `[loPos, hiPos]`-sorted-by-loPos storage the engine `History.pairwise` expects).
+fn mf_get_pairwise(msa: &[FxHashMap<Node, usize>], tree: &Tree) -> FxHashMap<BranchKey, Vec<[usize; 2]>> {
+    let mut pw: FxHashMap<BranchKey, Vec<[usize; 2]>> = FxHashMap::default();
+    for &b in tree.iter() {
+        let (lo, hi) = parse_branch(b);
+        let mut pairs: Vec<[usize; 2]> = Vec::new();
+        for col in msa {
+            if let (Some(&pl), Some(&ph)) = (col.get(&lo), col.get(&hi)) {
+                pairs.push([pl, ph]);
+            }
+        }
+        pw.insert(b, pairs);
+    }
+    pw
+}
+
+/// The shared model-finder guide context: the assembled BioNJ guide `History`, its canonical PEEL root
+/// (`canonicalRoot`, DISTINCT from the max-id assembly root used for Fitch), the directed topology at
+/// that root, and the reconstructed `BuildMSA` columns (shared across every candidate + rate).
+pub struct MfGuide {
+    h: History,
+    root: Node,
+    dir: crate::tree::Directed,
+    msa: Vec<Vec<(Node, usize)>>,
+}
+
+/// Assemble the BioNJ guide-tree context from an aligned MSA — port of `bionjHistoryFromAlignedMSA`:
+/// `distances_from_msa` (SUBS-ONLY ML τ, `useIndels=false`, sparse-overlap fallback 3/10.0) → `bionj` →
+/// branch-length floor → `fitch_presence` (at the MAX-id root) → History assembly → `build_msa` (at the
+/// CANONICAL root).  `qsub_rows`/`pi` are the shared reference generator for the distance step (cancels
+/// from the ranking).  Mirrors the TS indel defaults `λ=μ=0.03, r=0.5`.
+pub fn mf_build_guide(
+    sequences: &[Vec<u32>], col_assignments: &[Vec<u32>], n_cols: u32, names: &[String],
+    lambda: f64, mu: f64, r: f64, qsub_rows: &[Vec<f64>], pi: &[f64],
+) -> MfGuide {
+    let n_seqs = sequences.len();
+
+    // ----- Step B: distances (TS defaults: τ0=1.0, 5 NR iters, subs-only, sparse-overlap fallback) -----
+    let dist = crate::fsa::distance::distances_from_msa(
+        sequences, col_assignments, n_cols, lambda, mu, r, qsub_rows, pi, 1.0, 5,
+        /*use_indels=*/ false,
+        crate::fsa::distance::DEFAULT_MIN_ALIGNED_SITES,
+        crate::fsa::distance::DEFAULT_FALLBACK_DISTANCE,
+    );
+
+    // ----- Step C: BioNJ + branch-length floor -----
+    let built = crate::fsa::bionj::bionj(&dist.d, names);
+    let tree: Tree = built.tree;
+    let mut branch_length: FxHashMap<BranchKey, f64> = FxHashMap::default();
+    for (&bk, &bl) in built.branch_lengths.iter() {
+        branch_length.insert(bk, if bl < MF_MIN_WARMSTART_BRANCH_LENGTH { MF_MIN_WARMSTART_BRANCH_LENGTH } else { bl });
+    }
+
+    // ----- Step D: Fitch parsimony for internal-node presence (at the MAX-id assembly root) -----
+    let all_nodes = get_tree_nodes(&tree);
+    let leaf_nodes: Vec<Node> = (0..n_seqs as Node).collect();
+    let leaf_set: FxHashSet<Node> = leaf_nodes.iter().copied().collect();
+    let root_max: Node = all_nodes.iter().copied().max().unwrap_or(0);
+    let dir_max = directed_topology(&tree, root_max);
+    let internal_order = mf_postorder_internal(&dir_max, root_max, &leaf_set);
+
+    let mut leaf_presence: Vec<Vec<bool>> = vec![vec![false; n_seqs]; n_cols as usize];
+    for (si, cols) in col_assignments.iter().enumerate() {
+        for &col in cols {
+            leaf_presence[col as usize][si] = true;
+        }
+    }
+    let fitch = crate::fsa::fitch::fitch_presence(&leaf_presence, &leaf_nodes, &internal_order, &tree, root_max);
+
+    // ----- Assemble History -----
+    let mut internal_with_root = internal_order.clone();
+    internal_with_root.push(root_max);
+    let assembly_msa = mf_build_msa_from_col_assignments(col_assignments, n_cols, &internal_with_root, &fitch.presence);
+
+    let mut seqs: FxHashMap<Node, Vec<u32>> = FxHashMap::default();
+    for si in 0..n_seqs {
+        seqs.insert(si as Node, sequences[si].clone());
+    }
+    let mut seq_len = mf_msa_lengths(&assembly_msa);
+    for &n in &all_nodes {
+        seq_len.entry(n).or_insert(0);
+    }
+    let pairwise = mf_get_pairwise(&assembly_msa, &tree);
+
+    let h = History { tree, branch_length, seq_len, seqs, pairwise };
+
+    // Peel root = CANONICAL root (model-finder `guideRoot`), NOT the max-id assembly root.
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    MfGuide { h, root, dir, msa }
+}
+
+impl MfGuide {
+    /// Number of reconstructed guide-MSA columns (= the sweep's sample size `n`).
+    pub fn n_cols(&self) -> usize {
+        self.msa.len()
+    }
+
+    /// Per-column substitution log-likelihood at a scalar rate multiplier `rate` (branch lengths × rate),
+    /// under dense generator `q_row_major`/`pi` — port of model-finder `perColumnLogSub`.  Iterates the
+    /// shared `BuildMSA` columns, so the returned vector is parallel to `constant_column_table`.
+    pub fn per_column_log_sub(&self, q_row_major: &[f64], pi: &[f64], rate: f64) -> Vec<f64> {
+        let a = pi.len();
+        let mut hk = self.h.clone();
+        for v in hk.branch_length.values_mut() {
+            *v *= rate;
+        }
+        let table = ObsTable::default(); // canonical residues (no IUPAC) → legacy block replication
+        let (params, branch) = build_felsenstein_params(&hk, self.root, q_row_major, pi, &table);
+        let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+        let mut out = Vec::with_capacity(self.msa.len());
+        for col in &self.msa {
+            let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+            let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+            let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+            for &(n, pos) in col {
+                if let Some(seq) = self.h.seqs.get(&n) {
+                    if pos < seq.len() {
+                        leaf_residues.push((n, seq[pos] as u8));
+                    }
+                }
+            }
+            let sroot = subtree_root(&present, self.root, &self.dir);
+            out.push(column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch));
+        }
+        out
+    }
+
+    /// Per-column constant-site table — port of model-finder `constantColumnTable`.  `out[c]` = the shared
+    /// leaf residue if every present leaf (`node < n_taxa`) in column `c` carries the same residue, `-2` if
+    /// no leaf constrains it, `-1` if the column varies.
+    pub fn constant_column_table(&self, n_taxa: usize) -> Vec<i32> {
+        let mut out = Vec::with_capacity(self.msa.len());
+        for col in &self.msa {
+            let mut sym: i32 = -1;
+            let mut constant = true;
+            for &(node, pos) in col {
+                if (node as usize) >= n_taxa {
+                    continue;
+                }
+                let s = match self.h.seqs.get(&node) {
+                    Some(seq) if pos < seq.len() => seq[pos] as i32,
+                    _ => continue,
+                };
+                if sym == -1 {
+                    sym = s;
+                } else if sym != s {
+                    constant = false;
+                    break;
+                }
+            }
+            out.push(if !constant { -1 } else if sym == -1 { -2 } else { sym });
+        }
+        out
+    }
+
+    /// Per-column INPUT-alignment column index — port of `msaColInputColumn` (for the partition path): the
+    /// first present leaf's `col_assignments[si][pos]`.  `Err` if a column has no leaf residue.
+    pub fn col_input_columns(&self, n_taxa: usize, col_assignments: &[Vec<u32>]) -> Result<Vec<usize>, String> {
+        let mut out = Vec::with_capacity(self.msa.len());
+        for col in &self.msa {
+            let mut found: Option<usize> = None;
+            for &(node, pos) in col {
+                if (node as usize) < n_taxa {
+                    found = Some(col_assignments[node as usize][pos] as usize);
+                    break;
+                }
+            }
+            match found {
+                Some(c) => out.push(c),
+                None => return Err("msaColInputColumn: guide-MSA column has no leaf residue (cannot assign a partition)".into()),
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// The discrete central-(1−2q) credibility band of a category posterior `p` over ASCENDING `grid` (port of
 /// TS `rate4site.ts rateBand`): `lo` = the smallest rate whose cumulative mass ≥ `q`, `hi` = the smallest
 /// ≥ `1−q`; defaults `grid[0]`/`grid[last]`.  At `K=1` both collapse to the single rate.
