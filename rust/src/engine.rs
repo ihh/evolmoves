@@ -219,6 +219,23 @@ fn most_probable_state_path(pairs: &[[usize; 2]], len_x: usize, len_y: usize) ->
 /// Port of `ts/history.ts` `BuildMSA`.  Returns per-column `(node, seqPos)` lists.
 /// The column ORDER can differ from TS (canonical child order), but the column
 /// SET is homology-determined, so the per-column-summed likelihood is invariant.
+/// Public BuildMSA entry for the consensus-alignment subcommand (port of `ts/history.ts BuildMSA`
+/// as the CLI uses it): a `HistoryData` → the list of MSA columns, each a `Vec<(Node, residue-pos)>`
+/// in canonical (`canonical_root` = max node id → `directed_topology` → `postorder`) column order —
+/// the SAME root/child-order machinery every engine peel + the N2 Stockholm writer use (the #12 fix),
+/// so the columns match TS `BuildMSA(history)` exactly.  Used by `consensus_alignment` to turn each
+/// posterior-trace record into the column set the column-DAG MEA decoder consumes.
+pub fn build_msa_columns(data: &HistoryData) -> Vec<Vec<(Node, usize)>> {
+    let h = History::from_data(data);
+    if h.tree.is_empty() {
+        return vec![];
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    build_msa(&h, root, &dir, &post)
+}
+
 fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<(Node, usize)>> {
     if h.tree.is_empty() {
         return vec![];
