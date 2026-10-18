@@ -61,6 +61,7 @@ pub mod rng;
 pub mod runner;
 pub mod sequence;
 pub mod simulator;
+pub mod calibrate_weights;
 pub mod consensus;
 pub mod consensus_alignment;
 pub mod smide;

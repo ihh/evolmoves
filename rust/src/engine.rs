@@ -8522,6 +8522,45 @@ pub fn mf_build_guide(
     MfGuide { h, root, dir, msa }
 }
 
+/// calibrate-weights (I7) — the BioNJ warm-start History for a REFERENCE fixture, as the canonical
+/// [`HistoryData`] (`run_mcmc_native`'s input form).  Port of `referenceFixture` →
+/// `bionjHistoryFromAlignedMSA` (`ts/calibrate-weights.ts`): reuses [`mf_build_guide`] (the general
+/// distances→BioNJ→Fitch pipeline, which takes the fixture's own model params), then serializes the
+/// guide `History` with the SAME canonical ordering as `serialize_history_record` (edges sorted; pairwise/
+/// seq_len/seqs sorted by (lo,hi)/node).
+pub fn calib_bionj_history_data(
+    sequences: &[Vec<u32>], col_assignments: &[Vec<u32>], n_cols: u32, names: &[String],
+    lambda: f64, mu: f64, r: f64, qsub_rows: &[Vec<f64>], pi: &[f64],
+) -> HistoryData {
+    let guide = mf_build_guide(sequences, col_assignments, n_cols, names, lambda, mu, r, qsub_rows, pi);
+    let h = &guide.h;
+    let mut edges: Vec<[Node; 2]> = h.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
+    edges.sort_unstable();
+    let mut branch_length: Vec<(Node, Node, f64)> =
+        h.branch_length.iter().map(|(&bk, &bl)| { let (lo, hi) = parse_branch(bk); (lo, hi, bl) }).collect();
+    branch_length.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    let mut seq_len: Vec<(Node, usize)> = h.seq_len.iter().map(|(&n, &l)| (n, l)).collect();
+    seq_len.sort_unstable_by_key(|&(n, _)| n);
+    let mut seqs: Vec<(Node, Vec<u32>)> = h.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
+    seqs.sort_unstable_by_key(|&(n, _)| n);
+    let mut pairwise: Vec<PairwiseData> =
+        h.pairwise.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); PairwiseData { lo, hi, pairs: p.clone() } }).collect();
+    pairwise.sort_unstable_by_key(|p| (p.lo, p.hi));
+    HistoryData { edges, branch_length, seq_len, seqs, pairwise }
+}
+
+/// calibrate-weights (I7) — the leaf-id bipartition (RF split) set of a sampled topology, from a
+/// [`HistoryRecord`]'s `edges`.  A pub wrapper over the private [`bipartitions_leaf_id`] so the
+/// `calibrate_weights` module can build the topo-only [`crate::trace_diag::HistSig`] for the
+/// topology trace-ESS / distinct-count / RF-ESJD metrics (the aln half is unused there).
+pub fn calib_topo_bipartitions(edges: &[[Node; 2]]) -> FxHashSet<String> {
+    let mut tree: Tree = FxHashSet::default();
+    for e in edges {
+        tree.insert(make_branch_key(e[0], e[1]));
+    }
+    bipartitions_leaf_id(&tree)
+}
+
 impl MfGuide {
     /// Number of reconstructed guide-MSA columns (= the sweep's sample size `n`).
     pub fn n_cols(&self) -> usize {
