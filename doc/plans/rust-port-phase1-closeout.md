@@ -59,7 +59,24 @@ diagnosticInterval||50)`, `essMinSamples ?? 50`); folded into the resume fingerp
 `native-cli-target-ess`: native `--target-ess 4 --ess-metric {logL,alignment}` == TS CLI byte-for-byte,
 NON-VACUOUS (stop fires at sample 60 with `--thinning 1`; the early-stop output differs from a full-`n` run) +
 `--ess-metric` bogus clean exit-1.  (The multi-chain ASDSF `--auto` default stop stays DEFERRED-BY-NAME —
-native is single-chain.)  **B1 next:** tree-less BioNJ/FASTA in `mcmc`.
+native is single-chain.)
+
+**★ B1 — native `mcmc` TREE-LESS input → BioNJ warm-start — SHIPPED byte-identical (2026-10-18).** Port of TS
+`historyFromTreelessInput` → `bionjHistoryFromAlignedMSA` (build-run.ts:439 `stockholmHasTree` false branch): a
+Stockholm with NO `#=GF NH` tree line + ALIGNED rows (rectangular) BioNJ-warm-starts a starting tree from the
+alignment-implied distances, seeded with THIS run's model (`q`/`π`/`λ`/`μ`/`r` = TS `warmModel` =
+`params.sub.getRepresentativeDense()` Qsub/π + `params.indel`).  `io::parse_stockholm_min_opt` (tree-TOLERANT:
+returns `Option<newick>` + rows; `parse_stockholm_min` now delegates) + a `None`-tree arm in the mcmc handler →
+`build_treeless_bionj_parsed`, which encodes the aligned rows (`encode_with_gaps`) + reuses
+`initial_alignment_pipeline` with `presup_msa=Some` / `presup_tree=None` / `tau_init=1.0` / `n_newton_iters=5`
+(the `mf_build_guide`/`calib_bionj_history_data` defaults — its aligned branch is exactly TS
+`bionjHistoryFromAlignedMSA` PLUS the BioNJ node_names `calib_bionj` drops).  UNALIGNED rows ⇒ clean exit-1 (TS
+`{needs:'tree'}` — "run `init` first").  Gate `native-cli-treeless-bionj` (3/3): tree-less native `-m <dense.json>`
+AND modelless `--alphabet dna` == TS CLI byte-for-byte, NON-VACUOUS (BioNJ tree ≠ a hand-given tree), + unaligned
+clean error.  No regression (native-cli-{parity 67/67, suppress-degree2, modelless-alphabet, target-ess} green).
+DEFERRED-BY-NAME: tree-less `--electric-monk` (fixed-alignment, needs a given tree) + tree-less `--time-tree`
+(dated — needs a tree); aligned-FASTA-in-mcmc (TS also accepts it — the native mcmc `--input` is Stockholm; a
+format-sniff is a small follow-up).
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**

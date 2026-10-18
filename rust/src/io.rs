@@ -391,6 +391,19 @@ pub fn parse_tree_and_msa(
 /// markup, the `//` terminator, and blank lines.  v1 assumes a SINGLE block (one line per sequence) —
 /// multi-block wrapping + the full annotation-aware parser (`parseStockholm`) are later increments.
 pub fn parse_stockholm_min(text: &str) -> Result<(String, Vec<(String, String)>), String> {
+    let (newick, rows) = parse_stockholm_min_opt(text)?;
+    match newick {
+        Some(nwk) => Ok((nwk, rows)),
+        None => Err("parse_stockholm_min: no `#=GF NH <newick>` tree line found".into()),
+    }
+}
+
+/// Tree-TOLERANT variant of [`parse_stockholm_min`]: returns the (optional, already-`strip_newick_metadata`'d)
+/// tree + the sequence rows.  `None` tree ⇒ a TREE-LESS Stockholm — the native `mcmc` tree-less path (B1,
+/// port of TS `historyFromTreelessInput`) BioNJ-warm-starts a tree from the aligned rows instead of erroring.
+pub fn parse_stockholm_min_opt(
+    text: &str,
+) -> Result<(Option<String>, Vec<(String, String)>), String> {
     let mut newick: Option<String> = None;
     let mut rows: Vec<(String, String)> = Vec::new();
     for raw in text.lines() {
@@ -417,8 +430,8 @@ pub fn parse_stockholm_min(text: &str) -> Result<(String, Vec<(String, String)>)
         // Strip BEAST/FigTree `[&…]` (or plain `[…]`) bracket comments so the topology parses with CLEAN
         // node names — exactly where TS `parseStockholm` strips (`ts/history.ts:535`); otherwise
         // `parse_newick`'s tokeniser folds `[&kind=Asia]` into the leaf name.  Bracket-free ⇒ byte-identical.
-        Some(nwk) => Ok((crate::newick::strip_newick_metadata(&nwk)?, rows)),
-        None => Err("parse_stockholm_min: no `#=GF NH <newick>` tree line found".into()),
+        Some(nwk) => Ok((Some(crate::newick::strip_newick_metadata(&nwk)?), rows)),
+        None => Ok((None, rows)),
     }
 }
 

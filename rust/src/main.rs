@@ -1410,6 +1410,77 @@ fn build_modelless_params(alphabet_spec: &str) -> Result<(Vec<String>, Vec<f64>,
     Ok((alphabet, q, pi, (0.01, 0.011, 0.5)))
 }
 
+/// B1 — the native `mcmc` TREE-LESS path (port of TS `historyFromTreelessInput` →
+/// `bionjHistoryFromAlignedMSA`).  ALIGNED input rows (rectangular, incl. gaps) → encode → BioNJ warm-start
+/// (distances τ0=1.0 / 5 Newton iters / subs-only → BioNJ → Fitch presence) seeded with THIS run's model,
+/// wrapped as the initial [`ParsedTreeMsa`].  Reuses `initial_alignment_pipeline` with a presupplied aligned
+/// MSA + NO presupplied tree — its aligned branch is exactly `mf_build_guide`/`calib_bionj_history_data` (=
+/// TS `bionjHistoryFromAlignedMSA`) PLUS the BioNJ node_names (which `calib_bionj` drops).  UNALIGNED input ⇒
+/// the TS `{needs:'tree'}` error.  The flat A×A `q` is the run's substitution generator (= TS
+/// `params.sub.getRepresentativeDense()` for a single-class model); `model_indel` is the run's λ/μ/r (Some
+/// for a dense FILE / modelless `--alphabet`), else the built-in TKF92 defaults.
+fn build_treeless_bionj_parsed(
+    rows: &[(String, String)],
+    alphabet: &[String],
+    q: &[f64],
+    pi: &[f64],
+    model_indel: Option<(f64, f64, f64)>,
+    seed: u32,
+) -> evolmoves::io::ParsedTreeMsa {
+    use evolmoves::fsa::pair_selection::Strategy;
+    use evolmoves::fsa::pipeline::{
+        encode_with_gaps, initial_alignment_pipeline, Aligner, FsaModelParams, PipelineInput,
+    };
+    if rows.is_empty() {
+        die("tree-less input: no sequence rows found".to_string());
+    }
+    // ALIGNED precondition (TS `alignedInputToMSA` returns null ⇒ `{needs:'tree'}` on ragged input): every
+    // row must have the same (gap-inclusive) column count.
+    let cols_each: Vec<usize> = rows.iter().map(|(_, s)| s.chars().count()).collect();
+    let n_cols = cols_each[0];
+    if cols_each.iter().any(|&c| c != n_cols) {
+        die("tree-less input is NOT aligned (rows differ in length); run `evolmoves init` first to build an \
+             initial alignment + tree, then pass the result (with its `#=GF NH` tree) to `mcmc`"
+            .to_string());
+    }
+    // Encode each aligned row → residues + per-leaf column assignments (the presupplied MSA).
+    let mut sequences: Vec<Vec<u32>> = Vec::with_capacity(rows.len());
+    let mut col_assignments: Vec<Vec<u32>> = Vec::with_capacity(rows.len());
+    let names: Vec<String> = rows.iter().map(|(n, _)| n.clone()).collect();
+    for (name, s) in rows {
+        let (residues, col_map) = encode_with_gaps(s, alphabet)
+            .unwrap_or_else(|e| die(format!("tree-less input: encode row {name}: {e}")));
+        sequences.push(residues);
+        col_assignments.push(col_map);
+    }
+    // Reshape the flat A×A generator → row-major Vec<Vec<f64>> for the distance step.
+    let a = pi.len();
+    let qsub: Vec<Vec<f64>> = (0..a).map(|i| q[i * a..(i + 1) * a].to_vec()).collect();
+    // Indel rates for the BioNJ distance (TS `warmModel` = `params.indel`): the resolved model's rates for a
+    // dense FILE / modelless path, else the built-in TKF92 defaults (λ=0.05, μ=0.06, r=0.4).
+    let (lambda, mu, r) = model_indel.unwrap_or((0.05, 0.06, 0.4));
+    let input = PipelineInput {
+        sequences: &sequences,
+        names: &names,
+        params: FsaModelParams { lambda, mu, r, qsub, pi: pi.to_vec() },
+        presup_msa: Some((col_assignments, n_cols as u32)),
+        presup_tree: None,
+        // `mf_build_guide` / `bionjHistoryFromAlignedMSA` defaults (the aligned branch reads ONLY these two).
+        tau_init: 1.0,
+        n_newton_iters: 5,
+        // Step A (the aligner) is SKIPPED for a presupplied MSA ⇒ these are inert; harmless defaults.
+        posterior_threshold: 0.0,
+        pair_strategy: Strategy::Auto,
+        aligner: Aligner::ViterbiSl,
+        gap_factor: 1.0,
+        top_k_factor: None,
+        match_prob_threshold: None,
+        seed,
+    };
+    let out = initial_alignment_pipeline(&input);
+    evolmoves::io::ParsedTreeMsa { history: out.history, node_names: out.names }
+}
+
 /// The seed extracted from a C-mixture profile model file (LG+C-style, e.g. lg-c10.json) for the native
 /// `--sample-cmixture` path — the port of TS `mixtureParamsFromRateMatrix` over a loaded BlockyRateMatrix.
 struct CMixtureLoaded {
@@ -1856,7 +1927,9 @@ fn dispatch(cli: Cli) {
             let eff_ess_check_interval = diagnostic_interval.max(8);
             let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
-            let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
+            // B1: tree-TOLERANT parse — a Stockholm with NO `#=GF NH` tree line is a TREE-LESS input (the
+            // native `mcmc` BioNJ-warm-starts a tree from the aligned rows, port of TS historyFromTreelessInput).
+            let (newick_opt, rows) = evolmoves::io::parse_stockholm_min_opt(&text).unwrap_or_else(|e| die(e));
             // loadModel (TS build-run.ts): a dense model FILE carries its own indel rates (λ/μ/r) + a #163
             // unit-rate-rescaled Q; `model_indel` is Some for such a file, None for built-in / codon / C-mixture.
             // A3 modelless path (port of TS buildModellessParams): `--alphabet <spec>` with `-m` NOT an explicit
@@ -1872,10 +1945,27 @@ fn dispatch(cli: Cli) {
             // §A2 Electric Monk: a fixed, gaps-as-missing alignment — gaps are a fully-ambiguous (missing-data)
             // residue, every leaf present in every column, rectangular (TS build-run.ts fixedAlignmentHistory +
             // decodeResidue gapsAsMissing).  Else the ordinary gaps-as-absent / statistical-alignment parse.
-            let mut parsed = if electric_monk {
-                parse_tree_and_msa_fixed_gaps_as_missing(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
-            } else {
-                parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+            // B1 tree-less input (port of TS historyFromTreelessInput → bionjHistoryFromAlignedMSA): with a
+            // `#=GF NH` tree, parse it as before; WITHOUT one, BioNJ-warm-start a starting tree from the ALIGNED
+            // rows, seeded with THIS run's model (q/π/λ/μ/r) exactly as TS seeds `warmModel`.  Unaligned input ⇒
+            // the TS `{needs:'tree'}` error ("run `init` first"); dated/electric-monk tree-less are DEFERRED-BY-NAME.
+            let mut parsed = match &newick_opt {
+                Some(nwk) => {
+                    if electric_monk {
+                        parse_tree_and_msa_fixed_gaps_as_missing(nwk, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+                    } else {
+                        parse_tree_and_msa(nwk, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+                    }
+                }
+                None => {
+                    if electric_monk {
+                        die("tree-less --electric-monk input is DEFERRED-BY-NAME in the native port (supply a `#=GF NH` tree)".to_string());
+                    }
+                    if time_tree {
+                        die("tree-less input requires a `#=GF NH` tree for a dated (--time-tree) analysis".to_string());
+                    }
+                    build_treeless_bionj_parsed(&rows, &alphabet, &q, &pi, model_indel, seed)
+                }
             };
             // Mode-1 only: collapse degree-2 nodes (the rooted-binary root) exactly as TS build-run.ts
             // assembleInitialHistory does (suppressDegree2Nodes, BEFORE the multifurcation reject) — so the
