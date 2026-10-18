@@ -29,6 +29,8 @@ import { defaultOmegaGrid } from '../substmodels/codon-site-omega';
 import { loadMixDomD3f1 } from '../io/mixdom-d3f1';
 import { parseSamplingDate } from '../io/decimal-year';
 import { betaLadder } from '../posterior/stepping-stone';
+import { loadModel } from '../evolbrew/build-run';
+import { DenseRateMatrix } from '../submat';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -2209,6 +2211,62 @@ describe('N-beta-power: native `mcmc --beta-power` flag (validation + non-vacuit
       const b05 = run(dir, '0.5'), b10 = run(dir, '1.0'), bdef = run(dir, null);
       expect(b05).not.toBe(b10);   // tempering actually changes the chain
       expect(b10).toBe(bdef);      // --beta-power 1.0 is byte-identical to the default
+    });
+  });
+});
+
+// N-loadmodel-dense (loadModel): a DENSE single-matrix model FILE carries its own indel rates
+// (insrate/delrate/insextprob) + a #163 unit-rate-rescaled Q (TS build-run.ts loadModel).  The native
+// `mcmc -m <dense.json>` must USE them (not the hardcoded λ=0.05/μ=0.06/r=0.4).  Gate: native mcmc -m
+// dense.json == the SAME via wasm engine_run_mcmc_native fed TS loadModel's rescaled Q/π + λ/μ/r (both
+// Rust engines; byte-for-byte Stockholm).  The dense Q is reversible HKY (uniform π, symmetric exch) so
+// the §27c reversibility release gate passes; insrate 0.1 / delrate 0.15 / insextprob 0.6 differ from the
+// hardcoded defaults so the gate is non-vacuous (a wrong-rates native run would diverge).
+describe('N-loadmodel-dense: native `mcmc -m <dense.json>` == wasm engine_run_mcmc_native(TS loadModel Q/π/rates)', () => {
+  const mod = getWasmModuleSync() as Mod | null;
+  const ready = !!(mod && mod.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm) && existsSync(BIN);
+  (ready ? describe : describe.skip)(`native binary + wasm present (${existsSync(BIN) ? 'bin ok' : 'NO BIN'})`, () => {
+    test('dense DNA model file: file rates (0.1/0.15/0.6) + rescaled Q used, byte-identical to TS loadModel', () => {
+      const dense = {
+        alphabet: 'ACGT',
+        subrate: { A: { C: 0.25, G: 0.5, T: 0.25 }, C: { A: 0.25, G: 0.25, T: 0.5 }, G: { A: 0.5, C: 0.25, T: 0.25 }, T: { A: 0.25, C: 0.5, G: 0.25 } },
+        rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 },
+        insrate: 0.1, delrate: 0.15, insextprob: 0.6,
+      };
+      const nwk = '((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);';
+      const rows: [string, string][] = [['A', 'ACGTACGTAC'], ['B', 'ACGTACGTTC'], ['C', 'AGGTACGTAC'], ['D', 'ACGTACCTAC']];
+      const alphabet = ['A', 'C', 'G', 'T'];
+      const N = 40, SEED = 3;
+      const dir = mkdtempSync(join(tmpdir(), 'evm-lm-'));
+      const mj = join(dir, 'dense.json'); writeFileSync(mj, JSON.stringify(dense));
+      const stoIn = join(dir, 'in.sto'); writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      const stoOut = join(dir, 'out.sto');
+      // --- native binary: default move weights (no --weight flags), the dense model file ---
+      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', mj, '--iterations', String(N), '--seed', String(SEED)]);
+      const outNative = readFileSync(stoOut, 'utf8');
+      // --- reference: TS loadModel(dense.json) → rescaled Q/π + λ/μ/r; the SAME engine via wasm ---
+      const { params } = loadModel(mj);
+      const sub = params.sub as DenseRateMatrix;
+      const pi = sub.getEqmProbs(); const k = pi.length; const M = sub.getMatrix();
+      const q = new Float64Array(k * k);
+      for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) q[i * k + j] = M.get([i, j]) as number;
+      const w = WDEFAULT;
+      const histJson = mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-');
+      const cfg = {
+        lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r, seed: SEED, n: N,
+        w_tree_scale: w[0], w_branch_slide: w[1], w_align_branch: w[2], w_align_node: w[3],
+        w_align_subtree: w[4], w_prune_graft: w[5], w_reattach_mtm: w[6],
+      };
+      const outJson = mod!.engine_run_mcmc_native!(histJson, q, new Float64Array(pi), JSON.stringify(cfg));
+      expect(outJson.startsWith('{"err"')).toBe(false);
+      const fh = (JSON.parse(outJson) as Out).final_history;
+      const historyData = { edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs, pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })) };
+      const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(alphabet), JSON.stringify(denseNames(nwk, rows, alphabet)), '-', '*');
+      // eslint-disable-next-line no-console
+      console.log(`[loadmodel-dense] λ=${params.indel.lambda} μ=${params.indel.mu} r=${params.indel.r}; native==ref: ${outNative === outRef}`);
+      expect(params.indel).toEqual({ lambda: 0.1, mu: 0.15, r: 0.6 }); // file rates loaded (non-vacuous)
+      expect(outNative).toBe(outRef);                                   // native loadModel == TS loadModel (byte)
+      expect(outNative).toContain('# STOCKHOLM 1.0');
     });
   });
 });

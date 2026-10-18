@@ -1214,6 +1214,32 @@ fn model_spec(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
     }
 }
 
+/// Resolve a model for a RUN: like `model_spec`, but a dense single-matrix model FILE (one carrying
+/// `subrate`/`submat`, not a `mixture`) is loaded via `load_model_dense_json` — the port of TS
+/// `build-run.ts loadModel` — so its OWN indel rates (`insrate`/`delrate`/`insextprob`) + the #163
+/// unit-rate rescale are honoured.  Returns `Some((λ,μ,r))` for such a file (the chain's TKF92 indel
+/// params), `None` for a built-in name / codon / C-mixture file (which carry no dense indel rates ⇒ the
+/// caller's default λ/μ/r hold — unchanged for the built-in `-m jc69/lg` path).
+fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, Option<(f64, f64, f64)>), String> {
+    if std::path::Path::new(name).is_file() {
+        if let Ok(text) = fs::read_to_string(name) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                // A DENSE single-matrix model with a SINGLE-CHAR alphabet (DNA/protein): `alphabet` is a JSON
+                // STRING + has `subrate`/`submat` + no `mixture`.  A CODON model (array alphabet, e.g.
+                // ecm-rest.json) or a C-mixture stays on the model_spec codon/cmixture path (its own loaders +
+                // the handler's default rates — codon-file-rates-via-loadModel is a named deferral).
+                let single_char_alphabet = v.get("alphabet").map(|a| a.is_string()).unwrap_or(false);
+                if single_char_alphabet && v.get("mixture").is_none() && (v.get("subrate").is_some() || v.get("submat").is_some()) {
+                    let (a, q, pi, l, m, r) = evolmoves::io::load_model_dense_json(&text)?;
+                    return Ok((a, q, pi, Some((l, m, r))));
+                }
+            }
+        }
+    }
+    let (a, q, pi) = model_spec(name)?;
+    Ok((a, q, pi, None))
+}
+
 /// The seed extracted from a C-mixture profile model file (LG+C-style, e.g. lg-c10.json) for the native
 /// `--sample-cmixture` path — the port of TS `mixtureParamsFromRateMatrix` over a loaded BlockyRateMatrix.
 struct CMixtureLoaded {
@@ -1644,7 +1670,9 @@ fn dispatch(cli: Cli) {
             let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
-            let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
+            // loadModel (TS build-run.ts): a dense model FILE carries its own indel rates (λ/μ/r) + a #163
+            // unit-rate-rescaled Q; `model_indel` is Some for such a file, None for built-in / codon / C-mixture.
+            let (alphabet, q, pi, model_indel) = resolve_model_with_rates(&model).unwrap_or_else(|e| die(e));
             // §A2 Electric Monk: a fixed, gaps-as-missing alignment — gaps are a fully-ambiguous (missing-data)
             // residue, every leaf present in every column, rectangular (TS build-run.ts fixedAlignmentHistory +
             // decodeResidue gapsAsMissing).  Else the ordinary gaps-as-absent / statistical-alignment parse.
@@ -2441,7 +2469,8 @@ fn dispatch(cli: Cli) {
             let eff_slide_node_align = if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
             let eff_slice_branch = if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
             let mut cfg = NativeRunConfig {
-                lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
+                // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
+                lambda: model_indel.map(|x| x.0).unwrap_or(LAMBDA), mu: model_indel.map(|x| x.1).unwrap_or(0.06), r: model_indel.map(|x| x.2).unwrap_or(0.4), seed, n: iterations,
                 w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
                 w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
                 w_reattach_mtm: eff_reattach_mtm,
@@ -2700,10 +2729,13 @@ fn dispatch(cli: Cli) {
             use evolmoves::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
             if !(bl_prior_rate > 0.0) { die("marginal-likelihood: --bl-prior-rate must be > 0 (a proper β=0 chain)".into()); }
             if mcmc_k < 1 { die("marginal-likelihood: --mcmc-k must be >= 1".into()); }
-            const LAMBDA: f64 = 0.05; const MU: f64 = 0.06; const R: f64 = 0.4;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
-            let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
+            // loadModel: a dense model file supplies its own λ/μ/r; else the built-in defaults (0.05/0.06/0.4).
+            let (alphabet, q, pi, model_indel) = resolve_model_with_rates(&model).unwrap_or_else(|e| die(e));
+            let lam = model_indel.map(|x| x.0).unwrap_or(0.05);
+            let muv = model_indel.map(|x| x.1).unwrap_or(0.06);
+            let rv = model_indel.map(|x| x.2).unwrap_or(0.4);
             let parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
             {
                 let tree_set: evolmoves::tree::Tree = parsed.history.edges.iter()
@@ -2718,13 +2750,13 @@ fn dispatch(cli: Cli) {
             // (= TS's `makeTKFLogLikelihood` re-eval on the sampled history).  Then the estimator + bootstrap.
             let betas = beta_ladder(mcmc_k, mcmc_alpha);
             let boot_seed = bootstrap_seed.unwrap_or(seed.wrapping_add(0x12345));
-            let indel_h = if sample_indel { 1.0 / LAMBDA } else { 0.0 };
+            let indel_h = if sample_indel { 1.0 / lam } else { 0.0 };
             let (w_ik, w_ir, w_irr) = if sample_indel { (1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0) };
             let has_gamma = gamma >= 2;
             let mut per_rung: Vec<Vec<f64>> = Vec::with_capacity(betas.len());
             for (k, &beta) in betas.iter().enumerate() {
                 let cfg = NativeRunConfig {
-                    lambda: LAMBDA, mu: MU, r: R,
+                    lambda: lam, mu: muv, r: rv,
                     seed: seed.wrapping_add((k as u32).wrapping_mul(1_000_003)),
                     n: burnin_per_rung + iters_per_rung,
                     w_tree_scale: weight_scale, w_branch_slide: weight_branch,
