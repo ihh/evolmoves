@@ -21141,6 +21141,34 @@ impl EngineState {
         );
     }
 
+    /// §I3b — re-score `cur_ll` through the per-column OWNER substitution factor (site-ω / branch-ω /
+    /// branch-site-ω / mutsel-sites / …), exactly as `EngineState::new`'s initial compute does via
+    /// `sub_factor_core` — NOT the base folded path (`recompute_cur_ll_folded`), which scores the resident
+    /// base `q` and would silently corrupt `cur_ll` for a per-column owner.  Used by the per-column resume
+    /// restores (after applying the drifted z_map/weights/ω's).
+    fn recompute_cur_ll_owner(&mut self) {
+        self.cur_ll = engine_likelihood(
+            &self.history,
+            &sub_factor_core(
+                self.site_omega.as_ref(),
+                self.branch_omega.as_ref(),
+                self.branch_site_omega.as_ref(),
+                self.mutsel_sites.as_ref(),
+                self.cat.as_ref(),
+                self.partition.as_ref(),
+                self.cmixture.as_ref(),
+                self.tkfdp.as_ref(),
+                self.site_nu.as_ref(),
+                self.q.as_slice(),
+                self.pi.as_slice(),
+                self.sub.mix,
+            ),
+            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r },
+            &self.obs_table,
+            self.trait_model.as_ref(),
+        );
+    }
+
     /// The current resident state's full target log-density = the carried LIKELIHOOD (`cur_ll`) plus the
     /// full prior recomputed from the resident params (`engine_prior`, incl. the GTR Gamma+Dirichlet term
     /// — the readout is now complete, unlike the pre-restructure value which omitted the GTR constant).
@@ -24859,6 +24887,10 @@ pub fn run_mcmc_minimal(
         resume_cat: None,
         resume_raser: None,
         resume_mutsel: None,
+        resume_site_omega: None,
+        resume_branch_omega: None,
+        resume_branch_site_omega: None,
+        resume_mutsel_sites: None,
     })
 }
 
@@ -25102,6 +25134,18 @@ pub struct NativeRunConfig {
     /// fitness).  `None` ⇒ not a MutSel resume.
     #[serde(default)]
     pub resume_mutsel: Option<(Vec<f64>, f64)>,
+    /// §I3b — per-column OWNER resumes (each `None` ⇒ not that owner).  Restored into the resident + re-scored
+    /// via `recompute_cur_ll_owner` (NOT the folded path).  Bare tuples mirroring the `final_*` read-outs:
+    /// site-ω `(z_map, weights)`; branch-ω `grid_omegas`; branch-site-ω `(z_map, weights, [ω0, ω2])`;
+    /// mutsel-sites `(z_map, weights, FLATTENED K×A profiles)` (re-chunked by A on restore).
+    #[serde(default)]
+    pub resume_site_omega: Option<(Vec<(String, usize)>, Vec<f64>)>,
+    #[serde(default)]
+    pub resume_branch_omega: Option<Vec<f64>>,
+    #[serde(default)]
+    pub resume_branch_site_omega: Option<(Vec<(String, usize)>, Vec<f64>, [f64; 2])>,
+    #[serde(default)]
+    pub resume_mutsel_sites: Option<(Vec<(String, usize)>, Vec<f64>, Vec<f64>)>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25350,6 +25394,43 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         }
         s.recompute_cur_ll_folded();
     }
+    // §I3b per-column OWNER resumes (site-ω / branch-ω / branch-site-ω / mutsel-sites): restore the drifted
+    // z_map/weights/ω's (NO derived q/pi — the per-column generator is recomputed inside each owner's peel),
+    // then re-score via recompute_cur_ll_owner (the sub_factor_core path, NOT folded).
+    if let Some((zm, w)) = cfg.resume_site_omega.as_ref() {
+        if let Some(rs) = s.site_omega.as_mut() {
+            rs.z_map = zm.iter().cloned().collect();
+            rs.weights = w.clone();
+        }
+        s.recompute_cur_ll_owner();
+    }
+    if let Some(grid) = cfg.resume_branch_omega.as_ref() {
+        if let Some(bo) = s.branch_omega.as_mut() {
+            bo.grid_omegas = grid.clone();
+        }
+        s.recompute_cur_ll_owner();
+    }
+    if let Some((zm, w, o02)) = cfg.resume_branch_site_omega.as_ref() {
+        if let Some(bs) = s.branch_site_omega.as_mut() {
+            bs.z_map = zm.iter().cloned().collect();
+            bs.weights = w.clone();
+            bs.omega0 = o02[0];
+            bs.omega2 = o02[1];
+        }
+        s.recompute_cur_ll_owner();
+    }
+    if let Some((zm, w, flat)) = cfg.resume_mutsel_sites.as_ref() {
+        if let Some(ms) = s.mutsel_sites.as_mut() {
+            ms.z_map = zm.iter().cloned().collect();
+            ms.weights = w.clone();
+            // profiles are K×A FLATTENED in the snapshot; re-chunk by A (= the resident profile length, fixed).
+            let a = ms.profiles.first().map(|p| p.len()).unwrap_or(0);
+            if a > 0 {
+                ms.profiles = flat.chunks(a).map(|c| c.to_vec()).collect();
+            }
+        }
+        s.recompute_cur_ll_owner();
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25445,6 +25526,10 @@ pub fn run_mcmc_minimal_mix(
         resume_cat: None,
         resume_raser: None,
         resume_mutsel: None,
+        resume_site_omega: None,
+        resume_branch_omega: None,
+        resume_branch_site_omega: None,
+        resume_mutsel_sites: None,
     })
 }
 

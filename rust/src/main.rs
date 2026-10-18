@@ -26,8 +26,9 @@ use std::process::exit;
 /// run-state (drifted exch/freq + the K/S block-Gibbs adaptation); `gy94` carries the `--sample-gy-omega`
 /// codon `(ω, κ)` (non-adapting ⇒ just the two scalars); `cat` carries the `--sample-cat` DP run-state
 /// (growable profiles + z_map + α [+ ρ]); `raser`/`mutsel` carry the `--sample-raser` `(ν,α)` /
-/// `--sample-mutsel` `(fitness,κ)` (folded derived-q owners).  The OTHER sampled-param extra-slots + per-op
-/// moveState codecs stay I3b-deferred.
+/// `--sample-mutsel` `(fitness,κ)` (folded derived-q owners); `site_omega`/`branch_omega`/`branch_site_omega`/
+/// `mutsel_sites` carry the per-column OWNER drifted state (z_map/weights/ω's/profiles, bare tuples mirroring
+/// the `final_*` read-outs).  The OTHER sampled-param extra-slots + per-op moveState codecs stay I3b-deferred.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Snapshot {
     iter: usize,
@@ -59,6 +60,15 @@ struct Snapshot {
     /// §I3b — `--sample-mutsel` drifted `(fitness, κ)`; absent otherwise.
     #[serde(default)]
     mutsel: Option<(Vec<f64>, f64)>,
+    /// §I3b — per-column OWNER drifted state (bare tuples mirroring the `final_*` read-outs); absent otherwise.
+    #[serde(default)]
+    site_omega: Option<(Vec<(String, usize)>, Vec<f64>)>,
+    #[serde(default)]
+    branch_omega: Option<Vec<f64>>,
+    #[serde(default)]
+    branch_site_omega: Option<(Vec<(String, usize)>, Vec<f64>, [f64; 2])>,
+    #[serde(default)]
+    mutsel_sites: Option<(Vec<(String, usize)>, Vec<f64>, Vec<f64>)>,
 }
 
 /// §I3b — the resumable `--sample-indel` run-state: the CURRENT (drifted) `[λ, μ, r]` + the per-axis slide
@@ -108,9 +118,10 @@ enum Cmd {
         /// end of the run); `--resume <file>` reloads it and continues for `--iterations` MORE (numIterations
         /// = startIter + iterations), BYTE-IDENTICAL to a straight run.  Supports base TKF92, --sample-indel
         /// (drifted λ/μ/r + slide σ/window), --gamma/--invariable (the folded [p_inv, gamma_alpha]), --gtr
-        /// (exch/freq + the K/S block-Gibbs adaptation), --sample-gy-omega (codon ω/κ), --sample-cat (the DP
-        /// profile mixture), --sample-raser (ν/α) AND --sample-mutsel (fitness/κ), I3b; other sampled-param /
-        /// Mode-2 / plugin chains are refused (I3b, DEFERRED-BY-NAME).
+        /// (exch/freq + K/S adaptation), --sample-gy-omega (codon ω/κ), --sample-cat (DP profile mixture),
+        /// --sample-raser (ν/α), --sample-mutsel (fitness/κ) AND the per-column mixtures (--sample-site-omega /
+        /// --branch-omega / --branch-site-omega / --sample-mutsel-sites), I3b; --partition / C-mixture / MixDom /
+        /// Mode-2 / trait / electric-monk chains are refused (I3b, DEFERRED-BY-NAME).
         #[arg(long = "checkpoint")]
         checkpoint: Option<String>,
         #[arg(long = "resume")]
@@ -2871,6 +2882,10 @@ fn dispatch(cli: Cli) {
                 resume_cat: None,
                 resume_raser: None,
                 resume_mutsel: None,
+                resume_site_omega: None,
+                resume_branch_omega: None,
+                resume_branch_site_omega: None,
+                resume_mutsel_sites: None,
             };
             // §I3 checkpoint/resume (base TKF92, native→native).  is_base: resume/checkpoint v1 supports ONLY a
             // base-TKF92 chain (free branch lengths, no resident sampled slots + no adapting ops) — the
@@ -2882,13 +2897,15 @@ fn dispatch(cli: Cli) {
             // +Γ/+I DRAW a sampleInitial α/p_inv the resume discards that [rng overwritten] and restores the
             // snapshot values + re-scores cur_ll).  Every OTHER sampled family (GTR/codon/CAT/MixDom/Mode-2/
             // trait/electric-monk) stays refused (I3b, DEFERRED-BY-NAME — each needs its own resident-slot +
-            // per-op moveState codec).  GTR + GY94 + CAT + RASER + MutSel are resumable (derived-q / growable DP).
-            let is_resumable = cfg.site_omega.is_none() && cfg.mutsel_sites.is_none()
-                && cfg.branch_omega.is_none() && cfg.branch_site_omega.is_none() && cfg.partition.is_none()
+            // per-op moveState codec).  The folded derived-q owners (GTR/GY94/RASER/MutSel), the growable DP
+            // (CAT), the folded rate mixture (+Γ/+I), and the per-column owners (site-ω/branch-ω/branch-site-ω/
+            // mutsel-sites via recompute_cur_ll_owner) are all resumable.  Still refused: partition / C-mixture /
+            // MixDom / Mode-2 / trait / electric-monk.
+            let is_resumable = cfg.partition.is_none()
                 && cfg.cmixture.is_none() && cfg.mixfrag.is_none() && cfg.mixdom_term.is_none()
                 && cfg.trait_json.is_empty() && cfg.mode2_json.is_empty() && !cfg.indel_off;
             if (checkpoint.is_some() || resume.is_some()) && !is_resumable {
-                die("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel only (free branch lengths; no per-column-mixture [site-ω/branch-ω/branch-site-ω/mutsel-sites] / MixDom / C-mixture / Mode-2 / trait / electric-monk); those sampled-param resumes are I3b, deferred-by-name".into());
+                die("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) only (free branch lengths; no --partition / C-mixture / MixDom / Mode-2 / trait / electric-monk); those sampled-param resumes are I3b, deferred-by-name".into());
             }
             // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
@@ -2896,7 +2913,7 @@ fn dispatch(cli: Cli) {
             let al_fp = alphabet_spec.as_deref().unwrap_or("");
             let te_fp = target_ess.map(|t| format!("{t}")).unwrap_or_default();
             let run_fp = format!(
-                "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel};wik={weight_indel_kappa};wir={weight_indel_rate};wirr={weight_indel_r};ih={indel_h};g={gamma};wga={weight_gamma_alpha};inv={invariable};wpi={weight_pinv};gtr={gtr};wge={weight_gtr_exch};wgf={weight_gtr_freq};gbs={gtr_block_size};gn={no_gtr_normalize};sgo={sample_gy_omega};sgk={sample_gy_kappa};wgo={weight_gy_omega};wgk={weight_gy_kappa};scat={sample_cat};ca={cat_alpha};cac={cat_aux_classes};cgtr={cat_gtr};wcr={weight_cat_reassign};wcp={weight_cat_profile};wca={weight_cat_alpha};wcrho={weight_cat_rho};sras={sample_raser};rcl={raser_classes};ral={raser_alpha};sraa={sample_raser_alpha};wrn={weight_raser_nu};wraa={weight_raser_alpha};smut={sample_mutsel};smk={sample_mutsel_kappa};mk={mutsel_kappa};mfsd={mutsel_fitness_sd};mnf={mutsel_nuc_freqs:?};mf={mutsel_fitness:?};wmf={weight_mutsel_fitness};wmk={weight_mutsel_kappa}"
+                "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel};wik={weight_indel_kappa};wir={weight_indel_rate};wirr={weight_indel_r};ih={indel_h};g={gamma};wga={weight_gamma_alpha};inv={invariable};wpi={weight_pinv};gtr={gtr};wge={weight_gtr_exch};wgf={weight_gtr_freq};gbs={gtr_block_size};gn={no_gtr_normalize};sgo={sample_gy_omega};sgk={sample_gy_kappa};wgo={weight_gy_omega};wgk={weight_gy_kappa};scat={sample_cat};ca={cat_alpha};cac={cat_aux_classes};cgtr={cat_gtr};wcr={weight_cat_reassign};wcp={weight_cat_profile};wca={weight_cat_alpha};wcrho={weight_cat_rho};sras={sample_raser};rcl={raser_classes};ral={raser_alpha};sraa={sample_raser_alpha};wrn={weight_raser_nu};wraa={weight_raser_alpha};smut={sample_mutsel};smk={sample_mutsel_kappa};mk={mutsel_kappa};mfsd={mutsel_fitness_sd};mnf={mutsel_nuc_freqs:?};mf={mutsel_fitness:?};wmf={weight_mutsel_fitness};wmk={weight_mutsel_kappa};sso={sample_site_omega};soc={site_omega_classes};sog={site_omega_grid:?};sod={site_omega_conc};wsor={weight_site_omega_reassign};wsow={weight_site_omega_weights};sms={sample_mutsel_sites};msk={mutsel_sites_kappa};msfsd={mutsel_sites_fitness_sd};msd={mutsel_sites_conc};msnf={mutsel_sites_nuc_freqs:?};wmsf={weight_mutsel_sites_fitness};wmsr={weight_mutsel_sites_reassign};wmsw={weight_mutsel_sites_weights};bo={branch_omega:?};bom={branch_omega_mode};bok={branch_omega_kappa};wbo={weight_branch_omega};bso={branch_site_omega:?};bsom={branch_site_omega_mode};bsok={branch_site_omega_kappa};wbso={weight_branch_site_omega}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {
@@ -2931,6 +2948,11 @@ fn dispatch(cli: Cli) {
                 // §I3b `--sample-raser` / `--sample-mutsel` resume: restore the drifted (ν,α) / (fitness,κ).
                 cfg.resume_raser = snap.raser;
                 cfg.resume_mutsel = snap.mutsel.clone();
+                // §I3b per-column OWNER resumes (run_mcmc_native re-scores via recompute_cur_ll_owner).
+                cfg.resume_site_omega = snap.site_omega.clone();
+                cfg.resume_branch_omega = snap.branch_omega.clone();
+                cfg.resume_branch_site_omega = snap.branch_site_omega.clone();
+                cfg.resume_mutsel_sites = snap.mutsel_sites.clone();
                 ParsedTreeMsa { history: snap.history, node_names: snap.node_names }
             } else {
                 parsed
@@ -2978,6 +3000,11 @@ fn dispatch(cli: Cli) {
                     // §I3b — capture the drifted RASER (ν,α) / MutSel (fitness,κ) (None otherwise).
                     raser: out.final_raser,
                     mutsel: out.final_mutsel.clone(),
+                    // §I3b — capture the per-column OWNER drifted state (None otherwise).
+                    site_omega: out.final_site_omega.clone(),
+                    branch_omega: out.final_branch_omega.clone(),
+                    branch_site_omega: out.final_branch_site_omega.clone(),
+                    mutsel_sites: out.final_mutsel_sites.clone(),
                 };
                 let js = serde_json::to_string(&snap).unwrap_or_else(|e| die(format!("--checkpoint serialize: {e}")));
                 fs::write(cp_path, js).unwrap_or_else(|e| die(format!("--checkpoint write {cp_path}: {e}")));

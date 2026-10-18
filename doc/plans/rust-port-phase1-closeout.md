@@ -162,11 +162,25 @@ SHIPPED byte-identical (2026-10-18).** The sixth + seventh I3b families, both FO
 `is_resumable` drops `cfg.raser.is_none()` + `cfg.mutsel.is_none()`; fingerprint += the RASER + MutSel flags.
 Gate `native-cli-resume-scalar` (3/3): RASER ν+α (DNA) AND MutSel fitness+κ (KGH07 codon, no-realign weight set)
 straight-120 == 50+resume-70 byte-for-byte + non-vacuous (RASER ν→1.83/α→0.89; MutSel fitness+κ off init) + a
-changed-`--raser-classes` resume refused on fingerprint mismatch.  Full resume set 19/19.  DEFERRED-BY-NAME
-(remaining I3b): the per-column mixtures (site-ω/branch-ω/branch-site-ω/mutsel-sites — one shared
-`recompute_cur_ll_owner` via `sub_factor_core`, `final_*` already exposed) + MixDom (ψ auxiliary) + Mode-2
-tree-state; `--sample-raser-persite`/site_nu has no native CLI flag (wasm-only) so is not reachable to resume;
-the periodic `--snapshot-interval` mid-run write (still end-only); and the TS-exact `manifestDigest` sha256.
+changed-`--raser-classes` resume refused on fingerprint mismatch.  Full resume set 19/19.
+
+**★ C1 cont. — the per-column mixture OWNERS (site-ω FUBAR / branch-ω two-ratio / branch-site-ω Yang-Nielsen
+model A / mutsel-sites) resume — SHIPPED byte-identical (2026-10-18).** The eighth–eleventh I3b families, all
+NON-folded per-column owners sharing one new `EngineState::recompute_cur_ll_owner` helper (re-scores via
+`sub_factor_core` — the EXACT `EngineState::new` initial-compute expression — NOT the base folded path, which
+would score the resident base `q` + silently corrupt `cur_ll`).  No derived q/pi (each owner recomputes its
+per-column/per-class generator inside its own peel).  Bare-tuple `Snapshot.{site_omega,branch_omega,
+branch_site_omega,mutsel_sites}` + `NativeRunConfig.resume_*`, each mirroring the EXISTING `final_*` read-out
+(no new MoveChainOut field): site-ω `(z_map,weights)`; branch-ω `grid_omegas`; branch-site-ω
+`(z_map,weights,[ω0,ω2])`; mutsel-sites `(z_map,weights,FLATTENED K×A profiles)` re-chunked by A (= the resident
+profile length) on restore.  `is_resumable` drops the four terms; fingerprint += the per-column flags.  Gate
+`native-cli-resume-percolumn` (5/5, KGH07 codon, treeScale+branchSlide no-realign weight set): site-ω,
+mutsel-sites, branch-ω, branch-site-ω each straight-120 == 50+resume-70 byte-for-byte + non-vacuous + a
+changed-`--sample-mutsel-sites` resume refused on fingerprint mismatch.  Full resume set 24/24.  **I3b now
+covers 11 sampled-param families.**  DEFERRED-BY-NAME (remaining I3b): MixDom (ψ auxiliary) + Mode-2 tree-state
++ `--partition`/C-mixture (per-column-ish owners not in this slice's scope); `--sample-raser-persite`/site_nu has
+no native CLI flag (wasm-only); the periodic `--snapshot-interval` mid-run write (still end-only); and the
+TS-exact `manifestDigest` sha256.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**
