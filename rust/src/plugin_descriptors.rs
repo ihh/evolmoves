@@ -27,6 +27,8 @@ pub struct PluginDescriptor {
     pub implies_time_tree: bool,
     #[serde(rename = "sampledFlagKey", default)]
     pub sampled_flag_key: Option<String>,
+    #[serde(rename = "optionKeys", default)]
+    pub option_keys: Option<Vec<String>>,
     #[serde(rename = "conflictsWith", default)]
     pub conflicts_with: Option<Vec<String>>,
     #[serde(rename = "requiresGroup", default)]

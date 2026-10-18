@@ -1081,6 +1081,12 @@ enum Cmd {
         #[arg(default_value = "mcmc")]
         command: String,
     },
+    /// import-B2 gate harness: build a RunManifest from a BuilderConfig JSON + print it.
+    #[command(name = "__build-manifest", hide = true)]
+    BuildManifest {
+        /// Path to a JSON file holding a BuilderConfig.
+        config: String,
+    },
     /// Re-run a prior `evolmoves mcmc` from its run-manifest JSON (bit-identical to the original run).
     Launch {
         /// Path to the manifest.json written by `evolmoves mcmc --manifest`.
@@ -3046,6 +3052,19 @@ fn dispatch(cli: Cli) {
                 serde_json::from_str(&text).unwrap_or_else(|e| die(format!("parse {raw}: {e}")));
             let out = evolmoves::options_spec::parse_options(&raw_map, &command);
             println!("{}", serde_json::to_string(&serde_json::Value::Object(out)).unwrap());
+        }
+        Cmd::BuildManifest { config } => {
+            // import-B2 gate harness: buildRunManifest(<BuilderConfig JSON>) + print the RunManifest JSON
+            // (key order via serde_json preserve_order; matches TS buildRunManifest with timestamp/gitSha
+            // /evolmovesVersion passed in the config).
+            let text = fs::read_to_string(&config).unwrap_or_else(|e| die(format!("read {config}: {e}")));
+            let cfg: evolmoves::manifest_builder::BuilderConfig =
+                serde_json::from_str(&text).unwrap_or_else(|e| die(format!("parse {config}: {e}")));
+            let plugins = evolmoves::plugin_descriptors::all_plugins();
+            match evolmoves::manifest_builder::build_run_manifest(&cfg, &plugins) {
+                Ok(m) => println!("{}", serde_json::to_string(&m).unwrap()),
+                Err(e) => die(e),
+            }
         }
     }
 }

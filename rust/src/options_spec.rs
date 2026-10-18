@@ -174,9 +174,20 @@ pub fn coerce_option(s: &OptionSpec, v: Option<&Value>) -> Option<Value> {
         }
         "number" => {
             let f = js_parse_float(v);
+            if !f.is_finite() {
+                return Some(Value::Null); // ±Infinity / NaN ⇒ JSON null
+            }
+            // JS `JSON.stringify` serializes an integer-valued Number WITHOUT a decimal point
+            // (`JSON.stringify(0) === "0"`, `JSON.stringify(2.0) === "2"`), whereas serde_json emits an
+            // f64 `0.0` as `"0.0"`.  Match JS: an integer-valued finite number in i64 range becomes an
+            // integer `Number` (`-0.0` → `0`, like JS); only genuine fractions stay f64 (where Ryū's
+            // shortest round-trip matches JS Number→string).
+            if f == f.trunc() && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
+                return Some(Value::Number((f as i64).into()));
+            }
             match serde_json::Number::from_f64(f) {
-                Some(n) if f.is_finite() => Some(Value::Number(n)),
-                _ => Some(Value::Null), // ±Infinity / NaN ⇒ JSON null
+                Some(n) => Some(Value::Number(n)),
+                None => Some(Value::Null),
             }
         }
         "enum" => {
