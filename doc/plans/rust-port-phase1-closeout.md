@@ -12,13 +12,31 @@ targeted gates missed it; **lesson: a new serde-default struct field's derive-De
 ⇒ run the full suite after any shared-struct field add**).  Full fast suite verified green (364 PASS + the
 now-fixed calibrate-weights; dynamodb-store hang expected).  [[rust-port-betapower]].
 
-**⚠ The next-piece list BELOW is partly STALE** — e.g. **model-finder is DONE** (native subcommand +
-`native-cli-model-finder.test.ts` pass, its own `mf_build_guide` BioNJ guide tree); the "BioNJ UNPORTED /
-model-finder next" note is wrong.  A fresh remaining-surface re-survey is needed.  The genuinely-undone
-BIG pieces: **I4** input pipeline (Mode-1 degree-2 suppression + reroot + warm-start → the native-vs-TS-CLI
-e2e capstone), **MEA** consensus-alignment (HARD), **init** warm-start (heaviest), **I2** replica MC³
-(deferred-by-name; NOTE a scope question — the user's "item-2 = betaPower + replica MC³" vs the memo's
-deferral), + `§I5` native I/O / resume-fs.
+**⚠ AUTHORITATIVE RE-SURVEY (2026-10-18, workflow `wf_7d4b415d-efb`) — the §C/§E inventory below is
+SUBSTANTIALLY STALE.** Verified against source, these are all ACTUALLY DONE + native-gated (NOT "0%/undone"
+as §C/§E claim): **init** warm-start (FSA/viterbi-sl→BioNJ→Fitch, `native-cli-init.test.ts` byte-identical),
+**model-finder**, **MEA consensus-alignment** (`native-cli-consensus-alignment.test.ts`), **consensus-tree/MCC**,
+**score-msa**, **posterior-predictive**, **calibrate-weights**, **marginal-likelihood** — so the whole
+MSA-benchmark toolchain (init→mcmc→consensus-alignment→score-msa) EXISTS; **§I5 I/O** (parse_tree_and_msa /
+history_to_stockholm / FASTA / Newick r+w / decimal-year / Stockholm-annotations — N1/N2/N8 gated), **§I6
+native binary** (main.rs ~3371 lines, 11 clap subcommands), **§I7 analytics**, **MT-state hex codec +
+base-TKF92 --checkpoint/--resume** (`native-cli-resume.test.ts`), **--trace TSV**, **#48 logGapProb** (byte-
+identical to origin/main + ported bit-identical `5a6bf059`).
+
+**THE TRUE REMAINING SURFACE** (ranked): **A1 — the I4 capstone = native `mcmc` ≠ TS `mcmc` (LIVE
+CORRECTNESS DIVERGENCE):** native ingest SKIPS `suppressDegree2Nodes` (ts/history.ts~905, Mode-1 only) ⇒
+keeps the degree-2 root ⇒ different initial history ⇒ chains diverge (probe: native `(…,D)*3` rooted vs TS
+`(B,(A,D),C)*2;` unrooted on `-m dense.json`). **This is the MSA-benchmark-critical fix** (native mcmc must
+produce the same posteriors TS does for consensus-alignment/score-msa to be faithful). Also A1: `-n`
+default 100→1000, `--snapshot-interval` 0→1000; **A3:** `--alphabet` + `detectAlphabet`/`buildModellessParams`
+(the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
+0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
+BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**
+I3b resume (sampled-param/Mode-2/plugin + finalMoveState); **C2** I2 replica MC³ (temperatureSub/Indel —
+UNPORTED, large, distinct from betaPower; NOTE the scope question: user's "item-2 = betaPower + replica" vs
+the standing deferral). **Merge §(E):** 27 behind / 385 ahead; the 27 touch ZERO `rust/`; only #43
+branch-site-cache needs a re-run vs post-fix TS (likely no-op — Rust recomputes); #64 (engine/GPU, Ian-gated)
+is the one future merge that reopens engine parity. Full detail in `wf_7d4b415d-efb` survey output.
 
 ## ★ REMAINING-SURFACE AUDIT REFRESH (2026-10-17, audit `wf_196936c4-6bd`)
 
