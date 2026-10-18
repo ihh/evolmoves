@@ -1017,7 +1017,7 @@ enum Cmd {
         /// Pair selection strategy: full | erdos_renyi | auto.
         #[arg(long = "pair-strategy", default_value = "auto")]
         pair_strategy: String,
-        /// Warm-start aligner: viterbi-sl (default) | fsa | profile-nj (DEFERRED).
+        /// Warm-start aligner: viterbi-sl (default) | fsa | profile-nj.
         #[arg(long = "aligner", default_value = "viterbi-sl")]
         aligner: String,
         /// Keep top ceil(k·L·lnL) match posteriors per pair instead of a fixed threshold (fsa aligner).
@@ -2706,10 +2706,7 @@ fn main() {
             let aligner_kind = match aligner.as_str() {
                 "fsa" => Aligner::Fsa,
                 "viterbi-sl" => Aligner::ViterbiSl,
-                "profile-nj" => {
-                    eprintln!("Error: --aligner profile-nj is DEFERRED-BY-NAME in the native port");
-                    exit(1);
-                }
+                "profile-nj" => Aligner::ProfileNj,
                 other => {
                     eprintln!("Error: --aligner must be one of fsa | viterbi-sl | profile-nj (got '{other}')");
                     exit(1);

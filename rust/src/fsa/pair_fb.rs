@@ -45,7 +45,7 @@ pub struct PairFBResult {
 }
 
 #[inline]
-fn lse_2(a: Real, b: Real) -> Real {
+pub(crate) fn lse_2(a: Real, b: Real) -> Real {
     if a == NEG_INF { return b; }
     if b == NEG_INF { return a; }
     let m = a.max(b);
@@ -53,7 +53,7 @@ fn lse_2(a: Real, b: Real) -> Real {
 }
 
 #[inline]
-fn lse_arr(xs: &[Real]) -> Real {
+pub(crate) fn lse_arr(xs: &[Real]) -> Real {
     let mut m = NEG_INF;
     for &x in xs { if x > m { m = x; } }
     if m == NEG_INF { return NEG_INF; }

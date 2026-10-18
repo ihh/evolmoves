@@ -82,7 +82,7 @@ function tmp(name: string, body: string): string {
 const maybe = fs.existsSync(NATIVE) ? describe : describe.skip;
 
 maybe('native init == TS CLI (byte-for-byte)', () => {
-  for (const aligner of ['viterbi-sl', 'fsa']) {
+  for (const aligner of ['viterbi-sl', 'fsa', 'profile-nj']) {
     test(`unaligned DNA, --aligner ${aligner}, byte-identical Stockholm`, () => {
       const model = tmp('model', JSON.stringify(MODEL));
       const fasta = tmp('unaligned', FASTA_UNALIGNED);

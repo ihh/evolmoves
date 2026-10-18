@@ -49,6 +49,7 @@ pub struct FsaModelParams {
 pub enum Aligner {
     Fsa,
     ViterbiSl,
+    ProfileNj,
 }
 
 /// Pre-supplied tree (the `--newick` path): skip BioNJ.
@@ -469,6 +470,182 @@ fn viterbi_single_linkage_msa(
 }
 
 // ============================================================
+// profile-nj aligner (online NJ over t_ML, profile-Viterbi merges)
+// ============================================================
+
+/// Port of `ts/fsa/profile_nj.ts profileNJMSA` — online NJ over the t_ML distance matrix: each round
+/// picks the min-Q-criterion pair, profile-Viterbi aligns it, Felsenstein-peels the two column CLVs to
+/// the ancestor's PSWM, merges the sub-MSAs, re-estimates distances from the ancestor PSWM to the
+/// remaining items.  DETERMINISTIC (draws no rng).  The #12 hazard is `active` iteration order: TS
+/// `Set` iterates in insertion order (0..n, then delete bi/bj, add w) — reproduced with an ordered Vec
+/// (`retain` drops bi/bj preserving order, then `push(w)`).  `d`/`rsum` are keyed canonically (lo,hi).
+fn profile_nj_msa(
+    sequences: &[Vec<u32>],
+    p: &FsaModelParams,
+    tau_init: Real,
+    n_iters: usize,
+) -> (Vec<Vec<u32>>, usize) {
+    use crate::fsa::profile_pair::{pair_fb_profile, pair_viterbi_profile, pull, ProfileCol};
+    const MIN_BL: Real = 1e-3;
+    let n = sequences.len();
+    let a_size = p.pi.len();
+    let one_hot = |res: u32| -> ProfileCol {
+        let mut c = vec![Real::NEG_INFINITY; a_size];
+        c[res as usize] = 0.0;
+        c
+    };
+    let pij = |tau: Real| build_pair_hmm_params(p.lambda, p.mu, p.r, tau, &p.qsub, &p.pi);
+    let log_mat = |params: &PairHMMParams| -> Vec<Vec<Real>> {
+        (0..a_size)
+            .map(|a| (0..a_size).map(|b| { let v = params.p[(a, b)]; if v > 0.0 { v.dln() } else { Real::NEG_INFINITY } }).collect())
+            .collect()
+    };
+    // t_ML between two profiles: FB at tau_init → Newton on log τ (useIndels=true, TS default).
+    let t_ml = |x: &[ProfileCol], y: &[ProfileCol]| -> Real {
+        let fb = pair_fb_profile(x, y, &pij(tau_init));
+        newton_on_log_tau(p.lambda, p.mu, p.r, tau_init, &p.qsub, &fb.n, &fb.w, n_iters, true).tau
+    };
+
+    struct Profile {
+        clv: Vec<ProfileCol>,
+        sub: Vec<FxHashMap<usize, usize>>, // sub[col] = origSeq → residue
+    }
+    let mut profiles: Vec<Option<Profile>> = (0..n)
+        .map(|i| {
+            let seq = &sequences[i];
+            Some(Profile {
+                clv: seq.iter().map(|&r| one_hot(r)).collect(),
+                sub: (0..seq.len()).map(|k| { let mut m = FxHashMap::default(); m.insert(i, k); m }).collect(),
+            })
+        })
+        .collect();
+    let mut active: Vec<usize> = (0..n).collect();
+    let mut d: FxHashMap<(usize, usize), Real> = FxHashMap::default();
+    let dk = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
+    {
+        let act = active.clone();
+        for a in 0..act.len() {
+            for b in (a + 1)..act.len() {
+                let dd = t_ml(
+                    &profiles[act[a]].as_ref().unwrap().clv,
+                    &profiles[act[b]].as_ref().unwrap().clv,
+                );
+                d.insert(dk(act[a], act[b]), dd);
+            }
+        }
+    }
+
+    while active.len() > 1 {
+        let ids = active.clone();
+        let m = ids.len();
+        let mut rsum: FxHashMap<usize, Real> = FxHashMap::default();
+        for &u in &ids {
+            let mut s = 0.0;
+            for &k in &ids {
+                if k != u {
+                    s += *d.get(&dk(u, k)).unwrap();
+                }
+            }
+            rsum.insert(u, s);
+        }
+        let (mut bi, mut bj) = (ids[0], ids[1]);
+        if m > 2 {
+            let mut best_q = Real::INFINITY;
+            for a in 0..m {
+                for b in (a + 1)..m {
+                    let (u, v) = (ids[a], ids[b]);
+                    let q = (m as Real - 2.0) * *d.get(&dk(u, v)).unwrap()
+                        - *rsum.get(&u).unwrap()
+                        - *rsum.get(&v).unwrap();
+                    if q < best_q {
+                        best_q = q;
+                        bi = u;
+                        bj = v;
+                    }
+                }
+            }
+        }
+        let duv = *d.get(&dk(bi, bj)).unwrap();
+        let (d_iw, d_jw) = if m > 2 {
+            let diw = 0.5 * duv + (*rsum.get(&bi).unwrap() - *rsum.get(&bj).unwrap()) / (2.0 * (m as Real - 2.0));
+            (diw, duv - diw)
+        } else {
+            (duv / 2.0, duv / 2.0)
+        };
+        let d_iw = d_iw.max(MIN_BL);
+        let d_jw = d_jw.max(MIN_BL);
+
+        let aln = {
+            let u = profiles[bi].as_ref().unwrap();
+            let vp = profiles[bj].as_ref().unwrap();
+            pair_viterbi_profile(&u.clv, &vp.clv, &pij(duv))
+        };
+        let log_pu = log_mat(&pij(d_iw));
+        let log_pv = log_mat(&pij(d_jw));
+        let mut w_clv: Vec<ProfileCol> = Vec::new();
+        let mut w_sub: Vec<FxHashMap<usize, usize>> = Vec::new();
+        for c in &aln {
+            let mut col: FxHashMap<usize, usize> = FxHashMap::default();
+            let clv: ProfileCol = match (c.a, c.b) {
+                (Some(ca), Some(cb)) => {
+                    let u = profiles[bi].as_ref().unwrap();
+                    let vp = profiles[bj].as_ref().unwrap();
+                    for (&sx, &xr) in &u.sub[ca] {
+                        col.insert(sx, xr);
+                    }
+                    for (&sy, &yr) in &vp.sub[cb] {
+                        col.insert(sy, yr);
+                    }
+                    let mu = pull(&u.clv[ca], &log_pu, a_size);
+                    let mv = pull(&vp.clv[cb], &log_pv, a_size);
+                    (0..a_size).map(|a| mu[a] + mv[a]).collect()
+                }
+                (Some(ca), None) => {
+                    let u = profiles[bi].as_ref().unwrap();
+                    for (&sx, &xr) in &u.sub[ca] {
+                        col.insert(sx, xr);
+                    }
+                    pull(&u.clv[ca], &log_pu, a_size)
+                }
+                (None, Some(cb)) => {
+                    let vp = profiles[bj].as_ref().unwrap();
+                    for (&sy, &yr) in &vp.sub[cb] {
+                        col.insert(sy, yr);
+                    }
+                    pull(&vp.clv[cb], &log_pv, a_size)
+                }
+                (None, None) => unreachable!("profile-Viterbi column with neither residue"),
+            };
+            w_clv.push(clv);
+            w_sub.push(col);
+        }
+        let w = profiles.len();
+        profiles.push(Some(Profile { clv: w_clv, sub: w_sub }));
+        active.retain(|&x| x != bi && x != bj);
+        for &k in &active {
+            let dd = t_ml(
+                &profiles[w].as_ref().unwrap().clv,
+                &profiles[k].as_ref().unwrap().clv,
+            );
+            d.insert(dk(w, k), dd);
+        }
+        active.push(w);
+        profiles[bi] = None;
+        profiles[bj] = None;
+    }
+
+    let root_id = active[0];
+    let root = profiles[root_id].as_ref().unwrap();
+    let mut col_assignments: Vec<Vec<u32>> = sequences.iter().map(|s| vec![u32::MAX; s.len()]).collect();
+    for c in 0..root.sub.len() {
+        for (&seq, &res) in &root.sub[c] {
+            col_assignments[seq][res] = c as u32;
+        }
+    }
+    (col_assignments, root.sub.len())
+}
+
+// ============================================================
 // fsa aligner (pair_posteriors → sequence_annealing)
 // ============================================================
 
@@ -556,6 +733,9 @@ pub fn initial_alignment_pipeline(input: &PipelineInput) -> PipelineOutput {
             Aligner::ViterbiSl => {
                 viterbi_single_linkage_msa(input.sequences, &pairs, p, input.tau_init, input.n_newton_iters)
             }
+            // profile-NJ ignores `pairs` (it builds its own full t_ML matrix) + draws no rng ⇒ the
+            // select_pairs draw above is inert for this aligner; the MSA is deterministic.
+            Aligner::ProfileNj => profile_nj_msa(input.sequences, p, input.tau_init, input.n_newton_iters),
         }
     };
 
