@@ -40,6 +40,25 @@ missing-file/empty-trace error contract; `simulate_history_capped` ports the max
 `-o` .nex/.nwk/.clades.tsv + error contract; annotated-Newick floats via `js_number_to_string(round-to-N)`).
 Both reachable single-chain silent-wrong-answers CLOSED; 3 standalone trace-analytics now native
 (score-msa + posterior-predictive + consensus-tree).
+**★ LANDED 2026-10-17 (session 2):** **I7 model-finder** (`72dd842e`, `rust/src/model_finder.rs`,
+native==TS CLI byte-for-byte 8/8 — DNA/protein tables × AIC/AICc/BIC + --tsv + --emit-model +
+--partition; the subs-only Newton distance path `use_indels` + sparse-overlap fallback ported);
+**FSA distance expm → shared Padé** (`91000d2e`, Ian-directed — `ts/fsa/{derivatives,pair_fb}.ts`
+mathjs `math.expm` + Rust `expm_q_tau` nalgebra `.exp()` → the shared `expmPade13`⇄`expm_pade13` +
+a matched i-k-j emission matmul; Padé P bit-identical 0/16, model-finder near-saturated table
+byte-identical, full fast suite 352/0 byte-neutral; named follow-up = a pre-existing ≤1-ULP in the
+JOINT warm-start distance, downstream of the now-bit-identical expm, always `<1e-12`-gated —
+[[fsa-distance-expm-shared-pade]]); **I7 consensus-alignment / MEA** (`c468fd27`,
+`rust/src/consensus_alignment.rs`, 6/6 byte-for-byte — tcs/sps/fsa column-DAG decode; #12 node-set +
+frontier-bucket insertion order via parallel-Vec); **I7 init warm-start** (`835dee84`,
+`rust/src/fsa/pipeline.rs`, 5/5 byte-for-byte — viterbi-sl [default] + fsa aligners, pre-aligned +
+--newick + error contract; det-math `null_ll` + viterbi double-reversal bugs chased to byte-identity;
+profile-nj aligner + codon/IUPAC init + mixture-representative deferred-by-name, all clean-error).
+Config-independent leaf subcommands are now DONE. **calibrate-weights** in flight (all deps ported:
+run_mcmc_native + trace_diag topology-ESS + mf_build_guide + SimulateHistory). The remaining tail:
+the MANIFEST/VALIDATION subsystem (import [BEAST XML + validateComposition + buildRunManifest] +
+launch [manifest consume]) + the betaPower cluster (marginal-likelihood / I2 replica, risky, last) +
+small completeness (profile-nj, codon-init, B6 multifurcation reject).
 
 **★ THE ANALYTICS/REPLICA TAIL IS AN INTERDEPENDENT WEB — the next-unlock dependency graph (2026-10-17):**
 Two forks (I2 replica, posterior-predictive) correctly DECLINED one-shot ports and mapped prerequisites —
