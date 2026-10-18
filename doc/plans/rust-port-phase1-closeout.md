@@ -1,5 +1,25 @@
 # Rust-port Phase-1 closeout checklist
 
+## ★ SESSION 2026-10-18 — item-2 betaPower cluster COMPLETE + loadModel; remaining surface is LARGE (re-survey needed)
+
+Landed (all gated bit-identical / byte-for-byte + pushed to `rust-port-p0-kernel-gaps`): **2a** betaPower
+engine knob (`c84e14cd`, full engine-logsub-parity backstop 926/926, zero non-0 maxHRΔ), **2b-i**
+stepping-stone estimator (`e4f699c7`, vs TS runSteppingStone 0.00e+0), **2b-ii** native
+`marginal-likelihood` subcommand (`88f7b738`), **2b-iii** native `--beta-power` flag (`6e2d30e9`),
+**loadModel** native `-m <dense.json>` rates + #163-rescaled Q (`b5960c4a`), **fix** calibrate-weights
+`..Default::default()` → β=0.0 footgun (`e40a4f79`, caught by the FULL fast-suite integrity run — the
+targeted gates missed it; **lesson: a new serde-default struct field's derive-Default ≠ its serde default
+⇒ run the full suite after any shared-struct field add**).  Full fast suite verified green (364 PASS + the
+now-fixed calibrate-weights; dynamodb-store hang expected).  [[rust-port-betapower]].
+
+**⚠ The next-piece list BELOW is partly STALE** — e.g. **model-finder is DONE** (native subcommand +
+`native-cli-model-finder.test.ts` pass, its own `mf_build_guide` BioNJ guide tree); the "BioNJ UNPORTED /
+model-finder next" note is wrong.  A fresh remaining-surface re-survey is needed.  The genuinely-undone
+BIG pieces: **I4** input pipeline (Mode-1 degree-2 suppression + reroot + warm-start → the native-vs-TS-CLI
+e2e capstone), **MEA** consensus-alignment (HARD), **init** warm-start (heaviest), **I2** replica MC³
+(deferred-by-name; NOTE a scope question — the user's "item-2 = betaPower + replica MC³" vs the memo's
+deferral), + `§I5` native I/O / resume-fs.
+
 ## ★ REMAINING-SURFACE AUDIT REFRESH (2026-10-17, audit `wf_196936c4-6bd`)
 
 The full Mode-2 tree-prior SELECTOR family is now COMPLETE for the native CLI (all 13 priors:
@@ -78,9 +98,12 @@ normalized byte-for-byte + the sidecar gate still 14/14). **Item 1 (config-assem
 The remaining tail: the betaPower cluster (**KNOB 2a SHIPPED bit-identical 2026-10-18** — `temper(β,·)` at the
 42 term-op `(new_ll-*cur_ll)` deltas + fbd_sa + apply_score_accept×2 + ESJD×2 + the logL trace, β=1 no-op;
 gate `engine-logsub-parity` "P2 F4.4" β∈{0.3,0.7,0}×DNA-4/protein-6/-8 = mtMismatch=0/accMismatch=0/maxHRΔ=0/
-final[λ,μ,r] bit-identical; β=1 slice-4+§I1-R1R2 re-run 0.00e+0; [[rust-port-betapower]]. **2b REMAINING:** the
-stepping-stone ESTIMATOR + `marginal-likelihood` SUBCOMMAND + native `--beta-power` flag + `β≠1×temperature`
-reject; then I2 replica MC³ [separate mechanism]) +
+final[λ,μ,r] bit-identical; β=1 full backstop 926/926 0.00e+0. **★ 2b SHIPPED** (`e4f699c7`+`88f7b738`): the
+stepping-stone ESTIMATOR (`rust/src/stepping_stone.rs` betaLadder/estimator/bootstrap + engine
+`log_likelihood_untempered_thinned`, gate "P2 F4.4 2b" vs TS runSteppingStone dML/dInc/dSE=0.00e+0) + the
+native `marginal-likelihood` SUBCOMMAND (gate "N-marginal-likelihood" native-vs-wasm byte-identical).
+[[rust-port-betapower]]. **2b REMAINING:** native `--beta-power` mcmc flag + `β≠1×temperature` reject (small);
+then I2 replica MC³ [separate mechanism]) +
 I4 input pipeline (Mode-1 degree-2 suppression + reroot + warm-start + scalar-default reconciliation) + the
 capstone native-vs-TS-CLI e2e gate + small completeness (profile-nj, codon-init, B6 multifurcation reject).
 
