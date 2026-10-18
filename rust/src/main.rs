@@ -1086,6 +1086,18 @@ enum Cmd {
         /// Path to the manifest.json written by `evolmoves mcmc --manifest`.
         manifest: String,
     },
+    /// Import a BEAST2 XML analysis → EvolMoves sidecars (import-A: input.sto + dates.tsv +
+    /// trait.tsv byte-for-byte vs the TS CLI; the timestamped manifest.json is import-B, deferred).
+    Import {
+        /// Path to the BEAST XML file to import.
+        xml: String,
+        /// Output directory for the sidecars (default: <xml-basename>.evolmoves).
+        #[arg(short = 'o', long)]
+        out: Option<String>,
+        /// Suppress the stderr notes.
+        #[arg(short = 'q', long)]
+        quiet: bool,
+    },
 }
 
 /// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
@@ -1336,6 +1348,40 @@ fn dispatch(cli: Cli) {
             let argv = evolmoves::launch::build_mcmc_argv(&manifest, &native_flags)
                 .unwrap_or_else(|e| die(e));
             dispatch(Cli::parse_from(argv));
+        }
+        Cmd::Import { xml, out, quiet } => {
+            // import-A: BEAST XML → the timestamp-free sidecars (input.sto + dates.tsv + trait.tsv),
+            // byte-for-byte vs the TS CLI.  The flag/tree-prior mapping + the timestamped manifest.json
+            // + validateComposition are import-B (deferred).
+            if !std::path::Path::new(&xml).exists() {
+                die(format!("BEAST XML not found: {xml}"));
+            }
+            let text = fs::read_to_string(&xml).unwrap_or_else(|e| die(format!("read {xml}: {e}")));
+            let parsed = evolmoves::beast_xml::parse_beast_xml(&text);
+            if parsed.root.is_none() {
+                die("failed to parse the BEAST XML: no root element".to_string());
+            }
+            let sc = evolmoves::beast_import::beast_import_sidecars(&parsed);
+            // Out dir (default <xml-basename>.evolmoves; TS path.basename + /\.xml$/i strip).
+            let base = std::path::Path::new(&xml).file_name().and_then(|s| s.to_str()).unwrap_or("out");
+            let base = if base.to_ascii_lowercase().ends_with(".xml") { &base[..base.len() - 4] } else { base };
+            let out_dir = out.unwrap_or_else(|| format!("{base}.evolmoves"));
+            let dir = std::path::Path::new(&out_dir);
+            std::fs::create_dir_all(dir).unwrap_or_else(|e| die(format!("mkdir {out_dir}: {e}")));
+            match &sc.input_sto {
+                Some(s) => std::fs::write(dir.join("input.sto"), s)
+                    .unwrap_or_else(|e| die(format!("write input.sto: {e}"))),
+                None => eprintln!("Warning: the XML had no alignment rows — no input.sto written."),
+            }
+            if let Some(d) = &sc.dates_tsv {
+                std::fs::write(dir.join("dates.tsv"), d).unwrap_or_else(|e| die(format!("write dates.tsv: {e}")));
+            }
+            if let Some(t) = &sc.trait_tsv {
+                std::fs::write(dir.join("trait.tsv"), t).unwrap_or_else(|e| die(format!("write trait.tsv: {e}")));
+            }
+            if !quiet {
+                eprintln!("import-A: wrote sidecars to {out_dir}/ (manifest.json is import-B, deferred).");
+            }
         }
         Cmd::Mcmc {
             input, output, iterations, seed, model, trace, thinning, burn_in,

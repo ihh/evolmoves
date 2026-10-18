@@ -75,6 +75,8 @@ pub mod tree;
 pub mod validate_composition;
 pub mod options_spec;
 pub mod launch;
+pub mod beast_xml;
+pub mod beast_import;
 
 #[cfg(feature = "wasm")]
 pub mod wasm_api;
