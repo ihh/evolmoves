@@ -20,7 +20,9 @@ use std::process::exit;
 /// `MCMCSnapshot` (ts/mcmc-runner.ts) that a non-adapting single-chain resume needs: the absolute iteration,
 /// the evolved History (node-pair `HistoryData` JSON, canonical), the id→name table (for the output writer),
 /// the exact MT stream position (hex), a run-identity fingerprint (refuse resume on mismatch), + the alphabet/
-/// model (for a self-contained reload).  The sampled-param extra-slot + per-op moveState codecs are I3b.
+/// model (for a self-contained reload).  `indel` carries the `--sample-indel` run-state (I3b — the drifted
+/// λ/μ/r + the 3 slides' adaptation σ/window); the OTHER sampled-param extra-slots + per-op moveState codecs
+/// stay I3b-deferred.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Snapshot {
     iter: usize,
@@ -31,6 +33,19 @@ struct Snapshot {
     fingerprint: String,
     alphabet: Vec<String>,
     model: String,
+    /// §I3b — `--sample-indel` adaptation state (absent for a non-indel / base chain ⇒ back-compatible).
+    #[serde(default)]
+    indel: Option<IndelSnapshot>,
+}
+
+/// §I3b — the resumable `--sample-indel` run-state: the CURRENT (drifted) `[λ, μ, r]` + the per-axis slide
+/// adaptation (step σ + the (proposed, accepted) window-since-last-adapt).  Restored so a checkpoint→resume
+/// continues BYTE-IDENTICALLY — the drifted rates set `cur_ll`, and the full window feeds the iter-99 σ-adapt.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct IndelSnapshot {
+    rates: [f64; 3],
+    sigma: [f64; 3],
+    window: [(u32, u32); 3],
 }
 
 #[derive(Parser)]
@@ -66,10 +81,11 @@ enum Cmd {
         /// Discard the first N iterations' thinned records as burn-in (TS `--burn-in`, default 0).
         #[arg(short = 'b', long = "burn-in", default_value_t = 0)]
         burn_in: usize,
-        /// §I3 checkpoint/resume (base TKF92, native→native).  `--checkpoint <file>` writes a resumable
-        /// snapshot (final + every `--snapshot-interval` iterations); `--resume <file>` reloads it and
-        /// continues for `--iterations` MORE (numIterations = startIter + iterations), BYTE-IDENTICAL to a
-        /// straight run.  Refused for sampled-param / Mode-2 / plugin chains (I3b, DEFERRED-BY-NAME).
+        /// §I3 checkpoint/resume (native→native).  `--checkpoint <file>` writes a resumable snapshot (at the
+        /// end of the run); `--resume <file>` reloads it and continues for `--iterations` MORE (numIterations
+        /// = startIter + iterations), BYTE-IDENTICAL to a straight run.  Supports base TKF92 AND --sample-indel
+        /// (the drifted λ/μ/r + slide adaptation state round-trip, I3b); other sampled-param / Mode-2 / plugin
+        /// chains are refused (I3b, DEFERRED-BY-NAME).
         #[arg(long = "checkpoint")]
         checkpoint: Option<String>,
         #[arg(long = "resume")]
@@ -2821,18 +2837,26 @@ fn dispatch(cli: Cli) {
                 // §I3 — set by the resume path below; None/0 ⇒ a fresh run (byte-identical).
                 resume_rng_hex: None,
                 resume_iter: 0,
+                // §I3b — set by the `--sample-indel` resume path below.
+                resume_indel_sigma: None,
+                resume_indel_window: None,
             };
             // §I3 checkpoint/resume (base TKF92, native→native).  is_base: resume/checkpoint v1 supports ONLY a
             // base-TKF92 chain (free branch lengths, no resident sampled slots + no adapting ops) — the
             // `sampleInitial` draw phase is a no-op, so seeding the rng post-construction fully restores the
             // state.  Any sampled-param / Mode-2 / plugin / Electric-Monk run is refused (I3b, DEFERRED-BY-NAME).
-            let is_base = !cfg.has_gamma && !cfg.has_invariable && cfg.gtr.is_none() && cfg.gy94.is_none()
+            // §I3b — checkpoint/resume now supports base TKF92 AND `--sample-indel` (the indel λ/μ/r + the
+            // 3 slides' adaptation σ/window round-trip through the snapshot; `--sample-indel` draws NO
+            // sampleInitial rng, so the base-resume "sampleInitial is a no-op" assumption still holds).  Every
+            // OTHER sampled family (+Γ/+I/GTR/codon/CAT/MixDom/Mode-2/trait/electric-monk) stays refused (I3b,
+            // DEFERRED-BY-NAME — each needs its own resident-slot + per-op moveState codec).
+            let is_resumable = !cfg.has_gamma && !cfg.has_invariable && cfg.gtr.is_none() && cfg.gy94.is_none()
                 && cfg.raser.is_none() && cfg.mutsel.is_none() && cfg.site_omega.is_none() && cfg.mutsel_sites.is_none()
                 && cfg.branch_omega.is_none() && cfg.branch_site_omega.is_none() && cfg.partition.is_none()
                 && cfg.cat.is_none() && cfg.cmixture.is_none() && cfg.mixfrag.is_none() && cfg.mixdom_term.is_none()
-                && cfg.trait_json.is_empty() && cfg.mode2_json.is_empty() && !cfg.indel_off && cfg.indel_prior_h == 0.0;
-            if (checkpoint.is_some() || resume.is_some()) && !is_base {
-                die("--checkpoint/--resume: v1 supports base TKF92 only (free branch lengths, no sampled params / Mode-2 / plugins / electric-monk); sampled-param resume is I3b, deferred-by-name".into());
+                && cfg.trait_json.is_empty() && cfg.mode2_json.is_empty() && !cfg.indel_off;
+            if (checkpoint.is_some() || resume.is_some()) && !is_resumable {
+                die("--checkpoint/--resume: supports base TKF92 + --sample-indel only (free branch lengths; no +Γ / +I / GTR / codon / CAT / MixDom / Mode-2 / trait / electric-monk); those sampled-param resumes are I3b, deferred-by-name".into());
             }
             // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
@@ -2840,7 +2864,7 @@ fn dispatch(cli: Cli) {
             let al_fp = alphabet_spec.as_deref().unwrap_or("");
             let te_fp = target_ess.map(|t| format!("{t}")).unwrap_or_default();
             let run_fp = format!(
-                "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
+                "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel};wik={weight_indel_kappa};wir={weight_indel_rate};wirr={weight_indel_r};ih={indel_h}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {
@@ -2853,6 +2877,15 @@ fn dispatch(cli: Cli) {
                 evolmoves::rng::MersenneTwister::from_hex(&snap.rng_hex).unwrap_or_else(|e| die(format!("--resume {resume_path}: {e}")));
                 cfg.resume_rng_hex = Some(snap.rng_hex);
                 cfg.resume_iter = snap.iter;
+                // §I3b `--sample-indel` resume: the drifted λ/μ/r ride in cfg.lambda/mu/r (so EngineState::new
+                // rebuilds cur_ll at them) + the slide σ/window counters restore the adaptation state.
+                if let Some(isnap) = &snap.indel {
+                    cfg.lambda = isnap.rates[0];
+                    cfg.mu = isnap.rates[1];
+                    cfg.r = isnap.rates[2];
+                    cfg.resume_indel_sigma = Some(isnap.sigma);
+                    cfg.resume_indel_window = Some(isnap.window);
+                }
                 ParsedTreeMsa { history: snap.history, node_names: snap.node_names }
             } else {
                 parsed
@@ -2877,6 +2910,17 @@ fn dispatch(cli: Cli) {
                     fingerprint: run_fp,
                     alphabet: alphabet.clone(),
                     model: model.clone(),
+                    // §I3b — capture the indel adaptation state for a `--sample-indel` chain (None otherwise
+                    // ⇒ a base-TKF92 snapshot is byte-identical to the pre-I3b format).
+                    indel: if sample_indel {
+                        Some(IndelSnapshot {
+                            rates: out.final_indel_rates,
+                            sigma: out.final_indel_sigma,
+                            window: out.final_indel_window,
+                        })
+                    } else {
+                        None
+                    },
                 };
                 let js = serde_json::to_string(&snap).unwrap_or_else(|e| die(format!("--checkpoint serialize: {e}")));
                 fs::write(cp_path, js).unwrap_or_else(|e| die(format!("--checkpoint write {cp_path}: {e}")));

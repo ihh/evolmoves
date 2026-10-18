@@ -77,6 +77,28 @@ clean error.  No regression (native-cli-{parity 67/67, suppress-degree2, modelle
 DEFERRED-BY-NAME: tree-less `--electric-monk` (fixed-alignment, needs a given tree) + tree-less `--time-tree`
 (dated — needs a tree); aligned-FASTA-in-mcmc (TS also accepts it — the native mcmc `--input` is Stockholm; a
 format-sniff is a small follow-up).
+
+**★ C1 (I3b slice) — native `mcmc --sample-indel --checkpoint/--resume` — SHIPPED byte-identical (2026-10-18).**
+The FIRST sampled-param resume (extends the base-TKF92 I3a `Snapshot`).  All the mutable run-state the chain's
+future depends on is already in `EngineState` (`lambda`/`mu`/`r`, `indel_sigma[3]`, `indel_window[(proposed,
+accepted);3]`) — not transient — so the slice is "serialize that subset + restore it": `MoveChainOut` gains
+`final_indel_sigma`/`final_indel_window`; `Snapshot.indel: Option<IndelSnapshot>{rates,sigma,window}` (serde
+`#[serde(default)]` ⇒ base snapshots back-compatible); `NativeRunConfig.resume_indel_{sigma,window}`; the
+`is_base` resume guard → `is_resumable` admitting `indel_prior_h>0` (ONLY `--sample-indel` — every other
+family stays I3b-deferred).  ★ The restore passes the drifted λ/μ/r via `cfg.lambda`/`mu`/`r` so
+`EngineState::new` rebuilds `cur_ll` correctly, then overrides `indel_sigma`/`indel_window` AFTER construction
+(they don't touch `cur_ll`).  ★ WHY byte-identical across the iter-99 σ-adapt: `--sample-indel` draws NO
+`sampleInitial` rng (rates seed from the model; slides run in the move loop), so the base-resume "sampleInitial
+is a no-op" assumption holds; and restoring the full `(proposed,accepted)` window means the once-only iter-99
+adapt sees the complete 0..iter counts (a naive restart would reset them → divergent σ).  Fingerprint extended
+with the 3 indel weights + prior h.  Gate `native-cli-resume-indel` (3/3): straight-200 == 50+resume-150 (split
+BEFORE iter 99 — the window-carry test) == 150+resume-50 (post-adapt), byte-for-byte + non-vacuous + a
+changed-indel-weight resume refused on fingerprint mismatch.  No regression: native-cli-{parity 67/67,
+suppress-degree2 [base resume intact], treeless, modelless, target-ess} + engine-logsub §I1-runner 35/35 all
+green with the rebuilt wasm.  DEFERRED-BY-NAME (remaining I3b): every OTHER sampled family's resident-slot +
+per-op moveState codec (+Γ/+I α/p_inv + σ, GTR exch/freq + K/S, codon ω/κ, CAT/MixDom/…), Mode-2 tree-state,
+the periodic `--snapshot-interval` mid-run write (still end-only), and the TS-exact `manifestDigest` sha256
+fingerprint.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**

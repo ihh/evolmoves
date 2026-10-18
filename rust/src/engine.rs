@@ -19215,6 +19215,11 @@ pub struct MoveChainOut {
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
     pub final_indel_rates: [f64; 3],
+    /// §I3b — the final per-axis indel-slide adaptation state (step σ + the (proposed, accepted)
+    /// window-since-last-adapt), so a `--sample-indel` checkpoint can resume BYTE-IDENTICALLY (the
+    /// iter-99 σ-adapt depends on the full-window counts, which a naive restart would reset).
+    pub final_indel_sigma: [f64; 3],
+    pub final_indel_window: [(u32, u32); 3],
     /// The final resident pairwise alignments, sorted by branch key: `(lo, hi, pairs)` — changed
     /// by realign moves (alignBranch); the resulting MSA for parity vs the runner's final history.
     pub final_pairwise: Vec<(Node, Node, Vec<[usize; 2]>)>,
@@ -24758,6 +24763,8 @@ pub fn run_mcmc_minimal(
         alphabet: Vec::new(),
         resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
         resume_iter: 0,
+        resume_indel_sigma: None,
+        resume_indel_window: None,
     })
 }
 
@@ -24962,6 +24969,14 @@ pub struct NativeRunConfig {
     pub resume_rng_hex: Option<String>,
     #[serde(default)]
     pub resume_iter: usize,
+    /// §I3b — `--sample-indel` resume: the per-axis indel-slide adaptation state restored from a snapshot
+    /// (step σ + the (proposed, accepted) window-since-last-adapt).  `None` ⇒ not restoring (fresh run / a
+    /// non-indel resume).  The resumed λ/μ/r ride in `cfg.lambda`/`mu`/`r` (so `EngineState::new` rebuilds
+    /// `cur_ll` at the drifted rates); these two restore the adaptation counters the move loop reads.
+    #[serde(default)]
+    pub resume_indel_sigma: Option<[f64; 3]>,
+    #[serde(default)]
+    pub resume_indel_window: Option<[(u32, u32); 3]>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25127,6 +25142,15 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         s.rng = MersenneTwister::from_hex(hex).unwrap_or_else(|e| panic!("resume_rng_hex: {e}"));
         s.iter = cfg.resume_iter;
     }
+    // §I3b `--sample-indel` resume: restore the per-axis slide adaptation state (σ + window counts).  λ/μ/r
+    // were already rebuilt into `s` via `cfg.lambda`/`mu`/`r` (so `cur_ll` is correct at the drifted rates);
+    // these finish the restore so the iter-99 σ-adapt sees the full 0..iter window.
+    if let Some(sig) = cfg.resume_indel_sigma {
+        s.indel_sigma = sig;
+    }
+    if let Some(win) = cfg.resume_indel_window {
+        s.indel_window = win;
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25214,6 +25238,8 @@ pub fn run_mcmc_minimal_mix(
         alphabet: Vec::new(),
         resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
         resume_iter: 0,
+        resume_indel_sigma: None,
+        resume_indel_window: None,
     })
 }
 
@@ -25471,7 +25497,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
