@@ -74,6 +74,7 @@ pub mod trace_diag;
 pub mod tree;
 pub mod validate_composition;
 pub mod options_spec;
+pub mod launch;
 
 #[cfg(feature = "wasm")]
 pub mod wasm_api;

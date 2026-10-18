@@ -1081,6 +1081,11 @@ enum Cmd {
         #[arg(default_value = "mcmc")]
         command: String,
     },
+    /// Re-run a prior `evolmoves mcmc` from its run-manifest JSON (bit-identical to the original run).
+    Launch {
+        /// Path to the manifest.json written by `evolmoves mcmc --manifest`.
+        manifest: String,
+    },
 }
 
 /// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
@@ -1311,8 +1316,27 @@ fn extract_nh_newick(record: &str) -> Option<String> {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    dispatch(Cli::parse());
+}
+
+/// Dispatch a parsed CLI.  Factored out of `main` so `launch` can re-enter with a synthetic mcmc
+/// argv (recursion) — reusing the ENTIRE clap→config→run path, so a replayed manifest is bit-identical
+/// to a direct `mcmc` run with the same flags.
+fn dispatch(cli: Cli) {
     match cli.cmd {
+        Cmd::Launch { manifest } => {
+            // Build the native mcmc flag set from clap, then reconstruct + replay the mcmc invocation.
+            use clap::CommandFactory;
+            let cmd = Cli::command();
+            let mcmc = cmd.find_subcommand("mcmc").expect("mcmc subcommand must exist");
+            let native_flags: std::collections::HashSet<String> = mcmc
+                .get_arguments()
+                .filter_map(|a| a.get_long().map(|s| s.to_string()))
+                .collect();
+            let argv = evolmoves::launch::build_mcmc_argv(&manifest, &native_flags)
+                .unwrap_or_else(|e| die(e));
+            dispatch(Cli::parse_from(argv));
+        }
         Cmd::Mcmc {
             input, output, iterations, seed, model, trace, thinning, burn_in,
             checkpoint, resume, snapshot_interval,
