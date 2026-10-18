@@ -1113,6 +1113,87 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
   }
 });
 
+// ============================================================================
+// F4.4 betaPower (linear likelihood tempering, `π_β ∝ p(D|θ)^β · p(θ)`) — the stepping-stone /
+// power-posterior knob.  The engine's resident `cur_ll` stays UN-tempered; `temper(β,·)` is applied
+// ONLY where TS reads the β-scaled `currentLL`: the term-op / treeScale / branchSlide accept deltas
+// (the `(β·new − β·cur)` form, NOT `β·(new−cur)`), the ESJD jump, and the recorded logL.  β=1 ⇒ no-op
+// (byte-identical — covered by every other gate, which all pass betaPower:1 / no x5 betaPower).  This
+// gate drives the SAME chain as slice-4 (treeScale + branchSlide + 3 indel slides — exercising BOTH
+// `apply_score_accept` [TS/BS] AND the run_move term-op deltas [indel]) at β<1, and requires the engine
+// to reproduce `runMCMC({betaPower})` bit-for-bit: selection, every β-tempered accept decision, the full
+// β-scaled logAccept, and the final sampled [λ,μ,r].  β=0 exercises the `temper(0,·)=0.0` literal branch
+// (avoids `0·(−∞)=NaN`).  Non-vacuity: the β=0.3 accept pattern DIFFERS from β=1 (tempering changed the chain).
+// ============================================================================
+describe('P2 F4.4 — Rust engine betaPower (β<1 likelihood tempering) == real runMCMC({betaPower})', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 2718, N = 130, H = 1; // same chain as slice-4 (N>99 ⇒ σ adaptation fires)
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+  // Run the engine chain at a given β via the x5_json betaPower channel; returns the parsed MoveChainOut.
+  const engineAt = (beta: number, h0: History, q: Float64Array, pi: Float64Array) =>
+    JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ beta_power: beta }), '', '')) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_indel_rates: [number, number, number];
+    };
+  for (const cse of CASES) {
+    for (const BETA of [0.3, 0.7, 0.0]) {
+      test(`${cse.name} β=${BETA}: betaPower-tempered indel chain matches runMCMC({betaPower:${BETA}})`, async () => {
+        const h0 = cse.hist(); const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms: [indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H })],
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, betaPower: BETA, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const out = engineAt(BETA, h0, q, pi);
+        expect(out.trace.length).toBe(N);
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          if (out.trace[i].accepted) nAcc++;
+        }
+        const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+        const maxRate = Math.max(
+          Math.abs(out.final_indel_rates[0] - tsRates[0]),
+          Math.abs(out.final_indel_rates[1] - tsRates[1]),
+          Math.abs(out.final_indel_rates[2] - tsRates[2]),
+        );
+        // eslint-disable-next-line no-console
+        console.log(`[betaPower ${cse.name} β=${BETA}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxRateΔ=${maxRate.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);   // β does not touch move SELECTION (no extra rng)
+        expect(accMismatch).toBe(0);  // every β-tempered accept decision matches runMCMC
+        expect(maxHR).toBe(0);        // the full β-scaled logAccept matches (β·new − β·cur, not β·(new−cur))
+        expect(maxRate).toBe(0);      // final sampled [λ,μ,r] bit-identical ⇒ the tempered chain path matched
+      });
+    }
+    // Non-vacuity: betaPower actually CHANGES the chain (β=0.3 accept pattern ≠ β=1 on this fixture).
+    test(`${cse.name}: betaPower is non-vacuous (β=0.3 chain differs from β=1)`, () => {
+      const h0 = cse.hist(); const rm = cse.rm(); const { q, pi } = qFlatAndPi(rm);
+      const a = engineAt(1.0, h0, q, pi), b = engineAt(0.3, h0, q, pi);
+      let diffs = 0;
+      for (let i = 0; i < N; i++) if (a.trace[i].accepted !== b.trace[i].accepted) diffs++;
+      // eslint-disable-next-line no-console
+      console.log(`[betaPower ${cse.name} non-vacuity] accept-decision differences β=1 vs β=0.3: ${diffs}/${N}`);
+      expect(diffs).toBeGreaterThan(0);
+    });
+  }
+});
+
 // P2 1b/2b — the Rust engine SAMPLES the +I invariant fraction (`pInvSlide`) AND the +Γ shape α
 // (`alphaSlide`).  Both are TERM operators (like the indel slides): one `sampleNormal` draw (2 rng) +
 // the accept draw, joining the selection AFTER the core moves in term-declaration (pool) order —

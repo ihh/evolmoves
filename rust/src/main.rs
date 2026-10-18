@@ -2381,6 +2381,7 @@ fn dispatch(cli: Cli) {
                 w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
                 indel_prior_h: indel_h, w_indel_kappa: weight_indel_kappa, w_indel_rate: weight_indel_rate,
                 w_indel_r: weight_indel_r, bl_prior_rate,
+                beta_power: 1.0, // F4.4 betaPower — native default (no tempering); the --beta-power flag + marginal-likelihood subcommand are a follow-up (2b)
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                 gtr: gtr_wire,

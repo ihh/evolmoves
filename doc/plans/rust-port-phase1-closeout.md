@@ -75,7 +75,12 @@ serde_json `preserve_order` crate-wide, verified output-neutral: 148 cargo + nat
 flag→plugin|option projection + validate → repoint sidecars → stamp version/gitSha/timestamp →
 build_run_manifest; gate native-cli-import-manifest == TS CLI across all 13 `doc/examples/beast/*.xml`,
 normalized byte-for-byte + the sidecar gate still 14/14). **Item 1 (config-assembly → launch → import) DONE.**
-The remaining tail: the betaPower cluster (marginal-likelihood / I2 replica, risky, last) +
+The remaining tail: the betaPower cluster (**KNOB 2a SHIPPED bit-identical 2026-10-18** — `temper(β,·)` at the
+42 term-op `(new_ll-*cur_ll)` deltas + fbd_sa + apply_score_accept×2 + ESJD×2 + the logL trace, β=1 no-op;
+gate `engine-logsub-parity` "P2 F4.4" β∈{0.3,0.7,0}×DNA-4/protein-6/-8 = mtMismatch=0/accMismatch=0/maxHRΔ=0/
+final[λ,μ,r] bit-identical; β=1 slice-4+§I1-R1R2 re-run 0.00e+0; [[rust-port-betapower]]. **2b REMAINING:** the
+stepping-stone ESTIMATOR + `marginal-likelihood` SUBCOMMAND + native `--beta-power` flag + `β≠1×temperature`
+reject; then I2 replica MC³ [separate mechanism]) +
 I4 input pipeline (Mode-1 degree-2 suppression + reroot + warm-start + scalar-default reconciliation) + the
 capstone native-vs-TS-CLI e2e gate + small completeness (profile-nj, codon-init, B6 multifurcation reject).
 

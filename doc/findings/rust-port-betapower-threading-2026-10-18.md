@@ -94,3 +94,39 @@ three arms + the trace push. Add the `β≠1 × temperature*` validation at the 
   seed override, divide-β-back / β=0 re-eval).
 - Replica MC³ (I2) — a DIFFERENT mechanism (`temperatureSub`/`temperatureIndel` per-component, NOT
   betaPower); its own cluster.
+
+## IMPLEMENTED — item 2a (the knob), 2026-10-18
+
+The betaPower KNOB is SHIPPED in the engine, bit-identical to `runMCMC({betaPower})`. Deltas vs the
+spec above, found during implementation (the spec was reverse-engineered from a stale tree):
+
+- **The term-op `(new_ll - *cur_ll)` site count is 42, not 31** — the engine grew ~11 term-op arms
+  since the spec (BMTR, trait, RASER-per-site, MixFrag-sampling, MixDom ordering/freq/exch Gibbs, …).
+  A blind `replace_all` of `(new_ll - *cur_ll)` still hits EXACTLY the right sites (41 in `run_move`
+  + 1 in `fbd_sa_toggle_move`): the 3 align arms use the distinct telescoped `… + new_ll) - *cur_ll`
+  shape and the topology movers `return` out as separate fns, so none collide. All 42 are TS TERM
+  OPERATORS (verified: `evalLL` is consumed at EXACTLY `currentLL` + treeScale/branchSlide + the
+  `terms.flatMap(t=>t.operators)` loop; `ctx.evalLL`/`ctx.currentLL` are read ONLY at core-moves.ts
+  362/382 = treeScale/branchSlide; every other move builds a fresh UN-tempered logHR). The FBD-SA
+  toggle and MixDom resampleOrdering ARE term operators ⇒ β-scaled.
+- **Two ESJD sites beyond the spec's 33** (`engine.rs` `adapt_t_before` capture + the `dt` compute):
+  TS's ESJD jump uses `_targetBefore = currentLL(β·LL) + currentPrior`, and β≠1 does NOT forbid
+  `adaptMoveWeights`, so the Rust ESJD `dt` must use `temper(β, cur_ll) + prior` too. β=1 ⇒ no-op.
+- **Approach A keeps the resident `cur_ll` UN-tempered** ⇒ the align/reattach/repair arms (telescoped
+  `new_ll - *cur_ll`, CAT/MixDom base terms) stay un-tempered FOR FREE — exactly matching TS (those
+  moves never read the β-scaled `currentLL`). The trace push records `temper(β, cur_ll)` (= β·LL, what
+  the stepping-stone divides back out).
+- **Wiring:** `temper(β,x)` helper; `beta_power` on `X5Cfg` (`#[serde(default)]` 1.0 — the wasm
+  `engine_move_chain` path, folded into `x5_json` to avoid a new positional arg) + `NativeRunConfig`
+  (native) + `EngineState`.
+
+**Gate (`engine-logsub-parity` "P2 F4.4 — betaPower"):** treeScale+branchSlide+3 indel slides (hits
+BOTH `apply_score_accept` AND the run_move term-op deltas), N=130 (σ adaptation fires), β∈{0.3,0.7,0}
+× DNA-4/protein-6/protein-8 vs `runMCMC({betaPower})` — **mtMismatch=0, accMismatch=0, maxHRΔ=0.00e+0,
+final [λ,μ,r] bit-identical (maxRateΔ=0.00e+0)**; non-vacuity: β=1 vs β=0.3 accept decisions differ
+12–15/130; β=0 exercises the `temper(0,·)=0.0` literal (no `0·(−∞)=NaN`). β=1 stays byte-identical
+(slice-4 + §I1-R1R2 re-run 0.00e+0; full backstop pending).
+
+**Remaining item-2 (NOT the knob):** the stepping-stone ESTIMATOR + `marginal-likelihood` SUBCOMMAND
+(2b); the native `--beta-power` CLI flag (currently hardcoded 1.0 in main.rs); replica MC³ (I2,
+separate mechanism).
