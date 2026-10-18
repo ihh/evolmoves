@@ -74,6 +74,7 @@ pub mod trace_diag;
 pub mod tree;
 pub mod validate_composition;
 pub mod options_spec;
+pub mod plugin_descriptors;
 pub mod launch;
 pub mod beast_xml;
 pub mod beast_import;
