@@ -91,6 +91,17 @@ enum Cmd {
         /// and `--subst-model`.
         #[arg(long = "alphabet")]
         alphabet_spec: Option<String>,
+        /// Hands-free single-chain ESS auto-stop (TS `--target-ess`): stop once the post-burn-in trace ESS
+        /// (see --ess-metric) reaches N (bounded by -n).  Default: run the full -n iterations.  (The
+        /// multi-chain ASDSF `--auto` default stop is DEFERRED-BY-NAME — the native binary is single-chain.)
+        #[arg(long = "target-ess")]
+        target_ess: Option<f64>,
+        /// Metric for --target-ess: alignment (default) | topology | mixed | logL.
+        #[arg(long = "ess-metric", default_value = "alignment")]
+        ess_metric: String,
+        /// Cadence (recorded samples) of the --target-ess ESS check (TS `--diagnostic-interval`; min 8). Default 50.
+        #[arg(long = "diagnostic-interval", default_value_t = 50)]
+        diagnostic_interval: usize,
         // Move weights (TS options-spec names + defaults): tree-scale, branch-slide, alignBranch,
         // alignNode, alignSubtree, pruneGraft (frozen SPR), reattachMtm.  N5 slice — the full options-spec
         // (375 flags) + the remaining move/plugin flags are later N5/N7 increments.
@@ -1764,7 +1775,8 @@ fn dispatch(cli: Cli) {
             println!("{}", manifest_path.display());
         }
         Cmd::Mcmc {
-            input, output, iterations, seed, model, alphabet_spec, trace, thinning, burn_in,
+            input, output, iterations, seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
+            trace, thinning, burn_in,
             checkpoint, resume, snapshot_interval,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             reattach_attach, reattach_attach_beta,
@@ -1836,6 +1848,12 @@ fn dispatch(cli: Cli) {
                 "nn" => die("--reattach-attach nn is not ported (use likelihood or uniform)".into()),
                 other => die(format!("--reattach-attach must be likelihood|uniform, got {other}")),
             };
+            // A2 `--target-ess`: validate the metric + compute the effective check cadence (TS
+            // `essCheckIntervalSamples = max(8, diagnosticInterval||50)`; `essMinSamples ?? 50`).
+            if target_ess.is_some() && !matches!(ess_metric.as_str(), "alignment" | "topology" | "mixed" | "logL") {
+                die(format!("--ess-metric must be alignment|topology|mixed|logL, got {ess_metric}"));
+            }
+            let eff_ess_check_interval = diagnostic_interval.max(8);
             let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
             let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
@@ -2702,6 +2720,11 @@ fn dispatch(cli: Cli) {
                 record_trace: trace.is_some(),
                 thinning,
                 burn_in,
+                // A2 --target-ess single-chain ESS stop (None ⇒ full -n, byte-identical).
+                target_ess,
+                ess_metric: ess_metric.clone(),
+                ess_check_interval: eff_ess_check_interval,
+                ess_min_samples: 50, // TS runMCMC essMinSamples ?? 50 (run-analysis exposes no flag)
                 // §A2 Electric-Monk gaps-as-missing ⇒ run_mcmc_native builds the IUPAC obs-table from `alphabet`.
                 gaps_as_missing: electric_monk,
                 alphabet: alphabet.clone(),
@@ -2725,8 +2748,9 @@ fn dispatch(cli: Cli) {
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
             // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
             let al_fp = alphabet_spec.as_deref().unwrap_or("");
+            let te_fp = target_ess.map(|t| format!("{t}")).unwrap_or_default();
             let run_fp = format!(
-                "m={model};al={al_fp};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
+                "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {

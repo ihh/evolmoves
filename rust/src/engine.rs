@@ -24729,6 +24729,7 @@ pub fn run_mcmc_minimal(
         // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
         w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
         reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
+        target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
@@ -24929,6 +24930,15 @@ pub struct NativeRunConfig {
     pub thinning: usize,
     #[serde(default)]
     pub burn_in: usize,
+    // A2 — the hands-free `--target-ess` single-chain stop (TS runMCMC auto-stop).  When `target_ess` is Some,
+    // the chain BREAKS early once the post-burn-in trace ESS (metric: alignment|topology|mixed|logL) reaches
+    // the target (bounded by `n`), via the §I1 R5a-2/R5b machinery in `engine_move_chain_inner` (reached by
+    // folding these into the x5 JSON below).  Defaults: None (⇒ runs the full `n`, byte-identical), metric
+    // 'alignment', cadence/min 50 (TS `essCheckIntervalSamples ?? 50` / `essMinSamples ?? 50`).
+    #[serde(default)] pub target_ess: Option<f64>,
+    #[serde(default = "x5_alignment")] pub ess_metric: String,
+    #[serde(default = "x5_fifty")] pub ess_check_interval: usize,
+    #[serde(default = "x5_fifty")] pub ess_min_samples: usize,
     // §A2 Electric-Monk GAPS-AS-MISSING: the leaf observations carry the extended-alphabet WILDCARD index
     // (= A = pi.len()) at gap positions (a fully-ambiguous / missing-data residue).  `run_mcmc_native` builds
     // the matching CSR `ObsTable` (idx A → {0..A-1}; idx o<A → {o}) so the Felsenstein peel lights all base
@@ -25015,14 +25025,26 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     // empty string ⇒ byte-identical to the pre-wiring path.  SPRA's realignOnly/minimalEnv flags are OMITTED
     // so X5Cfg's `?? true` defaults hold (the CLI-default SPRA).  thinning/burn_in/record stay on the
     // post-construction struct-field path below (unchanged — X5Cfg's thinning/burn_in are overridden there).
-    let x5 = if cfg.w_prune_graft_align != 0.0 || cfg.w_slice_branch != 0.0 || cfg.w_slide_node != 0.0 || cfg.w_slide_node_align != 0.0 {
-        format!(
-            r#"{{"w_prune_graft_align":{},"w_slice_branch":{},"w_slide_node":{},"w_slide_node_align":{}}}"#,
+    // A2: the `--target-ess` stop fields ALSO ride the x5 JSON (the §I1 R5a-2/R5b X5Cfg the inner runner reads).
+    // For a non-logL metric the stop needs the sampled-history sigs ⇒ record_sampled + ess_also_compute_alignment.
+    let mut x5_parts: Vec<String> = Vec::new();
+    if cfg.w_prune_graft_align != 0.0 || cfg.w_slice_branch != 0.0 || cfg.w_slide_node != 0.0 || cfg.w_slide_node_align != 0.0 {
+        x5_parts.push(format!(
+            r#""w_prune_graft_align":{},"w_slice_branch":{},"w_slide_node":{},"w_slide_node_align":{}"#,
             cfg.w_prune_graft_align, cfg.w_slice_branch, cfg.w_slide_node, cfg.w_slide_node_align
-        )
-    } else {
-        String::new()
-    };
+        ));
+    }
+    let ess_needs_sigs = cfg.target_ess.is_some() && cfg.ess_metric != "logL";
+    if let Some(te) = cfg.target_ess {
+        x5_parts.push(format!(
+            r#""target_ess":{},"ess_metric":"{}","ess_check_interval":{},"ess_min_samples":{}"#,
+            te, cfg.ess_metric, cfg.ess_check_interval, cfg.ess_min_samples
+        ));
+        if ess_needs_sigs {
+            x5_parts.push(r#""record_sampled":true,"ess_also_compute_alignment":true"#.to_string());
+        }
+    }
+    let x5 = if x5_parts.is_empty() { String::new() } else { format!("{{{}}}", x5_parts.join(",")) };
     let mut s = EngineState::new(
         d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, 0.1, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
         cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, cfg.subtree_expansion_prob, cfg.w_prune_graft,
@@ -25038,7 +25060,9 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     // §I1-WIRE — native --trace recording config (default false/1/0 ⇒ byte-identical to the pre-trace path).
     s.thinning = cfg.thinning.max(1);
     s.burn_in_iters = cfg.burn_in;
-    s.record_sampled = cfg.record_trace;
+    // A2: a non-logL `--target-ess` stop needs the sampled-history sigs even without `--trace` (the x5
+    // record_sampled must survive this override).
+    s.record_sampled = cfg.record_trace || ess_needs_sigs;
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
     if cfg.has_gamma {
@@ -25161,6 +25185,7 @@ pub fn run_mcmc_minimal_mix(
         // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
         w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
         reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
+        target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)

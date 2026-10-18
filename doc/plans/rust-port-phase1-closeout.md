@@ -47,7 +47,19 @@ Precedence: a `-m` FILE wins; else `--alphabet` wins over a `-m` built-in NAME. 
 fingerprint.  Gate `native-cli-modelless-alphabet` (native `--alphabet X` == TS CLI byte-for-byte: dna / custom
 ACGT→dna / protein; + codon cleanly deferred exit-1).  DEFERRED-BY-NAME: `codon` (width-3 parse + GY94),
 custom non-standard ('other') + custom non-PAML 20-char protein, `--subst-model` (fixed-matrix selectors +
-the sampled-family front-door aliasing the existing `--gtr`/`--sample-cat`).  **A2 next:** `--target-ess`
+the sampled-family front-door aliasing the existing `--gtr`/`--sample-cat`).
+
+**★ A2 — native `mcmc --target-ess` hands-free single-chain ESS auto-stop — SHIPPED byte-identical
+(2026-10-18).** Thin CLI wiring over the already-gated §I1 R5a-2/R5b engine stop (`trace_stop_ess`): added
+`--target-ess N` / `--ess-metric <alignment|topology|mixed|logL>` / `--diagnostic-interval <n>`, threaded into
+`NativeRunConfig.{target_ess,ess_metric,ess_check_interval,ess_min_samples}` → the x5 JSON `engine_move_chain_inner`
+reads (for a non-logL metric the stop needs the sampled-history sigs ⇒ `record_sampled`+`ess_also_compute_alignment`
+folded in + the `s.record_sampled` override widened).  Defaults match TS (`essCheckIntervalSamples = max(8,
+diagnosticInterval||50)`, `essMinSamples ?? 50`); folded into the resume fingerprint.  Gate
+`native-cli-target-ess`: native `--target-ess 4 --ess-metric {logL,alignment}` == TS CLI byte-for-byte,
+NON-VACUOUS (stop fires at sample 60 with `--thinning 1`; the early-stop output differs from a full-`n` run) +
+`--ess-metric` bogus clean exit-1.  (The multi-chain ASDSF `--auto` default stop stays DEFERRED-BY-NAME —
+native is single-chain.)  **B1 next:** tree-less BioNJ/FASTA in `mcmc`.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**
