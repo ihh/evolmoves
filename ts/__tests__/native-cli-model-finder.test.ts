@@ -59,6 +59,21 @@ const PROT = [
   '',
 ].join('\n');
 
+// NEAR-SATURATED DNA: ~random rows ⇒ large pairwise ML τ, the regime where the OLD TS mathjs
+// `math.expm` vs Rust nalgebra `.exp()` diverged ~1e-10 and could flip a BioNJ guide-tree
+// pair-selection near-tie (the model-finder guide reproducibility bug).  Both tiers now route the
+// distance matrix-exp through the SHARED Padé-13 (ts/timetree/expm.ts expmPade13 ⇄
+// rust/src/matexp_pade.rs expm_pade13) + a matched i-k-j emission matmul, so the subs-only guide
+// distance is BIT-IDENTICAL on ANY input ⇒ the guide tree + table are byte-identical here too.
+const DNA_SAT = [
+  '>A', 'ACGTACGTTTGGCCAATTCCGGATCGATCGATCGTACGTAGCATGCAT',
+  '>B', 'TGCATGCAACGTGGCCTTAAGGCCTAGCTAGCTAGCATGCATCGATCG',
+  '>C', 'GGCCAATTGGTTCCAAGGTTCCAAGGTTCCAAGGTTCCAAGGTTCCAA',
+  '>D', 'TTAAGGCCTTAAGGCCATCGATCGTAGCTAGCTTAAGGCCATCGTACG',
+  '>E', 'CATGCATGTTAACCGGACGTACGTTTAAGGCCGGCCAATTACGTTGCA',
+  '',
+].join('\n');
+
 function tmp(name: string, body: string): string {
   const p = path.join(os.tmpdir(), `mf-native-${name}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   fs.writeFileSync(p, body);
@@ -147,6 +162,19 @@ maybe('native model-finder == TS CLI (byte-for-byte)', () => {
       fs.unlinkSync(fx);
       try { fs.unlinkSync(en); } catch { /* */ }
       try { fs.unlinkSync(et); } catch { /* */ }
+    }
+  }, 120000);
+
+  test('NEAR-SATURATED DNA table byte-identical (shared-Padé guide-distance fix)', () => {
+    const fx = tmp('dnasat', DNA_SAT);
+    try {
+      const args = ['-i', fx, '--models', 'JC69,K80,HKY85,GTR', '--schemes', 'base,+G', '-q'];
+      const n = runNative(args);
+      const t = runTS(args);
+      expect(n.status).toBe(0);
+      expect(n.stdout).toBe(t.stdout); // byte-for-byte on the near-saturated guide
+    } finally {
+      fs.unlinkSync(fx);
     }
   }, 120000);
 

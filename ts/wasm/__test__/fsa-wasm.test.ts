@@ -232,6 +232,43 @@ maybeDescribe('FSA WASM parity', () => {
                 expect(Math.abs(w.d[i][j] - ts.d[i][j])).toBeLessThan(1e-12);
     });
 
+    test('distance matrix matches TS to ≤1 ULP on NEAR-SATURATED DNA (shared-Padé expm)', async () => {
+        // Near-saturated: ~random 4-letter rows ⇒ large pairwise ML τ — the regime where the OLD
+        // TS mathjs `math.expm` vs Rust nalgebra `.exp()` (two DIFFERENT Padé impls) diverged ~1e-10
+        // and could flip a BioNJ guide-tree pair-selection near-tie (the model-finder guide-tree
+        // reproducibility bug).  Both tiers now route the distance matrix-exp through the SHARED
+        // scaling-&-squaring Padé-13 (ts/timetree/expm.ts expmPade13 ⇄ rust/src/matexp_pade.rs
+        // expm_pade13, the MASCO Inc-19 shared impl — proven BIT-IDENTICAL by expm-pade-parity +
+        // directly at these τ) + a matched i-k-j emission matmul.  The ~1e-10 expm divergence is
+        // ELIMINATED; this JOINT (useIndels:true) distance now agrees to ≤1 ULP.  The residual
+        // ≤1-ULP is a SEPARATE, named follow-up (a distance-Newton pipeline op-order — NOT the
+        // expm/Padé, both bit-identical; the model-finder SUBS-ONLY guide path is byte-identical
+        // end-to-end, see native-cli-model-finder "NEAR-SATURATED").  The <1e-12 bound is a tight
+        // regression guard that would catch any re-introduced ~1e-10 expm divergence.
+        const L = 48;
+        const rows = [
+            'ACGTACGTTTGGCCAATTCCGGATCGATCGATCGTACGTAGCATGCAT',
+            'TGCATGCAACGTGGCCTTAAGGCCTAGCTAGCTAGCATGCATCGATCG',
+            'GGCCAATTGGTTCCAAGGTTCCAAGGTTCCAAGGTTCCAAGGTTCCAA',
+            'TTAAGGCCTTAAGGCCATCGATCGTAGCTAGCTTAAGGCCATCGTACG',
+        ];
+        const map: Record<string, number> = { A: 0, C: 1, G: 2, T: 3 };
+        const sequences = rows.map(s => Array.from(s).map(c => map[c]));
+        const col = sequences.map(() => Array.from({ length: L }, (_, k) => k));
+        const common = {
+            sequences, colAssignments: col, nCols: L,
+            lambda: 0.05, mu: 0.06, r: 0.55, Qsub: Q_DNA, pi: PI_DNA,
+            tauInit: 1.0, nNewtonIters: 5, useIndels: true,
+        };
+        const ts = distancesFromMSA(common);
+        const w = distancesFromMSAWasm(common);
+        // Sanity: the regime really IS near-saturated (some pairwise τ is large).
+        expect(Math.max(...ts.d.flat())).toBeGreaterThan(1.5);
+        for (let i = 0; i < 4; i++)
+            for (let j = 0; j < 4; j++)
+                expect(Math.abs(w.d[i][j] - ts.d[i][j])).toBeLessThan(1e-12);
+    });
+
     // -------- BioNJ --------
 
     test('BioNJ matches TS on 4-taxon cherry', async () => {

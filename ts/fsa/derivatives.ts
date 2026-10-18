@@ -8,7 +8,7 @@
  * the `g(x) = (e^x − 1)/x` expansion below has no branch and no singularity.
  */
 
-import * as math from 'mathjs';
+import { expmPade13, scaleMat } from '../timetree/expm';
 import { Real , Util } from '../mathutil';
 
 // SMIDE state indices (must match `ts/smide.ts`).
@@ -199,12 +199,15 @@ function matmul(A: Real[][], B: Real[][]): Real[][] {
   return out;
 }
 
-/** Matrix-exp via mathjs (Padé). */
+/** Matrix-exp of (Q·τ) via the SHARED scaling-&-squaring Padé-13 (`ts/timetree/expm.ts`
+ *  `expmPade13` ⇄ `rust/src/matexp_pade.rs` `expm_pade13` — bit-identical across tiers by
+ *  construction, the MASCO Inc-19 shared impl).  Previously mathjs `math.expm`, a DIFFERENT
+ *  Padé implementation that diverged from the Rust tier at ~1e-10 and could flip a BioNJ
+ *  guide-tree pair-selection near-tie on near-saturated input (the model-finder guide-tree
+ *  reproducibility bug).  `scaleMat(Q, τ)` = element-wise `Q[i][j]·τ` (== the old
+ *  `math.multiply(Q, τ)`). */
 function expm(Q: Real[][], tau: Real): Real[][] {
-  const Qmat = math.matrix(Q);
-  const scaled = math.multiply(Qmat, tau) as math.Matrix;
-  const P = math.expm(scaled);
-  return (P.toArray() as unknown) as Real[][];
+  return expmPade13(scaleMat(Q, tau));
 }
 
 /**

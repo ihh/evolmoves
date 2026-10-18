@@ -186,11 +186,48 @@ fn copy_as_dmatrix(rows: &[Vec<Real>]) -> DMatrix<Real> {
     mat
 }
 
-/// matrix-exp of (Q · τ).  Uses nalgebra's Padé-with-scaling-squaring (the
-/// same routine that backs `submat::DenseRateMatrix::exp`).
+/// matrix-exp of (Q · τ) via the SHARED scaling-&-squaring Padé-13
+/// (`crate::matexp_pade::expm_pade13` ⇄ `ts/timetree/expm.ts expmPade13`, bit-identical
+/// across tiers by construction — the MASCO Inc-19 shared impl).  Previously nalgebra's
+/// `.exp()` (a DIFFERENT Padé), which diverged from the TS mathjs `math.expm` tier at ~1e-10
+/// and could flip a BioNJ guide-tree pair-selection near-tie on near-saturated input (the
+/// model-finder guide reproducibility bug; TS is now on the same shared Padé).  `Q·τ` is
+/// scaled element-wise (`q[i][j]·τ` == TS `scaleMat(Q, τ)`).
 pub fn expm_q_tau(q_rows: &[Vec<Real>], tau: Real) -> DMatrix<Real> {
-    let q = copy_as_dmatrix(q_rows);
-    (&q * tau).exp() // nalgebra MATRIX exp (Padé), not the scalar transcendental — NOT routed through detm
+    let scaled: crate::matexp_pade::Mat =
+        q_rows.iter().map(|row| row.iter().map(|&x| x * tau).collect()).collect();
+    let p = crate::matexp_pade::expm_pade13(&scaled);
+    let n = p.len();
+    let mut out = DMatrix::zeros(n, n);
+    for i in 0..n {
+        for j in 0..n {
+            out[(i, j)] = p[i][j];
+        }
+    }
+    out
+}
+
+/// Matrix product with the SAME i-k-j accumulation order (and exact-zero skip) as TS
+/// `matmul` in `ts/fsa/derivatives.ts` — load-bearing for cross-tier bit-identity of the
+/// distance-Newton emission terms (`Q·P`, `Q²·P`).  nalgebra's `*` uses a different
+/// accumulation order, which left a ULP-level residual that could flip a BioNJ near-tie.
+fn matmul_ikj(a: &DMatrix<Real>, b: &DMatrix<Real>) -> DMatrix<Real> {
+    let n = a.nrows();
+    let p = a.ncols();
+    let m = b.ncols();
+    let mut out = DMatrix::zeros(n, m);
+    for i in 0..n {
+        for k in 0..p {
+            let aik = a[(i, k)];
+            if aik == 0.0 {
+                continue;
+            }
+            for j in 0..m {
+                out[(i, j)] += aik * b[(k, j)];
+            }
+        }
+    }
+    out
 }
 
 /// FSA τ-objective derivatives in u = log τ space (the Newton variable).
@@ -228,8 +265,8 @@ pub fn tau_objective_derivs(
     // Emission term: needs P = exp(Q τ), Q·P, Q²·P
     let p = expm_q_tau(qsub_rows, tau);
     let q = copy_as_dmatrix(qsub_rows);
-    let qp = &q * &p;
-    let q2p = &q * &qp;
+    let qp = matmul_ikj(&q, &p);
+    let q2p = matmul_ikj(&q, &qp);
     let mut e1 = 0.0;
     let mut e2 = 0.0;
     let a_size = p.nrows();

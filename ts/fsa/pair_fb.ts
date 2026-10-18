@@ -20,17 +20,17 @@
 
 import { Real , Util } from '../mathutil';
 import { logSumExp } from '../mathutil';
-import * as math from 'mathjs';
+import { expmPade13, scaleMat } from '../timetree/expm';
 import { chiAndDerivs } from './derivatives';
 
 const S = 0, M = 1, I = 2, D = 3, E = 4;
 const NEG_INF = -Infinity;
 
-/** P(τ) = exp(Q τ) computed via mathjs Padé. */
+/** P(τ) = exp(Q·τ) via the SHARED scaling-&-squaring Padé-13 (`ts/timetree/expm.ts`
+ *  `expmPade13` ⇄ `rust/src/matexp_pade.rs` `expm_pade13`, bit-identical across tiers — the
+ *  MASCO Inc-19 shared impl; was mathjs `math.expm`, a cross-tier reproducibility seam). */
 function expmQtau(Q: Real[][], tau: Real): Real[][] {
-  const Qm = math.matrix(Q);
-  const scaled = math.multiply(Qm, tau) as math.Matrix;
-  return (math.expm(scaled).toArray() as unknown) as Real[][];
+  return expmPade13(scaleMat(Q, tau));
 }
 
 /** logsumexp of two values (one of which may be -Inf). */
