@@ -24821,6 +24821,7 @@ pub fn run_mcmc_minimal(
         resume_indel_window: None,
         resume_sub_mix: None,
         resume_gtr: None,
+        resume_gy94: None,
     })
 }
 
@@ -25044,6 +25045,12 @@ pub struct NativeRunConfig {
     /// + `pi=freq`, then re-score `cur_ll`.
     #[serde(default)]
     pub resume_gtr: Option<GtrResumeState>,
+    /// §I3b — `--sample-gy-omega` resume: the drifted codon `(ω, κ)`.  `None` ⇒ not a GY94 resume.  The ω/κ
+    /// slides are NON-adapting (fixed σ ⇒ no window), so ω/κ are the ONLY drifted state; applied AFTER
+    /// construction — set them on the resident `Gy94Model`, rebuild `q=build_gy94_rate_matrix(ω,κ,…)` /
+    /// `pi=normalized codon_freqs`, then re-score `cur_ll`.
+    #[serde(default)]
+    pub resume_gy94: Option<(f64, f64)>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25236,6 +25243,20 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         }
         s.recompute_cur_ll_folded();
     }
+    // §I3b `--sample-gy-omega` resume: restore the drifted ω/κ into the resident Gy94Model, rebuild the
+    // derived codon generator (pi = normalized codon_freqs, FIXED), then re-score cur_ll.  ω/κ slides are
+    // NON-adapting ⇒ (ω,κ) are the only drifted state (no window to carry).
+    if let Some((om, ka)) = cfg.resume_gy94 {
+        if let Some(gy) = s.gy94.as_mut() {
+            gy.omega = om;
+            gy.kappa = ka;
+            let (q_new, pi_new) = crate::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
+                .expect("gy94 resume codon matrix build");
+            s.q = q_new;
+            s.pi = pi_new;
+        }
+        s.recompute_cur_ll_folded();
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25327,6 +25348,7 @@ pub fn run_mcmc_minimal_mix(
         resume_indel_window: None,
         resume_sub_mix: None,
         resume_gtr: None,
+        resume_gy94: None,
     })
 }
 

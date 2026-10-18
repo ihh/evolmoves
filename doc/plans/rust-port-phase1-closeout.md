@@ -122,9 +122,23 @@ single-class rescore).  Fingerprint += gtr / weight-gtr-exch / weight-gtr-freq /
 Gate `native-cli-resume-gtr` (3/3): freq-only (default) AND freq+exch (`--weight-gtr-exch 1`) straight-200 ==
 50+resume-150 (split BEFORE iter 99 — the K/S window-carry test) byte-for-byte + non-vacuous + a changed-
 block-size resume refused on fingerprint mismatch.  No regression (resume-indel/mixture + suppress-degree2
-base resume green).  DEFERRED-BY-NAME (remaining I3b): the per-family resident-slot + per-op moveState codec
-for codon ω/κ, CAT/MixDom/RASER/MutSel/…, Mode-2 tree-state; the periodic `--snapshot-interval` mid-run write
-(still end-only); and the TS-exact `manifestDigest` sha256 fingerprint.
+base resume green).
+
+**★ C1 cont. — `--sample-gy-omega` (GY94 codon ω/κ) resume — SHIPPED byte-identical (2026-10-18).** The fourth
+I3b family — the derived-generator pattern of GTR with the non-adapting simplicity of +Γ/+I.  GY94 owns the
+generator (resident `q` derived from ω/κ via `build_gy94_rate_matrix`, rebuilt on accept; `pi` = normalized
+codon_freqs, FIXED) and its ω/κ ScalarLogSlides are NON-adapting (fixed σ, burn-in-only adapt never fires at
+burnIn=0), so the ONLY drifted state is the two scalars `(ω, κ)` — carried via `Snapshot.gy94: Option<(f64,f64)>`
++ `NativeRunConfig.resume_gy94` + the EXISTING `MoveChainOut.final_gy94` (no new MoveChainOut field needed, mirroring
+how `final_sub_mix` serves +Γ/+I).  No sampleInitial rng draw (ω/κ start fixed at 0.4/2.0).  Resume: set ω/κ on
+the resident `Gy94Model`, rebuild `q=build_gy94_rate_matrix(…)`/`pi`, `recompute_cur_ll_folded()`.  Fingerprint
++= sample-gy-omega / sample-gy-kappa / weight-gy-omega / weight-gy-kappa.  Gate `native-cli-resume-gy94` (3/3,
+KGH07 ecm-rest.json, treeScale+branchSlide+ωSlide no-realign weight set): ω-only AND ω+κ straight-100 ==
+40+resume-60 byte-for-byte + non-vacuous (ω drifts 0.4→0.28, κ 2.0→0.86) + a changed-weight resume refused on
+fingerprint mismatch.  No regression (resume-{indel,mixture,gtr} + base green).  DEFERRED-BY-NAME (remaining
+I3b): the per-family resident-slot + per-op moveState codec for CAT/MixDom (growable/variable-size slots),
+RASER/MutSel + the per-column mixtures (StringMap class + Dirichlet weights), Mode-2 tree-state; the periodic
+`--snapshot-interval` mid-run write (still end-only); and the TS-exact `manifestDigest` sha256 fingerprint.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**
