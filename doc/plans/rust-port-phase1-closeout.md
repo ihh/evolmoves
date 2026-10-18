@@ -60,10 +60,24 @@ w_slide_node/w_slide_node_align + 7 clap flags; native `mcmc` can now run nni/nn
 `--expansion-prob` — a core-faithfulness gap closed; gate native-cli-move-weights 3/3, parity byte-neutral).
 **★ calibrate-weights** (`6d452694`, `rust/src/calibrate_weights.rs`, native==TS CLI 4/4 — reference +
 `--simulate` [RNG-order] ranked table + `--emit-weights` JSON; classWeights `w_i=m_i·C_class`; seed-paired
-grid; modelless `--alphabet` default deferred-by-name). The remaining tail:
-the MANIFEST/VALIDATION subsystem (import [BEAST XML + validateComposition + buildRunManifest] +
-launch [manifest consume]) + the betaPower cluster (marginal-likelihood / I2 replica, risky, last) +
-small completeness (profile-nj, codon-init, B6 multifurcation reject).
+grid; modelless `--alphabet` default deferred-by-name).
+**★ THE IMPORT/MANIFEST SUBSYSTEM IS COMPLETE (2026-10-17 session 3):** **N5 options-spec** (`81333cba`,
+parse_options == TS parseOptions, the config-assembly foundation), **launch** manifest-replay subcommand
+(`799bfc94`, native launch == native mcmc byte-for-byte), **import-A** BEAST parser + sidecars (`db6808ef`,
+input.sto/dates.tsv/trait.tsv byte-for-byte), **import-B1** the full 42-plugin descriptor registry (`8fecac35`,
+the N4 table), **import-B2** the manifest SERIALIZATION layer (`eda85861`, `rust/src/manifest_builder.rs` =
+validateComposition/buildManifestOptions/buildRunManifest; native `__build-manifest` == TS buildRunManifest
+byte-for-byte 6/6, with 3 byte-traps fixed: serde `number` integer-valued → integer Number [JS drops the
+`.0`], `preserve_order` Map::remove → shift_remove [order], leafAnnotations array-not-joined-string; +
+serde_json `preserve_order` crate-wide, verified output-neutral: 148 cargo + native-cli-parity 63/63), and
+**import-B3** the beastToEvolMoves/beastToBuilderConfig projection + wired `import` to write manifest.json
+(`rust/src/beast_import.rs` map_tree_prior/map_substitution_model/map_clock_model/map_calibrations + the
+flag→plugin|option projection + validate → repoint sidecars → stamp version/gitSha/timestamp →
+build_run_manifest; gate native-cli-import-manifest == TS CLI across all 13 `doc/examples/beast/*.xml`,
+normalized byte-for-byte + the sidecar gate still 14/14). **Item 1 (config-assembly → launch → import) DONE.**
+The remaining tail: the betaPower cluster (marginal-likelihood / I2 replica, risky, last) +
+I4 input pipeline (Mode-1 degree-2 suppression + reroot + warm-start + scalar-default reconciliation) + the
+capstone native-vs-TS-CLI e2e gate + small completeness (profile-nj, codon-init, B6 multifurcation reject).
 
 **★ THE ANALYTICS/REPLICA TAIL IS AN INTERDEPENDENT WEB — the next-unlock dependency graph (2026-10-17):**
 Two forks (I2 replica, posterior-predictive) correctly DECLINED one-shot ports and mapped prerequisites —

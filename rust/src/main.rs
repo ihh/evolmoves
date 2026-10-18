@@ -1289,6 +1289,63 @@ fn die(msg: String) -> ! {
     exit(1);
 }
 
+/// Port of `readEvolmovesVersion`: the npm package.json `version` (relative to the crate), else "0.0.0".
+fn read_evolmoves_version() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../package.json");
+    if let Ok(text) = fs::read_to_string(path) {
+        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(serde_json::Value::String(v)) = m.get("version") {
+                return v.clone();
+            }
+        }
+    }
+    "0.0.0".to_string()
+}
+
+/// Port of `readGitSha`: `git rev-parse HEAD` in the cwd, validated 40-hex, else None.
+fn read_git_sha() -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        Some(sha)
+    } else {
+        None
+    }
+}
+
+/// An ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS.sssZ` (the shape of JS `new Date().toISOString()`),
+/// from the system clock via the civil-from-days algorithm (no chrono dependency).  Non-reproducible by
+/// nature (wall clock) — NORMALIZED in the import-manifest byte gate, like gitSha/version.
+fn iso_timestamp() -> String {
+    let dur = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = dur.as_secs() as i64;
+    let millis = dur.subsec_millis();
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let (h, mi, s) = (tod / 3600, (tod % 3600) / 60, tod % 60);
+    // Howard Hinnant's civil_from_days (days since 1970-01-01).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{millis:03}Z")
+}
+
 /// Split a multi-record Stockholm trace into record bodies — port of the TS
 /// `traceText.split(/^\/\/\s*$/m).map(trim).filter(nonEmpty)` (ts/cli/evolmoves.ts posterior-predictive).
 /// A `//`-only line (after a leading `//`, all remaining chars whitespace) terminates a record.
@@ -1356,9 +1413,10 @@ fn dispatch(cli: Cli) {
             dispatch(Cli::parse_from(argv));
         }
         Cmd::Import { xml, out, quiet } => {
-            // import-A: BEAST XML → the timestamp-free sidecars (input.sto + dates.tsv + trait.tsv),
-            // byte-for-byte vs the TS CLI.  The flag/tree-prior mapping + the timestamped manifest.json
-            // + validateComposition are import-B (deferred).
+            // import-A + B3: BEAST XML → sidecars (input.sto + dates.tsv + trait.tsv) AND the
+            // runnable manifest.json, via beast_to_builder_config → validate_composition →
+            // build_run_manifest.  Mirrors the TS `evolmoves import` CLI (ts/cli/evolmoves.ts) step for
+            // step; manifest.json is byte-identical modulo the normalized version/gitSha/timestamp.
             if !std::path::Path::new(&xml).exists() {
                 die(format!("BEAST XML not found: {xml}"));
             }
@@ -1367,27 +1425,95 @@ fn dispatch(cli: Cli) {
             if parsed.root.is_none() {
                 die("failed to parse the BEAST XML: no root element".to_string());
             }
-            let sc = evolmoves::beast_import::beast_import_sidecars(&parsed);
-            // Out dir (default <xml-basename>.evolmoves; TS path.basename + /\.xml$/i strip).
+            let conv = evolmoves::beast_import::beast_to_builder_config(&parsed);
+            let plugins = evolmoves::plugin_descriptors::all_plugins();
+
+            // Refuse cleanly (no files written) if the imported config does not compose legally.
+            match evolmoves::manifest_builder::validate_composition(&conv.config, &plugins) {
+                Err(e) => die(e), // unknown plugin name etc.
+                Ok(violations) if !violations.is_empty() => {
+                    eprintln!("Error: the imported BEAST analysis does not compose into a legal EvolMoves run:");
+                    for (code, msg) in &violations {
+                        eprintln!("  - [{code}] {msg}");
+                    }
+                    for u in &conv.unsupported {
+                        eprintln!("  unsupported: {} — {}", u.construct, u.reason);
+                    }
+                    exit(1);
+                }
+                Ok(_) => {}
+            }
+
+            // Out dir (default <xml-basename>.evolmoves; TS path.basename + /\.xml$/i strip),
+            // resolved ABSOLUTE against the cwd (TS `path.resolve(process.cwd(), …)`).
             let base = std::path::Path::new(&xml).file_name().and_then(|s| s.to_str()).unwrap_or("out");
             let base = if base.to_ascii_lowercase().ends_with(".xml") { &base[..base.len() - 4] } else { base };
-            let out_dir = out.unwrap_or_else(|| format!("{base}.evolmoves"));
-            let dir = std::path::Path::new(&out_dir);
-            std::fs::create_dir_all(dir).unwrap_or_else(|e| die(format!("mkdir {out_dir}: {e}")));
-            match &sc.input_sto {
-                Some(s) => std::fs::write(dir.join("input.sto"), s)
-                    .unwrap_or_else(|e| die(format!("write input.sto: {e}"))),
-                None => eprintln!("Warning: the XML had no alignment rows — no input.sto written."),
+            let out_arg = out.unwrap_or_else(|| format!("{base}.evolmoves"));
+            let cwd = std::env::current_dir().unwrap_or_else(|e| die(format!("cwd: {e}")));
+            let dir = cwd.join(&out_arg); // PathBuf::join treats an absolute out_arg as a replacement.
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| die(format!("mkdir {}: {e}", dir.display())));
+
+            let mut config = conv.config;
+            let mut written: Vec<String> = Vec::new();
+            let abs = |p: &std::path::Path| p.to_string_lossy().to_string();
+
+            // (1) Alignment sidecar (config.inputData already IS Stockholm); reference it by PATH.
+            if let Some(input_data) = config.input_data.take() {
+                let p = dir.join("input.sto");
+                std::fs::write(&p, &input_data).unwrap_or_else(|e| die(format!("write input.sto: {e}")));
+                written.push(abs(&p));
+                config.input_path = Some(abs(&p));
+            } else {
+                eprintln!("Warning: the XML had no alignment rows — the manifest carries no input sequences.");
             }
-            if let Some(d) = &sc.dates_tsv {
-                std::fs::write(dir.join("dates.tsv"), d).unwrap_or_else(|e| die(format!("write dates.tsv: {e}")));
+
+            // (2) Tip-date + discrete-trait sidecars, with the manifest option values repointed at them.
+            if let Some(d) = &conv.dates_tsv {
+                let p = dir.join("dates.tsv");
+                std::fs::write(&p, d).unwrap_or_else(|e| die(format!("write dates.tsv: {e}")));
+                written.push(abs(&p));
+                if config.option_values.contains_key("dates") {
+                    config.option_values.insert("dates".into(), serde_json::Value::String(abs(&p)));
+                }
             }
-            if let Some(t) = &sc.trait_tsv {
-                std::fs::write(dir.join("trait.tsv"), t).unwrap_or_else(|e| die(format!("write trait.tsv: {e}")));
+            if let Some(t) = &conv.trait_tsv {
+                let p = dir.join("trait.tsv");
+                std::fs::write(&p, t).unwrap_or_else(|e| die(format!("write trait.tsv: {e}")));
+                written.push(abs(&p));
+                for k in ["mascoDemeData", "traitData", "bdmmDemeData"] {
+                    if config.option_values.contains_key(k) {
+                        config.option_values.insert(k.into(), serde_json::Value::String(abs(&p)));
+                    }
+                }
             }
+
+            // (3) Stamp provenance + build + write the manifest (pretty, trailing newline — like TS).
+            config.evolmoves_version = Some(read_evolmoves_version());
+            config.git_sha = Some(read_git_sha().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
+            config.timestamp = Some(iso_timestamp());
+            let manifest = evolmoves::manifest_builder::build_run_manifest(&config, &plugins)
+                .unwrap_or_else(|e| die(format!("failed to build the run manifest: {e}")));
+            let manifest_path = dir.join("manifest.json");
+            let body = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
+            std::fs::write(&manifest_path, &body).unwrap_or_else(|e| die(format!("write manifest.json: {e}")));
+            written.push(abs(&manifest_path));
+
+            // (4) Report: warnings + unsupported (never silently dropped), then what was written.
             if !quiet {
-                eprintln!("import-A: wrote sidecars to {out_dir}/ (manifest.json is import-B, deferred).");
+                for w in &conv.warnings {
+                    eprintln!("WARN: {w}");
+                }
+                for u in &conv.unsupported {
+                    eprintln!("UNSUPPORTED: {} — {}", u.construct, u.reason);
+                }
+                eprintln!("\nWrote {} file(s) to {}:", written.len(), dir.display());
+                for p in &written {
+                    eprintln!("  {p}");
+                }
+                eprintln!("\nRun it with:\n  evolmoves launch {}", manifest_path.display());
             }
+            // stdout carries the manifest path only — machine-consumable.
+            println!("{}", manifest_path.display());
         }
         Cmd::Mcmc {
             input, output, iterations, seed, model, trace, thinning, burn_in,
