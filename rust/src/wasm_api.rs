@@ -2276,6 +2276,40 @@ pub fn engine_trace_stop_ess_logl(logl: &[f64]) -> String {
     serde_json::to_string(&(ess_ll, r_hat_ll, burn_in, post_burn_in)).unwrap_or_else(|_| "null".to_string())
 }
 
+/// F4.4 stepping-stone — the β ladder `betaLadder(K, α)` as a JSON array (`crate::stepping_stone::beta_ladder`),
+/// for a bit-identity check vs TS `betaLadder`.
+#[wasm_bindgen]
+pub fn stepping_stone_ladder(k: usize, alpha: f64) -> String {
+    serde_json::to_string(&crate::stepping_stone::beta_ladder(k, alpha)).unwrap_or_default()
+}
+
+/// F4.4 stepping-stone — the pure estimator over per-rung UNTEMPERED logL samples
+/// (`crate::stepping_stone::stepping_stone_estimator` + `_bootstrap_se`).  `per_rung_flat` is the rungs
+/// concatenated; `rung_lens[k]` = rung k's sample count (Σ = per_rung_flat.len()); `betas` the ladder.
+/// `boot_reps < 2` ⇒ `log_se = NaN` (skip bootstrap).  Returns JSON `{logMarginalLikelihood, logSE,
+/// logIncrements}`, for a bit-identity check vs TS `steppingStoneEstimator`/`steppingStoneBootstrapSE`.
+#[wasm_bindgen]
+pub fn stepping_stone_estimate(per_rung_flat: &[f64], rung_lens: &[u32], betas: &[f64], boot_reps: usize, boot_seed: u32) -> String {
+    let mut per_rung: Vec<Vec<f64>> = Vec::with_capacity(rung_lens.len());
+    let mut off = 0usize;
+    for &len in rung_lens {
+        let len = len as usize;
+        per_rung.push(per_rung_flat[off..off + len].to_vec());
+        off += len;
+    }
+    let (log_ml, log_increments) = crate::stepping_stone::stepping_stone_estimator(&per_rung, betas);
+    let log_se = if boot_reps >= 2 {
+        crate::stepping_stone::stepping_stone_bootstrap_se(&per_rung, betas, boot_reps, boot_seed)
+    } else {
+        f64::NAN
+    };
+    serde_json::to_string(&serde_json::json!({
+        "logMarginalLikelihood": log_ml,
+        "logSE": log_se,
+        "logIncrements": log_increments,
+    })).unwrap_or_default()
+}
+
 /// §A0 Seam-1b Inc 2a value gate: the MixFrag indel score (`--mixfrag` `IndelOverride`) from a
 /// serialized HistoryData + λ/μ + the fragment mixture (`exts`/`weights`), for a direct bit-identity
 /// check vs the TS `mixfragIndelScore`.  UNTEMPERED (the framework applies 1/T_indel result-level).

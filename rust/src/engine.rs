@@ -19107,6 +19107,10 @@ pub struct MoveChainOut {
     /// (a pure selection of `log_likelihoods`/`log_priors`), + `burn_in_records` (TS `result.burnInRecords`
     /// = count of thinned records with `iter<burnIn`).  thinning=1/burnIn=0 ⇒ thinned == per-iter.
     pub log_likelihood_thinned: Vec<f64>,
+    /// F4.4 — the UNTEMPERED thinned logL (raw `cur_ll`, parallel to `log_likelihood_thinned`).  At β=1 it
+    /// equals the tempered series; the stepping-stone β=0 rung uses it directly (== TS's `makeTKFLogLikelihood`
+    /// re-eval on the sampled history, since `cur_ll` IS `engine_likelihood` of the resident state).
+    pub log_likelihood_untempered_thinned: Vec<f64>,
     pub log_prior_thinned: Vec<f64>,
     pub burn_in_records: usize,
     /// §I1 R3 — the thinned post-burn-in sampled-History snapshots (TS `result.sampledHistories`), in
@@ -25171,6 +25175,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let record_sampled = s.record_sampled; // §I1 R3
     let record_per_iter = s.record_per_iter; // §I1 R4
     let mut log_likelihood_thinned: Vec<f64> = Vec::new();
+    let mut log_likelihood_untempered_thinned: Vec<f64> = Vec::new(); // F4.4 — raw cur_ll (β=0 stepping-stone rung)
     let mut log_prior_thinned: Vec<f64> = Vec::new();
     let mut burn_in_records: usize = 0;
     let mut sampled_histories: Vec<HistoryRecord> = Vec::new(); // §I1 R3 (empty unless record_sampled)
@@ -25222,6 +25227,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                 burn_in_records += 1;
             } else {
                 log_likelihood_thinned.push(ll);
+                log_likelihood_untempered_thinned.push(s.cur_ll); // F4.4 — raw untempered cur_ll (β=0 rung)
                 log_prior_thinned.push(lp);
                 // §I1 R3 — snapshot the resident History at THIS thinned post-burn-in iter (same order/condition
                 // as the thinned scalar series; a standalone deep copy via serialize_history_record — L-clone).
@@ -25372,7 +25378,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

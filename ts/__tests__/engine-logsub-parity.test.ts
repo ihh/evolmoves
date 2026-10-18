@@ -23,6 +23,7 @@ import { uniformAdmissibleProposeEnvCoords, uniformAdmissibleLogEnvCoordsProposa
 import { runMCMC, proposeAttachmentPoint } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
+import { betaLadder, runSteppingStone } from '../posterior/stepping-stone';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { mixfragIndelTarget, mixfragSamplingTarget, MIXFRAG_F2_PFAM, MIXFRAG_SLOT } from '../substmodels/mixfrag';
@@ -1190,6 +1191,72 @@ describe('P2 F4.4 — Rust engine betaPower (β<1 likelihood tempering) == real 
       // eslint-disable-next-line no-console
       console.log(`[betaPower ${cse.name} non-vacuity] accept-decision differences β=1 vs β=0.3: ${diffs}/${N}`);
       expect(diffs).toBeGreaterThan(0);
+    });
+  }
+});
+
+// ============================================================================
+// F4.4 2b — the STEPPING-STONE marginal-likelihood pipeline (the `marginal-likelihood` subcommand's core):
+// K+1 β-tempered rungs via engine_move_chain (β = betaLadder(K,α)[k]) + the Rust estimator
+// (`stepping_stone_estimate`) must reproduce TS `runSteppingStone` bit-for-bit (logML / logIncrements /
+// logSE).  The per-rung UNTEMPERED logL is recovered the SAME way TS does: β>0 ⇒ the β·LL thinned series
+// ÷ β (the engine records β·LL via the 2a temper); β=0 ⇒ the engine's UNTEMPERED thinned series (= TS's
+// `makeTKFLogLikelihood` re-eval, since the resident `cur_ll` IS `engine_likelihood` of the snapshot).
+// Chain = treeScale+branchSlide+bl-prior (NO indel sampling): the only evolving state is branch lengths
+// (in the History), so BOTH sides score the β=0 rung with the FIXED base sub+indel ⇒ byte-identical (the
+// indel/param term-op temper per rung is separately gated by the 2a "P2 F4.4 — betaPower" gate above).
+// ============================================================================
+describe('P2 F4.4 2b — stepping-stone marginal likelihood (engine rungs + Rust estimator) == runSteppingStone', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (...a: unknown[]) => string;
+    stepping_stone_ladder?: (k: number, alpha: number) => string;
+    stepping_stone_estimate?: (flat: Float64Array, lens: Uint32Array, betas: Float64Array, bootReps: number, bootSeed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function' || typeof mod.stepping_stone_estimate !== 'function' || typeof mod.stepping_stone_ladder !== 'function') {
+    test.skip('WASM stepping-stone exports unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const K = 4, ALPHA = 0.3, ITERS = 30, BURN = 10, THIN = 1, SEED_BASE = 20260610, BOOT = 50, BOOT_SEED = SEED_BASE + 0x12345, RATE = 10;
+  // One β-tempered rung: treeScale+branchSlide (indelH=0 ⇒ no indel sampling), bl-prior=RATE, n=BURN+ITERS,
+  // x5{thinning, burn_in, beta_power}.  Returns the tempered + untempered thinned logL series.
+  const engineRung = (h0: History, q: Float64Array, pi: Float64Array, beta: number, seed: number) =>
+    JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, seed, BURN + ITERS, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ thinning: THIN, burn_in: BURN, beta_power: beta }), '', '')) as {
+      log_likelihood_thinned: number[]; log_likelihood_untempered_thinned: number[];
+    };
+  for (const cse of CASES) {
+    test(`${cse.name}: engine stepping-stone logML/logIncrements/logSE bit-identical to runSteppingStone`, async () => {
+      const h0 = cse.hist(); const rm = cse.rm(); const { q, pi } = qFlatAndPi(rm);
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const betas = betaLadder(K, ALPHA);
+      // (1) the ladder itself byte-matches.
+      expect(JSON.parse(mod.stepping_stone_ladder!(K, ALPHA)) as number[]).toEqual(betas);
+      // (2) engine per-rung UNTEMPERED logL (β>0: β·LL ÷ β with 1/β FIRST; β=0: the untempered series).
+      const perRung: number[][] = [];
+      for (let k = 0; k <= K; k++) {
+        const out = engineRung(h0, q, pi, betas[k], SEED_BASE + k * 1_000_003);
+        if (betas[k] > 0) { const inv = 1 / betas[k]; perRung.push(out.log_likelihood_thinned.map((v) => v * inv)); }
+        else perRung.push(out.log_likelihood_untempered_thinned.slice());
+      }
+      const lens = perRung.map((r) => r.length);
+      const flat = new Float64Array(perRung.flat());
+      const ss = JSON.parse(mod.stepping_stone_estimate!(flat, new Uint32Array(lens), new Float64Array(betas), BOOT, BOOT_SEED)) as {
+        logMarginalLikelihood: number; logSE: number; logIncrements: number[];
+      };
+      // (3) TS reference — the full runSteppingStone driver (K+1 runMCMC rungs + estimator + bootstrap).
+      const tsRes = await runSteppingStone(h0, {
+        params, moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [exponentialBranchLengthPrior(RATE)], logScaleBound: 0.1, bandWidth: Infinity,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any, { betas, numIterationsPerRung: ITERS, burnInPerRung: BURN, thinning: THIN, rngSeedBase: SEED_BASE, bootstrapReplicates: BOOT, bootstrapSeed: BOOT_SEED });
+      const dML = Math.abs(ss.logMarginalLikelihood - tsRes.logMarginalLikelihood);
+      const dSE = Math.abs(ss.logSE - tsRes.logSE);
+      let dInc = 0; for (let k = 0; k < K; k++) dInc = Math.max(dInc, Math.abs(ss.logIncrements[k] - tsRes.logIncrements[k]));
+      // eslint-disable-next-line no-console
+      console.log(`[stepping-stone ${cse.name}] K=${K} logML rust=${ss.logMarginalLikelihood.toFixed(6)} ts=${tsRes.logMarginalLikelihood.toFixed(6)} dML=${dML.toExponential(2)} dInc=${dInc.toExponential(2)} logSE=${ss.logSE.toFixed(6)} dSE=${dSE.toExponential(2)}`);
+      expect(dML).toBe(0);   // logML bit-identical (ladder + per-rung β·LL ÷ β + β=0 untempered + estimator)
+      expect(dInc).toBe(0);  // per-rung log-increments bit-identical
+      expect(dSE).toBe(0);   // bootstrap SE bit-identical (MT19937 + nested resample order)
+      expect(Number.isFinite(ss.logMarginalLikelihood)).toBe(true);
     });
   }
 });

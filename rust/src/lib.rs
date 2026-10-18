@@ -66,6 +66,7 @@ pub mod consensus;
 pub mod consensus_alignment;
 pub mod smide;
 pub mod smide_probspace;
+pub mod stepping_stone;
 pub mod stockholm_annotations;
 pub mod smide_probspace_traceback;
 pub mod submat;
