@@ -73,6 +73,7 @@ pub mod tkf92;
 pub mod trace_diag;
 pub mod tree;
 pub mod validate_composition;
+pub mod options_spec;
 
 #[cfg(feature = "wasm")]
 pub mod wasm_api;

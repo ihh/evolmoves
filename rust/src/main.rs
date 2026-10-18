@@ -1071,6 +1071,16 @@ enum Cmd {
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
     },
+    /// Hidden debug (N5 gate harness): coerce a raw-opts JSON through the ported options-spec
+    /// (parse_options) and print the optionValues JSON — matches TS `parseOptions` value-for-value.
+    #[command(name = "__parse-options", hide = true)]
+    ParseOptions {
+        /// Path to a JSON file holding the raw commander opts object.
+        raw: String,
+        /// The command whose spec to coerce against (default mcmc).
+        #[arg(default_value = "mcmc")]
+        command: String,
+    },
 }
 
 /// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
@@ -2957,6 +2967,15 @@ fn main() {
                     eprintln!("Calibrated weights written to {file} (load with: mcmc --weights {file})");
                 }
             }
+        }
+        Cmd::ParseOptions { raw, command } => {
+            // N5 gate harness: coerce a raw-opts JSON via the ported options-spec + print the
+            // optionValues JSON (matches TS parseOptions value-for-value).
+            let text = fs::read_to_string(&raw).unwrap_or_else(|e| die(format!("read {raw}: {e}")));
+            let raw_map: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&text).unwrap_or_else(|e| die(format!("parse {raw}: {e}")));
+            let out = evolmoves::options_spec::parse_options(&raw_map, &command);
+            println!("{}", serde_json::to_string(&serde_json::Value::Object(out)).unwrap());
         }
     }
 }
