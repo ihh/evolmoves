@@ -24606,6 +24606,9 @@ pub fn run_mcmc_minimal(
     run_mcmc_native(d, q_row_major, pi, NativeRunConfig {
         lambda, mu, r, seed, n,
         w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
+        w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
+        w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
@@ -24642,6 +24645,12 @@ pub fn run_mcmc_minimal(
 /// so the wasm boundary (`engine_run_mcmc_native`) can send one JSON (missing field ⇒ Default; callers send
 /// the full config).  Carries only the FIXED-INIT families so far (base + folded +Γ/+I mixture + GTR — none
 /// of which draw rng beyond the +Γ/+I `sampleInitial`); future families (codon/plugins/Mode-2) add fields.
+/// serde default for `NativeRunConfig::subtree_expansion_prob` (the SampleSubtree expansion prob) — 0.5,
+/// the TS `--expansion-prob` default + the value `run_mcmc_native` hardcoded before this field existed.
+/// (The `#[derive(Default)]` f64 default would be 0.0; this keeps the DESERIALIZE path at 0.5.  No
+/// `..Default::default()` consumer exists, so the derive's 0.0 is never used — all literals set it.)
+fn nrc_half() -> f64 { 0.5 }
+
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 pub struct NativeRunConfig {
@@ -24657,6 +24666,17 @@ pub struct NativeRunConfig {
     pub w_align_subtree: f64,
     pub w_prune_graft: f64,
     pub w_reattach_mtm: f64,
+    // §X5 move weights + the SampleSubtree expansion prob — previously hardcoded (0.5 / 0.0,0.0 / "") in the
+    // `EngineState::new` call below (so native `mcmc` could not run nni/nniAlign/SPRA/sliceBranch/slideNode/
+    // slideNodeAlign nor set expansionProb ≠ 0.5).  Defaults (0.0 / 0.5) ⇒ byte-identical to the pre-wiring path.
+    // w_nni/w_nni_align are positional args; the SPRA/slice/slide weights ride inside the x5_json channel.
+    #[serde(default)] pub w_nni: f64,
+    #[serde(default)] pub w_nni_align: f64,
+    #[serde(default = "nrc_half")] pub subtree_expansion_prob: f64,
+    #[serde(default)] pub w_prune_graft_align: f64,
+    #[serde(default)] pub w_slice_branch: f64,
+    #[serde(default)] pub w_slide_node: f64,
+    #[serde(default)] pub w_slide_node_align: f64,
     pub indel_prior_h: f64,
     pub w_indel_kappa: f64,
     pub w_indel_rate: f64,
@@ -24851,11 +24871,23 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         None
     };
     let blp = if cfg.bl_prior_rate > 0.0 { Some(cfg.bl_prior_rate) } else { None };
+    // §X5 move weights (SPRA/sliceBranch/slideNode/slideNodeAlign) ride the x5_json channel.  All-zero ⇒
+    // empty string ⇒ byte-identical to the pre-wiring path.  SPRA's realignOnly/minimalEnv flags are OMITTED
+    // so X5Cfg's `?? true` defaults hold (the CLI-default SPRA).  thinning/burn_in/record stay on the
+    // post-construction struct-field path below (unchanged — X5Cfg's thinning/burn_in are overridden there).
+    let x5 = if cfg.w_prune_graft_align != 0.0 || cfg.w_slice_branch != 0.0 || cfg.w_slide_node != 0.0 || cfg.w_slide_node_align != 0.0 {
+        format!(
+            r#"{{"w_prune_graft_align":{},"w_slice_branch":{},"w_slide_node":{},"w_slide_node_align":{}}}"#,
+            cfg.w_prune_graft_align, cfg.w_slice_branch, cfg.w_slide_node, cfg.w_slide_node_align
+        )
+    } else {
+        String::new()
+    };
     let mut s = EngineState::new(
         d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, 0.1, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
-        cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, 0.5, cfg.w_prune_graft,
+        cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, cfg.subtree_expansion_prob, cfg.w_prune_graft,
         2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, None,
-        0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", &cfg.trait_json,
+        cfg.w_nni, cfg.w_nni_align, true, f64::INFINITY, false, 0, false, "", &x5, &cfg.trait_json,
         sub, gtr, gy94, obs_table, mode2, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
@@ -24984,6 +25016,9 @@ pub fn run_mcmc_minimal_mix(
     run_mcmc_native(d, q_row_major, pi, NativeRunConfig {
         lambda, mu, r, seed, n,
         w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
+        w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
+        w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,

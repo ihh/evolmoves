@@ -97,6 +97,27 @@ enum Cmd {
         weight_spr: f64,
         #[arg(long = "weight-spra-pendant-mtm", default_value_t = 4.0)]
         weight_spra_pendant_mtm: f64,
+        /// Weight for NNI (topology-only) moves. Default 0 — subsumed by reattachMtm.
+        #[arg(long = "weight-nni", default_value_t = 0.0)]
+        weight_nni: f64,
+        /// Weight for NNI-with-realignment (NNIA) moves. Default 0.
+        #[arg(long = "weight-nnia", default_value_t = 0.0)]
+        weight_nnia: f64,
+        /// Weight for subtree-prune-regraft-with-alignment (SPRA, frozen pendant) moves. Default 0 — superseded by reattachMtm.
+        #[arg(long = "weight-spra", default_value_t = 0.0)]
+        weight_spra: f64,
+        /// Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off).
+        #[arg(long = "weight-slice-branch", default_value_t = 0.0)]
+        weight_slice_branch: f64,
+        /// Weight for SlideNode moves — local fixed-MSA prune-graft, single MH. Default 0 (off).
+        #[arg(long = "weight-slide-node", default_value_t = 0.0)]
+        weight_slide_node: f64,
+        /// Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off).
+        #[arg(long = "weight-slide-node-align", default_value_t = 0.0)]
+        weight_slide_node_align: f64,
+        /// Subtree expansion probability for SampleSubtree (alignSubtree / SPRA / NNIA). Default 0.5.
+        #[arg(long = "expansion-prob", default_value_t = 0.5)]
+        expansion_prob: f64,
         /// Resample the TKF92 indel parameters (λ, μ, r) under their priors (three Metropolis moves).
         #[arg(long = "sample-indel", default_value_t = false)]
         sample_indel: bool,
@@ -1245,6 +1266,7 @@ fn main() {
             input, output, iterations, seed, model, trace, thinning, burn_in,
             checkpoint, resume, snapshot_interval,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+            weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, gamma, weight_gamma_alpha, invariable, weight_pinv,
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
@@ -2035,11 +2057,26 @@ fn main() {
             } else {
                 (weight_branch, weight_node, weight_align)
             };
+            // §X5 move gating (matches ts/run-analysis move-class disabling): nni + slideNode are
+            // NON-realigning topology (kept under electric-monk, like pruneGraft) ⇒ off under fixed_topology
+            // || time_tree.  nniAlign / SPRA / slideNodeAlign REALIGN ⇒ also off under fixed_alignment (which
+            // includes electric_monk).  sliceBranch is a branch-length move but its peeled fast-path is
+            // disabled under the fixed-alignment factor-override owners + Mode-2 (F1.7 ELECTRIC_MONK_DISABLED_MOVES
+            // ∪ sliceBranch).  No-owner runs ⇒ eff == raw weight.
+            let eff_nni = if fixed_topology || time_tree { 0.0 } else { weight_nni };
+            let eff_slide_node = if fixed_topology || time_tree { 0.0 } else { weight_slide_node };
+            let eff_nnia = if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_nnia };
+            let eff_spra = if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
+            let eff_slide_node_align = if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
+            let eff_slice_branch = if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
             let mut cfg = NativeRunConfig {
                 lambda: LAMBDA, mu: 0.06, r: 0.4, seed, n: iterations,
                 w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
                 w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
                 w_reattach_mtm: eff_reattach_mtm,
+                w_nni: eff_nni, w_nni_align: eff_nnia, subtree_expansion_prob: expansion_prob,
+                w_prune_graft_align: eff_spra, w_slice_branch: eff_slice_branch,
+                w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
                 indel_prior_h: indel_h, w_indel_kappa: weight_indel_kappa, w_indel_rate: weight_indel_rate,
                 w_indel_r: weight_indel_r, bl_prior_rate,
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
@@ -2087,7 +2124,7 @@ fn main() {
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
             // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
             let run_fp = format!(
-                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};si={sample_indel}"
+                "m={model};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {
