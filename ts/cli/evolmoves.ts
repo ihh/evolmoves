@@ -918,10 +918,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // the fs-existence pre-checks (above) + manifest writing; the OPTIONAL per-leaf
         // annotation / deme feature glue (below) runs on the returned initialHistory.
         // opts is passed AS-IS — the --time-tree implications were already applied above.
-        const built = await buildRunFromConfig(opts, fileResolver, {
-            log: (m) => process.stderr.write(m),
-            fail: (): never => process.exit(1),
-        });
+        // B6 (Ian 2026-10-17): surface an ingest throw (e.g. the multifurcating-tree reject from
+        // parseTreeAndMSA) CLEANLY — a one-line `Error: <msg>` + exit 1 — instead of letting it escape
+        // as an uncaught Node.js stack trace.  Matches the native binary's clean `evolmoves: <msg>` +
+        // exit 1 reject.  (`families` already has its own try/catch→refuse; this covers mcmc + launch,
+        // both of which route through executeMcmcRun.)
+        let built: Awaited<ReturnType<typeof buildRunFromConfig>>;
+        try {
+            built = await buildRunFromConfig(opts, fileResolver, {
+                log: (m) => process.stderr.write(m),
+                fail: (): never => process.exit(1),
+            });
+        } catch (e) {
+            process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
+            process.exit(1);
+        }
         let initialHistory = built.initialHistory;
         const { params, alphabet, ext, decodeChar, stkContent, finalTarget } = built;
 

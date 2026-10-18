@@ -1372,6 +1372,17 @@ fn main() {
             } else {
                 parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
             };
+            // B6 (Ian 2026-10-17): reject a MULTIFURCATING starting tree (any node degree>3) cleanly at
+            // run-ingest — matching TS `build-run.ts assembleInitialHistory` — instead of panicking later
+            // in the reattachMtm K-trial.  High-degree hubs are LEGITIMATE in internal/parity contexts
+            // (carried-CLV T′ root, BMTR contracted trees, peel fixtures) that call `parse_tree_and_msa`
+            // directly, so the reject lives HERE in the handler, not in the shared parser.
+            {
+                let tree_set: evolmoves::tree::Tree = parsed.history.edges.iter()
+                    .map(|e| evolmoves::tree::make_branch_key(e[0], e[1]))
+                    .collect();
+                evolmoves::io::reject_multifurcating(&tree_set, &parsed.node_names).unwrap_or_else(|e| die(e));
+            }
             // Move weights from the CLI (TS defaults: scale 2 / slide 3 / branch 3 / node 3 / align 5 /
             // spr 0 / reattachMtm 4).  TKF92 indel λ=0.05, μ=0.06, r=0.4 (the exact TS default indel rates
             // for a built-in model are reconciled in the full N7 config port).

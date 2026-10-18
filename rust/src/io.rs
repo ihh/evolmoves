@@ -19,7 +19,28 @@
 use crate::engine::{HistoryData, PairwiseData};
 use crate::newick::parse_newick;
 use crate::sequence::index_of_residue;
-use crate::tree::{degree, get_tree_nodes, parse_branch, Node};
+use crate::tree::{degree, get_tree_nodes, parse_branch, Node, Tree};
+
+/// B6 (Ian 2026-10-17): reject a MULTIFURCATING tree (any node of degree > 3) cleanly — on BOTH
+/// tiers — instead of panicking later in the reattach loop.  Leaves are degree 1; a rooted (Mode-2)
+/// binary tree has a single degree-2 root; every valid internal node is degree 3.  A degree>3 node
+/// is a multifurcation the binary-tree kernel cannot represent.  Message CONTENT matches the TS
+/// `build-run.ts assembleInitialHistory` throw (the `Error:` vs `evolmoves:` CLI prefix differs by
+/// tier, pre-existing).  Called from the native mcmc HANDLER (`main.rs`) at run-ingest — NOT inside
+/// `parse_tree_and_msa`, because high-degree hubs are LEGITIMATE in internal/parity contexts that
+/// call the parser directly (the carried-CLV T′ root, BMTR contracted trees, peel fixtures).
+pub fn reject_multifurcating(tree: &Tree, node_names: &[String]) -> Result<(), String> {
+    for n in get_tree_nodes(tree) {
+        let d = degree(n, tree);
+        if d > 3 {
+            let name = node_names.get(n as usize).cloned().unwrap_or_else(|| n.to_string());
+            return Err(format!(
+                "input tree is not binary: node '{name}' has degree {d} > 3 (multifurcations are not supported)"
+            ));
+        }
+    }
+    Ok(())
+}
 use rustc_hash::FxHashMap;
 
 /// The parsed result: the engine-input [`HistoryData`] plus the id→name table (node id = index),

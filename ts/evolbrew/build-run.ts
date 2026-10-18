@@ -511,6 +511,23 @@ export async function buildRunFromConfig(
         }
     }
 
+    // B6 (Ian 2026-10-17): reject a MULTIFURCATING starting tree (any node of degree > 3) cleanly —
+    // on BOTH tiers — instead of silently mangling it (TS used to run the chain and drop leaves; the
+    // Rust engine panicked in the reattachMtm K-trial).  This is the RUN-INGEST point (after Mode-1
+    // un-rooting): a user's MCMC starting tree must be binary.  Leaves are degree 1; a rooted (Mode-2)
+    // binary tree has one degree-2 root; every valid internal node is degree 3.  Degree-2 suppression
+    // only REMOVES degree-2 nodes (never raises a node above 3), so this is mode-independent.  Placed
+    // HERE, not in the shared `parseTreeAndMSA`, because high-degree hubs are LEGITIMATE in internal
+    // contexts (the carried-CLV T′ root, BMTR contracted trees, peel test fixtures) that call the parser
+    // directly — only the run's starting tree is constrained to binary.
+    for (const n of GetTreeNodes(initialHistory.tree)) {
+        const d = degree(n, initialHistory.tree);
+        if (d > 3) {
+            const nm = initialHistory.nodeName?.nodeToName.get(n) ?? n;
+            throw new Error(`input tree is not binary: node '${nm}' has degree ${d} > 3 (multifurcations are not supported)`);
+        }
+    }
+
     if (!isValidHistory(initialHistory)) {
         log('Warning: Input history failed validation\n');
     }
