@@ -152,6 +152,21 @@ actually births classes) + a changed-α resume refused on fingerprint mismatch. 
 16/16).  DEFERRED-BY-NAME (remaining I3b): MixDom (ψ auxiliary) + RASER/MutSel + the per-column mixtures
 (StringMap class + Dirichlet weights), Mode-2 tree-state; the periodic `--snapshot-interval` mid-run write
 (still end-only); and the TS-exact `manifestDigest` sha256 fingerprint.
+
+**★ C1 cont. — `--sample-raser` (covarion ν/α) + `--sample-mutsel` (mutation-selection fitness/κ) resume —
+SHIPPED byte-identical (2026-10-18).** The sixth + seventh I3b families, both FOLDED derived-generator owners
+(non-adapting, like GTR/GY94 — reuse `recompute_cur_ll_folded`, and the EXISTING `MoveChainOut.final_raser:
+(ν,α)` / `final_mutsel:(fitness,κ)`, so NO new MoveChainOut field — bare-tuple `Snapshot.raser`/`Snapshot.mutsel`
++ `NativeRunConfig.resume_raser`/`resume_mutsel`).  ★ RASER rebuilds the m·A COMPOUND `q` only (`rs.compound().0`;
+`pi` is ν/α-independent); MutSel rebuilds BOTH `q` and `pi` (`ms.build_q` — `pi ∝ π^mut·e^F` depends on fitness).
+`is_resumable` drops `cfg.raser.is_none()` + `cfg.mutsel.is_none()`; fingerprint += the RASER + MutSel flags.
+Gate `native-cli-resume-scalar` (3/3): RASER ν+α (DNA) AND MutSel fitness+κ (KGH07 codon, no-realign weight set)
+straight-120 == 50+resume-70 byte-for-byte + non-vacuous (RASER ν→1.83/α→0.89; MutSel fitness+κ off init) + a
+changed-`--raser-classes` resume refused on fingerprint mismatch.  Full resume set 19/19.  DEFERRED-BY-NAME
+(remaining I3b): the per-column mixtures (site-ω/branch-ω/branch-site-ω/mutsel-sites — one shared
+`recompute_cur_ll_owner` via `sub_factor_core`, `final_*` already exposed) + MixDom (ψ auxiliary) + Mode-2
+tree-state; `--sample-raser-persite`/site_nu has no native CLI flag (wasm-only) so is not reachable to resume;
+the periodic `--snapshot-interval` mid-run write (still end-only); and the TS-exact `manifestDigest` sha256.
 (the native `-m jc69/lg` built-in NAMES are a native-only convenience — TS `-m` is a FILE; modelless indel
 0.01/0.011/0.5 vs native 0.05/0.06/0.4). Then: **A2** `--target-ess` native wiring (small); **B1** tree-less
 BioNJ/FASTA in mcmc; **B2** periodic `--snapshot-interval`; **B4** trace-dashboard/plugin-report TSV; **C1**

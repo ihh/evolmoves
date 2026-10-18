@@ -24857,6 +24857,8 @@ pub fn run_mcmc_minimal(
         resume_gtr: None,
         resume_gy94: None,
         resume_cat: None,
+        resume_raser: None,
+        resume_mutsel: None,
     })
 }
 
@@ -25092,6 +25094,14 @@ pub struct NativeRunConfig {
     /// path).
     #[serde(default)]
     pub resume_cat: Option<CatResumeState>,
+    /// §I3b — `--sample-raser` resume: the drifted `(ν, α)` (folded derived-q owner, like GTR; pi is
+    /// ν/α-independent).  `None` ⇒ not a RASER resume.
+    #[serde(default)]
+    pub resume_raser: Option<(f64, f64)>,
+    /// §I3b — `--sample-mutsel` resume: the drifted `(fitness, κ)` (folded derived-q+pi owner; pi depends on
+    /// fitness).  `None` ⇒ not a MutSel resume.
+    #[serde(default)]
+    pub resume_mutsel: Option<(Vec<f64>, f64)>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25318,6 +25328,28 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         };
         s.cur_ll = new_ll;
     }
+    // §I3b `--sample-raser` resume: restore the drifted (ν, α); RASER rebuilds the m·A COMPOUND q only (pi is
+    // ν/α-independent, so the resident pi from new() already matches).  Folded owner ⇒ recompute_cur_ll_folded.
+    if let Some((nu, alpha)) = cfg.resume_raser {
+        if let Some(rs) = s.raser.as_mut() {
+            rs.nu = nu;
+            rs.alpha = alpha;
+            s.q = rs.compound().0;
+        }
+        s.recompute_cur_ll_folded();
+    }
+    // §I3b `--sample-mutsel` resume: restore the drifted (fitness, κ); MutSel rebuilds BOTH q and pi (pi ∝
+    // π^mut·e^F depends on fitness).  Folded owner ⇒ recompute_cur_ll_folded.
+    if let Some((fitness, kappa)) = cfg.resume_mutsel.as_ref() {
+        if let Some(ms) = s.mutsel.as_mut() {
+            ms.fitness = fitness.clone();
+            ms.kappa = *kappa;
+            let (q_new, pi_new) = ms.build_q(&ms.fitness, ms.kappa);
+            s.q = q_new;
+            s.pi = pi_new;
+        }
+        s.recompute_cur_ll_folded();
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25411,6 +25443,8 @@ pub fn run_mcmc_minimal_mix(
         resume_gtr: None,
         resume_gy94: None,
         resume_cat: None,
+        resume_raser: None,
+        resume_mutsel: None,
     })
 }
 
