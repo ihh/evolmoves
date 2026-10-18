@@ -28,6 +28,7 @@ import { nucFreqsFromCodonEqm } from '../substmodels/mutsel';
 import { defaultOmegaGrid } from '../substmodels/codon-site-omega';
 import { loadMixDomD3f1 } from '../io/mixdom-d3f1';
 import { parseSamplingDate } from '../io/decimal-year';
+import { betaLadder } from '../posterior/stepping-stone';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -2111,5 +2112,68 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
         expect(outNative).toContain('# STOCKHOLM 1.0');
       });
     }
+  });
+});
+
+// ============================================================================
+// N-marginal-likelihood (F4.4 2b): the native `marginal-likelihood` subcommand == the SAME stepping-stone
+// pipeline driven through wasm (engine_run_mcmc_native per rung + stepping_stone_estimate).  Both sides are
+// Rust (the subcommand calls the EXACT fns the wasm two-hop drives), so a byte-match validates the native
+// binary's flag→config→ladder-loop wiring (seed=base+k·1000003, n=burn+iters, β=betaLadder[k], the β>0
+// divide-back / β=0 untempered recovery, the estimator + bootstrap).  The numeric core itself is separately
+// gated bit-identical vs TS runSteppingStone by engine-logsub-parity "P2 F4.4 2b".
+// ============================================================================
+describe('N-marginal-likelihood: native subcommand == wasm stepping-stone (engine_run_mcmc_native + estimator)', () => {
+  const mod = getWasmModuleSync() as Mod | null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ss = mod as any;
+  const ready = !!(mod && mod.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && ss && ss.stepping_stone_estimate) && existsSync(BIN);
+  (ready ? describe : describe.skip)(`native binary + wasm present (${existsSync(BIN) ? 'bin ok' : 'NO BIN'})`, () => {
+    test('K=4 jc69: logML / logIncrements / logSE / betas byte-identical (native binary vs wasm)', () => {
+      const nwk = '((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);';
+      const rows: [string, string][] = [['A', 'ACGTACGTAC'], ['B', 'ACGTACGTTC'], ['C', 'AGGTACGTAC'], ['D', 'ACGTACCTAC']];
+      const K = 4, ALPHA = 0.3, ITERS = 30, BURN = 10, THIN = 1, SEED = 20260610, BOOT = 50, BL = 10;
+      const BOOT_SEED = (SEED + 0x12345) >>> 0;
+      // --- native binary ---
+      const dir = mkdtempSync(join(tmpdir(), 'evm-ml-'));
+      const sto = join(dir, 'ml.sto');
+      writeFileSync(sto, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      const native = JSON.parse(execFileSync(BIN, ['marginal-likelihood', '-i', sto, '-m', 'jc69',
+        '--mcmc-k', String(K), '--mcmc-alpha', String(ALPHA), '--iters-per-rung', String(ITERS),
+        '--burnin-per-rung', String(BURN), '--thinning', String(THIN), '--seed', String(SEED),
+        '--bootstrap', String(BOOT), '--bl-prior-rate', String(BL), '-q'], { encoding: 'utf8' })) as {
+          logMarginalLikelihood: number; logSE: number; logIncrements: number[]; betas: number[];
+        };
+      // --- wasm two-hop: the SAME engine_run_mcmc_native per rung + the SAME estimator ---
+      const { alphabet, q, pi } = resolveModel(mod!, 'jc69');
+      const histJson = mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-');
+      const betas = betaLadder(K, ALPHA);
+      const perRung: number[][] = [];
+      for (let k = 0; k <= K; k++) {
+        const cfg = {
+          lambda: 0.05, mu: 0.06, r: 0.4, seed: (SEED + k * 1_000_003) >>> 0, n: BURN + ITERS,
+          w_tree_scale: 1, w_branch_slide: 1, bl_prior_rate: BL, beta_power: betas[k],
+          record_trace: true, thinning: THIN, burn_in: BURN, alphabet,
+        };
+        const out = JSON.parse(mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg))) as {
+          log_likelihood_thinned: number[]; log_likelihood_untempered_thinned: number[];
+        };
+        if (betas[k] > 0) { const inv = 1 / betas[k]; perRung.push(out.log_likelihood_thinned.map((v) => v * inv)); }
+        else perRung.push(out.log_likelihood_untempered_thinned.slice());
+      }
+      const flat = new Float64Array(perRung.flat());
+      const lens = new Uint32Array(perRung.map((r) => r.length));
+      const wasm = JSON.parse(ss.stepping_stone_estimate(flat, lens, new Float64Array(betas), BOOT, BOOT_SEED)) as {
+        logMarginalLikelihood: number; logSE: number; logIncrements: number[];
+      };
+      // eslint-disable-next-line no-console
+      console.log(`[native-ml] native logML=${native.logMarginalLikelihood.toFixed(6)} wasm=${wasm.logMarginalLikelihood.toFixed(6)} logSE=${native.logSE.toFixed(6)} dML=${Math.abs(native.logMarginalLikelihood - wasm.logMarginalLikelihood).toExponential(2)}`);
+      expect(native.betas).toEqual(betas);                                   // the native ladder == betaLadder
+      expect(native.logMarginalLikelihood).toBe(wasm.logMarginalLikelihood); // the native loop == the wasm loop (byte)
+      expect(native.logSE).toBe(wasm.logSE);                                 // bootstrap byte-identical
+      expect(native.logIncrements.length).toBe(K);
+      for (let k = 0; k < K; k++) expect(native.logIncrements[k]).toBe(wasm.logIncrements[k]);
+      expect(Number.isFinite(native.logMarginalLikelihood)).toBe(true);
+    });
   });
 });

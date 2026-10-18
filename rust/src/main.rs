@@ -905,6 +905,64 @@ enum Cmd {
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
     },
+    /// Stepping-stone marginal-likelihood estimate (F4.4): run a K+1-rung power-posterior ladder
+    /// (βchain targets p(D|θ)^β·p(θ)) and compute log p(D) + bootstrap SE.  (Port of the TS
+    /// `runSteppingStone` driver.)  v1 chain = treeScale+branchSlide (+ optional `--sample-indel` /
+    /// `--gamma` / `--invariable`) with a required bl-prior; advanced models (GTR/codon/CAT/Mode-2)
+    /// are deferred-by-name.
+    MarginalLikelihood {
+        /// Input Stockholm alignment with a `#=GF NH` tree line.
+        #[arg(short = 'i', long = "input")]
+        input: String,
+        /// Substitution model: jc69 | lg | wag | jtt | dayhoff.
+        #[arg(short = 'm', long = "model", default_value = "jc69")]
+        model: String,
+        /// Number of ladder increments K (K+1 rungs; betas = betaLadder(K, alpha)).
+        #[arg(short = 'K', long = "mcmc-k", default_value_t = 50)]
+        mcmc_k: usize,
+        /// β-ladder shape α (Xie 2011 default 0.3).
+        #[arg(long = "mcmc-alpha", default_value_t = 0.3)]
+        mcmc_alpha: f64,
+        /// MCMC iterations per rung (after the per-rung burn-in).
+        #[arg(long = "iters-per-rung", default_value_t = 1000)]
+        iters_per_rung: usize,
+        /// Burn-in iterations per rung (discarded before the sample window).
+        #[arg(long = "burnin-per-rung", default_value_t = 200)]
+        burnin_per_rung: usize,
+        /// Sample thinning factor.
+        #[arg(long = "thinning", default_value_t = 1)]
+        thinning: usize,
+        /// Per-rung seed basis (rung k seed = seed + k·1000003).
+        #[arg(short = 's', long = "seed", default_value_t = 20260610)]
+        seed: u32,
+        /// Bootstrap replicates for the SE (< 2 ⇒ skip, SE = NaN).
+        #[arg(long = "bootstrap", default_value_t = 200)]
+        bootstrap: usize,
+        /// Bootstrap RNG seed (default: seed + 0x12345).
+        #[arg(long = "bootstrap-seed")]
+        bootstrap_seed: Option<u32>,
+        /// Per-branch Exp(rate) length prior (REQUIRED for a proper β=0 chain; > 0).
+        #[arg(long = "bl-prior-rate", default_value_t = 1.0)]
+        bl_prior_rate: f64,
+        /// treeScale / branchSlide selection weights.
+        #[arg(long = "weight-scale", default_value_t = 1.0)]
+        weight_scale: f64,
+        #[arg(long = "weight-branch", default_value_t = 1.0)]
+        weight_branch: f64,
+        /// Also sample the TKF92 indel rates (treats [λ,μ,r] as free; β=0 re-eval uses the BASE rates,
+        /// matching TS runSteppingStone's `makeTKFLogLikelihood(baseConfig.params)` convention).
+        #[arg(long = "sample-indel", default_value_t = false)]
+        sample_indel: bool,
+        /// +Γ discretised-Γ rate categories (0 ⇒ off).
+        #[arg(long = "gamma", default_value_t = 0)]
+        gamma: usize,
+        /// +I invariant-sites class.
+        #[arg(long = "invariable", default_value_t = false)]
+        invariable: bool,
+        /// Suppress the per-rung progress + human summary (stderr); stdout stays the JSON result.
+        #[arg(short = 'q', long = "quiet", default_value_t = false)]
+        quiet: bool,
+    },
     /// Maximum-clade-credibility (MCC) tree with per-branch posterior support, from a multi-record
     /// Stockholm posterior trace of histories.  (Port of the TS `consensus-tree` subcommand.)
     ConsensusTree {
@@ -2623,6 +2681,79 @@ fn dispatch(cli: Cli) {
             } else {
                 print!("{tsv}");
             }
+        }
+        Cmd::MarginalLikelihood {
+            input, model, mcmc_k, mcmc_alpha, iters_per_rung, burnin_per_rung, thinning, seed,
+            bootstrap, bootstrap_seed, bl_prior_rate, weight_scale, weight_branch, sample_indel, gamma, invariable, quiet,
+        } => {
+            use evolmoves::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
+            if !(bl_prior_rate > 0.0) { die("marginal-likelihood: --bl-prior-rate must be > 0 (a proper β=0 chain)".into()); }
+            if mcmc_k < 1 { die("marginal-likelihood: --mcmc-k must be >= 1".into()); }
+            const LAMBDA: f64 = 0.05; const MU: f64 = 0.06; const R: f64 = 0.4;
+            let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
+            let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
+            let (alphabet, q, pi) = model_spec(&model).unwrap_or_else(|e| die(e));
+            let parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
+            {
+                let tree_set: evolmoves::tree::Tree = parsed.history.edges.iter()
+                    .map(|e| evolmoves::tree::make_branch_key(e[0], e[1]))
+                    .collect();
+                evolmoves::io::reject_multifurcating(&tree_set, &parsed.node_names).unwrap_or_else(|e| die(e));
+            }
+            // F4.4 stepping-stone (TS `runSteppingStone`): K+1 β-tempered rungs via run_mcmc_native
+            // (= engine_move_chain, bit-identical to runMCMC per rung), β = betaLadder(K, α)[k],
+            // seed = seed + k·1000003, n = burnIn + iters.  Per-rung UNTEMPERED logL: β>0 ⇒ the recorded
+            // β·LL thinned series ÷ β (1/β FIRST — the TS op order); β=0 ⇒ the untempered thinned series
+            // (= TS's `makeTKFLogLikelihood` re-eval on the sampled history).  Then the estimator + bootstrap.
+            let betas = beta_ladder(mcmc_k, mcmc_alpha);
+            let boot_seed = bootstrap_seed.unwrap_or(seed.wrapping_add(0x12345));
+            let indel_h = if sample_indel { 1.0 / LAMBDA } else { 0.0 };
+            let (w_ik, w_ir, w_irr) = if sample_indel { (1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0) };
+            let has_gamma = gamma >= 2;
+            let mut per_rung: Vec<Vec<f64>> = Vec::with_capacity(betas.len());
+            for (k, &beta) in betas.iter().enumerate() {
+                let cfg = NativeRunConfig {
+                    lambda: LAMBDA, mu: MU, r: R,
+                    seed: seed.wrapping_add((k as u32).wrapping_mul(1_000_003)),
+                    n: burnin_per_rung + iters_per_rung,
+                    w_tree_scale: weight_scale, w_branch_slide: weight_branch,
+                    bl_prior_rate, beta_power: beta,
+                    indel_prior_h: indel_h, w_indel_kappa: w_ik, w_indel_rate: w_ir, w_indel_r: w_irr,
+                    has_gamma, gamma_k: gamma, w_gamma_alpha: if has_gamma { 1.0 } else { 0.0 },
+                    gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
+                    has_invariable: invariable, w_pinv: if invariable { 1.0 } else { 0.0 },
+                    p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
+                    record_trace: true, thinning, burn_in: burnin_per_rung,
+                    alphabet: alphabet.clone(),
+                    ..Default::default()
+                };
+                let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
+                let rung = if beta > 0.0 {
+                    let inv = 1.0 / beta;
+                    out.log_likelihood_thinned.iter().map(|&v| v * inv).collect::<Vec<f64>>()
+                } else {
+                    out.log_likelihood_untempered_thinned.clone()
+                };
+                if !quiet {
+                    eprintln!("  rung {k}/{mcmc_k}: β={beta:.6} samples={}", rung.len());
+                }
+                per_rung.push(rung);
+            }
+            let (log_ml, log_increments) = stepping_stone_estimator(&per_rung, &betas);
+            let log_se = if bootstrap >= 2 {
+                stepping_stone_bootstrap_se(&per_rung, &betas, bootstrap, boot_seed)
+            } else {
+                f64::NAN
+            };
+            if !quiet {
+                eprintln!("marginal-likelihood: log p(D) = {log_ml:.6} ± {log_se:.6}  (K={mcmc_k}, α={mcmc_alpha}, model={model})");
+            }
+            println!("{}", serde_json::to_string(&serde_json::json!({
+                "logMarginalLikelihood": log_ml,
+                "logSE": log_se,
+                "logIncrements": log_increments,
+                "betas": betas,
+            })).unwrap_or_default());
         }
         Cmd::ConsensusTree { input, model, output, quiet } => {
             use evolmoves::consensus::{max_clade_credibility, render_tree_annotator_nexus, MccSample};
