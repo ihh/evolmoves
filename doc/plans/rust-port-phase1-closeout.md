@@ -1058,18 +1058,35 @@ Deferred-by-name corners inside otherwise-bit-identical paths — mostly non-def
   channel — named gaps where TS aborts loudly but Rust rejects/panics on malformed/measure-zero input
   (align_subtree bail-vs-throw, post-accept isValidHistory, NaN-logHR throw, traceback errors, NNI count-mismatch).
   All unreachable on valid binary-tree input.
-  - **★ Multifurcation reproduced + it is a DECISION POINT, not a clean port (2026-10-17):** on a tree with a
-    degree-4 internal node (`((A,B,C,D)X,E,F)R;`, 6 leaves), the native binary PANICS (`Option::unwrap()` on
-    `None` at `engine.rs:18114` — the reattachMtm K-trial `make_branch_key(lr,nr)` lookup, since the degree-4
-    prune doesn't yield the degree-3 structure the K-loop assumes). But the TS CLI "succeeds" (exit 0) WHILE
-    MANGLING the tree — output `(B,(A,F)X,E)R;` DROPS leaves C and D (likely a latent TS bug: Mode-1 ingest
-    merges degree-2 nodes but neither rejects nor cleanly binarizes a degree>3 node, and a topology move then
-    corrupts it). So faithful-port here has no clean target: (1) reproduce TS's leaf-dropping behavior exactly
-    (reproduce a TS bug), (2) make BOTH reject multifurcating input cleanly (a TS-side change — diverges from
-    current TS exit-0), or (3) investigate what TS "should" do. **Needs Ian's call.** The degenerate 5-leaf STAR
-    is separate: TS rejects it (exit 1) under some seeds; native runs it. Minimal defensible native fix pending
-    the decision: replace the panic with a clean reject at ingest (detect a degree>3 internal node) — but that
-    diverges from TS's exit-0, so it is gated on the decision above.
+  - **★ Multifurcation RESOLVED — both tiers reject cleanly, byte-matching (verified 2026-10-18; the earlier
+    "native PANICS / TS exit-0-mangles" note below is STALE).** On the exact tree from the old note
+    (`((A,B,C,D)X,E,F)R;`, a degree-5 internal node X), BOTH the native binary AND the TS CLI now exit 1 with the
+    IDENTICAL message `input tree is not binary: node 'X' has degree 5 > 3 (multifurcations are not supported)`
+    (native prefixes `evolmoves:`, TS prefixes `Error:` — otherwise byte-equal). The N5/N6 ingest +
+    `validateComposition` reject multifurcation AT PARSE TIME on both tiers, so the old native reattachMtm
+    `Option::unwrap()` panic is unreachable (never enters a move) and the old TS exit-0 leaf-drop no longer
+    happens (TS now rejects at ingest too). No DECISION POINT remains — the faithful target is "both reject
+    cleanly," which is already the live behavior. **Locked by `native-cli-multifurcation.test.ts`** (B6,
+    2026-10-17 — the fix + gate landed the SAME day this "DECISION POINT" note was first written, so the note
+    was stale from the start): native rejects (exit 1, "not binary"/"multifurcation", NO Rust panic), TS rejects
+    (exit 1, clean `Error:` line, no Node stack trace), and a valid binary tree still runs on both (no
+    regression). Re-verified 2026-10-18 on the exact note tree: both exit 1 with the identical degree-5 message.
+    #28 degree>3-input DONE.
+    *(Historical, STALE — kept for the audit trail only):* the 2026-10-17 note claimed the native binary PANICS
+    (`Option::unwrap()` at `engine.rs:18114`, the reattachMtm K-trial `make_branch_key` lookup) while the TS CLI
+    "succeeds" (exit 0) mangling the tree to `(B,(A,F)X,E)R;` (dropping C and D). Neither reproduces now.
+  - **★ The "degenerate 5-leaf STAR divergence" is ALSO stale (re-probed 2026-10-18).** The old note said "TS
+    rejects it under some seeds; native runs it." Re-probed across seeds {1,42,99}: a PURE 5-star `(A,B,C,D,E);`
+    is a degree-5 ROOT ⇒ BOTH tiers reject at parse (B6); every BINARY 5-leaf shape (caterpillar, zero-internal
+    near-star) RUNS on both and is **byte-identical** native==TS at n=30. No divergence remains on any 5-leaf
+    input. (A star is inherently multifurcating, so there is no "binary star" that could pass the parse check
+    and then diverge — the old note predated B6.)
+  - **The ONLY #28 remainder — DEFERRED-BY-NAME (measure-zero, unreachable on valid binary-tree input):** the
+    `errorCounts`/`strictMoves` internal error-reporting channel (align_subtree bail-vs-throw, post-accept
+    isValidHistory, NaN-logHR throw, traceback errors, NNI count-mismatch). These fire only on corrupted/
+    measure-zero internal state that a valid binary-tree run never reaches, so they do NOT affect the
+    bit-identity of any real run; reproducing TS's per-move-type error tally + `strictMoves` re-throw in the
+    native runner is a robustness nicety deferred past Phase-1 bit-identity.
 - **B7 Mode-2 test-coverage holes** (no active divergence): BDSIR mid-chain −∞ reject; EpiInf sSlide boundary;
   BDMM mig-slide σ-clamp edges; FBD-SA multi-residue RJ alignment integral + a generative SA SBC.
 
