@@ -240,6 +240,69 @@ enum Cmd {
         /// Cross-class effort share for model-PARAMETER moves (substitution/indel/phylodynamic scalars). Default 1.
         #[arg(long = "class-weight-param", default_value_t = 1.0)]
         class_weight_param: f64,
+        // S30 envelopes + forward-memory (TS options-spec defaults).
+        /// Band width for alignment envelopes (Infinity = full envelope; TS --band-width).
+        #[arg(long = "band-width", default_value_t = f64::INFINITY)]
+        band_width: f64,
+        /// Windowed local-envelope subtree realign proposal (off by default; TS --local-envelope).
+        #[arg(long = "local-envelope", default_value_t = false)]
+        local_envelope: bool,
+        /// F2.10 minimal-realign-envelope pin (opt-in, off by default; TS --minimal-realign-envelope).
+        #[arg(long = "minimal-realign-envelope", default_value_t = false)]
+        minimal_realign_envelope: bool,
+        /// Disable the SPRA/NNIA realign-only-when-necessary downgrade (default ON; TS --no-realign-only-when-necessary).
+        #[arg(long = "no-realign-only-when-necessary", default_value_t = false)]
+        no_realign_only_when_necessary: bool,
+        /// Cap SMIDE Forward memory in cells (Infinity = full matrix; TS --forward-memory-budget).
+        #[arg(long = "forward-memory-budget", default_value_t = f64::INFINITY)]
+        forward_memory_budget: f64,
+        // S31 move-tuning scalars (TS options-spec defaults).
+        /// Max branch length cap (Infinity = none; TS --max-branch-length).
+        #[arg(long = "max-branch-length", default_value_t = f64::INFINITY)]
+        max_branch_length: f64,
+        /// Max internal/leaf sequence-length ratio for proposals (TS --max-internal-seq-len-ratio, default 2).
+        #[arg(long = "max-internal-seq-len-ratio", default_value_t = 2.0)]
+        max_internal_seq_len_ratio: f64,
+        /// Max sequence length cap (Infinity = none; TS --max-seq-length).
+        #[arg(long = "max-seq-length", default_value_t = f64::INFINITY)]
+        max_seq_length: f64,
+        /// Log-scale bound for treeScale/upDown proposals (TS --scale-bound, default 0.1).
+        #[arg(long = "scale-bound", default_value_t = 0.1)]
+        scale_bound: f64,
+        /// reattachMtm log-normal pendant-multiplier σ (0 ⇒ DEFAULT_PENDANT_SIGMA=1.0; TS --pendant-sigma).
+        #[arg(long = "pendant-sigma", default_value_t = 0.0)]
+        pendant_sigma: f64,
+        /// reattachMtm K (number of pendant/age MTM tries; TS --pendant-tries, default 4).
+        #[arg(long = "pendant-tries", default_value_t = 4)]
+        pendant_tries: usize,
+        /// sliceBranch slice-sampler steps (TS --slice-steps, default 10).
+        #[arg(long = "slice-steps", default_value_t = 10)]
+        slice_steps: usize,
+        /// sliceBranch slice-sampler width (TS --slice-width, default 1).
+        #[arg(long = "slice-width", default_value_t = 1.0)]
+        slice_width: f64,
+        /// slideNode decay (TS --slide-decay, default 1).
+        #[arg(long = "slide-decay", default_value_t = 1.0)]
+        slide_decay: f64,
+        /// slideNode reach (Infinity = unbounded; TS --slide-reach).
+        #[arg(long = "slide-reach", default_value_t = f64::INFINITY)]
+        slide_reach: f64,
+        // S35 BMTR (batchReattachMTM, MT=116).  β reuses --reattach-attach-beta.
+        /// Selection weight of the batched multiple-try reattachment move (0 ⇒ off; TS --weight-batch-reattach).
+        #[arg(long = "weight-batch-reattach", default_value_t = 0.0)]
+        weight_batch_reattach: f64,
+        /// BMTR candidate count N (TS --bmtr-candidates, default 32).
+        #[arg(long = "bmtr-candidates", default_value_t = 32)]
+        bmtr_candidates: usize,
+        /// BMTR external surrogate: carried | uniform (TS --bmtr-external, default carried).
+        #[arg(long = "bmtr-external", default_value = "carried")]
+        bmtr_external: String,
+        /// BMTR BFS hop-reach (0 ⇒ whole reduced tree; TS --bmtr-reach).
+        #[arg(long = "bmtr-reach", default_value_t = 0.0)]
+        bmtr_reach: f64,
+        /// BMTR non-realigning variant (TS --bmtr-no-realign).
+        #[arg(long = "bmtr-no-realign", default_value_t = false)]
+        bmtr_no_realign: bool,
         /// Resample the TKF92 indel parameters (λ, μ, r) under their priors (three Metropolis moves).
         #[arg(long = "sample-indel", default_value_t = false)]
         sample_indel: bool,
@@ -1995,6 +2058,10 @@ fn dispatch(cli: Cli) {
             reattach_attach, reattach_attach_beta,
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
             class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param,
+            band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, forward_memory_budget,
+            max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
+            slice_steps, slice_width, slide_decay, slide_reach,
+            weight_batch_reattach, bmtr_candidates, bmtr_external, bmtr_reach, bmtr_no_realign,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, beta_power, gamma, weight_gamma_alpha, invariable, weight_pinv,
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
@@ -2889,6 +2956,16 @@ fn dispatch(cli: Cli) {
             let c_param = class_weight_param;
             let eff_reattach_mtm = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_spra_pendant_mtm };
             let eff_prune_graft = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_spr };
+            // S35 BMTR (batchReattachMTM, MT=116): a Mode-1 topology move — off in Mode-2 / fixed-topology /
+            // Electric-Monk (like reattachMtm).  bmtr_reach 0 ⇒ ∞ (TS convention, whole reduced tree).
+            let eff_batch_reattach = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_batch_reattach };
+            let bmtr_reach_eff = if bmtr_reach > 0.0 { bmtr_reach } else { f64::INFINITY };
+            // S30 --forward-memory-budget: the native AlignNodes realign path is full-matrix only; a FINITE budget
+            // switches TS to the linear-strip traceback (smide.ts) whose RNG order the engine does not reproduce
+            // ⇒ refuse (deferred-by-name).  Infinity (default) ⇒ full matrix ⇒ byte-identical.
+            if forward_memory_budget.is_finite() {
+                die("--forward-memory-budget <finite>: the native engine's realign path is full-matrix only (the linear-strip traceback's RNG order is not reproduced) — deferred-by-name. Omit the flag (Infinity) for byte-identical behavior.".to_string());
+            }
             let eff_tree_scale = c_bl * if time_tree { 0.0 } else { weight_scale };
             let eff_branch_slide = c_bl * if time_tree { 0.0 } else { weight_slide };
             if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
@@ -2927,6 +3004,13 @@ fn dispatch(cli: Cli) {
                 w_nni: eff_nni, w_nni_align: eff_nnia, subtree_expansion_prob: expansion_prob,
                 w_prune_graft_align: eff_spra, w_slice_branch: eff_slice_branch,
                 w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
+                // S30 envelopes + S31 move-tuning + S35 BMTR (defaults = TS options-spec ⇒ byte-identical).
+                band_width, local_envelope, minimal_realign_envelope,
+                realign_only_when_necessary: !no_realign_only_when_necessary, // TS --no-realign-only-when-necessary negation
+                scale_bound, max_internal_seq_len_ratio, max_seq_length, max_branch_length,
+                pendant_tries, pendant_sigma, slide_reach, slide_decay, slice_width, slice_steps,
+                w_batch_reattach: eff_batch_reattach, bmtr_candidates, bmtr_external: bmtr_external.clone(),
+                bmtr_reach: bmtr_reach_eff, bmtr_realign: !bmtr_no_realign, bmtr_beta: reattach_attach_beta,
                 indel_prior_h: indel_h, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
                 w_indel_r: c_param * weight_indel_r, bl_prior_rate,
                 beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
@@ -3359,6 +3443,14 @@ fn dispatch(cli: Cli) {
                     p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                     record_trace: true, thinning, burn_in: burnin_per_rung,
                     alphabet: alphabet.clone(),
+                    // S30/S31/S35 footgun fields — derive-Default gives type-zeros (scale_bound 0 ⇒ treeScale
+                    // dead; caps 0 ⇒ reject everything; band_width 0 ⇒ NaN), so set to the serde defaults
+                    // (= the pre-wiring run_mcmc_native hardcodes).  This chain runs treeScale/branchSlide.
+                    band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+                    scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+                    pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
+                    w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+                    bmtr_realign: true, bmtr_beta: 0.1,
                     ..Default::default()
                 };
                 let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);

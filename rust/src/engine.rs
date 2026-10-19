@@ -25177,6 +25177,13 @@ pub fn run_mcmc_minimal(
         resume_mutsel_sites: None,
         resume_mixdom: None,
         resume_mode2: None,
+        // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
+        // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
+        band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+        pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
+        w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        bmtr_realign: true, bmtr_beta: 0.1,
     })
 }
 
@@ -25200,6 +25207,23 @@ fn nrc_one() -> f64 { 1.0 } // F4.4 betaPower default (no tempering)
 // default) + the `run_mcmc_minimal*` shims (literal 0.1, the N3 native-binary default).  `≤0 ⇒ None`.
 // Serde default == derive-Default (both 0.0) ⇒ no footgun for `..Default::default()` consumers.
 fn nrc_attach_beta() -> f64 { 0.0 }
+// S30/S31 native-CLI config knobs: serde defaults = the TS options-spec defaults.  ⚠ Each is a FOOTGUN for the
+// three `..Default::default()` sites (derive-Default differs): band_width/max_seq_length/max_branch_length/
+// slide_reach derive to 0.0 (⇒ zero-width band / zero caps — must be INF), realign_only derive false (must be
+// true), max_internal_seq_len_ratio derive 0.0 (must be 2.0), scale_bound derive 0.0 (must be 0.1), pendant_tries
+// 0 (must be 4), slice_steps 0 (must be 10), slide_decay/slice_width 0.0 (must be 1.0).  The `..Default` sites set
+// them explicitly (like beta_power).  pendant_sigma IS derive-Default-safe (0.0 is the RAW --pendant-sigma default,
+// coerced 0.0⇒1.0 at use in run_mcmc_native, mirroring reattach_attach_beta).
+fn nrc_inf() -> f64 { f64::INFINITY }
+fn nrc_true() -> bool { true }
+fn nrc_scale_bound() -> f64 { 0.1 }
+fn nrc_two() -> f64 { 2.0 }
+fn nrc_four() -> usize { 4 }
+fn nrc_ten_usize() -> usize { 10 }
+// S37 adapt-weights (--adapt-weights): TS run-analysis defaults — objective 'esjd', interval 200, gain 0.4.
+fn nrc_adapt_objective() -> String { "esjd".to_string() }
+fn nrc_adapt_interval() -> usize { 200 }
+fn nrc_adapt_gain() -> f64 { 0.4 }
 
 #[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
@@ -25231,6 +25255,32 @@ pub struct NativeRunConfig {
     #[serde(default)] pub w_slice_branch: f64,
     #[serde(default)] pub w_slide_node: f64,
     #[serde(default)] pub w_slide_node_align: f64,
+    // S30 envelopes + S31 move-tuning scalars (native-CLI config knobs; engine §X1-X3 + the move caps already
+    // bit-identical-gated — these just thread the CLI flag → the EngineState::new positional args / x5_json that
+    // run_mcmc_native hardcoded).  serde defaults = the TS options-spec defaults ⇒ a JSON omitting them (incl.
+    // the engine-logsub shims' `..Default::default()`) runs the pre-wiring full-envelope path byte-identically.
+    #[serde(default = "nrc_inf")] pub band_width: f64,
+    #[serde(default)] pub local_envelope: bool,
+    #[serde(default)] pub minimal_realign_envelope: bool,
+    #[serde(default = "nrc_true")] pub realign_only_when_necessary: bool,
+    #[serde(default = "nrc_scale_bound")] pub scale_bound: f64,
+    #[serde(default = "nrc_two")] pub max_internal_seq_len_ratio: f64,
+    #[serde(default = "nrc_inf")] pub max_seq_length: f64,
+    #[serde(default = "nrc_inf")] pub max_branch_length: f64,
+    #[serde(default = "nrc_four")] pub pendant_tries: usize,
+    #[serde(default)] pub pendant_sigma: f64, // RAW --pendant-sigma default 0.0; coerced 0.0⇒1.0 at use (DEFAULT_PENDANT_SIGMA)
+    #[serde(default = "nrc_inf")] pub slide_reach: f64,
+    #[serde(default = "nrc_one")] pub slide_decay: f64,
+    #[serde(default = "nrc_one")] pub slice_width: f64,
+    #[serde(default = "nrc_ten_usize")] pub slice_steps: usize,
+    // S35 BMTR (batchReattachMTM, MT=116): the X5Cfg already carries these — these NRC fields just let the native
+    // mcmc handler set them (defaults reuse the engine-private x5_bmtr_* fns ⇒ the x5_json the engine reads).
+    #[serde(default)] pub w_batch_reattach: f64,
+    #[serde(default = "x5_bmtr_n")] pub bmtr_candidates: usize,
+    #[serde(default = "x5_bmtr_ext")] pub bmtr_external: String,
+    #[serde(default = "x5_inf")] pub bmtr_reach: f64,
+    #[serde(default = "x5_true")] pub bmtr_realign: bool,
+    #[serde(default = "x5_bmtr_beta")] pub bmtr_beta: f64,
     pub indel_prior_h: f64,
     pub w_indel_kappa: f64,
     pub w_indel_rate: f64,
@@ -25450,6 +25500,12 @@ pub struct NativeRunConfig {
     #[serde(default)]
     pub resume_mode2: Option<Mode2ResumeState>,
 }
+// NB: `#[derive(Default)]` ignores the `#[serde(default = …)]` attrs and gives the raw TYPE default
+// (0.0/false/""), which is WRONG for band_width/caps/realign_only/beta_power/BMTR etc.  A manual Default that
+// deserialized "{}" would INFINITE-RECURSE (the container `#[serde(default)]` calls `Struct::default()`), so
+// the `..Default::default()` consumers (calibrate-weights + the run_mcmc_minimal* shims) set these footgun
+// fields EXPLICITLY (the long-standing `beta_power: 1.0` pattern).  A NEW NRC field whose serde default differs
+// from its type default MUST be added to those sites.
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
 /// of `run_mcmc_minimal*`).  Builds the SubModel (base `SubModel::none()` ⇔ no mixture, else the +Γ/+I wire),
@@ -25526,9 +25582,33 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         }
     }
     if cfg.w_prune_graft_align != 0.0 || cfg.w_slice_branch != 0.0 || cfg.w_slide_node != 0.0 || cfg.w_slide_node_align != 0.0 {
+        // spra_realign_only / spra_minimal_env: the SPRA dispatch (core-moves.ts:186-187) resolves
+        // `config.realignOnlyWhenNecessary ?? true` / `config.minimalRealignEnvelope ?? true`, but run-analysis
+        // ALWAYS passes them DEFINED (realignOnly default true via the --no- negation flag; minimalRealign
+        // default FALSE, opt-in), so `?? true` never fires and SPRA reads the cfg values directly.  The engine's
+        // x5_true default (true/true) is WRONG for the default-minimal_env case ⇒ push both explicitly from cfg
+        // (S30: the same CLI flags that drive the global NNIA positional).
         x5_parts.push(format!(
-            r#""w_prune_graft_align":{},"w_slice_branch":{},"w_slide_node":{},"w_slide_node_align":{}"#,
-            cfg.w_prune_graft_align, cfg.w_slice_branch, cfg.w_slide_node, cfg.w_slide_node_align
+            r#""w_prune_graft_align":{},"w_slice_branch":{},"w_slide_node":{},"w_slide_node_align":{},"spra_realign_only":{},"spra_minimal_env":{}"#,
+            cfg.w_prune_graft_align, cfg.w_slice_branch, cfg.w_slide_node, cfg.w_slide_node_align,
+            cfg.realign_only_when_necessary, cfg.minimal_realign_envelope
+        ));
+    }
+    // S31 slide/slice move PARAMS (consumed by slideNode / sliceBranch / alphaZSlice).  Each pushed ONLY when it
+    // differs from the X5Cfg serde default (x5_inf/x5_one/x5_ten) ⇒ a default run omits it ⇒ byte-identical; and
+    // f64::INFINITY is NOT valid JSON (`format!` emits "inf", unparseable), so slide_reach is pushed only when
+    // FINITE (default INF ⇒ omit ⇒ X5Cfg's x5_inf).
+    if cfg.slide_reach.is_finite() { x5_parts.push(format!(r#""slide_reach":{}"#, cfg.slide_reach)); }
+    if cfg.slide_decay != 1.0 { x5_parts.push(format!(r#""slide_decay":{}"#, cfg.slide_decay)); }
+    if cfg.slice_width != 1.0 { x5_parts.push(format!(r#""slice_width":{}"#, cfg.slice_width)); }
+    if cfg.slice_steps != 10 { x5_parts.push(format!(r#""slice_steps":{}"#, cfg.slice_steps)); }
+    // S35 BMTR (batchReattachMTM, MT=116): the X5Cfg fields.  w_batch_reattach==0 ⇒ absent ⇒ byte-identical.
+    // bmtr_reach default INF (x5_inf) ⇒ pushed only when FINITE (same JSON-INF rule as slide_reach).
+    if cfg.w_batch_reattach != 0.0 {
+        let reach = if cfg.bmtr_reach.is_finite() { format!(r#","bmtr_reach":{}"#, cfg.bmtr_reach) } else { String::new() };
+        x5_parts.push(format!(
+            r#""w_batch_reattach":{},"bmtr_candidates":{},"bmtr_external":"{}","bmtr_realign":{},"bmtr_beta":{}{}"#,
+            cfg.w_batch_reattach, cfg.bmtr_candidates, cfg.bmtr_external, cfg.bmtr_realign, cfg.bmtr_beta, reach
         ));
     }
     let ess_needs_sigs = cfg.target_ess.is_some() && cfg.ess_metric != "logL";
@@ -25543,10 +25623,12 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     }
     let x5 = if x5_parts.is_empty() { String::new() } else { format!("{{{}}}", x5_parts.join(",")) };
     let mut s = EngineState::new(
-        d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, 0.1, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
+        d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, cfg.scale_bound, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
         cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, cfg.subtree_expansion_prob, cfg.w_prune_graft,
-        2.0, f64::INFINITY, f64::INFINITY, cfg.w_reattach_mtm, 4, 1.0, Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0),
-        cfg.w_nni, cfg.w_nni_align, true, f64::INFINITY, false, 0, false, "", &x5, &cfg.trait_json,
+        cfg.max_internal_seq_len_ratio, cfg.max_seq_length, cfg.max_branch_length, cfg.w_reattach_mtm, cfg.pendant_tries,
+        if cfg.pendant_sigma > 0.0 { cfg.pendant_sigma } else { 1.0 }, // S31: TS mcmc-runner.ts:4138 `pendantSigma>0 ? v : DEFAULT_PENDANT_SIGMA(1.0)`
+        Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0),
+        cfg.w_nni, cfg.w_nni_align, cfg.realign_only_when_necessary, cfg.band_width, cfg.minimal_realign_envelope, 0, cfg.local_envelope, "", &x5, &cfg.trait_json,
         sub, gtr, gy94, obs_table, mode2, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
@@ -25876,6 +25958,13 @@ pub fn run_mcmc_minimal_mix(
         resume_mutsel_sites: None,
         resume_mixdom: None,
         resume_mode2: None,
+        // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
+        // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
+        band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+        pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
+        w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        bmtr_realign: true, bmtr_beta: 0.1,
     })
 }
 

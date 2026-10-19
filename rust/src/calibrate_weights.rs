@@ -287,6 +287,14 @@ fn run_pilot(fx: &CalibFixture, g: f64, iterations: usize, seed: u32) -> (f64, f
         beta_power: 1.0, // F4.4: Default::default() gives 0.0 (f64) which would ZERO the likelihood; the
                          // untempered chain needs β=1 (the serde default is nrc_one=1.0, but `..Default`
                          // uses the derive's f64 default — this MUST be set explicitly).
+        // S30/S31/S35 footgun fields — derive-Default gives the wrong type-zeros (band_width 0 ⇒ NaN forward;
+        // caps 0; realign_only false), so set them to the serde defaults (= the pre-wiring hardcodes).  A chain
+        // runs here, so this is load-bearing (calibrate-weights uses the default reattachMtm/align move set).
+        band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+        pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
+        w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        bmtr_realign: true, bmtr_beta: 0.1,
         ..Default::default()
     };
     let out = run_mcmc_native(&fx.data, &fx.q_flat, &fx.pi, cfg);

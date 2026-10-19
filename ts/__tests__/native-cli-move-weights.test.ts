@@ -40,7 +40,10 @@ function denseNames(nwk: string, rows: [string, string][]): string[] {
   return names;
 }
 
-const NEWICK = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
+// Degree-3 root (R has 3 children P,C,D) so the native binary's suppressDegree2 (A1 CLI faithfulness) is a
+// NO-OP ⇒ both tiers start from the SAME tree.  (A degree-2 root would be suppressed native-side but kept by
+// engine_parse_tree_and_msa, diverging the start state — the other half of this gate's A1-era staleness.)
+const NEWICK = '((A:0.35,B:0.4)P:0.25,C:0.5,D:0.6)R;';
 const ROWS: [string, string][] = [['A', 'ACGTACGTAC'], ['B', 'ACGTTCGTAG'], ['C', 'AGGTACTTAC'], ['D', 'ACGATCGTAT']];
 
 // Each case: the native CLI flags for the newly-wired moves + the matching engine_run_mcmc_native cfg
@@ -58,6 +61,11 @@ interface MWCase {
 const BASE_FLAGS = [
   '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '1',
   '--weight-align', '1', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0',
+  // NEUTRALIZE the cross-class weights so the native binary's effective weights (w_i = C_class·m_i) equal the
+  // RAW per-move weights the engine_run_mcmc_native cfg below uses.  Without this the native default
+  // C_topology=3 (A1 CLI faithfulness) would 3× the nni/SPRA/slide weights vs the cfg's raw values (a stale-test
+  // divergence A1 introduced — this gate compares vs a raw-weight cfg, not the TS CLI).
+  '--class-weight-alignment', '1', '--class-weight-topology', '1', '--class-weight-branch-length', '1', '--class-weight-param', '1',
 ];
 const BASE_CFG = {
   lambda: 0.05, mu: 0.06, r: 0.4,
