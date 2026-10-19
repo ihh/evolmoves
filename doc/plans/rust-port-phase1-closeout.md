@@ -866,8 +866,17 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
   round-trip). Gates `native-cli-resume-{indel,mixture,gtr,gy94,cat,scalar,percolumn,mixdom,mode2}` (33 tests) +
   the I3a base `native-cli-resume` + native-cli-parity 67/67 + engine-logsub-parity 929/929. **REMAINING RESUME:**
   structured Mode-2 (--bdmm/--masco/--seir-phydyn, refused in v1) + --partition/C-mixture; site_nu/raser-persite not
-  native-reachable; periodic --snapshot-interval (still end-only); TS-exact manifestDigest sha256. **NEXT: C2 replica
-  MC³ (temperatureSub/Indel), then the origin/main merge (§E, #64).**
+  native-reachable; periodic --snapshot-interval (still end-only); TS-exact manifestDigest sha256.
+  **★ C2 replica exchange (MC³) SHIPPED byte-identical (2026-10-18).** C2a = the engine two-axis tempering
+  (T_sub result-level + T_indel per-transition; carriers MixtureCfg/IndelFactor::Rates + the pure-indel
+  primitives; TS temper ops asymmetric — emission/root DIVIDE, joint/logSub MULT-by-recip; the reattach WEIGHT
+  logLHPrime + useFastLogSub gate needed it; score_edge stays untempered) — gate engine-logsub-parity C2a
+  (8 align+topology moves at T≠1 vs runMCMC{temperatures}) **0.00e+0**, backstop 961/961. C2b = the native
+  `mcmc --replica` serial MC³ swap loop (`run_replica_native`: K rungs on the geometric ladder, per-block fresh
+  `run_mcmc_native` with the positional seed + the rung temps, swap via MT(seed+0x99999) on the two-axis
+  untempered criterion, cold rung = output) — gate native-cli-replica **5/5** cold-rung byte-identical to the TS
+  CLI (`--rung-concurrency 1` serial path). Base-TKF92 v1. **NEXT: the origin/main merge (§E, #64, Ian-gated);
+  deferred C2 extensions (adaptive ladder / worker-pool / targetESS / coupling / Mode-2 / sampled-param rungs).**
 
 ---
 
