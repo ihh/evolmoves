@@ -684,6 +684,17 @@ enum Cmd {
         /// the native binary (the coalescent marginal is function-valued) — refused if set.
         #[arg(long = "calibrate-correction", default_value_t = false)]
         calibrate_correction: bool,
+        /// With --time-tree + --dates: sampled tip-date uncertainty — pipe-separated "name:family:params", e.g.
+        /// "T1:uniform:0.5|T2:normal:0.3".  uniform(half-width w>0) OR uniform(lo,hi date bounds); normal(sd>0).
+        /// Adds a leaf-age prior + a bounded slide move.  TS --date-uncertainty.
+        #[arg(long = "date-uncertainty")]
+        date_uncertainty: Option<String>,
+        /// Tip-date slide proposal window scale (TS --tip-date-window, default 1).
+        #[arg(long = "tip-date-window", default_value_t = 1.0)]
+        tip_date_window: f64,
+        /// Selection weight of the tip-date slide (TS --weight-tip-date, default 1).
+        #[arg(long = "weight-tip-date", default_value_t = 1.0)]
+        weight_tip_date: f64,
         /// Time-tree prior: the Yule pure-birth process (a diversification prior) instead of the coalescent —
         /// every lineage splits at a constant birth rate λ (no extinction), λ inferred by a conjugate-Gamma
         /// resample, with a default Exponential root-age prior fixing the time scale.  IMPLIES --time-tree.
@@ -2122,6 +2133,7 @@ fn dispatch(cli: Cli) {
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
             time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates, constraint, calibrate, calibrate_correction,
+            date_uncertainty, tip_date_window, weight_tip_date,
             yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
             birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
             growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
@@ -2998,7 +3010,7 @@ fn dispatch(cli: Cli) {
                 // indicator is harmless (calibration_specs' own −∞-or-0 is the density guard; 0+density=density).
                 // Key / within-clade / spec order is irrelevant (the engine PARSES mode2_json; monophyly is a SET
                 // test, calibration is additive).  TS Number("")=0 for an empty param ⇒ empty/whitespace→0.0.
-                if constraint.is_none() && calibrate.is_none() {
+                if constraint.is_none() && calibrate.is_none() && date_uncertainty.is_none() {
                     base
                 } else {
                     let resolve = |csv: &str| -> Vec<evolmoves::tree::Node> {
@@ -3040,9 +3052,56 @@ fn dispatch(cli: Cli) {
                             monophyly.push(taxa); // calibration binds the clade monophyletic (the candidate filter reads monophyly_clades)
                         }
                     }
+                    // S36c --date-uncertainty: per-leaf sampled tip-date prior.  point_age = dateOrigin − date[leaf];
+                    // uniform(1 param = half-width w>0 ⇒ [age−w,age+w]; ≥2 = increasing date bounds lo,hi ⇒
+                    // [origin−hi, origin−lo]) | normal(sd>0 ⇒ mean=age).  params via the ported parse_date_or_number
+                    // (decimal OR calendar).  dateOrigin = max(leaf dates) = present (TS run-analysis:1261).
+                    let mut tip_specs: Vec<serde_json::Value> = Vec::new();
+                    if let Some(spec) = &date_uncertainty {
+                        if leaf_dates.is_empty() {
+                            die("--date-uncertainty requires --dates (the point date each prior is centred on)".into());
+                        }
+                        let date_origin = leaf_dates.iter().map(|&(_, d)| d).fold(f64::NEG_INFINITY, f64::max);
+                        for raw in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                            let f: Vec<&str> = raw.split(':').map(|s| s.trim()).collect();
+                            let name = f.first().copied().unwrap_or("");
+                            let node = parsed.node_names.iter().position(|n| n == name)
+                                .unwrap_or_else(|| die(format!("--date-uncertainty '{raw}': no leaf named {name:?}"))) as evolmoves::tree::Node;
+                            let point_date = leaf_dates.iter().find(|&&(nd, _)| nd == node).map(|&(_, d)| d)
+                                .unwrap_or_else(|| die(format!("--date-uncertainty '{raw}': leaf {name:?} has no --dates entry")));
+                            let point_age = date_origin - point_date;
+                            let fam = f.get(1).copied().unwrap_or("").to_lowercase();
+                            let p: Vec<f64> = f.get(2).copied().unwrap_or("").split(',')
+                                .map(|x| evolmoves::decimal_year::parse_date_or_number(x.trim())).collect();
+                            let tw = match fam.as_str() {
+                                "uniform" => {
+                                    if p.len() == 1 && p[0].is_finite() && p[0] > 0.0 {
+                                        serde_json::json!({ "node": node, "kind": "uniform", "lo": point_age - p[0], "hi": point_age + p[0] })
+                                    } else if p.len() >= 2 && p[0].is_finite() && p[1].is_finite() && p[1] > p[0] {
+                                        serde_json::json!({ "node": node, "kind": "uniform", "lo": date_origin - p[1], "hi": date_origin - p[0] })
+                                    } else {
+                                        die(format!("--date-uncertainty '{raw}': uniform needs a positive half-width, or two increasing date bounds lo,hi"));
+                                    }
+                                }
+                                "normal" => {
+                                    if !(!p.is_empty() && p[0].is_finite() && p[0] > 0.0) {
+                                        die(format!("--date-uncertainty '{raw}': normal needs a positive sd"));
+                                    }
+                                    serde_json::json!({ "node": node, "kind": "normal", "mean": point_age, "sd": p[0] })
+                                }
+                                _ => die(format!("--date-uncertainty '{raw}': unknown family {fam:?} (uniform|normal)")),
+                            };
+                            tip_specs.push(tw);
+                        }
+                    }
                     let mut v: serde_json::Value = serde_json::from_str(&base).expect("derived mode2_json parses");
                     if !monophyly.is_empty() { v["monophyly_clades"] = serde_json::json!(monophyly); }
                     if !cal_specs.is_empty() { v["calibration_specs"] = serde_json::json!(cal_specs); }
+                    if !tip_specs.is_empty() {
+                        v["tip_date_specs"] = serde_json::json!(tip_specs);
+                        v["tip_date_window_scale"] = serde_json::json!(tip_date_window);
+                        v["w_tip_date_slide"] = serde_json::json!(weight_tip_date);
+                    }
                     serde_json::to_string(&v).expect("re-serialize mode2_json")
                 }
             } else {

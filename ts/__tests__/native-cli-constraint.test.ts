@@ -67,6 +67,30 @@ const ready = fs.existsSync(NATIVE);
     expect((r.stderr ?? '').toLowerCase()).toContain('constraint');
   });
 
+  // S36c --date-uncertainty: needs --dates (serial tips).  dateOrigin = max date = 2021 (D).
+  const DATES = 'A\t2020\nB\t2019\nC\t2018\nD\t2021\n';
+  const DATE_CASES: Array<{ tag: string; flags: string[] }> = [
+    { tag: 'uniform half-width', flags: ['--date-uncertainty', 'A:uniform:0.5'] },
+    { tag: 'uniform date-bounds', flags: ['--date-uncertainty', 'B:uniform:2018.5,2019.5'] },
+    { tag: 'normal', flags: ['--date-uncertainty', 'C:normal:0.4'] },
+    { tag: 'two tips + window + weight', flags: ['--date-uncertainty', 'A:uniform:0.5|C:normal:0.4', '--tip-date-window', '0.8', '--weight-tip-date', '2'] },
+  ];
+  for (const c of DATE_CASES) {
+    test(`date-uncertainty ${c.tag}: native == TS byte-for-byte`, () => {
+      const tag = `du_${c.tag}`.replace(/\W+/g, '_');
+      const datesF = path.join(dir, `dates-${tag}.tsv`); fs.writeFileSync(datesF, DATES);
+      const nOut = path.join(dir, `n-${tag}.sto`); const tOut = path.join(dir, `t-${tag}.sto`);
+      const common = (o: string) => ['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '80',
+        '--time-tree', '--dates', datesF, '-o', o, ...c.flags];
+      const n = runNative(common(nOut)); const t = runTS(common(tOut));
+      expect(n.status).toBe(0); expect(t.status).toBe(0);
+      const nB = fs.readFileSync(nOut, 'utf-8'); const tB = fs.readFileSync(tOut, 'utf-8');
+      // eslint-disable-next-line no-console
+      console.log(`[s36c ${c.tag}] native==ts: ${nB === tB}`);
+      expect(nB).toBe(tB);
+    });
+  }
+
   test('--calibrate-correction is refused (exit 1, deferred-by-name)', () => {
     const r = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
       '--time-tree', '--calibrate', 'A,B:lognormal:0.5,0.3', '--calibrate-correction', '-o', path.join(dir, 'refuse2.sto')]);
