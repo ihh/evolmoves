@@ -854,14 +854,19 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
     multifurcating input tree — must reject cleanly; needs a TS-behaviour check first [reject vs binarize]; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
     scaffold — N7's full `buildAnalysisConfig` folds them into one config-struct entry; tracked in the Phase-2 cleanup ledger.)
 
-    **★ SHIPPED 2026-10-19 (fd07483b + e772b837 + the S41 rename):** S30 (envelopes) + S31 (move-tuning) + S35
-    (BMTR) — 20 flags, bit-identical native==TS (gate `native-cli-tuning-flags` 14/14 + non-vacuity + the
-    forward-memory refuse) — and S41's `--weight-pinv`→`--weight-invariable-pinv` rename.  Plus a C2b REGRESSION
-    FIX (`final_log_sub_untempered` panicked on compound owners) and the `..Default` FOOTGUN pattern (a new NRC
-    field whose serde default ≠ its type default MUST be set explicitly at all 4 `..Default` sites —
-    calibrate_weights.rs, the 2 `run_mcmc_minimal` shims, the marginal-likelihood stepping-stone — else
-    derive-Default gives 0/false ⇒ NaN band / dead treeScale; a manual serde-delegating `Default` INFINITE-RECURSES
-    via the container `#[serde(default)]`).  Remaining: S32/S34/S36/S37/S39 (CLI-wiring) + S33/S38/S40 (engine-work).
+    **★ SHIPPED 2026-10-19 — 7 slices/families bit-identical native==TS (all committed + pushed, engine 961/961):**
+    S30 (envelopes) + S31 (move-tuning) + S35 (BMTR) [20 flags, gate `native-cli-tuning-flags` 14/14] + S41
+    (`--weight-pinv`→`--weight-invariable-pinv`) + **S34** (RASER-per-site `--sample-raser-persite`, gate
+    `native-cli-raser-persite` 6/6) + **S36 COMPLETE** (Mode-2 `--constraint` + `--calibrate` [5 families] +
+    `--date-uncertainty` [uniform/normal], gate `native-cli-constraint` 14/14 — main.rs post-derive serde_json
+    merge into the Mode2Wire; `--calibrate` also adds the clade to `monophyly_clades` since the dated candidate
+    filter reads only that).  Plus the C2b REGRESSION FIX (`final_log_sub_untempered` panicked on compound owners)
+    and the `..Default` FOOTGUN pattern (a new NRC field whose serde default ≠ its type default MUST be set
+    explicitly at all 4 `..Default` sites — calibrate_weights.rs, the 2 `run_mcmc_minimal` shims, the
+    marginal-likelihood stepping-stone — else derive-Default gives 0/false ⇒ NaN band / dead treeScale; a manual
+    serde-delegating `Default` INFINITE-RECURSES via the container `#[serde(default)]`).  **Remaining: S32 (TKF-DP),
+    S37 (adapt-weights), S39 (rate4site readout) [CLI-wiring] + S33 (dynfield), S38 (cat-extras),
+    S40 (final-target/summed-out) [engine-work] + `--calibrate-correction` (deferred, function-valued HD marginal).**
     **★ N7 REMAINING-SLICE INVENTORY (authoritative as of 2026-10-18; supersedes the stale "Remaining N7" note
     above, which predates slices 4–29).** A flag-diff of `native mcmc --help` (262 long flags) vs the TS
     options-spec `mcmc` command (375) shows **113 TS flags still clap-rejected by native `mcmc`** (probe-confirmed:
