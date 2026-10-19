@@ -853,6 +853,49 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
     reference.  A §B6/N6 robustness item remains (native binary PANICS on a
     multifurcating input tree — must reject cleanly; needs a TS-behaviour check first [reject vs binarize]; task #28).  (`run_mcmc_minimal*` are the temporary native-CLI
     scaffold — N7's full `buildAnalysisConfig` folds them into one config-struct entry; tracked in the Phase-2 cleanup ledger.)
+
+    **★ N7 REMAINING-SLICE INVENTORY (authoritative as of 2026-10-18; supersedes the stale "Remaining N7" note
+    above, which predates slices 4–29).** A flag-diff of `native mcmc --help` (262 long flags) vs the TS
+    options-spec `mcmc` command (375) shows **113 TS flags still clap-rejected by native `mcmc`** (probe-confirmed:
+    `--band-width`/`--sample-tkfdp`/`--summed-out-msa`/… all "unexpected argument"). After 29 slices the MODEL /
+    tree-prior front-door is COMPLETE; the remainder is config knobs + a few engine-unported corners, grouped into
+    ~10 more slices (each the established GTR/GY94 pattern: clap flags + a `NativeRunConfig` field + the
+    `buildAnalysisConfig` threading + a native-vs-TS byte-identity gate). Recommended order (engine-readiness noted
+    — most are CLI-WIRING-ONLY since the engine is already bit-identical-gated):
+    - **S30 envelopes + forward-memory** (engine §X1–X3 ✓, #92–94): `--band-width`, `--local-envelope`,
+      `--minimal-realign-envelope`, `--no-realign-only-when-necessary`, `--forward-memory-budget`.
+    - **S31 move-tuning scalars** (engine ✓, defaults exist): `--max-branch-length`, `--max-internal-seq-len-ratio`,
+      `--max-seq-length`, `--scale-bound`, `--pendant-sigma`, `--pendant-tries`, `--slice-steps`, `--slice-width`,
+      `--slide-decay`, `--slide-reach`.
+    - **S32 TKF-DP cap-2** (engine ✓, #105): `--sample-tkfdp` + `--tkfdp-*` + `--sample-tkfdp-alphaz` +
+      `--weight-tkfdp-{potts,reassign,topology,alphaz}`.
+    - **S33 dynfield** (engine ✓, `dynfield.rs`): `--sample-dynfield` + the 14 `--dynfield-*` + the 9
+      `--weight-dynfield-*` (the biggest single family, 26 flags).
+    - **S34 RASER-per-site** (engine ✓, #110): `--sample-raser-persite` + `--raser-persite-{conc,grid,nu-grid}` +
+      `--weight-raser-persite-{reassign,weights}`.
+    - **S35 BMTR** (engine ✓, #113, MT 116): `--weight-batch-reattach` + `--bmtr-{candidates,external,reach,no-realign,defer-pendant}`.
+    - **S36 Mode-2 calibration / constraint / tip-date-uncertainty** (engine ✓, #57–59/#66/#100): `--calibrate`,
+      `--calibrate-correction`, `--constraint`, `--date-uncertainty`, `--tip-date-window`, `--weight-tip-date`,
+      `--weight-timevalid-slide`, `--weight-timevalid-slide-mtm`, `--leaf-annotations`, `--trait-kind`.
+    - **S37 adapt-weights** (engine §X4a ✓; §X4b/c PARTIAL — ENGINE WORK first): `--adapt-weights`,
+      `--adapt-weights-gain`, `--adapt-weights-interval`, `--adapt-objective`.
+    - **S38 CAT extras + branch-site-ω moving** (engine ✓, #108/#109): `--weight-cat-topology`,
+      `--weight-cat-profile-informed`, `--branch-site-omega-moving`.
+    - **S39 rate4site readout** (engine ✓, #103; a report path, DB-neutral): `--rate4site`, `--rate4site-alpha`,
+      `--rate4site-classes`.
+    - **S40 targets + summed-out** (`--weights`, `--final-target` = CLI wiring; **`--summed-out-msa` /
+      `--summed-out-model` NEED an ENGINE port** — `withAncestralSeqs`/`ancestral_target`, `grep files=0`).
+    - **S41 flag-name parity + output/diagnostics** (cheap): rename native `--weight-pinv` → the TS
+      `--weight-invariable-pinv`; accept (as output-only, no chain effect) `--quiet`/`--verbose`/
+      `--diagnostics-json`/`--trace-dashboard`/`--manifest`/`--tabulate-time-grid`/`--auto-burn-in`/`--max-seconds`/
+      `--strict-input`/`--align-aux`/`--beast-mode`(electric-monk alias)/`--indel-model`/`--indel-kappa-max`.
+    - **DEFERRED-BY-NAME (multi-chain / parallel / tiers — not single-chain Phase-1 bit-identity):** `--families`,
+      `--family-workers`, `--chains`, `--samples`, `--rung-concurrency` (C2 worker-pool), `--adapt-ladder`,
+      `--ladder-coup`, `--s-coup`, `--asdsf`, `--shared-topology-*`, `--shared-tree`, `--gpu`,
+      `--nn-log-trajectories`, `--ledger-tier`, `--allow-ts-fallback`.
+    Of the ~89 in-scope flags, **only S37 (adapt-weights X4b/c) and S40 (summed-out-msa) need engine work**; the
+    rest is CLI wiring against an already-bit-identical engine. This is the true magnitude of #122 N7's tail —
+    larger than a quick sweep, same KIND of per-family increment as slices 1–29.
 - **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
   → I7 analytics (model-finder early; MEA/MCC/simulator later) → §B corners (incl. the B5 non-reversible-Q fix).
   **★ B1 (tree-less BioNJ) + I3a base-TKF92 resume + I3b sampled-param resume = SHIPPED byte-identical
