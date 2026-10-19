@@ -1098,7 +1098,7 @@ fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks:
 pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64], p_inv: f64, table: &ObsTable) -> f64 {
     let h = History::from_data(d);
     // +I alone == the k=1 gamma case: MixtureCfg::blocks gives [Invariant(p_inv), Scaled(1/(1−p_inv), 1−p_inv)].
-    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1 }, table)
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1, t_sub: 1.0, t_indel: 1.0 }, table)
 }
 
 /// WASM/test entry: `logSub` under the discretised-Γ (+Γ) rate mixture — K classes with Yang-median
@@ -1110,7 +1110,7 @@ pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64
 /// (/`rates.invariantFraction`).
 pub fn engine_log_sub_gamma(d: &HistoryData, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64, table: &ObsTable) -> f64 {
     let h = History::from_data(d);
-    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k }, table)
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 }, table)
 }
 
 // ============================================================================
@@ -1125,11 +1125,26 @@ pub struct MixtureCfg {
     pub p_inv: f64,
     pub gamma_alpha: f64,
     pub gamma_k: usize,
+    /// C2a replica MC³ substitution-axis temperature `T_sub`.  `1.0` ⇒ untempered (the single-chain
+    /// default; every non-`--replica` run leaves it 1.0 ⇒ byte-identical).  A rung at `T_sub ≠ 1` scales
+    /// the substitution emissions (`build_smide_emission_tables`, the proposal Forward) AND the Felsenstein
+    /// `logSub` (`SubFactor::Folded`) RESULT-LEVEL by `1/T_sub` — `ts/tkf.ts` TKF92JointPairHMM lines
+    /// 1111-1124 + `ts/mcmc.ts` `invT_sub·felsenstein`.  Carried on `MixtureCfg` because `mix` is already
+    /// threaded to every substitution build site; NOT part of `is_trivial` (it is orthogonal to the
+    /// rate-mixture STRUCTURE — a tempered single-class mix stays "trivial").
+    pub t_sub: f64,
+    /// C2a replica MC³ indel-axis temperature `T_indel`.  `1.0` ⇒ untempered.  A rung at `T_indel ≠ 1`
+    /// scales every TKF92 joint/triad pair-HMM transition log-prob by `1/T_indel` (PER-TRANSITION, the
+    /// EvolMoves-bespoke base-TKF92 scheme — `ts/tkf.ts` lines 1090-1097) and the marginal-length prob
+    /// RESULT-LEVEL (`tkf92RootLengthLogProb` line 1313).  Read as `mix.t_indel` at the sites that have a
+    /// mix; the pure-indel primitives (`sample_paths`/`log_sampled_paths_prob`/`log_indel_history`) take an
+    /// explicit `temp_indel` param instead (they carry no mix).
+    pub t_indel: f64,
 }
 impl MixtureCfg {
     /// No mixture (single-class Q) — the DEFAULT; `log_sub_history_mix` routes it to `log_sub_history`.
     pub fn trivial() -> Self {
-        MixtureCfg { p_inv: 0.0, gamma_alpha: 0.0, gamma_k: 0 }
+        MixtureCfg { p_inv: 0.0, gamma_alpha: 0.0, gamma_k: 0, t_sub: 1.0, t_indel: 1.0 }
     }
     fn is_trivial(&self) -> bool {
         self.p_inv <= 0.0 && self.gamma_k <= 1
@@ -1406,7 +1421,7 @@ pub fn engine_holmes_rubin_estep_flat(d: &HistoryData, q: &[f64], pi: &[f64]) ->
 /// own move-time E-step).  Mirrors [`engine_holmes_rubin_estep_flat`] for the mixture.
 pub fn engine_holmes_rubin_estep_gtrmix_flat(d: &HistoryData, q: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<f64> {
     let h = History::from_data(d);
-    let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k };
+    let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
     let r = engine_holmes_rubin_estep_gtrmix(&h, q, pi, &mix);
     let mut out = Vec::with_capacity(pi.len() * (pi.len() + 2));
     out.extend_from_slice(&r.ti);
@@ -1466,7 +1481,7 @@ pub struct SubModelWire {
 impl SubModelWire {
     pub fn to_sub_model(&self) -> SubModel {
         SubModel {
-            mix: MixtureCfg { p_inv: self.p_inv, gamma_alpha: self.gamma_alpha, gamma_k: self.gamma_k },
+            mix: MixtureCfg { p_inv: self.p_inv, gamma_alpha: self.gamma_alpha, gamma_k: self.gamma_k, t_sub: 1.0, t_indel: 1.0 },
             moves: Some(SubMoveCfg {
                 has_invariable: self.has_invariable,
                 w_pinv: self.w_pinv,
@@ -9856,7 +9871,7 @@ pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[
 /// isolates `log_history_root_pswm` at an arbitrary (incl. internal/midpoint) node vs TS
 /// `logHistoryRootPSWM(h, node, blockySub)`.
 pub fn engine_log_history_root_pswm_mix(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<Vec<f64>> {
-    let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k };
+    let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
     log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, mix, &ObsTable::default())
 }
 
@@ -10075,7 +10090,7 @@ fn midpoint_seqm_edge_peel(
 /// `log_sub` is row-major `A×A` (single class ⇒ one block).
 fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64, mix: MixtureCfg) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let a = pi.len();
-    if mix.is_trivial() {
+    let (mut log_sub, mut log_ins, mut log_del) = if mix.is_trivial() {
         let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
         let le = rev.log_exp_at(ell); // ln(max(exp(Q·ell), 0)), A×A
         let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
@@ -10086,28 +10101,42 @@ fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64, mix: M
                 log_sub[i * a + j] = if log_pi[i] == NEG_INF || v == NEG_INF { NEG_INF } else { log_pi[i] + v };
             }
         }
-        return (log_sub, log_pi.clone(), log_pi);
-    }
-    // Mixture: block-packed `log_sub` (C blocks of A×A ⇒ len = aug·A, the `new_blocky` layout) with the
-    // AUGMENTED ancestor eqm `ln(w_c·π_i)`; `log_ins = log_del =` the augmented `log_pi` (len aug).  The
-    // per-block exp uses the SAME scaled-generator + ReversibleExp / identity-log-transition construction
-    // as `build_felsenstein_params_mixture` (⇒ byte-identical to the validated mixture likelihood's blocks).
-    let blocks = mix.blocks();
-    let aug = blocks.len() * a;
-    let mut log_sub = vec![NEG_INF; aug * a];
-    let mut log_ins = vec![NEG_INF; aug];
-    for (bi, blk) in blocks.iter().enumerate() {
-        let le = block_log_exp_at(blk, q_row_major, pi, a, ell); // a×a row-major
-        for i in 0..a {
-            let lpi = (blk.weight * pi[i]).dln();
-            log_ins[bi * a + i] = lpi;
-            for j in 0..a {
-                let v = le[i * a + j];
-                log_sub[bi * a * a + i * a + j] = if lpi == NEG_INF || v == NEG_INF { NEG_INF } else { lpi + v };
+        (log_sub, log_pi.clone(), log_pi)
+    } else {
+        // Mixture: block-packed `log_sub` (C blocks of A×A ⇒ len = aug·A, the `new_blocky` layout) with the
+        // AUGMENTED ancestor eqm `ln(w_c·π_i)`; `log_ins = log_del =` the augmented `log_pi` (len aug).  The
+        // per-block exp uses the SAME scaled-generator + ReversibleExp / identity-log-transition construction
+        // as `build_felsenstein_params_mixture` (⇒ byte-identical to the validated mixture likelihood's blocks).
+        let blocks = mix.blocks();
+        let aug = blocks.len() * a;
+        let mut log_sub = vec![NEG_INF; aug * a];
+        let mut log_ins = vec![NEG_INF; aug];
+        for (bi, blk) in blocks.iter().enumerate() {
+            let le = block_log_exp_at(blk, q_row_major, pi, a, ell); // a×a row-major
+            for i in 0..a {
+                let lpi = (blk.weight * pi[i]).dln();
+                log_ins[bi * a + i] = lpi;
+                for j in 0..a {
+                    let v = le[i * a + j];
+                    log_sub[bi * a * a + i * a + j] = if lpi == NEG_INF || v == NEG_INF { NEG_INF } else { lpi + v };
+                }
             }
         }
+        (log_sub, log_ins.clone(), log_ins)
+    };
+    // Substitution-side tempering on emissions: logE → logE / T_sub (NEG_INF-safe) — EXACTLY `ts/tkf.ts`
+    // TKF92JointPairHMM lines 1111-1124 (M-emission logMatch + the I/D emission logPi).  The align PROPOSAL
+    // Forward DPs read these tempered tables under MC³; `mix.t_sub == 1` ⇒ byte-identical no-op.
+    if mix.t_sub != 1.0 {
+        // TS `ts/tkf.ts` line 1113 tempers emissions by DIVISION (`x / T_sub`), NOT multiply-by-reciprocal
+        // (the joint transition at line 1095 multiplies by a precomputed `invT`; the asymmetry is load-bearing
+        // for bit-identity — divide vs multiply-recip differ by a ULP).
+        let t = mix.t_sub;
+        for v in log_sub.iter_mut() { if *v != NEG_INF { *v /= t; } }
+        for v in log_ins.iter_mut() { if *v != NEG_INF { *v /= t; } }
+        for v in log_del.iter_mut() { if *v != NEG_INF { *v /= t; } }
     }
-    (log_sub, log_ins.clone(), log_ins)
+    (log_sub, log_ins, log_del)
 }
 
 /// The `a×a` row-major log-transition for ONE mixture block at branch length `ell` — the SAME block
@@ -10367,7 +10396,7 @@ fn align_nodes<R: FnMut() -> f64>(
         None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table), // Lm × aug
     };
     let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table); // Lx × aug
-    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell, mix.t_indel);
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
     let lm = seqm.len();
     let lxx = seqx.len();
@@ -10441,7 +10470,7 @@ fn log_align_nodes_prob(
         None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table),
     };
     let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table);
-    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell, mix.t_indel);
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
     let lm = seqm.len();
     let lxx = seqx.len();
@@ -10599,6 +10628,7 @@ fn align_traceback<R: FnMut() -> f64>(
 #[allow(clippy::too_many_arguments)]
 fn sample_paths<R: FnMut() -> f64>(
     rng: &mut R, subtree: &[BranchKey], root: Node, h: &History, lambda: f64, mu: f64, r_frag: f64,
+    temp_indel: f64, // C2a: per-transition indel tempering (1.0 ⇒ untempered); no mix here ⇒ explicit param
 ) -> (Vec<(BranchKey, Vec<u8>)>, f64) {
     let dir = directed_topology(&h.tree, root);
     let mut paths = Vec::with_capacity(subtree.len());
@@ -10608,7 +10638,7 @@ fn sample_paths<R: FnMut() -> f64>(
         let anc_node = anc(lo, hi, &dir);
         let desc_node = desc(lo, hi, &dir);
         let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
-        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell, temp_indel);
         let pairs = oriented_pairs(h, bk, anc_node);
         let len_anc = *h.seq_len.get(&anc_node).unwrap_or(&0);
         let len_desc = *h.seq_len.get(&desc_node).unwrap_or(&0);
@@ -10627,6 +10657,7 @@ fn sample_paths<R: FnMut() -> f64>(
 fn log_sampled_paths_prob(
     subtree: &[BranchKey], root: Node, h: &History, paths: &[(BranchKey, Vec<u8>)],
     lambda: f64, mu: f64, r_frag: f64,
+    temp_indel: f64, // C2a: per-transition indel tempering (1.0 ⇒ untempered)
 ) -> f64 {
     let dir = directed_topology(&h.tree, root);
     // Index the paths by branch ONCE (O(|paths|)) — the old `paths.iter().find` per subtree branch
@@ -10638,7 +10669,7 @@ fn log_sampled_paths_prob(
         let anc_node = anc(lo, hi, &dir);
         let desc_node = desc(lo, hi, &dir);
         let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
-        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell, temp_indel);
         // A missing branch path is a malformed-input invariant violation (TS `logSampledPathsProb`
         // hits `statePaths.get(...)!` and throws → runner catches → reject).  Return NaN gracefully
         // (propagates to the move's logHR ⇒ error-reject; NO wasm abort) rather than panicking.
@@ -10714,6 +10745,7 @@ fn same_branch_alignment(old_h: &History, new_h: &History, lo: Node, hi: Node) -
 fn reconcile_ordering(
     old_history: &History, old_psi: &FxHashMap<BranchKey, Vec<u8>>, h_prime: &History,
     child: &mut MersenneTwister, lambda: f64, mu: f64, r_frag: f64,
+    temp_indel: f64, // C2a: per-transition indel tempering for the ψ-reconcile SamplePaths draws (1.0 ⇒ untempered)
 ) -> (FxHashMap<BranchKey, Vec<u8>>, f64) {
     let old_root = canonical_root(&old_history.tree);
     let new_root = canonical_root(&h_prime.tree);
@@ -10734,7 +10766,7 @@ fn reconcile_ordering(
         if carried(bk) {
             new_psi.insert(bk, old_psi.get(&bk).cloned().unwrap_or_default());
         } else {
-            let (drawn, log_q_new) = sample_paths(&mut || child.random(), &[bk], new_root, h_prime, lambda, mu, r_frag);
+            let (drawn, log_q_new) = sample_paths(&mut || child.random(), &[bk], new_root, h_prime, lambda, mu, r_frag, temp_indel);
             let new_canon = orient_psi_path(&drawn[0].1, lo, anc(lo, hi, &new_dir));
             new_psi.insert(bk, new_canon);
             log_hr -= log_q_new;
@@ -10746,7 +10778,7 @@ fn reconcile_ordering(
             let (lo, hi) = parse_branch(bk);
             let old_anc_desc =
                 orient_psi_path(old_psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc(lo, hi, &old_dir));
-            log_hr += log_sampled_paths_prob(&[bk], old_root, old_history, &[(bk, old_anc_desc)], lambda, mu, r_frag);
+            log_hr += log_sampled_paths_prob(&[bk], old_root, old_history, &[(bk, old_anc_desc)], lambda, mu, r_frag, temp_indel);
         }
     }
     (new_psi, log_hr)
@@ -11406,7 +11438,7 @@ fn prune_graft_forward(
         make_branch_key(l, n),
     ];
     let (sampled_vec, log_prob_sampled_paths) =
-        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag);
+        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag, mix.t_indel);
     let sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
 
     let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
@@ -11448,7 +11480,7 @@ fn prune_graft_forward(
     let t_ln = *history_ik.branch_length.get(&make_branch_key(l, n)).unwrap();
     let phi_ln = sampled.get(&make_branch_key(l, n)).unwrap();
     let (phi_lm, phi_mn, seq_len_m, log_prob_mid) =
-        sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, None, &mut || rng.random());
+        sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, None, mix.t_indel, &mut || rng.random());
     let a_lm = state_path_to_pair_align(&phi_lm); // l→m
     let a_mn = state_path_to_pair_align(&phi_mn); // m→n
     let t_mn = t_ln - l_lm;
@@ -11469,7 +11501,7 @@ fn prune_graft_forward(
     let phi_ik = compose_smide_state_paths(psi_ij, psi_jk); // i→k
     let t_ij = *history.branch_length.get(&make_branch_key(i, j)).unwrap();
     let t_jk = *history.branch_length.get(&make_branch_key(j, k)).unwrap();
-    let log_h2 = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_ij, t_jk, psi_ij, psi_jk);
+    let log_h2 = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_ij, t_jk, psi_ij, psi_jk, mix.t_indel);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(i,k)} rooted at l — each path oriented
     // anc→desc per root l (BranchPaths.get transposes to the query orientation).
@@ -11493,16 +11525,16 @@ fn prune_graft_forward(
         orient(make_branch_key(i, k), i, &phi_ik),
     ];
     let log_prob_sampled_paths_prime =
-        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag);
+        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag, mix.t_indel);
 
     // Mixture-aware weight likelihood (see the note in prune_graft_align_forward): the non-realigning
     // SPR / NNI weight must use the SAME +Γ/+I mixture as the accept target.  Trivial mix ⇒ log_sub_history.
     // §A5: the trait-CTMC DATA factor is part of TS's full target (makeTargetLogLikelihood =
     // logSub+logIndel+logTrait), so the reattach/SPR/NNI WEIGHT must add it too (same `(sub+indel)+trait`
     // association) — else the candidate selection + the weight-based logHR diverge by the trait-LL (nats).
-    let log_lh_prime = log_sub_history_mix(&h_prime, q, pi, mix, table) + indel_factor.log_indel(&h_prime)
+    let log_lh_prime = temper_logsub(log_sub_history_mix(&h_prime, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(&h_prime)
         + trait_ref.map_or(0.0, |tm| trait_log_likelihood(&h_prime, tm));
-    let log_lh_history = log_sub_history_mix(history, q, pi, mix, table) + indel_factor.log_indel(history)
+    let log_lh_history = temper_logsub(log_sub_history_mix(history, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(history)
         + trait_ref.map_or(0.0, |tm| trait_log_likelihood(history, tm));
     let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
 
@@ -11605,7 +11637,7 @@ fn prune_graft_align_forward(
         make_branch_key(l, n),
     ];
     let (sampled_vec, log_prob_sampled_paths) =
-        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag);
+        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag, mix.t_indel);
     let sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
 
     let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
@@ -11714,15 +11746,15 @@ fn prune_graft_align_forward(
         orient(make_branch_key(i, k), i, &phi_ik),
     ];
     let log_prob_sampled_paths_prime =
-        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag);
+        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag, mix.t_indel);
 
     // w_z lift strip: L_mx (root l, on h') and L_jx (root i, on history), each the pendant-only lift.
     let mx_bk = make_branch_key(m, x);
     let mx_oriented = vec![orient(mx_bk, m, &phi_mx)];
-    let l_mx_lift = log_sampled_paths_prob(&[mx_bk], l, &h_prime, &mx_oriented, lambda, mu, r_frag);
+    let l_mx_lift = log_sampled_paths_prob(&[mx_bk], l, &h_prime, &mx_oriented, lambda, mu, r_frag, mix.t_indel);
     let jx_bk = make_branch_key(j, x);
     let jx_oriented = vec![(jx_bk, psi_jx.clone())]; // rooted i, anc(j,x)=j ⇒ psi_jx (j→x) as-is
-    let l_jx_lift = log_sampled_paths_prob(&[jx_bk], i, history, &jx_oriented, lambda, mu, r_frag);
+    let l_jx_lift = log_sampled_paths_prob(&[jx_bk], i, history, &jx_oriented, lambda, mu, r_frag, mix.t_indel);
     let dest_lift_sum = log_prob_sampled_paths_prime - l_mx_lift;
     let src_lift_sum = log_prob_sampled_paths - l_jx_lift;
 
@@ -11739,12 +11771,16 @@ fn prune_graft_align_forward(
     // trait-LL is a per-history scalar INDEPENDENT of the substitution fast-path, so it is appended to BOTH
     // the carried-CLV and the exact-peel branches identically.
     let trait_prime = trait_ref.map_or(0.0, |tm| trait_log_likelihood(&h_prime, tm));
+    // C2a: the WEIGHT's substitution term is tempered RESULT-LEVEL by 1/T_sub (TS logLHPrime = the full
+    // tempered target `invT_sub·logSub + logIndel[+trait]`); logIndel is already tempered per-transition
+    // inside `indel_factor.log_indel`.  (The carried-CLV fast path `score_external_hprime` tempers the SAME
+    // way — TS's `substLogSubFast` is scored at the rung temperature.)
     let log_lh_prime = match scorer {
-        Some(sc) => sc.score_external_hprime(&h_prime, m, l, n) + indel_factor.log_indel(&h_prime) + trait_prime,
-        None => log_sub_history_mix(&h_prime, q, pi, mix, table) + indel_factor.log_indel(&h_prime) + trait_prime,
+        Some(sc) => temper_logsub(sc.score_external_hprime(&h_prime, m, l, n), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
+        None => temper_logsub(log_sub_history_mix(&h_prime, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
     };
     let log_lh_history =
-        log_sub_history_mix(history, q, pi, mix, table) + indel_factor.log_indel(history)
+        temper_logsub(log_sub_history_mix(history, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(history)
             + trait_ref.map_or(0.0, |tm| trait_log_likelihood(history, tm));
     let valid = log_prob_split.is_finite() && log_prob_sampled_paths.is_finite();
 
@@ -11857,7 +11893,7 @@ pub fn engine_prune_graft_forward(
     let mut rng = MersenneTwister::new(seed);
     // The isolation entry validates the forward algebra uncapped; the length cap is exercised
     // end-to-end through the full move at the default ratio (engine_move_chain).
-    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, &ObsTable::default(), &IndelFactor::Rates { lambda, mu, r: r_frag }, None);
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, &ObsTable::default(), &IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 }, None);
     pga_breakdown_json(&bd)
 }
 
@@ -11870,7 +11906,7 @@ pub fn engine_prune_graft_align_forward(
 ) -> String {
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &IndelFactor::Rates { lambda, mu, r: r_frag }, f64::INFINITY, false, 0, None);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 }, f64::INFINITY, false, 0, None);
     pga_breakdown_json(&bd)
 }
 
@@ -11881,7 +11917,7 @@ pub fn engine_sample_paths(d: &HistoryData, root: Node, lambda: f64, mu: f64, r_
     let h = History::from_data(d);
     let subtree = canonical_sorted_branches(&h);
     let mut rng = MersenneTwister::new(seed);
-    let (paths, log_prob) = sample_paths(&mut || rng.random(), &subtree, root, &h, lambda, mu, r_frag);
+    let (paths, log_prob) = sample_paths(&mut || rng.random(), &subtree, root, &h, lambda, mu, r_frag, 1.0);
     #[derive(Serialize)]
     struct P {
         lo: Node,
@@ -12280,10 +12316,11 @@ fn sample_midpoint_core<R: FnMut() -> f64>(
     // than reconstructing `(l_lm+l_mn)−l_lm` — is BIT-CRITICAL: the round-trip loses ~1 ULP, and a ULP
     // shift in `t_mn` can flip a triad-traceback decision ⇒ a different sampled path ⇒ rng desync.
     t_mn_override: Option<f64>,
+    temp_indel: f64, // C2a: per-transition triad tempering (1.0 ⇒ untempered); fed `mix.t_indel` by split_and_align
     rng: &mut R,
 ) -> (Vec<u8>, Vec<u8>, usize, f64) {
     let t_mn = t_mn_override.unwrap_or(t_ln - t_lm);
-    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, 1.0);
+    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, temp_indel);
     let t_elim = triad_elim(t_full);
     let stripped = strip_path(phi_ln);
     let fwd = triad_forward(&t_elim, stripped);
@@ -12299,7 +12336,7 @@ pub fn engine_sample_midpoint(
     lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8], seed: u32,
 ) -> (Vec<u8>, Vec<u8>, usize, f64) {
     let mut rng = MersenneTwister::new(seed);
-    sample_midpoint_core(lambda, mu, r_frag, t_ln, t_lm, phi_ln, None, &mut || rng.random())
+    sample_midpoint_core(lambda, mu, r_frag, t_ln, t_lm, phi_ln, None, 1.0, &mut || rng.random())
 }
 
 /// The mid-symbol a triad `state` emits (SMIDE code M=1/I=2/D=3), or None for SS/EE/ID.
@@ -12353,8 +12390,9 @@ fn compose_triad_path(path1: &[u8], path2: &[u8]) -> Vec<u8> {
 /// log_path_trans_prob_triad(FULL, phi_1)`; `result = safeLogSub(logPath1, logForward)`.
 fn log_sampled_midpoint_path_prob(
     lambda: f64, mu: f64, r_frag: f64, t_lm: f64, t_mn: f64, phi_lm: &[u8], phi_mn: &[u8],
+    temp_indel: f64, // C2a: per-transition triad tempering (1.0 ⇒ untempered)
 ) -> f64 {
-    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, 1.0);
+    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, temp_indel);
     let t_elim = triad_elim(t_full);
     let phi_1 = compose_triad_path(phi_lm, phi_mn);
     let mut sigma: Vec<u8> = Vec::with_capacity(phi_1.len());
@@ -12373,7 +12411,7 @@ fn log_sampled_midpoint_path_prob(
 pub fn engine_log_sampled_midpoint_path_prob(
     lambda: f64, mu: f64, r_frag: f64, t_lm: f64, t_mn: f64, phi_lm: &[u8], phi_mn: &[u8],
 ) -> f64 {
-    log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, phi_lm, phi_mn)
+    log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, phi_lm, phi_mn, 1.0)
 }
 
 /// Port of `ts/mathutil.ts fisherYatesShuffle`: in-place Fisher-Yates over `arr` — `i` from
@@ -12488,7 +12526,7 @@ fn split_and_align<R: FnMut() -> f64>(
         None => *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0),
     };
     let t_mn = l_mn_override.unwrap_or(t_ln - l_lm);
-    let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, l_mn_override, rng);
+    let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, l_mn_override, mix.t_indel, rng);
     let a_lm = state_path_to_pair_align(&phi_lm); // l→m
     let a_mn = state_path_to_pair_align(&phi_mn); // m→n
     let h_m = split_branch(l, m, n, h_ln, l_lm, t_mn, seq_len_m, a_lm, a_mn);
@@ -12587,7 +12625,7 @@ fn log_split_and_align_prob(
 ) -> (f64, f64, f64) {
     let t_lm = *history_0.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
     let t_mn = *history_0.branch_length.get(&make_branch_key(m, n)).unwrap_or(&0.0);
-    let log_mid = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, psi_lm, psi_mn);
+    let log_mid = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, psi_lm, psi_mn, mix.t_indel);
     let (hm, hx, l_mx) = delete_branch(history_0, m, x);
     // §X1/§X2 reverse relay k (shared by the band-centre guide + the pin resolution).
     let k_relay = relay_k.unwrap_or(if t_lm < t_mn { l } else { n });
@@ -12854,7 +12892,7 @@ fn align_branch_move(
     let (u, v) = parse_branch(branches[idx]);
     let bk = branches[idx];
     // Forward SamplePaths on {(u,v)} rooted at u.
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, sub.mix.t_indel);
     let psi_uv = fwd_paths[0].1.clone();
     // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
     // RNG-INVARIANT (also holds for align_node/align_subtree/prune_graft guards): early-return here
@@ -12882,7 +12920,7 @@ fn align_branch_move(
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, sub.mix.t_indel);
     let new_ll = engine_likelihood(&h_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
     // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
     // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
@@ -12948,7 +12986,7 @@ fn mixdom_realign_fold(
         kernel_log_hr = f64::NEG_INFINITY;
     }
     // Reconcile ψ (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
-    let (new_psi, psi_hr) = reconcile_ordering(history, &md.psi, &h_prime, child, lambda, mu, r_frag);
+    let (new_psi, psi_hr) = reconcile_ordering(history, &md.psi, &h_prime, child, lambda, mu, r_frag, mix.t_indel);
     let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.params, &new_psi, &md.leaf_names, table);
     let mixdom_old = *cur_ll;
     // hookLogHR = psiHR + (losNew − losOld), losNew = mixdom(h',ψ') − baseOwnedLL(h'), losOld = mixdom(h,ψ)
@@ -12993,7 +13031,7 @@ fn align_branch_move_mixdom(
     let (u, v) = parse_branch(branches[idx]);
     let bk = branches[idx];
     // Forward SamplePaths on {(u,v)} rooted at u — the align PROPOSAL's own path draw (base generator).
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, mix.t_indel);
     let psi_uv = fwd_paths[0].1.clone();
     if caps.proposal_seq_cap.is_finite()
         && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
@@ -13008,7 +13046,7 @@ fn align_branch_move_mixdom(
     let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table, guide_rev.as_deref(), band_width, None, None);
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, mix.t_indel);
     // ── reconcile ψ + the telescoped ordered-target fold (the withIndelOrdering `onHistoryProposed`).  The
     //    shared `mixdom_realign_fold` reconciles over ALL branches in CANONICAL order (a single-branch
     //    realign ⇒ exactly one non-carried branch (u,v) ⇒ reduces bit-for-bit to the former inline), then
@@ -13101,7 +13139,7 @@ fn align_branch_move_cat(
     let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
     let (u, v) = parse_branch(branches[idx]);
     let bk = branches[idx];
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, sub_snap.mix.t_indel);
     let psi_uv = fwd_paths[0].1.clone();
     if caps.proposal_seq_cap.is_finite()
         && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
@@ -13115,7 +13153,7 @@ fn align_branch_move_cat(
     let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, sub_snap.mix.t_indel);
     let (log_hr, accepted) = cat_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
         q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
@@ -13263,7 +13301,7 @@ fn align_branch_move_branchsite(
     let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
     let (u, v) = parse_branch(branches[idx]);
     let bk = branches[idx];
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, sub_snap.mix.t_indel);
     let psi_uv = fwd_paths[0].1.clone();
     if caps.proposal_seq_cap.is_finite()
         && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
@@ -13277,7 +13315,7 @@ fn align_branch_move_branchsite(
     let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, sub_snap.mix.t_indel);
     let (log_hr, accepted) = branch_site_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
         q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
@@ -13351,7 +13389,7 @@ fn align_node_move(
     // 2. SamplePaths on the 3 region branches (canonical order), root a.
     let mut subtree = vec![make_branch_key(a, m), make_branch_key(bn, m), make_branch_key(cn, m)];
     subtree.sort_unstable();
-    let (sampled, log_fwd) = sample_paths(&mut || child.random(), &subtree, a, history, lambda, mu, r_frag);
+    let (sampled, log_fwd) = sample_paths(&mut || child.random(), &subtree, a, history, lambda, mu, r_frag, sub.mix.t_indel);
     // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
     if caps.proposal_seq_cap.is_finite()
         && max_proposed_node_len(sampled.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
@@ -13389,7 +13427,7 @@ fn align_node_move(
         (make_branch_key(bn, m), _phi_mb_new),
         (make_branch_key(cn, m), _phi_mc_new),
     ];
-    let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag);
+    let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag, sub.mix.t_indel);
     let new_ll = engine_likelihood(&h_mx, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio,
@@ -13659,7 +13697,7 @@ fn align_subtree_move(
     // SamplePaths over the region branches (canonical order), root.
     let mut subtree_sorted = subtree.clone();
     subtree_sorted.sort_unstable();
-    let (sampled_vec, log_fwd) = sample_paths(&mut || child.random(), &subtree_sorted, root, history, lambda, mu, r_frag);
+    let (sampled_vec, log_fwd) = sample_paths(&mut || child.random(), &subtree_sorted, root, history, lambda, mu, r_frag, sub.mix.t_indel);
     // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
     if caps.proposal_seq_cap.is_finite()
         && max_proposed_node_len(sampled_vec.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
@@ -13710,7 +13748,7 @@ fn align_subtree_move(
     // Reverse SamplePaths density on the rebuilt history for the region branches.
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
-    let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
+    let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag, sub.mix.t_indel);
     let new_ll = engine_likelihood(&history_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio).
     // CAT + local-envelope is DEFERRED-BY-NAME (the §X3 env-coord Hastings is not folded into cat_realign_fold);
@@ -13975,7 +14013,7 @@ pub fn engine_log_sampled_paths_prob(d: &HistoryData, root: Node, paths_json: &s
     let h = History::from_data(d);
     let paths: Vec<(BranchKey, Vec<u8>)> = raw.into_iter().map(|p| (make_branch_key(p.lo, p.hi), p.path)).collect();
     let subtree = canonical_sorted_branches(&h);
-    log_sampled_paths_prob(&subtree, root, &h, &paths, lambda, mu, r_frag)
+    log_sampled_paths_prob(&subtree, root, &h, &paths, lambda, mu, r_frag, 1.0)
 }
 
 /// WASM/native entry: score a given m–x path under `log_align_nodes_prob`.
@@ -14140,11 +14178,15 @@ fn log_pair_align_gap_prob(logt: &[[f64; 5]; 5], pairs: &[[usize; 2]], len_x: us
 /// `lambda`/`mu`/`r` are the TKF92 indel parameters.  Matches `computeLogIndel`
 /// to ~1e-9 (same joint-transition build, same gap-prob 2F1, same libm).
 pub fn engine_log_indel(d: &HistoryData, lambda: f64, mu: f64, r: f64) -> f64 {
-    log_indel_history(&History::from_data(d), lambda, mu, r)
+    log_indel_history(&History::from_data(d), lambda, mu, r, 1.0)
 }
 
-/// `logIndel` on an already-built `History` (chain reuse).
-fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64) -> f64 {
+/// `logIndel` on an already-built `History` (chain reuse).  `temp_indel` is the C2a MC³ indel-axis
+/// temperature `T_indel` (1.0 ⇒ untempered): each TKF92 joint transition is scaled `×1/T_indel`
+/// PER-TRANSITION (woven into `tkf92_joint_log_transition`) and the `(deg−1)` marginal-length prob
+/// RESULT-LEVEL (`tkf92_root_length_log_prob`).  Mirrors `ts/mcmc.ts computeLogIndel` under a
+/// `temperatureIndel` surface (per-transition pair-HMM + `tkf92MarginalLengthLogProb(…, T_indel)`).
+fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64, temp_indel: f64) -> f64 {
     if h.tree.is_empty() {
         return 0.0;
     }
@@ -14159,7 +14201,7 @@ fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64) -> f64 {
         let canon = &h.pairwise[&bk];
         let (lo, hi) = parse_branch(bk);
         let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
-        let logt = tkf92_joint_log_transition(lambda, mu, r, len);
+        let logt = tkf92_joint_log_transition(lambda, mu, r, len, temp_indel);
         let lx = *h.seq_len.get(&lo).unwrap_or(&0);
         let ly = *h.seq_len.get(&hi).unwrap_or(&0);
         log_indel += log_pair_align_gap_prob(&logt, canon, lx, ly);
@@ -14174,7 +14216,7 @@ fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64) -> f64 {
             continue;
         }
         let ln = *h.seq_len.get(&n).unwrap_or(&0);
-        log_indel -= (deg as f64 - 1.0) * tkf92_root_length_log_prob(ln, lambda, mu, r);
+        log_indel -= (deg as f64 - 1.0) * tkf92_root_length_log_prob(ln, lambda, mu, r, temp_indel);
     }
     log_indel
 }
@@ -16721,7 +16763,7 @@ pub fn engine_branch_slide_chain(
     let mut h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
     let mut cur_ll =
-        log_sub_history(&h, q_row_major, pi, &ObsTable::default()) + log_indel_history(&h, lambda, mu, r);
+        log_sub_history(&h, q_row_major, pi, &ObsTable::default()) + log_indel_history(&h, lambda, mu, r, 1.0);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         if let Some((bk_ij, nv_ij, bk_jk, nv_jk)) = branch_slide(&h, &mut rng) {
@@ -16730,7 +16772,7 @@ pub fn engine_branch_slide_chain(
             h.branch_length.insert(bk_ij, nv_ij);
             h.branch_length.insert(bk_jk, nv_jk);
             let new_ll =
-                log_sub_history(&h, q_row_major, pi, &ObsTable::default()) + log_indel_history(&h, lambda, mu, r);
+                log_sub_history(&h, q_row_major, pi, &ObsTable::default()) + log_indel_history(&h, lambda, mu, r, 1.0);
             let log_accept = new_ll - cur_ll; // logHR(0) + (newLL − curLL) + prior(0)
             let accept_draw = rng.random().dln();
             let accepted = accept_draw < log_accept;
@@ -16855,7 +16897,12 @@ impl SubFactor<'_> {
     #[inline]
     fn log_sub(&self, h: &History, table: &ObsTable) -> f64 {
         match self {
-            SubFactor::Folded { q, pi, mix } => log_sub_history_mix(h, q, pi, *mix, table),
+            // C2a: RESULT-LEVEL substitution tempering `logSub·(1/T_sub)` (`ts/mcmc.ts` `invT_sub·felsenstein`,
+            // line 1147) for the common replica substitution models (base / +Γ / +I / GTR — all Folded).
+            // `mix.t_sub == 1` ⇒ byte-identical.  The per-column OWNER variants below carry their own residents
+            // (not `mix`), so their result-level T_sub tempering is DEFERRED-BY-NAME (replica × per-column-owner
+            // — an exotic combination; the Folded path covers every default replica model).
+            SubFactor::Folded { q, pi, mix } => temper_logsub(log_sub_history_mix(h, q, pi, *mix, table), mix.t_sub),
             SubFactor::SiteOmega(rs) => rs.log_sub(h, table),
             SubFactor::BranchOmega(rs) => rs.log_sub(h, table),
             SubFactor::BranchSiteOmega(rs) => rs.log_sub(h, table),
@@ -16895,7 +16942,9 @@ fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchO
 /// `ConstantZero` arm, MixFrag ⇒ a per-branch pair-HMM — the TS `factorOverride('indel-pairhmm')`)
 /// adds its arm here.
 enum IndelFactor<'a> {
-    Rates { lambda: f64, mu: f64, r: f64 },
+    /// `temp_indel` = C2a MC³ indel-axis temperature `T_indel` (1.0 ⇒ untempered); PER-TRANSITION scaling
+    /// of the base-TKF92 pair-HMM (woven into `log_indel_history`).
+    Rates { lambda: f64, mu: f64, r: f64, temp_indel: f64 },
     /// Electric Monk (`--electric-monk`): the indel model is OFF ⇒ `logIndel ≡ 0` everywhere (the TS
     /// `factorOverride('indel-pairhmm')` returning a constant 0).  Carries no state — a proper variant,
     /// not a flag.  The TKF92 joint pair-HMM + the `(deg−1)` root-length correction never even build.
@@ -16903,15 +16952,20 @@ enum IndelFactor<'a> {
     /// MixFrag (`--mixfrag`): a finite fragment-type mixture replaces TKF92's single fragment-extension
     /// `r` (the TS `factorOverride('indel-pairhmm')` = `mixfragIndelScore`).  λ/μ are the CURRENT chain
     /// rates; the mixture is resident (borrowed from `EngineState`).  Scored by [`mixfrag_indel_score`].
-    Override { lambda: f64, mu: f64, mixture: &'a crate::mixfrag::MixFragMixture },
+    /// `temp_indel`: as `Rates`, but a factorOverride (MixFrag) is tempered RESULT-LEVEL (`ts/mcmc.ts`
+    /// line 1060 `invT_indel·indelOverride`), NOT per-transition — the EvolMoves override convention.
+    Override { lambda: f64, mu: f64, mixture: &'a crate::mixfrag::MixFragMixture, temp_indel: f64 },
 }
 impl IndelFactor<'_> {
     #[inline]
     fn log_indel(&self, h: &History) -> f64 {
         match self {
-            IndelFactor::Rates { lambda, mu, r } => log_indel_history(h, *lambda, *mu, *r),
+            IndelFactor::Rates { lambda, mu, r, temp_indel } => log_indel_history(h, *lambda, *mu, *r, *temp_indel),
             IndelFactor::ConstantZero => 0.0,
-            IndelFactor::Override { lambda, mu, mixture } => mixfrag_indel_score(h, *lambda, *mu, mixture),
+            IndelFactor::Override { lambda, mu, mixture, temp_indel } => {
+                let v = mixfrag_indel_score(h, *lambda, *mu, mixture);
+                if *temp_indel == 1.0 { v } else { v / *temp_indel }
+            }
         }
     }
     /// True iff this is the ordinary base-TKF92 indel (no `indel-pairhmm` factorOverride).  An override
@@ -18176,7 +18230,7 @@ pub fn engine_carried_clv_score_edge_mix(
     p_inv: f64, gamma_alpha: f64, gamma_k: usize,
 ) -> f64 {
     let base = History::from_data(d);
-    let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k };
+    let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k, t_sub: 1.0, t_indel: 1.0 };
     match CarriedClvScorer::new(&base, j, x, q, pi, mix, &ObsTable::default()) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
@@ -18357,7 +18411,13 @@ fn reattach_mtm_move(
     // engine must match (else the weight's substitution term is the carried-CLV score, ~1 ULP off the full
     // peel — invisible without trait, since BOTH tiers take the fast path, but exposed once trait flips TS
     // to the full peel).  `gy94`/`indel_factor` already cover the sub/indel overrides; add the trait one.
-    let use_fast_logsub = single_enough && gy94.is_none() && indel_factor.is_rates() && trait_ref.is_none();
+    // C2a: TS additionally gates `useFastLogSub` on `(temperature ?? 1)===1 && (temperatureSub ?? 1)===1 &&
+    // (temperatureIndel ?? 1)===1` (mcmc-runner.ts:3141-3144) — ANY tempered rung disables the carried-CLV
+    // weight shortcut and routes `logLHPrime` through the full (tempered) peel.  The carried-CLV fast peel is
+    // ~1 ULP off the exact peel, so under T≠1 the engine MUST take the exact `log_sub_history_mix` branch too
+    // (now result-level-tempered by `temper_logsub`), else a ~1e-14 weight canary vs TS.
+    let use_fast_logsub = single_enough && gy94.is_none() && indel_factor.is_rates() && trait_ref.is_none()
+        && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0;
     let fwd_scorer: Option<CarriedClvScorer> =
         if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
 
@@ -19893,6 +19953,13 @@ fn x5_true() -> bool { true } // SPRA's F2.10 flags default TRUE (TS `config.X ?
 fn temper(beta: f64, ll: f64) -> f64 {
     if beta == 1.0 { ll } else if beta == 0.0 { 0.0 } else { beta * ll }
 }
+/// C2a result-level substitution tempering `invT_sub · logSub` — EXACTLY `ts/mcmc.ts` line 1147
+/// (`invT_sub = 1/T_sub` precomputed, then MULTIPLY — NOT `logSub / T_sub`, which rounds differently by a
+/// ULP; the divide form is a canary).  `T_sub == 1` ⇒ identity (byte-identical no-op).  Applied to EVERY
+/// substitution-likelihood READOUT that TS tempers: the Felsenstein `logSub` (SubFactor::Folded) + the
+/// reattach/SPR/NNI WEIGHT's `logLHPrime`/`logLHistory` substitution term.
+#[inline]
+fn temper_logsub(logsub: f64, t_sub: f64) -> f64 { if t_sub == 1.0 { logsub } else { (1.0 / t_sub) * logsub } }
 #[derive(serde::Deserialize)]
 struct X5Cfg {
     #[serde(default)] w_prune_graft_align: f64,
@@ -19964,6 +20031,12 @@ struct X5Cfg {
     // Folded into x5_json (like thinning/BMTR) to avoid a new positional wasm arg.  Default 1.0 ⇒
     // `temper(1,·)` identity ⇒ byte-identical to the pre-betaPower chain.
     #[serde(default = "x5_one")] beta_power: f64,
+    // C2a replica MC³ two-axis tempering (a rung's `(T_sub, T_indel)`).  Folded into x5_json (like
+    // beta_power) ⇒ no new positional wasm arg.  Default 1.0/1.0 ⇒ untempered ⇒ byte-identical to the
+    // pre-tempering chain.  T_sub scales the substitution emissions + Felsenstein logSub RESULT-LEVEL;
+    // T_indel scales every TKF92 pair-HMM transition PER-TRANSITION + the marginal-length prob.
+    #[serde(default = "x5_one")] temperature_sub: f64,
+    #[serde(default = "x5_one")] temperature_indel: f64,
 }
 fn x5_bmtr_n() -> usize { 32 } // BMTR candidate count N (TS BmtrOpts default)
 fn x5_bmtr_ext() -> String { "carried".to_string() } // BMTR external surrogate (TS batch.external default)
@@ -19997,6 +20070,8 @@ impl Default for X5Cfg {
             bmtr_realign: true,
             bmtr_beta: 0.1,
             beta_power: 1.0,
+            temperature_sub: 1.0,
+            temperature_indel: 1.0,
         }
     }
 }
@@ -20173,6 +20248,13 @@ pub struct EngineState {
     /// `temper(beta_power, ll)` is applied only where TS reads the β-scaled `currentLL`: the term-op /
     /// treeScale / branchSlide accept deltas, the ESJD jump, and the logL trace).  1.0 ⇒ no-op.
     beta_power: f64,
+    /// C2a replica MC³ two-axis temperatures for THIS rung.  `t_sub` scales the substitution
+    /// emissions + Felsenstein logSub result-level; `t_indel` scales every TKF92 pair-HMM transition
+    /// per-transition + the marginal-length prob.  Both 1.0 (default) ⇒ untempered ⇒ byte-identical.
+    /// Threaded into the per-move `MixtureCfg` (`t_sub`/`t_indel`) + the base `IndelFactor::Rates`
+    /// (`temp_indel`) + the pure-indel realign primitives (`sample_paths`/`log_sampled_paths_prob`).
+    t_sub: f64,
+    t_indel: f64,
     log_scale_bound: f64,
     w_tree_scale: f64,
     w_branch_slide: f64,
@@ -20422,6 +20504,12 @@ impl EngineState {
     ) -> Self {
         // §X5: SPRA / slideNode / slideNodeAlign / sliceBranch config (empty JSON ⇒ all 0 / defaults).
         let mut x5 = parse_x5(x5_json);
+        // C2a: stamp this rung's two-axis temperatures onto the SubModel's mix (the carrier threaded to every
+        // move's proposal + the Felsenstein logSub) so `sub.mix.t_sub`/`t_indel` reach all substitution sites;
+        // the alpha/pInv slides preserve them via `..sub_snap.mix` struct-update.  1.0/1.0 ⇒ byte-identical.
+        let mut sub = sub;
+        sub.mix.t_sub = x5.temperature_sub;
+        sub.mix.t_indel = x5.temperature_indel;
         let tkfdp = x5.tkfdp.take().and_then(build_tkfdp_resident); // §A1 Inc 2: cap-2 TkfDp resident from x5_json
         // §X5b scope: sliceBranch's peel (make_peeled_log_sub) is SINGLE-CLASS + FOLDED-generator v1.  It
         // peels the RESIDENT `q` + scores the resident `indel_factor` in `g̃`; that is bit-identical to TS's
@@ -20686,7 +20774,7 @@ impl EngineState {
             let root = canonical_root(&history.tree);
             let dir = directed_topology(&history.tree, root);
             let order: Vec<BranchKey> = d.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
-            let (drawn, _lp) = sample_paths(&mut || rng.random(), &order, root, &history, lambda, mu, r);
+            let (drawn, _lp) = sample_paths(&mut || rng.random(), &order, root, &history, lambda, mu, r, sub.mix.t_indel);
             let mut psi: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
             for (bk, ad) in drawn {
                 let (lo, hi) = parse_branch(bk);
@@ -20707,11 +20795,11 @@ impl EngineState {
             mixdom_forward_logz_ordered(&history, &md.params, &md.psi, &md.leaf_names, &obs_table)
         } else {
             let init_indel = if let Some(mf) = &mixfrag {
-                IndelFactor::Override { lambda, mu, mixture: mf }
+                IndelFactor::Override { lambda, mu, mixture: mf, temp_indel: x5.temperature_indel }
             } else if indel_off {
                 IndelFactor::ConstantZero
             } else {
-                IndelFactor::Rates { lambda, mu, r }
+                IndelFactor::Rates { lambda, mu, r, temp_indel: x5.temperature_indel }
             };
             let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), &q_res, &pi_res, sub.mix);
             engine_likelihood(&history, &sf, &init_indel, &obs_table, trait_ref)
@@ -20731,6 +20819,8 @@ impl EngineState {
             r,
             cur_ll,
             beta_power: x5.beta_power,
+            t_sub: x5.temperature_sub,
+            t_indel: x5.temperature_indel,
             log_scale_bound,
             w_tree_scale,
             w_branch_slide,
@@ -21323,7 +21413,7 @@ impl EngineState {
         self.cur_ll = engine_likelihood(
             &self.history,
             &SubFactor::Folded { q: self.q.as_slice(), pi: self.pi.as_slice(), mix: self.sub.mix },
-            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r },
+            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r, temp_indel: self.t_indel },
             &self.obs_table,
             self.trait_model.as_ref(),
         );
@@ -21351,7 +21441,7 @@ impl EngineState {
                 self.pi.as_slice(),
                 self.sub.mix,
             ),
-            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r },
+            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r, temp_indel: self.t_indel },
             &self.obs_table,
             self.trait_model.as_ref(),
         );
@@ -21897,7 +21987,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model, beta_power,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model, beta_power, t_sub: _, t_indel,
         } = self;
         let caps = *caps;
         let bp = *beta_power; // F4.4 betaPower exponent (1.0 ⇒ temper no-op ⇒ byte-identical)
@@ -22116,11 +22206,11 @@ impl EngineState {
         // run_move re-clones (only one move fires per run_move ⇒ no intra-call staleness).
         let mixfrag_cur: Option<crate::mixfrag::MixFragMixture> = mixfrag.as_ref().cloned();
         let indel_factor = if let Some(mf) = mixfrag_cur.as_ref() {
-            IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: mf }
+            IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: mf, temp_indel: *t_indel }
         } else if *indel_off {
             IndelFactor::ConstantZero
         } else {
-            IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }
+            IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }
         };
         // Mode-2 dated term-ops: present ⟺ the chain is Mode-2 (mode2 = Some).  Pool order (TS
         // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):
@@ -22614,9 +22704,9 @@ impl EngineState {
                 // the current factor with the proposed rates: Override keeps its mixture ref; Rates takes nr too;
                 // ConstantZero is unreachable here (electric-monk refuses --sample-indel ⇒ indel = None).
                 let new_indel: IndelFactor = match &indel_factor {
-                    IndelFactor::Override { mixture, .. } => IndelFactor::Override { lambda: nlam, mu: nmu, mixture },
+                    IndelFactor::Override { mixture, .. } => IndelFactor::Override { lambda: nlam, mu: nmu, mixture, temp_indel: *t_indel },
                     IndelFactor::ConstantZero => IndelFactor::ConstantZero,
-                    IndelFactor::Rates { .. } => IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr },
+                    IndelFactor::Rates { .. } => IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr, temp_indel: *t_indel },
                 };
                 let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
@@ -22655,7 +22745,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +I slide changes logSub (via the
                 // proposed mix, in newLL) + the Beta prior (in newPrior); gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -22682,7 +22772,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +Γ slide changes logSub (via the
                 // proposed mix) + the Exp(α) prior; gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -22722,7 +22812,7 @@ impl EngineState {
                 // cancels, the exch Gamma part is the delta) — the same value the old separate prior_delta
                 // gave, now grouped exactly like the runner's sumPrior differencing (+I/+Γ sub-prior, if the
                 // GTR chain co-samples a mixture, cancels too — but is summed into both to match TS rounding).
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -22760,7 +22850,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
                 // Gamma+Dirichlet prior rides in engine_prior (exch unchanged ⇒ its Gamma part cancels, the
                 // freq Dirichlet part is the delta) — grouped exactly like the runner's sumPrior differencing.
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -22799,7 +22889,7 @@ impl EngineState {
                 // ω Gamma prior (in newPrior) change; gtr is None (mutually exclusive), indel/+I/+Γ/bl cancel.
                 let gy_cur: Gy94PriorArgs = Some((cur_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((new_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -22827,7 +22917,7 @@ impl EngineState {
                         .expect("gy94 kappaSlide codon matrix build");
                 let gy_cur: Gy94PriorArgs = Some((gy.omega, cur_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((gy.omega, new_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -23041,7 +23131,7 @@ impl EngineState {
                 let mut proposed = cur.clone();
                 proposed.exts[f] = r_n;
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed };
+                let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
                 let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
@@ -23077,7 +23167,7 @@ impl EngineState {
                 proposed.weights[i] = s * p_n;
                 proposed.weights[j] = s * (1.0 - p_n);
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed };
+                let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
                 let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
@@ -23597,9 +23687,9 @@ impl EngineState {
                     let anc_node = anc(lo, hi, &dir);
                     // Reverse density of the CURRENT ψ(bk) (rng-free, FIRST), oriented anc→desc per the root.
                     let old_anc_desc = orient_psi_path(md.psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc_node);
-                    let log_q_old = log_sampled_paths_prob(&[bk], root, history, &[(bk, old_anc_desc)], *lambda, *mu, *r);
+                    let log_q_old = log_sampled_paths_prob(&[bk], root, history, &[(bk, old_anc_desc)], *lambda, *mu, *r, *t_indel);
                     // Forward: fresh ψ'(bk) draw + its density (consumes rng).
-                    let (drawn, log_q_new) = sample_paths(&mut || rng.random(), &[bk], root, history, *lambda, *mu, *r);
+                    let (drawn, log_q_new) = sample_paths(&mut || rng.random(), &[bk], root, history, *lambda, *mu, *r, *t_indel);
                     let new_canon = orient_psi_path(&drawn[0].1, lo, anc_node);
                     let mut new_psi = md.psi.clone();
                     new_psi.insert(bk, new_canon);
@@ -25567,7 +25657,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
             engine_likelihood(
                 &s.history,
                 &SubFactor::Cat(cr),
-                &IndelFactor::Rates { lambda: s.lambda, mu: s.mu, r: s.r },
+                &IndelFactor::Rates { lambda: s.lambda, mu: s.mu, r: s.r, temp_indel: s.t_indel },
                 &s.obs_table,
                 s.trait_model.as_ref(),
             )

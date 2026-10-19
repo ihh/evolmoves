@@ -159,7 +159,7 @@ fn build_tkf91_joint_log(p: &TkfIndelLogs) -> [[f64; 5]; 5] {
 /// `logsumexp(log r, log(1−r)+logTKF91[i][i])`; every other entry gets
 /// `log(1−r)+logTKF91[i][j]`; the S-row is the raw TKF91 values).  Used by the
 /// indel-likelihood gap-probability path (`engine::log_pair_align_gap_prob`).
-pub fn tkf92_joint_log_transition(lambda: f64, mu: f64, r: f64, t: f64) -> [[f64; 5]; 5] {
+pub fn tkf92_joint_log_transition(lambda: f64, mu: f64, r: f64, t: f64, temp_indel: f64) -> [[f64; 5]; 5] {
     let p = compute_tkf_indel_logs(lambda, mu, t);
     let tkf91 = build_tkf91_joint_log(&p);
     let log_r = if r == 0.0 { NEG_INF } else { r.dln() };
@@ -178,6 +178,19 @@ pub fn tkf92_joint_log_transition(lambda: f64, mu: f64, r: f64, t: f64) -> [[f64
     }
     // S-row is the raw TKF91 (no r-correction).
     out[0] = tkf91[0];
+    // Indel-side tempering on transitions: logT → logT / T_indel (NEG_INF-safe), AFTER the
+    // r-correction + raw S-row — EXACTLY `ts/tkf.ts` TKF92JointPairHMM lines 1090-1097 (the
+    // per-transition MC³ indel axis).  `temp_indel == 1` ⇒ byte-identical no-op.
+    if temp_indel != 1.0 {
+        let inv_t = 1.0 / temp_indel;
+        for row in out.iter_mut() {
+            for v in row.iter_mut() {
+                if *v != NEG_INF {
+                    *v *= inv_t;
+                }
+            }
+        }
+    }
     out
 }
 
@@ -201,17 +214,19 @@ pub fn tkf91_cond_log_transition(lambda: f64, mu: f64, t: f64) -> [[f64; 5]; 5] 
 /// `ts/tkf.ts tkf92RootLengthLogProb` (= `tkf92MarginalLengthLogProb`): a geometric
 /// length law with `κ = λ/μ`, `ν = r + (1−r)κ`; returns `−∞` for a degenerate
 /// `(κ, ν)` (a clean zero-density reject), matching the TS guard.
-pub fn tkf92_root_length_log_prob(l: usize, lambda: f64, mu: f64, r: f64) -> f64 {
+pub fn tkf92_root_length_log_prob(l: usize, lambda: f64, mu: f64, r: f64, temp_indel: f64) -> f64 {
     let kappa = if mu > 0.0 { lambda / mu } else { 2.0 };
     let nu = r + (1.0 - r) * kappa;
     if !(kappa > 0.0 && kappa < 1.0 && nu > 0.0 && nu < 1.0) {
         return NEG_INF;
     }
-    if l == 0 {
+    let log_p = if l == 0 {
         (1.0 - kappa).dln()
     } else {
         kappa.dln() + (l as f64 - 1.0) * nu.dln() + (1.0 - nu).dln()
-    }
+    };
+    // RESULT-LEVEL indel tempering (`ts/tkf.ts tkf92RootLengthLogProb` line 1313: `logP / temperature`).
+    if temp_indel == 1.0 { log_p } else { log_p / temp_indel }
 }
 
 /// 5×5 log-space TKF91 conditional WFST transition matrix (no κ factor).

@@ -2699,6 +2699,117 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
   }
 });
 
+// ============================================================================
+// C2a (replica two-axis tempering) — a SINGLE rung at (T_sub ≠ 1, T_indel ≠ 1) must reproduce
+// `runMCMC` with `params.temperatureSub`/`temperatureIndel` set to the SAME values, bit-for-bit, across
+// the full align+topology move set.  This is the prerequisite for native `--replica` (MC³): each rung is
+// an engine chain at its ladder temperature, and the swap criterion scores untempered energies — so the
+// rung MUST sample the TEMPERED target exactly.  The engine carries (T_sub, T_indel) on `MixtureCfg`
+// (→ the proposal emissions + the Felsenstein logSub, result-level 1/T_sub) + `IndelFactor::Rates.temp_indel`
+// + the pure-indel realign primitives (sample_paths/sample_midpoint/reconcile_ordering) — tempering EVERY
+// TKF92 pair-HMM transition PER-TRANSITION by 1/T_indel (EvolMoves-bespoke base-TKF92 scheme) + the
+// marginal-length prob result-level.  TS sets the SAME via `params.temperatureSub`/`temperatureIndel`
+// (exactly as `buildRungSubConfig` does for a replica rung).  Single-class (the common replica substitution
+// model); the per-column-owner × replica tempering is deferred-by-name.  Non-vacuity: the (T≠1) accept
+// pattern DIFFERS from T=1 (tempering reshaped the chain).  maxHRΔ MUST be EXACTLY 0 (same tempered
+// expression on both tiers; any residual is an unported path — a canary, never a "floor").
+// ============================================================================
+describe('C2a (replica two-axis tempering) — every align+topology move at (T_sub,T_indel)≠1 == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 90125, N = 60, TSUB = 1.4, TIND = 1.7; // hot rung: both axes tempered, distinct
+  const BETA = 0.1;
+  const MOVES: Array<{ name: string; tsW: Record<string, number>; tsExtra?: Record<string, unknown>; wAB: number; wAN: number; wAS: number; exp: number; wSPM?: number; wPG?: number; wNni?: number; wNnia?: number; attachBeta?: number; mt: number }> = [
+    { name: 'alignBranch',    tsW: { alignBranch: 1 },  wAB: 1, wAN: 0, wAS: 0, exp: 0,   wSPM: 0, mt: 5 },
+    { name: 'alignNode',      tsW: { alignNode: 1 },    wAB: 0, wAN: 1, wAS: 0, exp: 0,   wSPM: 0, mt: 6 },
+    { name: 'alignSubtree',   tsW: { alignSubtree: 1 }, wAB: 0, wAN: 0, wAS: 1, exp: 0.5, wSPM: 0, mt: 7 },
+    { name: 'reattachMtm',    tsW: { reattachMtm: 1 },  tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wSPM: 1, mt: 9 },
+    { name: 'reattachMtm-L',  tsW: { reattachMtm: 1 },  tsExtra: { reattachAttach: 'likelihood', reattachAttachBeta: BETA, maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wSPM: 1, attachBeta: BETA, mt: 9 },
+    { name: 'pruneGraft',     tsW: { pruneGraft: 1 },   tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wPG: 1, mt: 8 },
+    { name: 'nni',            tsW: { nni: 1 },          tsExtra: { maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNni: 1, mt: 10 },
+    { name: 'nniAlign',       tsW: { nniAlign: 1 },     tsExtra: { maxInternalSeqLenRatio: 2, realignOnlyWhenNecessary: true }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNnia: 1, mt: 11 },
+  ];
+  // Engine chain at (tSub,tIndel); returns the parsed MoveChainOut.  `tsW.treeScale/branchSlide` always on
+  // (exercise the result-level logSub + per-transition logIndel tempering of a pure branch-length move too).
+  const engineAt = (mv: typeof MOVES[number], tSub: number, tIndel: number, h0: History, q: Float64Array, pi: Float64Array) => {
+    const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+      1, 1, 0.1, 0, 0, 0, 0, 0,
+      mv.wAB, mv.wAN, mv.wAS, mv.exp,
+      mv.wPG ?? 0, 2, Infinity, Infinity,
+      mv.wSPM ?? 0, 4, 1, mv.attachBeta ?? 0,
+      mv.wNni ?? 0, mv.wNnia ?? 0, true,
+      '', '', ''];
+    return JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ temperature_sub: tSub, temperature_indel: tIndel }), '', '')) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_pairwise: [number, number, number[][]][];
+    };
+  };
+  const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide'
+    : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree'
+    : t === 8 ? 'pruneGraft' : t === 9 ? 'reattachMtm' : t === 10 ? 'nni' : t === 11 ? 'nniAlign' : 'termOperator');
+  for (const mv of MOVES) {
+    for (const cse of CASES) {
+      test(`${mv.name} @ (T_sub=${TSUB},T_indel=${TIND}): ${cse.name} matches runMCMC (final MSA bit-identical)`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL, temperatureSub: TSUB, temperatureIndel: TIND };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params,
+          moveWeights: { treeScale: 1, branchSlide: 1, ...mv.tsW },
+          bandWidth: Infinity, subtreeExpansionProb: mv.exp,
+          ...(mv.tsExtra ?? {}),
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const out = engineAt(mv, TSUB, TIND, h0, q, pi);
+        expect(out.trace.length).toBe(N);
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMove = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === mv.mt) nMove++;
+          if (out.trace[i].accepted) nAcc++;
+        }
+        let pwMismatch = 0;
+        for (const [lo, hi, pairs] of out.final_pairwise) {
+          const al = result.finalHistory.pairwise.get(lo, hi);
+          const tsPairs = al ? al.getPairs() : [];
+          if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[c2a-temper ${mv.name} ${cse.name}] N=${N} ${mv.name}=${nMove} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(pwMismatch).toBe(0);
+        expect(nMove).toBeGreaterThan(0);
+      });
+    }
+    // Non-vacuity: (T_sub,T_indel)≠1 CHANGES the chain vs T=1 (on the first fixture).
+    test(`${mv.name}: two-axis tempering is non-vacuous ((${TSUB},${TIND}) differs from (1,1))`, () => {
+      const cse = CASES[0]; const h0 = cse.hist(); const rm = cse.rm(); const { q, pi } = qFlatAndPi(rm);
+      const a = engineAt(mv, 1.0, 1.0, h0, q, pi), b = engineAt(mv, TSUB, TIND, h0, q, pi);
+      let diffs = 0;
+      for (let i = 0; i < N; i++) if (a.trace[i].accepted !== b.trace[i].accepted) diffs++;
+      // eslint-disable-next-line no-console
+      console.log(`[c2a-temper ${mv.name} non-vacuity] accept-decision differences (1,1) vs (${TSUB},${TIND}): ${diffs}/${N}`);
+      expect(diffs).toBeGreaterThan(0);
+    });
+  }
+});
+
 // §BMTR (batchReattachMTM, MT=116, task #113) — the branch-axis MTM generalisation of reattachMtm
 // (\secref{batchreattach}).  A mixed chain treeScale+branchSlide+batchReattach vs real runMCMC
 // {moveWeights.batchReattach}, single-class, 4/6/8-taxon × DNA/protein, full envelope.  BMTR config rides

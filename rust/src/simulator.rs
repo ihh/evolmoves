@@ -118,7 +118,7 @@ fn forward_sample_branch(
     exp_rows: &DMatrix<f64>,
     eqm: &[f64],
 ) -> (Vec<u8>, Vec<u32>) {
-    let log_t = tkf92_joint_log_transition(lambda, mu, r, branch_length);
+    let log_t = tkf92_joint_log_transition(lambda, mu, r, branch_length, 1.0); // forward simulator is untempered
     let lx = ancestor.len();
     let sub_block_size = exp_rows.nrows(); // single block ⇒ = A
 
