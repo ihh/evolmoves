@@ -112,6 +112,21 @@ enum Cmd {
         /// Number of MCMC iterations.
         #[arg(short = 'n', long, default_value_t = 1000)]  // TS options-spec mcmc default (a no-`-n` run must match)
         iterations: usize,
+        /// C2b: replica exchange (MC³) — run `--rungs` tempered chains + swap, output the cold (T=1) rung.
+        #[arg(long = "replica", default_value_t = false)]
+        replica: bool,
+        /// Replica: number of ladder rungs (geometric 1 … hot).
+        #[arg(long = "rungs", default_value_t = 4)]
+        rungs: usize,
+        /// Replica: hottest-rung temperature (ladder `hot^(c/(K-1))`).
+        #[arg(long = "hot-temp", default_value_t = 4.0)]
+        hot_temp: f64,
+        /// Replica: iterations between swap attempts.
+        #[arg(long = "swap-interval", default_value_t = 10)]
+        swap_interval: usize,
+        /// Replica: #76 moderate indel tempering — `T_indel = 1 + (T_sub-1)·f` (f=1 ⇒ T_indel=T_sub).
+        #[arg(long = "indel-temper-fraction", default_value_t = 1.0)]
+        indel_temper_fraction: f64,
         /// RNG seed.
         #[arg(short, long, default_value_t = 42)]
         seed: u32,
@@ -1784,6 +1799,68 @@ fn extract_nh_newick(record: &str) -> Option<String> {
     None
 }
 
+/// C2b replica MC³ serial swap loop (base-TKF92; fixed geometric ladder) — port of the SERIAL path of
+/// `ts/replica-mcmc.ts runReplicaMCMC`.  K rungs at `Tsub[c] = hot^(c/(K-1))` (cold rung c=0 ⇒ 1),
+/// `Tind[c] = dampIndel(Tsub[c])` (= Tsub[c] when `indel_temper_fraction == 1`).  Each inter-swap block is a
+/// FRESH `run_mcmc_native` on the rung's carried history with the POSITIONAL seed `seed + c·1_000_003 +
+/// totalIterDone·31` (resets per block, exactly as TS `buildRungSubConfig` — making the schedule
+/// completion-order-independent), at the rung's `(T_sub, T_indel)`.  After each block, adjacent pairs swap
+/// via `swapRng = MersenneTwister(seed + 0x99999)` (TS `seededRNG = mersenneTwisterRNG`) on the two-axis
+/// UNtempered criterion `logHR = (1/Tind[c]−1/Tind[c+1])(fInd[c+1]−fInd[c]) + (1/Tsub[c]−1/Tsub[c+1])
+/// (fSub[c+1]−fSub[c])` with `fSub`/`fInd` = the rung's untempered (logSub, logIndel).  The cold rung (c=0)
+/// after the last block + swaps is the output.  DEFERRED-BY-NAME (refused upstream): sampled-param rungs
+/// (resume-param carry), Mode-2, the per-column OWNER models, adaptive ladder, worker-pool concurrency,
+/// targetESS cold-stop, the coupling axis, and the accumulated cold-rung thinned trace (v1 outputs the final
+/// cold history only, matching the native single-chain `-o`).
+#[allow(clippy::too_many_arguments)]
+fn run_replica_native(
+    init: &HistoryData, q: &[f64], pi: &[f64], template: &NativeRunConfig,
+    k: usize, hot: f64, swap_interval: usize, indel_temper_fraction: f64,
+    num_iterations: usize, seed: u32,
+) -> HistoryData {
+    let tsub: Vec<f64> = (0..k)
+        .map(|c| if k == 1 { 1.0 } else { hot.powf(c as f64 / (k as f64 - 1.0)) })
+        .collect();
+    let tind: Vec<f64> = tsub
+        .iter()
+        .map(|&t| if indel_temper_fraction == 1.0 { t } else { 1.0 + (t - 1.0) * indel_temper_fraction })
+        .collect();
+    let mut chains: Vec<HistoryData> = (0..k).map(|_| init.clone()).collect();
+    let mut f_sub = vec![0.0f64; k];
+    let mut f_ind = vec![0.0f64; k];
+    let mut swap_rng = evolmoves::rng::MersenneTwister::new(seed.wrapping_add(0x99999));
+    let mut total = 0usize;
+    while total < num_iterations {
+        let block = swap_interval.min(num_iterations - total);
+        for c in 0..k {
+            let mut cfg = template.clone();
+            cfg.seed = seed
+                .wrapping_add((c as u32).wrapping_mul(1_000_003))
+                .wrapping_add((total as u32).wrapping_mul(31));
+            cfg.n = block;
+            cfg.temperature_sub = tsub[c];
+            cfg.temperature_indel = tind[c];
+            let out = run_mcmc_native(&chains[c], q, pi, cfg);
+            chains[c] = out.final_history.to_history_data();
+            f_sub[c] = out.final_log_sub_untempered;
+            f_ind[c] = out.final_log_indel_untempered;
+        }
+        total += block;
+        for c in 0..k.saturating_sub(1) {
+            let log_hr = (1.0 / tind[c] - 1.0 / tind[c + 1]) * (f_ind[c + 1] - f_ind[c])
+                + (1.0 / tsub[c] - 1.0 / tsub[c + 1]) * (f_sub[c + 1] - f_sub[c]);
+            // det-math `dln` (libm/fdlibm), NOT std `f64::ln` (native glibc) — TS `Util.log(swapRng())` binds to
+            // the SAME fdlibm; a ULP difference flips a boundary swap (DNA-4 K=4 n=60 caught exactly this).
+            if evolmoves::detm::DetMath::dln(swap_rng.random()) < log_hr {
+                chains.swap(c, c + 1);
+                f_sub.swap(c, c + 1);
+                f_ind.swap(c, c + 1);
+            }
+        }
+    }
+    chains.into_iter().next().expect("replica: at least one rung")
+}
+
 fn main() {
     dispatch(Cli::parse());
 }
@@ -1910,7 +1987,8 @@ fn dispatch(cli: Cli) {
             println!("{}", manifest_path.display());
         }
         Cmd::Mcmc {
-            input, output, iterations, seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
+            input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
+            seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
             trace, thinning, burn_in,
             checkpoint, resume, snapshot_interval,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
@@ -2852,6 +2930,7 @@ fn dispatch(cli: Cli) {
                 indel_prior_h: indel_h, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
                 w_indel_r: c_param * weight_indel_r, bl_prior_rate,
                 beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
+                temperature_sub: 1.0, temperature_indel: 1.0, // C2b: untempered single-chain template (the --replica driver clones this + overrides per rung)
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                 gtr: gtr_wire,
@@ -2986,6 +3065,39 @@ fn dispatch(cli: Cli) {
             } else {
                 parsed
             };
+            // C2b: replica exchange (MC³) — intercept BEFORE the single-chain run.  Base-TKF92 v1 only;
+            // the driver borrows `cfg` as the per-rung TEMPLATE (cloned per rung-block), so return early
+            // before the single-chain path consumes `cfg`.
+            if replica {
+                if rungs == 0 { die("--rungs must be ≥ 1".into()); }
+                if checkpoint.is_some() || resume.is_some() {
+                    die("--replica does not support --checkpoint/--resume (C2b v1; deferred-by-name)".into());
+                }
+                if trace.is_some() || target_ess.is_some() {
+                    die("--replica does not support --trace/--target-ess (C2b v1 outputs the cold-rung final history; deferred-by-name)".into());
+                }
+                // Base-TKF92-only gate: no sampled params / mixture / owner model / Mode-2 / trait / electric-monk
+                // (those rungs need the resume-param carry across blocks — deferred-by-name).
+                let cfg_is_base = !cfg.has_gamma && !cfg.has_invariable && cfg.gtr.is_none() && cfg.gy94.is_none()
+                    && cfg.raser.is_none() && cfg.mutsel.is_none() && cfg.site_omega.is_none() && cfg.mutsel_sites.is_none()
+                    && cfg.branch_omega.is_none() && cfg.branch_site_omega.is_none() && cfg.partition.is_none()
+                    && cfg.cat.is_none() && cfg.cmixture.is_none() && !cfg.indel_off && cfg.mixfrag.is_none()
+                    && cfg.mixdom_term.is_none() && cfg.trait_json.is_empty() && cfg.indel_prior_h == 0.0;
+                if !cfg_is_base || time_tree {
+                    die("--replica supports base TKF92 only in C2b v1 (no sampled params / mixture / owner model / Mode-2 / trait / electric-monk); those replica rungs are deferred-by-name".into());
+                }
+                // ★ The TS `replicaConfig` (ts/cli/evolmoves.ts) does NOT pass `reattachAttach`/`reattachAttachBeta`,
+                // so each rung's `runMCMC` falls to the kernel DEFAULT = UNIFORM attach (mcmc-runner.ts:4123 needs
+                // an explicit `'likelihood'`).  The single-chain CLI cfg this `cfg` was built as DOES set the A1
+                // default likelihood β=0.1 — so for the replica rungs reset it to uniform to match TS.
+                cfg.reattach_attach_beta = 0.0;
+                let cold = run_replica_native(
+                    &parsed.history, &q, &pi, &cfg, rungs, hot_temp, swap_interval, indel_temper_fraction, iterations, seed,
+                );
+                let sto = history_to_stockholm(&cold, &alphabet, &parsed.node_names, '-', '*', &[]);
+                fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+                return;
+            }
             let resume_start_iter = cfg.resume_iter;
             let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
             let final_data = out.final_history.to_history_data();

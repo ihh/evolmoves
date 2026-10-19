@@ -46,7 +46,7 @@ const ST_E: u8 = 4;
 /// .getPairs()` on the TS side, `lo < hi`).  `build_msa` re-orients to ancestor→
 /// descendant per branch; `log_indel` consumes the canonical form directly (as TS
 /// `computeLogIndel` does, iterating `history.pairwise` with `[m,n]=parseBranch`).
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct HistoryData {
     /// Undirected branch endpoints.
     pub edges: Vec<[Node; 2]>,
@@ -60,7 +60,7 @@ pub struct HistoryData {
     pub pairwise: Vec<PairwiseData>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct PairwiseData {
     pub lo: Node,
     pub hi: Node,
@@ -1741,7 +1741,7 @@ fn gtr_full_prior(exch: &[f64], freq: &[f64], a_rho: f64, b_rho: f64, a_pi: f64)
 }
 
 /// JSON wire form of the GTR block-Gibbs config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct GtrModelWire {
     pub exch: Vec<f64>,
     pub freq: Vec<f64>,
@@ -1837,7 +1837,7 @@ fn gy94_full_prior(omega: f64, kappa: f64, o_sh: f64, o_rt: f64, k_sh: f64, k_rt
 }
 
 /// JSON wire form of the GY94 config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct Gy94ModelWire {
     pub omega: f64,
     pub kappa: f64,
@@ -1929,7 +1929,7 @@ fn raser_scalar_prior(nu: f64, alpha: f64, nu_sh: f64, nu_rt: f64, a_sh: f64, a_
 }
 
 /// JSON wire form of the RASER config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct RaserModelWire {
     pub base_q: Vec<f64>,
     pub base_pi: Vec<f64>,
@@ -2024,7 +2024,7 @@ fn mutsel_scalar_prior(fitness: &[f64], free_indices: &[usize], sd: f64, kappa: 
 }
 
 /// JSON wire form of the MutSel config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct MutSelModelWire {
     pub fitness: Vec<f64>,
     pub free_indices: Vec<usize>,
@@ -2094,7 +2094,7 @@ impl SiteOmegaResident {
 }
 
 /// JSON wire form of the codon-site-ω config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct SiteOmegaWire {
     pub grid_omegas: Vec<f64>,
     pub kappa: f64,
@@ -2233,7 +2233,7 @@ pub struct MixFragSampleCfg {
 /// Wire form of the `mixfrag_json` wasm arg.  The FIXED-override `--mixfrag` sends `{exts,weights}` (no
 /// `sample` ⇒ `None` ⇒ byte-identical); `--sample-mixfrag` sends `{exts,weights,sample:{…}}`.  Extending
 /// the EXISTING arg's schema (vs a new positional arg) avoids the wasm call-site surgery.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct MixFragWire {
     pub exts: Vec<f64>,
     pub weights: Vec<f64>,
@@ -2307,7 +2307,7 @@ impl BranchOmegaResident {
 /// JSON wire form of the branch-ω config at the wasm boundary.  Empty string ⇒ `None`.  `fg_set` is a list
 /// of `[lo, hi]` canonical node pairs (the foreground BranchKeys, resolved TS-side against the canonical
 /// root — a fixed-topology run constant; topology-move re-keying is the named later increment).
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct BranchOmegaWire {
     pub grid_omegas: Vec<f64>,
     pub kappa: f64,
@@ -2467,7 +2467,7 @@ impl BranchSiteOmegaResident {
 
 /// JSON wire form of the branch-site-ω config.  Empty ⇒ `None`.  `fg_set` = `[lo,hi]` pairs (fixed-topology
 /// run constant, resolved TS-side against the canonical root).
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct BranchSiteOmegaWire {
     pub kappa: f64,
     pub codon_freqs: Vec<f64>,
@@ -2559,7 +2559,7 @@ impl MutSelSitesResident {
 
 /// JSON wire form of the MutSel-sites config at the wasm boundary.  Empty string ⇒ `None`.  `profiles` is a
 /// nested `K × 20` array (`profile k = profiles[k]`); the reference AA is held at 0 by the TS caller.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct MutSelSitesWire {
     pub profiles: Vec<Vec<f64>>,
     pub free_indices: Vec<usize>,
@@ -2639,7 +2639,7 @@ impl CatResident {
 
 /// JSON wire form of the CAT config at the wasm boundary.  Empty string ⇒ `None`.  `profiles` is a nested
 /// `K × A` array; `rho` empty ⇒ CAT-Poisson.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct CatWire {
     #[serde(default)]
     pub z_map: Vec<(String, usize)>,
@@ -2731,7 +2731,7 @@ impl PartitionResident {
 
 /// JSON wire form of the partition config at the wasm boundary.  Empty string ⇒ `None`.  `freqs`/`exch` are
 /// nested `K × ·` arrays (empty under linked-rate).
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct PartitionWire {
     pub labels: Vec<usize>,
     pub p: Vec<f64>,
@@ -2912,7 +2912,7 @@ impl CMixtureResident {
 
 /// JSON wire form of the C-mixture config at the wasm boundary.  Empty string ⇒ `None`.  `frequencies` is a
 /// nested `C × A` array; `exchangeabilities` is the shared length-A(A−1)/2 vector.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct CMixtureWire {
     pub weights: Vec<f64>,
     pub frequencies: Vec<Vec<f64>>,
@@ -9482,7 +9482,7 @@ fn mixdom_forward_logz_ordered(
 
 /// JSON wire form of a MixDom model at the wasm boundary.  `""` ⇒ `None`.  Per-domain `exch` (upper-tri
 /// A(A−1)/2) + `freq` (A) rebuild the RAW `Q_d`; `ext` (F·F row-major) + `frag` (F) the fragment chain.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct MixDomDomainWire {
     pub ins_rate: f64,
     pub del_rate: f64,
@@ -9524,7 +9524,7 @@ pub fn mixdom_forward_logz_from_data(d: &HistoryData, p: &MixDomParamsR) -> f64 
 /// Wire form of a MixDom TERM (slice 2b): the `MixDomParamsR` fields + the leaf NAMES (the base
 /// HistoryData wire lacks them, needed by `mixdom_column_order`'s leaf-label postorder) + the
 /// `resampleOrdering` selection weight.  `""` / empty-domains ⇒ `None` (⇒ no MixDom chain).
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct MixDomTermWire {
     pub kappa_main: f64,
     pub dom_dist: Vec<f64>,
@@ -19527,6 +19527,12 @@ pub struct MoveChainOut {
     pub max_seq_length: Vec<usize>,
     pub wall_clock_ms: Vec<f64>,
     pub final_rng_state: (Vec<u32>, usize),
+    /// C2b replica MC³: the UNTEMPERED (T=1) substitution + indel log-likelihood of the FINAL history —
+    /// the swap criterion's `fSub`/`fInd` (TS `makeRungComponents(extra)(history)` = the untempered
+    /// `{logSub, logIndel}`).  Base-TKF92 / folded (+Γ/+I/GTR) scope: `log_sub_history_mix` ignores t_sub
+    /// (untempered by construction) + `log_indel_history(…, 1.0)`.  Unused by non-replica runs.
+    pub final_log_sub_untempered: f64,
+    pub final_log_indel_untempered: f64,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// N3 (native-CLI): the COMPLETE final resident history (topology + alignment + seqs + seq-lengths,
     /// + Mode-2 ages/rates) as a standalone `HistoryRecord`, so the native binary can write the final
@@ -25131,7 +25137,7 @@ pub fn run_mcmc_minimal(
         target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
-        beta_power: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
+        beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -25195,7 +25201,7 @@ fn nrc_one() -> f64 { 1.0 } // F4.4 betaPower default (no tempering)
 // Serde default == derive-Default (both 0.0) ⇒ no footgun for `..Default::default()` consumers.
 fn nrc_attach_beta() -> f64 { 0.0 }
 
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct NativeRunConfig {
     pub lambda: f64,
@@ -25236,6 +25242,11 @@ pub struct NativeRunConfig {
     // (NOT 1.0) — and β=0 ZEROES the likelihood (prior-only chains).  So any `NativeRunConfig { … ..Default::
     // default() }` construction MUST set `beta_power: 1.0` explicitly (or run a β=0 chain by accident).
     #[serde(default = "nrc_one")] pub beta_power: f64,
+    // C2b replica MC³: this rung's two-axis temperatures.  `#[derive(Default)]` gives 0.0 ⇒ the run_mcmc_native
+    // fold treats `≤ 0.0` as 1.0 (untempered) so `..Default::default()` consumers + the non-replica mcmc path
+    // stay byte-identical; the replica driver sets them explicitly per rung (cold rung = 1.0/1.0).
+    #[serde(default = "nrc_one")] pub temperature_sub: f64,
+    #[serde(default = "nrc_one")] pub temperature_indel: f64,
     // Folded rate mixture (+Γ / +I) — the two sampleInitial-drawing modifiers (α ~ Exp, p_inv ~ Beta).
     pub has_gamma: bool,
     pub gamma_k: usize,
@@ -25504,6 +25515,16 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     // A2: the `--target-ess` stop fields ALSO ride the x5 JSON (the §I1 R5a-2/R5b X5Cfg the inner runner reads).
     // For a non-logL metric the stop needs the sampled-history sigs ⇒ record_sampled + ess_also_compute_alignment.
     let mut x5_parts: Vec<String> = Vec::new();
+    // C2b replica MC³: fold this rung's two-axis temperatures into the x5 JSON (EngineState::new reads
+    // `temperature_sub`/`temperature_indel` → stamps sub.mix.t_* + the base IndelFactor.temp_indel + a tempered
+    // cur_ll).  `≤ 0.0` (the `#[derive(Default)]` 0.0) ⇒ untempered 1.0 ⇒ byte-identical to the pre-C2b path.
+    {
+        let tsub = if cfg.temperature_sub > 0.0 { cfg.temperature_sub } else { 1.0 };
+        let tind = if cfg.temperature_indel > 0.0 { cfg.temperature_indel } else { 1.0 };
+        if tsub != 1.0 || tind != 1.0 {
+            x5_parts.push(format!(r#""temperature_sub":{tsub},"temperature_indel":{tind}"#));
+        }
+    }
     if cfg.w_prune_graft_align != 0.0 || cfg.w_slice_branch != 0.0 || cfg.w_slide_node != 0.0 || cfg.w_slide_node_align != 0.0 {
         x5_parts.push(format!(
             r#""w_prune_graft_align":{},"w_slice_branch":{},"w_slide_node":{},"w_slide_node_align":{}"#,
@@ -25815,7 +25836,7 @@ pub fn run_mcmc_minimal_mix(
         target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
-        beta_power: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
+        beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,
@@ -26112,7 +26133,12 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count }
+    // C2b: the UNTEMPERED (T=1) swap components of the final history.  `log_sub_history_mix` is untempered by
+    // construction (only SubFactor::Folded::log_sub applies `temper_logsub`); `log_indel_history(…, 1.0)` is
+    // the base-TKF92 indel at T=1.  (Owner/override × replica is deferred-by-name; base/folded is the scope.)
+    let final_log_sub_untempered = log_sub_history_mix(&s.history, &s.q, &s.pi, s.sub.mix, &s.obs_table);
+    let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]
