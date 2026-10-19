@@ -2172,7 +2172,7 @@ impl SiteNuResident {
 /// BASE (single-class) `base_q`/`base_pi` + `m`/`alpha`/`nu_grid`; `to_resident` builds the G compound
 /// generators ONCE via `build_raser_compound_q(base_q, base_pi, yang_gamma_rates(m,alpha), ν, [1/m;m])` —
 /// the EXACT pattern `RaserModel::compound` uses (uniform switch weights 1/m; α fixed, used only here).
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 pub struct SiteNuWire {
     pub base_q: Vec<f64>,
     pub base_pi: Vec<f64>,
@@ -25184,6 +25184,7 @@ pub fn run_mcmc_minimal(
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
+        site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
     })
 }
 
@@ -25381,6 +25382,10 @@ pub struct NativeRunConfig {
     // is seeded by a sampleInitial whole-tree SamplePaths INSIDE EngineState::new (the native path just passes
     // Some(resident) via MixDomTermWire::to_resident).
     pub mixdom_term: Option<MixDomTermWire>,
+    // S34 RASER per-site ν (--sample-raser-persite, engine #110): a per-column ν-class over a FIXED grid of
+    // covarion compound generators (the FUBAR pattern, grid axis = ν) + conjugate Dirichlet weights + the two
+    // Gibbs ops.  `None` ⇒ no RASER-persite.  ANY alphabet; FIXED alignment (z is column-keyed).
+    pub site_nu: Option<SiteNuWire>,
     // §A5 trait-CTMC (Lemey discrete-trait phylogeography) — a THIRD additive likelihood factor
     // (engine_likelihood = logSub + logIndel + traitLogLikelihood).  Carried as a TraitCfg-shaped JSON string
     // (the engine's existing `trait_json: &str` seam; `parse_trait` handles it, "" ⇒ None ⇒ byte-identical).
@@ -25544,6 +25549,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     };
     // MixDom: wire → resident via the shared conversion (ψ left empty; EngineState::new seeds it by SamplePaths).
     let mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
+    let site_nu = cfg.site_nu.map(|w| w.to_resident()); // S34 RASER per-site
     // Mode-2 (dated time-tree): parse the Mode2Wire JSON → Mode2State ("" ⇒ None ⇒ Mode-1 byte-identical).
     let mode2 = parse_mode2_json(&cfg.mode2_json);
     // §A2 Electric-Monk gaps-as-missing: the FULL IUPAC CSR obs-table (the §27b `obs_expansion_table_csr`,
@@ -25632,7 +25638,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         sub, gtr, gy94, obs_table, mode2, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
-        mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, None,
+        mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
     );
     // F4.4 betaPower (native path): set the resident exponent (default 1.0 ⇒ byte-identical).
     s.beta_power = cfg.beta_power;
@@ -25965,6 +25971,7 @@ pub fn run_mcmc_minimal_mix(
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
+        site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
     })
 }
 

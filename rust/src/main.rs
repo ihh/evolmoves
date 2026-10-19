@@ -9,7 +9,7 @@
 
 use clap::{Parser, Subcommand};
 use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
-use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteOmegaWire, TreePriorCliParams};
+use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixDomTermWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteNuWire, SiteOmegaWire, TreePriorCliParams};
 use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
 use evolmoves::engine::HistoryData;
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa, parse_tree_and_msa_fixed_gaps_as_missing, ParsedTreeMsa};
@@ -392,6 +392,26 @@ enum Cmd {
         /// Selection weight of the RASER α slide (with --sample-raser-alpha).
         #[arg(long = "weight-raser-alpha", default_value_t = 1.0)]
         weight_raser_alpha: f64,
+        // S34 RASER per-site ν (--sample-raser-persite): per-column ν-class over a FIXED compound-generator grid
+        // (FUBAR pattern) + conjugate Dirichlet weights.  ANY alphabet; FIXED-alignment (reuses --raser-classes [m]
+        // + --raser-alpha).  Owns the substitution factor (mutually exclusive with the other sub owners).
+        #[arg(long = "sample-raser-persite", default_value_t = false)]
+        sample_raser_persite: bool,
+        /// Number of ν-grid cells G (ignored if --raser-persite-nu-grid given).  TS --raser-persite-grid, default 4.
+        #[arg(long = "raser-persite-grid", default_value_t = 4)]
+        raser_persite_grid: usize,
+        /// Explicit ν-grid (comma-separated ≥0; cell 0 = ν=0 conventional).  Overrides --raser-persite-grid.
+        #[arg(long = "raser-persite-nu-grid")]
+        raser_persite_nu_grid: Option<String>,
+        /// Dirichlet concentration δ for the ν-class weights (TS --raser-persite-conc, default 1).
+        #[arg(long = "raser-persite-conc", default_value_t = 1.0)]
+        raser_persite_conc: f64,
+        /// Selection weight of the per-site ν reassignment Gibbs (TS --weight-raser-persite-reassign, default 1).
+        #[arg(long = "weight-raser-persite-reassign", default_value_t = 1.0)]
+        weight_raser_persite_reassign: f64,
+        /// Selection weight of the ν-class weight Gibbs (TS --weight-raser-persite-weights, default 1).
+        #[arg(long = "weight-raser-persite-weights", default_value_t = 1.0)]
+        weight_raser_persite_weights: f64,
         /// Sample the MutSel mutation-selection codon model (Halpern-Bruno).  Requires a codon model
         /// (`-m <codon.json>`); per-AA (or --mutsel-fitness codon) fitness starts fixed at 0 (no rng draw) +
         /// additive-RW slide.  Mutually exclusive with the other substitution owners; FIXED alignment.
@@ -2069,6 +2089,8 @@ fn dispatch(cli: Cli) {
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
             sample_gy_omega, sample_gy_kappa, weight_gy_omega, weight_gy_kappa,
             sample_raser, raser_classes, raser_alpha, sample_raser_alpha, weight_raser_nu, weight_raser_alpha,
+            sample_raser_persite, raser_persite_grid, raser_persite_nu_grid, raser_persite_conc,
+            weight_raser_persite_reassign, weight_raser_persite_weights,
             sample_mutsel, sample_mutsel_kappa, mutsel_kappa, mutsel_fitness_sd, mutsel_nuc_freqs, mutsel_fitness,
             weight_mutsel_fitness, weight_mutsel_kappa,
             sample_site_omega, site_omega_classes, site_omega_grid, site_omega_conc,
@@ -2289,6 +2311,7 @@ fn dispatch(cli: Cli) {
                 if sample_gy_omega { c.sub_owners.push("--sample-gy-omega"); }
                 if sample_site_omega { c.sub_owners.push("--sample-site-omega"); }
                 if sample_raser { c.sub_owners.push("--sample-raser"); }
+                if sample_raser_persite { c.sub_owners.push("--sample-raser-persite"); }
                 if branch_omega_on { c.sub_owners.push("--branch-omega"); }
                 if bso_on { c.sub_owners.push("--branch-site-omega"); }
                 if sample_mutsel { c.sub_owners.push("--sample-mutsel"); }
@@ -2341,6 +2364,42 @@ fn dispatch(cli: Cli) {
                     nu: 1.0, alpha: raser_alpha, sample_alpha: sample_raser_alpha, sigma: 0.3,
                     w_nu: weight_raser_nu, w_alpha: if sample_raser_alpha { weight_raser_alpha } else { 0.0 },
                     nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
+                })
+            } else {
+                None
+            };
+            // S34 RASER per-site ν (--sample-raser-persite): per-column ν-class over a FIXED compound-generator
+            // grid (m=--raser-classes rate classes, α=--raser-alpha; ν-grid = --raser-persite-nu-grid csv ELSE
+            // defaultNuGrid(--raser-persite-grid): cell0=0 + geometric 0.5·2^i) + conjugate Dirichlet(δ) weights +
+            // reassign/weight Gibbs.  z-map empty, weights uniform 1/G, leaf_names = parsed node→name (coord-key
+            // name-primary canonicalization, matching TS buildClusterContext).  ANY alphabet; FIXED-alignment.
+            let site_nu_wire = if sample_raser_persite {
+                let nu_grid: Vec<f64> = match &raser_persite_nu_grid {
+                    Some(s) => {
+                        let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                        if v.is_empty() || v.iter().any(|&w| !(w >= 0.0) || !w.is_finite()) {
+                            die(format!("--raser-persite-nu-grid must be comma-separated finite ν ≥ 0, got '{s}'"));
+                        }
+                        v
+                    }
+                    None => {
+                        // TS defaultNuGrid(G): G<=1 ⇒ [0]; else [0, 0.5·2^0, 0.5·2^1, …, 0.5·2^(G-2)] (exact powers of 2).
+                        let g = raser_persite_grid;
+                        if g <= 1 { vec![0.0] } else {
+                            let mut grid = vec![0.0];
+                            for i in 0..(g - 1) { grid.push(0.5 * 2.0f64.powi(i as i32)); }
+                            grid
+                        }
+                    }
+                };
+                let g = nu_grid.len();
+                let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+                Some(SiteNuWire {
+                    base_q: q.clone(), base_pi: pi.clone(), m: raser_classes, alpha: raser_alpha,
+                    nu_grid, z_map: Vec::new(), weights: vec![1.0 / g as f64; g], delta: raser_persite_conc,
+                    leaf_names, w_reassign: weight_raser_persite_reassign, w_weight: weight_raser_persite_weights,
+                    subsample: 1.0,
                 })
             } else {
                 None
@@ -2937,7 +2996,7 @@ fn dispatch(cli: Cli) {
             }
             // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
             // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
-            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom;
+            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite;
             // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
             // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
             // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
@@ -2975,7 +3034,9 @@ fn dispatch(cli: Cli) {
             }
             // branch-site-ω / partition / C-mixture are fixed-ALIGNMENT; Electric Monk also disables realigning
             // (align) moves.  branch-ω + CAT keep alignment.
-            let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk;
+            // S34 RASER per-site: FIXED-alignment (column-keyed z) AND fixed-topology ⇒ zeroes all alignment +
+            // topology + sliceBranch (= TS FIXED_ALIGNMENT_DISABLED_MOVES), keeps treeScale/branchSlide + its Gibbs.
+            let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite;
             let (eff_align_branch, eff_align_node, eff_align_subtree) = if fixed_alignment {
                 if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
                     eprintln!("note: --branch-site-omega / --partition / --electric-monk disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
@@ -3033,6 +3094,7 @@ fn dispatch(cli: Cli) {
                 indel_off: electric_monk,
                 mixfrag: mixfrag_wire,
                 mixdom_term: mixdom_wire,
+                site_nu: site_nu_wire, // S34 RASER per-site
                 trait_json,
                 mode2_json,
                 // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).
