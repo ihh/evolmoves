@@ -4217,6 +4217,108 @@ pub struct Mode2State {
     pub pendant_tries: usize,
 }
 
+/// §I3b resume capture for a Mode-2 dated time-tree run. Captures ONLY the DRIFTED, all-finite state —
+/// node ages, per-edge clock rates, the explicit root, the FBD sampled-ancestor set, and the simple-prior
+/// sampled scalars/vectors. The CONFIG fields of `Mode2State` (scale bounds, prior rates, hyper-rates — some
+/// of which default to `f64::INFINITY`) are deliberately NOT serialized: serde_json renders `f64::INFINITY`
+/// as JSON `null` and then fails to read it back, so round-tripping the whole struct is impossible. On resume
+/// the config is rebuilt identically by `EngineState::new` from the same CLI; `apply_to` overwrites only the
+/// drifted fields, after which the caller re-derives branch lengths from the restored ages/rates and re-scores.
+/// The simple-prior slide σ's stay at their init values (those slides carry an `isBurnIn` guard ⇒ no adaptation
+/// at burnIn=0 ⇒ no drift to carry). BDMM / MASCO / SEIR (whose slides DO adapt at iter 99) are refused upstream.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Mode2ResumeState {
+    pub root: Node,
+    pub node_times: FxHashMap<Node, f64>,
+    pub clock_rates: FxHashMap<BranchKey, f64>,
+    pub sampled_ancestors: FxHashSet<Node>,
+    pub ne: f64,
+    pub yule_lambda: f64,
+    pub growth_ne0: f64,
+    pub growth_rate: f64,
+    pub growth_n0: f64,
+    pub growth_k: f64,
+    pub bd_diversification: f64,
+    pub bd_turnover: f64,
+    pub fbd_serial_rate: f64,
+    pub bdsky_re: Vec<f64>,
+    pub bdsky_delta: f64,
+    pub bdsky_s: f64,
+    pub bdsir_r0: f64,
+    pub bdsir_delta: f64,
+    pub bdsir_s: f64,
+    pub bdsir_n: f64,
+    pub phydyn_r0: f64,
+    pub phydyn_gamma: f64,
+    pub phydyn_origin: f64,
+    pub phydyn_n: f64,
+    pub epiinf_re: f64,
+    pub epiinf_delta: f64,
+    pub epiinf_s: f64,
+}
+impl Mode2ResumeState {
+    pub fn from_resident(m: &Mode2State) -> Self {
+        Self {
+            root: m.root,
+            node_times: m.node_times.clone(),
+            clock_rates: m.clock_rates.clone(),
+            sampled_ancestors: m.sampled_ancestors.clone(),
+            ne: m.ne,
+            yule_lambda: m.yule_lambda,
+            growth_ne0: m.growth_ne0,
+            growth_rate: m.growth_rate,
+            growth_n0: m.growth_n0,
+            growth_k: m.growth_k,
+            bd_diversification: m.bd_diversification,
+            bd_turnover: m.bd_turnover,
+            fbd_serial_rate: m.fbd_serial_rate,
+            bdsky_re: m.bdsky_re.clone(),
+            bdsky_delta: m.bdsky_delta,
+            bdsky_s: m.bdsky_s,
+            bdsir_r0: m.bdsir_r0,
+            bdsir_delta: m.bdsir_delta,
+            bdsir_s: m.bdsir_s,
+            bdsir_n: m.bdsir_n,
+            phydyn_r0: m.phydyn_r0,
+            phydyn_gamma: m.phydyn_gamma,
+            phydyn_origin: m.phydyn_origin,
+            phydyn_n: m.phydyn_n,
+            epiinf_re: m.epiinf_re,
+            epiinf_delta: m.epiinf_delta,
+            epiinf_s: m.epiinf_s,
+        }
+    }
+    pub fn apply_to(&self, m: &mut Mode2State) {
+        m.root = self.root;
+        m.node_times = self.node_times.clone();
+        m.clock_rates = self.clock_rates.clone();
+        m.sampled_ancestors = self.sampled_ancestors.clone();
+        m.ne = self.ne;
+        m.yule_lambda = self.yule_lambda;
+        m.growth_ne0 = self.growth_ne0;
+        m.growth_rate = self.growth_rate;
+        m.growth_n0 = self.growth_n0;
+        m.growth_k = self.growth_k;
+        m.bd_diversification = self.bd_diversification;
+        m.bd_turnover = self.bd_turnover;
+        m.fbd_serial_rate = self.fbd_serial_rate;
+        m.bdsky_re = self.bdsky_re.clone();
+        m.bdsky_delta = self.bdsky_delta;
+        m.bdsky_s = self.bdsky_s;
+        m.bdsir_r0 = self.bdsir_r0;
+        m.bdsir_delta = self.bdsir_delta;
+        m.bdsir_s = self.bdsir_s;
+        m.bdsir_n = self.bdsir_n;
+        m.phydyn_r0 = self.phydyn_r0;
+        m.phydyn_gamma = self.phydyn_gamma;
+        m.phydyn_origin = self.phydyn_origin;
+        m.phydyn_n = self.phydyn_n;
+        m.epiinf_re = self.epiinf_re;
+        m.epiinf_delta = self.epiinf_delta;
+        m.epiinf_s = self.epiinf_s;
+    }
+}
+
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
     if s.is_empty() {
         return None;
@@ -19460,6 +19562,11 @@ pub struct MoveChainOut {
     /// per-edge clock rates `(lo, hi, rate)` sorted by branch key, and the coalescent Ne — for
     /// parity vs the runner's `tree.nodeTimes` / `tree.clockRates` / `coalescent.Ne` slots.
     pub final_node_times: Option<Vec<(Node, f64)>>,
+    /// §I3b — the FULL resumable Mode-2 dated-tree state (node ages + clock rates + root + every tree-prior's
+    /// sampled params + the structured-prior K/S adaptation); `None` for a Mode-1 chain.  Captures the WHOLE
+    /// `Mode2State` (not the lossy flattened `final_tree_prior_params`) so a `--time-tree` resume is
+    /// byte-identical for every prior, including the adaptation the per-field read-outs omit.
+    pub final_mode2: Option<Mode2ResumeState>,
     pub final_clock_rates: Option<Vec<(Node, Node, f64)>>,
     pub final_ne: Option<f64>,
     /// The active tree prior's sampled scalar param(s) (Mode-2 only; empty in Mode-1) — Coalescent
@@ -24973,6 +25080,7 @@ pub fn run_mcmc_minimal(
         resume_branch_site_omega: None,
         resume_mutsel_sites: None,
         resume_mixdom: None,
+        resume_mode2: None,
     })
 }
 
@@ -25234,6 +25342,12 @@ pub struct NativeRunConfig {
     /// FIXED decoupled base — never rebuilt).
     #[serde(default)]
     pub resume_mixdom: Option<MixDomResumeState>,
+    /// §I3b — `--time-tree` resume: the FULL drifted Mode-2 dated-tree state (node ages + clock rates + root +
+    /// every tree-prior's sampled params + the structured-prior K/S adaptation).  `None` ⇒ not a dated resume.
+    /// Applied AFTER construction (which rng-seeds any sampled-prior params — discarded by the snapshot rng
+    /// overwrite): `*s.mode2 = restored`, re-derive branch lengths from the restored ages/rates, then re-score.
+    #[serde(default)]
+    pub resume_mode2: Option<Mode2ResumeState>,
 }
 
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
@@ -25533,6 +25647,23 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         };
         s.cur_ll = ll;
     }
+    // §I3b `--time-tree` resume: replace the WHOLE resident Mode2State with the snapshot's drifted state (node
+    // ages + clock rates + root + sampled-prior params + adaptation; the sampleInitial prior draws from new()
+    // are discarded by the snapshot rng overwrite).  Then RE-DERIVE branch lengths from the restored ages/rates
+    // (history.branch_length is a Mode-2 derived quantity) + re-score via the general owner path.
+    if let Some(m2r) = cfg.resume_mode2.as_ref() {
+        if let Some(m2) = s.mode2.as_mut() {
+            m2r.apply_to(m2);
+        }
+        // Re-derive branch lengths from the restored (ages, rates) — split the borrow via clones (the maps are
+        // small; this runs once at resume).
+        let (nt, cr, root) = {
+            let m2 = s.mode2.as_ref().expect("resume_mode2 without a mode2 resident");
+            (m2.node_times.clone(), m2.clock_rates.clone(), m2.root)
+        };
+        derive_branch_lengths_into(&nt, &cr, &s.history.tree, root, &mut s.history.branch_length);
+        s.recompute_cur_ll_owner();
+    }
     engine_move_chain_inner(s, cfg.n)
 }
 
@@ -25633,6 +25764,7 @@ pub fn run_mcmc_minimal_mix(
         resume_branch_site_omega: None,
         resume_mutsel_sites: None,
         resume_mixdom: None,
+        resume_mode2: None,
     })
 }
 
@@ -25890,7 +26022,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count }
 }
 
 #[cfg(test)]

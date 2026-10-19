@@ -855,6 +855,19 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
     scaffold — N7's full `buildAnalysisConfig` folds them into one config-struct entry; tracked in the Phase-2 cleanup ledger.)
 - **Phase 2 — treeless input + resume:** N10 warm-start orchestration (**L**) → I3 checkpoint/resume → I2 replica
   → I7 analytics (model-finder early; MEA/MCC/simulator later) → §B corners (incl. the B5 non-reversible-Q fix).
+  **★ B1 (tree-less BioNJ) + I3a base-TKF92 resume + I3b sampled-param resume = SHIPPED byte-identical
+  (2026-10-18).** The native `mcmc --checkpoint/--resume` round-trip is byte-for-byte for base TKF92 (I3a) and
+  13 sampled-param families (I3b): indel, +Γ/+I, GTR, GY94, CAT, RASER, MutSel, site-ω, branch-ω, branch-site-ω,
+  mutsel-sites, MixDom, Mode-2 (`--time-tree`, SIMPLE tree priors). Pattern: the mutable + adaptation run-state is
+  resident in `EngineState`; each family serializes its drifted subset into the `Snapshot` + restores it + rescores
+  (folded owners → `recompute_cur_ll_folded`; per-column/CAT owners → `recompute_cur_ll_owner`/`SubFactor::Cat`;
+  MixDom → `mixdom_forward_logz_ordered`; Mode-2 → a BESPOKE `Mode2ResumeState` of the finite DRIFTED state —
+  ages/rates/root/SA-set/simple-prior-params — because `Mode2State`'s Inf-default config fields can't serde_json
+  round-trip). Gates `native-cli-resume-{indel,mixture,gtr,gy94,cat,scalar,percolumn,mixdom,mode2}` (33 tests) +
+  the I3a base `native-cli-resume` + native-cli-parity 67/67 + engine-logsub-parity 929/929. **REMAINING RESUME:**
+  structured Mode-2 (--bdmm/--masco/--seir-phydyn, refused in v1) + --partition/C-mixture; site_nu/raser-persite not
+  native-reachable; periodic --snapshot-interval (still end-only); TS-exact manifestDigest sha256. **NEXT: C2 replica
+  MC³ (temperatureSub/Indel), then the origin/main merge (§E, #64).**
 
 ---
 

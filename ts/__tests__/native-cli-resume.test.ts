@@ -5,11 +5,12 @@
  * BYTE-IDENTICAL (final `-o` Stockholm) to running N/2 with `--checkpoint` then `--resume` for N/2 more
  * (numIterations = startIter + iterations) — the native→native analog of `cli-checkpoint-resume.test.ts`.
  * The resume restores the evolved History + the exact MT stream position (hex codec) + the absolute
- * iteration, so the resumed chain continues the IDENTICAL draw sequence.  v1 scope = base TKF92 (no
- * resident sampled slots / no adapting ops); sampled-param resume (--gtr etc.) is I3b, refused.
+ * iteration, so the resumed chain continues the IDENTICAL draw sequence.  This file = the I3a base-TKF92
+ * skeleton; the sampled-param / Mode-2 resume families (--sample-indel / --gamma / --gtr / --sample-cat /
+ * --time-tree / …) are each proven in their own `native-cli-resume-<family>.test.ts` (I3b).
  *
  * Also the clean-error contract: missing / corrupt / fingerprint-mismatch checkpoint ⇒ exit 1 with a clear
- * message; a non-base run (--gamma) refused.  Skips cleanly if the native binary isn't built.
+ * message; a genuinely-deferred family (--mixfrag) refused.  Skips cleanly if the native binary isn't built.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -89,7 +90,8 @@ const CASES: { name: string; model: string; newick: string; rows: [string, strin
     const ckpt = join(dir, 'ck.json');
     execFileSync(BIN, [...base, '-o', join(dir, 'h.sto'), '-n', '10', '--checkpoint', ckpt]);
     expectExit1(['mcmc', '--input', stoIn, '-m', c.model, '--seed', '999', '-o', join(dir, 'o3.sto'), '-n', '10', '--resume', ckpt], /fingerprint mismatch/i);
-    // non-base run refused (--gamma adds a sampled α)
-    expectExit1([...base, '-o', join(dir, 'o4.sto'), '-n', '10', '--gamma', '4', '--checkpoint', join(dir, 'g.json')], /base TKF92 only|deferred-by-name/i);
+    // a still-refused family is rejected (--mixfrag owns the indel factor incompatibly; --gamma/--gtr/--sample-cat/
+    // --time-tree etc. are now I3b-resumable, so this must pick one of the genuinely-deferred families).
+    expectExit1([...base, '-o', join(dir, 'o4.sto'), '-n', '10', '--mixfrag', '--checkpoint', join(dir, 'g.json')], /deferred-by-name/i);
   });
 });

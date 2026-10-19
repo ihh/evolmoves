@@ -29,7 +29,11 @@ use std::process::exit;
 /// `--sample-mutsel` `(fitness,κ)` (folded derived-q owners); `site_omega`/`branch_omega`/`branch_site_omega`/
 /// `mutsel_sites` carry the per-column OWNER drifted state (z_map/weights/ω's/profiles, bare tuples mirroring
 /// the `final_*` read-outs); `mixdom` carries the `--mixdom`/`--sample-mixdom` run-state (per-domain params +
-/// ψ + K/S adaptation).  The OTHER sampled-param extra-slots + per-op moveState codecs stay I3b-deferred.
+/// ψ + K/S adaptation); `mode2` carries the `--time-tree` dated DRIFTED state (node ages + clock rates + root +
+/// FBD sampled-ancestor set + the SIMPLE tree priors' sampled scalars/vectors) — a bespoke `Mode2ResumeState`,
+/// NOT the whole `Mode2State` (whose Inf config fields serde_json renders as unreadable `null`); the config is
+/// rebuilt by `EngineState::new` on resume (BDMM/MASCO/SEIR are refused upstream).  The OTHER sampled-param
+/// extra-slots + per-op moveState codecs stay I3b-deferred.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Snapshot {
     iter: usize,
@@ -73,6 +77,9 @@ struct Snapshot {
     /// §I3b — `--mixdom`/`--sample-mixdom` run-state (per-domain params + ψ + K/S adaptation); absent otherwise.
     #[serde(default)]
     mixdom: Option<evolmoves::engine::MixDomResumeState>,
+    /// §I3b — `--time-tree` dated-tree state (ages + clock rates + root + tree-prior params + adaptation); absent otherwise.
+    #[serde(default)]
+    mode2: Option<evolmoves::engine::Mode2ResumeState>,
 }
 
 /// §I3b — the resumable `--sample-indel` run-state: the CURRENT (drifted) `[λ, μ, r]` + the per-axis slide
@@ -124,9 +131,9 @@ enum Cmd {
         /// (drifted λ/μ/r + slide σ/window), --gamma/--invariable (the folded [p_inv, gamma_alpha]), --gtr
         /// (exch/freq + K/S adaptation), --sample-gy-omega (codon ω/κ), --sample-cat (DP profile mixture),
         /// --sample-raser (ν/α), --sample-mutsel (fitness/κ), the per-column mixtures (--sample-site-omega /
-        /// --branch-omega / --branch-site-omega / --sample-mutsel-sites) AND --mixdom/--sample-mixdom (per-domain
-        /// params + ψ), I3b; --partition / C-mixture / MixFrag / Mode-2 / trait / electric-monk chains are
-        /// refused (I3b, DEFERRED-BY-NAME).
+        /// --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixdom/--sample-mixdom (per-domain
+        /// params + ψ) AND --time-tree (the whole dated Mode-2 state), I3b; --partition / C-mixture / MixFrag /
+        /// trait / electric-monk chains are refused (I3b, DEFERRED-BY-NAME).
         #[arg(long = "checkpoint")]
         checkpoint: Option<String>,
         #[arg(long = "resume")]
@@ -2892,6 +2899,7 @@ fn dispatch(cli: Cli) {
                 resume_branch_site_omega: None,
                 resume_mutsel_sites: None,
                 resume_mixdom: None,
+                resume_mode2: None,
             };
             // §I3 checkpoint/resume (base TKF92, native→native).  is_base: resume/checkpoint v1 supports ONLY a
             // base-TKF92 chain (free branch lengths, no resident sampled slots + no adapting ops) — the
@@ -2907,11 +2915,20 @@ fn dispatch(cli: Cli) {
             // (CAT), the folded rate mixture (+Γ/+I), and the per-column owners (site-ω/branch-ω/branch-site-ω/
             // mutsel-sites via recompute_cur_ll_owner) are all resumable.  Still refused: partition / C-mixture /
             // MixDom / Mode-2 / trait / electric-monk.
+            // Mode-2 (--time-tree) is resumable for the SIMPLE tree priors (coalescent / yule / birth-death /
+            // growth / FBD / BDSKY / BDSIR / PhyDyn / EpiInf): `Mode2ResumeState` round-trips their drifted,
+            // all-finite state (ages + clock rates + root + FBD-SA set + sampled scalars/vectors), and their
+            // slides carry an isBurnIn guard ⇒ no σ-adaptation at burnIn=0 to carry.  Still refused: --partition
+            // / C-mixture / MixFrag / trait / electric-monk, AND the STRUCTURED Mode-2 priors --bdmm / --masco /
+            // --seir-phydyn (whose per-deme sampled params are NOT captured and whose slides DO adapt at iter 99
+            // — deferred-by-name).  (Mode-2 × a substitution OWNER or trait mis-scores under the folded/owner
+            // rescore and stays refused via those terms.)
             let is_resumable = cfg.partition.is_none()
                 && cfg.cmixture.is_none() && cfg.mixfrag.is_none()
-                && cfg.trait_json.is_empty() && cfg.mode2_json.is_empty() && !cfg.indel_off;
+                && cfg.trait_json.is_empty() && !cfg.indel_off
+                && !bdmm && !masco && !seir_phydyn;
             if (checkpoint.is_some() || resume.is_some()) && !is_resumable {
-                die("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + --mixdom/--sample-mixdom only (free branch lengths; no --partition / C-mixture / MixFrag / Mode-2 / trait / electric-monk); those sampled-param resumes are I3b, deferred-by-name".into());
+                die("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + --mixdom/--sample-mixdom + --time-tree (dated, SIMPLE tree priors) only (no --partition / C-mixture / MixFrag / trait / electric-monk / --bdmm / --masco / --seir-phydyn); those resumes are I3b, deferred-by-name".into());
             }
             // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
             // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
@@ -2919,7 +2936,7 @@ fn dispatch(cli: Cli) {
             let al_fp = alphabet_spec.as_deref().unwrap_or("");
             let te_fp = target_ess.map(|t| format!("{t}")).unwrap_or_default();
             let run_fp = format!(
-                "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel};wik={weight_indel_kappa};wir={weight_indel_rate};wirr={weight_indel_r};ih={indel_h};g={gamma};wga={weight_gamma_alpha};inv={invariable};wpi={weight_pinv};gtr={gtr};wge={weight_gtr_exch};wgf={weight_gtr_freq};gbs={gtr_block_size};gn={no_gtr_normalize};sgo={sample_gy_omega};sgk={sample_gy_kappa};wgo={weight_gy_omega};wgk={weight_gy_kappa};scat={sample_cat};ca={cat_alpha};cac={cat_aux_classes};cgtr={cat_gtr};wcr={weight_cat_reassign};wcp={weight_cat_profile};wca={weight_cat_alpha};wcrho={weight_cat_rho};sras={sample_raser};rcl={raser_classes};ral={raser_alpha};sraa={sample_raser_alpha};wrn={weight_raser_nu};wraa={weight_raser_alpha};smut={sample_mutsel};smk={sample_mutsel_kappa};mk={mutsel_kappa};mfsd={mutsel_fitness_sd};mnf={mutsel_nuc_freqs:?};mf={mutsel_fitness:?};wmf={weight_mutsel_fitness};wmk={weight_mutsel_kappa};sso={sample_site_omega};soc={site_omega_classes};sog={site_omega_grid:?};sod={site_omega_conc};wsor={weight_site_omega_reassign};wsow={weight_site_omega_weights};sms={sample_mutsel_sites};msk={mutsel_sites_kappa};msfsd={mutsel_sites_fitness_sd};msd={mutsel_sites_conc};msnf={mutsel_sites_nuc_freqs:?};wmsf={weight_mutsel_sites_fitness};wmsr={weight_mutsel_sites_reassign};wmsw={weight_mutsel_sites_weights};bo={branch_omega:?};bom={branch_omega_mode};bok={branch_omega_kappa};wbo={weight_branch_omega};bso={branch_site_omega:?};bsom={branch_site_omega_mode};bsok={branch_site_omega_kappa};wbso={weight_branch_site_omega};md={mixdom};smd={sample_mixdom}"
+                "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel};wik={weight_indel_kappa};wir={weight_indel_rate};wirr={weight_indel_r};ih={indel_h};g={gamma};wga={weight_gamma_alpha};inv={invariable};wpi={weight_pinv};gtr={gtr};wge={weight_gtr_exch};wgf={weight_gtr_freq};gbs={gtr_block_size};gn={no_gtr_normalize};sgo={sample_gy_omega};sgk={sample_gy_kappa};wgo={weight_gy_omega};wgk={weight_gy_kappa};scat={sample_cat};ca={cat_alpha};cac={cat_aux_classes};cgtr={cat_gtr};wcr={weight_cat_reassign};wcp={weight_cat_profile};wca={weight_cat_alpha};wcrho={weight_cat_rho};sras={sample_raser};rcl={raser_classes};ral={raser_alpha};sraa={sample_raser_alpha};wrn={weight_raser_nu};wraa={weight_raser_alpha};smut={sample_mutsel};smk={sample_mutsel_kappa};mk={mutsel_kappa};mfsd={mutsel_fitness_sd};mnf={mutsel_nuc_freqs:?};mf={mutsel_fitness:?};wmf={weight_mutsel_fitness};wmk={weight_mutsel_kappa};sso={sample_site_omega};soc={site_omega_classes};sog={site_omega_grid:?};sod={site_omega_conc};wsor={weight_site_omega_reassign};wsow={weight_site_omega_weights};sms={sample_mutsel_sites};msk={mutsel_sites_kappa};msfsd={mutsel_sites_fitness_sd};msd={mutsel_sites_conc};msnf={mutsel_sites_nuc_freqs:?};wmsf={weight_mutsel_sites_fitness};wmsr={weight_mutsel_sites_reassign};wmsw={weight_mutsel_sites_weights};bo={branch_omega:?};bom={branch_omega_mode};bok={branch_omega_kappa};wbo={weight_branch_omega};bso={branch_site_omega:?};bsom={branch_site_omega_mode};bsok={branch_site_omega_kappa};wbso={weight_branch_site_omega};md={mixdom};smd={sample_mixdom};tt={time_tree};sclk={strict_clock};tpy={yule};tpbd={birth_death};tpge={growth_coalescent_exp};tpgl={growth_coalescent_logistic};tpfbd={fbd};tpbdsky={bdsky};tpbdsir={bdsir};tpphy={phydyn};tpepi={epiinf};tpbdmm={bdmm};tpmasco={masco};tpseir={seir_phydyn}"
             );
             // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
             let parsed = if let Some(resume_path) = &resume {
@@ -2961,6 +2978,10 @@ fn dispatch(cli: Cli) {
                 cfg.resume_mutsel_sites = snap.mutsel_sites.clone();
                 // §I3b `--mixdom`/`--sample-mixdom` resume (run_mcmc_native re-scores via the ordered forward).
                 cfg.resume_mixdom = snap.mixdom.clone();
+                // §I3b `--time-tree` resume: restore the DRIFTED dated state (ages/rates/root/SA-set + simple-prior
+                // params) into the EngineState::new-built Mode2State; run_mcmc_native then re-derives branch lengths
+                // from the restored ages/rates + re-scores (the Inf config fields come from the fresh construction).
+                cfg.resume_mode2 = snap.mode2.clone();
                 ParsedTreeMsa { history: snap.history, node_names: snap.node_names }
             } else {
                 parsed
@@ -3015,6 +3036,8 @@ fn dispatch(cli: Cli) {
                     mutsel_sites: out.final_mutsel_sites.clone(),
                     // §I3b — capture the full MixDom run-state (per-domain params + ψ + K/S adaptation).
                     mixdom: out.final_mixdom_resume.clone(),
+                    // §I3b — capture the dated DRIFTED state (ages + rates + root + FBD-SA set + simple-prior params).
+                    mode2: out.final_mode2.clone(),
                 };
                 let js = serde_json::to_string(&snap).unwrap_or_else(|e| die(format!("--checkpoint serialize: {e}")));
                 fs::write(cp_path, js).unwrap_or_else(|e| die(format!("--checkpoint write {cp_path}: {e}")));
