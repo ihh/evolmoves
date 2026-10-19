@@ -675,6 +675,15 @@ enum Cmd {
         /// indicator).  The initial tree must already satisfy them.  TS --constraint.
         #[arg(long = "constraint")]
         constraint: Option<String>,
+        /// With --time-tree: node-age calibration(s) — pipe-separated "TAXA:family:params[:offset]", e.g.
+        /// "A,B:lognormal:0.5,0.3:0.1|C,D:exponential:1".  family ∈ lognormal(logMean,logSd) | exponential(mean) |
+        /// gamma(shape,rate) | uniform(width) | normal(mean,sd).  Binds the clade monophyletic + scores t_MRCA.  TS --calibrate.
+        #[arg(long = "calibrate")]
+        calibrate: Option<String>,
+        /// Heled-Drummond calibration correction (condition the tree prior on the calibrated age).  DEFERRED in
+        /// the native binary (the coalescent marginal is function-valued) — refused if set.
+        #[arg(long = "calibrate-correction", default_value_t = false)]
+        calibrate_correction: bool,
         /// Time-tree prior: the Yule pure-birth process (a diversification prior) instead of the coalescent —
         /// every lineage splits at a constant birth rate λ (no extinction), λ inferred by a conjugate-Gamma
         /// resample, with a default Exponential root-age prior fixing the time scale.  IMPLIES --time-tree.
@@ -2112,7 +2121,7 @@ fn dispatch(cli: Cli) {
             mixfrag, sample_mixfrag,
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
-            time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates, constraint,
+            time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates, constraint, calibrate, calibrate_correction,
             yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
             birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
             growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
@@ -2982,23 +2991,59 @@ fn dispatch(cli: Cli) {
                 };
                 let base = derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
                     .unwrap_or_else(|e| die(format!("--time-tree: {e}")));
-                // S36 --constraint: resolve each pipe-separated clade's comma-separated taxa to leaf node-ids +
-                // inject `monophyly_clades` into the derived Mode2Wire JSON (the engine's Inc-17 candidate filter +
-                // the −∞-or-0 root-monophyly indicator read it).  Key order / within-clade id order is irrelevant
-                // (the engine PARSES mode2_json; monophyly is a SET test).
-                match &constraint {
-                    None => base,
-                    Some(spec) => {
-                        let clades: Vec<Vec<evolmoves::tree::Node>> = spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty())
-                            .map(|grp| grp.split(',').map(|t| t.trim()).filter(|t| !t.is_empty())
-                                .map(|t| parsed.node_names.iter().position(|n| n == t)
-                                    .unwrap_or_else(|| die(format!("--constraint: taxon {t:?} is not a leaf of the input tree"))) as evolmoves::tree::Node)
-                                .collect())
-                            .collect();
-                        let mut v: serde_json::Value = serde_json::from_str(&base).expect("derived mode2_json parses");
-                        v["monophyly_clades"] = serde_json::json!(clades);
-                        serde_json::to_string(&v).expect("re-serialize mode2_json")
+                // S36 --constraint + --calibrate: inject monophyly_clades (the engine's Inc-17 candidate filter +
+                // the −∞-or-0 indicator) + calibration_specs (node-age density) into the derived Mode2Wire JSON.
+                // --calibrate BINDS the clade monophyletic too (TS nodeAgeCalibrationTerm's candidateFilter): the
+                // filter reads ONLY monophyly_clades, so the calibrated taxa are ALSO added there — the extra 0
+                // indicator is harmless (calibration_specs' own −∞-or-0 is the density guard; 0+density=density).
+                // Key / within-clade / spec order is irrelevant (the engine PARSES mode2_json; monophyly is a SET
+                // test, calibration is additive).  TS Number("")=0 for an empty param ⇒ empty/whitespace→0.0.
+                if constraint.is_none() && calibrate.is_none() {
+                    base
+                } else {
+                    let resolve = |csv: &str| -> Vec<evolmoves::tree::Node> {
+                        csv.split(',').map(|t| t.trim()).filter(|t| !t.is_empty())
+                            .map(|t| parsed.node_names.iter().position(|n| n == t)
+                                .unwrap_or_else(|| die(format!("--constraint/--calibrate: taxon {t:?} is not a leaf of the input tree"))) as evolmoves::tree::Node)
+                            .collect()
+                    };
+                    let num = |s: &str| -> f64 { let t = s.trim(); if t.is_empty() { 0.0 } else { t.parse::<f64>().unwrap_or(f64::NAN) } };
+                    let mut monophyly: Vec<Vec<evolmoves::tree::Node>> = Vec::new();
+                    if let Some(spec) = &constraint {
+                        for grp in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) { monophyly.push(resolve(grp)); }
                     }
+                    let mut cal_specs: Vec<serde_json::Value> = Vec::new();
+                    if let Some(spec) = &calibrate {
+                        if calibrate_correction {
+                            die("--calibrate-correction is not yet supported by the native binary (the coalescent node-age marginal is function-valued) — deferred-by-name. Drop it for the naive calibration.".into());
+                        }
+                        for one in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                            let f: Vec<&str> = one.split(':').map(|s| s.trim()).collect();
+                            let taxa = resolve(f.first().copied().unwrap_or(""));
+                            let fam = f.get(1).copied().unwrap_or("").to_lowercase();
+                            let p: Vec<f64> = f.get(2).copied().unwrap_or("").split(',').map(num).collect();
+                            let offset = match f.get(3) { Some(s) if !s.is_empty() => num(s), _ => 0.0 };
+                            let needed = if fam == "exponential" || fam == "uniform" { 1 } else { 2 };
+                            if p.len() < needed || p[..needed].iter().any(|x| !x.is_finite()) || !offset.is_finite() {
+                                die(format!("--calibrate '{one}': family '{fam}' needs {needed} finite parameter(s) (and a finite offset)"));
+                            }
+                            let mut cw = serde_json::json!({ "taxa": taxa.clone(), "offset": offset, "kind": fam, "hd_correction": false, "is_root": false });
+                            match fam.as_str() {
+                                "lognormal" => { cw["log_mean"] = serde_json::json!(p[0]); cw["log_sd"] = serde_json::json!(p[1]); }
+                                "exponential" => { cw["mean"] = serde_json::json!(p[0]); }
+                                "gamma" => { cw["shape"] = serde_json::json!(p[0]); cw["rate"] = serde_json::json!(p[1]); }
+                                "uniform" => { cw["width"] = serde_json::json!(p[0]); }
+                                "normal" => { cw["mean"] = serde_json::json!(p[0]); cw["sd"] = serde_json::json!(p[1]); }
+                                _ => die(format!("--calibrate '{one}': unknown family '{fam}' (lognormal|exponential|gamma|uniform|normal)")),
+                            }
+                            cal_specs.push(cw);
+                            monophyly.push(taxa); // calibration binds the clade monophyletic (the candidate filter reads monophyly_clades)
+                        }
+                    }
+                    let mut v: serde_json::Value = serde_json::from_str(&base).expect("derived mode2_json parses");
+                    if !monophyly.is_empty() { v["monophyly_clades"] = serde_json::json!(monophyly); }
+                    if !cal_specs.is_empty() { v["calibration_specs"] = serde_json::json!(cal_specs); }
+                    serde_json::to_string(&v).expect("re-serialize mode2_json")
                 }
             } else {
                 if strict_clock {

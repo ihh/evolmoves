@@ -25,6 +25,13 @@ const CASES: Array<{ tag: string; flags: string[]; clock: string[] }> = [
   { tag: 'single clade A,B (UCLN)', flags: ['--constraint', 'A,B'], clock: [] },
   { tag: 'two clades A,B|C,D (UCLN)', flags: ['--constraint', 'A,B|C,D'], clock: [] },
   { tag: 'single clade A,B (strict)', flags: ['--constraint', 'A,B'], clock: ['--strict-clock'] },
+  // S36b --calibrate: node-age calibration (also binds the clade monophyletic).  One per family + an offset +
+  // combined with --constraint + a strict-clock case.
+  { tag: 'calibrate A,B lognormal', flags: ['--calibrate', 'A,B:lognormal:0.5,0.3'], clock: [] },
+  { tag: 'calibrate A,B exponential+offset', flags: ['--calibrate', 'A,B:exponential:2:0.1'], clock: [] },
+  { tag: 'calibrate C,D gamma + constraint A,B', flags: ['--calibrate', 'C,D:gamma:2,1', '--constraint', 'A,B'], clock: [] },
+  { tag: 'calibrate A,B uniform (wide)', flags: ['--calibrate', 'A,B:uniform:10'], clock: [] },
+  { tag: 'calibrate A,B normal (strict)', flags: ['--calibrate', 'A,B:normal:1.0,0.2'], clock: ['--strict-clock'] },
 ];
 
 const ready = fs.existsSync(NATIVE);
@@ -58,5 +65,12 @@ const ready = fs.existsSync(NATIVE);
       '--constraint', 'A,B', '-o', path.join(dir, 'refuse.sto')]);
     expect(r.status).toBe(1);
     expect((r.stderr ?? '').toLowerCase()).toContain('constraint');
+  });
+
+  test('--calibrate-correction is refused (exit 1, deferred-by-name)', () => {
+    const r = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
+      '--time-tree', '--calibrate', 'A,B:lognormal:0.5,0.3', '--calibrate-correction', '-o', path.join(dir, 'refuse2.sto')]);
+    expect(r.status).toBe(1);
+    expect((r.stderr ?? '').toLowerCase()).toContain('calibrate-correction');
   });
 });
