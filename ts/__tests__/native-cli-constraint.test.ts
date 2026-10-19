@@ -1,0 +1,62 @@
+/**
+ * N7 S36 (--constraint) — native `mcmc --time-tree --constraint` (Mode-2 monophyly constraint, Extension I)
+ * must produce output BYTE-IDENTICAL to `npx tsx ts/cli/evolmoves.ts mcmc --time-tree --constraint`.  Each
+ * pipe-separated clade of comma-separated taxa is bound monophyletic (the candidate filter + a −∞-or-0 root
+ * indicator); the native binary resolves taxa→leaf-ids + injects `monophyly_clades` into the derived Mode2Wire.
+ * The initial tree satisfies the constraints.  Native→TS-CLI (both spawned via --alphabet, the modelless path
+ * both tiers accept).  Skips if the native binary isn't built.
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
+const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 240000, cwd: REPO });
+const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+
+// ((A,B),(C,D)): A,B is a clade and C,D is a clade (both monophyletic in the initial tree).
+const NEWICK = '((A:0.11,B:0.22):0.15,(C:0.33,D:0.44):0.25);';
+const ROWS = ['A ACGTACGTAC', 'B ACGTACGTTC', 'C AGGTACGTAC', 'D ACGTACCTAC'];
+
+const CASES: Array<{ tag: string; flags: string[]; clock: string[] }> = [
+  { tag: 'single clade A,B (UCLN)', flags: ['--constraint', 'A,B'], clock: [] },
+  { tag: 'two clades A,B|C,D (UCLN)', flags: ['--constraint', 'A,B|C,D'], clock: [] },
+  { tag: 'single clade A,B (strict)', flags: ['--constraint', 'A,B'], clock: ['--strict-clock'] },
+];
+
+const ready = fs.existsSync(NATIVE);
+(ready ? describe : describe.skip)(`N7 S36 --constraint: native mcmc -o == tsx mcmc -o [bin ${ready ? 'ok' : 'MISSING'}]`, () => {
+  let dir: string; let stoIn: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-constr-'));
+    stoIn = path.join(dir, 'in.sto');
+    fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NEWICK}\n${ROWS.join('\n')}\n//\n`);
+  });
+
+  for (const c of CASES) {
+    test(`${c.tag}: native == TS byte-for-byte`, () => {
+      const tag = c.tag.replace(/\W+/g, '_');
+      const nOut = path.join(dir, `n-${tag}.sto`); const tOut = path.join(dir, `t-${tag}.sto`);
+      const common = (o: string) => ['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '80',
+        '--time-tree', ...c.clock, '-o', o, ...c.flags];
+      const n = runNative(common(nOut));
+      const t = runTS(common(tOut));
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      const nB = fs.readFileSync(nOut, 'utf-8'); const tB = fs.readFileSync(tOut, 'utf-8');
+      // eslint-disable-next-line no-console
+      console.log(`[s36 ${c.tag}] native==ts: ${nB === tB}`);
+      expect(nB).toBe(tB);
+    });
+  }
+
+  test('--constraint without --time-tree is refused (exit 1)', () => {
+    const r = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
+      '--constraint', 'A,B', '-o', path.join(dir, 'refuse.sto')]);
+    expect(r.status).toBe(1);
+    expect((r.stderr ?? '').toLowerCase()).toContain('constraint');
+  });
+});

@@ -670,6 +670,11 @@ enum Cmd {
         /// coalescent / fossilised-birth-death / epi priors.  Absent ⇒ all tips contemporaneous (age 0).
         #[arg(long = "dates")]
         dates: Option<String>,
+        /// With --time-tree: monophyly constraint(s) — pipe-separated clades of comma-separated taxa, e.g.
+        /// "A,B,C|D,E".  Each clade is bound monophyletic (the Extension-I candidate filter + a −∞-or-0 root
+        /// indicator).  The initial tree must already satisfy them.  TS --constraint.
+        #[arg(long = "constraint")]
+        constraint: Option<String>,
         /// Time-tree prior: the Yule pure-birth process (a diversification prior) instead of the coalescent —
         /// every lineage splits at a constant birth rate λ (no extinction), λ inferred by a conjugate-Gamma
         /// resample, with a default Exponential root-age prior fixing the time scale.  IMPLIES --time-tree.
@@ -2107,7 +2112,7 @@ fn dispatch(cli: Cli) {
             mixfrag, sample_mixfrag,
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
-            time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates,
+            time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates, constraint,
             yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
             birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
             growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
@@ -2975,11 +2980,32 @@ fn dispatch(cli: Cli) {
                         out
                     }
                 };
-                derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
-                    .unwrap_or_else(|e| die(format!("--time-tree: {e}")))
+                let base = derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
+                    .unwrap_or_else(|e| die(format!("--time-tree: {e}")));
+                // S36 --constraint: resolve each pipe-separated clade's comma-separated taxa to leaf node-ids +
+                // inject `monophyly_clades` into the derived Mode2Wire JSON (the engine's Inc-17 candidate filter +
+                // the −∞-or-0 root-monophyly indicator read it).  Key order / within-clade id order is irrelevant
+                // (the engine PARSES mode2_json; monophyly is a SET test).
+                match &constraint {
+                    None => base,
+                    Some(spec) => {
+                        let clades: Vec<Vec<evolmoves::tree::Node>> = spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty())
+                            .map(|grp| grp.split(',').map(|t| t.trim()).filter(|t| !t.is_empty())
+                                .map(|t| parsed.node_names.iter().position(|n| n == t)
+                                    .unwrap_or_else(|| die(format!("--constraint: taxon {t:?} is not a leaf of the input tree"))) as evolmoves::tree::Node)
+                                .collect())
+                            .collect();
+                        let mut v: serde_json::Value = serde_json::from_str(&base).expect("derived mode2_json parses");
+                        v["monophyly_clades"] = serde_json::json!(clades);
+                        serde_json::to_string(&v).expect("re-serialize mode2_json")
+                    }
+                }
             } else {
                 if strict_clock {
                     die("--strict-clock requires --time-tree".into());
+                }
+                if constraint.is_some() {
+                    die("--constraint requires --time-tree".into());
                 }
                 String::new()
             };
