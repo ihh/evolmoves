@@ -338,7 +338,9 @@ enum Cmd {
         #[arg(long = "invariable", default_value_t = false)]
         invariable: bool,
         /// Selection weight of the +I invariant-fraction (p_inv) slide (with --invariable).
-        #[arg(long = "weight-pinv", default_value_t = 1.0)]
+        // S41 flag-name parity: TS options-spec uses --weight-invariable-pinv (key weightInvariablePinv);
+        // the native flag must match so a TS manifest/command runs on the native binary.  (var stays weight_pinv.)
+        #[arg(long = "weight-invariable-pinv", default_value_t = 1.0)]
         weight_pinv: f64,
         /// Sample the GTR substitution generator (Holmes-Rubin data-informed block-Gibbs on frequencies +
         /// exchangeabilities).  Seeded (fixed init, no rng draw) from the -m model Q.  Composes with --gamma/
