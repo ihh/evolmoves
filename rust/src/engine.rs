@@ -2888,6 +2888,12 @@ pub struct CMixtureResident {
     // (proposed, accepted) acceptance windows since the last adapt (profileGibbs / exchGibbs).
     pub profile_win: (u32, u32),
     pub exch_win: (u32, u32),
+    // OPTIONAL loaded-RAW per-class Q (row-major), bit-matching TS's `blockyRateMatrixFromJSON` →
+    // `denseRateMatrixFromJSON(subrate)` `getClassDense(c)`.  EMPTY ⇒ rebuild each Q via
+    // `build_gtr_q(exch, π^(c))` (the sampling path — `--sample-cmixture`, where both tiers round-trip).
+    // NON-empty ⇒ use these directly: a FIXED-cmixture base (e.g. `--sample-tkfdp -m lg-c10`) where TS scores
+    // with the LOADED raw Q, and the extract→rebuild round-trip differs ~1e-15 (the lg-c10 TKF-DP canary).
+    pub class_q_raw: Vec<Vec<f64>>,
 }
 
 impl CMixtureResident {
@@ -2900,9 +2906,14 @@ impl CMixtureResident {
     fn c(&self) -> usize {
         self.weights.len()
     }
-    /// The per-class generators `Q_c = build_gtr_q(ρ, π^(c), normalize)` (shared ρ) — == TS
-    /// `mixtureRateMatrixFromSlots` `buildGtrRateMatrix(exch, π^(c), normalize)` per class.
+    /// The per-class generators.  With a loaded-RAW `class_q_raw` (fixed-cmixture base) return it verbatim —
+    /// bit-matching TS's loaded `getClassDense(c)` (the extract→`build_gtr_q` rebuild is ~1e-15 off the loaded
+    /// raw Q for empirical mixtures like lg-c10).  Else (sampling path) rebuild `Q_c = build_gtr_q(ρ, π^(c),
+    /// normalize)` — == TS `mixtureRateMatrixFromSlots` `buildGtrRateMatrix(exch, π^(c), normalize)`.
     fn class_qs(&self) -> Vec<Vec<f64>> {
+        if !self.class_q_raw.is_empty() {
+            return self.class_q_raw.clone();
+        }
         self.frequencies
             .iter()
             .map(|pi_c| crate::block_gibbs::build_gtr_q(&self.exchangeabilities, pi_c, self.normalize))
@@ -2912,7 +2923,9 @@ impl CMixtureResident {
 
 /// JSON wire form of the C-mixture config at the wasm boundary.  Empty string ⇒ `None`.  `frequencies` is a
 /// nested `C × A` array; `exchangeabilities` is the shared length-A(A−1)/2 vector.
-#[derive(serde::Deserialize, Clone)]
+/// (`Serialize` is used by the native `--sample-tkfdp` path to build the `tkfdp.cmixture_json` string from a
+/// loaded C-mixture model — the snake_case field keys round-trip exactly through `parse_cmixture_json`.)
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct CMixtureWire {
     pub weights: Vec<f64>,
     pub frequencies: Vec<Vec<f64>>,
@@ -2929,6 +2942,11 @@ pub struct CMixtureWire {
     pub profile_k: usize,
     pub profile_s: f64,
     pub exch_k: usize,
+    /// OPTIONAL loaded-raw per-class Q (row-major A·A each).  Absent/empty ⇒ rebuild from exch/freq (the
+    /// `--sample-cmixture` round-trip path, unchanged).  Set only by the fixed-cmixture TKF-DP path so the
+    /// engine scores with the loaded raw Q (bit-matching TS's loaded `getClassDense`).
+    #[serde(default)]
+    pub class_q: Vec<Vec<f64>>,
 }
 impl CMixtureWire {
     pub fn to_resident(self) -> CMixtureResident {
@@ -2944,6 +2962,7 @@ impl CMixtureWire {
             profile_n_adapt: 0, profile_last_tput: -1.0, profile_k_dir: 1,
             exch_k: self.exch_k.clamp(1, num_pairs),
             profile_win: (0, 0), exch_win: (0, 0),
+            class_q_raw: self.class_q,
         }
     }
 }
@@ -16120,22 +16139,88 @@ fn tkfdp_class_weight(rs: &CMixtureResident, c: usize) -> f64 {
     s
 }
 
-/// Port of TS `pPmarg`: `logSumExp_{n1,n2} [logW[n1] + logW[n2] + pair_column_log_prob_partial(...)]`,
+/// Port of TS `pPmarg`: `logSumExp_{n1,n2} [logW[n1] + logW[n2] + pair_column_log_prob(...)]`,
 /// n1-major (L4).  `logW[c] = ln(getClassWeight(c))` (L3).  `class_q[n]` = the n-th class dense Q.
+///
+/// Per-column-pair kernel dispatch mirrors TS's TWO pair-scoring paths (covariation-model.ts):
+///  - the REASSIGN SWEEP precomputes a `pPmargTable` with `w = useWasm ? pairColumnLogProbWasm(PRUNE) : null;
+///    p = w ?? partial` (line 150) — the joint 400-state coupled PRUNE `felsenstein_paired::pair_column_log_prob`
+///    (the SAME Rust fn the TS WASM calls) for SAME-presence pairs;
+///  - the TARGET likelihood (`pairLogLik` → empty table → `pair-marginal.ts pPmarg`, line 164/168) ALWAYS uses
+///    the general `pairColumnLogProbPartial`.
+/// The two kernels are the same math but differ ~1e-14 in summation order, so the caller MUST pick the one its
+/// TS counterpart uses: `use_prune=true` for the sweep's seat-weight scorer, `false` for `tkfdp_sub_logl` (the
+/// accept-decision target).  Cross-presence pairs always route to partial (TS's prune returns null).
 #[allow(clippy::too_many_arguments)]
 fn tkfdp_ppmarg(
     h: &History, root: Node, dir: &Directed, col_i: &[(Node, usize)], col_j: &[(Node, usize)],
-    rs: &CMixtureResident, class_q: &[Vec<f64>], log_w: &[f64], h_full: &[f64],
+    rs: &CMixtureResident, class_q: &[Vec<f64>], log_w: &[f64], h_full: &[f64], use_prune: bool,
 ) -> f64 {
     let c = rs.c();
     let k = rs.a;
+    // Same-presence gate (symmetric, mirrors ts/wasm/felsenstein-paired-wasm.ts `pairColumnLogProbWasm`):
+    // identical present-node sets AND every present node observed in BOTH columns.
+    let p_i: FxHashSet<Node> = col_i.iter().map(|&(n, _)| n).collect();
+    let p_j: FxHashSet<Node> = col_j.iter().map(|&(n, _)| n).collect();
+    let res_of = |col: &[(Node, usize)]| -> FxHashMap<Node, usize> {
+        let mut m = FxHashMap::default();
+        for &(n, pos) in col {
+            if let Some(s) = h.seqs.get(&n) {
+                if pos < s.len() {
+                    m.insert(n, s[pos] as usize);
+                }
+            }
+        }
+        m
+    };
+    let res_i = res_of(col_i);
+    let res_j = res_of(col_j);
+    let same_presence = use_prune
+        && p_i.len() == p_j.len()
+        && p_i.iter().all(|n| p_j.contains(n))
+        && res_i.keys().all(|n| res_j.contains_key(n));
     let mut terms: Vec<f64> = Vec::with_capacity(c * c);
-    for n1 in 0..c {
-        for n2 in 0..c {
-            let p = pair_column_log_prob_partial(
-                h, root, dir, col_i, col_j, &class_q[n1], &rs.frequencies[n1], &class_q[n2], &rs.frequencies[n2], h_full, k,
-            );
-            terms.push(log_w[n1] + log_w[n2] + p);
+    if same_presence {
+        // Marshal the prune's tree arrays ONCE (tree-only; shared across class-pairs), exactly as TS
+        // `marshalTree`: whole-tree postorder rooted at `root`, canonical `children_of` from the directed
+        // topology, per-node `branch_lengths[n]` = ℓ(n, parent(n)), `column_nodes` = the present set,
+        // `leaf_joint_obs[n]` = res_i(n)·k + res_j(n), and the read is at the per-column SubtreeRoot.
+        let n_nodes = get_tree_nodes(&h.tree).into_iter().max().map(|m| m as usize + 1).unwrap_or(0);
+        let postorder = crate::tree::postorder(&h.tree, root);
+        let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
+        for (&p, kids) in dir.children.iter() {
+            children_of[p as usize] = kids.clone();
+        }
+        let mut branch_lengths = vec![0.0f64; n_nodes];
+        for (&cn, &pn) in dir.parent.iter() {
+            let bk = make_branch_key(pn, cn);
+            branch_lengths[cn as usize] = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        }
+        let column_nodes: Vec<Node> = col_i.iter().map(|&(n, _)| n).collect();
+        let mut leaf_joint_obs: Vec<(Node, usize)> = Vec::with_capacity(col_i.len());
+        for &(n, _) in col_i {
+            if let (Some(&ri), Some(&rj)) = (res_i.get(&n), res_j.get(&n)) {
+                leaf_joint_obs.push((n, ri * k + rj));
+            }
+        }
+        let pair_root = subtree_root(&p_i, root, dir);
+        for n1 in 0..c {
+            for n2 in 0..c {
+                let p = crate::felsenstein_paired::pair_column_log_prob(
+                    &class_q[n1], &rs.frequencies[n1], &class_q[n2], &rs.frequencies[n2], h_full, k,
+                    n_nodes, &postorder, &children_of, &branch_lengths, &column_nodes, &leaf_joint_obs, pair_root,
+                );
+                terms.push(log_w[n1] + log_w[n2] + p);
+            }
+        }
+    } else {
+        for n1 in 0..c {
+            for n2 in 0..c {
+                let p = pair_column_log_prob_partial(
+                    h, root, dir, col_i, col_j, &class_q[n1], &rs.frequencies[n1], &class_q[n2], &rs.frequencies[n2], h_full, k,
+                );
+                terms.push(log_w[n1] + log_w[n2] + p);
+            }
         }
     }
     crate::math::log_sum_exp(&terms)
@@ -16143,6 +16228,47 @@ fn tkfdp_ppmarg(
 
 /// Unpack the `cluster.pottsMatrix` slot (upper-tri incl diagonal, row-major, len k(k+1)/2) to a symmetric
 /// k×k H (flat row-major) — port of TS `slotToPotts`.
+/// Bundled trained K_c8 K_H1 Potts coupling matrix (github.com/ihh/tkf-dp, K8-KH1-top16000-2026-05-22),
+/// PAML order "arndcqeghilkmfpstwyv".  Byte-copied from ts/io/potts-model.data.ts POTTS_KC8_KH1_RAW.H
+/// (correctly-rounded decimal→f64 is identical in JS and Rust).  Seeded as initH when the C-mixture
+/// alphabet is the 20 amino acids (kDp==20), matching TS run-analysis.ts --sample-tkfdp.
+#[rustfmt::skip]
+pub const POTTS_KC8_H: [[f64; 20]; 20] = [
+    [-1.9721125837079816, 0.6126634562353105, 0.33754728714520094, 0.8952662957405602, 0.545664497883961, 0.09982270424310347, 0.6203813242780254, 0.40800522412667256, 0.0797331944625351, -1.1668077256193634, -0.49103857310663873, 0.8096948612729417, -0.888530888406286, 0.2483870517413532, -1.650378016536405, -1.1953730595273806, -1.0413580926903632, 1.4146209537367695, 1.3136032628205172, -1.5823899563428172],
+    [0.6126634562353105, 1.773966319274307, 0.8836418730727391, 1.7944375945625541, 1.6188362366450604, 1.1220321437188923, 2.1338761838057723, -1.645312013180764, 1.3590911690054932, -0.6434291768886493, -0.9945957395226813, 2.3548898211520894, -1.7849898949846446, -1.4138342836993214, 3.3074343381650544, 1.2965602225725434, 1.4461320274827651, -2.3206940366435527, 0.43936696031975087, -0.3244292822474508],
+    [0.33754728714520094, 0.8836418730727391, -2.8519683933457785, -1.596236908624988, 0.562500425102132, -0.4259287449948637, 0.30146087637510144, 1.1824393039362187, -1.6286951848763827, -2.4466658101191725, -0.9255356862322671, 0.2955133188119353, -1.3304038283615112, -0.6096648353168681, 2.5444452279888767, -0.5881319808773751, -0.16973035069963174, 1.005856038182091, -0.02091997787359247, -1.4861135844249573],
+    [0.8952662957405602, 1.7944375945625541, -1.596236908624988, -2.5071976434745604, 1.6670159307387484, 0.6796074053870785, -0.35014122498608435, 1.9439413428814372, 0.20316585868662693, -1.4638917647484075, -0.6148789194022152, 1.339534217728665, -0.6035128151248984, 0.7737838615557704, 2.6965746550108647, 0.39074118223776316, 0.77432177568647, 2.465344286617942, 1.708403237710922, -0.7149830381896893],
+    [0.545664497883961, 1.6188362366450604, 0.562500425102132, 1.6670159307387484, -4.526169201204143, 1.1283317646703037, 1.4567525388831013, 1.4523602092428025, -1.5868833879001125, 0.6825124781670985, 1.899915122185338, 1.3760008638743468, 1.0883425895389496, 1.8536634149496307, -0.3517327531217348, -0.08325665048939558, 0.2146012137630503, 2.398957012021771, 1.5114978406204223, 0.5509958881788167],
+    [0.09982270424310347, 1.1220321437188923, -0.4259287449948637, 0.6796074053870785, 1.1283317646703037, -2.0934605008901657, 0.5899351132739846, 1.0534440419287447, 0.19750097454024412, -1.7961256352437525, -1.8502937017755594, 0.9811476883289239, -2.707846801020336, -0.7718569470816194, 2.495530182760324, 0.37545959361271786, 0.1634232354748768, -0.042426351302101664, 0.6558718784710137, -1.079163542531436],
+    [0.6203813242780254, 2.1338761838057723, 0.30146087637510144, -0.35014122498608435, 1.4567525388831013, 0.5899351132739846, 1.182578892598725, 2.6826092212912225, 1.3728734691060946, -2.2543772524046557, -1.8705020084867368, 1.862979661103973, -1.8294946049087475, -0.03360957921751812, 3.1411761755972916, 1.4811885269703577, 1.0079162675623121, 1.681371383193227, 1.500350123208398, -1.2691277975029518],
+    [0.40800522412667256, -1.645312013180764, 1.1824393039362187, 1.9439413428814372, 1.4523602092428025, 1.0534440419287447, 2.6826092212912225, 2.7980056527445485, -0.9607343775033053, -1.0117603938686084, 0.7288638152926552, 0.13894189587498706, 0.2920405436003221, 1.4025955876650038, 0.6534289102060334, 0.9358743850881021, 0.7888570637899546, 2.045573627701209, 1.9862069015693082, -1.3374849690330228],
+    [0.0797331944625351, 1.3590911690054932, -1.6286951848763827, 0.20316585868662693, -1.5868833879001125, 0.19750097454024412, 1.3728734691060946, -0.9607343775033053, -2.9196156454409805, -0.3409968464274358, 0.11395519599873753, 1.1697790134738677, -0.5639104446573971, -0.1537976483435642, 2.9403848297936865, 0.1432346450195535, 1.0618256322028023, 0.3653329150767219, -0.45313050324201976, -0.046959437121676224],
+    [-1.1668077256193634, -0.6434291768886493, -2.4466658101191725, -1.4638917647484075, 0.6825124781670985, -1.7961256352437525, -2.2543772524046557, -1.0117603938686084, -0.3409968464274358, 0.7944169985168569, 1.7479185168134248, -1.4227543481865286, 0.4826327445557906, 1.5026221681587553, 0.7884773461555841, -2.6520052020149425, -2.351751348005496, 2.0598776150499547, 0.8558395008418346, 0.28349816497641006],
+    [-0.49103857310663873, -0.9945957395226813, -0.9255356862322671, -0.6148789194022152, 1.899915122185338, -1.8502937017755594, -1.8705020084867368, 0.7288638152926552, 0.11395519599873753, 1.7479185168134248, 2.074236221846346, -0.844020185586713, 1.0253390414902948, 2.1585602355164624, 1.8999058704201854, -1.1998369694915576, -0.5155688749604125, 2.2680942009437546, 1.5563433628746555, 1.2594201418927913],
+    [0.8096948612729417, 2.3548898211520894, 0.2955133188119353, 1.339534217728665, 1.3760008638743468, 0.9811476883289239, 1.862979661103973, 0.13894189587498706, 1.1697790134738677, -1.4227543481865286, -0.844020185586713, 1.4381474770501927, -2.4013887021585862, -2.2605520593840387, 3.3264280418441534, 0.8916241233482646, 1.1721529303707179, -1.0180086528117802, -0.669629846594492, -0.3986789582195963],
+    [-0.888530888406286, -1.7849898949846446, -1.3304038283615112, -0.6035128151248984, 1.0883425895389496, -2.707846801020336, -1.8294946049087475, 0.2920405436003221, -0.5639104446573971, 0.4826327445557906, 1.0253390414902948, -2.4013887021585862, -0.8348423259487816, 1.1116764870275728, 1.1497055469705453, -1.3719348634892181, -0.9117305678323558, 1.419832869383648, 0.7514495321624528, 0.24380595184055842],
+    [0.2483870517413532, -1.4138342836993214, -0.6096648353168681, 0.7737838615557704, 1.8536634149496307, -0.7718569470816194, -0.03360957921751812, 1.4025955876650038, -0.1537976483435642, 1.5026221681587553, 2.1585602355164624, -2.2605520593840387, 1.1116764870275728, -0.4997258846265326, 2.303588260345724, -0.5254084803343161, 0.3549572649658777, 0.9699146185340564, -1.7640204498165688, 1.4046116295594617],
+    [-1.650378016536405, 3.3074343381650544, 2.5444452279888767, 2.6965746550108647, -0.3517327531217348, 2.495530182760324, 3.1411761755972916, 0.6534289102060334, 2.9403848297936865, 0.7884773461555841, 1.8999058704201854, 3.3264280418441534, 1.1497055469705453, 2.303588260345724, 2.465853691694276, -0.743221780355334, 1.1406678820703107, 2.718056696250501, 3.1580431685236148, -0.05298681349297053],
+    [-1.1953730595273806, 1.2965602225725434, -0.5881319808773751, 0.39074118223776316, -0.08325665048939558, 0.37545959361271786, 1.4811885269703577, 0.9358743850881021, 0.1432346450195535, -2.6520052020149425, -1.1998369694915576, 0.8916241233482646, -1.3719348634892181, -0.5254084803343161, -0.743221780355334, -0.8649688348482528, -0.7334085784442957, 0.9404719594917498, 0.6117816135203322, -2.657351286990017],
+    [-1.0413580926903632, 1.4461320274827651, -0.16973035069963174, 0.77432177568647, 0.2146012137630503, 0.1634232354748768, 1.0079162675623121, 0.7888570637899546, 1.0618256322028023, -2.351751348005496, -0.5155688749604125, 1.1721529303707179, -0.9117305678323558, 0.3549572649658777, 1.1406678820703107, -0.7334085784442957, -1.7027942934632196, 1.5126724395072852, 1.226013567881272, -2.5667661660820973],
+    [1.4146209537367695, -2.3206940366435527, 1.005856038182091, 2.465344286617942, 2.398957012021771, -0.042426351302101664, 1.681371383193227, 2.045573627701209, 0.3653329150767219, 2.0598776150499547, 2.2680942009437546, -1.0180086528117802, 1.419832869383648, 0.9699146185340564, 2.718056696250501, 0.9404719594917498, 1.5126724395072852, -2.3891096259438025, -0.3185631873019175, 1.978162212958675],
+    [1.3136032628205172, 0.43936696031975087, -0.02091997787359247, 1.708403237710922, 1.5114978406204223, 0.6558718784710137, 1.500350123208398, 1.9862069015693082, -0.45313050324201976, 0.8558395008418346, 1.5563433628746555, -0.669629846594492, 0.7514495321624528, -1.7640204498165688, 3.1580431685236148, 0.6117816135203322, 1.226013567881272, -0.3185631873019175, -2.9850124209291664, 1.199459909009401],
+    [-1.5823899563428172, -0.3244292822474508, -1.4861135844249573, -0.7149830381896893, 0.5509958881788167, -1.079163542531436, -1.2691277975029518, -1.3374849690330228, -0.046959437121676224, 0.28349816497641006, 1.2594201418927913, -0.3986789582195963, 0.24380595184055842, 1.4046116295594617, -0.05298681349297053, -2.657351286990017, -2.5667661660820973, 1.978162212958675, 1.199459909009401, -0.4772736136533136],
+];
+
+/// Flatten a symmetric k×k Potts matrix into the engine's slot packing (TS `cluster-likelihood.ts
+/// pottsToSlot`): upper triangle including the diagonal, row-major — length k(k+1)/2.  The exact inverse of
+/// `tkfdp_slot_to_potts` above.  Used by the native `--sample-tkfdp` path to seed the `potts_slot` field.
+pub fn potts_to_slot(h: &[[f64; 20]; 20], k: usize) -> Vec<f64> {
+    let mut out = Vec::with_capacity(k * (k + 1) / 2);
+    for i in 0..k {
+        for j in i..k {
+            out.push(h[i][j]);
+        }
+    }
+    out
+}
+
 fn tkfdp_slot_to_potts(slot: &[f64], k: usize) -> Vec<f64> {
     let mut h_full = vec![0.0f64; k * k];
     let mut idx = 0usize;
@@ -16234,7 +16360,7 @@ fn tkfdp_sub_logl(
         }
         let col0 = &msa[block_idx[0]];
         let col1 = &msa[block_idx[1]];
-        let ppm = tkfdp_ppmarg(&h, root, &dir, col0, col1, rs, &class_q, &log_w, &h_full);
+        let ppm = tkfdp_ppmarg(&h, root, &dir, col0, col1, rs, &class_q, &log_w, &h_full, false); // TARGET (tkfdp_sub_logl) → TS lazy pair-marginal pPmarg (PARTIAL kernel)
         let mut e = ppm;
         for &bi in &block_idx {
             e -= p_smarg[bi];
@@ -16406,7 +16532,7 @@ fn tkfdp_reassign_sweep(
                 continue; // block already at cap-2 ⇒ cannot grow
             }
             let blk_b = p_smarg[cj]; // |B|=1 ⇒ pSmarg(j)
-            let blk_bi = tkfdp_ppmarg(h, root, &dir, &msa[ci], &msa[cj], cmix, &class_q, &log_w, &h_full); // pPmarg(i,j)
+            let blk_bi = tkfdp_ppmarg(h, root, &dir, &msa[ci], &msa[cj], cmix, &class_q, &log_w, &h_full, true); // SWEEP seat-weight → TS pPmargTable (PRUNE for same-presence)
             let log_size = (members.len() as f64).dln(); // log 1 = 0 at cap-2
             logw.push(log_size + blk_bi - blk_b);
             cand.push(Some(members));
@@ -25185,6 +25311,7 @@ pub fn run_mcmc_minimal(
         w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
         site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
+        tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
     })
 }
 
@@ -25386,6 +25513,11 @@ pub struct NativeRunConfig {
     // covarion compound generators (the FUBAR pattern, grid axis = ν) + conjugate Dirichlet weights + the two
     // Gibbs ops.  `None` ⇒ no RASER-persite.  ANY alphabet; FIXED alignment (z is column-keyed).
     pub site_nu: Option<SiteNuWire>,
+    // §A1 cap-2 TKF-DP (`--sample-tkfdp`): the pre-built `tkfdp` x5 sub-object JSON (cmixture_json / partition
+    // (empty = all singletons) / potts_slot / alpha_z / sigma_h / leaf_names / weights), assembled in main.rs.
+    // `None` ⇒ no TKF-DP (byte-identical).  Pushed verbatim into x5_parts in run_mcmc_native.
+    #[serde(default)]
+    pub tkfdp_json: Option<String>,
     // §A5 trait-CTMC (Lemey discrete-trait phylogeography) — a THIRD additive likelihood factor
     // (engine_likelihood = logSub + logIndel + traitLogLikelihood).  Carried as a TraitCfg-shaped JSON string
     // (the engine's existing `trait_json: &str` seam; `parse_trait` handles it, "" ⇒ None ⇒ byte-identical).
@@ -25608,6 +25740,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if cfg.slide_decay != 1.0 { x5_parts.push(format!(r#""slide_decay":{}"#, cfg.slide_decay)); }
     if cfg.slice_width != 1.0 { x5_parts.push(format!(r#""slice_width":{}"#, cfg.slice_width)); }
     if cfg.slice_steps != 10 { x5_parts.push(format!(r#""slice_steps":{}"#, cfg.slice_steps)); }
+    // §A1 cap-2 TKF-DP (`--sample-tkfdp`): the pre-built `tkfdp` sub-object JSON (built in main.rs, valid JSON
+    // incl. the nested cmixture_json string + potts_slot/leaf_names arrays) rides the x5 channel verbatim —
+    // EngineState::new does `x5.tkfdp.take().and_then(build_tkfdp_resident)`.  `None` ⇒ byte-identical.
+    if let Some(j) = cfg.tkfdp_json.as_ref() { x5_parts.push(format!(r#""tkfdp":{j}"#)); }
     // S35 BMTR (batchReattachMTM, MT=116): the X5Cfg fields.  w_batch_reattach==0 ⇒ absent ⇒ byte-identical.
     // bmtr_reach default INF (x5_inf) ⇒ pushed only when FINITE (same JSON-INF rule as slide_reach).
     if cfg.w_batch_reattach != 0.0 {
@@ -25972,6 +26108,7 @@ pub fn run_mcmc_minimal_mix(
         w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
         site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
+        tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
     })
 }
 

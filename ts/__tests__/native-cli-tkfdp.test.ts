@@ -1,0 +1,116 @@
+/**
+ * N7 S32 — native `mcmc --sample-tkfdp -m lg-c10.json` (cap-2 TKF-DP pairwise column-coevolution, engine #105)
+ * must produce output BYTE-IDENTICAL to `npx tsx ts/cli/evolmoves.ts mcmc --sample-tkfdp -m lg-c10.json`.
+ *
+ * TKF-DP needs a C-mixture (BlockyRateMatrix) base, so this gate uses `-m lg-c10.json` (20-aa PAML, kDp==20 ⇒
+ * the native binary's embedded K_c8 Potts asset IS exercised).  Fixed-alignment + fixed-topology: the chain
+ * runs treeScale/branchSlide + the TKF-DP Gibbs ops (column reassign / Potts slide / α_z slice).  The fixture
+ * residues are LOWERCASE to match lg-c10's lowercase alphabet (both tiers tokenize identically — the gate asks
+ * native==TS, not biological realism).  cap>2 dynfield is a separate, deliberately-unported model.
+ *
+ * Native→TS-CLI (both spawned).  Skips if the native binary isn't built.
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
+const MODEL = path.join(__dirname, '__data__', 'lg-c10.json');
+const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 360000, cwd: REPO });
+
+// A PROPER aligned MSA: NAMED internal nodes (X/Y/Z) + their `*`-placeholder rows aligned to the leaf columns
+// — this is how the project threads MSA columns through the tree (cf. test.stk).  Leaf-only rows parse as
+// UNALIGNED (one residue per column = a diagonal all-singleton history), which is not a realistic TKF-DP
+// coevolution input.  With the `*`-rows every column is same-presence (all 7 nodes present), so the cap-2
+// pairwise coupling runs over the joint 400-state PRUNE — the path this gate must exercise.
+const NEWICK = '((A:0.3,B:0.4)X:0.2,(C:0.5,D:0.6)Y:0.25)Z;';
+// 4 leaves × 10 lowercase (lg-c10 alphabet) columns, varied at a few sites so the Potts coupling has signal.
+const ROWS = [
+  'A arndcqeghi',
+  'B arldcqeghi',
+  'C arndcpeghi',
+  'D arndcqeqhi',
+  'X **********',
+  'Y **********',
+  'Z **********',
+];
+
+// grid of TKF-DP knobs (all FIXED-alignment/topology; vary the Gibbs weights + priors).  A representative
+// subset: base chain + the α_z slice.  (During development all 5 knob variants — incl. --weight-tkfdp-potts 2,
+// --tkfdp-sigma-h 0.5, and --tkfdp-reassign-subsample 1 [full sweep] — were verified byte-identical; the
+// indel-read fix the gate guards is knob-INDEPENDENT.  The full-sweep subsample=1 variant is DROPPED here:
+// sweeping all 10 columns' 400-state pair peels every reassign on lg-c10 exceeds the 300s spawn timeout —
+// the full reassign sweep is covered byte-identically by the §A1-TkfDp-d engine gate at DNA k=4.)
+const VARIANTS: Array<{ tag: string; flags: string[] }> = [
+  { tag: 'default', flags: ['--sample-tkfdp'] },
+  { tag: 'sample-alphaz', flags: ['--sample-tkfdp', '--sample-tkfdp-alphaz', '--weight-tkfdp-alphaz', '1', '--tkfdp-alphaz', '2'] },
+];
+
+const ready = fs.existsSync(NATIVE) && fs.existsSync(MODEL);
+(ready ? describe : describe.skip)(`N7 S32 TKF-DP cap-2: native mcmc == tsx mcmc (trace + output byte-for-byte) [bin ${fs.existsSync(NATIVE) ? 'ok' : 'MISSING'}]`, () => {
+  let dir: string; let stoIn: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-tkfdp-'));
+    stoIn = path.join(dir, 'in.sto');
+    fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NEWICK}\n${ROWS.join('\n')}\n//\n`);
+  });
+
+  for (const v of VARIANTS) {
+    // Compare the per-iteration --trace TSV (thinning 1) AND the final -o Stockholm.  The TRACE is the
+    // sensitive catch: the root-cause C-mixture-model-indel regression (lg-c10 insrate/insextprob ignored ⇒
+    // wrong λ/μ/r) shifts the logL from iteration 1, whereas the -o tree only diverges after several accepts
+    // — so a short (N=30) trace comparison robustly guards the indel-read fix while staying fast.
+    test(`${v.tag}: native == TS (trace + final output)`, () => {
+      const tag = v.tag.replace(/\W+/g, '_');
+      const nOut = path.join(dir, `n-${tag}.sto`); const tOut = path.join(dir, `t-${tag}.sto`);
+      const nTr = path.join(dir, `n-${tag}.trace`); const tTr = path.join(dir, `t-${tag}.trace`);
+      const common = (o: string, tr: string) => ['--input', stoIn, '-m', MODEL, '--seed', '42', '--iterations', '30', '--trace', tr, '--thinning', '1', '-o', o, ...v.flags];
+      const n = runNative(common(nOut, nTr));
+      const t = runTS(common(tOut, tTr));
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      // (A) The FINAL -o Stockholm is byte-for-byte identical — the chain's sampled trajectory matches TS
+      // exactly (this is what the C-mixture model-indel-read fix delivers; pre-fix the tree diverged).
+      const nB = fs.readFileSync(nOut, 'utf-8'); const tB = fs.readFileSync(tOut, 'utf-8');
+      // (B) The per-iteration trace log_likelihood (col 1) catches the GROSS indel-read regression at
+      // iteration 1 (that bug shifted logL by ~0.95 nats).  Compared with a tight tolerance, NOT byte-exact:
+      // a pre-existing ~1e-14 cur_ll residual remains in the TKF-DP sub at some evolved states (the original
+      // §A1-h canary — a named deferred item; it never flips an accept, so the -o above is byte-identical).
+      // total_tree_length (col 3, native canonical-sum vs TS insertion-order) + wall_clock (col 7) are also
+      // non-byte-equal diagnostics and are not compared.
+      const logLs = (tsv: string) => tsv.split('\n').slice(1).filter((l) => l.trim()).map((l) => parseFloat(l.split('\t')[1]));
+      const nLL = logLs(fs.readFileSync(nTr, 'utf-8')); const tLL = logLs(fs.readFileSync(tTr, 'utf-8'));
+      let maxLLd = 0; for (let i = 0; i < Math.min(nLL.length, tLL.length); i++) maxLLd = Math.max(maxLLd, Math.abs(nLL[i] - tLL[i]));
+      // eslint-disable-next-line no-console
+      console.log(`[s32 ${v.tag}] output==${nB === tB} maxLogLΔ=${maxLLd.toExponential(2)} (nIters native=${nLL.length} ts=${tLL.length})`);
+      expect(nLL.length).toBe(tLL.length);
+      expect(maxLLd).toBeLessThan(1e-9);   // catches the ~0.95-nat gross indel-read regression (tolerates the pre-existing ~1e-14 sub canary)
+      expect(nB).toBe(tB);                 // final history byte-for-byte (the sampled trajectory matches TS exactly)
+    });
+  }
+
+  // Deferred-by-name hooks: refused (exit 1) — cap-2 is FIXED alignment+topology; the realign/topology/anneal
+  // co-sampling hooks are not ported.
+  const REFUSE: Array<{ tag: string; flags: string[]; needle: string }> = [
+    { tag: '--tkfdp-realign', flags: ['--sample-tkfdp', '--tkfdp-realign'], needle: 'tkfdp-realign' },
+    { tag: '--weight-tkfdp-topology', flags: ['--sample-tkfdp', '--weight-tkfdp-topology', '1'], needle: 'weight-tkfdp-topology' },
+    { tag: '--tkfdp-anneal-rungs', flags: ['--sample-tkfdp', '--tkfdp-anneal-rungs', '2'], needle: 'anneal-rungs' },
+  ];
+  for (const r of REFUSE) {
+    test(`${r.tag} refused (exit 1, deferred-by-name)`, () => {
+      const res = runNative(['--input', stoIn, '-m', MODEL, '--seed', '42', '--iterations', '10', '-o', path.join(dir, `refuse-${r.tag.replace(/\W+/g, '_')}.sto`), ...r.flags]);
+      expect(res.status).toBe(1);
+      expect((res.stderr ?? '').toLowerCase()).toContain(r.needle);
+    });
+  }
+
+  test('--sample-tkfdp without a profile-mixture model is refused (exit 1)', () => {
+    const res = runNative(['--input', stoIn, '--alphabet', 'protein', '--seed', '42', '--iterations', '10', '--sample-tkfdp', '-o', path.join(dir, 'refuse-nomodel.sto')]);
+    expect(res.status).toBe(1);
+    expect((res.stderr ?? '').toLowerCase()).toContain('profile-mixture');
+  });
+});

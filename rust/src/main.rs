@@ -588,6 +588,47 @@ enum Cmd {
         /// With --sample-cmixture: DISABLE per-class unit-rate Q normalization (normalization is on by default).
         #[arg(long = "no-cmixture-normalize", default_value_t = false)]
         no_cmixture_normalize: bool,
+
+        // ── cap-2 TKF-DP coevolution (--sample-tkfdp): pairwise column coupling over a C-mixture base ──
+        /// Sample a cap-2 TKF-DP column-coevolution model (pairwise two-site couplings; \secref{tkfdp}): a shared
+        /// Potts matrix H + a CRP column-partition + concentration α_z, over a C-mixture base.  Requires a
+        /// profile-mixture model (`-m lg-c10.json` etc.).  FIXED alignment + topology (keeps treeScale/branchSlide
+        /// + the TKF-DP Gibbs ops).  Owns the substitution factor.  (cap>2 dynfield is a separate, unported model.)
+        #[arg(long = "sample-tkfdp", default_value_t = false)]
+        sample_tkfdp: bool,
+        /// With --sample-tkfdp: selection weight of the column-reassignment Gibbs sweep.
+        #[arg(long = "weight-tkfdp-reassign", default_value_t = 1.0)]
+        weight_tkfdp_reassign: f64,
+        /// With --sample-tkfdp: selection weight of the Potts-entry slide.
+        #[arg(long = "weight-tkfdp-potts", default_value_t = 1.0)]
+        weight_tkfdp_potts: f64,
+        /// With --sample-tkfdp: standard deviation σ_H of the iid N(0,σ_H²) prior on the Potts entries.
+        #[arg(long = "tkfdp-sigma-h", default_value_t = 1.0)]
+        tkfdp_sigma_h: f64,
+        /// With --sample-tkfdp: fraction of unflagged columns swept per reassign Gibbs call.
+        #[arg(long = "tkfdp-reassign-subsample", default_value_t = 0.01)]
+        tkfdp_reassign_subsample: f64,
+        /// With --sample-tkfdp: initial CRP concentration α_z.
+        #[arg(long = "tkfdp-alphaz", default_value_t = 1.0)]
+        tkfdp_alphaz: f64,
+        /// With --sample-tkfdp: ALSO sample the CRP concentration α_z (a log-α_z slice under a Gamma(1,1) prior).
+        #[arg(long = "sample-tkfdp-alphaz", default_value_t = false)]
+        sample_tkfdp_alphaz: bool,
+        /// With --sample-tkfdp-alphaz: selection weight of the α_z concentration slice.
+        #[arg(long = "weight-tkfdp-alphaz", default_value_t = 1.0)]
+        weight_tkfdp_alphaz: f64,
+        /// With --sample-tkfdp: live-entry ceiling of the per-class-pair pPmarg memo (RAM-only, correctness-neutral).
+        #[arg(long = "tkfdp-pair-cache-max", default_value_t = 1000000.0)]
+        tkfdp_pair_cache_max: f64,
+        /// With --sample-tkfdp: DP-6b annealed column-changing repair rungs (EXPERIMENTAL; not ported — refused if >0).
+        #[arg(long = "tkfdp-anneal-rungs", default_value_t = 0)]
+        tkfdp_anneal_rungs: i64,
+        /// With --sample-tkfdp: S-1 pinned-pair realign co-sampling (not ported — refused).
+        #[arg(long = "tkfdp-realign", default_value_t = false)]
+        tkfdp_realign: bool,
+        /// With --sample-tkfdp: TKF-DP topology co-sampling weight (not ported — refused if >0).
+        #[arg(long = "weight-tkfdp-topology", default_value_t = 0.0)]
+        weight_tkfdp_topology: f64,
         /// Electric Monk / fixed-alignment mode: turn the indel model OFF (logIndel ≡ 0, gaps = missing data),
         /// pure Felsenstein substitution over the fixed columns.  Disables the realigning moves
         /// (alignBranch/Node/Subtree + reattachMtm); KEEPS pruneGraft (non-realigning SPR) + branch-length +
@@ -1465,11 +1506,35 @@ fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f6
                     let (a, q, pi, l, m, r) = evolmoves::io::load_model_dense_json(&text)?;
                     return Ok((a, q, pi, Some((l, m, r))));
                 }
+                // A C-MIXTURE model file (has a `mixture` array) ALSO carries its own TKF92 indel rates
+                // (`insrate`/`delrate`/`insextprob`/`delextprob`) — TS `build-run.ts loadModel` reads them for
+                // EVERY model file, including profile mixtures.  Mirror that EXACTLY (λ=insrate??0.01,
+                // μ=delrate??λ·1.1 with the λ≥μ→μ=λ·1.1 guard, r=insextprob??delextprob??0.5) so a
+                // `--sample-tkfdp`/`--sample-cmixture`/plain `-m <C-mixture>` run uses the model's indel rates,
+                // not the modelless default (the lg-c10 default-vs-model gap was a ~0.95-nat logIndel divergence).
+                if v.get("mixture").map(|m| m.is_array()).unwrap_or(false) {
+                    let (a, q, pi) = model_spec(name)?;
+                    return Ok((a, q, pi, Some(read_model_indel_fields(&v))));
+                }
             }
         }
     }
     let (a, q, pi) = model_spec(name)?;
     Ok((a, q, pi, None))
+}
+
+/// Port of TS `build-run.ts loadModel`'s indel-rate parse (lines 179–192): `λ=insrate??0.01`,
+/// `μ=delrate??λ·1.1`, `r=insextprob??delextprob??0.5`, then the strict-`λ<μ` guard (`λ≥μ ⇒ μ=λ·1.1`).
+fn read_model_indel_fields(v: &serde_json::Value) -> (f64, f64, f64) {
+    let lambda = v.get("insrate").and_then(|x| x.as_f64()).unwrap_or(0.01);
+    let mut mu = v.get("delrate").and_then(|x| x.as_f64()).unwrap_or(lambda * 1.1);
+    let r = v.get("insextprob").and_then(|x| x.as_f64())
+        .or_else(|| v.get("delextprob").and_then(|x| x.as_f64()))
+        .unwrap_or(0.5);
+    if lambda >= mu {
+        mu = lambda * 1.1;
+    }
+    (lambda, mu, r)
 }
 
 // ─── A3: the modelless `--alphabet` path (port of TS `buildModellessParams`, build-run.ts:225) ──────────
@@ -2128,6 +2193,9 @@ fn dispatch(cli: Cli) {
             weight_partition_rate, weight_partition_freq, weight_partition_exch,
             sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho,
             sample_cmixture, weight_cmixture_weights, weight_cmixture_profiles, weight_cmixture_exch, no_cmixture_normalize,
+            sample_tkfdp, weight_tkfdp_reassign, weight_tkfdp_potts, tkfdp_sigma_h, tkfdp_reassign_subsample,
+            tkfdp_alphaz, sample_tkfdp_alphaz, weight_tkfdp_alphaz, tkfdp_pair_cache_max, tkfdp_anneal_rungs,
+            tkfdp_realign, weight_tkfdp_topology,
             electric_monk,
             mixfrag, sample_mixfrag,
             mixdom, sample_mixdom,
@@ -2190,7 +2258,9 @@ fn dispatch(cli: Cli) {
             // native `mcmc` BioNJ-warm-starts a tree from the aligned rows, port of TS historyFromTreelessInput).
             let (newick_opt, rows) = evolmoves::io::parse_stockholm_min_opt(&text).unwrap_or_else(|e| die(e));
             // loadModel (TS build-run.ts): a dense model FILE carries its own indel rates (λ/μ/r) + a #163
-            // unit-rate-rescaled Q; `model_indel` is Some for such a file, None for built-in / codon / C-mixture.
+            // unit-rate-rescaled Q; `model_indel` is Some for a dense single-char FILE or a C-mixture FILE
+            // (both carry insrate/delrate/insextprob — read via read_model_indel_fields), None for a built-in
+            // NAME / codon file (codon-file-rates is a named deferral).
             // A3 modelless path (port of TS buildModellessParams): `--alphabet <spec>` with `-m` NOT an explicit
             // FILE routes to the auto-picked built-in matrix + modelless indel {0.01,0.011,0.5} (TS precedence:
             // a `-m` FILE wins; otherwise `--alphabet` wins over a `-m` built-in NAME).
@@ -2334,6 +2404,7 @@ fn dispatch(cli: Cli) {
                 let mut c = ActiveComposition::default();
                 if gtr { c.sub_owners.push("--gtr"); }
                 if sample_cmixture { c.sub_owners.push("--sample-cmixture"); }
+                if sample_tkfdp { c.sub_owners.push("--sample-tkfdp"); }
                 if sample_gy_omega { c.sub_owners.push("--sample-gy-omega"); }
                 if sample_site_omega { c.sub_owners.push("--sample-site-omega"); }
                 if sample_raser { c.sub_owners.push("--sample-raser"); }
@@ -2379,7 +2450,7 @@ fn dispatch(cli: Cli) {
             // aug_dim=A).  A rate mixture (+Γ/+I) or any multi-class substitution owner needs the C·A
             // expansion (a named follow-up), so refuse the compose rather than silently mis-light the peel.
             // (Base model + --gtr are single-class ⇒ allowed — the common fixed-alignment case.)
-            if electric_monk && (has_gamma || invariable || sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom) {
+            if electric_monk && (has_gamma || invariable || sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom) {
                 die("--electric-monk gaps-as-missing composes with a SINGLE-CLASS substitution model only (base / --gtr) in the native binary; --gamma / --invariable / the per-column & profile-mixture owners need the C·A wildcard expansion (deferred-by-name).".into());
             }
             // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
@@ -2628,7 +2699,86 @@ fn dispatch(cli: Cli) {
                     normalize: !no_cmixture_normalize, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
                     w_weight: weight_cmixture_weights, w_profile: weight_cmixture_profiles, w_exch: weight_cmixture_exch,
                     profile_k: 4, profile_s: 80.0, exch_k: 8,
+                    class_q: Vec::new(), // --sample-cmixture RESAMPLES freq/exch ⇒ rebuild each Q (both tiers round-trip)
                 })
+            } else {
+                None
+            };
+            // cap-2 TKF-DP (--sample-tkfdp, \secref{tkfdp}): reuse the C-mixture loader for the base profile
+            // vocabulary, serialize it as the `cmixture_json` field with the cmixture MOVE weights ZEROED (no
+            // cmixture move runs under TKF-DP; only the column-reassign / Potts-slide / α_z ops do).  Seed the
+            // shared Potts H from the bundled trained K_c8 default when the C-mixture alphabet is the 20 amino
+            // acids (kDp==20, matching TS run-analysis.ts), else the all-zero factorable-null point.  The initial
+            // partition is EMPTY (all singletons, column-crp.ts sampleInitial).  Owns the substitution factor.
+            // The realign / topology / anneal co-sampling hooks are NOT ported (cap-2 FIXED-alignment is the
+            // scope; the cap>2 dynfield is a separate, deliberately-unported model) ⇒ refuse them by name.
+            let _ = tkfdp_pair_cache_max; // RAM-only memo ceiling (correctness-neutral); not an engine field.
+            let tkfdp_json: Option<String> = if sample_tkfdp {
+                if tkfdp_realign {
+                    die("--tkfdp-realign (S-1 pinned-pair realign co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is cap-2 FIXED-alignment".into());
+                }
+                if weight_tkfdp_topology > 0.0 {
+                    die("--weight-tkfdp-topology (TKF-DP topology co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is FIXED-topology".into());
+                }
+                if tkfdp_anneal_rungs > 0 {
+                    die("--tkfdp-anneal-rungs (DP-6b annealed column-changing repair) is not ported to the native binary (deferred-by-name)".into());
+                }
+                let m = load_cmixture_model_file(&model).unwrap_or_else(|e| {
+                    die(format!("--sample-tkfdp requires a profile-mixture model (-m lg-c10.json etc.): {e}"))
+                });
+                let k_dp = m.a;
+                // LOADED raw per-class Q (row-major), bit-matching TS's `blockyRateMatrixFromJSON` →
+                // `denseRateMatrixFromJSON(subrate)` `getClassDense(c)`.  TS's tkfdp term scores with the LOADED
+                // raw Q directly; the extract→`build_gtr_q` round-trip is ~1e-15 off for empirical mixtures
+                // (lg-c10), which accumulates to a branch-length accept flip.  Pass the loaded Q so the engine
+                // (via `CMixtureResident::class_q_raw`) scores exactly as TS does.
+                let class_q_raw: Vec<Vec<f64>> = {
+                    let model_text = fs::read_to_string(&model).unwrap_or_else(|e| die(format!("read -m {model}: {e}")));
+                    let mv: serde_json::Value = serde_json::from_str(&model_text).unwrap_or_else(|e| die(format!("parse -m {model}: {e}")));
+                    let alphabet_field = mv.get("alphabet").cloned().unwrap_or(serde_json::Value::Null);
+                    let mixture = mv.get("mixture").and_then(|x| x.as_array()).cloned()
+                        .unwrap_or_else(|| die(format!("-m {model}: --sample-tkfdp needs a profile-mixture model with a 'mixture' array")));
+                    mixture.iter().map(|comp| {
+                        let per_class = serde_json::json!({ "alphabet": alphabet_field, "subrate": comp.get("subrate").cloned(), "rootprob": comp.get("rootprob").cloned() });
+                        let (_a, q, _pi, _l, _mu, _r) = evolmoves::io::load_model_dense_json(&per_class.to_string())
+                            .unwrap_or_else(|e| die(format!("-m {model} per-class dense: {e}")));
+                        q
+                    }).collect()
+                };
+                let cmix_wire = CMixtureWire {
+                    weights: m.weights, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
+                    normalize: true, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+                    w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, profile_k: 4, profile_s: 80.0, exch_k: 8,
+                    class_q: class_q_raw,
+                };
+                let cmixture_json = serde_json::to_string(&cmix_wire).expect("serialize cmixture wire for tkfdp");
+                let potts_slot: Vec<f64> = if k_dp == 20 {
+                    evolmoves::engine::potts_to_slot(&evolmoves::engine::POTTS_KC8_H, 20)
+                } else {
+                    vec![0.0; k_dp * (k_dp + 1) / 2]
+                };
+                let leaf_names: Vec<(i64, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as i64, n.clone())).collect();
+                // alphaZWeight = sampleAlphaZ ? weightTkfdpAlphaz : 0 (both the slice SELECTION weight AND the
+                // alphaz_weight prior gate — build_tkfdp_resident copies them separately but the TS path = equal).
+                let alphaz_w = if sample_tkfdp_alphaz { weight_tkfdp_alphaz } else { 0.0 };
+                // cmixture_json rides as a JSON STRING field (serde escapes it); the engine's X5TkfDp parser does
+                // parse_cmixture_json on it.  partition=[] (empty = all singletons).
+                Some(serde_json::json!({
+                    "cmixture_json": cmixture_json,
+                    "partition": serde_json::Value::Array(Vec::new()),
+                    "potts_slot": potts_slot,
+                    "alpha_z": tkfdp_alphaz,
+                    "sigma_h": tkfdp_sigma_h,
+                    "subsample_fraction": tkfdp_reassign_subsample,
+                    "alphaz_weight": alphaz_w,
+                    "alphaz_shape": 1.0,
+                    "alphaz_rate": 1.0,
+                    "leaf_names": leaf_names,
+                    "w_reassign": weight_tkfdp_reassign,
+                    "w_potts": weight_tkfdp_potts,
+                    "w_alphaz": alphaz_w,
+                }).to_string())
             } else {
                 None
             };
@@ -3126,7 +3276,7 @@ fn dispatch(cli: Cli) {
             }
             // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
             // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
-            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite;
+            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite || sample_tkfdp;
             // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
             // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
             // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
@@ -3166,7 +3316,7 @@ fn dispatch(cli: Cli) {
             // (align) moves.  branch-ω + CAT keep alignment.
             // S34 RASER per-site: FIXED-alignment (column-keyed z) AND fixed-topology ⇒ zeroes all alignment +
             // topology + sliceBranch (= TS FIXED_ALIGNMENT_DISABLED_MOVES), keeps treeScale/branchSlide + its Gibbs.
-            let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite;
+            let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite || sample_tkfdp;
             let (eff_align_branch, eff_align_node, eff_align_subtree) = if fixed_alignment {
                 if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
                     eprintln!("note: --branch-site-omega / --partition / --electric-monk disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
@@ -3225,6 +3375,7 @@ fn dispatch(cli: Cli) {
                 mixfrag: mixfrag_wire,
                 mixdom_term: mixdom_wire,
                 site_nu: site_nu_wire, // S34 RASER per-site
+                tkfdp_json, // S32 cap-2 TKF-DP coevolution
                 trait_json,
                 mode2_json,
                 // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).

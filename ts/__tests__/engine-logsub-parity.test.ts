@@ -5,7 +5,11 @@
  * to ~1e-9.  This is the first step of moving the engine (not just the leaf kernels) into Rust so a
  * whole likelihood/move crosses the WASM boundary once.  Requires the WASM kernel.
  */
-import { parseTreeAndMSA, History, BuildMSA } from '../history';
+import { parseTreeAndMSA, History, BuildMSA, parseStockholm } from '../history';
+import * as fsDiag from 'fs';
+import { blockyRateMatrixFromJSON } from '../submat';
+import { getDefaultPottsModel } from '../io/potts-model';
+import { mixtureParamsFromRateMatrix } from '../substmodels/cmixture';
 import { ColumnResidues } from '../msa';
 import { parseBranch, GetTreeNodes, makeBranchKey, degree, canonicalRoot, Children, isMonophyletic } from '../tree';
 import { monophylyConstraintTerm } from '../timetree/monophyly';
@@ -45,7 +49,7 @@ import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { buildRate4SiteConfig, rate4SitePosterior } from '../substmodels/rate4site';
 import { ancestralSequencesTerm, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND, drawAncestralSeqs } from '../ancestral-sampling';
 import { columnCRPCap2Prior } from '../cluster/column-crp';
-import { buildClusterContext, pairClusterId, pottsToSlot } from '../cluster/cluster-likelihood';
+import { pairClusterId, pottsToSlot } from '../cluster/cluster-likelihood';
 import { setPairWasmDisabled } from '../wasm/felsenstein-paired-wasm';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
@@ -14471,6 +14475,203 @@ describe('P2 §A0-MutSel-a — Rust engine_mutsel_logsub == TS mutSel subOverrid
 });
 
 // ============================================================================
+// §A1-TkfDp-f — FULL COMBO from an EMPTY partition (the real `--sample-tkfdp` config): treeScale +
+// branchSlide + reassign(w=1) + pottsSlide(w=1), N=80, partition starts empty (all singletons).  The -b/-c/-d
+// gates each isolate ONE op with a FIXED pre-seeded partition; this exercises the UNtested interaction — all
+// ops active while the partition is built from scratch by reassign.  Reports the FIRST divergent iter + move
+// + logHR delta (diag — localizes the native-CLI S32 divergence seen at N>40).
+describe('P2 §A1-TkfDp-f — FULL combo (empty partition, treeScale+branchSlide+reassign+potts) == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM unavailable', () => {}); return; }
+  const SEED = 71113, N = 80;
+  const DNA = ['A', 'C', 'G', 'T'];
+  const EXCH = [0.3, 0.5, 0.2, 0.25, 0.45, 0.35];
+  const FREQ0 = [0.30, 0.20, 0.25, 0.25], FREQ1 = [0.18, 0.32, 0.28, 0.22], WTS = [0.4, 0.6];
+  const ALPHAZ = 1.3, SIGMA_H = 0.9;
+  const Hmat = [[0.2, -0.3, 0.1, 0.0], [-0.3, 0.4, -0.1, 0.2], [0.1, -0.1, 0.3, -0.2], [0.0, 0.2, -0.2, 0.15]];
+  const cmixJson = JSON.stringify({ weights: WTS, frequencies: [FREQ0, FREQ1], exchangeabilities: EXCH, normalize: true, a: 4, alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 2, profile_s: 2, exch_k: 1 });
+  test('DNA-6 full combo bit-identical (localize first divergence)', async () => {
+    const h0 = parseTreeAndMSA('(((A:0.4,B:0.4)P:0.3,C:0.6)U:0.3,((D:0.5,E:0.5)Q:0.3,F:0.7)V:0.3)R;', new Map([['A', 'ACGTAC'], ['B', 'ACCTAG'], ['C', 'ACGTAC'], ['D', 'AGGTAC'], ['E', 'ACGTCC'], ['F', 'ACGTAT'], ['P', '******'], ['Q', '******'], ['U', '******'], ['V', '******'], ['R', '******']]), DNA, '-', undefined).history;
+    const dense = new DenseRateMatrix(createDummyAlphabetMapping(DNA), FREQ0);
+    const sub = mixtureRateMatrixFromSlots(WTS, [...FREQ0, ...FREQ1], EXCH, dense, true);
+    const base: TKF92Params = { sub, indel: INDEL };
+    const leafNames: [number, string][] = [...(h0.nodeName?.nodeToName ?? new Map())].map(([n, nm]) => [n as number, nm as string]);
+    // EMPTY partition pre-seeded (all singletons) + potts/alphaZ seeded — EXACTLY the native x5 tkfdp shape.
+    const term = columnCRPCap2Prior(base, { initH: Hmat, alphaZ: ALPHAZ, sigmaH: SIGMA_H, reassignWeight: 1, reassignSubsample: 0.01, pottsSlideWeight: 1 });
+    const slots = new Map<string, StateSlot>([
+      ['column.partition', { kind: 'StringMap', value: new Map<string, string>() }],
+      ['cluster.pottsMatrix', { kind: 'RealArray', value: pottsToSlot(Hmat) }],
+      ['cluster.alphaZ', { kind: 'RealArray', value: [ALPHAZ] }],
+    ]);
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base, betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      moveWeights: { treeScale: 1, branchSlide: 1, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, nni: 0, nniAlign: 0, reattachMtm: 0 } as Record<string, number>,
+      resumeExtra: slots, priorTerms: [term],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _it: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const { q, pi } = qFlatAndPi(sub.getRepresentativeDense());
+    const x5Json = JSON.stringify({ tkfdp: { cmixture_json: cmixJson, partition: [], potts_slot: pottsToSlot(Hmat), alpha_z: ALPHAZ, sigma_h: SIGMA_H, subsample_fraction: 0.01, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames, w_reassign: 1, w_potts: 1, w_alphaz: 0 } });
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let firstDiv = -1;
+    for (let i = 0; i < N; i++) {
+      const em = mtName(out.trace[i].move_type), tm = rec[i].moveType;
+      const accDiff = out.trace[i].accepted !== rec[i].accepted;
+      const hrDiff = (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) ? Math.abs(out.trace[i].log_hr - rec[i].logHR) : (Number.isFinite(out.trace[i].log_hr) === Number.isFinite(rec[i].logHR) ? 0 : Infinity);
+      if (em !== tm || accDiff || hrDiff > 0) {
+        // eslint-disable-next-line no-console
+        console.log(`[tkfdp-f] FIRST DIVERGENCE @iter ${i}: move eng=${em}/ts=${tm} acc eng=${out.trace[i].accepted}/ts=${rec[i].accepted} hrΔ=${hrDiff.toExponential(3)} (eng_hr=${out.trace[i].log_hr} ts_hr=${rec[i].logHR})`);
+        firstDiv = i; break;
+      }
+    }
+    // eslint-disable-next-line no-console
+    if (firstDiv < 0) console.log('[tkfdp-f] NO divergence across all 80 iters (bit-identical)');
+    expect(firstDiv).toBe(-1);
+  });
+});
+
+// §A1-TkfDp-g — DIAG: reproduce the native-CLI `--sample-tkfdp -m lg-c10.json` config (10-class profile
+// mixture + the bundled K_c8 Potts asset + a PROPER aligned 4-leaf fixture = 10 same-presence columns) in
+// WASM engine_move_chain vs runMCMC, full combo, N=80.  Localizes the first divergent iter+move for the
+// native-CLI S32 investigation (the native run_mcmc_native path shares EngineState::step with this).
+describe('P2 §A1-TkfDp-g — DIAG lg-c10 sub_logl value probe (isolate the k=20 10-class ULP)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_tkfdp_sub_logl?: (...a: unknown[]) => number } | null;
+  if (!mod || typeof mod.engine_tkfdp_sub_logl !== 'function') { test.skip('WASM unavailable', () => {}); return; }
+  const ALPHAZ = 1.0, SIGMA_H = 1.0;
+  // DIAG: feed the engine export a cmixture_json built from the LOADED sub (getEqmProbs + the per-class
+  // `class_q` = `getClassDense` matrix), so the engine scores with the exact loaded Q TS's term uses.
+  // Singleton Δ isolates fSub (pSmarg / getClassWeight / 10-class logSumExp); paired Δ adds fCoupExcess
+  // (pPmarg over 100 class-pairs) — pinpointing which component carries the lg-c10 ~1e-15.
+  test('lg-c10 singleton + paired sub_logl (target, PARTIAL kernel): engine vs TS Δ', async () => {
+    const lgPath = require('path').join(__dirname, '__data__', 'lg-c10.json');
+    const sub = blockyRateMatrixFromJSON(JSON.parse(fsDiag.readFileSync(lgPath, 'utf-8')));
+    const alph = 'arndcqeghilkmfpstwyv'.split('');
+    const stk = `# STOCKHOLM 1.0\n#=GF NH ((A:0.3,B:0.4)X:0.2,(C:0.5,D:0.6)Y:0.25)Z;\nA arndcqeghi\nB arldcqeghi\nC arndcpeghi\nD arndcqeqhi\nX **********\nY **********\nZ **********\n//\n`;
+    const h0 = parseStockholm(stk, alph, '-').history;
+    const base: TKF92Params = { sub, indel: INDEL };
+    const leafNames: [number, string][] = [...(h0.nodeName?.nodeToName ?? new Map())].map(([n, nm]) => [n as number, nm as string]);
+    const H20 = getDefaultPottsModel().H;
+    const C = sub.getNumClasses(), A = sub.getClassDense(0).getSize();
+    const weights = Array.from({ length: C }, (_u, c) => sub.getClassWeight(c));
+    const frequencies = Array.from({ length: C }, (_u, c) => [...sub.getClassDense(c).getEqmProbs()]);
+    const classQ = Array.from({ length: C }, (_u, c) => { const mtx = sub.getClassDense(c).getMatrix(); const q: number[] = []; for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) q.push(mtx.get([i, j]) as number); return q; });
+    const exch0 = gtrParamsFromRateMatrix(sub.getClassDense(0)).exchangeabilities;
+    const cmixJson = JSON.stringify({ weights, frequencies, exchangeabilities: exch0, class_q: classQ, normalize: true, a: A, alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 4, profile_s: 80, exch_k: 8 });
+    const term = columnCRPCap2Prior(base, { initH: H20, alphaZ: ALPHAZ, sigmaH: SIGMA_H });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const subOv = (term as any).likelihoodFactorOverrides.get('substitution-felsenstein');
+    const ctx = buildClusterContext(h0);
+    const h0key = ctx.colHash.get(ctx.msa[0])!, h1key = ctx.colHash.get(ctx.msa[1])!;
+    const cid = pairClusterId(h0key, h1key);
+    const pairP = new Map<string, string>([[h0key, cid], [h1key, cid]]);
+    const singP = new Map<string, string>();
+    const hj = serializeHistory(h0);
+    const mkT = (p: Map<string, string>) => JSON.stringify({ partition: [...p.entries()], potts_slot: pottsToSlot(H20), alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames });
+    const tsX = (p: Map<string, string>) => new Map<string, StateSlot>([
+      ['column.partition', { kind: 'StringMap', value: p }],
+      ['cluster.pottsMatrix', { kind: 'RealArray', value: pottsToSlot(H20) }],
+      ['cluster.alphaZ', { kind: 'RealArray', value: [ALPHAZ] }],
+    ]);
+    const engS = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkT(singP));
+    const tsS = await subOv(h0, base, tsX(singP));
+    const engP = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkT(pairP));
+    const tsP = await subOv(h0, base, tsX(pairP));
+    // eslint-disable-next-line no-console
+    console.log(`[tkfdp-g lg-c10] singleton Δ=${Math.abs(engS - tsS).toExponential(3)} (eng=${engS} ts=${tsS})`);
+    // eslint-disable-next-line no-console
+    console.log(`[tkfdp-g lg-c10] paired    Δ=${Math.abs(engP - tsP).toExponential(3)} (eng=${engP} ts=${tsP})`);
+    expect(Math.abs(engS - tsS)).toBe(0);  // fSub = Σ pSmarg (getClassWeight + per-column mixture logSumExp)
+    expect(Math.abs(engP - tsP)).toBe(0);  // + fCoupExcess = pPmarg (PARTIAL kernel) on a same-presence pair
+  });
+
+  // SCALED-bl probe: confirm the tkfdp SUBSTITUTION factor is bit-identical across branch-length regimes.
+  // Test singleton + pair at ×3 bls to split fSub (probspace P0.1 seam) vs fCoupExcess (pair 400-state exp).
+  test('lg-c10 sub_logl at SCALED (×3) bls — isolate bl-amplified fSub vs fCoupExcess', async () => {
+    const sub = blockyRateMatrixFromJSON(JSON.parse(fsDiag.readFileSync(require('path').join(__dirname, '__data__', 'lg-c10.json'), 'utf-8')));
+    const alph = 'arndcqeghilkmfpstwyv'.split('');
+    const stk = `# STOCKHOLM 1.0\n#=GF NH ((A:0.9,B:1.2)X:0.6,(C:1.5,D:1.8)Y:0.75)Z;\nA arndcqeghi\nB arldcqeghi\nC arndcpeghi\nD arndcqeqhi\nX **********\nY **********\nZ **********\n//\n`;
+    const h0 = parseStockholm(stk, alph, '-').history;
+    const base: TKF92Params = { sub, indel: INDEL };
+    const leafNames: [number, string][] = [...(h0.nodeName?.nodeToName ?? new Map())].map(([n, nm]) => [n as number, nm as string]);
+    const H20 = getDefaultPottsModel().H;
+    const C = sub.getNumClasses(), A = sub.getClassDense(0).getSize();
+    const weights = Array.from({ length: C }, (_u, c) => sub.getClassWeight(c));
+    const frequencies = Array.from({ length: C }, (_u, c) => [...sub.getClassDense(c).getEqmProbs()]);
+    const classQ = Array.from({ length: C }, (_u, c) => { const mtx = sub.getClassDense(c).getMatrix(); const q: number[] = []; for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) q.push(mtx.get([i, j]) as number); return q; });
+    const exch0 = gtrParamsFromRateMatrix(sub.getClassDense(0)).exchangeabilities;
+    const cmixJson = JSON.stringify({ weights, frequencies, exchangeabilities: exch0, class_q: classQ, normalize: true, a: A, alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 4, profile_s: 80, exch_k: 8 });
+    const term = columnCRPCap2Prior(base, { initH: H20, alphaZ: ALPHAZ, sigmaH: SIGMA_H });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const subOv = (term as any).likelihoodFactorOverrides.get('substitution-felsenstein');
+    const ctx = buildClusterContext(h0);
+    const h0key = ctx.colHash.get(ctx.msa[0])!, h1key = ctx.colHash.get(ctx.msa[1])!;
+    const pairP = new Map<string, string>([[h0key, pairClusterId(h0key, h1key)], [h1key, pairClusterId(h0key, h1key)]]);
+    const singP = new Map<string, string>();
+    const hj = serializeHistory(h0);
+    const mkT = (p: Map<string, string>) => JSON.stringify({ partition: [...p.entries()], potts_slot: pottsToSlot(H20), alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames });
+    const tsX = (p: Map<string, string>) => new Map<string, StateSlot>([['column.partition', { kind: 'StringMap', value: p }], ['cluster.pottsMatrix', { kind: 'RealArray', value: pottsToSlot(H20) }], ['cluster.alphaZ', { kind: 'RealArray', value: [ALPHAZ] }]]);
+    const dS = Math.abs(mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkT(singP)) - await subOv(h0, base, tsX(singP)));
+    const dP = Math.abs(mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkT(pairP)) - await subOv(h0, base, tsX(pairP)));
+    // eslint-disable-next-line no-console
+    console.log(`[tkfdp-g SCALED ×3] singleton Δ=${dS.toExponential(3)} paired Δ=${dP.toExponential(3)}`);
+    expect(dS).toBe(0);
+    expect(dP).toBe(0);
+  });
+  // VARIABLE-column pairs: cols 0,1 are CONSTANT ('a','r' at every leaf) ⇒ a trivial 1-state pair peel that
+  // CANNOT expose a multi-state CLV-combine ULP.  The iter-5 reassign-formed pair almost certainly couples a
+  // VARIABLE column (col2 n/l, col5 q/p, col7 g/q).  Sweep several pairs incl. variable×variable at ×3 bls.
+  test('lg-c10 sub_logl on VARIABLE column-pairs (×3 bls) — pinpoint the multi-state CLV-combine ULP', async () => {
+    const sub = blockyRateMatrixFromJSON(JSON.parse(fsDiag.readFileSync(require('path').join(__dirname, '__data__', 'lg-c10.json'), 'utf-8')));
+    const alph = 'arndcqeghilkmfpstwyv'.split('');
+    const stk = `# STOCKHOLM 1.0\n#=GF NH ((A:0.9,B:1.2)X:0.6,(C:1.5,D:1.8)Y:0.75)Z;\nA arndcqeghi\nB arldcqeghi\nC arndcpeghi\nD arndcqeqhi\nX **********\nY **********\nZ **********\n//\n`;
+    const h0 = parseStockholm(stk, alph, '-').history;
+    const base: TKF92Params = { sub, indel: INDEL };
+    const leafNames: [number, string][] = [...(h0.nodeName?.nodeToName ?? new Map())].map(([n, nm]) => [n as number, nm as string]);
+    const H20 = getDefaultPottsModel().H;
+    const C = sub.getNumClasses(), A = sub.getClassDense(0).getSize();
+    const weights = Array.from({ length: C }, (_u, c) => sub.getClassWeight(c));
+    const frequencies = Array.from({ length: C }, (_u, c) => [...sub.getClassDense(c).getEqmProbs()]);
+    const classQ = Array.from({ length: C }, (_u, c) => { const mtx = sub.getClassDense(c).getMatrix(); const q: number[] = []; for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) q.push(mtx.get([i, j]) as number); return q; });
+    const exch0 = gtrParamsFromRateMatrix(sub.getClassDense(0)).exchangeabilities;
+    const cmixJson = JSON.stringify({ weights, frequencies, exchangeabilities: exch0, class_q: classQ, normalize: true, a: A, alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 4, profile_s: 80, exch_k: 8 });
+    const term = columnCRPCap2Prior(base, { initH: H20, alphaZ: ALPHAZ, sigmaH: SIGMA_H });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const subOv = (term as any).likelihoodFactorOverrides.get('substitution-felsenstein');
+    const ctx = buildClusterContext(h0);
+    const colKey = (c: number) => ctx.colHash.get(ctx.msa[c])!;
+    const hj = serializeHistory(h0);
+    const mkT = (p: Map<string, string>) => JSON.stringify({ partition: [...p.entries()], potts_slot: pottsToSlot(H20), alpha_z: ALPHAZ, sigma_h: SIGMA_H, alphaz_weight: 0, alphaz_shape: 1, alphaz_rate: 1, leaf_names: leafNames });
+    const tsX = (p: Map<string, string>) => new Map<string, StateSlot>([['column.partition', { kind: 'StringMap', value: p }], ['cluster.pottsMatrix', { kind: 'RealArray', value: pottsToSlot(H20) }], ['cluster.alphaZ', { kind: 'RealArray', value: [ALPHAZ] }]]);
+    // (a,b) column pairs — variable cols = 2 (n/l), 5 (q/p), 7 (g/q)
+    const pairs: [number, number][] = [[2, 7]];
+    let worst = 0; let worstPair: [number, number] = [0, 0];
+    for (const [a, b] of pairs) {
+      const ka = colKey(a), kb = colKey(b);
+      const cid = pairClusterId(ka, kb);
+      const p = new Map<string, string>([[ka, cid], [kb, cid]]);
+      const eng = mod.engine_tkfdp_sub_logl!(hj, cmixJson, mkT(p));
+      const ts = await subOv(h0, base, tsX(p));
+      const d = Math.abs(eng - ts);
+      // eslint-disable-next-line no-console
+      console.log(`[tkfdp-g VARPAIR (${a},${b})] Δ=${d.toExponential(3)} (eng=${eng} ts=${ts})`);
+      if (d > worst) { worst = d; worstPair = [a, b]; }
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[tkfdp-g VARPAIR] worst Δ=${worst.toExponential(3)} at pair (${worstPair[0]},${worstPair[1]})`);
+    expect(worst).toBe(0);
+  });
+  // NB (2026-10-20): the lg-c10 native-CLI divergence was NOT a sub ULP — it was the native binary ignoring
+  // the C-mixture model file's own indel rates (insrate/delrate/insextprob) and falling back to the modelless
+  // default (~0.95-nat logIndel gap).  Fixed in main.rs `resolve_model_with_rates` (read_model_indel_fields);
+  // the authoritative end-to-end gate is now native-cli-tkfdp.test.ts (native binary == TS CLI byte-for-byte).
+  // A prior engine_move_chain-vs-runMCMC chain scaffold fed the SAME (default) indel to both sides, so it
+  // could never surface the binary's model-indel read bug — removed as misleading.
+  // doc/findings/rust-port-tkfdp-lgc10-canary-2026-10-20.md.
+});
+
 // §A0 (MutSel) Inc-b — CHAIN gate: MutSel fitness/κ sampling == real runMCMC, BIT-for-BIT.
 // Covers fitnessMode aa (default ref 'A' AND a non-default ref 'M' — exercising the free-index ORDER the
 // fitnessSlide's random-index-pick reads) + fitnessMode codon (60-free FMutSel), each with a NON-uniform
