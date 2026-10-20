@@ -41,6 +41,13 @@ rustc-hash   = "2.0"
 # so the accept test can't amplify a last-ULP native-vs-wasm divergence into a structural flip.  See
 # `src/detm.rs` + `doc/plans/rust-port.md` §6/§16/§17.
 libm         = "0.2"
+# `wide`: stable portable SIMD (f64x4 → AVX on x86-64, simd128/scalar on wasm32).  LOAD-BEARING for
+# native⇔wasm bit-identity of matrix multiply — nalgebra's `*` dispatches the `matrixmultiply` crate's
+# AVX/blocked kernel on native but a scalar kernel on wasm32, a DIFFERENT accumulation order that diverges
+# ~1 ULP on exp(Q·t) for every protein/codon/mixture model (#132).  `detgemm` (src/detgemm.rs) does the
+# reversible-exp matmul with f64x4 lanes + a FIXED horizontal-combine order (no `reduce_add`/`mul_add` ⇒ no
+# target-specific reduction, no FMA), so the IEEE op sequence is identical on both targets BY CONSTRUCTION.
+wide         = "0.7"
 # `gpu` feature — wgpu's spec moves; pin a known-good version per
 # webgpu-port.md §9.3.
 wgpu      = { version = "22.1", optional = true }

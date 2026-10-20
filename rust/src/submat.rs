@@ -86,6 +86,14 @@ impl RateMatrix for DenseRateMatrix {
     fn exp(&self, time: Real) -> DMatrix<Real> {
         // exp(Q · t).  nalgebra's MATRIX exp() (Padé + scaling/squaring) — a matrix method,
         // NOT the scalar transcendental, so it is deliberately NOT routed through detm.
+        //
+        // ⚠ LATENT NATIVE⇔WASM FOOTGUN (#133): nalgebra's matrix `.exp()` does scaling/squaring whose
+        // internal `DMatrix*DMatrix` products dispatch the `matrixmultiply` crate (AVX/blocked on native
+        // x86-64, scalar on wasm32) — the exact #132 divergence class, ~1 ULP for n≥20.  It is currently
+        // reachable ONLY from #[cfg(test)] helpers (submat.rs tests + felsenstein_paired.rs:627), so it is
+        // NOT in any scoring path.  MUST NOT be wired into a scoring path — use `crate::matexp::ReversibleExp`
+        // (reversible → eigensolve + deterministic detgemm) or `crate::matexp_pade::expm_pade13` (shared,
+        // bit-identical by construction) instead.  (Audit: native-wasm-determinism, 2026-10-20.)
         (&self.matrix * time).exp()
     }
 

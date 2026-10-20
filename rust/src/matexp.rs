@@ -111,7 +111,33 @@ impl ReversibleExp {
             }
         }
         // P_sym = W · Uᵀ = U exp(Λt) Uᵀ; then de-symmetrise by D^{∓½}.
-        let p_sym = &w * self.u.transpose();
+        //
+        // EXEC-MODE SWITCH (#132/#133): nalgebra's `*` dispatches the `matrixmultiply` crate's AVX/blocked
+        // kernel on native x86-64 vs a scalar kernel on wasm32 — a DIFFERENT accumulation order ⇒ `exp(Q·t)`
+        // diverges ~1 ULP native-vs-wasm for every protein/codon/mixture model (n≥20), which breaks the
+        // LEDGER's audit-tier reproducibility.  So the matmul is switchable, exactly like the GPU tier (fast
+        // but non-reproducible / ledger-unsafe):
+        //   • Reproducible (default) → [`crate::detgemm`]: `wide::f64x4` lanes + a FIXED horizontal-combine
+        //     (no FMA, no `reduce_add`) ⇒ identical IEEE op sequence on native and wasm BY CONSTRUCTION
+        //     (validated: `detgemm_fingerprint` native == wasm for n ∈ {4,20,61,200,400}).
+        //   • Fast → nalgebra BLAS: native-only speed, NOT wasm-bit-identical (ledger-unsafe).
+        // Flipped per run via `crate::detgemm::set_reproducible` (the native CLI's `--fast` / `--reproducible`).
+        let p_sym = if crate::detgemm::is_reproducible() {
+            // Row-major copies (nalgebra DMatrix is column-major) → detgemm.
+            let mut w_rm = vec![0.0f64; n * n];
+            let mut u_rm = vec![0.0f64; n * n];
+            for r in 0..n {
+                for k in 0..n {
+                    w_rm[r * n + k] = w[(r, k)];
+                    u_rm[r * n + k] = self.u[(r, k)];
+                }
+            }
+            let mut psym_rm = vec![0.0f64; n * n];
+            crate::detgemm::matmul_abt_rowmajor(&w_rm, &u_rm, n, &mut psym_rm);
+            DMatrix::<Real>::from_row_slice(n, n, &psym_rm)
+        } else {
+            &w * self.u.transpose()
+        };
         let mut p = DMatrix::<Real>::zeros(n, n);
         for i in 0..n {
             for j in 0..n {
@@ -155,6 +181,30 @@ impl ReversibleExp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #133 N9: fingerprint the FULL `ReversibleExp::log_exp_at` (symmetric_eigen + scale + detgemm matmul +
+    /// de-symmetrise) for lg-c10 class-0 at t=0.5, to diff vs the wasm `dense_reversible_exp_wasm` export.
+    /// Equal ⇒ exp_at is native==wasm end-to-end (the C-mixture base 1-ULP is in the peel assembly, not here);
+    /// unequal ⇒ the eigensolve (`symmetric_eigen`) diverges native-vs-wasm for this Q (detgemm fixed only the
+    /// matmul; the eigensolve was never re-validated post-detgemm).
+    #[test]
+    fn diag_133_expat_fingerprint() {
+        let text = std::fs::read_to_string("../ts/__tests__/__data__/lg-c10.json").unwrap();
+        let mv: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let alphabet = mv.get("alphabet").cloned().unwrap();
+        let c0 = &mv.get("mixture").unwrap().as_array().unwrap()[0];
+        let per = serde_json::json!({ "alphabet": alphabet, "subrate": c0.get("subrate").cloned(), "rootprob": c0.get("rootprob").cloned() });
+        let (av, q, pi, _l, _m, _r) = crate::io::load_model_dense_json(&per.to_string()).unwrap();
+        let a = av.len();
+        let p = ReversibleExp::new(&DMatrix::from_row_slice(a, a, &q), &pi).log_exp_at(0.5);
+        let mut bits: u64 = 0;
+        for v in p.iter() { bits = bits.wrapping_add(v.to_bits()); }
+        // Validated identical to the wasm `dense_reversible_exp_wasm(...).log_exp_at(0.5)` bitsum (2026-10-20).
+        assert_eq!(bits, 2231312022653313836, "exp_at (eigensolve+detgemm) diverged from wasm");
+        assert_eq!(p[(0, 0)].to_bits(), 0xbfd7_a46d_f87e_6a9b);
+        assert_eq!(p[(5, 7)].to_bits(), 0xc011_6fc9_ea0d_7ac1);
+    }
+
 
     /// A reversible 2-state Q (detailed balance π_i Q_ij = π_j Q_ji) is ACCEPTED — the §27c gate is
     /// inert for a legitimate generator, and `exp_at` is a stochastic matrix (rows sum to 1).

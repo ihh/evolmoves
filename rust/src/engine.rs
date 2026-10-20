@@ -3092,7 +3092,7 @@ fn phydyn_substeps_default() -> i64 {
 // explicitly (resolved off the TS term); the defaults match TS for an omitted field.
 fn seir_substeps_default() -> i64 { -1 } // −1 ⇒ seir_sir_substeps (TS `undefined`)
 fn seir_initial_sigma_default() -> f64 { 0.3 } // R0/γ/origin/N slide σ (TS initialSigma)
-fn seir_r0_logmean_default() -> f64 { 2.0_f64.ln() } // TS r0PriorLogMean = Util.log(2)
+fn seir_r0_logmean_default() -> f64 { 2.0_f64.dln() } // TS r0PriorLogMean = Util.log(2); #133 TRAP 2: dln (fdlibm both targets), not bare ln (native-vs-wasm discipline)
 fn seir_r0_logsd_default() -> f64 { 0.5 } // TS r0PriorLogSd
 fn seir_i0_default() -> f64 { 1.0 }
 

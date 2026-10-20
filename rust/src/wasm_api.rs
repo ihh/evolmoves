@@ -67,6 +67,14 @@ use rustc_hash::FxHashMap;
 // nondeterministic engine libm.  Basic arithmetic (+ − × ÷ √) is already IEEE-754
 // bit-identical across engines and needs no such wrapper.
 // -----------------------------------------------------------------------------
+// #132/#133 — the detgemm cross-target fingerprint: the WASM-side value for the deterministic matmul on
+// the canonical n×n input, to diff against the native cargo test (`detgemm::fingerprint`).  Equal ⇒ `wide`
+// f64x4 is bit-identical native⇔wasm (the make-or-break for routing ReversibleExp through detgemm).
+#[wasm_bindgen]
+pub fn detgemm_fingerprint(n: usize) -> String {
+    crate::detgemm::fingerprint(n).to_string()
+}
+
 #[wasm_bindgen]
 pub fn det_exp(x: f64) -> f64 { x.dexp() }
 #[wasm_bindgen]

@@ -990,7 +990,7 @@ describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engin
       expect(histJson.startsWith('{"err"')).toBe(false);
       const hTs = parseTreeAndMSA(newick, new Map(rows), alphabet).history;
       const cfg = {
-        lambda: 0.05, mu: 0.06, r: 0.4, seed: SEED, n: N,
+        lambda: 0.01, mu: 0.01 * 1.1, r: 0.66, seed: SEED, n: N, // #135: lg-c10 FILE indel (read_model_indel_fields: λ=insrate, μ=λ·1.1 guard, r=insextprob) — not the built-in 0.05/0.06/0.4
         w_tree_scale: 1, w_branch_slide: 1, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
         indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,

@@ -40,18 +40,46 @@ With the gross indel bug fixed, two FINE residuals remain in the native `--trace
 NEITHER affects the sampled trajectory — the `-o` Stockholm is byte-for-byte identical (no accept flips) —
 so they are trace-diagnostic-only. The gate compares `-o` byte-exact + the trace `log_likelihood` within
 1e-9 (catches the ~0.95-nat gross regression, tolerates these):
-1. **`log_likelihood` ~2.84e-14 at some evolved states — PRECISELY LOCALIZED (2026-10-20, task #132).**
-   Decomposition (ts/experiments probes): the INDEL is bit-identical (`engine_log_indel` vs TS
-   `makeTKFLogLikelihoodComponents` over 48 bl-sets = 0.000e+0); the divergence is the **SINGLETON Σ pSmarg**
-   (C-mixture per-column Felsenstein), 1.421e-14 at specific RAND bl-sets (not h0/×scales). Per-column (1-col
-   history) engine vs TS `pSmarg` ≤ **8.88e-16 (1 ULP)** at CONSTANT cols (0,4), 0 elsewhere; and
-   `fullΣ == Σ(1-col)` **EXACTLY** in BOTH tiers ⇒ NOT scratch-reuse / column-order / fSub sum-order — the
-   per-column peel 1-ULP is **AMPLIFIED through the Σ** (ULP of the ~−69 total). ROOT: engine
-   `column_log_prob_probspace` vs TS `columnLogProbRescaled` differ by 1 ULP on the C·A block-diagonal mixture
-   peel at certain columns/bls — **BROADER than tkfdp** (the same peel drives `--sample-cmixture`; the §A0
-   cmixture gate's bls didn't hit it). FIX (focused follow-up, #132): align the two probspace-Felsenstein
-   recurrences' float-op order bit-for-bit + a cmixture per-column parity gate sweeping bls. Per
-   [[machine-precision-residual-is-a-canary]] this should reach 0.00e+0 — NOT closed.
+1. **`log_likelihood` ~2.84e-14 at evolved states — ROOT-CAUSED + RESOLVED via `detgemm` (2026-10-20,
+   #132/#133): a NATIVE-x86-BLAS vs WASM-scalar 1-ULP in `ReversibleExp`'s matmul. FIXED (default
+   reproducible detgemm, `--fast` opt-in); native==wasm achieved for the sampled state.**
+   The earlier "singleton Σ pSmarg / `column_log_prob_probspace` vs `columnLogProbRescaled`" reading was a
+   MIS-ATTRIBUTION — the probspace peel is bit-identical native-vs-wasm (it uses only `DetMath` `.dexp`/`.dln`
+   = `libm`, no cfg gate). Systematic bisection (not speculation) nailed it upstream of the peel:
+   - **The native binary is self-consistent** (`cur_ll` == its own fresh `engine_likelihood` at every iter —
+     no carried-value drift) and the dumped iter-12 collapsed `HistoryData` is STRUCTURALLY IDENTICAL to TS's
+     (edges/bl/seqs/pairwise). So it is neither a sum-accumulation drift nor a suppressDegree2/node-id diff.
+   - Feeding the engine's `engine_tkfdp_sub_logl` the native's EXACT dumped history + EXACT `cmixture_json`
+     (weights/freq/class_q all bit-identical to TS; `load_model_dense_json` == TS `denseRateMatrixFromJSON`)
+     STILL gave the WASM value (−…228), while the native in-process `rs.log_sub` gave −…225 ⇒ same function,
+     same inputs, different RESULT ⇒ a native-codegen-vs-wasm-codegen divergence.
+   - **Minimal repro** (`matexp.rs` strip-down, since deleted): `ReversibleExp::log_exp_at` for lg-c10
+     class-0 at t=0.58154 → native `[5][7]`=`…19e5` / bitsum `…9668` vs wasm `…19e2` / `…96a8` (1–3 ULP).
+     Discriminator: nalgebra's `*` matmul differs from a scalar triple-loop at **333/400 cells (worstΔ
+     1.11e-16)** on native ⇒ nalgebra dispatches to the `matrixmultiply` AVX/blocked kernel on x86-64 (a
+     different accumulation order) but a scalar kernel on wasm32. A scalar loop reproduced the WASM bytes
+     EXACTLY.
+   - **Why only the native binary diverges:** TS routes `exp(Q·t)` through the WASM handle (P0.3
+     `RateMatrix.logExpBlocks` → `dense_reversible_exp_wasm`), so TS==wasm; the native binary is the lone tier
+     compiling `ReversibleExp` natively. It is a GENERAL native-binary trait (every reversible-exp model), not
+     TKF-DP-specific — latent because the #127 capstone checked only the `-o` (which doesn't carry the ULP),
+     not the per-iter trace logL (the native-cli-tkfdp gate added this session is the first to compare it).
+   - **Resolution (Ian reversed the initial keep-fast call, 2026-10-20): build `detgemm` — a portable-SIMD
+     deterministic matmul (`wide::f64x4` lanes + a FIXED horizontal-combine, no FMA/`reduce_add`), bit-identical
+     native⇔wasm BY CONSTRUCTION** (`rust/src/detgemm.rs`; validated by the `detgemm_fingerprint` wasm export ==
+     the native cargo fingerprint for n∈{4,20,61,200,400}, and the full `exp_at` eigensolve+matmul == wasm).
+     Wired into `ReversibleExp::exp_at` behind an **ExecMode switch** (`detgemm::is_reproducible()`): default
+     REPRODUCIBLE (detgemm, ledger-safe), `--fast` opt-in (nalgebra, GPU-precedent ledger-unsafe). **Measured:
+     reproducible is FREE for protein/codon/mixture** (the matmul is a negligible run fraction — detgemm is even
+     marginally faster than nalgebra at n=20), and only **~2.5× on the 400-state TKF-DP pair peel** (so the
+     native-cli-tkfdp gate runs `--fast`). The earlier "~4×+ / blows the timeout" was an isolated-400×400
+     microbench, not a real-run cost. GATES: `native-cli-parity` 67/67 (the de-facto native-vs-wasm bit-diff
+     across DNA/protein/cmixture) + `native-cli-tkfdp` 6/6. Also fixed the two other audit-found live traps
+     (`main.rs` replica ladder `powf`→`dpowf`; `engine.rs` SEIR `ln`→`dln`). The lingering native-cli-parity
+     N9-cmixture failure was NOT a trap — a **stale test cfg** (wasm cfg indel 0.05/0.06/0.4 vs the lg-c10 file's
+     0.01/0.011/0.66 that the S32 fix made the native read); matched → full 60-iter cmixture run byte-identical
+     native==wasm. Residual: a native-binary carried-trace-logL ~1-ULP cosmetic drift (never flips an accept;
+     -o bit-identical). See [[native-wasm-bit-identity]].
 2. **`total_tree_length` sum-order ULP** — a DOCUMENTED capstone deferral (engine.rs trace_total_tree_length:
    native sums Σbranch-lengths in canonical ascending-BranchKey order for native==wasm reproducibility; TS
    sums in branchLength-Map insertion order). Byte-match needs TS's totalTreeLength sum canonicalised.

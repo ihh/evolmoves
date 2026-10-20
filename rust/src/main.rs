@@ -95,6 +95,13 @@ struct IndelSnapshot {
 #[derive(Parser)]
 #[command(name = "evolmoves", version, about = "EvolMoves native MCMC (native-CLI M0 slice)")]
 struct Cli {
+    /// Use the FAST native nalgebra matmul for exp(Q·t) instead of the default REPRODUCIBLE detgemm.
+    /// Reproducible mode (default) is bit-identical native⇔wasm — ledger-auditable — at zero cost for
+    /// protein/codon/mixture models (the matmul is a negligible run fraction); FAST is ~2.5× quicker only
+    /// on the 400-state TKF-DP pair peel but is NOT wasm-bit-reproducible (not ledger-auditable), exactly
+    /// like the GPU tier.  Use --fast only for heavy non-ledger runs.
+    #[arg(long, global = true)]
+    fast: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -1994,7 +2001,10 @@ fn run_replica_native(
     num_iterations: usize, seed: u32,
 ) -> HistoryData {
     let tsub: Vec<f64> = (0..k)
-        .map(|c| if k == 1 { 1.0 } else { hot.powf(c as f64 / (k as f64 - 1.0)) })
+        // #133 TRAP 1: DetMath::dpowf (→ libm/fdlibm on BOTH targets), NOT bare f64::powf — native glibc pow
+        // vs wasm fdlibm pow differ ~1 ULP, and a ladder-temperature ULP near a swap boundary flips which
+        // history lands on the cold rung (the ledger-reproduced output).  Matches TS `Util.pow`→`det_powf`.
+        .map(|c| if k == 1 { 1.0 } else { evolmoves::detm::DetMath::dpowf(hot, c as f64 / (k as f64 - 1.0)) })
         .collect();
     let tind: Vec<f64> = tsub
         .iter()
@@ -2044,6 +2054,11 @@ fn main() {
 /// argv (recursion) — reusing the ENTIRE clap→config→run path, so a replayed manifest is bit-identical
 /// to a direct `mcmc` run with the same flags.
 fn dispatch(cli: Cli) {
+    // #133 ExecMode: --fast opts into the ledger-UNSAFE native nalgebra matmul for exp(Q·t); the default
+    // (reproducible detgemm) is bit-identical native⇔wasm.  Set BEFORE any engine run (covers launch re-entry).
+    if cli.fast {
+        evolmoves::detgemm::set_reproducible(false);
+    }
     match cli.cmd {
         Cmd::Launch { manifest } => {
             // Build the native mcmc flag set from clap, then reconstruct + replay the mcmc invocation.

@@ -49,6 +49,7 @@ pub mod iupac;
 pub mod math;
 pub mod matexp;
 pub mod matexp_pade;
+pub mod detgemm;
 pub mod mixdom;
 pub mod mixdom_d3f1;
 pub mod mixfrag;

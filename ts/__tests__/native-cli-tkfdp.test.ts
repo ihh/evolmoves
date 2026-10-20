@@ -69,7 +69,14 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(MODEL);
       const nOut = path.join(dir, `n-${tag}.sto`); const tOut = path.join(dir, `t-${tag}.sto`);
       const nTr = path.join(dir, `n-${tag}.trace`); const tTr = path.join(dir, `t-${tag}.trace`);
       const common = (o: string, tr: string) => ['--input', stoIn, '-m', MODEL, '--seed', '42', '--iterations', '30', '--trace', tr, '--thinning', '1', '-o', o, ...v.flags];
-      const n = runNative(common(nOut, nTr));
+      // #135: native uses --fast (nalgebra matmul) so the 400-state TKF-DP pair peel avoids the reproducible
+      // detgemm ~2.5× slowdown (Ian 2026-10-20).  The TS reference runs the detgemm wasm, so native-fast is
+      // NOT bit-identical to TS — the per-iter trace differs ~2.84e-14 (nalgebra-AVX vs detgemm reduction
+      // order), well within the 1e-9 gross-regression bound below.  The ULP never flips an accept over these
+      // 30 iters, so the -o Stockholm stays byte-identical (verified) and that assertion still holds.  (With
+      // the default reproducible detgemm, native==TS would be EXACTLY 0.00e+0, but the 400-state 30-iter run
+      // is ~2.5× slower.)
+      const n = runNative(['--fast', ...common(nOut, nTr)]);
       const t = runTS(common(tOut, tTr));
       expect(n.status).toBe(0);
       expect(t.status).toBe(0);
