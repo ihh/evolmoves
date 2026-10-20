@@ -78,8 +78,12 @@ so they are trace-diagnostic-only. The gate compares `-o` byte-exact + the trace
      (`main.rs` replica ladder `powf`→`dpowf`; `engine.rs` SEIR `ln`→`dln`). The lingering native-cli-parity
      N9-cmixture failure was NOT a trap — a **stale test cfg** (wasm cfg indel 0.05/0.06/0.4 vs the lg-c10 file's
      0.01/0.011/0.66 that the S32 fix made the native read); matched → full 60-iter cmixture run byte-identical
-     native==wasm. Residual: a native-binary carried-trace-logL ~1-ULP cosmetic drift (never flips an accept;
-     -o bit-identical). See [[native-wasm-bit-identity]].
+     native==wasm. **NO residual in the ledger (reproducible) mode: native == TS is EXACTLY 0.00e+0 including
+     the per-iter trace logL** — DIRECTLY VERIFIED on the lg-c10 TKF-DP fixture (30-iter reproducible native vs
+     TS: trace maxΔ=0.000e+0, -o byte-identical). The `native-cli-tkfdp` gate asserts this exactly (`toBe(0)`,
+     reproducible mode, no `--fast`). The ~2.84e-14 seen EARLIER was purely because an interim gate ran native
+     `--fast` (nalgebra) for speed — `--fast` is the ledger-UNSAFE mode by design (the GPU precedent) and is NOT
+     what the gate guards. See [[native-wasm-bit-identity]].
 2. **`total_tree_length` sum-order ULP** — a DOCUMENTED capstone deferral (engine.rs trace_total_tree_length:
    native sums Σbranch-lengths in canonical ascending-BranchKey order for native==wasm reproducibility; TS
    sums in branchLength-Map insertion order). Byte-match needs TS's totalTreeLength sum canonicalised.

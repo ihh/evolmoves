@@ -63,39 +63,39 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(MODEL);
     // Compare the per-iteration --trace TSV (thinning 1) AND the final -o Stockholm.  The TRACE is the
     // sensitive catch: the root-cause C-mixture-model-indel regression (lg-c10 insrate/insextprob ignored ⇒
     // wrong λ/μ/r) shifts the logL from iteration 1, whereas the -o tree only diverges after several accepts
-    // — so a short (N=30) trace comparison robustly guards the indel-read fix while staying fast.
+    // — so a short (N=30) trace comparison robustly guards the indel-read fix AND asserts exact (0.00e+0)
+    // native⇔TS bit-identity in reproducible mode (the detgemm 400-state peel; see the per-variant note below).
     test(`${v.tag}: native == TS (trace + final output)`, () => {
       const tag = v.tag.replace(/\W+/g, '_');
       const nOut = path.join(dir, `n-${tag}.sto`); const tOut = path.join(dir, `t-${tag}.sto`);
       const nTr = path.join(dir, `n-${tag}.trace`); const tTr = path.join(dir, `t-${tag}.trace`);
       const common = (o: string, tr: string) => ['--input', stoIn, '-m', MODEL, '--seed', '42', '--iterations', '30', '--trace', tr, '--thinning', '1', '-o', o, ...v.flags];
-      // #135: native uses --fast (nalgebra matmul) so the 400-state TKF-DP pair peel avoids the reproducible
-      // detgemm ~2.5× slowdown (Ian 2026-10-20).  The TS reference runs the detgemm wasm, so native-fast is
-      // NOT bit-identical to TS — the per-iter trace differs ~2.84e-14 (nalgebra-AVX vs detgemm reduction
-      // order), well within the 1e-9 gross-regression bound below.  The ULP never flips an accept over these
-      // 30 iters, so the -o Stockholm stays byte-identical (verified) and that assertion still holds.  (With
-      // the default reproducible detgemm, native==TS would be EXACTLY 0.00e+0, but the 400-state 30-iter run
-      // is ~2.5× slower.)
-      const n = runNative(['--fast', ...common(nOut, nTr)]);
+      // LEDGER BIT-IDENTITY (#132/#133): native runs in the DEFAULT reproducible ExecMode (detgemm), so the
+      // 400-state TKF-DP pair peel's exp(Q·t) is bit-identical to TS (TS routes exp through the SAME detgemm
+      // wasm handle).  We therefore assert the per-iteration trace logL matches TS EXACTLY (0.00e+0) — the
+      // real native⇔wasm/TS ledger-audit claim — not merely within a tolerance.  (The native --fast / nalgebra
+      // path is ~2.5× quicker on this 400-state peel but is the ledger-UNSAFE mode, like the GPU tier: it drifts
+      // ~2.84e-14 from the detgemm reference.  This gate guards the ledger mode, so it does NOT pass --fast.
+      // The reproducible 30-iter native run is ~200 s, inside the 300 s spawn timeout.)
+      const n = runNative(common(nOut, nTr));
       const t = runTS(common(tOut, tTr));
       expect(n.status).toBe(0);
       expect(t.status).toBe(0);
       // (A) The FINAL -o Stockholm is byte-for-byte identical — the chain's sampled trajectory matches TS
       // exactly (this is what the C-mixture model-indel-read fix delivers; pre-fix the tree diverged).
       const nB = fs.readFileSync(nOut, 'utf-8'); const tB = fs.readFileSync(tOut, 'utf-8');
-      // (B) The per-iteration trace log_likelihood (col 1) catches the GROSS indel-read regression at
-      // iteration 1 (that bug shifted logL by ~0.95 nats).  Compared with a tight tolerance, NOT byte-exact:
-      // a pre-existing ~1e-14 cur_ll residual remains in the TKF-DP sub at some evolved states (the original
-      // §A1-h canary — a named deferred item; it never flips an accept, so the -o above is byte-identical).
-      // total_tree_length (col 3, native canonical-sum vs TS insertion-order) + wall_clock (col 7) are also
-      // non-byte-equal diagnostics and are not compared.
+      // (B) The per-iteration trace log_likelihood (col 1) is EXACTLY equal native-vs-TS in reproducible mode
+      // (detgemm makes the 400-state peel bit-identical; verified maxΔ=0.000e+0 over 30 iters).  This also
+      // catches the #135 gross ~0.95-nat C-mixture indel-read regression at iteration 1.  total_tree_length
+      // (col 3, native canonical-sum vs TS insertion-order) + wall_clock (col 7) are non-byte-equal
+      // diagnostics and are not compared.
       const logLs = (tsv: string) => tsv.split('\n').slice(1).filter((l) => l.trim()).map((l) => parseFloat(l.split('\t')[1]));
       const nLL = logLs(fs.readFileSync(nTr, 'utf-8')); const tLL = logLs(fs.readFileSync(tTr, 'utf-8'));
       let maxLLd = 0; for (let i = 0; i < Math.min(nLL.length, tLL.length); i++) maxLLd = Math.max(maxLLd, Math.abs(nLL[i] - tLL[i]));
       // eslint-disable-next-line no-console
       console.log(`[s32 ${v.tag}] output==${nB === tB} maxLogLΔ=${maxLLd.toExponential(2)} (nIters native=${nLL.length} ts=${tLL.length})`);
       expect(nLL.length).toBe(tLL.length);
-      expect(maxLLd).toBeLessThan(1e-9);   // catches the ~0.95-nat gross indel-read regression (tolerates the pre-existing ~1e-14 sub canary)
+      expect(maxLLd).toBe(0);              // reproducible native == TS bit-identical (ledger audit tier)
       expect(nB).toBe(tB);                 // final history byte-for-byte (the sampled trajectory matches TS exactly)
     });
   }
