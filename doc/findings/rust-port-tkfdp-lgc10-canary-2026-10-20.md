@@ -40,12 +40,18 @@ With the gross indel bug fixed, two FINE residuals remain in the native `--trace
 NEITHER affects the sampled trajectory — the `-o` Stockholm is byte-for-byte identical (no accept flips) —
 so they are trace-diagnostic-only. The gate compares `-o` byte-exact + the trace `log_likelihood` within
 1e-9 (catches the ~0.95-nat gross regression, tolerates these):
-1. **`log_likelihood` ~1e-14 at some evolved states** — THE ORIGINAL §A1-h canary (observed session-start,
-   pre-dates this fix; masked by the gross bug). `cur_ll = tkfdp_sub + indel`; `engine_tkfdp_sub_logl` is
-   bit-identical at every PROBED state (h0/×3/constant+variable pairs = 0.00e+0), so it is a sub ULP at a
-   specific evolved partition/bl the probe didn't cover (or the indel at evolved bls). Chasing it needs the
-   exact iter-N evolved state reproduced + decomposed. Per [[machine-precision-residual-is-a-canary]] this
-   should reach 0.00e+0 — a named follow-up, NOT closed.
+1. **`log_likelihood` ~2.84e-14 at some evolved states — PRECISELY LOCALIZED (2026-10-20, task #132).**
+   Decomposition (ts/experiments probes): the INDEL is bit-identical (`engine_log_indel` vs TS
+   `makeTKFLogLikelihoodComponents` over 48 bl-sets = 0.000e+0); the divergence is the **SINGLETON Σ pSmarg**
+   (C-mixture per-column Felsenstein), 1.421e-14 at specific RAND bl-sets (not h0/×scales). Per-column (1-col
+   history) engine vs TS `pSmarg` ≤ **8.88e-16 (1 ULP)** at CONSTANT cols (0,4), 0 elsewhere; and
+   `fullΣ == Σ(1-col)` **EXACTLY** in BOTH tiers ⇒ NOT scratch-reuse / column-order / fSub sum-order — the
+   per-column peel 1-ULP is **AMPLIFIED through the Σ** (ULP of the ~−69 total). ROOT: engine
+   `column_log_prob_probspace` vs TS `columnLogProbRescaled` differ by 1 ULP on the C·A block-diagonal mixture
+   peel at certain columns/bls — **BROADER than tkfdp** (the same peel drives `--sample-cmixture`; the §A0
+   cmixture gate's bls didn't hit it). FIX (focused follow-up, #132): align the two probspace-Felsenstein
+   recurrences' float-op order bit-for-bit + a cmixture per-column parity gate sweeping bls. Per
+   [[machine-precision-residual-is-a-canary]] this should reach 0.00e+0 — NOT closed.
 2. **`total_tree_length` sum-order ULP** — a DOCUMENTED capstone deferral (engine.rs trace_total_tree_length:
    native sums Σbranch-lengths in canonical ascending-BranchKey order for native==wasm reproducibility; TS
    sums in branchLength-Map insertion order). Byte-match needs TS's totalTreeLength sum canonicalised.
