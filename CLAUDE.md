@@ -496,6 +496,25 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   (incl. the native binary) + the main-merge close-out; numerics reordering goes behind `ExecMode::throughput` so
   the audit build stays 0.00e+0.
 
+### Rust-port CO-10 — origin/main (+ PRs #64/#58, issue #65) MERGED + integrated into the port branch (2026-10-21)
+- `origin/main` (27 behind) merged into `rust-port-p0-kernel-gaps`; issue #65 (child-order determinism) was
+  ALREADY fixed on-branch by task #12 (`computeDirectedTopology` canonical sort). Three integration gaps found
+  + fixed (memory [[rust-port-merge-integration]]): (1) **the both-branch cache auto-merge → NaN** — git
+  textually combined PR #64's column-memo "representative node presence" key (a MATCHED store/lookup pair across
+  `felsenstein-wasm.ts` + `column-memo.ts`) with the branch's content-key work and DESYNCED the two sides ⇒ a
+  cross-eval memo lookup missed ⇒ `makeTKFLogLikelihood returned NaN` on every plain TS CLI run; FIX = restore
+  the branch's matched content-keyed pair (`9e34cba2`). #64's order-key/presentNodes were workarounds for main's
+  order-DEPENDENT kernel — SUPERSEDED by #12/#65 (the kernel is order-invariant; engine-logsub-parity 1012/1012 at
+  0.00e+0 proves the memo bit-exact). Flipped #64's `column-memo.test.ts` 'order IS part of context' assertion to
+  order-INVARIANCE. (2) **native dump drift** — `rust/src/{options_spec_data,plugin_descriptors}.json` (embedded
+  via `include_str!`) regenerated from the live TS registries (`dump-*.ts`) + native rebuilt. (3) **FBD-SA CLI
+  faithfulness** — the native binary ACCEPTED `--weight-fbd-sa > 0` under `--fbd`, but the live TS CLI REFUSES it
+  (`fbdSampledAncestorUnsupportedReason`); added the TS-exact upfront refusal to `main.rs` + a guard test (`6465fe58`).
+  **Lesson:** the per-increment targeted `-t` gates don't run the dump-parity drift-guards — run the FULL `npm test`
+  (excl. the native-cli suites, which time out under full jest parallelism; validate those isolated) at every
+  merge/closeout. Capstone: fast suite 358/358 (ex native-cli; the 2 dump-parity now green), native-cli 317/317
+  (isolated), engine-logsub-parity backstop re-run vs the post-merge TS.
+
 ### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–19 (COMPLETE) SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
 - Plan/live tracker: `doc/plans/rust-port-mode2.md` (19-increment dependency-ordered); memory
   [[rust-port-mode2-foundation]]. The engine's dated time-tree: `EngineState.mode2` (node ages + per-edge
