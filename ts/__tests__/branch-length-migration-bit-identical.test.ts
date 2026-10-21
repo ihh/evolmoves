@@ -51,6 +51,12 @@
  * (always-correct) value, verified bit-identical to a `EVOLMOVES_DISABLE_PREFELS_CACHE=1`
  * run; this golden was recaptured from that corrected trajectory.
  *
+ * RE-BASELINED 2026-10-20: the native⇔wasm bit-identity fix (`detgemm`, #132/#133) changed the
+ * reversible `exp(Q·t)` matmul reduction order (deterministic `wide::f64x4` fixed-combine, identical
+ * native/wasm/TS by construction) ⇒ substitution-exp bytes shift.  5/30 records shifted at the ULP in
+ * `logHR_bits` ONLY (no `accepted` / `moveType` flip — verified decision-preserving).  Pins the
+ * detgemm-reduction behaviour.  ([[native-wasm-bit-identity]].)
+ *
  * Underscore-omitted from the filename per CLAUDE.md convention: this is
  * a *fast* suite regression, not a stat test — it must run every commit.
  */

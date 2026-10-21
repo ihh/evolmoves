@@ -43,6 +43,13 @@
  * shifted at the ULP in `logHR_bits` ONLY (max absΔ 3.6e-15; no `accepted` / `moveType` flip).  Pins
  * the probspace-profile behaviour.
  *
+ * RE-BASELINED 2026-10-20: the native⇔wasm bit-identity fix (`detgemm`, #132/#133) routes the
+ * reversible `exp(Q·t)` matmul through a deterministic `wide::f64x4` fixed-combine reduction instead
+ * of the old wasm scalar-sequential order (bit-identical native/wasm/TS by construction, but a
+ * different reduction order ⇒ every substitution-exp byte shifts).  5/40 records shifted at the ULP in
+ * `logHR_bits` ONLY (no `accepted` / `moveType` flip — verified decision-preserving).  Pins the
+ * detgemm-reduction behaviour.  ([[native-wasm-bit-identity]].)
+ *
  * Fast-suite regression (no underscore prefix): must run every commit.
  */
 import * as fs from 'fs';
