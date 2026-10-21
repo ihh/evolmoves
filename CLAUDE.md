@@ -561,6 +561,22 @@ gap/codon handling, and byte-identical default joint histories and traces.
   flip⇒false⇒launch-OFF, positive-bool unchanged); the `--class-weight-*` levers + band/attachment policies are
   fully functional.
 
+### Engine/GPU and statistical validation changes (#54, separate review)
+
+Pinned node realignment rejects zero reverse-support proposals before partition
+relabeling, preserving the final acceptance RNG draw. Felsenstein cross-evaluation
+memo keys include the representative column's ancestral node presence and ordered
+tree traversal: mathematically equal pruning paths can differ by an f64 bit, so
+leaf residues/topology alone were insufficient for exact serial/parallel parity.
+`column-memo` and `pinned-realign-move` pin the reproduced failures.
+
+GPU/statistical harnesses use current APIs and release their hosts. The CAT gate
+measures adjacent topology transitions, excluding nonreversible ordered Gibbs
+sweeps; visit-ratio gates account for each ratio's serial variance and reference
+covariance. See `ts/__tests__/STAT_TESTS.md` for pilot selection, multiplicity,
+full-support partition-rate integration, statistical limitations and the retired
+multi-report wrapper.
+
 ### MCMC kernel
 - **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old
   "AlignSubtree H-R / envelope refactor investigation" and the "0.227-nat

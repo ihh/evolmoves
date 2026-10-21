@@ -21,7 +21,6 @@ import {
     loadShader,
 } from '../host';
 import { SmideForwardMatrix } from '../../smide';
-import { FullEnvelope } from '../../envelope';
 
 const NEG_INF = -3.402823466e+38; // matches f32 NEG_INF in WGSL
 
@@ -83,9 +82,11 @@ async function main() {
     const tsLogIns = logIns;
     const tsLogDel = logDel;
     // Build a minimal HMM-like shim that exposes
-    // getLogTransitionMatrix + getLogEmissionFunction + getAlphabet.
+    // transition, emission and substitution-block accessors used by the CPU reference.
     const hmm = {
         getAlphabet: () => ['A', 'C'],
+        getSubBlockSize: () => alphabetSize,
+        getSubLogBlocks: () => [tsLogSub],
         getNumStates: () => 5,
         getStateTypeFunction: () => (_state: number) => 0,
         getLogTransitionMatrix: () => tsLogTrans,
@@ -212,9 +213,9 @@ async function main() {
 
     const tol = 1e-3;
     let ok = true;
-    if (dm > tol) { console.error(`FAIL: M diff ${dm} exceeds ${tol}`); ok = false; }
-    if (di > tol) { console.error(`FAIL: I diff ${di} exceeds ${tol}`); ok = false; }
-    if (dd > tol) { console.error(`FAIL: D diff ${dd} exceeds ${tol}`); ok = false; }
+    if (!Number.isFinite(dm) || dm > tol) { console.error(`FAIL: M diff ${dm} exceeds ${tol}`); ok = false; }
+    if (!Number.isFinite(di) || di > tol) { console.error(`FAIL: I diff ${di} exceeds ${tol}`); ok = false; }
+    if (!Number.isFinite(dd) || dd > tol) { console.error(`FAIL: D diff ${dd} exceeds ${tol}`); ok = false; }
     if (ok) {
         console.log('PASS: TS-in-Node WebGPU SMIDE Pattern B matches TS CPU reference at atol=1e-3');
         process.exit(0);

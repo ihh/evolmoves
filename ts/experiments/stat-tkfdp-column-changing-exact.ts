@@ -29,6 +29,7 @@
  * Env knobs: STAT_SEED, STAT_NUM_ITER (default 120000), STAT_BURN_IN (5000),
  *            STAT_POTTS=zero (H≡0 diagnostic), STAT_OUT (output JSON path; else stdout).
  */
+import { releaseHost } from '../webgpu/host';
 import * as fs from 'fs';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
@@ -140,4 +141,4 @@ async function main() {
   if (OUT) fs.writeFileSync(OUT, out);
   else process.stdout.write('---CHAIN-RESULT--- ' + out + '\n');
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => { console.error(e); process.exitCode = 1; }).finally(releaseHost);

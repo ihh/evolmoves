@@ -25,6 +25,7 @@
  *
  * Knobs: STAT_NUM_ITER (default 300000), STAT_SEED (default 20260628), STAT_BIN_THIN (default 4).
  */
+import { releaseHost } from '../webgpu/host';
 import { watchParent } from './parent-watchdog';
 import { parseTreeAndMSA, BuildMSA, History } from '../history';
 import { TKF92Params } from '../tkf';
@@ -176,4 +177,4 @@ async function main() {
   process.stdout.write('---STAT-RESULT--- ' + JSON.stringify(result) + '\n');
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => { console.error(e); process.exitCode = 1; }).finally(releaseHost);

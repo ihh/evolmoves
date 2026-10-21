@@ -1,3 +1,4 @@
+import { visitRatioIntervals } from './__test_helpers__/visit-ratio';
 /**
  * Stat regression test for AlignSubtree DB-correctness on the bimodal
  * direct-repeat fixture.  Runs a long free chain and checks visit ratios
@@ -8,7 +9,7 @@
  * full support).  Each state's visit count is compared to a chosen
  * reference state (the most-visited) via the ratio
  *     visit_ratio / exp(Δlogπ),
- * which should be 1 under DB.  Autocorrelation-adjusted 95% CIs are
+ * which should be 1 under DB.  Simultaneous, ratio-specific autocorrelation-adjusted 95% CIs are
  * used to assess significance.
  *
  * History: this test guards the fix in commit 7a6db4d (AS split-align
@@ -17,7 +18,7 @@
  * memory for full investigation history.
  *
  * Pass criterion: every top-20 state's autocorr-adjusted log-bias CI
- * includes 0.  Fails if ANY state's CI excludes 0 (real DB violation).
+ * includes 0.  Fails if ANY state's CI excludes 0 (statistical alarm requiring investigation).
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -52,34 +53,6 @@ function historyKey(h: History): string {
     }
     const lens = [...h.seqLen.entries()].sort((a, b) => a[0] - b[0]).map(([n, l]) => `${n}=${l}`).join(',');
     return 'PW=' + pw.join('|') + '||LENS=' + lens;
-}
-
-function autocorr(traj: Uint8Array, maxLag: number): Float64Array {
-    const N = traj.length;
-    let mean = 0; for (let i = 0; i < N; i++) mean += traj[i]; mean /= N;
-    let varSum = 0; for (let i = 0; i < N; i++) varSum += (traj[i] - mean) ** 2;
-    const variance = varSum / N;
-    const rho = new Float64Array(maxLag + 1);
-    rho[0] = 1;
-    if (variance === 0) return rho;
-    for (let k = 1; k <= maxLag; k++) {
-        let sum = 0;
-        for (let i = 0; i < N - k; i++) sum += (traj[i] - mean) * (traj[i + k] - mean);
-        rho[k] = sum / ((N - k) * variance);
-    }
-    return rho;
-}
-
-function geyerTau(rho: Float64Array): number {
-    const Gamma: number[] = [];
-    for (let m = 0; 2 * m + 1 < rho.length; m++) Gamma.push(rho[2 * m] + rho[2 * m + 1]);
-    let tau = -1;
-    for (let m = 0; m < Gamma.length; m++) {
-        if (m > 0 && Gamma[m] >= Gamma[m - 1]) break;
-        if (Gamma[m] <= 0) break;
-        tau += 2 * Gamma[m];
-    }
-    return Math.max(tau, 1);
 }
 
 describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
@@ -139,30 +112,9 @@ describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
         const sorted = [...visits.entries()].sort((a, b) => b[1] - a[1]);
         expect(sorted.length).toBeGreaterThan(20);
 
-        // Compute autocorrelation time using the top1 state's indicator trajectory
-        // (extracted from the keyTraj recorded during the same chain run).
-        const refKey = sorted[0][0];
-        const refTraj = new Uint8Array(N);
-        for (let i = 0; i < N; i++) refTraj[i] = keyTraj[i] === refKey ? 1 : 0;
-        const tau = geyerTau(autocorr(refTraj, 1000));
-
-        // Per-state DB check (top 20).
-        const refVisits = sorted[0][1];
-        const refLogPi = visits_logPi.get(refKey)!;
-        const violations: Array<{ key: string; logErr: number; ciLo: number; ciHi: number; visits: number }> = [];
-        for (const [key, n] of sorted.slice(0, 20)) {
-            if (n < 30) continue;  // skip noisy low-visit states
-            const lp = visits_logPi.get(key)!;
-            const visitRatio = n / refVisits;
-            const targetRatio = Math.exp(lp - refLogPi);
-            const logErr = Math.log(visitRatio / targetRatio);
-            const se = Math.sqrt(tau * (1 / n + 1 / refVisits));
-            const ciLo = logErr - 1.96 * se;
-            const ciHi = logErr + 1.96 * se;
-            if (ciLo > 0 || ciHi < 0) {
-                violations.push({ key, logErr, ciLo, ciHi, visits: n });
-            }
-        }
+        const rows = visitRatioIntervals(keyTraj, visits_logPi);
+        expect(rows.length).toBe(19);
+        const violations = rows.filter(r => r.ciLo > 0 || r.ciHi < 0);
 
         // Diagnostic info — printed on failure.
         if (violations.length > 0) {
@@ -173,12 +125,9 @@ describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
                 console.log(`  visits=${v.visits}, logErr=${v.logErr.toFixed(4)}, CI=[${v.ciLo.toFixed(4)}, ${v.ciHi.toFixed(4)}], key="${v.key.slice(0, 60)}"`);
             }
             // eslint-disable-next-line no-console
-            console.log(`tau = ${tau.toFixed(1)}`);
+            console.log(`Simultaneous 95% intervals, ${rows.length} held-out ratios; each ratio has its own lugsail variance.`);
         }
 
-        // Bonferroni-corrected: with 20 tests, allow up to 1 "violation" at α=0.05.
-        // (Strictly, Bonferroni would tighten α to 0.0025, but we use the looser
-        // criterion that ALL must include 0 — any failure flags a real issue.)
         expect(violations.length).toBe(0);
     }, 600_000);
 });

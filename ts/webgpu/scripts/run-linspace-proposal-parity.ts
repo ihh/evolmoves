@@ -1,6 +1,6 @@
 /**
  * #22 end-to-end: the GPU (f32) linear-space Forward wired INTO the MCMC
- * proposal kernels (AlignNodesAsync = sample, logAlignNodesProbAsync = score).
+ * proposal kernels (AlignNodes = sample, logAlignNodesProb = score).
  *
  * The full-matrix path scores a path with the f64 formula
  * `logTransProb + logOddsEmit − getLogF(E)`.  Under a finite forwardMemoryBudget
@@ -15,7 +15,7 @@
  *   (A) routing — with a finite budget + full envelope + GPU host,
  *       makeSmideForwardAsync returns a backing exposing sampleAsync/scoreAsync;
  *       with Infinity it does NOT (full-matrix path).
- *   (B) DB-pairing — AlignNodesAsync's sampled logProb === logAlignNodesProbAsync
+ *   (B) DB-pairing — AlignNodes's sampled logProb === logAlignNodesProb
  *       of that path, to f32 tolerance, over several branches/seeds.
  *   (C) end-to-end — a short AS-only runMCMC with a finite budget + full
  *       envelope completes with valid histories and finite log-likelihoods
@@ -31,7 +31,7 @@ import { TKF92Params, TKF92JointPairHMM } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
 import { seededRNG } from '../../rng';
-import { AlignNodesAsync, logAlignNodesProbAsync } from '../../mcmc';
+import { AlignNodes, logAlignNodesProb } from '../../mcmc';
 import { logHistoryRootPSWM } from '../../felsenstein';
 import { DeleteBranch, isValidHistory, History } from '../../history';
 import { runMCMC } from '../../mcmc-runner';
@@ -109,14 +109,14 @@ async function main(): Promise<void> {
             for (let seed = 1; seed <= 6; seed++) {
                 const rng = seededRNG(1000 + seed);
                 const [path, updated, logProbSample] =
-                    await AlignNodesAsync(rng, m, x, hm, hx, l_mx, a, Infinity, null, params);
-                if (!isValidHistory(updated)) { console.log('  (B) FAIL: AlignNodesAsync invalid history'); ok = false; break; }
-                const logProbScore = await logAlignNodesProbAsync(m, x, updated, path, a, Infinity, null, params);
+                    await AlignNodes(rng, m, x, hm, hx, l_mx, a, Infinity, null, params);
+                if (!isValidHistory(updated)) { console.log('  (B) FAIL: AlignNodes invalid history'); ok = false; break; }
+                const logProbScore = await logAlignNodesProb(m, x, updated, path, a, Infinity, null, params);
                 const d = Math.abs(logProbSample - logProbScore);
                 if (Number.isFinite(d)) { maxDiff = Math.max(maxDiff, d); n++; }
             }
             const pass = n >= 4 && maxDiff < 1e-3;
-            console.log(`  (B) DB-pairing AlignNodesAsync.logProb == logAlignNodesProbAsync: `
+            console.log(`  (B) DB-pairing AlignNodes.logProb == logAlignNodesProb: `
                 + `${pass ? 'OK' : 'MISMATCH'} (n=${n}, maxDiff=${maxDiff.toExponential(2)}, f32)`);
             ok = pass && ok;
         }
@@ -124,9 +124,9 @@ async function main(): Promise<void> {
         // (C) end-to-end: AS-only chain on the GPU linear-space proposal path.
         {
             const result = await runMCMC(initialHistory, {
-                seed: 314, numIter: 25,
+                seed: 314, numIterations: 25,
                 moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 },
-                asExpansionProb: 0.6,
+                subtreeExpansionProb: 0.6,
                 bandWidth: Infinity,           // full envelope ⇒ GPU-eligible
                 params,
                 maxInternalSeqLenRatio: 4,
@@ -146,7 +146,7 @@ async function main(): Promise<void> {
 
     if (ok) {
         console.log('PASS: GPU linear-space Forward is wired into the proposal kernels '
-            + '(AlignNodesAsync sample / logAlignNodesProbAsync score) and is detailed-balance self-consistent');
+            + '(AlignNodes sample / logAlignNodesProb score) and is detailed-balance self-consistent');
     } else {
         console.log('FAIL: GPU linear-space proposal-path wiring mismatch');
         process.exitCode = 1;

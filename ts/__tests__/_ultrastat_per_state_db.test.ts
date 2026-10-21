@@ -1,3 +1,4 @@
+import { visitRatioIntervals } from './__test_helpers__/visit-ratio';
 /**
  * Per-state DB diagnostic, canonized across move kernels.
  *
@@ -347,7 +348,12 @@ describe('Per-state DB: AlignSubtree on bimodal 3-leaf 0101v01v01', () => {
             N, BURN, 190_000_000,
         );
 
-        const violations = assertVisitRatios(result, N, 20, 30, 'AS');
+        // Same deterministic fixture/trajectory as the routine-stat gate; this
+        // lane exercises the configured Forward backend, not an independent seed.
+        const rows = visitRatioIntervals(result.keyTraj, result.visits_logPi);
+        expect(rows.length).toBe(19);
+        const violations = rows.filter(r => r.ciLo > 0 || r.ciHi < 0);
+        if (violations.length) console.log('AS simultaneous interval failures:', violations);
         expect(violations.length).toBe(0);
     }, 600_000);
 });
