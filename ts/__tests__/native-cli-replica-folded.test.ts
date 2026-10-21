@@ -68,6 +68,28 @@ const REPLICA = ['--replica', '--rungs', '3', '--hot-temp', '3', '--swap-interva
     });
   }
 
+  // The folded rate mixture (+Γ/+I) composes with the DEFAULT move set (it's a rate mixture, not an owner);
+  // the per-rung sub_mix [p_inv, gamma_alpha] carries across blocks + the α/p_inv sampleInitial draw is skipped
+  // on resume (the CO-7 sampleInitial-skip guard) so each rung's mixture stays in lockstep with TS.
+  const MIX_FAMILIES: Array<{ name: string; flags: string[] }> = [
+    { name: '+Γ (--gamma 4)', flags: ['--gamma', '4'] },
+    { name: '+I (--invariable)', flags: ['--invariable'] },
+    { name: '+I+Γ (--gamma 4 --invariable)', flags: ['--gamma', '4', '--invariable'] },
+  ];
+  for (const fam of MIX_FAMILIES) {
+    test(`${fam.name}: native --replica == TS --rung-concurrency 1 (byte-for-byte cold rung)`, () => {
+      const nOut = path.join(dir, `nm-${fam.name.replace(/\W+/g, '_')}.sto`);
+      const tOut = path.join(dir, `tm-${fam.name.replace(/\W+/g, '_')}.sto`);
+      const argsN = ['--input', dnaSto, '-m', dnaModel, ...REPLICA, ...fam.flags, '-o', nOut];
+      const argsT = ['--input', dnaSto, '-m', dnaModel, ...REPLICA, '--rung-concurrency', '1', ...fam.flags, '-o', tOut];
+      const n = runNative(argsN); const t = runTS(argsT);
+      expect(n.status).toBe(0); expect(t.status).toBe(0);
+      // eslint-disable-next-line no-console
+      console.log(`[replica ${fam.name}] native==ts: ${read(nOut) === read(tOut)}`);
+      expect(read(nOut)).toBe(read(tOut));
+    });
+  }
+
   const CODON_FAMILIES: Array<{ name: string; flags: string[] }> = [
     { name: '--sample-gy-omega (ω)', flags: ['--sample-gy-omega'] },
     { name: '--sample-mutsel (fitness)', flags: ['--sample-mutsel'] },
@@ -86,8 +108,8 @@ const REPLICA = ['--replica', '--rungs', '3', '--hot-temp', '3', '--swap-interva
     });
   }
 
-  test('a still-refused rung (+Γ) exits 1 with a deferred-by-name message', () => {
-    const r = runNative(['--input', dnaSto, '-m', dnaModel, ...REPLICA, '--gamma', '4', '-o', path.join(dir, 'x.sto')]);
+  test('a still-refused rung (--time-tree Mode-2) exits 1 with a deferred-by-name message', () => {
+    const r = runNative(['--input', dnaSto, '-m', dnaModel, ...REPLICA, '--time-tree', '-o', path.join(dir, 'x.sto')]);
     expect(r.status).toBe(1);
     expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
   });

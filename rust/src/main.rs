@@ -2082,6 +2082,7 @@ fn extract_nh_newick(record: &str) -> Option<String> {
 #[derive(Clone, Default)]
 struct RungCarry {
     indel: Option<([f64; 3], [f64; 3], [(u32, u32); 3])>, // (λ/μ/r, slide σ, slide window) — --sample-indel only
+    sub_mix: Option<[f64; 2]>,                            // (p_inv, gamma_alpha) — +Γ/+I (the sampleInitial-skip guard)
     gtr: Option<evolmoves::engine::GtrResumeState>,
     gy94: Option<(f64, f64)>,
     raser: Option<(f64, f64)>,
@@ -2095,6 +2096,7 @@ fn run_replica_native(
     num_iterations: usize, seed: u32,
 ) -> HistoryData {
     let carry_indel = template.indel_prior_h != 0.0; // --sample-indel ⇒ the drifted rates must carry
+    let carry_sub_mix = template.has_gamma || template.has_invariable; // +Γ/+I ⇒ carry [p_inv, gamma_alpha]
     let tsub: Vec<f64> = (0..k)
         // #133 TRAP 1: DetMath::dpowf (→ libm/fdlibm on BOTH targets), NOT bare f64::powf — native glibc pow
         // vs wasm fdlibm pow differ ~1 ULP, and a ladder-temperature ULP near a swap boundary flips which
@@ -2133,6 +2135,7 @@ fn run_replica_native(
                 cfg.resume_indel_sigma = Some(*sigma);
                 cfg.resume_indel_window = Some(*window);
             }
+            cfg.resume_sub_mix = cc.sub_mix; // +Γ/+I: present ⇒ the sampleInitial α/p_inv draw is skipped (TS parity)
             cfg.resume_gtr = cc.gtr.clone();
             cfg.resume_gy94 = cc.gy94;
             cfg.resume_raser = cc.raser;
@@ -2144,6 +2147,7 @@ fn run_replica_native(
             // Capture the drifted FOLDED param state for this rung's NEXT block.
             carries[c] = RungCarry {
                 indel: if carry_indel { Some((out.final_indel_rates, out.final_indel_sigma, out.final_indel_window)) } else { None },
+                sub_mix: if carry_sub_mix { Some(out.final_sub_mix) } else { None },
                 gtr: out.final_gtr_resume.clone(),
                 gy94: out.final_gy94,
                 raser: out.final_raser,
@@ -3792,13 +3796,19 @@ fn dispatch(cli: Cli) {
                 // guard, OR are result-level-untempered owners / Mode-2 / trait): +Γ/+I, Mode-2, the per-column
                 // OWNER models (site-ω/mutsel-sites/branch-ω/branch-site-ω/partition/cat/cmixture/mixdom),
                 // electric-monk, MixFrag, trait.
-                let replica_unsupported = cfg.has_gamma || cfg.has_invariable || time_tree
+                // CO-7: --replica carries the FOLDED sampled-param rungs — the substitution/indel param
+                // families (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) AND
+                // the folded rate mixture +Γ/+I (the α/p_inv sampleInitial draw is skipped on resume, so each
+                // rung's mixture carries across blocks/swaps bit-identically).  STILL DEFERRED-BY-NAME:
+                // --time-tree (Mode-2 — the tree-prior sampleInitial draws + the dated carry), the per-column
+                // OWNER models (result-level T_sub owner tempering is deferred), electric-monk, MixFrag, trait.
+                let replica_unsupported = time_tree
                     || cfg.site_omega.is_some() || cfg.mutsel_sites.is_some() || cfg.branch_omega.is_some()
                     || cfg.branch_site_omega.is_some() || cfg.partition.is_some() || cfg.cat.is_some()
                     || cfg.cmixture.is_some() || cfg.indel_off || cfg.mixfrag.is_some()
                     || cfg.mixdom_term.is_some() || !cfg.trait_json.is_empty();
                 if replica_unsupported {
-                    die("--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) only; +Γ/+I, --time-tree (Mode-2), the per-column owner models (--sample-cat / --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and trait-ctmc replica rungs are deferred-by-name".into());
+                    die("--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) + the folded rate mixture (--gamma / --invariable) only; --time-tree (Mode-2), the per-column owner models (--sample-cat / --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and trait-ctmc replica rungs are deferred-by-name".into());
                 }
                 // ★ The TS `replicaConfig` (ts/cli/evolmoves.ts) does NOT pass `reattachAttach`/`reattachAttachBeta`,
                 // so each rung's `runMCMC` falls to the kernel DEFAULT = UNIFORM attach (mcmc-runner.ts:4123 needs

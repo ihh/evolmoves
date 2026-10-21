@@ -26564,10 +26564,17 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     s.record_sampled = cfg.record_trace || ess_needs_sigs;
     // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
     // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
-    if cfg.has_gamma {
+    // CO-7: SKIP the (rng-DRAWING) α/p_inv sampleInitial when the folded mixture is being RESUMED
+    // (resume_sub_mix present) — the resumed [p_inv, gamma_alpha] replaces the draw.  This matches TS
+    // runMCMC, which skips a term's sampleInitial when its slot is already present in resumeExtra (so a
+    // resume consumes NO rng for it).  Single-chain resume stays byte-identical: resume_rng_hex sets the
+    // ABSOLUTE stream position in the later restore block regardless of whether the draw happened.  Replica
+    // block 1+ (resume_sub_mix present, resume_rng_hex NONE) now consumes NO sampleInitial rng ⇒ its fresh
+    // per-block seed stream matches TS buildRungSubConfig's (which also skips via chainExtras[c]).
+    if cfg.has_gamma && cfg.resume_sub_mix.is_none() {
         s.sample_initial_gamma_alpha(cfg.gamma_alpha_prior_rate);
     }
-    if cfg.has_invariable {
+    if cfg.has_invariable && cfg.resume_sub_mix.is_none() {
         s.sample_initial_pinv(cfg.beta_a, cfg.beta_b);
     }
     // Mode-2 tree-prior sampleInitial (registration order: the tree prior at 1334, AFTER gamma/invariable).
