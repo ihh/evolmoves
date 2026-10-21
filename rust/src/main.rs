@@ -234,19 +234,25 @@ enum Cmd {
         #[arg(long = "expansion-prob", default_value_t = 0.5)]
         expansion_prob: f64,
         /// Cross-class effort share C_class (effective move weight w_i = C_class·m_i; TS run-analysis).
-        /// ALIGNMENT moves (alignBranch/Node/Subtree).  Default 1.
-        #[arg(long = "class-weight-alignment", default_value_t = 1.0)]
-        class_weight_alignment: f64,
+        /// ALIGNMENT moves (alignBranch/Node/Subtree).  Default 1 (applied after the --weights merge).
+        /// Option (not default_value_t) so an EXPLICIT flag can be distinguished from absent for --weights.
+        #[arg(long = "class-weight-alignment")]
+        class_weight_alignment: Option<f64>,
         /// Cross-class effort share for TOPOLOGY moves (reattachMtm/pruneGraft/nni/…).  Default 3
         /// (DEFAULT_CLASS_WEIGHT_TOPOLOGY — the data-driven CLI default; matches the TS CLI).
-        #[arg(long = "class-weight-topology", default_value_t = 3.0)]
-        class_weight_topology: f64,
+        #[arg(long = "class-weight-topology")]
+        class_weight_topology: Option<f64>,
         /// Cross-class effort share for BRANCH-LENGTH moves (treeScale/branchSlide/sliceBranch).  Default 1.
-        #[arg(long = "class-weight-branch-length", default_value_t = 1.0)]
-        class_weight_branch_length: f64,
+        #[arg(long = "class-weight-branch-length")]
+        class_weight_branch_length: Option<f64>,
         /// Cross-class effort share for model-PARAMETER moves (substitution/indel/phylodynamic scalars). Default 1.
-        #[arg(long = "class-weight-param", default_value_t = 1.0)]
-        class_weight_param: f64,
+        #[arg(long = "class-weight-param")]
+        class_weight_param: Option<f64>,
+        /// Load calibrated cross-class weights from a JSON file produced by `calibrate-weights --emit-weights`
+        /// ({"classWeights":{"topology":..,"alignment":..,"branchLength":..,"param":..}}).  Sets the class shares;
+        /// an explicit --class-weight-* always wins (file fills only the shares you did NOT pass).
+        #[arg(long = "weights")]
+        weights: Option<String>,
         // S30 envelopes + forward-memory (TS options-spec defaults).
         /// Band width for alignment envelopes (Infinity = full envelope; TS --band-width).
         #[arg(long = "band-width", default_value_t = f64::INFINITY)]
@@ -2200,7 +2206,7 @@ fn dispatch(cli: Cli) {
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             reattach_attach, reattach_attach_beta,
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
-            class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param,
+            class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param, weights,
             band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, forward_memory_budget,
             max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
             slice_steps, slice_width, slide_decay, slide_reach,
@@ -2274,6 +2280,25 @@ fn dispatch(cli: Cli) {
                 || matches!(indel_sel.as_str(), "off" | "none" | "electric-monk" | "electricmonk" | "beast");
             let mixfrag = if mixfrag.is_some() { mixfrag } else if indel_sel == "mixfrag" { Some(String::new()) } else { None };
             let sample_mixfrag = if sample_mixfrag.is_some() { sample_mixfrag } else if indel_sel == "sample-mixfrag" { Some(String::new()) } else { None };
+            // S40 --weights: load calibrated cross-class shares from a `calibrate-weights --emit-weights` JSON
+            // ({"classWeights":{topology,alignment,branchLength,param}}), then resolve each class share as
+            // EXPLICIT flag > file > default (TS cli/evolmoves.ts:640-657 — file fills only shares you did NOT
+            // pass).  The 4 class_weight_* were Option<f64> (absent ⇒ no explicit flag); shadow to the effective
+            // f64 here so the manifest fingerprint + config see the same type as before (default topology 3, else 1).
+            let (mut file_cwa, mut file_cwt, mut file_cwb, mut file_cwp): (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = (None, None, None, None);
+            if let Some(ref wpath) = weights {
+                let raw = std::fs::read_to_string(wpath)
+                    .unwrap_or_else(|e| die(format!("cannot read --weights file {wpath}: {e}")));
+                let v: serde_json::Value = serde_json::from_str(&raw)
+                    .unwrap_or_else(|e| die(format!("--weights file {wpath} is not valid JSON: {e}")));
+                let cw = v.get("classWeights");
+                let getf = |k: &str| cw.and_then(|c| c.get(k)).and_then(|x| x.as_f64());
+                file_cwa = getf("alignment"); file_cwt = getf("topology"); file_cwb = getf("branchLength"); file_cwp = getf("param");
+            }
+            let class_weight_alignment: f64 = class_weight_alignment.or(file_cwa).unwrap_or(1.0);
+            let class_weight_topology: f64 = class_weight_topology.or(file_cwt).unwrap_or(3.0);
+            let class_weight_branch_length: f64 = class_weight_branch_length.or(file_cwb).unwrap_or(1.0);
+            let class_weight_param: f64 = class_weight_param.or(file_cwp).unwrap_or(1.0);
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
             // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
             // derivation + move-forcing fire; the overlay switches the engine arm.
