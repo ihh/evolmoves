@@ -45,10 +45,21 @@ structurally the MixDom pattern (§A2 INC-2) — port on that scaffold, anc-reco
 - `deltaLogProfile`/`flatLogProfile` leaf encoding == the engine's existing leaf-broadcast profile build.
 
 ## Engine port plan (increments)
-1. **P_seq + logServiceA value gate first** (like §A0-Inc3a): a wasm export `engine_summed_out_ell(history,
-   model, params)` == TS `ell(full, params)` on evolved histories, BOTH models, 0.00e+0. Ports
-   `alignment-auxiliary` (delta/flat profiles, per-branch Forward cache, tkf92/uniform aux) + the two
-   seqLogLik + `nodeMarginalCorrection`. This de-risks the numeric core before the chain.
+1. **P_seq + logServiceA value gate — SHIPPED (commit c86d737d, §CO3-value gate, 0.00e+0).** Engine
+   `engine_summed_out_ell(history, model, q, pi, lambda, mu, r)` == TS `ell` for BOTH models on DNA-4 /
+   protein-8 full-residue histories. Ported `summed_out_pair_forward` (= probspace Forward over one-hot delta
+   profiles), `summed_out_pair_align_prob` (one-hot `logPairAlignEmitProb` + `log_pair_align_gap_prob`),
+   `summed_out_aux_total`, `summed_out_tkf92_seq_logl`, `SummedOutFixedPairHmm` (2D logJoint + logMarginal),
+   `summed_out_fixed_seq_logl`. TS ledger-repro sort-fix on `tkf92AlignmentAuxTotal`+`fixedPairHMMSeqLogLik`
+   (byte-neutral, 19 existing tests pass). Two canaries → 0: (a) protein model-A float-association
+   (nodeMarginalCorrection is a SEPARATE accumulator added to the branch sum, not subtracted into it);
+   (b) removed a bogus identity cross-check (computeLogSub MARGINALIZES internals ⇒ ≠ the explicit-internal
+   joint `ell_B` per fixed anc; tkf92-identity==base-TKF92 is CHAIN-level over anc, not per-anc).
+   **Inc-2 FINDING:** the chain needs `log_ancestral_sequences_prob` (TS `logAncestralSequencesProb`) — the
+   engine has `sample_ancestral_sequences` (draw) but NOT the density (§A2-INC-4's ancestral hook was Gibbs
+   logHR=0, no density). It = `Σ_col [ColumnLogProb(internals-PINNED) − ColumnLogProb(leaves-only, internals
+   free)]`, so Inc-2 must port a per-column peel that pins internal residues (the engine's `log_sub_history`
+   already does the leaves-only free sum). PORT THIS FIRST in Inc-2.
 2. **resampleAncestral MH op + sampleInitial seed** (reuse #104 draw + density; MH logHR = logQold−logQnew).
 3. **Both-factors target + reconcile hook** on alignBranch/alignNode/alignSubtree (adapt `mixdom_realign_fold`:
    anc-reconcile, ℓ in place of the ordered forward, decoupled-base telescope). treeScale/branchSlide score ℓ.
