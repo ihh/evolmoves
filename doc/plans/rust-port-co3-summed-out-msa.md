@@ -1,5 +1,16 @@
 # CO-3 (#138): engine summed-out-MSA target (`withAncestralSeqs` / `--summed-out-msa`)
 
+> **STATUS (2026-10-21): ENGINE COMPLETE — bit-identical 0.00e+0.** Inc-1 `ell` value (c86d737d) + Inc-2a
+> ancestral density (757da7cc) + Inc-2b-1 resident/op-108 MH chain (d4101b7d) + Inc-2b-2 realign reconcile
+> fold (5a5a02d1).  Gates §CO3-value / §CO3-value-2a / §CO3-chain (full align, both P_seq models, DNA-4 /
+> protein-8) all 0.00e+0, non-vacuous.  The comprehension-workflow spec + hazard map (float-assoc separate
+> accumulator; canonical order; pinned-vs-free peel; overlay-never-resident; non-telescoped fold; x5-channel
+> not a positional arg) was applied up front — every increment passed first try.  **DEFERRED-BY-NAME:** the
+> NATIVE CLI `--summed-out-msa` wiring (CO-5; the engine path is the wasm x5.summed_out_model channel +
+> w_resample_ancestral); topology co-sampling; Mode-2; mixture ancestral density; `'uniform'` alignAux;
+> resume serialize of the anc slot; custom fixed-pairhmm (λ,α,β).
+
+
 Faithful-port closeout. TS `--summed-out-msa` installs `ts/ancestral-target.ts withAncestralSeqs`, a
 both-factors-owning target that REPLACES base TKF92 with a summed-out sequence target `ℓ = log P_seq + log
 P(align|seqs)`, co-sampling ancestral sequences via a reconcile hook (+ an MH `resampleAncestral`). This is
