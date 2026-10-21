@@ -41,6 +41,8 @@ import { ResultsPanel } from './panels/ResultsPanel';
 import { ResultsView } from './panels/ResultsView';
 import { AgentPanel } from './panels/AgentPanel';
 import { useSampler } from './useSampler';
+import { withInlineAnnotations } from './inline-annotations';
+import { normalizeDateOption } from './manifest-options';
 import { ledgerUrlForRun, contributeBackendOk, DEFAULT_LEDGER_API } from './ledger/config';
 
 // Build-time ledger API base (`VITE_LEDGER_API`, defaulting to the live gateway).  Read here — the one
@@ -108,9 +110,11 @@ export function App() {
     // The kind of the chosen alphabet (presets ARE their kind names; a custom set is parsed), used to
     // offer only the substitution models that serve it.
     const alphaKind: AlphabetKind = useMemo(() => {
+        if (usingModelFile) return 'other';
+        if (sources.modelAlphabet) return alphabetKind(sources.modelAlphabet);
         if (alphabet !== 'custom') return alphabet as AlphabetKind;
         try { return alphabetKind(parseAlphabet(customAlphabet.trim())); } catch { return 'other'; }
-    }, [alphabet, customAlphabet]);
+    }, [alphabet, customAlphabet, usingModelFile, sources.modelAlphabet]);
     const substModelOptions = useMemo(() => proposalModelRegistry.filter((m) => m.kinds.includes(alphaKind)), [alphaKind]);
     // Keep the substitution model valid for the alphabet: when it no longer serves the chosen alphabet
     // (or is unset), snap it to that alphabet's default (the auto-pick), so the SELECTED option is the
@@ -160,6 +164,7 @@ export function App() {
     const built = useMemo(() => {
         if (!registry) return null;
         try {
+            if (sources.modelError) throw new Error(sources.modelError);
             // Input alignment: a typed run-machine PATH wins; otherwise, if the alignment parsed in the
             // browser, embed the prepared Stockholm INLINE (`inputData`) so the manifest is self-contained;
             // with neither, a placeholder path keeps the preview shaped (the download stays disabled).
@@ -168,9 +173,19 @@ export function App() {
             // Tip dates: a typed dates PATH (an option) wins; otherwise embed pasted dates content inline
             // under the `sampling.date` leaf-annotation feature (launch routes it through --leaf-annotations).
             const inlineDates = datesPath.trim() === '' && sources.dates.hasContent;
+            if (inlineDates && sources.parsedHistory && inlineInput) {
+                withInlineAnnotations(sources.parsedHistory, [{ feature: 'sampling.date', content: sources.dates.content }]);
+            }
+            if (usingModelData) {
+                for (const descriptor of registry.plugins.filter((p) => sel.activePlugins.includes(p.name))) {
+                    if (descriptor.alphabetKinds && !descriptor.alphabetKinds.includes(alphaKind)) {
+                        throw new Error(`${descriptor.displayName} cannot run with the model JSON's ${alphaKind} alphabet.`);
+                    }
+                }
+            }
             const cfg: BuilderConfig = {
                 activePlugins: sel.activePlugins,
-                optionValues: sel.optValues,
+                optionValues: normalizeDateOption(sel.optValues),
                 inputPath: typedInput ? inputPath : (inlineInput ? '' : 'INPUT.stk'),
                 inputData: inlineInput ? (sources.preparedStk ?? undefined) : undefined,
                 modelPath: usingModelFile ? modelPath : undefined,
@@ -190,7 +205,7 @@ export function App() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [registry, sel.activePlugins, sel.optValues, inputPath, sources.preparedStk, modelPath, usingModelData,
         sources.model.content, datesPath, sources.dates.content, outputPath, usingModelFile, usingModel, autoDetect,
-        showProposalModel, alphabetSpec, substModel]);
+        showProposalModel, alphabetSpec, substModel, sources.modelError, sources.parsedHistory, alphaKind]);
 
     if (error) return <div className="app error-page">⚠ {error}</div>;
     if (!registry || !groups) return <div className="app loading">Loading registry…</div>;
@@ -219,9 +234,12 @@ export function App() {
     // Run-in-browser is possible only with INLINE data (no run-machine paths the browser can't read):
     // a prepared alignment, a valid built manifest, and no model FILE path (an inline model paste is OK).
     const inputInline = inputPath.trim() === '' && sources.preparedStk != null;
-    const canRun = inputInline && built?.manifest != null && !usingModelFile;
+    const canRun = inputInline && built?.manifest != null && !usingModelFile && datesPath.trim() === '';
     const runTitle = canRun
         ? 'Run this analysis in your browser'
+        : built?.err ? built.err
+        : sources.alignment.result?.error ? sources.alignment.result.error
+        : datesPath.trim() !== '' ? 'A tip dates file path can only be read by the CLI — paste or upload the dates to run in-browser'
         : usingModelFile
             ? 'A model FILE path can only be read by the CLI — paste the model JSON to run in-browser'
             : 'Enter an alignment in the app (paste/upload) to run in-browser';
@@ -298,7 +316,7 @@ export function App() {
                         {/* "Run more" resumes to the NEXT epoch boundary: it runs (N − epochIter) iterations,
                             which after a mid-epoch STOP is LESS than a full N (epoch.ts:runEpoch). Label the
                             actual count so a stop-then-resume doesn't claim a full N when only the tail remains. */}
-                        {(() => {
+                        {sampler.canContinue && (() => {
                             const more = Math.max(1, sampler.epochSize - (sampler.summary?.epochIter ?? 0));
                             return (
                                 <button
@@ -310,6 +328,7 @@ export function App() {
                                 </button>
                             );
                         })()}
+                        {!sampler.canContinue && <p className="run-hint">The worker was stopped without a resumable checkpoint. Reset to start a new run; current results remain available.</p>}
                         <button
                             className="run-cta muted"
                             title="Clear this run and return to the configuration (unfreezes the inputs so you can reconfigure). Does not re-run."
@@ -323,11 +342,13 @@ export function App() {
                         className="run-cta"
                         disabled={!canRun}
                         title={runTitle}
+                        aria-describedby={!canRun ? 'run-readiness' : undefined}
                         onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy, ledgerUrlForRun(contribute, gpuPolicy, LEDGER_API_BASE))}
                     >
                         ▶ Run in browser
                     </button>
                 )}
+                {(sampler.status === 'idle' || sampler.status === 'error') && !canRun && <p id="run-readiness" className="run-hint">{runTitle}</p>}
                 {/* Contribute opt-in — only offered before a run starts; gated on the reproducible backend. */}
                 {sampler.status === 'idle' && (
                     <label
@@ -347,7 +368,10 @@ export function App() {
 
             {/* Config is frozen while a run is live AND after it finishes/stops (the frozen config is the
                 one that produced the shown results); "Reset" returns to 'idle', unfreezing it. */}
-            <div className={`columns${sampler.status === 'running' || sampler.status === 'done' ? ' running-frozen' : ''}`}>
+            <fieldset disabled={sampler.status === 'running' || sampler.status === 'done'}
+                {...{ inert: sampler.status === 'running' || sampler.status === 'done' ? '' : undefined }}
+                aria-label="Analysis configuration"
+                className={`columns${sampler.status === 'running' || sampler.status === 'done' ? ' running-frozen' : ''}`}>
                 <div className="config">
                     <InputsPanel
                         sources={sources}
@@ -358,7 +382,7 @@ export function App() {
 
                     <SubstitutionPanel
                         substFactors={groups.substFactors} siteRateFactors={groups.siteRateFactors} sel={sel}
-                        usingModelFile={usingModelFile} autoDetect={autoDetect}
+                        usingModel={usingModel} autoDetect={autoDetect}
                         substModel={substModel} setSubstModel={setSubstModel} substModelOptions={substModelOptions}
                         modelPath={modelPath} alphaKind={alphaKind}
                         alphabet={alphabet} setAlphabet={setAlphabet}
@@ -379,7 +403,7 @@ export function App() {
                         indelClaimed={indelClaimed}
                         activeDescriptors={activeDescriptors}
                         sel={sel}
-                        usingModelFile={usingModelFile} autoDetect={autoDetect}
+                        usingModel={usingModel} autoDetect={autoDetect}
                         substModel={substModel} modelPath={modelPath} alphaKind={alphaKind}
                         gpuPolicy={gpuPolicy} setGpuPolicy={setGpuPolicy}
                     />
@@ -387,7 +411,7 @@ export function App() {
                     <ParametersPanel
                         activeDescriptors={activeDescriptors}
                         sel={sel}
-                        usingModelFile={usingModelFile}
+                        usingModel={usingModel}
                         autoDetect={autoDetect}
                         substModel={substModel}
                     />
@@ -413,7 +437,7 @@ export function App() {
                         plugins={registry.plugins}
                     />
                 </div>
-            </div>
+            </fieldset>
             </>}
 
             {logo && (

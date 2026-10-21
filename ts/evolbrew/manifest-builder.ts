@@ -94,6 +94,15 @@ function pluginByName(plugins: PluginDescriptor[], name: string): PluginDescript
     return p;
 }
 
+/** One rule shared by the reporting and throwing required-input gates. */
+function hasRequiredInput(config: BuilderConfig, plugin: PluginDescriptor, key: string): boolean {
+    const value = config.optionValues?.[key];
+    if (value !== undefined && String(value).trim() !== '') return true;
+    const feature = plugin.inputLeafAnnotations?.[key];
+    return feature !== undefined && (config.leafAnnotationData?.some(
+        (entry) => entry.feature === feature && entry.content.trim() !== '') ?? false);
+}
+
 /** One legality problem found by {@link validateComposition}. `code` is a stable machine-readable
  *  tag (for an MCP/importer consumer to branch on); `message` is the human-facing explanation. */
 export interface CompositionViolation {
@@ -191,8 +200,7 @@ export function validateComposition(config: BuilderConfig, plugins: PluginDescri
     // M8's `requiredOptionKeys` (a plugin's OWN sub-form options); these are inputs owned by the Files panel.
     for (const p of active) {
         for (const key of p.requiresInput ?? []) {
-            const v = config.optionValues?.[key];
-            if (v === undefined || v === '') {
+            if (!hasRequiredInput(config, p, key)) {
                 violations.push({ code: 'missing-required-input', message: `manifest-builder: '${p.name}' requires the '${key}' input to be provided.` });
             }
         }
@@ -303,8 +311,7 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
     for (const name of config.activePlugins) {
         const d = plugins.find((p) => p.name === name);
         for (const key of d?.requiresInput ?? []) {
-            const v = config.optionValues?.[key];
-            if (v === undefined || v === '') {
+            if (!hasRequiredInput(config, d!, key)) {
                 throw new Error(`manifest-builder: '${d!.name}' requires the '${key}' input to be provided.`);
             }
         }

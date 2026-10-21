@@ -205,6 +205,10 @@ export interface PluginDescriptor {
      *  option name, e.g. serial/dated tree priors need `['dates']`.  One generic consumer surfaces +
      *  error-styles the shared input in Files and the builder validates it — NO tree-prior name list. */
     requiresInput?: string[];
+    /** Optional alternative to a required input: option key → inline leaf-annotation feature.
+     *  Nonblank `BuilderConfig.leafAnnotationData` content for the feature satisfies that input.
+     *  For example, `{ dates: 'sampling.date' }` lets a dated prior accept pasted dates. */
+    inputLeafAnnotations?: Record<string, string>;
     /** Tree-shape compatibility constraint: when `true`, this plugin's density is only defined on a
      *  ROOTED-BINARY tree (every internal node has exactly two children) — e.g. the pairwise structured
      *  coalescents (MASCO / SEIR-PhyDyn) and BDMM, which walk the tree with a per-node `Children()`

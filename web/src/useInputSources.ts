@@ -17,6 +17,8 @@ import { useCallback, useMemo, useState } from 'react';
 import type { History } from '../../ts/history';
 import { historyToStockholm } from '../../ts/history';
 import { detectFormat, parseData, resolveAlphabet, splitCombinedFastaNewick, type ParseResult } from './data-input';
+import { inlineModelParams } from './sampler-inputs';
+import type { Alphabet } from '../../ts/sequence';
 
 /** A file the run READS whose content can be typed or uploaded in the browser (model JSON, tip dates):
  *  holds the content + a suggested filename.  Non-empty content is embedded INLINE in the manifest, so
@@ -79,6 +81,8 @@ export interface InputSources {
     alignment: AlignmentSource;
     model: PreparedFile;
     dates: PreparedFile;
+    modelAlphabet: Alphabet | null;
+    modelError: string | null;
 }
 
 /**
@@ -99,6 +103,13 @@ export function useInputSources({ alphabetSpec, datesPath, setDatesPath }: {
 
     const [primary, setPrimary] = useState('');
     const [treeText, setTreeText] = useState('');
+    const model = usePreparedFile('model.json');
+    const dates = usePreparedFile('dates.tsv');
+    const modelInfo = useMemo(() => {
+        if (modelPath.trim() !== '' || !model.hasContent) return { alphabet: null, error: null };
+        try { return { alphabet: inlineModelParams(JSON.parse(model.content)).alphabet, error: null }; }
+        catch (e) { return { alphabet: null, error: `Invalid model JSON: ${String((e as Error).message ?? e)}` }; }
+    }, [modelPath, model.content, model.hasContent]);
 
     // A combined FASTA+Newick paste splits into FASTA + tree; the format is sniffed on the FASTA half.
     const split = useMemo(() => splitCombinedFastaNewick(primary), [primary]);
@@ -110,7 +121,7 @@ export function useInputSources({ alphabetSpec, datesPath, setDatesPath }: {
         if (primary.trim() === '') return { result: null, preparedStk: null };
         let alphabet;
         try {
-            alphabet = resolveAlphabet(alphabetSpec, split.newick ? split.fasta : primary, fmt);
+            alphabet = modelInfo.alphabet ?? resolveAlphabet(alphabetSpec, split.newick ? split.fasta : primary, fmt);
         } catch (e) {
             return { result: { error: `Invalid alphabet: ${String((e as Error).message ?? e)}` }, preparedStk: null };
         }
@@ -118,12 +129,10 @@ export function useInputSources({ alphabetSpec, datesPath, setDatesPath }: {
         let stk: string | null = null;
         if (r.history) { try { stk = historyToStockholm(r.history, alphabet); } catch { stk = null; } }
         return { result: r, preparedStk: stk };
-    }, [primary, treeText, alphabetSpec, fmt, showTree, split]);
+    }, [primary, treeText, alphabetSpec, fmt, showTree, split, modelInfo]);
 
     const parsedHistory = result?.history ?? null;
 
-    const model = usePreparedFile('model.json');
-    const dates = usePreparedFile('dates.tsv');
     // datesPath / setDatesPath are threaded from the option store for the typed-path (on-machine-file)
     // case; the dates CONTENT is embedded inline via `dates` above.  Keep the references live so the
     // typed-path field stays wired without re-plumbing.
@@ -137,6 +146,6 @@ export function useInputSources({ alphabetSpec, datesPath, setDatesPath }: {
             result, preparedStk,
             onFile: (text: string) => setPrimary(text),
         },
-        model, dates,
+        model, dates, modelAlphabet: modelInfo.alphabet, modelError: modelInfo.error,
     };
 }

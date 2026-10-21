@@ -18,12 +18,13 @@ import { useFileDrop } from '../useFileDrop';
 const TREE_ACCEPT = '.nwk,.tree,.newick,.txt';
 
 export function AlignmentEntry({
-    primary, setPrimary, treeText, setTreeText, showTree, result,
+    primary, setPrimary, treeText, setTreeText, showTree, result, active = true,
 }: {
     primary: string; setPrimary: (v: string) => void;
     treeText: string; setTreeText: (v: string) => void;
     showTree: boolean;
     result: ParseResult | null;
+    active?: boolean;
 }) {
     // The separate Newick box is a NESTED drop zone; `stopPropagation` keeps a tree dropped here from
     // ALSO hitting the alignment's outer drop target (which would overwrite the FASTA with the tree).
@@ -40,6 +41,7 @@ export function AlignmentEntry({
             <div className="dropzone">
                 <textarea
                     className="data-textarea"
+                    aria-label="Alignment content"
                     value={primary}
                     spellCheck={false}
                     onChange={(e) => setPrimary(e.target.value)}
@@ -99,7 +101,7 @@ export function AlignmentEntry({
 
             {result?.error && <p className="data-status opt-error data-err">⚠ {result.error}</p>}
 
-            {result?.summary && (
+            {result?.summary && active && (
                 <p className="run-hint data-embedded-note">
                     Prepared in your browser and embedded directly in <code>manifest.json</code> below — no
                     separate file to download.

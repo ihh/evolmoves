@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-09-26)
+## Current state (last updated 2026-09-27)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 339 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -56,6 +56,24 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### CLI/browser interface audit repairs (2026-09-27, #54)
+
+UI/CLI findings 1–4, 8–14, 17–19 and 21–25 are repaired; the general sampled-ancestor alignment/rate
+proposal in finding 5 remains deferred. The converter wires extracted BDMM types
+and reports unsupported BDSIR/PhyDyn/custom datatype conversion. CLI iteration
+counts and manifest shapes fail early; help/version select a non-probing backend
+before the compute graph initializes. `doc/beast-compatibility-matrix.md` now
+separates automatic conversion from manually available model capabilities.
+
+EvolBrew validates the active input source, rejects all-empty observations, and
+uses inline tip-date TSV/model JSON in the actual worker setup. Configuration is
+locked during/after runs until Reset. The Assistant keeps key controls accessible,
+reports storage failures truthfully, and disposes terminal workers. Hard stops
+expose Reset when continuation is unavailable; optional viewer failures preserve
+results/exports. Regression coverage spans CLI, Vitest and production Chromium /
+WebKit runs (`cli-interface-sweep`, `interface-inputs`, `interface-sweep.spec`):
+124 Vitest tests and 14 production-browser checks, including inline-date/path precedence.
 
 ### External-tester issue sweep (#38–#54) — FIXED (2026-09-26)
 Krishna's (blizzard-labs) bug reports, all reproduced then fixed with regression tests:

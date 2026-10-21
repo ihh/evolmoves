@@ -15,6 +15,8 @@ class MockWorker implements WorkerLike {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     posted: any[] = [];
     onmessage: ((e: { data: FromWorker }) => void) | null = null;
+    onerror: ((e: { message?: string }) => void) | null = null;
+    onmessageerror: (() => void) | null = null;
     terminated = false;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -61,6 +63,43 @@ function doneSummary(): WorkerRunSummary {
 }
 
 describe('WorkerRunHost', () => {
+    it.each(['error', 'messageerror'] as const)('records native %s, releases the worker and ignores late messages', async (kind) => {
+        const mock = new MockWorker();
+        const host = new WorkerRunHost(() => mock);
+        const { runId } = await host.launch(sampleConfig());
+        const late = mock.onmessage!;
+        if (kind === 'error') mock.onerror?.({ message: 'module failed to load' });
+        else mock.onmessageerror?.();
+        expect(host.getDiagnostics(runId)).toMatchObject({ status: 'error', error: expect.stringMatching(/load|deserial/i) });
+        expect(mock.terminated).toBe(true);
+        late({ data: { type: 'done', summary: doneSummary() } });
+        expect(host.getDiagnostics(runId).status).toBe('error');
+    });
+
+    it('releases completed workers while keeping summaries, then disposes all records', async () => {
+        const mocks: MockWorker[] = [];
+        const host = new WorkerRunHost(() => { const w = new MockWorker(); mocks.push(w); return w; });
+        const a = await host.launch(sampleConfig());
+        await host.launch(sampleConfig());
+        mocks[0].emit({ type: 'done', summary: doneSummary() });
+        expect(mocks[0].terminated).toBe(true);
+        expect(host.summarize(a.runId).iterations).toBe(1000);
+        host.stop(a.runId);
+        expect(mocks[0].posted).toHaveLength(1);
+        host.dispose();
+        expect(mocks.every((w) => w.terminated)).toBe(true);
+        expect(() => host.getDiagnostics(a.runId)).toThrow(/unknown run/);
+        await expect(host.launch(sampleConfig())).rejects.toThrow(/disposed/);
+    });
+
+    it('cleans up a worker when posting the start message fails', async () => {
+        const mock = new MockWorker();
+        mock.postMessage = () => { throw new Error('cannot clone manifest'); };
+        const host = new WorkerRunHost(() => mock);
+        await expect(host.launch(sampleConfig())).rejects.toThrow(/cannot clone/);
+        expect(mock.terminated).toBe(true);
+        expect(() => host.getDiagnostics('run-1')).toThrow(/unknown run/);
+    });
     it('launch builds a manifest, posts start, and returns a runId', async () => {
         const mock = new MockWorker();
         const host = new WorkerRunHost(() => mock);
@@ -150,6 +189,7 @@ describe('WorkerRunHost', () => {
         const diag = host.getDiagnostics(runId);
         expect(diag.status).toBe('error');
         expect(diag.error).toBe('kernel blew up');
+        expect(mock.terminated).toBe(true);
     });
 
     it('throws a clear error for an unknown runId', () => {

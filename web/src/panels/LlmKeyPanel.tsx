@@ -5,8 +5,7 @@
  * an explicit action), Clear is confirmation-gated, and it is never logged and never networked except to
  * its LLM provider's endpoint (`../agent/llm-client`).
  *
- * NOT WIRED INTO THE APP YET (by design): it is exported and mounts alongside the agent chat panel in
- * increment 3 (the browser agent loop). See the TODO at the export.
+ * Remains available alongside the assistant transcript so a rejected key can be replaced or cleared.
  */
 import { useState } from 'react';
 import {
@@ -22,7 +21,7 @@ const PROVIDER_LABEL: Record<LlmProvider, string> = {
     openai: 'OpenAI (coming soon)',
 };
 
-export function LlmKeyPanel() {
+export function LlmKeyPanel({ onChange }: { onChange?: () => void }) {
     const [provider, setProvider] = useState<LlmProvider>(getLlmProvider);
     const [stored, setStored] = useState<boolean>(hasLlmKey);
     const [paste, setPaste] = useState('');
@@ -41,7 +40,9 @@ export function LlmKeyPanel() {
             setStored(true);
             setPaste('');
             setRevealed(null);
+            setClearArmed(false);
             setMsg({ ok: true, text: 'Saved ✓ — stored only in this browser.' });
+            onChange?.();
         } else {
             setMsg({ ok: false, text: res.reason ?? 'Could not save the key.' });
         }
@@ -52,11 +53,13 @@ export function LlmKeyPanel() {
 
     const onClear = () => {
         if (!clearArmed) { setClearArmed(true); setMsg(null); return; }   // first click arms the confirm
-        clearLlmKey();
+        const res = clearLlmKey();
+        if (!res.ok) { setMsg({ ok: false, text: res.reason! }); return; }
         setStored(false);
         setRevealed(null);
         setClearArmed(false);
         setMsg({ ok: true, text: 'Cleared — the key is gone from this browser.' });
+        onChange?.();
     };
 
     const providerName = PROVIDER_LABEL[provider].replace(/ \(.*\)$/, '');
@@ -77,6 +80,7 @@ export function LlmKeyPanel() {
                     <div className="idk-label">provider</div>
                     <select
                         className="admin-num" style={{ width: 'auto' }} value={provider}
+                        aria-label="LLM provider"
                         onChange={(e) => onProvider(e.target.value as LlmProvider)}
                     >
                         {SUPPORTED_LLM_PROVIDERS.map((p) => (
@@ -90,6 +94,7 @@ export function LlmKeyPanel() {
                     <div className="idk-label">{stored ? 'replace key' : 'paste key'}</div>
                     <input
                         className="idk-input" type="password" spellCheck={false} autoComplete="off"
+                        aria-label={stored ? 'Replace API key' : 'Paste API key'}
                         placeholder="Paste your API key…"
                         value={paste}
                         onChange={(e) => { setPaste(e.target.value); setMsg(null); }}
@@ -137,11 +142,8 @@ export function LlmKeyPanel() {
                     </div>
                 )}
 
-                {msg && <div className={msg.ok ? 'small idk-ok' : 'small idk-err'}>{msg.text}</div>}
+                {msg && <div role="status" className={msg.ok ? 'small idk-ok' : 'small idk-err'}>{msg.text}</div>}
             </div>
         </section>
     );
 }
-
-// TODO(increment 3): mount this in the app layout next to the browser agent chat panel (the client-side
-// agent loop). It is intentionally NOT wired into App.tsx yet — only exported.
