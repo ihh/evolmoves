@@ -522,6 +522,11 @@ enum Cmd {
         /// Selection weight of each branch-site-ω slide (ω0 and ω2; with --branch-site-omega).
         #[arg(long = "weight-branch-site-omega", default_value_t = 1.0)]
         weight_branch_site_omega: f64,
+        /// With --branch-site-omega: also CO-SAMPLE THE ALIGNMENT (default off ⇒ fixed alignment).  Enables
+        /// alignBranch + alignNode realignment, re-seating born columns into a site-class from the class-weight
+        /// prior (the born-only column repair).  The topology stays fixed (the foreground clade stays monophyletic).
+        #[arg(long = "branch-site-omega-moving", default_value_t = false)]
+        branch_site_omega_moving: bool,
         /// PARTITIONED analysis: a GIVEN per-column category, each with its own relative rate (mean 1) over
         /// the shared base model.  SPEC = 'codon' (columns 0,1,2 mod 3 → three categories) OR 1-based
         /// inclusive ranges 'lo-hi:name,...' (uncovered columns → a trailing 'rest').  Any alphabet.  FIXED
@@ -2203,7 +2208,7 @@ fn dispatch(cli: Cli) {
             sample_mutsel_sites, mutsel_sites_kappa, mutsel_sites_fitness_sd, mutsel_sites_conc,
             mutsel_sites_nuc_freqs, weight_mutsel_sites_fitness, weight_mutsel_sites_reassign, weight_mutsel_sites_weights,
             branch_omega, branch_omega_mode, branch_omega_kappa, weight_branch_omega,
-            branch_site_omega, branch_site_omega_mode, branch_site_omega_kappa, weight_branch_site_omega,
+            branch_site_omega, branch_site_omega_mode, branch_site_omega_kappa, weight_branch_site_omega, branch_site_omega_moving,
             partition, partition_model, partition_conc, partition_freq_conc, partition_exch_conc,
             weight_partition_rate, weight_partition_freq, weight_partition_exch,
             sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho,
@@ -2644,7 +2649,7 @@ fn dispatch(cli: Cli) {
                     omega0: 0.4, omega2: 2.0, z_map: Vec::new(), weights: vec![0.25; 4], delta: 1.0,
                     omega0_shape: 1.0, omega0_rate: 1.0, omega2_shape: 1.0, omega2_rate: 1.0, leaf_names,
                     sigma0: 0.3, sigma2: 0.3, w_reassign: 1.0, w_weight: 1.0,
-                    w_omega0: weight_branch_site_omega, w_omega2: weight_branch_site_omega, subsample: 1.0, moving: false,
+                    w_omega0: weight_branch_site_omega, w_omega2: weight_branch_site_omega, subsample: 1.0, moving: branch_site_omega_moving,
                 })
             } else {
                 None
@@ -3332,7 +3337,14 @@ fn dispatch(cli: Cli) {
             // S34 RASER per-site: FIXED-alignment (column-keyed z) AND fixed-topology ⇒ zeroes all alignment +
             // topology + sliceBranch (= TS FIXED_ALIGNMENT_DISABLED_MOVES), keeps treeScale/branchSlide + its Gibbs.
             let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite || sample_tkfdp;
-            let (eff_align_branch, eff_align_node, eff_align_subtree) = if fixed_alignment {
+            // S38 (--branch-site-omega-moving): co-sample the alignment via alignBranch + alignNode (the born-only
+            // column repair) — matches TS `bsKeepAlign = {alignBranch, alignNode}` (run-analysis.ts:394).  alignSubtree
+            // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard engine.rs:21261-21267
+            // admits moving ⇒ alignBranch+alignNode only).  Topology stays fixed (fixed_topology includes bso_on).
+            let bs_moving = bso_on && branch_site_omega_moving;
+            let (eff_align_branch, eff_align_node, eff_align_subtree) = if bs_moving {
+                (c_align * weight_branch, c_align * weight_node, 0.0)
+            } else if fixed_alignment {
                 if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
                     eprintln!("note: --branch-site-omega / --partition / --electric-monk disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
                 }
