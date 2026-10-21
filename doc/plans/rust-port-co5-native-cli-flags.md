@@ -17,7 +17,20 @@
 > w_resample_ancestral}` folded into run_mcmc_native's x5_json; `fixed_topology += summed_out_msa` (topology
 > off, align stays on).
 >
-> **REMAINING ready-wire — S37 `--adapt-weights` (the one intricate flag, the §X4c path):**
+> **SHIPPED this session (continued): S37 `--adapt-weights` / `--adapt-objective` / `--adapt-weights-interval`
+> / `--adapt-weights-gain`** — `native-cli-adapt-weights.test.ts` 5/5 native==TS byte-for-byte at the DEFAULT
+> `class_weight_topology=3` (so it exercises the §X4c RAW-m_i/C-class split, not just §X4a), BOTH objectives
+> (esjd + mixed), non-vacuous (the adapt run diverges from the non-adapt run after the first interval), gain
+> bites, bad-objective refused (exit 1), and absent-`--adapt-weights` byte-identical (empty adapt_json).
+> `NativeRunConfig.adapt_json: String` (serde default "") → threaded into `EngineState::new` (was `""`);
+> main.rs builds the AdaptCfg JSON emitting `raw_weights`/`class_weights` for the 9 adapt-tracked builtins
+> (adapt_move_class {0,1,5,6,7,8,9,10,11}) ONLY where the EFFECTIVE weight >0 (so parse_adapt's `raw_m>0`
+> filter matches the TS mwInitial set); code→(raw,C) read directly off the eff_* assembly (treeScale/branchSlide
+> →c_bl, align*→c_align, topology→c_topo).  ★ Build note: the native binary needs `cargo build --release
+> --features cli` ([[native-binary-build-features-cli]]) — plain `cargo build --release` is lib-only and leaves
+> the binary stale/absent.  **So ALL FIVE ready-wire CO-5 flags are now shipped + gated + committed.**
+>
+> **(DONE) S37 `--adapt-weights` (the one intricate flag, the §X4c path):**
 > Engine adaptMoveWeights (§X4a/b/c, incl. 'mixed') is shipped + gated; `parse_adapt(adapt_json, weights)`
 > (engine.rs:20507) builds the AdaptState from `AdaptCfg = {objective, interval, gain0, count0, raw_weights:
 > [(code,m_i)], class_weights:[(code,C)]}`.  ★ The §X4a ENGINE gate used classWeights=1 (empty raw/class maps

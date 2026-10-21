@@ -25966,7 +25966,7 @@ pub fn run_mcmc_minimal(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, w_resample_ancestral: 0.0, // CO-5 S40: legacy wrappers never use --summed-out-msa
+        summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -26133,6 +26133,12 @@ pub struct NativeRunConfig {
     // resampleAncestral MH op weight (0 ⇒ off).  run_mcmc_native folds both into the x5_json.
     #[serde(default)] pub summed_out_model: Option<u8>,
     #[serde(default)] pub w_resample_ancestral: f64,
+    // CO-5 S37 --adapt-weights: the §X4a/b/c adaptive-move-weight controller config, as the `adapt_json`
+    // AdaptCfg ({objective, interval, gain0, count0, raw_weights:[(code,m_i)], class_weights:[(code,C)]}).
+    // Empty ⇒ absent ⇒ byte-identical.  run_mcmc_native passes it verbatim to EngineState::new.  ★ The native
+    // CLI DEFAULT is class_weight_topology=3, so main.rs emits the §X4c RAW-m_i/C-class split (not effective
+    // weights — the L6 non-associativity landmine: reweighting effective weights ULP-desyncs selection).
+    #[serde(default)] pub adapt_json: String,
     // Folded rate mixture (+Γ / +I) — the two sampleInitial-drawing modifiers (α ~ Exp, p_inv ~ Beta).
     pub has_gamma: bool,
     pub gamma_k: usize,
@@ -26484,7 +26490,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         cfg.max_internal_seq_len_ratio, cfg.max_seq_length, cfg.max_branch_length, cfg.w_reattach_mtm, cfg.pendant_tries,
         if cfg.pendant_sigma > 0.0 { cfg.pendant_sigma } else { 1.0 }, // S31: TS mcmc-runner.ts:4138 `pendantSigma>0 ? v : DEFAULT_PENDANT_SIGMA(1.0)`
         Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0),
-        cfg.w_nni, cfg.w_nni_align, cfg.realign_only_when_necessary, cfg.band_width, cfg.minimal_realign_envelope, 0, cfg.local_envelope, "", &x5, &cfg.trait_json,
+        cfg.w_nni, cfg.w_nni_align, cfg.realign_only_when_necessary, cfg.band_width, cfg.minimal_realign_envelope, 0, cfg.local_envelope, &cfg.adapt_json, &x5, &cfg.trait_json,
         sub, gtr, gy94, obs_table, mode2, cfg.indel_off,
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
@@ -26775,7 +26781,7 @@ pub fn run_mcmc_minimal_mix(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, w_resample_ancestral: 0.0, // CO-5 S40: legacy wrappers never use --summed-out-msa
+        summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,

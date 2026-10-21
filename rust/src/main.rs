@@ -253,6 +253,23 @@ enum Cmd {
         /// an explicit --class-weight-* always wins (file fills only the shares you did NOT pass).
         #[arg(long = "weights")]
         weights: Option<String>,
+        // CO-5 S37 --adapt-weights: auto-tune the move-mix during the run (the §X4a/b/c diminishing-adaptation
+        // controller).  Only moves with a positive weight are adapted; an ergodicity floor keeps each ≥10% of
+        // its equal share.  The native CLI DEFAULT is class_weight_topology=3 ⇒ this is the §X4c RAW-m_i/C-class
+        // path (the adapt_json carries the per-move raw weight + class weight separately).
+        /// Auto-tune the move-mix weights during the run (ESJD / mixed objective, diminishing adaptation).
+        #[arg(long = "adapt-weights", default_value_t = false)]
+        adapt_weights: bool,
+        /// Iterations between move-weight re-tunings (with --adapt-weights).
+        #[arg(long = "adapt-weights-interval", default_value_t = 200)]
+        adapt_weights_interval: usize,
+        /// Initial diminishing-adaptation gain for move-weight re-tuning (with --adapt-weights).
+        #[arg(long = "adapt-weights-gain", default_value_t = 0.4)]
+        adapt_weights_gain: f64,
+        /// With --adapt-weights: "esjd" (largest squared log-target jump) or "mixed" (share-balance
+        /// alignment-ESJD and topology RF-jump² so the tree movers keep a fair share).
+        #[arg(long = "adapt-objective", default_value = "esjd")]
+        adapt_objective: String,
         // S30 envelopes + forward-memory (TS options-spec defaults).
         /// Band width for alignment envelopes (Infinity = full envelope; TS --band-width).
         #[arg(long = "band-width", default_value_t = f64::INFINITY)]
@@ -2223,6 +2240,7 @@ fn dispatch(cli: Cli) {
             reattach_attach, reattach_attach_beta,
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
             class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param, weights,
+            adapt_weights, adapt_weights_interval, adapt_weights_gain, adapt_objective,
             band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, forward_memory_budget,
             max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
             slice_steps, slice_width, slide_decay, slide_reach,
@@ -3450,6 +3468,46 @@ fn dispatch(cli: Cli) {
             let eff_spra = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
             let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
             let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
+            // CO-5 S37 --adapt-weights: build the §X4c adapt_json (AdaptCfg).  Emit the RAW m_i + per-move
+            // C_class separately (NOT the pre-multiplied effective weight — the L6 non-associativity landmine:
+            // reweighting effective weights within a class ULP-desyncs selection).  Emit ONLY the ACTIVE
+            // adapt-tracked builtins (eff>0) so parse_adapt's `raw_m>0` filter matches the TS mwInitial set;
+            // the engine looks each code up in the raw/class maps (order-irrelevant — selection order comes
+            // from parse_adapt's own hardcoded 9-code list).  adapt_move_class tracks exactly {0,1,5,6,7,8,9,10,11}.
+            let adapt_json = if adapt_weights {
+                match adapt_objective.as_str() {
+                    "esjd" | "mixed" => {}
+                    o => die(format!("--adapt-objective '{o}' is not recognized (expected 'esjd' or 'mixed')")),
+                }
+                // (code, RAW move weight m_i, C_class, EFFECTIVE weight) for the 9 adapt-tracked builtins,
+                // in parse_adapt's `weights`-list order (tidy; behaviourally order-free).
+                let tracked: [(u8, f64, f64, f64); 9] = [
+                    (7, weight_align, c_align, eff_align_subtree),
+                    (5, weight_branch, c_align, eff_align_branch),
+                    (6, weight_node, c_align, eff_align_node),
+                    (8, weight_spr, c_topo, eff_prune_graft),
+                    (11, weight_nnia, c_topo, eff_nnia),
+                    (10, weight_nni, c_topo, eff_nni),
+                    (0, weight_scale, c_bl, eff_tree_scale),
+                    (1, weight_slide, c_bl, eff_branch_slide),
+                    (9, weight_spra_pendant_mtm, c_topo, eff_reattach_mtm),
+                ];
+                let mut raw_parts: Vec<String> = Vec::new();
+                let mut cls_parts: Vec<String> = Vec::new();
+                for (code, raw, c, eff) in tracked {
+                    if eff > 0.0 {
+                        raw_parts.push(format!("[{code},{raw}]"));
+                        cls_parts.push(format!("[{code},{c}]"));
+                    }
+                }
+                format!(
+                    r#"{{"objective":"{}","interval":{},"gain0":{},"count0":0,"raw_weights":[{}],"class_weights":[{}]}}"#,
+                    adapt_objective, adapt_weights_interval, adapt_weights_gain,
+                    raw_parts.join(","), cls_parts.join(",")
+                )
+            } else {
+                String::new()
+            };
             let mut cfg = NativeRunConfig {
                 // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
                 lambda: model_indel.map(|x| x.0).unwrap_or(LAMBDA), mu: model_indel.map(|x| x.1).unwrap_or(0.06), r: model_indel.map(|x| x.2).unwrap_or(0.4), seed, n: iterations,
@@ -3473,6 +3531,7 @@ fn dispatch(cli: Cli) {
                 temperature_sub: 1.0, temperature_indel: 1.0, // C2b: untempered single-chain template (the --replica driver clones this + overrides per rung)
                 summed_out_model: summed_out_model_code, // CO-5 S40 --summed-out-msa (None ⇒ byte-identical)
                 w_resample_ancestral: if summed_out_msa { 1.0 } else { 0.0 }, // the resampleAncestral MH op weight (TS term default 1)
+                adapt_json, // CO-5 S37 --adapt-weights (empty ⇒ absent ⇒ byte-identical)
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                 gtr: gtr_wire,
