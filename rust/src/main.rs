@@ -2513,6 +2513,16 @@ fn dispatch(cli: Cli) {
             if !(beta_power >= 0.0 && beta_power <= 1.0 && beta_power.is_finite()) {
                 die(format!("--beta-power must be in [0, 1], got {beta_power}"));
             }
+            // FBD sampled-ancestor toggle (TS fbdSampledAncestorUnsupportedReason, tree-prior-registry.ts):
+            // --weight-fbd-sa > 0 under --fbd is REFUSED from the CLI — in a dated time-tree run the move
+            // does not yet handle clock rates / the removed-node alignment exactly, so it can't sample the
+            // posterior correctly.  --fbd-removal-prob < 1 is still accepted (no sampled ancestors proposed).
+            if fbd && weight_fbd_sa > 0.0 {
+                die("Error: --weight-fbd-sa (the add/remove-sampled-ancestor move) is not yet supported from the CLI: \
+in a dated time-tree run the move does not yet handle the clock rates or the alignment of the node \
+it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave --weight-fbd-sa at 0 \
+(--fbd-removal-prob below 1 is still accepted; sampled ancestors are then not proposed).".to_string());
+            }
             // reattachMtm attach-selection policy (TS run-analysis.ts:1591 — default `likelihood`, β 0.1).
             // The engine's `attach_likelihood: Option<f64>` encodes it: `uniform ⇒ 0.0 (→ None)`, else β>0.
             let eff_attach_beta: f64 = match reattach_attach.as_str() {

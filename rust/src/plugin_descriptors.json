@@ -104,6 +104,9 @@
     "requiresInput": [
       "dates"
     ],
+    "inputLeafAnnotations": {
+      "dates": "sampling.date"
+    },
     "optionKeys": [
       "fbdDiversificationPrior",
       "fbdSerialRatePrior",
@@ -176,6 +179,9 @@
     "requiresInput": [
       "dates"
     ],
+    "inputLeafAnnotations": {
+      "dates": "sampling.date"
+    },
     "optionKeys": [
       "bdskyIntervals",
       "bdskyChangeTimes",
@@ -244,6 +250,9 @@
     "requiresInput": [
       "dates"
     ],
+    "inputLeafAnnotations": {
+      "dates": "sampling.date"
+    },
     "optionKeys": [
       "bdsirIntervals",
       "bdsirPopulation",
@@ -325,6 +334,9 @@
     "requiresInput": [
       "dates"
     ],
+    "inputLeafAnnotations": {
+      "dates": "sampling.date"
+    },
     "optionKeys": [
       "phydynPopulation",
       "phydynSampleN",
@@ -411,6 +423,9 @@
     "requiresInput": [
       "dates"
     ],
+    "inputLeafAnnotations": {
+      "dates": "sampling.date"
+    },
     "requiredOptionKeys": [
       "seirPhydynDemeData"
     ],
@@ -510,6 +525,9 @@
     "requiresInput": [
       "dates"
     ],
+    "inputLeafAnnotations": {
+      "dates": "sampling.date"
+    },
     "optionKeys": [
       "epiinfRho",
       "epiinfSubsteps",
@@ -695,6 +713,9 @@
     "requiresInput": [
       "dates"
     ],
+    "inputLeafAnnotations": {
+      "dates": "sampling.date"
+    },
     "optionKeys": [
       "bdmmDemeData",
       "bdmmIntervals",

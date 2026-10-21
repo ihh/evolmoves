@@ -24,11 +24,12 @@ const NEWICK = '((A:0.11,B:0.22):0.15,(C:0.33,D:0.44):0.25);';
 const ROWS = ['A ACGTACGTAC', 'B ACGTACGTTC', 'C AGGTACGTAC', 'D ACGTACCTAC'];
 
 (fs.existsSync(NATIVE) ? describe : describe.skip)('CO-9/CO-6 faithfulness nits — graceful refusals + loud snapshot note', () => {
-  let dir: string; let modelPath: string; let stoIn: string;
+  let dir: string; let modelPath: string; let stoIn: string; let datesPath: string;
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-nits-'));
     modelPath = path.join(dir, 'model.json'); fs.writeFileSync(modelPath, JSON.stringify(MODEL));
     stoIn = path.join(dir, 'in.sto'); fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NEWICK}\n${ROWS.join('\n')}\n//\n`);
+    datesPath = path.join(dir, 'dates.tsv'); fs.writeFileSync(datesPath, 'A\t2020.5\nB\t2020.7\nC\t2021.0\nD\t2021.2\n');
   });
   const base = (o: string, extra: string[]) => ['--input', stoIn, '-m', modelPath, '--seed', '42', '--iterations', '20', '-o', o, ...extra];
 
@@ -48,6 +49,23 @@ const ROWS = ['A ACGTACGTAC', 'B ACGTACGTTC', 'C AGGTACGTAC', 'D ACGTACCTAC'];
 
   test('--weight-cat-topology 0 (default) does NOT trip the refusal (a plain --sample-cat run succeeds)', () => {
     const r = runNative(base(path.join(dir, 'c.sto'), ['--sample-cat', '--weight-cat-topology', '0']));
+    expect(r.status).toBe(0);
+  });
+
+  // FBD sampled-ancestor toggle: the live TS CLI refuses --weight-fbd-sa > 0 under --fbd
+  // (fbdSampledAncestorUnsupportedReason) — the dated move does not yet handle clock rates /
+  // the removed node's alignment exactly.  The native binary must match (not run what TS refuses).
+  test('--weight-fbd-sa > 0 under --fbd is refused (exit 1, TS-exact reason) — not run', () => {
+    const r = runNative(['--input', stoIn, '--fbd', '--fbd-removal-prob', '0.5', '--weight-fbd-sa', '1',
+      '--dates', datesPath, '--seed', '1', '--iterations', '5', '-o', path.join(dir, 'fbdsa.sto')]);
+    expect(r.status).toBe(1);
+    expect(r.stderr.toLowerCase()).toContain('weight-fbd-sa');
+    expect(r.stderr.toLowerCase()).toContain('not yet supported from the cli');
+  });
+
+  test('--fbd-removal-prob < 1 WITHOUT --weight-fbd-sa is accepted (sampled ancestors simply not proposed)', () => {
+    const r = runNative(['--input', stoIn, '--fbd', '--fbd-removal-prob', '0.5',
+      '--dates', datesPath, '--seed', '1', '--iterations', '5', '-o', path.join(dir, 'fbdrm.sto')]);
     expect(r.status).toBe(0);
   });
 
