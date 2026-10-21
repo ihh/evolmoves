@@ -3008,6 +3008,114 @@ describe('§BMTR (batchReattachMTM) — mixed chain treeScale+branchSlide+batchR
   }
 });
 
+// §BMTR × mixture (CO-9, task #144) — BMTR (batchReattachMTM) under a FIXED rate mixture (+Γ / +I+Γ) ==
+// real runMCMC.  The §BMTR gate above is single-class; this adds the mixture coverage that was named-
+// deferred in the §BMTR describe comment (Part 4).  The engine BMTR already threads `sub.mix` through the
+// reused prune_graft_align_forward / prune_graft_forward / reattach_weight WEIGHT machinery (the SAME
+// mixture-aware `log_sub_history_mix` the mix-align reattach family validates) and gates its two
+// ULP-sensitive fast paths (use_edge_peel / use_fast_logsub) on `sub.mix.is_trivial()` + the degenerate-
+// mixture exact fallback — so this gate proves the mixture WEIGHT path is bit-identical, not just DB-safe.
+// The mixture folds into a BLOCKY `params.sub` (runMCMC: a fixed gammaIidRateMixture[+invariableSitesPrior]
+// PRIOR TERM with the slides OFF; engine: the `subModelJson` arg) EXACTLY as the mix-align gate above.
+// Representative CFG subset (the mixture is orthogonal to the carried/uniform external surrogate): realign-
+// exhaustive + realign-subsampled (the g-fold) + non-realign (prune_graft_forward).  maxHRΔ MUST be EXACTLY 0.
+describe('§BMTR × mixture (+Γ / +I+Γ) — batchReattach under a fixed rate mixture == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 9191, N = 120, BETA = 0.1, ALPHA = 0.5, K = 4, P_INV = 0.2;
+  const MIXES: Array<{ tag: string; pInv: number }> = [{ tag: '+Γ', pInv: 0 }, { tag: '+I+Γ', pInv: P_INV }];
+  const subModelJsonFor = (pInv: number) => JSON.stringify({
+    p_inv: pInv, gamma_alpha: ALPHA, gamma_k: K,
+    has_invariable: pInv > 0, w_pinv: 0, p_inv_sigma: 0.5, beta_a: 1, beta_b: 1,
+    has_gamma: true, w_alpha: 0, alpha_sigma: 0.3, alpha_prior_rate: 1,
+  });
+  const resumeExtraFor = (pInv: number) => {
+    const e = new Map<string, StateSlot>([
+      ['rates.gammaAlpha', { kind: 'RealArray', value: [ALPHA] }],
+      ['rates.gammaK', { kind: 'RealArray', value: [K] }],
+    ]);
+    if (pInv > 0) e.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+    return e;
+  };
+  const priorTermsFor = (pInv: number) => (pInv > 0
+    ? [invariableSitesPrior({ pInvOpWeight: 0 }), gammaIidRateMixture({ K, alphaOpWeight: 0 })]
+    : [gammaIidRateMixture({ K, alphaOpWeight: 0 })]);
+  const CFGS: Array<{ tag: string; N: number; external: 'carried' | 'uniform'; realign: boolean }> = [
+    { tag: 'exh-carried',   N: 32, external: 'carried', realign: true },
+    { tag: 'sub-carried',   N: 2,  external: 'carried', realign: true },
+    { tag: 'exh-norealign', N: 32, external: 'carried', realign: false },
+  ];
+  for (const mix of MIXES) {
+  for (const cfg of CFGS) {
+    for (const cse of CASES) {
+      test(`batchReattach ${cfg.tag} × ${mix.tag}: ${cse.name} matches runMCMC (final MSA + BL bit-identical)`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params,
+          moveWeights: { treeScale: 1, branchSlide: 1, batchReattach: 1 },
+          priorTerms: priorTermsFor(mix.pInv),   // mixture slides OFF ⇒ the mixture stays pinned at its seed
+          resumeExtra: resumeExtraFor(mix.pInv),
+          bmtrCandidates: cfg.N, bmtrExternal: cfg.external, bmtrRealign: cfg.realign,
+          bmtrBeta: BETA, bmtrReach: Infinity,
+          maxInternalSeqLenRatio: 2, bandWidth: Infinity,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const x5Json = JSON.stringify({ w_batch_reattach: 1, bmtr_candidates: cfg.N, bmtr_external: cfg.external, bmtr_realign: cfg.realign, bmtr_beta: BETA });
+        const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0.1, 0, 0, 0, 0, 0,
+          0, 0, 0, 0,
+          0, 2, Infinity, Infinity,
+          0, 4, 1, 0,
+          0, 0, true,
+          subModelJsonFor(mix.pInv), '', ''];               // subModelJson (the fixed +Γ/+I+Γ mixture), gtr, gy94
+        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_pairwise: [number, number, number[][]][];
+          final_branch_lengths: [number, number, number][];
+        };
+        expect(out.trace.length).toBe(N);
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMove = 0, nAcc = 0;
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 116 ? 'batchReattach' : 'other');
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === 116) nMove++;
+          if (out.trace[i].accepted) nAcc++;
+        }
+        let pwMismatch = 0;
+        for (const [lo, hi, pairs] of out.final_pairwise) {
+          const al = result.finalHistory.pairwise.get(lo, hi);
+          const tsPairs = al ? al.getPairs() : [];
+          if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[BMTR-mix ${cfg.tag} ${mix.tag} ${cse.name}] N=${N} bmtr=${nMove} acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMis=${pwMismatch}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);             // the mixture-aware BMTR WEIGHT path is bit-identical (canary if not)
+        expect(pwMismatch).toBe(0);
+        expect(nMove).toBeGreaterThan(0);
+      });
+    }
+  }
+  }
+});
+
 // §X1 (banded envelope, task #92) — every REALIGN move under a FINITE bandWidth == real runMCMC.
 // CLI default is bandWidth=Infinity (FullEnvelope), which the pre-§X1 engine hardcoded; §X1 threads a
 // `band_width` (the LAST engine_move_chain arg) so a finite `--band-width K` builds the SAME
