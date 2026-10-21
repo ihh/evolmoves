@@ -13,7 +13,7 @@
  */
 import { parseTreeAndMSA, BuildMSA, History } from '../history';
 import { precomputeFelsensteinParams } from '../felsenstein';
-import { felsensteinMSALogLikelihoodAsync, setColumnMemoDisabledForTest, setForceTsFallback, wasmAvailable } from '../wasm/felsenstein-wasm';
+import { felsensteinMSALogLikelihoodAsync, setColumnMemoDisabledForTest, setForceTsFallback } from '../wasm/felsenstein-wasm';
 import { setGpuPolicy, resetGpuPolicy } from '../gpu-policy';
 import { rawTreeHash } from '../cache/canonical-hash';
 import {
@@ -219,7 +219,7 @@ describe('felsensteinMSALogLikelihoodAsync column memo (#35)', () => {
         expect(columnMemoStats().hits).toBe(1);
     });
 
-    test.each([false, true])('tree insertion order is part of the pruning context (force TS: %s)', async (forceTs) => {
+    test.each([false, true])('tree insertion order is NOT part of the pruning context — kernel + memo are order-invariant (issue #65; force TS: %s)', async (forceTs) => {
         setForceTsFallback(forceTs);
         const h = parseTreeAndMSA('(A:0.1,B:0.2,C:0.3)R;',
             new Map([['A', 'AA'], ['B', 'CC'], ['C', 'GG'], ['R', '**']]) as never, DNA).history;
@@ -235,11 +235,13 @@ describe('felsensteinMSALogLikelihoodAsync column memo (#35)', () => {
             BuildMSA(state), precomputeFelsensteinParams(p.sub, state.branchLength, state.tree, root));
         setColumnMemoDisabledForTest(true);
         const expected = await evaluate(h), expectedReversed = await evaluate(reversed);
-        // WASM's three child terms round in a different order. The TS fallback
-        // need not differ numerically, but must still use the right memo context.
-        if (wasmAvailable()) expect(expected).not.toBe(expectedReversed);
+        // Issue #65 fix (ts/tree.ts computeDirectedTopology canonical child-order sort, task #12): the
+        // Felsenstein kernel sums the degree-3 root's three child terms in CONTENT order (ascending node id),
+        // so a reversed tree-Set gives the BITWISE-equal logL on BOTH the WASM and TS paths — and the memo
+        // context is order-invariant too (no insertion-order term needed; losslessRawTreeKey is content-keyed).
+        expect(expected).toBe(expectedReversed);
         expect(columnMemoContextHashFor(p.sub, h.tree, h.branchLength, root))
-            .not.toBe(columnMemoContextHashFor(p.sub, reversed.tree, reversed.branchLength, root));
+            .toBe(columnMemoContextHashFor(p.sub, reversed.tree, reversed.branchLength, root));
         setColumnMemoDisabledForTest(false);
         resetColumnMemo();
         expect(await evaluate(h)).toBe(expected);

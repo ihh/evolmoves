@@ -716,7 +716,7 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
 ): Promise<Real> {
     let kernelMsa: MSAColumn[] = msa;
     let kernelMultipliers: number[] | undefined = undefined;
-    // #35 cross-eval column memo: residue + representative node-presence keys + the
+    // #35 cross-eval column memo: residue keys of the kernel columns + the
     // context's value memo.  Resolved only on the (default) WASM/TS path; the
     // WGSL path reduces on-device and is left untouched.
     let kernelRepKeys: string[] | undefined = undefined;
@@ -766,16 +766,7 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
             const reps: MSAColumn[] = [];
             const mults: number[] = [];
             const keys: string[] = [];
-            for (const [key, g] of groups) {
-                reps.push(g.rep);
-                mults.push(g.count);
-                // Leaf-only dedup keeps the first representative within this eval.
-                // Across evals its ancestral extent may change: mathematically
-                // equal leaf patterns can take different pruning paths and differ
-                // by an ulp. Never substitute another representative's f64 value.
-                const presentNodes = [...g.rep.keys()].sort((a, b) => a - b);
-                keys.push(`${key.length}:${key}|${presentNodes.join(',')}`);
-            }
+            for (const [key, g] of groups) { reps.push(g.rep); mults.push(g.count); keys.push(key); }
             kernelMsa = reps;
             kernelMultipliers = mults;
             // ALWAYS provide a per-key value map + rep-keys + the MSA-order key list, whenever we collapse
