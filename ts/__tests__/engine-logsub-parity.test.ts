@@ -30,7 +30,7 @@ import { indelRatesPrior } from '../substmodels/indel-rates';
 import { betaLadder, runSteppingStone } from '../posterior/stepping-stone';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
-import { makeFixedPairHMM, fixedPairHMMSeqLogLik, tkf92IdentitySeqLogLik } from '../summed-out-examples';
+import { makeFixedPairHMM, fixedPairHMMSeqLogLik, tkf92IdentitySeqLogLik, fixedPairHMMAncestralTarget, tkf92IdentityAncestralTarget } from '../summed-out-examples';
 import { tkf92AlignmentAuxTotal } from '../alignment-auxiliary';
 import { drawAncestralSeqs, historyWithAncestralSeqs, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND } from '../ancestral-sampling';
 import { logAncestralSequencesProb } from '../ancestral';
@@ -5420,6 +5420,99 @@ describe('P2 §CO3-value-2a — engine_log_ancestral_seqs_prob == TS logAncestra
       expect(Math.abs(engVal - tsVal)).toBe(0);              // bit-identical
       expect(Math.abs(tsVal)).toBeGreaterThan(1e-6);         // teeth: a real nonzero conditional density
     });
+  }
+});
+
+// ============================================================================
+// §CO3-chain (CO-3 Inc-2b-1) — the summed-out-MSA CHAIN (treeScale+branchSlide+resampleAncestral, NO align)
+// == runMCMC {withAncestralSeqs}, BOTH P_seq models.  The engine's op-108 MH resampleAncestral variant +
+// the both-factors ell target (treeScale/branchSlide re-score ell with the same anc) co-sample the ancestral
+// sequences.  The per-move logHR encodes the anc draw (logQold/logQnew) + the ell ratio, so maxHRΔ=0 proves
+// the anc trajectory bit-identical.  summed_out_model + w_resample_ancestral ride the x5 channel (no new
+// positional arg).  Align moves are Inc-2b-2.
+// ============================================================================
+describe('P2 §CO3-chain — summed-out-MSA treeScale+branchSlide+resampleAncestral == runMCMC {withAncestralSeqs}', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable', () => {});
+    return;
+  }
+  const simHist = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      if (BuildMSA(h).filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= 2) return h;
+    }
+    throw new Error(`§CO3-chain simHist: no multi-residue seed`);
+  };
+  const cases = [
+    { name: 'sim DNA (4-taxon)', hist: () => simHist('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (8-taxon)', hist: () => simHist('(((A:0.4,B:0.45)P:0.3,(C:0.5,D:0.4)U:0.3)X:0.3,((E:0.45,F:0.5)Q:0.3,(G:0.4,H:0.5)V:0.3)Y:0.3)R;', protGtr(), 11, 40), rm: protGtr },
+  ];
+  const SEED = 51423, N = 60;
+  for (const cse of cases) {
+    for (const model of [0, 1]) {
+      test(`${cse.name} model=${model === 0 ? 'fixed-pairhmm' : 'tkf92-identity'}: chain matches runMCMC`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const base: TKF92Params = { sub: rm, indel: INDEL };
+        const piArr = Array.from(rm.getEqmProbs());
+        const term = model === 0 ? fixedPairHMMAncestralTarget(base, piArr) : tkf92IdentityAncestralTarget(base);
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms: [term],
+          bandWidth: Infinity, pendantSigma: 1, maxInternalSeqLenRatio: 2, subtreeExpansionProb: 0.5,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const x5Json = JSON.stringify({ summed_out_model: model, w_resample_ancestral: 1 });
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0.1, 0, 0, 0, 0, 0,          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+          0, 0, 0, 0.5,                       // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp (NO align)
+          0, 2, Infinity, Infinity,           // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen (topology OFF)
+          0, 4, 1, 0,                         // wReattach,reattachK,pendantSigma,attachBeta
+          // wNni,wNnia,realignOnly | subModel,gtr,gy94 | obsOff,obsFlat | mode2 | indelOff | mixfrag,raser,mutsel,
+          // siteOmega,branchOmega,branchSiteOmega,mutselSites,cat,partition,cmixture,mixdom | bandWidth,minRealignEnv,
+          // minEnvFlank,localEnv | adaptJson,x5Json,traitJson,siteNuJson
+          0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+        };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nResample = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === 108) nResample++;
+          if (out.trace[i].accepted) nAcc++;
+        }
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0;
+        for (const t of tsFinalBL) { const eng = out.final_branch_lengths.find((e) => e[0] === t[0] && e[1] === t[1]); if (!eng) { maxBL = Infinity; break; } maxBL = Math.max(maxBL, Math.abs(eng[2] - t[2])); }
+        // eslint-disable-next-line no-console
+        console.log(`[summed-out-chain ${cse.name} model=${model}] N=${N} resample=${nResample} acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(maxBL).toBe(0);
+        expect(nResample).toBeGreaterThan(0);   // the resampleAncestral MH op fires (non-vacuous)
+      });
+    }
   }
 });
 

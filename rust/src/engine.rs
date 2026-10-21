@@ -14604,6 +14604,17 @@ fn summed_out_ell(h: &History, anc: &FxHashMap<Node, Vec<u32>>, model: u8, q: &[
     summed_out_ell_history(&with_summed_out_seqs(h, anc), model, q, pi, lambda, mu, r)
 }
 
+/// CO-3 summed-out-MSA resident (`ts/ancestral-target.ts withAncestralSeqs`): owns the ancestral-sequence
+/// slot `anc` (NodeSeqMap) + the P_seq `model` selector (0 = fixed-pairhmm, 1 = tkf92-identity).  Like MixDom
+/// it OWNS BOTH likelihood factors — the chain TARGET is `ell(h, anc)` (NOT base TKF92), carried in `cur_ll`;
+/// the base q/pi/λ/μ/r come from `EngineState`.  Topology + indel_off/mixfrag + a non-trivial sub.mix are
+/// refused (the reconcile is align-only, single-class; deferred-by-name).  The op weight rides the EXISTING
+/// `x5.w_resample_ancestral` channel (the MH variant of op-108).
+pub struct SummedOutResident {
+    pub model: u8,
+    pub anc: FxHashMap<Node, Vec<u32>>,
+}
+
 /// Value-gate entry (CO-3 Inc-2a): `logAncestralSequencesProb`.  Takes the BASE (leaves-only) history + the
 /// FULL (leaves+internals) history; reconstructs `anc` by seq-map membership difference (NOT degree — H6, the
 /// faithful-port hazard for FBD observed-internal nodes) and calls the canonical density.
@@ -17932,6 +17943,38 @@ fn apply_score_accept_mixdom(
     (new_cur, log_accept, accepted)
 }
 
+/// CO-3 summed-out-MSA branch-length accept for treeScale/branchSlide: identical to `apply_score_accept_mixdom`
+/// except the TARGET `new_ll` is `ell(h, anc)` (the summed-out sequence target; anc UNCHANGED — a bl move does
+/// not touch homology) and there is NO owner param prior (the summed-out term's `logProb ≡ 0`).  `engine_prior`
+/// with a trivial `sub` + no gtr/gy94/indel is 0 here; only the bl-prior moves (appended LAST, CLI order).
+#[allow(clippy::too_many_arguments)]
+fn apply_score_accept_summed_out(
+    h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
+    rng: &mut MersenneTwister, so: &SummedOutResident, sub: SubModel, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, caps: CapCfg, beta_power: f64,
+) -> (f64, f64, bool) {
+    let bp = beta_power;
+    let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    let cur_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
+    for &(bk, nl) in changes {
+        h.branch_length.insert(bk, nl);
+    }
+    let new_ll = summed_out_ell(h, &so.anc, so.model, q, pi, lambda, mu, r);
+    let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
+    let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
+    let accept_draw = rng.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let new_cur = if accepted {
+        new_ll
+    } else {
+        for &(bk, ol) in &old {
+            h.branch_length.insert(bk, ol);
+        }
+        cur_ll
+    };
+    (new_cur, log_accept, accepted)
+}
+
 #[derive(Serialize)]
 pub struct MoveTraceRecord {
     /// 0 = treeScale, 1 = branchSlide, 2 = indelKappaSlide, 3 = indelRateScale, 4 = indelRSlide.
@@ -20447,6 +20490,10 @@ struct X5Cfg {
     // Default false ⇒ the hook never fires ⇒ byte-identical.  (The op-108 standalone redraw is separate,
     // gated by `w_resample_ancestral`.)
     #[serde(default)] ancestral_onhp: bool,
+    // CO-3 summed-out-MSA (`--summed-out-msa`): the P_seq model selector (0 = fixed-pairhmm, 1 = tkf92-identity).
+    // Carried via the x5 channel (NOT a new positional wasm arg — that would break every engine_move_chain call
+    // site); `None` ⇒ no summed-out resident ⇒ byte-identical.  `EngineState::new` builds the resident from it.
+    #[serde(default)] summed_out_model: Option<u8>,
     // §A1 Inc 2 cap-2 TKF-DP sub-object (partition + Potts + α_z + C-mixture base); absent ⇒ no TkfDp resident.
     #[serde(default)] tkfdp: Option<X5TkfDp>,
     // §I1 runner R2 — thinning + burn-in (TS `config.thinning ?? 1` / `config.burnIn ?? 0`, in ITERATIONS).
@@ -20514,6 +20561,7 @@ impl Default for X5Cfg {
             w_slice_branch: 0.0, slice_width: 1.0, slice_steps: 10,
             w_resample_ancestral: 0.0,
             ancestral_onhp: false,
+            summed_out_model: None,
             tkfdp: None,
             thinning: 1,
             burn_in: 0,
@@ -20939,6 +20987,11 @@ pub struct EngineState {
     /// `None` ⇒ no trait factor ⇒ byte-identical.  (Populated from a `trait_json` wasm arg — wired by the
     /// build-gate loop; the data-factor threading through `engine_likelihood` is in place.)
     trait_model: Option<TraitModel>,
+    /// CO-3 summed-out-MSA (`--summed-out-msa`, `ts/ancestral-target.ts withAncestralSeqs`): OWNS both
+    /// likelihood factors — `cur_ll` carries `ell(h, anc)` (the summed-out sequence target), the resident
+    /// `anc` is the ancestral-sequence slot, co-sampled by the op-108 MH `resampleAncestral` variant + the
+    /// realign reconcile fold.  `None` ⇒ byte-identical (populated from `summed_out_json`).
+    summed_out: Option<SummedOutResident>,
 }
 
 impl EngineState {
@@ -20978,6 +21031,9 @@ impl EngineState {
         sub.mix.t_sub = x5.temperature_sub;
         sub.mix.t_indel = x5.temperature_indel;
         let tkfdp = x5.tkfdp.take().and_then(build_tkfdp_resident); // §A1 Inc 2: cap-2 TkfDp resident from x5_json
+        // CO-3 summed-out-MSA resident from the x5 channel (model selector only; anc seeded below).  `None` ⇒
+        // byte-identical.  Carried via x5 (not a positional arg) to avoid breaking every engine_move_chain call.
+        let mut summed_out = x5.summed_out_model.map(|m| SummedOutResident { model: m, anc: FxHashMap::default() });
         // §X5b scope: sliceBranch's peel (make_peeled_log_sub) is SINGLE-CLASS + FOLDED-generator v1.  It
         // peels the RESIDENT `q` + scores the resident `indel_factor` in `g̃`; that is bit-identical to TS's
         // `makePeeledLogSub(params.sub)` + `computeLogIndel` ONLY when the model is FOLDED (base / GTR / +Γ
@@ -21192,6 +21248,22 @@ impl EngineState {
             assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).");
             assert!(mode2.is_none(), "engine: MixDom × Mode-2 (dated time-tree) is not wired — deferred-by-name.");
         }
+        if summed_out.is_some() {
+            // CO-3 summed-out-MSA (withAncestralSeqs) OWNS BOTH factors — the target is `ell(h,anc)`, NOT base
+            // TKF92.  Topology is refused v1 (the reconcile is align-only, like MixDom); indel_off / mixfrag /
+            // base-indel-sampling refused (it owns indel); sub.mix trivial (single-class — the pinned-minus-free
+            // density is class-summed-exact, a mixture is deferred-by-name).  Align moves (alignBranch/Node/
+            // Subtree) are wired via the reconcile fold in Inc-2b-2 — until then they are refused here too.
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
+            assert!(
+                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
+                "engine: CO-3 summed-out-MSA topology is deferred-by-name; align moves are wired in Inc-2b-2. Use treeScale/branchSlide + resampleAncestral (op-108 MH)."
+            );
+            assert!(sub.mix.is_trivial(), "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).");
+            assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.");
+            assert!(mode2.is_none(), "engine: summed-out-MSA × Mode-2 (dated time-tree) is not wired — deferred-by-name.");
+        }
         if gy94.is_some() {
             // #90B — GY94 single-classes a rate mixture (its subOverride ignores params.sub, where +Γ/+I
             // fold as a blocky matrix), so a non-trivial sub.mix would make the engine peel the +Γ
@@ -21261,6 +21333,13 @@ impl EngineState {
             }
             md.psi = psi;
         }
+        // CO-3 summed-out anc seed — `sampleInitial` draws the initial ancestral residues (consuming chain
+        // rng in the SAME `sample_ancestral_sequences` order op-108 uses), right after the MixDom ψ seed point,
+        // so the move loop stays rng-locked.  `cur_ll` (below) carries `ell(h, anc0)`.  obs_table is the base
+        // (summed-out refuses RASER/site_nu ⇒ no m·A shadow); q_res/pi_res = base (no sub-owner).
+        if let Some(so) = &mut summed_out {
+            so.anc = sample_ancestral_sequences(&history, &q_res, &pi_res, &obs_table, &mut rng);
+        }
         // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
         // MixDom ⇒ the ORDERED forward `mixdom_forward_logz_ordered(H, ψ)` (owns both factors).  Else the
         // initial cur_ll uses the resident IndelFactor — MixFrag ⇒ Override, Electric Monk ⇒ ConstantZero
@@ -21270,7 +21349,10 @@ impl EngineState {
         // loop); `trait_ref` is threaded into every `engine_likelihood` call (None ⇒ byte-identical).
         let trait_model: Option<TraitModel> = parse_trait(trait_json);
         let trait_ref = trait_model.as_ref();
-        let cur_ll = if let Some(md) = &mixdom_term {
+        let cur_ll = if let Some(so) = &summed_out {
+            // CO-3: the both-factors summed-out target `ell(h, anc0)` (overlay anc0 → seqLogLik + logServiceA).
+            summed_out_ell(&history, &so.anc, so.model, &q_res, &pi_res, lambda, mu, r)
+        } else if let Some(md) = &mixdom_term {
             mixdom_forward_logz_ordered(&history, &md.params, &md.psi, &md.leaf_names, &obs_table)
         } else {
             let init_indel = if let Some(mf) = &mixfrag {
@@ -21384,6 +21466,7 @@ impl EngineState {
             mode2,
             mixdom_term,
             trait_model,
+            summed_out,
         }
     }
 
@@ -22467,7 +22550,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, beta_power, t_sub: _, t_indel,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, beta_power, t_sub: _, t_indel,
         } = self;
         let caps = *caps;
         let bp = *beta_power; // F4.4 betaPower exponent (1.0 ⇒ temper no-op ⇒ byte-identical)
@@ -23047,6 +23130,12 @@ impl EngineState {
         acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
+            // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
+            if let Some(so) = summed_out.as_ref() {
+                let (nc, la, acc) = apply_score_accept_summed_out(history, &changes, hr, *cur_ll, rng, so, sub_snap, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, bp);
+                *cur_ll = nc;
+                return (0, la, acc);
+            }
             // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
             if let Some(md) = mixdom_term.as_ref() {
                 let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table, bp);
@@ -23063,6 +23152,12 @@ impl EngineState {
             return match branch_slide(history, rng) {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
+                    // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
+                    if let Some(so) = summed_out.as_ref() {
+                        let (nc, la, a) = apply_score_accept_summed_out(history, &changes, 0.0, *cur_ll, rng, so, sub_snap, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, bp);
+                        *cur_ll = nc;
+                        return (1, la, a);
+                    }
                     // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
                     if let Some(md) = mixdom_term.as_ref() {
                         let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table, bp);
@@ -25417,6 +25512,25 @@ impl EngineState {
                 (107, log_accept, accepted)
             }
             108 => {
+                if let Some(so) = summed_out.as_mut() {
+                    // CO-3 summed-out-MSA resampleAncestral (`withAncestralSeqs`, kind:'mh'): an MH INDEPENDENCE
+                    // sampler (NOT the §A7 Gibbs below).  logQold (rng-FREE) FIRST → draw new anc (the rng, the
+                    // SAME `sample_ancestral_sequences` order as the construction seed) → logQnew → the op logHR
+                    // = logQold − logQnew.  The history is UNCHANGED (only the anc slot), so the tree/bl/param
+                    // prior is unchanged ⇒ cancels; the summed-out logProb ≡ 0 ⇒ no param prior.  So the accept
+                    // = (logQold−logQnew) + (temper(ell_new) − temper(ell_old=*cur_ll)) + accept draw.
+                    let log_q_old = log_ancestral_sequences_prob(history, &so.anc, q, pi, obs_table);
+                    let new_anc = sample_ancestral_sequences(history, q, pi, obs_table, rng);
+                    let log_q_new = log_ancestral_sequences_prob(history, &new_anc, q, pi, obs_table);
+                    let new_ll = summed_out_ell(history, &new_anc, so.model, q, pi, *lambda, *mu, *r);
+                    let log_accept = (log_q_old - log_q_new) + (temper(bp, new_ll) - temper(bp, *cur_ll));
+                    let accepted = rng.random().dln() < log_accept; // history unchanged ⇒ no length-cap flip
+                    if accepted {
+                        so.anc = new_anc;
+                        *cur_ll = new_ll;
+                    }
+                    return (108, log_accept, accepted);
+                }
                 // §A7 resampleAncestral (`ancestralSequencesTerm`, kind:'gibbs'): a FULL fresh ancestral
                 // draw.  The sampled residues are a by-product — the term's logProb=0 AND they do NOT feed
                 // the likelihood — and the op returns the SAME history (only the ancestral slot changes),
