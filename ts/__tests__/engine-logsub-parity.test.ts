@@ -5705,6 +5705,68 @@ describe('P2 §A0-Inc3b — RASER ν/α sampling == real runMCMC (treeScale+bran
       });
     }
   }
+  // CO-4 Tier B (guarded): burnIn>0 so the ν(59)/α(60) LogSlideOperators ADAPT (both burn-in-only).  The engine
+  // externalises each into `guarded_log_sigma[code]` (59 ← ν, 60 ← α — the raser one-field `rs.sigma` backs TWO
+  // slides, split by code like GY94 ω/κ).  burnIn=300/N=500 ⇒ adapt at 99/199/299 then freeze.  sampleAlpha=true
+  // so BOTH slides adapt independently; maxHRΔ=0 + bit-identical final (ν,α) proves the adapted σ matched TS.
+  {
+    const GSEED = 2718, GN = 500, GBURN = 300, M = 4, alpha0 = 0.5;
+    for (const cse of RS_CASES) {
+      test(`${cse.name}: burnIn=${GBURN} ν/α guarded log-slide adaptation (split 59/60) matches runMCMC{burnIn}`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const base: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: GSEED, numIterations: GN, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms: [raserPrior(base, { gammaK: M, gammaAlpha: alpha0, sampleAlpha: true, nuWeight: 1, alphaWeight: 1 })],
+          thinning: 1, burnIn: GBURN, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        } as any);
+        expect(rec.length).toBe(GN);
+        const { q, pi } = qFlatAndPi(rm);
+        const raserJson = raserModelJsonFor(rm, M, true, alpha0);
+        const x5Json = JSON.stringify({ burn_in: GBURN });
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, GSEED, GN, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_raser: [number, number] | null;
+          final_branch_lengths: [number, number, number][];
+          final_guarded_log_sigma: [number, number][];
+        };
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nNu = 0, nAlpha = 0;
+        for (let i = 0; i < GN; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          if (out.trace[i].move_type === 59) nNu++; else if (out.trace[i].move_type === 60) nAlpha++;
+        }
+        const tsNu = (result.finalExtra.get('raser.nu')!.value as number[])[0];
+        const tsAlpha = (result.finalExtra.get('raser.gammaAlpha')!.value as number[])[0];
+        const maxParam = Math.max(Math.abs(out.final_raser![0] - tsNu), Math.abs(out.final_raser![1] - tsAlpha));
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+        const gls = new Map(out.final_guarded_log_sigma.map(([c, ls]) => [c, ls]));
+        const log03 = Math.log(0.3);
+        const movedNu = Math.abs((gls.get(59) ?? log03) - log03);
+        const movedAlpha = Math.abs((gls.get(60) ?? log03) - log03);
+        // eslint-disable-next-line no-console
+        console.log(`[co4-guarded-raser ${cse.name}] N=${GN} burnIn=${GBURN} nu=${nNu} alpha=${nAlpha} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} logσΔ(ν,α)=(${movedNu.toExponential(2)},${movedAlpha.toExponential(2)})`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(maxParam).toBe(0);
+        expect(maxBL).toBe(0);
+        expect(movedNu).toBeGreaterThan(0);    // ν σ (code 59) adapted off log(0.3)
+        expect(movedAlpha).toBeGreaterThan(0); // α σ (code 60) adapted INDEPENDENTLY (split) off log(0.3)
+        expect(nNu).toBeGreaterThan(0); expect(nAlpha).toBeGreaterThan(0);
+      });
+    }
+  }
 });
 
 // ============================================================================
@@ -7468,6 +7530,80 @@ describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale
       expect(maxParam).toBe(0);
       expect(maxBL).toBe(0);
       expect(moved).toBeGreaterThan(1e-6); // ω/κ actually moved off the start (non-vacuous)
+    });
+  }
+});
+
+// §CO4-guarded — burnIn>0 adaptation of a GUARDED scalar log-slide (goldman-yang ω/κ: codes 16/17).  Unlike
+// the UNGUARDED ops (Tier A), the ω/κ ScalarLogSlideOperators guard `if(!isBurnIn) return`, so their σ adapts
+// ONLY during burn-in (`logσ += (1/√(iter+1))·(acc−0.44)`, no clamp) then freezes.  The engine's CO-4 Tier B
+// externalises σ into `guarded_log_sigma[code]` (code 16 ← ω, 17 ← κ — the A1 ONE-FIELD-BACKS-TWO-SLIDES
+// split: TS builds a SEPARATE ScalarLogSlideOperator per slide, each own logSigma, both init log(0.3)).  At
+// burnIn=300/N=500 the ω/κ σ adapts at iters 99/199/299 (all < burnIn) then freezes (the 399 finalise resets
+// the window without adapting); the ~200 post-299 ω/κ proposals then use the frozen adapted σ.  maxHRΔ=0 over
+// 500 moves + bit-identical final ω/κ PROVES the adapted σ value matched TS AND that it froze post-burn-in (a
+// wrong σ at 99/199/299 — or any post-burn-in adaptation — would break the ω trajectory).  The engine-side
+// `final_guarded_log_sigma` readout separately proves the adaptation was NON-VACUOUS (logσ moved off log(0.3)).
+describe('P2 §CO4-guarded — burnIn>0 guarded ω/κ log-slide adaptation (goldman-yang) == runMCMC{burnIn}', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 1894, N = 500, BURN = 300;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: burnIn=${BURN} ω/κ guarded log-slide adapts at 99/199/299, matches runMCMC{burnIn}`, async () => {
+      const h0 = cse.hist();
+      const Q0 = buildGY94RateMatrix(GY94_INIT_OMEGA, GY94_INIT_KAPPA, GY94_FREQS, true);
+      const base: TKF92Params = { sub: Q0, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [gy94Term(true)],
+        thinning: 1, burnIn: BURN, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(Q0);
+      const x5Json = JSON.stringify({ burn_in: BURN });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_gy94: [number, number] | null;
+        final_branch_lengths: [number, number, number][];
+        final_guarded_log_sigma: [number, number][];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nOmega = 0, nKappa = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 16) nOmega++; else if (out.trace[i].move_type === 17) nKappa++;
+      }
+      const tsOmega = (result.finalExtra.get('codon.omega')!.value as number[])[0];
+      const tsKappa = (result.finalExtra.get('codon.kappa')!.value as number[])[0];
+      const maxParam = Math.max(Math.abs(out.final_gy94![0] - tsOmega), Math.abs(out.final_gy94![1] - tsKappa));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      // Readout: the guarded σ must have MOVED off log(0.3) for BOTH ω(16) + κ(17) (adaptation fired, non-vacuous).
+      const gls = new Map(out.final_guarded_log_sigma.map(([c, ls]) => [c, ls]));
+      const log03 = Math.log(0.3);
+      const movedOmega = Math.abs((gls.get(16) ?? log03) - log03);
+      const movedKappa = Math.abs((gls.get(17) ?? log03) - log03);
+      // eslint-disable-next-line no-console
+      console.log(`[co4-guarded ${cse.name}] N=${N} burnIn=${BURN} ω=${nOmega} κ=${nKappa} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} logσΔ(ω,κ)=(${movedOmega.toExponential(2)},${movedKappa.toExponential(2)})`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);         // guarded σ adapted at 99/199/299 identically to TS, froze after ⇒ bit-identical
+      expect(maxParam).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(movedOmega).toBeGreaterThan(0); // ω σ (code 16) adapted off log(0.3) — non-vacuous
+      expect(movedKappa).toBeGreaterThan(0); // κ σ (code 17) adapted INDEPENDENTLY (A1 split) off log(0.3)
+      expect(nOmega).toBeGreaterThan(0); expect(nKappa).toBeGreaterThan(0);
     });
   }
 });
@@ -15162,6 +15298,71 @@ describe('P2 §A0-MutSel-b — MutSel fitness/κ sampling == real runMCMC (treeS
       }
     });
   }
+  // CO-4 Tier B (guarded): burnIn>0 so the fitness(63)/κ(64) slides ADAPT (both `if(!isBurnIn) return`, target
+  // 0.44).  DISTINCT init σ: fitness 0.5 (code 63), κ 0.3 (code 64) — the engine keys each independently in
+  // `guarded_log_sigma`.  burnIn=300/N=500 ⇒ adapt at 99/199/299 then freeze; maxHRΔ=0 + bit-identical final
+  // fitness+κ proves the adapted σ matched TS.  codon-4 aa/unif + sampleKappa exercises both 63 and 64.
+  {
+    const GSEED = 31415, GN = 500, GBURN = 300, PHI = [0.25, 0.25, 0.25, 0.25], DIM = 20;
+    const freeIdx = Array.from({ length: DIM }, (_, k) => k).filter((k) => k !== 0);
+    test(`codon-4 aa/unif κ: burnIn=${GBURN} fitness(63)/κ(64) guarded slide adaptation matches runMCMC{burnIn}`, async () => {
+      const h0 = GY94_CASES[0].hist();
+      const base: TKF92Params = { sub: buildMutSelRateMatrix(new Array(20).fill(0), 2, PHI, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: GSEED, numIterations: GN, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [mutSelPrior({ nucFreqs: PHI, initialKappa: 2, sampleKappa: true, fitnessMode: 'aa', referenceAA: 'A', fitnessWeight: 1, kappaWeight: 1 })],
+        thinning: 1, burnIn: GBURN, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+      } as any);
+      expect(rec.length).toBe(GN);
+      const { q, pi } = qFlatAndPi(base.sub);
+      const mutselJson = JSON.stringify({
+        fitness: new Array(DIM).fill(0), free_indices: freeIdx, kappa: 2, nuc_freqs: PHI,
+        codon_mode: false, sample_kappa: true, normalize: true,
+        sigma_fitness: 0.5, sigma_kappa: 0.3, w_fitness: 1, w_kappa: 1,
+        fitness_prior_sd: 2, kappa_shape: 2, kappa_rate: 1,
+      });
+      const x5Json = JSON.stringify({ burn_in: GBURN });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, GSEED, GN, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson, '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_mutsel: [number[], number] | null;
+        final_branch_lengths: [number, number, number][];
+        final_guarded_log_sigma: [number, number][];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nFit = 0, nKappa = 0;
+      for (let i = 0; i < GN; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 63) nFit++; else if (out.trace[i].move_type === 64) nKappa++;
+      }
+      const tsFit = result.finalExtra.get('mutsel.fitness')!.value as number[];
+      const tsKappa = (result.finalExtra.get('mutsel.kappa')!.value as number[])[0];
+      let maxParam = Math.abs(out.final_mutsel![1] - tsKappa);
+      for (let k = 0; k < DIM; k++) maxParam = Math.max(maxParam, Math.abs(out.final_mutsel![0][k] - tsFit[k]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      const gls = new Map(out.final_guarded_log_sigma.map(([c, ls]) => [c, ls]));
+      const movedFit = Math.abs((gls.get(63) ?? Math.log(0.5)) - Math.log(0.5));  // code 63 init σ=0.5
+      const movedKappa = Math.abs((gls.get(64) ?? Math.log(0.3)) - Math.log(0.3)); // code 64 init σ=0.3
+      // eslint-disable-next-line no-console
+      console.log(`[co4-guarded-mutsel] N=${GN} burnIn=${GBURN} fit=${nFit} κ=${nKappa} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} logσΔ(fit,κ)=(${movedFit.toExponential(2)},${movedKappa.toExponential(2)})`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(maxParam).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(movedFit).toBeGreaterThan(0);   // fitness σ (code 63, init 0.5) adapted
+      expect(movedKappa).toBeGreaterThan(0); // κ σ (code 64, init 0.3) adapted INDEPENDENTLY
+      expect(nFit).toBeGreaterThan(0); expect(nKappa).toBeGreaterThan(0);
+    });
+  }
 });
 
 // ============================================================================
@@ -16928,6 +17129,70 @@ describe('P2 §A0-MutSelSites-B — engine chain (reassign+weight+fitness) == re
       expect(engZ.size).toBeGreaterThan(0);        // z populated by reassign
       expect(new Set(engZ.values()).size).toBeGreaterThan(1); // ≥2 occupied classes ⇒ the Σ n_k·ln w_k allocation prior is genuinely exercised
       expect(fitnessMoved).toBeGreaterThan(1e-6);  // a fitness slide accepted (non-vacuous)
+    });
+  }
+  // CO-4 Tier B (guarded): burnIn>0 so the per-class fitness slide (code 77) ADAPTS (`if(!isBurnIn) return`,
+  // target 0.44, init σ=0.5).  reassign(75)/weight(76) are Gibbs ⇒ do NOT adapt (not guarded).  burnIn=300/
+  // N=500 ⇒ code 77 σ adapts at 99/199/299 then freezes; maxHRΔ=0 + bit-identical final z/weights/profiles
+  // proves the adapted σ matched TS.  codon-4 only (the mechanism is identical across fixtures; §A0-B covers all).
+  {
+    const KAP = GY94_INIT_KAPPA, NUC = [0.25, 0.25, 0.25, 0.25], GN = 500, GSEED = 833, GBURN = 300;
+    test(`codon-4: burnIn=${GBURN} per-class fitness slide (code 77) guarded adaptation matches runMCMC{burnIn}`, async () => {
+      const h0 = GY94_CASES[0].hist();
+      const base: TKF92Params = { sub: buildMutSelRateMatrix(MSS_P0, KAP, NUC, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: GSEED, numIterations: GN, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [mutSelSitesPrior({ numClasses: 2, nucFreqs: NUC, kappa: KAP, initialProfiles: [MSS_P0, MSS_P1].map(mssToRec), normalize: true, reassignWeight: 1, weightUpdateWeight: 1, fitnessWeight: 1, initialSigma: 0.5, fitnessPriorSd: 2, dirichletConc: 1 })],
+        thinning: 1, burnIn: GBURN, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(GN);
+      const mssJson = mssWireJson(h0, [MSS_P0, MSS_P1], KAP, NUC, [0.5, 0.5]);
+      const { q, pi } = qFlatAndPi(base.sub);
+      const x5Json = JSON.stringify({ burn_in: GBURN });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, GSEED, GN, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', mssJson, '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_mutsel_sites: [[string, number][], number[], number[]] | null;
+        final_guarded_log_sigma: [number, number][];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, n77 = 0;
+      for (let i = 0; i < GN; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+        if (out.trace[i].move_type === 77) n77++;
+      }
+      const tsZ = result.finalExtra.get(SITE_MUTSEL_CLASS_SLOT)!.value as Map<string, string>;
+      const engZ = new Map<string, number>(out.final_mutsel_sites![0]);
+      let zMismatch = 0;
+      for (const kk of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+        const tv = tsZ.has(kk) ? parseInt(tsZ.get(kk)!, 10) : 0; const ev = engZ.has(kk) ? engZ.get(kk)! : 0;
+        if (tv !== ev) zMismatch++;
+      }
+      const tsF = result.finalExtra.get(SITE_MUTSEL_FITNESS_SLOT)!.value as number[];
+      let maxF = 0; for (let k = 0; k < tsF.length; k++) maxF = Math.max(maxF, Math.abs(out.final_mutsel_sites![2][k] - tsF[k]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      const gls = new Map(out.final_guarded_log_sigma.map(([c, ls]) => [c, ls]));
+      const movedFit = Math.abs((gls.get(77) ?? Math.log(0.5)) - Math.log(0.5));
+      // eslint-disable-next-line no-console
+      console.log(`[co4-guarded-mutsel-sites] N=${GN} burnIn=${GBURN} fitness=${n77} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMis=${zMismatch} maxFΔ=${maxF.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} logσΔ(77)=${movedFit.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(zMismatch).toBe(0);
+      expect(maxF).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(movedFit).toBeGreaterThan(0); // code 77 σ (init 0.5) adapted
+      expect(n77).toBeGreaterThan(0);
     });
   }
 });

@@ -20284,6 +20284,13 @@ pub struct MoveChainOut {
     /// `result.moveWeightAdaptCount`.  `None` off `adaptMoveWeights`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub move_weight_adapt_count: Option<usize>,
+    /// CO-4 Tier B diagnostic: the final adapted `logσ` of every GUARDED scalar log-slide, as `(code, logσ)`
+    /// sorted by code.  Empty (⇒ OMITTED from the serialized output) unless burn-in adaptation actually ran
+    /// for a guarded op ⇒ byte-neutral for every burnIn=0 gate.  Used ONLY by §CO-4-guarded to prove the
+    /// adaptation fired (logσ moved off `log(initialSigma)`) and froze post-burn-in; the chain-vs-TS
+    /// bit-identity separately proves the adapted σ VALUE matched TS (a wrong σ breaks the slide trajectory).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub final_guarded_log_sigma: Vec<(usize, f64)>,
 }
 
 /// §X4a port of `ts/mcmc-runner.ts reweightMovesByESJD` (L1094-1145), operating on a class's `members`
@@ -21115,7 +21122,32 @@ pub struct EngineState {
     /// `anc` is the ancestral-sequence slot, co-sampled by the op-108 MH `resampleAncestral` variant + the
     /// realign reconcile fold.  `None` ⇒ byte-identical (populated from `summed_out_json`).
     summed_out: Option<SummedOutResident>,
+    /// CO-4 Tier B: burn-in adaptation state for the GUARDED scalar log-slides (goldman-yang ω/κ, raser ν/α,
+    /// mutsel, mutsel-sites, + the Mode-2 tree-prior slides).  Keyed by the term-op `axis` code.
+    /// `guarded_log_sigma[code]` = the Robbins-Monro-adapted `logσ` (lazy-init `log(initialSigma)` at the
+    /// first propose; propose reads `exp(logσ)`); `guarded_window[code]` = (proposed, accepted) since the last
+    /// boundary.  At burnIn=0 these never adapt (gated `iter < burn_in`) ⇒ `logσ` stays `log(initialSigma)` ⇒
+    /// `exp(logσ)` == the pre-CO-4 `initialSigma.dln().dexp()` propose ⇒ byte-identical.  TS: each guarded
+    /// `LogSlideOperator` owns its logSigma (`logSigma += (1/√(iter+1))·(acc−0.44)`, target 0.44, no clamp).
+    guarded_log_sigma: FxHashMap<usize, f64>,
+    guarded_window: FxHashMap<usize, (u32, u32)>,
 }
+
+/// CO-4 Tier B propose helper: the GUARDED scalar log-slide's current σ = `exp(logσ)`, with `logσ` lazy-init
+/// to `log(initialSigma)` on first use (byte-identical to the pre-CO-4 `initialSigma.dln().dexp()` at burnIn=0).
+/// Keyed by the term-op `axis` code so each slide-operator adapts its OWN logσ (TS builds one op per slide).
+#[inline]
+fn guarded_slide_sigma(map: &mut FxHashMap<usize, f64>, axis: usize, initial_sigma: f64) -> f64 {
+    map.entry(axis).or_insert_with(|| initial_sigma.dln()).dexp()
+}
+
+/// CO-4 Tier B — the GUARDED scalar log-slide move codes whose σ adapts ONLY during burn-in (TS
+/// `LogSlideOperator.adapt` guards `if(!isBurnIn) return`).  The window-accumulation (`step`) and the
+/// burn-in-gated adapt loop drive exactly these codes; a code enters the set only once its propose site
+/// reads `guarded_slide_sigma(...)` (so the set == what is actually wired + gated).  Substitution:
+/// goldman-yang ω(16)/κ(17), raser ν(59)/α(60), mutsel fitness(63)/κ(64), mutsel-sites fitness(77).
+/// (Mode-2 tree-prior slides are added family-by-family as each is wired + gated under §29.)
+const GUARDED_SLIDE_CODES: &[usize] = &[16, 17, 59, 60, 63, 64, 77];
 
 impl EngineState {
     #[allow(clippy::too_many_arguments)]
@@ -21589,6 +21621,8 @@ impl EngineState {
             mixdom_term,
             trait_model,
             summed_out,
+            guarded_log_sigma: FxHashMap::default(),
+            guarded_window: FxHashMap::default(),
         }
     }
 
@@ -22394,6 +22428,16 @@ impl EngineState {
                 }
             }
         }
+        // CO-4 Tier B: accumulate the (proposed, accepted) window for every GUARDED scalar log-slide (keyed by
+        // the move code == the propose-site axis in `guarded_log_sigma`).  Only the wired codes accumulate; the
+        // burn-in-gated adapt loop in the hundred-boundary block below drains + (during burn-in) adapts them.
+        if GUARDED_SLIDE_CODES.contains(&(out.0 as usize)) {
+            let w = self.guarded_window.entry(out.0 as usize).or_insert((0, 0));
+            w.0 += 1;
+            if out.2 {
+                w.1 += 1;
+            }
+        }
         // §X4a adaptMoveWeights (objective:'esjd'): accumulate the chosen builtin move's windowed ESJD, then
         // at the `(iter+1)%interval==0` boundary re-tune the within-class mix (diminishing adaptation, Roberts
         // & Rosenthal 2007).  Runs in the sampling phase too (NOT burn-gated) — ts/mcmc-runner.ts:4674-4698 +
@@ -22664,6 +22708,27 @@ impl EngineState {
                     md.train_window[3] = (0, 0);
                 }
             }
+            // CO-4 Tier B: the GUARDED scalar log-slides (`LogSlideOperator.adapt` guards `if(!isBurnIn) return`)
+            // adapt ONLY during burn-in — `logσ += (1/√(iter+2))·(acc − 0.44)` (Robbins-Monro, target 0.44, NO
+            // clamp; `1/√(iter+2)` = TS `1/√(args.iter+1)` with `args.iter = loopIter+1`).  The window is reset
+            // at EVERY boundary for proposed>0 (TS resets `w=(0,0)` after the — possibly no-op — adapt call),
+            // so past-burn-in the frozen `logσ` ⇒ the propose reads a frozen σ.  Keyed by move code == the
+            // propose-site axis.  This whole loop is inert at burnIn=0 (adapt gated out) ⇒ byte-identical.
+            let guarded_codes: Vec<usize> = self.guarded_window.keys().copied().collect();
+            for code in guarded_codes {
+                let (proposed, accepted) = self.guarded_window[&code];
+                if proposed == 0 {
+                    continue; // ts: `if (w.proposed === 0) continue;`
+                }
+                if iter < burn_in {
+                    let rate = accepted as f64 / proposed as f64;
+                    let lr = 1.0 / ((iter + 2) as f64).sqrt();
+                    if let Some(ls) = self.guarded_log_sigma.get_mut(&code) {
+                        *ls += lr * (rate - 0.44);
+                    }
+                }
+                self.guarded_window.insert(code, (0, 0));
+            }
         }
         self.iter += 1;
         out
@@ -22676,7 +22741,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, beta_power, t_sub: _, t_indel,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, beta_power, t_sub: _, t_indel,
         } = self;
         let caps = *caps;
         let bp = *beta_power; // F4.4 betaPower exponent (1.0 ⇒ temper no-op ⇒ byte-identical)
@@ -23584,7 +23649,7 @@ impl EngineState {
                 // initialSigma (e.g. 0.3) by up to 1 ULP.  Replicate it (σ is FIXED for GY94: the adapt
                 // is burn-in-only ⇒ never fires for the engine's burnIn=0) so ω' is bit-identical — else
                 // a 1-ULP σ ⇒ 1-ULP ω' ⇒ a ~1e-13 logSub drift that COMPOUNDS through the carried cur_ll.
-                let sigma = gy.sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 16, gy.sigma);
                 let z = sample_normal(rng);
                 let new_omega = cur_omega * (sigma * z).dexp();
                 let op_log_hr = new_omega.dln() - cur_omega.dln();
@@ -23616,7 +23681,7 @@ impl EngineState {
                 let gy = gy94.as_mut().unwrap();
                 let cur_kappa = gy.kappa;
                 // Same ln→exp σ round-trip as omegaSlide (see the comment there) — bit-identical to TS.
-                let sigma = gy.sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 17, gy.sigma);
                 let z = sample_normal(rng);
                 let new_kappa = cur_kappa * (sigma * z).dexp();
                 let op_log_hr = new_kappa.dln() - cur_kappa.dln();
@@ -23647,7 +23712,7 @@ impl EngineState {
                 // reuse the resident `pi`.  Only logSub (compound at ν') + the ν Gamma prior change.
                 let rs = raser.as_mut().unwrap();
                 let cur_nu = rs.nu;
-                let sigma = rs.sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 59, rs.sigma);
                 let z = sample_normal(rng);
                 let new_nu = cur_nu * (sigma * z).dexp();
                 let op_log_hr = new_nu.dln() - cur_nu.dln();
@@ -23677,7 +23742,7 @@ impl EngineState {
                 // yang Γ rates change with α); the compound stationary is α-INDEPENDENT ⇒ reuse `pi`.
                 let rs = raser.as_mut().unwrap();
                 let cur_alpha = rs.alpha;
-                let sigma = rs.sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 60, rs.sigma);
                 let z = sample_normal(rng);
                 let new_alpha = cur_alpha * (sigma * z).dexp();
                 let op_log_hr = new_alpha.dln() - cur_alpha.dln();
@@ -23710,7 +23775,7 @@ impl EngineState {
                 let sel = ((idx_draw * len as f64).floor() as usize).min(len - 1);
                 let k = ms.free_indices[sel];
                 let z = sample_normal(rng);
-                let sigma = ms.sigma_fitness.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 63, ms.sigma_fitness);
                 let mut new_fitness = ms.fitness.clone();
                 new_fitness[k] = ms.fitness[k] + sigma * z;
                 let (q_prime, pi_prime) = ms.build_q(&new_fitness, ms.kappa);
@@ -23737,7 +23802,7 @@ impl EngineState {
                 // (build recomputes the SAME π); rebuild only `q`.  σ FIXED, ln→exp round-trip.
                 let ms = mutsel.as_mut().unwrap();
                 let cur_kappa = ms.kappa;
-                let sigma = ms.sigma_kappa.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 64, ms.sigma_kappa);
                 let z = sample_normal(rng);
                 let new_kappa = cur_kappa * (sigma * z).dexp();
                 let op_log_hr = new_kappa.dln() - cur_kappa.dln();
@@ -24015,7 +24080,7 @@ impl EngineState {
                 let sel = ((rng.random() * len as f64).floor() as usize).min(len - 1);
                 let a = rs.free_indices[sel];
                 let z = sample_normal(rng);
-                let sigma = rs.sigma_fitness.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 77, rs.sigma_fitness);
                 let cur_val = rs.profiles[kk][a];
                 // FULL sumPrior (engine_prior[bl/indel] + own mutsel-sites prior) — Finding 1; profile-independent
                 // engine_prior cancels ⇒ byte-identical when bl/indel off.
@@ -26958,6 +27023,12 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
     let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
+    // CO-4 Tier B: snapshot the final adapted guarded logσ (sorted by code for determinism).
+    let final_guarded_log_sigma = {
+        let mut v: Vec<(usize, f64)> = s.guarded_log_sigma.iter().map(|(&c, &ls)| (c, ls)).collect();
+        v.sort_by_key(|&(c, _)| c);
+        v
+    };
     let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
     let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
     let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
@@ -26983,7 +27054,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
         ).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
 }
 
 #[cfg(test)]
