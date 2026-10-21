@@ -12898,6 +12898,7 @@ fn align_branch_move(
     // fold is kept for a uniform realign-move signature + faithfulness (TS's buildAlignProposal folds it for
     // every realign move); it is a bit-identical no-op.  cur_ll is the LIKELIHOOD.
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
+    prop_table: &ObsTable, // CO-2: BASE-A table for the align PROPOSAL peel (== `table` for non-RASER; the base-A scorer_table for a RASER m·A-compound chain)
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     trait_ref: Option<&TraitModel>,
@@ -12932,10 +12933,10 @@ fn align_branch_move(
     let (hm, hx, ell) = delete_branch(history, u, v);
     // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).  Proposal density
     // uses the BASE generator (scorer_q) = TS's params.sub (see the fn-doc note).
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
     // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
     let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, guide_rev.as_deref(), band_width, None, None);
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, guide_rev.as_deref(), band_width, None, None);
     // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
@@ -13366,6 +13367,7 @@ fn align_node_move(
     // exactly 0 when a bl-prior is active — `realign_prior_delta` folds the full `priorLogProb(h')−priorLogProb(h)`
     // TS's buildAlignProposal adds (no-op without a prior).  cur_ll = LIKELIHOOD.
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
+    prop_table: &ObsTable, // CO-2: BASE-A table for the align PROPOSAL peel (== `table` for non-RASER; the base-A scorer_table for a RASER m·A-compound chain)
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     trait_ref: Option<&TraitModel>,
@@ -13434,9 +13436,9 @@ fn align_node_move(
     // 4a. Rewind DEG (x=b, m'=a): AlignNodes(a, b) on the flat history.
     // §X1 DEG band center: fwd = the OLD (a,b) composed path; rev = the just-sampled fwd path.
     let g_deg_fwd = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_ab)) } else { None };
-    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, g_deg_fwd.as_deref(), band_width, None, None, &mut || child.random());
+    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, g_deg_fwd.as_deref(), band_width, None, None, &mut || child.random());
     let g_deg_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_ab_new)) } else { None };
-    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, g_deg_rev.as_deref(), band_width, None, None);
+    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, g_deg_rev.as_deref(), band_width, None, None);
     let history_prime1 = add_branch(a, bn, &history_flat, &hx_b, l_ab, state_path_to_pair_align(&phi_ab_new));
     // 4b. Rewind STD (x=c, l=a,m,n=b): SplitAndAlign inserts m on (a,b), attaches c.  Proposal density
     // over the BASE generator (scorer_q); target (new_ll) over the current q.
@@ -13444,9 +13446,9 @@ fn align_node_move(
     // history), rev guide_msa = BuildMSA(h_mx) [the fwd-realigned history] — TS's per-direction guideMSA.
     let g_std_fwd = if band_width.is_finite() { bmsa(history) } else { Vec::new() };
     let (_phi_am_new, _phi_mb_new, _phi_mc_new, h_mx, log_h1_std, _, _) =
-        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, None, table, None, &g_std_fwd, band_width, &[], None);
+        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, None, prop_table, None, &g_std_fwd, band_width, &[], None);
     let g_std_rev = if band_width.is_finite() { bmsa(&h_mx) } else { Vec::new() };
-    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, table, None, &g_std_rev, band_width, &[], None);
+    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, prop_table, None, &g_std_rev, band_width, &[], None);
     // 5. Reverse SamplePaths density on the rebuilt history, using the post-rebuild paths.
     let post_rebuild: Vec<(BranchKey, Vec<u8>)> = vec![
         (make_branch_key(a, m), _phi_am_new),
@@ -13699,6 +13701,7 @@ fn align_subtree_move(
     // alignSubtree CAN perturb a branch length by ~1 ULP in the rebuilt history ⇒ `realign_prior_delta`
     // folds the full `priorLogProb(h')−priorLogProb(h)` TS's buildAlignProposal adds (no-op without a prior).
     q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
+    prop_table: &ObsTable, // CO-2: BASE-A table for the align PROPOSAL peel (== `table` for non-RASER; the base-A scorer_table for a RASER m·A-compound chain)
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
@@ -13774,7 +13777,7 @@ fn align_subtree_move(
     };
     let (splits, history_flat) = align_subtree_record_splits(&region, filtered, root, history, &mut sampled);
     let (history_prime, log_proposal_ratio, sum_log_h1, post_rebuild) =
-        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, child, table, &guide_msa_shared, band_width, box_cols.as_ref());
+        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, child, prop_table, &guide_msa_shared, band_width, box_cols.as_ref());
     // Reverse SamplePaths density on the rebuilt history for the region branches.
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
@@ -20609,6 +20612,12 @@ pub struct EngineState {
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
     /// (immutably) into every move's proposal/likelihood peel via `run_move`.
     obs_table: ObsTable,
+    /// CO-2 (RASER): the BASE-alphabet observation table — the INPUT obs_table BEFORE a RASER/site_nu chain
+    /// replaces `obs_table` with the m·A compound leaf-broadcast CSR.  The align PROPOSAL peels over the base
+    /// generator (scorer_q, base-A) ⇒ it MUST use this base-A table, not the m·A `obs_table` (passing the m·A
+    /// CSR to an A-sized proposal profile `light_up` writes OOB {k·A+x} — the leaf-broadcast landmine).  For
+    /// every non-RASER/site_nu chain scorer_table == obs_table ⇒ byte-identical.
+    scorer_table: ObsTable,
     /// Mode-2 (dated time-tree) state: node ages + per-edge clock rates + root + the coalescent/
     /// strict-clock config + the dated-move weights. `Some` ⇒ `history.branch_length` is DERIVED
     /// from it (`derive_branch_lengths_into`) and the dated term-ops (nodeHeightSlide/timesScaling/
@@ -20765,16 +20774,19 @@ impl EngineState {
             assert!(sub.mix.is_trivial(), "engine: codon-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the per-column ω-grid, not +Γ)");
         }
         if raser.is_some() {
-            // RASER × align/topology is DEFERRED-BY-NAME: those moves score their PROPOSAL emission at the
-            // A-alphabet base (a factorOverride, see [[align-proposal-base-vs-current-sub]]) while the
-            // TARGET peel is over the m·A compound — needing a dual obs-table not yet threaded.  A loud
-            // guard (footgun-safety) rather than a silent wrong result if a caller sets those weights.
+            // RASER × ALIGN co-sampling IS wired (CO-2, 2026-10-20): TS keeps align (AND topology) ON for
+            // --sample-raser (ν/α are global scalars, no column-keyed latent).  The align PROPOSAL peels the
+            // A-alphabet base via `scorer_q` + the base-A `scorer_table` (the DUAL obs-table — the proposal
+            // CANNOT use the m·A `obs_table` or `light_up` writes OOB {k·A+x}); the TARGET peels the m·A
+            // compound via `obs_table`.  RASER × TOPOLOGY (reattach/nni/pruneGraft/SPRA/slideNode + batchReattach
+            // + Mode-2 dated-topology) stays DEFERRED-BY-NAME: those route through prune_graft_align_forward,
+            // whose INTERNAL peels mix the base-A proposal + the m·A weight (a deeper dual-table split) +
+            // the use_fast_logsub/Class-E owner-prior gaps — a focused follow-up (plan §(c)).
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
-                "engine: RASER × align/topology moves not yet wired (compound-alphabet proposal obs-table) — deferred-by-name (rust-port-raser-port-spec §3b), INCLUDING the Mode-2 dated-topology moves (timeValidSlide/-Mtm). Use treeScale/branchSlide/nuSlide/alphaSlide (+ Mode-2 node-time/rate/clock moves)."
+                "engine: RASER × topology moves (reattachMtm/nni/pruneGraft/SPRA/slideNode + batchReattach + Mode-2 dated-topology) not yet wired (prune_graft_align_forward's internal base-A-proposal vs m·A-weight dual obs-table + the use_fast_logsub/Class-E gaps) — deferred-by-name (plan §(c)). align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported."
             );
             assert!(sub.mix.is_trivial(), "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)");
         }
@@ -20892,6 +20904,9 @@ impl EngineState {
         if let Some(m2) = &mode2 {
             derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, m2.root, &mut history.branch_length);
         }
+        // CO-2: capture the BASE-A table for the align PROPOSAL peel BEFORE the m·A shadowing below
+        // (scorer_table == obs_table for every non-RASER/site_nu chain ⇒ byte-neutral).
+        let scorer_table = obs_table.clone();
         // A RASER chain replaces the observation table with the m·A leaf-broadcast CSR (residue x lights
         // {k·A+x}) so the LIKELIHOOD peel runs over the compound alphabet; non-RASER keeps the input table.
         let obs_table = if let Some(rs) = &raser {
@@ -21061,6 +21076,7 @@ impl EngineState {
             tkfdp,
             site_nu,
             obs_table,
+            scorer_table,
             mode2,
             mixdom_term,
             trait_model,
@@ -22147,7 +22163,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, mode2, mixdom_term, trait_model, beta_power, t_sub: _, t_indel,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, beta_power, t_sub: _, t_indel,
         } = self;
         let caps = *caps;
         let bp = *beta_power; // F4.4 betaPower exponent (1.0 ⇒ temper no-op ⇒ byte-identical)
@@ -22343,13 +22359,17 @@ impl EngineState {
         // directly and fold the bl-prior FRESH on each MTM-candidate history (its own derived lengths), the
         // same stale-bl fix as the common dated slides.
         // The align/reattach/nni PROPOSAL + attach scorer runs over `params.sub` = TS's
-        // `tkf92ParamsFromState(currentExtra, config.params).sub`.  A GY94 factor-OVERRIDE (`codon.omega`)
-        // touches the TARGET factor ONLY, so `params.sub` stays the BASE input (`scorer_q`); GTR
-        // (`gtr.*`) / +Γ (`mix.*`) are FOLDED into `params.sub` by `tkf92ParamsFromState`, so it is the
-        // CURRENT resident generator (`q`, rebuilt on accept).  Hence the proposal scorer = base for a
-        // GY94 override, else current.  (The TARGET `new_ll` inside each move always uses the current `q`.)
+        // `tkf92ParamsFromState(currentExtra, config.params).sub`.  A GY94 / MutSel / RASER factor-OVERRIDE
+        // touches the TARGET factor ONLY (raserPrior/mutSelPrior/goldmanYangKaKsPrior register a
+        // `likelihoodFactorOverride` and do NOT set `params.sub`), so `params.sub` stays the BASE input
+        // (`scorer_q`, A-dim); GTR (`gtr.*`) / +Γ (`mix.*`) are FOLDED into `params.sub` by
+        // `tkf92ParamsFromState`, so it is the CURRENT resident generator (`q`, rebuilt on accept).  Hence the
+        // proposal scorer = base for an override, else current.  (The TARGET `new_ll` inside each move always
+        // uses the current `q`.)  CO-2 RASER is the critical case: its resident `q` is the m·A COMPOUND, so
+        // using `q` here would peel an m·A generator against the base-A `prop_table` (`scorer_table`) ⇒ an
+        // out-of-bounds/garbage proposal profile and a multi-nat logHR divergence from TS's base-A AlignNodes.
         // For DNA/protein/base and +Γ (base generator not sampled) `scorer_q == q`, so this is a no-op there.
-        let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() || mutsel.is_some() { (scorer_q, scorer_pi) } else { (q, pi) };
+        let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() || mutsel.is_some() || raser.is_some() { (scorer_q, scorer_pi) } else { (q, pi) };
         // §A0 Seam 1b: the resident indel factor threaded into the Electric-Monk move-path (pruneGraft/nni
         // targets + the prune_graft_forward weight + treeScale/branchSlide via apply_score_accept), so Inc 1
         // can flip it to ConstantZero.  Holds COPIES of the resident λ/μ/r (== the `r_frag` threaded verbatim
@@ -22658,7 +22678,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -22681,13 +22701,13 @@ impl EngineState {
             if let Some(rs) = branch_site_omega.as_mut() {
                 return align_branch_move_branchsite(history, cur_ll, &mut child, rs, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, mode2.as_ref(), caps, obs_table, &indel_factor, band_width);
             }
-            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref());
+            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref());
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut());
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.

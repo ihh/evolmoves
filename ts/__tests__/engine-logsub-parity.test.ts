@@ -5417,6 +5417,109 @@ describe('P2 §A0-Inc3b — RASER ν/α sampling == real runMCMC (treeScale+bran
   }
 });
 
+// ============================================================================
+// §A0-RASER-C (CO-2) — RASER global-ν × align (alignBranch+Node+Subtree) co-sampling == runMCMC.  TS keeps
+// align ON for --sample-raser (ν/α global scalars, no column-keyed latent).  The DUAL obs-table: the align
+// PROPOSAL peels the A-alphabet base (scorer_q + the base-A scorer_table) while the TARGET peels the m·A
+// compound (obs_table) — passing the m·A CSR to the A-sized proposal profile would write OOB (the
+// leaf-broadcast landmine).  DNA(A=4)+protein(A=20) multi-residue fixtures (NOT codon ⇒ no gapped-codon
+// realign crash).  RASER × TOPOLOGY stays deferred-by-name (the prune_graft_align_forward internal dual-table).
+// ============================================================================
+describe('P2 §A0-RASER-C — RASER global-ν × align co-sampling == runMCMC (final MSA bit-identical)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const simHistRaserC = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      if (BuildMSA(h).filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= 2) return h;
+    }
+    throw new Error(`simHistRaserC: no multi-residue seed in [${seed0}, ${seed0 + 200})`);
+  };
+  const RS_CASES = [
+    { name: 'sim DNA (4-taxon)', hist: () => simHistRaserC('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (8-taxon)', hist: () => simHistRaserC('(((A:0.4,B:0.45)P:0.3,(C:0.5,D:0.4)U:0.3)X:0.3,((E:0.45,F:0.5)Q:0.3,(G:0.4,H:0.5)V:0.3)Y:0.3)R;', protGtr(), 11, 40), rm: protGtr },
+  ];
+  const SEED = 31887, N = 40, M = 4, alpha0 = 0.5;
+  for (const cse of RS_CASES) {
+    for (const sampleAlpha of [false, true]) {
+      test(`${cse.name}: ${N}-iter align + nuSlide chain matches runMCMC (sampleAlpha=${sampleAlpha})`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const base: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1, alignNode: 1, alignSubtree: 1 },
+          priorTerms: [raserPrior(base, { gammaK: M, gammaAlpha: alpha0, sampleAlpha, nuWeight: 1, alphaWeight: sampleAlpha ? 1 : 0 })],
+          bandWidth: Infinity, pendantSigma: 1, maxInternalSeqLenRatio: 2, subtreeExpansionProb: 0.5,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const raserJson = raserModelJsonFor(rm, M, sampleAlpha, alpha0);
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0.1, 0, 0, 0, 0, 0,          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+          1, 1, 1, 0.5,                       // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+          0, 2, Infinity, Infinity,           // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen (topology OFF)
+          0, 4, 1, 0,                         // wReattach,reattachK,pendantSigma,attachBeta
+          0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', raserJson, '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_pairwise: [number, number, number[][]][];
+          final_raser: [number, number] | null;
+        };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAlignB = 0, nAlignN = 0, nAlignS = 0, nNu = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          const mt = out.trace[i].move_type;
+          if (mt === 5) nAlignB++; else if (mt === 6) nAlignN++; else if (mt === 7) nAlignS++; else if (mt === 59) nNu++;
+          if (out.trace[i].accepted) nAcc++;
+        }
+        let pwMismatch = 0;
+        for (const [lo, hi, pairs] of out.final_pairwise) {
+          const al = result.finalHistory.pairwise.get(lo, hi);
+          const tsPairs = al ? al.getPairs() : [];
+          if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+        }
+        const tsNu = (result.finalExtra.get('raser.nu')!.value as number[])[0];
+        const tsAlpha = sampleAlpha ? (result.finalExtra.get('raser.gammaAlpha')!.value as number[])[0] : alpha0;
+        const maxParam = Math.max(Math.abs(out.final_raser![0] - tsNu), sampleAlpha ? Math.abs(out.final_raser![1] - tsAlpha) : 0);
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0;
+        for (let i = 0; i < tsFinalBL.length; i++) { const eng = out.final_branch_lengths.find((e) => e[0] === tsFinalBL[i][0] && e[1] === tsFinalBL[i][1]); if (!eng) { maxBL = Infinity; break; } maxBL = Math.max(maxBL, Math.abs(eng[2] - tsFinalBL[i][2])); }
+        // eslint-disable-next-line no-console
+        console.log(`[raser-C ${cse.name} α=${sampleAlpha}] N=${N} alignB=${nAlignB} alignN=${nAlignN} alignS=${nAlignS} nu=${nNu} acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMis=${pwMismatch} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);     // align proposal peels base-A via scorer_table; selection bit-identical
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);
+        expect(pwMismatch).toBe(0);     // final MSA bit-identical (the m·A compound target drives the align accept)
+        expect(maxParam).toBe(0);       // final ν (+α) bit-identical
+        expect(maxBL).toBe(0);
+        expect(nAlignB).toBeGreaterThan(0);
+        expect(nNu).toBeGreaterThan(0);
+      });
+    }
+  }
+});
+
 // §N7 native config-struct — RASER (--sample-raser) through engine_run_mcmc_native (the NativeRunConfig
 // `raser` field).  The §A0-Inc3b sibling driven via the ONE native payload instead of engine_move_chain's
 // positional raserJson — validating the config-struct path for the RASER covarion owner (ν/α fixed init,
