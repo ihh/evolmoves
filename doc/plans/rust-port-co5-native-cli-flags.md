@@ -26,9 +26,14 @@ Per-family authoritative map: `doc/findings/rust-port-native-cli-config-assembly
 - **S40 part**: `--weights <file>` (load calibrated class-weights JSON), `--final-target` — CLI-wiring (the engine's classWeights/finalTarget seams exist).
 - **S41** (output/diagnostics, mostly accept-as-inert): `--quiet`/`--verbose`/`--diagnostics-json`/`--trace-dashboard`/`--manifest`/`--align-aux`/`--beast-mode`(alias→electric-monk)/`--indel-model`/… — accept + no-op or alias, + refusal/parity. (The one S41 piece already SHIPPED: the `--weight-pinv`→`--weight-invariable-pinv` rename, main.rs:348-351.)
 
+### OMITTED FROM THE PORT (Ian, repeated) — do NOT port or wire
+- **S33 dynfield** (~26 flags): the cap>2 dynamic-latent-field column clustering (`--sample-dynfield`,
+  LF-*, `rust/src/dynfield.rs`) is **DROPPED from the port entirely** — not a gap, not deferred, not
+  engine-work-first. `rust/src/dynfield.rs`'s non-integration into engine.rs is INTENDED. [[port-omits-dynfield]].
+  (The cap-2 `--sample-tkfdp` Potts clustering IS ported — that is a different family.)
+
 ### Engine-work-FIRST (NOT pure wiring — flag the engine gap)
 - **S37 adapt-weights** (4 flags): `--adapt-weights`, `--adapt-weights-gain`, `--adapt-weights-interval`, `--adapt-objective`. Engine §X4a ✓ but X4b/c status PARTIAL per closeout — VERIFY against the engine (the `AdaptState` + mixed/RF² reweight is in engine.rs 20369+; X4b/c may already be shipped per CLAUDE.md — reconcile before deciding). serde-default helpers pre-staged `engine.rs:26054-26056` but no NRC field consumes them + no flag.
-- **S33 dynfield** (~26 flags — the biggest): `rust/src/dynfield.rs` (401 lines) has **ZERO** references in engine.rs — NOT integrated into EngineState/NativeRunConfig at all. This is a full §A0-style MODEL PORT (cap>2 dynamic latent field column clustering), not flag-wiring. Largest single item in the remaining port.
 
 ### Ingest-path (adjacent, deferred-by-name today)
 - FASTA → `mcmc` front door: native `mcmc` reads **Stockholm only** (`parse_stockholm_min_opt` main.rs:2274). FASTA ingest + `is_aligned` auto-detect lives in `init`/`align` (main.rs:4152-4264). Wiring FASTA into `mcmc` = a tree-less/ingest item (cf. the tree-less die()s at main.rs:2306/2309).
