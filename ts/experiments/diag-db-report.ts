@@ -185,7 +185,7 @@ async function main() {
     process.stderr.write(`Done. ${visits.size} distinct visited states.\n`);
 
     // JSON-dump mode: write raw per-seed data, skip markdown.  Used by the
-    // multi-seed orchestrator (diag-db-report-multi.ts) to aggregate
+    // downstream analysis scripts to aggregate
     // independent chains and compute proper sample stderr (instead of
     // naive Poisson sigma which ignores MCMC autocorrelation).
     if (JSON_PATH) {

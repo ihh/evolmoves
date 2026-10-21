@@ -23,7 +23,6 @@ import { parseTreeAndMSA } from '../history';
 import { TKF92Params, buildGtrRateMatrix } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { chainStateFromHistory, ChainState } from '../priors';
-import { logSumExp } from '../mathutil';
 import { logDirichletDensity } from '../substmodels/gtr';
 import { mersenneTwisterRNG } from '../rng';
 
@@ -70,34 +69,57 @@ function logPost(history: ReturnType<typeof partitionedHistory>, base: TKF92Para
     return partitionedLogSub(history, base.sub, LABELS, rates) + logDirichletDensity(q, [DELTA, DELTA]);
 }
 
-const GRID_N = 60;
-const GRID_LO = 0.02, GRID_HI = 0.98, GRID_DW = (GRID_HI - GRID_LO) / GRID_N;
-
-function precomputeGrid(history: ReturnType<typeof partitionedHistory>, base: TKF92Params) {
-    const x: number[] = [], logp: number[] = [];
-    for (let i = 0; i <= GRID_N; i++) { const q0 = GRID_LO + i * GRID_DW; x.push(q0); logp.push(logPost(history, base, q0)); }
-    return { x, logp };
+// Full simplex support; evaluate boundary densities at their limiting interior
+// points because logDirichletDensity is defined only on the open simplex.
+const GRID_N = 4000;
+function precomputeGrid(history: ReturnType<typeof partitionedHistory>, base: TKF92Params, n = GRID_N) {
+    const x = Array.from({ length: n + 1 }, (_, i) => i / n);
+    const logp = x.map(q => logPost(history, base, Math.max(1e-10, Math.min(1 - 1e-10, q))));
+    const peak = Math.max(...logp);
+    return { x, density: logp.map(lp => Math.exp(lp - peak)) };
 }
+type Grid = ReturnType<typeof precomputeGrid>;
 
-function makeInterp(grid: { x: number[]; logp: number[] }) {
+/** Piecewise-linear DENSITY: the same interpolant is integrated and sampled. */
+function makeInterp(grid: Grid) {
+    const n = grid.x.length - 1;
     return (q0: number): number => {
-        if (q0 < GRID_LO || q0 > GRID_HI) return -Infinity;
-        const t = (q0 - GRID_LO) / GRID_DW;
-        const k = Math.min(GRID_N - 1, Math.max(0, Math.floor(t)));
-        const frac = t - k;
-        return grid.logp[k] * (1 - frac) + grid.logp[k + 1] * frac;
+        if (q0 <= 0 || q0 >= 1) return -Infinity;
+        const t = q0 * n, k = Math.min(n - 1, Math.floor(t)), f = t - k;
+        return Math.log(grid.density[k] * (1 - f) + grid.density[k + 1] * f);
     };
 }
 
-function gridSummary(grid: { x: number[]; logp: number[] }) {
-    const logw = grid.logp.map(l => l + Math.log(GRID_DW));
-    const norm = logSumExp(logw);
-    const p = logw.map(l => Math.exp(l - norm));
-    const mean = grid.x.reduce((s, w, i) => s + w * p[i], 0);
-    const m2 = grid.x.reduce((s, w, i) => s + w * w * p[i], 0);
-    const std = Math.sqrt(m2 - mean * mean);
-    const quant = (target: number) => { let c = 0; for (let i = 0; i <= GRID_N; i++) { c += p[i]; if (c >= target) return grid.x[i]; } return grid.x[GRID_N]; };
-    return { mean, std, q25: quant(0.25), q50: quant(0.5), q75: quant(0.75) };
+function gridSummary(grid: Grid) {
+    let norm = 0, first = 0, second = 0;
+    const mass: number[] = [];
+    for (let i = 0; i < grid.x.length - 1; i++) {
+        const a = grid.x[i], w = grid.x[i + 1] - a;
+        const f = grid.density[i], g = grid.density[i + 1];
+        const z = w * (f + g) / 2;  // exact trapezoid for this density
+        mass.push(z); norm += z;
+        first += a * z + w * w * (f / 6 + g / 3);
+        second += a * a * z + 2 * a * w * w * (f / 6 + g / 3) + w ** 3 * (f / 12 + g / 4);
+    }
+    const mean = first / norm, std = Math.sqrt(second / norm - mean * mean);
+    const quant = (p: number) => {
+        let cumulative = 0;
+        for (let i = 0; i < mass.length; i++) {
+            if (cumulative + mass[i] >= p * norm) {
+                const w = grid.x[i + 1] - grid.x[i], f = grid.density[i], g = grid.density[i + 1];
+                let lo = 0, hi = 1;
+                for (let k = 0; k < 45; k++) {
+                    const t = (lo + hi) / 2;
+                    if (cumulative + w * (f * t + (g - f) * t * t / 2) < p * norm) lo = t;
+                    else hi = t;
+                }
+                return grid.x[i] + w * (lo + hi) / 2;
+            }
+            cumulative += mass[i];
+        }
+        return 1;
+    };
+    return { mean, std, q25: quant(.25), q50: quant(.5), q75: quant(.75) };
 }
 
 /** Drive the ACTUAL plugin rateSlide operator with the runner's exact accept rule. */
@@ -131,15 +153,21 @@ describe('partition relative-rate sampler — posterior correctness (grid vs MCM
         const h = partitionedHistory();
         const grid = precomputeGrid(h, base);
         const ref = gridSummary(grid);
+        const coarse = gridSummary(precomputeGrid(h, base, GRID_N / 2));
+        for (const key of ['mean', 'std', 'q25', 'q50', 'q75'] as const) {
+            expect(Math.abs(ref[key] - coarse[key])).toBeLessThan(1e-5);
+        }
         const interp = makeInterp(grid);
         const iters = parseInt(process.env.PARTITION_DB_ITERS ?? '20000', 10);
         const mc = sampleQ0(interp, iters, Math.floor(iters * 0.1));
 
-        // Sanity: the posterior must be non-degenerate and interior (the slow/fast split
-        // should pull q_0 away from 0.5 toward the slow category carrying less rate mass).
+        // Conserved slow-category columns put the mode at the boundary. Keep that
+        // mass in the target; do not require an unsupported interior mode/mean.
         expect(ref.std).toBeGreaterThan(0.02);
-        expect(ref.mean).toBeGreaterThan(GRID_LO + 0.05);
-        expect(ref.mean).toBeLessThan(GRID_HI - 0.05);
+        expect(ref.mean).toBeGreaterThan(0);
+        expect(ref.mean).toBeLessThan(0.5);
+        expect(ref.q25).toBeLessThan(0.02);  // substantial formerly-excluded boundary mass
+        expect(mc.n).toBeGreaterThan(1000);
 
         // The move's marginal must match the reference within Monte-Carlo tolerance.
         expect(Math.abs(mc.mean - ref.mean)).toBeLessThan(0.12 * ref.std + 0.01);

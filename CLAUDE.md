@@ -554,6 +554,24 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   (Mode-2 under `--replica` on the PARALLEL rung path — the TS worker-pool follow-up, NOT a Rust-engine item —
   SHIPPED as task #69; see the F3.6 section.)
 
+### CLI/browser interface audit repairs (2026-09-27, #54)
+
+UI/CLI findings 1–4, 8–14, 17–19 and 21–25 are repaired; the general sampled-ancestor alignment/rate
+proposal in finding 5 remains deferred. The converter wires extracted BDMM types
+and reports unsupported BDSIR/PhyDyn/custom datatype conversion. CLI iteration
+counts and manifest shapes fail early; help/version select a non-probing backend
+before the compute graph initializes. `doc/beast-compatibility-matrix.md` now
+separates automatic conversion from manually available model capabilities.
+
+EvolBrew validates the active input source, rejects all-empty observations, and
+uses inline tip-date TSV/model JSON in the actual worker setup. Configuration is
+locked during/after runs until Reset. The Assistant keeps key controls accessible,
+reports storage failures truthfully, and disposes terminal workers. Hard stops
+expose Reset when continuation is unavailable; optional viewer failures preserve
+results/exports. Regression coverage spans CLI, Vitest and production Chromium /
+WebKit runs (`cli-interface-sweep`, `interface-inputs`, `interface-sweep.spec`):
+124 Vitest tests and 14 production-browser checks, including inline-date/path precedence.
+
 ### External-tester issue sweep (#38–#54) — FIXED (2026-09-26)
 Krishna's (blizzard-labs) bug reports, all reproduced then fixed with regression tests:
 - **Resume** (#39): `--resume` appends to the trace/samples files and **burn-in is seamless across a
@@ -1039,6 +1057,22 @@ gap/codon handling, and byte-identical default joint histories and traces.
   changed. Gates: `web/src/__tests__/config-flags.test.ts` (new negation block: default omits + launch-ON,
   flip⇒false⇒launch-OFF, positive-bool unchanged); the `--class-weight-*` levers + band/attachment policies are
   fully functional.
+
+### Engine/GPU and statistical validation changes (#54, separate review)
+
+Pinned node realignment rejects zero reverse-support proposals before partition
+relabeling, preserving the final acceptance RNG draw. Felsenstein cross-evaluation
+memo keys include the representative column's ancestral node presence and ordered
+tree traversal: mathematically equal pruning paths can differ by an f64 bit, so
+leaf residues/topology alone were insufficient for exact serial/parallel parity.
+`column-memo` and `pinned-realign-move` pin the reproduced failures.
+
+GPU/statistical harnesses use current APIs and release their hosts. The CAT gate
+measures adjacent topology transitions, excluding nonreversible ordered Gibbs
+sweeps; visit-ratio gates account for each ratio's serial variance and reference
+covariance. See `ts/__tests__/STAT_TESTS.md` for pilot selection, multiplicity,
+full-support partition-rate integration, statistical limitations and the retired
+multi-report wrapper.
 
 ### MCMC kernel
 - **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old

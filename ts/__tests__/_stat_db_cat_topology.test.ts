@@ -14,11 +14,13 @@
  * `tkfdpTopology` (+ alignBranch + the CAT class-reassignment operator), bins the trajectory by a
  * deterministic CANONICAL joint state key (topology bipartitions ⊕ canonical column set ⊕ CAT class
  * partition; branch lengths excluded — a lumping, valid since detailed balance is preserved under any
- * deterministic lumping), and checks per-pair flux balance `N(i→j) ≈ N(j→i)` over well-visited pairs.
+ * deterministic lumping), and checks adjacent topology-move flux balance `N(i→j) ≈ N(j→i)` over well-visited pairs.
  * A wrong cross-topology accept ratio (a broken born-seat re-key or reverse density) would pin a
  * well-sampled pair's |log(N_ij/N_ji)| far from 0 (large maxZ).
  *
- * SMOKE with e.g. STAT_NUM_ITER=8000 STAT_MIN_PAIR=20 (the parent CI runs the full ladder).
+ * Short smoke runs establish execution and exploration; the statistical assertions
+ * require the full default workload. Ordered Gibbs-sweep transitions are excluded
+ * because stationarity alone does not imply their reversibility.
  */
 import { execFileSync } from 'child_process';
 import * as path from 'path';
@@ -29,7 +31,8 @@ const SCRIPT = path.join('ts', 'experiments', 'stat-cat-topology-flux-db.ts');
 interface FluxResult {
   samples: number; statesVisited: number; topoAcceptPct: number;
   nPairsTested: number; reliablePairs: number; minPair: number;
-  maxDev: number; maxZ: number; totalMs: number;
+  pilotSamples: number; validationSamples: number;
+  maxDev: number | null; maxZ: number; totalMs: number;
 }
 
 describe('CAT topology co-sampling (tkfdpTopology) is detailed-balance-correct (flux)', () => {
@@ -51,15 +54,19 @@ describe('CAT topology co-sampling (tkfdpTopology) is detailed-balance-correct (
     const r: FluxResult = JSON.parse(stdout.substring(idx + marker.length, end < 0 ? undefined : end));
 
     // eslint-disable-next-line no-console
-    console.log(`DB(cat topology, flux): maxDev=${r.maxDev.toFixed(3)}, maxZ=${r.maxZ.toFixed(2)}, ` +
+    console.log(`DB(cat topology, flux): maxDev=${r.maxDev?.toFixed(3) ?? '∞'}, maxZ=${r.maxZ.toFixed(2)}, ` +
       `reliablePairs=${r.reliablePairs} (≥${r.minPair}), states=${r.statesVisited}, ` +
       `topoAccept=${r.topoAcceptPct.toFixed(2)}%, samples=${r.samples}`);
 
-    // Core DB assertion: no well-sampled ordered pair's flux is meaningfully unbalanced.  maxZ is the
-    // worst |log(N_ij/N_ji)| in (naive, autocorr-unadjusted ⇒ OVER-stated) noise-SD units; a real fixed
-    // bias grows it with N, noise does not.  4 is a generous ceiling that still flags a true imbalance.
-    expect(r.maxZ).toBeLessThan(4);
-    expect(r.maxDev).toBeLessThan(0.25);
+    // Pilot selection fixes <=20 undirected pairs; validation counts only
+    // adjacent topology moves. Signed-current variance is conservatively bounded
+    // by activity under the stationary reversible-channel null (STAT_TESTS.md).
+    // z = Phi^-1(1 - .05/(2*20)): approximate/asymptotic simultaneous 95% gate,
+    // not a finite-sample coverage guarantee. Raw log-ratios remain diagnostic.
+    expect(r.nPairsTested).toBeLessThanOrEqual(20);
+    expect(r.pilotSamples).toBeGreaterThan(0);
+    expect(r.validationSamples).toBeGreaterThan(r.pilotSamples);
+    expect(r.maxZ).toBeLessThan(3.023341439739154);
     // Non-vacuity: the topology move fired/accepted and the chain explored several reversible pairs.
     expect(r.topoAcceptPct).toBeGreaterThan(1);
     expect(r.reliablePairs).toBeGreaterThanOrEqual(3);

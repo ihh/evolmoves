@@ -73,6 +73,7 @@ describe('agent/tools — describeModel', () => {
         expect(describeModel('c-mixture').conflictsWith ?? []).toEqual(expect.arrayContaining(['gamma-rate-mixture']));
         // A serial tree prior requires the `dates` input.
         expect(describeModel('bdsky-tree-prior').requiresInput).toEqual(expect.arrayContaining(['dates']));
+        expect(describeModel('bdsky-tree-prior').inputLeafAnnotations).toEqual({ dates: 'sampling.date' });
     });
 
     it('throws on an unknown model name', () => {

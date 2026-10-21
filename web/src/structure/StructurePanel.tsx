@@ -12,7 +12,7 @@
  * examples, `MYG_HUMAN` etc.) → a UniProt sequence search from the reference row ({@link
  * searchUniProtBySequence}, gaps stripped).  A user may also paste any of an accession / PDB id / entry name.
  */
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MsaSnapshot } from '../sampler-protocol';
 import {
     resolveAccessionsFromStockholm, entryNameCandidatesFromNames, isPdbId, isUniProtAccession,
@@ -27,6 +27,22 @@ const StructureViewer = lazy(() => import('./StructureViewer'));
 const LinkedMsaStructureView = lazy(() => import('./LinkedMsaStructureView'));
 
 type ViewMode = 'ngl' | 'linked';
+
+/** Isolate optional chunk/render failures from the sampler results and exports.
+ * Browsers cache a rejected module URL, so merely resetting React.lazy is not a
+ * reliable network retry. Preserve results and offer a safe close/save/reload path. */
+class ViewerBoundary extends Component<{ children: ReactNode; onClose: () => void }, { failed: boolean }> {
+    state = { failed: false };
+    static getDerivedStateFromError() { return { failed: true }; }
+    render() {
+        if (!this.state.failed) return this.props.children;
+        return <div role="alert" className="small">
+            <p>Could not load the optional structure viewer. Your analysis results and downloads are still available.
+                Save your results before reloading the page to retry loading the viewer.</p>
+            <button type="button" onClick={this.props.onClose}>Close structure viewer</button>
+        </div>;
+    }
+}
 
 export interface StructurePanelProps {
     consensusMsa: MsaSnapshot;
@@ -214,7 +230,8 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
             </div>
             {searchMsg && <div className="small muted">{searchMsg}</div>}
 
-            {shown && shown.mode === 'linked' && (
+            {shown && <ViewerBoundary key={shown.mode} onClose={() => setShown(null)}>
+            {shown.mode === 'linked' && (
                 <Suspense fallback={<div className="small muted">Loading linked MSA + 3-D viewer…</div>}>
                     <LinkedMsaStructureView
                         fasta={shown.fasta}
@@ -228,11 +245,12 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
                     />
                 </Suspense>
             )}
-            {shown && shown.mode === 'ngl' && (
+            {shown.mode === 'ngl' && (
                 <Suspense fallback={<div className="small muted">Loading 3-D viewer…</div>}>
                     <StructureViewer url={shown.url} label={shown.label} byResidue={shown.byResidue} quantityLabel={quantityLabel} />
                 </Suspense>
             )}
+            </ViewerBoundary>}
         </div>
     );
 }

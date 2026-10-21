@@ -24,6 +24,7 @@ import { alphabetKind, autoPickProposalModel, proposalModelByName } from '../../
 import type { TKF92Params, TKF92IndelParams } from '../../ts/tkf';
 import type { Alphabet } from '../../ts/sequence';
 import type { History } from '../../ts/history';
+import { withInlineAnnotations } from './inline-annotations';
 
 export interface RunInputs {
     initialHistory: History;
@@ -64,7 +65,7 @@ function modellessParams(alphabet: Alphabet, substModel: string | undefined): TK
  * for a dense empirical matrix, and read the indel rates (with the TKF92 λ<μ guard).
  * The CLI's stderr notes are dropped (no `process` in a Worker); the numerics match.
  */
-function inlineModelParams(json: {
+export function inlineModelParams(json: {
     alphabet: unknown;
     mixture?: unknown;
     insrate?: number;
@@ -110,6 +111,10 @@ function inlineModelParams(json: {
  */
 export function resolveRunInputs(manifest: RunManifest): RunInputs {
     const opts = manifest.options;
+    if (opts.dates || manifest.inputs.leafAnnotationAbsPaths?.length) {
+        throw new Error('Tip dates / annotation file paths can only be read by the CLI. Paste or upload the dates to run in-browser.');
+    }
+    if (manifest.inputs.modelAbsPath && !manifest.inputs.modelData) throw new Error('A model file path can only be read by the CLI. Paste or upload model JSON to run in-browser.');
     const inputText = manifest.inputs.inputData;
     if (!inputText) {
         throw new Error(
@@ -136,5 +141,6 @@ export function resolveRunInputs(manifest: RunManifest): RunInputs {
         throw new Error(`Could not prepare the inline alignment: ${why}.`);
     }
 
-    return { initialHistory: pr.history, params, alphabet, opts };
+    const initialHistory = withInlineAnnotations(pr.history, manifest.inputs.leafAnnotationData ?? []);
+    return { initialHistory, params, alphabet, opts };
 }

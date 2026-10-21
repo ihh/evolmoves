@@ -45,18 +45,24 @@ export function validateLlmKey(key: string): KeyValidation {
 /**
  * Store the pasted API key (trimmed) in this browser's `localStorage` after {@link validateLlmKey}.
  * Returns `{ok:false, reason}` for a malformed key WITHOUT touching the stored value; on success the
- * trimmed key is persisted.  Never logs the key; falls through silently if storage is unavailable.
+ * trimmed key is persisted. Never logs the key or reports success when storage fails.
  */
 export function setLlmKey(key: string): KeyValidation {
     const v = validateLlmKey(key);
     if (!v.ok) return v;
-    try { safeLocalStorage()?.setItem(LS_KEY, key.trim()); } catch { /* quota / private mode — not fatal */ }
-    return { ok: true };
+    try {
+        const storage = safeLocalStorage();
+        if (storage) {
+            storage.setItem(LS_KEY, key.trim());
+            if (storage.getItem(LS_KEY) === key.trim()) return { ok: true };
+        }
+    } catch { /* report failure without exposing the key or storage exception */ }
+    return { ok: false, reason: 'Could not save the key. Browser storage is unavailable or full; allow storage and try again.' };
 }
 
 /** The stored API key, or `null` when none is set.  (Handle as a secret — never log or put in a URL.) */
 export function getLlmKey(): string | null {
-    return safeLocalStorage()?.getItem(LS_KEY) ?? null;
+    try { return safeLocalStorage()?.getItem(LS_KEY) ?? null; } catch { return null; }
 }
 
 /** Whether a non-empty API key is stored in this browser. */
@@ -66,13 +72,21 @@ export function hasLlmKey(): boolean {
 }
 
 /** Erase the stored API key from this browser (the confirmation-gated "forget my key" action). */
-export function clearLlmKey(): void {
-    try { safeLocalStorage()?.removeItem(LS_KEY); } catch { /* private mode — nothing to clear */ }
+export function clearLlmKey(): KeyValidation {
+    try {
+        const storage = safeLocalStorage();
+        if (storage) {
+            storage.removeItem(LS_KEY);
+            if (storage.getItem(LS_KEY) === null) return { ok: true };
+        }
+    } catch { /* keep the stored-key controls available on failure */ }
+    return { ok: false, reason: 'Could not clear the key. Allow browser storage and try again.' };
 }
 
 /** The chosen LLM provider (defaults to {@link DEFAULT_LLM_PROVIDER} when unset or corrupt). */
 export function getLlmProvider(): LlmProvider {
-    const stored = safeLocalStorage()?.getItem(LS_PROVIDER);
+    let stored: string | null | undefined;
+    try { stored = safeLocalStorage()?.getItem(LS_PROVIDER); } catch { /* use default */ }
     return stored === 'anthropic' || stored === 'openai' ? stored : DEFAULT_LLM_PROVIDER;
 }
 

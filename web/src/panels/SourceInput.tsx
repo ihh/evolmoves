@@ -13,7 +13,7 @@
  * future consumer) reuses it.  `error` error-styles the field (the shared `opt-error` convention) when
  * a required input is empty.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useFileDrop } from '../useFileDrop';
 import { Collapse } from '../components/Collapse';
 
@@ -38,6 +38,7 @@ export function SourceInput({ label, path, onPath, onFile, accept, hint, childre
      *  example is loaded programmatically, so its parsed overview appears without a second click. */
     openNonce?: number;
 }) {
+    const id = useId();
     const [manual, setManual] = useState(false);
     useEffect(() => { if (openNonce) setManual(true); }, [openNonce]);
     // Uploading / dropping a file ALSO reveals the manual panel, so its result (the alignment overview,
@@ -48,14 +49,15 @@ export function SourceInput({ label, path, onPath, onFile, accept, hint, childre
     return (
         <div className={`source-input${dragging ? ' dragging' : ''}${error ? ' opt-error' : ''}`} {...dragProps}>
             <div className="source-head">
-                <span className="opt-flag source-label">{label}</span>
+                <label className="opt-flag source-label" htmlFor={id}>{label}</label>
                 <div className="source-controls">
                     <input
                         className="source-path" type="text" value={path}
+                        id={id} aria-describedby={hint ? `${id}-hint` : undefined}
                         placeholder="/path/on/the/run/machine"
                         onChange={(e) => onPath(e.target.value)}
                     />
-                    <button type="button" className="source-btn" onClick={openFileDialog}>Upload…</button>
+                    <button type="button" className="source-btn" aria-label={`Upload ${label}`} onClick={openFileDialog}>Upload…</button>
                     {children && (
                         <button type="button" className="source-btn source-manual" aria-expanded={manual}
                             onClick={() => setManual((m) => !m)}>
@@ -64,10 +66,11 @@ export function SourceInput({ label, path, onPath, onFile, accept, hint, childre
                     )}
                 </div>
             </div>
-            {hint && <p className="small muted source-hint">{hint}</p>}
+            {hint && <p id={`${id}-hint`} className="small muted source-hint">{hint}</p>}
+            {path.trim() !== '' && <p className="run-hint">Active source: file path <code>{path.trim()}</code>. Retained manual content is inactive; clear the path to use it.</p>}
             {topSlot}
             {children && <Collapse open={manual}>{children}</Collapse>}
-            <input {...inputProps} accept={accept} />
+            <input {...inputProps} accept={accept} aria-label={`Choose ${label} file`} />
             {dragging && <div className="source-drop-hint" aria-hidden>Drop file to load</div>}
         </div>
     );

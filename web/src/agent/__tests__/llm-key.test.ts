@@ -25,6 +25,19 @@ beforeEach(() => {
 });
 
 describe('llm-key', () => {
+    it.each(['unavailable', 'throws', 'discarded'])('reports failed persistence when storage is %s', (kind) => {
+        if (kind === 'unavailable') Reflect.deleteProperty(globalThis, 'localStorage');
+        else localStorage.setItem = () => { if (kind === 'throws') throw new Error('quota'); };
+        expect(setLlmKey('fake-test-key')).toMatchObject({ ok: false, reason: expect.stringMatching(/storage|save/i) });
+        expect(hasLlmKey()).toBe(false);
+    });
+
+    it('does not claim a key was cleared when storage refuses removal', () => {
+        setLlmKey('fake-test-key');
+        localStorage.removeItem = () => { throw new Error('denied'); };
+        expect(clearLlmKey()).toMatchObject({ ok: false });
+        expect(hasLlmKey()).toBe(true);
+    });
     it('set/get/has round-trip over localStorage', () => {
         expect(hasLlmKey()).toBe(false);
         expect(getLlmKey()).toBeNull();

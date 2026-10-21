@@ -18,9 +18,8 @@
  * human gate is reserved for ledger POSTING, and there are no ledger tools here.  Run ids are a plain
  * incrementing counter (no `Date.now`/`Math.random`), matching `NodeRunHost`.
  *
- * v1 SCOPE: this is a STANDALONE parallel implementation — it is NOT wired into a UI and does NOT
- * refactor `useSampler` (the live app is untouched).  The LLM-key UX + the client-side agent loop are
- * LATER increments.
+ * AgentPanel owns this host and disposes it on unmount. Completed runs retain their summaries,
+ * but their workers are released: the agent host exposes no continuation operation.
  *
  * TODO (deferred convergence): `useSampler` and `WorkerRunHost` both own a worker and fold the same
  * `FromWorker` protocol.  A future increment can extract a shared framework-agnostic controller
@@ -45,13 +44,15 @@ export interface WorkerLike {
     postMessage(message: any): void;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the real Worker's onmessage event carries `data`
     onmessage: ((e: { data: any }) => void) | null;
+    onerror: ((e: { message?: string }) => void) | null;
+    onmessageerror: (() => void) | null;
     terminate(): void;
 }
 
 /** The live, in-memory record of one launched run — mutated as `FromWorker` messages fold in. */
 interface RunRecord {
     /** The worker driving this run (retained so `stop` can cancel + terminate it). */
-    worker: WorkerLike;
+    worker: WorkerLike | null;
     status: RunStatus;
     /** Iterations committed so far (from `progress`/`done`). */
     iter: number;
@@ -82,6 +83,7 @@ function defaultMakeWorker(): WorkerLike {
 export class WorkerRunHost implements RunHost {
     private readonly runs = new Map<string, RunRecord>();
     private counter = 0;
+    private disposed = false;
 
     /**
      * @param makeWorker injectable worker factory (defaults to the real Web Worker); a test injects a
@@ -95,6 +97,7 @@ export class WorkerRunHost implements RunHost {
      * immediately with the new run id (never blocks — the chain runs in the worker).
      */
     async launch(config: BuilderConfig): Promise<{ runId: string }> {
+        if (this.disposed) throw new Error('worker run-host: host is disposed.');
         // Compose + build the self-contained manifest exactly as build_run does; buildRunManifest
         // throws on an illegal/incomplete config (surfaced to the caller as the tool error).
         const manifest = buildRunManifest(config, allPlugins());
@@ -105,6 +108,7 @@ export class WorkerRunHost implements RunHost {
         this.runs.set(runId, rec);
 
         worker.onmessage = (e: { data: FromWorker }) => {
+            if (rec.worker !== worker || rec.status !== 'running') return;
             const msg = e.data;
             switch (msg.type) {
                 case 'setup':
@@ -128,10 +132,12 @@ export class WorkerRunHost implements RunHost {
                     rec.totalIters = rec.totalIters || msg.summary.iterations;
                     rec.finalLogL = msg.summary.finalLogL;
                     rec.acceptRate = overallAcceptRate(msg.summary.acceptance);
+                    this.release(rec);
                     break;
                 case 'error':
                     rec.status = 'error';
                     rec.error = msg.message;
+                    this.release(rec);
                     break;
                 // 'msg'/'diag' carry live UI detail the host does not surface — ignored.
                 default:
@@ -139,7 +145,21 @@ export class WorkerRunHost implements RunHost {
             }
         };
 
-        worker.postMessage({ type: 'start', manifest });
+        const fail = (message: string) => {
+            if (rec.worker !== worker || rec.status !== 'running') return;
+            rec.status = 'error';
+            rec.error = message;
+            this.release(rec);
+        };
+        worker.onerror = (e) => fail(e.message || 'Worker failed to load or run.');
+        worker.onmessageerror = () => fail('Worker message could not be deserialised.');
+        try {
+            worker.postMessage({ type: 'start', manifest });
+        } catch (e) {
+            this.release(rec);
+            this.runs.delete(runId);
+            throw e;
+        }
         return { runId };
     }
 
@@ -164,12 +184,30 @@ export class WorkerRunHost implements RunHost {
     /** Cooperatively cancel then hard-terminate the worker (mirrors `useSampler`'s cancel + teardown). */
     stop(runId: string): void {
         const rec = this.record(runId);
-        rec.worker.postMessage({ type: 'cancel' });
-        rec.worker.terminate();
+        if (rec.status !== 'running') return;
         // A terminated worker will not post its `done` consensus, so mark the run cancelled.  (Unlike
         // the app hook, which waits ~8 s for a cooperative `done` before force-terminating, v1 stops
         // hard — summarize then reports "run not finished".)
-        if (rec.status === 'running') rec.status = 'cancelled';
+        rec.status = 'cancelled';
+        try { rec.worker?.postMessage({ type: 'cancel' }); }
+        finally { this.release(rec); }
+    }
+
+    /** Release all owned workers and records when the assistant session ends. */
+    dispose(): void {
+        this.disposed = true;
+        for (const rec of this.runs.values()) this.release(rec);
+        this.runs.clear();
+    }
+
+    private release(rec: RunRecord): void {
+        const worker = rec.worker;
+        rec.worker = null;
+        if (!worker) return;
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.onmessageerror = null;
+        worker.terminate();
     }
 
     /**

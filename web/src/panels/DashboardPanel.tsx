@@ -128,7 +128,7 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
             </div>
             <div className="small muted">
                 iter {s.progress.iter.toLocaleString()} / {s.progress.total.toLocaleString()}
-                {s.status === 'done' ? ' — stopped' : s.status === 'running' ? ' — running…' : ''}
+                {s.status === 'done' ? (s.summary && (!s.summary.stoppedReason || s.summary.stoppedReason === 'iterations') && !s.hardStopped ? ' — completed' : ' — stopped') : s.status === 'running' ? ' — running…' : ''}
                 {s.seedInfo ? ` · ${s.seedInfo}` : ''}
             </div>
             {s.summary && (

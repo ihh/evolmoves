@@ -26,7 +26,7 @@ them rather than restating them:
 quarantined `phylodynamics.tex` / `substitution.tex` / `nn-kernel.tex` / `batch-reattach.tex`
 appendices). Current shipped-status truth source: `CLAUDE.md` "Current state".
 
-_Last updated 2026-07-09._
+_Last updated 2026-09-27._
 
 ---
 
@@ -97,7 +97,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3/P0 BDSKY (R_e(t) skyline) | ✓ | `ts/timetree/bdsky.ts`, DB-validated. |
 | F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
-| F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated; **BDMM-Prime trajectories + ancestral-type reconstruction + per-type time-skyline R_e(t) SHIPPED** (`bdmmPrevalenceTrajectory`, `bdmmNodeTypePosteriors`; `\secref{bdmmskyline}`, `--bdmm-intervals`, L=1 Object.is-reduction + `_stat_db_bdmm_skyline`). Remaining increments: sampled origin-frequency vector; skyline δ/s/migration. §3 Phylodynamics. |
+| F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated; **BDMM-Prime trajectories + ancestral-type reconstruction + per-type time-skyline R_e(t) SHIPPED** (`bdmmPrevalenceTrajectory`, `bdmmNodeTypePosteriors`; `\secref{bdmmskyline}`, `--bdmm-intervals`, L=1 Object.is-reduction + `_stat_db_bdmm_skyline`). Sampled origin-frequency vector and skyline δ/s/migration are also shipped (`--bdmm-origin-freq`, `--bdmm-skyline-delta`, `--bdmm-skyline-s`, `--bdmm-skyline-mig`). §3 Phylodynamics. |
 | F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). **Structured/multi-deme SEIR PhyDyn SHIPPED** (`ts/timetree/seir-phydyn.ts`, `--seir-phydyn`; shares the structured-coalescent binary-tree requirement — see the tree-arity item in §3). §3 Phylodynamics. |
 | F3/P3b EpiInf | ✓ (density-dependent ⊘) | `ts/timetree/epiinf.ts` — the EXACT stochastic-epidemic tree likelihood, v1 the tractable LINEAR birth-death limit via the EpiInf master-equation ODE integration (`\secref{epiinf}`), reduces to `bdskyLogDensity`/`fbdLogDensity` (`epiinf.test.ts`), DB-gated (`_stat_db_epiinf`). `--epiinf` (registry-auto-wired). **⊘ WONTFIX (Ian, 2026-07-10):** the genuinely stochastic density-dependent SIS/SIR case (finite N, β·S·I/N couples the lineages ⇒ no closed form) needs a particle-filter / pseudo-marginal likelihood, which is fundamentally incompatible with this project's exact-logProb / detailed-balance kernel — out of scope. §3 Phylodynamics. |
 
@@ -283,8 +283,9 @@ vs later where it helps.
   `flowBranchSky` (`\secref{bdmmskyline}`); `bdmm.Re` now length L·K (interval-major), δ/s/migration
   shared. CLI `--bdmm-intervals`/`--bdmm-change-times` (default L=1 ⇒ byte-identical). L=1 Object.is
   reduction (`bdmm-skyline.test.ts`) + `_stat_db_bdmm_skyline` (L=2, 7 marginals TV<0.05).
-- **BDMM increments (remaining)**: ancestral-type reconstruction (`node-label` + outside pass),
-  sampled origin-frequency vector, skyline δ/s/migration + skyline ancestral/prevalence readouts · *(M)*.
+- **✓ BDMM ancestry and origin-frequency sampling**: ancestral node-type reports,
+  `--bdmm-origin-freq`, and optional skyline δ/s/migration are shipped. Review XML
+  conversion settings manually; these options are not all inferred by the importer.
 - **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose · **SHIPPED**.
   **SBC gate SHIPPED (2026-07-10)**: `_stat_masco_sbc.test.ts` — the phylogeography sibling of the
   Yule/crBD generative SBC. Draws truth `(Ne⁰, migration⁰, tree⁰)` from `T ∝ exp(mascotTerm.logProb)`
@@ -597,6 +598,14 @@ Sequencing + design: `doc/archive/foundational-work-plan.md`; the shared legalit
 is `doc/plans/compatibility-by-default.md`. S1 (`beastToBuilderConfig`) + the two code-gap
 fixes shipped this session.
 
+**Interface audit (#54, findings 1–4, 8–14, 17–19 and 21–25):** validates manifest shapes and
+iteration counts before output, keeps help/version free of compute initialization,
+wires BDMM types, and reports unsupported epidemic/datatype conversion. EvolBrew
+uses inline dates/model JSON, validates active sources, locks configuration during
+runs, preserves results on worker/viewer failures, and exposes truthful key-storage
+status. Engine/GPU and statistical harness changes are reviewed separately.
+General sampled-ancestor alignment/rate proposals (finding 5) remain deferred.
+
 **Near-term**
 - **`evolmoves import <xml>` CLI subcommand** ✓ SHIPPED — wraps `beastToBuilderConfig`, writes
   `manifest.json` + `input.sto` + `dates.tsv`/`trait.tsv` sidecars (option values repointed at
@@ -613,8 +622,8 @@ fixes shipped this session.
   *(S)* · CAP1.5.
 
 **Later**
-- **Widen XML coverage** (opt-in): auto-detect `--bdsir`/`--phydyn`; calendar-date-string →
-  decimal-year parsing; structured `conversion.unsupported` report · *(M)* · CAP1.4.
+- **Widen XML coverage** (opt-in): translate recognized BDSIR/PhyDyn models (currently explicitly unsupported automatic conversion); structured `conversion.unsupported` report · *(M)* · CAP1.4.
+  Calendar-date XML extraction is shipped (#42), including declared date formats and backward dates.
 - **Deferred (named)**: RevBayes-script import; multi-partition joint import beyond
   `--families`; sampled-ancestor FBD (`SABirthDeathModel`); non-parametric skylines
   (SkyGrid/EBSP); UCED/RLC clocks — all matrix-tracked ✗ with fallbacks.
@@ -709,3 +718,10 @@ work ships — flip §2 rows to ✓ with evidence, and move §3 items out as the
 "keep the project in sync" checklist in `CLAUDE.md`. When a *detailed* plan it links fully
 ships, archive that plan and repoint the link here; this roadmap itself only ever grows and
 gets edited, never moves.
+
+### Engine/GPU and statistical validation review (#54)
+
+The separate engine change carries findings 6–7, 15–16 and 20: pinned realignment
+certain-reject handling, complete column-memo keys, current GPU harness APIs and
+host cleanup, and the statistical methodology documented in `ts/__tests__/STAT_TESTS.md`.
+These changes require bit-identity, resume-invariance, hook-RNG and methodology review.

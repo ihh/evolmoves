@@ -143,6 +143,8 @@ export interface ModelDescription {
     requiresGroup?: string;
     /** SHARED top-level inputs this plugin requires (e.g. serial tree priors need `dates`). */
     requiresInput?: string[];
+    /** Inline annotation alternatives, keyed by required shared input. */
+    inputLeafAnnotations?: Record<string, string>;
     /** This plugin's OWN required sub-form options (e.g. BDMM/MASCO need a deme-data file). */
     requiredOptionKeys?: string[];
     /** Per-leaf annotation features this plugin needs (e.g. phylogeography deme labels). */
@@ -187,6 +189,7 @@ export function describeModel(name: string): ModelDescription {
     if (p.conflictsWith) d.conflictsWith = p.conflictsWith;
     if (p.requiresGroup) d.requiresGroup = p.requiresGroup;
     if (p.requiresInput) d.requiresInput = p.requiresInput;
+    if (p.inputLeafAnnotations) d.inputLeafAnnotations = p.inputLeafAnnotations;
     if (p.requiredOptionKeys) d.requiredOptionKeys = p.requiredOptionKeys;
     if (p.requiresLeafAnnotations) d.requiresLeafAnnotations = p.requiresLeafAnnotations;
     if (p.alphabetKinds) d.alphabetKinds = p.alphabetKinds;

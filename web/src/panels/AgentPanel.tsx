@@ -1,7 +1,6 @@
 /**
  * AgentPanel — the in-browser EvolMoves assistant chat (Host B increment 3; `doc/archive/
- * evolbrew-agentic-interface.md` §2/§10). It gates on a pasted LLM key (mounting {@link LlmKeyPanel} until
- * one is set), then runs the client-side agent loop ({@link runAgentTurn}) against the user's own compute:
+ * evolbrew-agentic-interface.md` §2/§10). It gates chat on a pasted LLM key (keeping {@link LlmKeyPanel} available for recovery), then runs the client-side agent loop ({@link runAgentTurn}) against the user's own compute:
  * one {@link WorkerRunHost} drives the in-browser WASM kernel, and one {@link LlmClient} (built from the
  * pasted key) talks to the provider. The transcript renders every {@link AgentEvent} — assistant text plus
  * COLLAPSIBLE tool-call / tool-result rows — so the user SEES exactly what the agent did.
@@ -94,17 +93,27 @@ export function AgentPanel() {
 
     // One run host + a persistent conversation history for the whole session (host-agnostic loop threads it).
     const hostRef = useRef<WorkerRunHost | null>(null);
-    if (hostRef.current === null) hostRef.current = new WorkerRunHost();
     const historyRef = useRef<LlmMessage[]>([]);
     const abortRef = useRef<AbortController | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        const host = new WorkerRunHost();
+        hostRef.current = host;
+        return () => {
+            abortRef.current?.abort();
+            abortRef.current = null;
+            host.dispose();
+            if (hostRef.current === host) hostRef.current = null;
+        };
+    }, []);
 
     // Keep the transcript scrolled to the newest message.
     useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight }); }, [items]);
 
     const send = useCallback(async () => {
         const text = input.trim();
-        if (text === '' || running) return;
+        if (text === '' || running || !hasLlmKey() || !hostRef.current) return;
         setInput('');
         setItems((xs) => [...xs, { kind: 'user', text }]);
         setRunning(true);
@@ -127,47 +136,29 @@ export function AgentPanel() {
                 client,
                 runHost: hostRef.current!,
                 signal: controller.signal,
-                onEvent: (e) => setItems((xs) => [...xs, e]),
+                onEvent: (e) => { if (abortRef.current === controller) setItems((xs) => [...xs, e]); },
             });
-            historyRef.current = updated;
+            if (abortRef.current === controller) historyRef.current = updated;
         } catch (e) {
             // runAgentTurn is designed not to throw, but surface anything unexpected rather than swallow it.
-            setItems((xs) => [...xs, { type: 'error', message: (e as Error).message ?? String(e) }]);
+            if (abortRef.current === controller) setItems((xs) => [...xs, { type: 'error', message: (e as Error).message ?? String(e) }]);
         } finally {
-            setRunning(false);
-            abortRef.current = null;
+            if (abortRef.current === controller) { setRunning(false); abortRef.current = null; }
         }
     }, [input, running]);
 
-    const stop = useCallback(() => { abortRef.current?.abort(); setRunning(false); }, []);
+    const stop = useCallback(() => { abortRef.current?.abort(); abortRef.current = null; setRunning(false); }, []);
 
     const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
     };
 
-    if (!keyPresent) {
-        return (
-            <section className="panel">
-                <h2>Assistant</h2>
-                <div className="panel-body">
-                    <p className="small muted" style={{ margin: '.1rem 0 .6rem' }}>
-                        The assistant composes, validates, launches, and monitors an EvolMoves analysis for you,
-                        using your own LLM-provider API key (it runs in this browser against your own compute).
-                        Paste a key to begin.
-                    </p>
-                    <LlmKeyPanel />
-                    <div style={{ marginTop: '.6rem' }}>
-                        <button type="button" onClick={() => setGateTick((n) => n + 1)}>I've added my key — start chatting →</button>
-                    </div>
-                </div>
-            </section>
-        );
-    }
-
     return (
+        <>
         <section className="panel">
             <h2>Assistant</h2>
             <div className="panel-body">
+                {!keyPresent && <p className="small muted">Paste an API key below to begin chatting.</p>}
                 <p className="small muted" style={{ margin: '.1rem 0 .5rem' }}>
                     Ask in plain language — e.g. <em>"set up a Yule tree prior with GTR+Γ on my alignment and run it"</em>.
                     The agent uses only EvolMoves' model catalogue and runs in your browser; it cannot post to any shared ledger.
@@ -188,17 +179,20 @@ export function AgentPanel() {
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={onKeyDown}
+                        aria-label="Message to assistant"
                         placeholder="Describe the analysis you want…"
                         rows={2}
                         spellCheck={false}
-                        disabled={running}
+                        disabled={running || !keyPresent}
                         style={{ flex: 1, resize: 'vertical', fontFamily: 'inherit', fontSize: '.8rem', padding: '.35rem .5rem' }}
                     />
                     {running
                         ? <button type="button" className="danger" onClick={stop}>■ Stop</button>
-                        : <button type="button" onClick={() => void send()} disabled={input.trim() === ''}>Send</button>}
+                        : <button type="button" onClick={() => void send()} disabled={!keyPresent || input.trim() === ''}>Send</button>}
                 </div>
             </div>
         </section>
+        <LlmKeyPanel onChange={() => setGateTick((n) => n + 1)} />
+        </>
     );
 }

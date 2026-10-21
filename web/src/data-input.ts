@@ -586,6 +586,15 @@ function bionjParseResult(text: string, format: DataFormat, alphabet: Alphabet):
     const enc = alignedInputToMSA(text, format, alphabet);
     if (!enc) return { needs: 'tree' };
     const history = bionjHistoryFromAlignedMSA({ ...enc, ...warmInitModelParams(alphabet) });
+    return preparedResult(history, alphabet);
+}
+
+/** A zero-observation alignment cannot survive preparation or seed a browser analysis.
+ * Empty individual leaves remain supported when other leaves carry observations. */
+function preparedResult(history: History, alphabet: Alphabet): ParseResult {
+    if (![...history.seqs.values()].some((seq) => seq.length > 0)) {
+        return { error: 'The alignment has no observed residues (all-gap input). Supply at least one observed residue.' };
+    }
     return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
 }
 
@@ -620,7 +629,7 @@ export function parseData(primary: string, treeText: string | undefined, alphabe
             if (!stockholmHasTree(primaryText)) return bionjParseResult(primaryText, 'stockholm', alphabet);
             const parsed = parseStockholm(primaryText, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
-            return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
+            return preparedResult(history, alphabet);
         }
         if (fmt === 'fasta') {
             // Tree optional: with a companion Newick, parseNewickAndFasta; else build a BioNJ tree from the
@@ -628,7 +637,7 @@ export function parseData(primary: string, treeText: string | undefined, alphabe
             if (!effectiveTree || detectFormat(effectiveTree) !== 'newick') return bionjParseResult(primaryText, 'fasta', alphabet);
             const parsed = parseNewickAndFasta(effectiveTree, primaryText, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
-            return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
+            return preparedResult(history, alphabet);
         }
         if (fmt === 'newick') return { needs: 'alignment' };
         return {

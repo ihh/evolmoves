@@ -13,9 +13,9 @@
  * singleton column).  So the exact span target is `π*(h) ∝ plain-TKF92(h) + crpCap2LogDensity(M)` —
  * scored with the trusted `makeTKFLogLikelihood` plus the closed-form CRP density.  (Referencing
  * plain-TKF92 ALONE spuriously flagged the different-M states; the CRP-over-columns tilt is intended
- * joint-model behaviour, confirmed 2026-06-27.)  A pass therefore PROVES S-1 reproduces this span
- * posterior; any bug in the new pieces (the −log(nSpans) env-Hastings, the relabel-not-reseat repair,
- * the decoupled-factor strip) would bias the ratios and a top-state CI would exclude 0.
+ * joint-model behaviour, confirmed 2026-06-27.)  A pass supplies statistical evidence for this span posterior;
+ * it is not a proof of detailed balance. The simultaneous intervals account for
+ * each log-ratio's serial variance and covariance with the shared reference.
  *
  * Fixture: 3 gap-free identical-length leaves ⇒ every column is a MATCH on every branch.  Pin the
  * first and last columns as the coupled pair; the two uncoupled match columns between them are the
@@ -34,6 +34,7 @@ import { parseBranch } from '../tree';
 import { buildClusterContext, pairClusterId } from '../cluster/cluster-likelihood';
 import { crpCap2LogDensity } from '../cluster/cap2-crp';
 import { seededRNG } from '../rng';
+import { visitRatioIntervals } from './__test_helpers__/visit-ratio';
 
 const bin: Alphabet = ['0', '1'];
 function reversibleBin(pi: number[], rho: number): DenseRateMatrix {
@@ -74,19 +75,6 @@ function historyKey(h: History): string {
   const lens = [...h.seqLen.entries()].sort((x, y) => x[0] - y[0]).map(([n, l]) => `${n}=${l}`).join(',');
   return 'PW=' + pw.join('|') + '||L=' + lens;
 }
-function autocorr(traj: Uint8Array, maxLag: number): Float64Array {
-  const N = traj.length; let mean = 0; for (let i = 0; i < N; i++) mean += traj[i]; mean /= N;
-  let v = 0; for (let i = 0; i < N; i++) v += (traj[i] - mean) ** 2; v /= N;
-  const rho = new Float64Array(maxLag + 1); rho[0] = 1; if (v === 0) return rho;
-  for (let k = 1; k <= maxLag; k++) { let s = 0; for (let i = 0; i < N - k; i++) s += (traj[i] - mean) * (traj[i + k] - mean); rho[k] = s / ((N - k) * v); }
-  return rho;
-}
-function geyerTau(rho: Float64Array): number {
-  const G: number[] = []; for (let m = 0; 2 * m + 1 < rho.length; m++) G.push(rho[2 * m] + rho[2 * m + 1]);
-  let tau = -1; for (let m = 0; m < G.length; m++) { if (m > 0 && G[m] >= G[m - 1]) break; if (G[m] <= 0) break; tau += 2 * G[m]; }
-  return Math.max(tau, 1);
-}
-
 describe('pinned-pair realign detailed balance (visit-ratio vs exact target)', () => {
   it('S-1 visit ratios match the plain-TKF92 span posterior within autocorr-adjusted CI', async () => {
     const N = parseInt(process.env.STAT_N ?? '120000', 10);
@@ -144,29 +132,16 @@ describe('pinned-pair realign detailed balance (visit-ratio vs exact target)', (
     expect(distinct).toBeGreaterThan(1);
     expect(accepted).toBeGreaterThan(0);
 
-    const refKey = sorted[0][0], refN = sorted[0][1], refLp = logPi.get(refKey)!;
-    const refTraj = new Uint8Array(traj.length);
-    for (let i = 0; i < traj.length; i++) refTraj[i] = traj[i] === refKey ? 1 : 0;
-    const tau = geyerTau(autocorr(refTraj, Math.min(1000, traj.length >> 2)));
-
-    const rows: Array<{ key: string; n: number; logErr: number; ciLo: number; ciHi: number }> = [];
-    const violations: typeof rows = [];
-    for (const [key, n] of sorted.slice(0, 15)) {
-      if (n < 50 || key === refKey) continue;
-      const lp = logPi.get(key)!;
-      const logErr = Math.log(n / refN) - (lp - refLp);   // log(visitRatio / targetRatio)
-      const se = Math.sqrt(tau * (1 / n + 1 / refN));
-      const ciLo = logErr - 1.96 * se, ciHi = logErr + 1.96 * se;
-      const row = { key, n, logErr, ciLo, ciHi };
-      rows.push(row);
-      if (ciLo > 0 || ciHi < 0) violations.push(row);
+    // Select adequately visited states on a pilot, then estimate each held-out
+    // log-ratio's own serial variance, including covariance with its reference.
+    // Shared-reference tau + individual 95% intervals understate uncertainty.
+    const rows = visitRatioIntervals(traj, logPi);
+    const violations = rows.filter(r => r.ciLo > 0 || r.ciHi < 0);
+    console.log(`pinned-realign DB: checked=${rows.length} simultaneous asymptotic 95% intervals`);
+    for (const r of rows) {
+      console.log(`  n=${r.visits} logErr=${r.logErr.toFixed(3)} CI=[${r.ciLo.toFixed(3)},${r.ciHi.toFixed(3)}]`);
     }
-    // eslint-disable-next-line no-console
-    console.log(`pinned-realign DB: N=${N} accept=${(accepted * 100 / N).toFixed(1)}% distinct=${distinct} tau=${tau.toFixed(1)} checked=${rows.length}`);
-    for (const r of rows.slice(0, 8)) {
-      // eslint-disable-next-line no-console
-      console.log(`  n=${String(r.n).padStart(6)} logErr=${r.logErr.toFixed(3)} CI=[${r.ciLo.toFixed(3)},${r.ciHi.toFixed(3)}]${(r.ciLo > 0 || r.ciHi < 0) ? '  <-- VIOLATION' : ''}`);
-    }
+    expect(rows.length).toBeGreaterThanOrEqual(2);
     expect(violations).toEqual([]);
   }, 600000);
 });

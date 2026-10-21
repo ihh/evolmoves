@@ -167,6 +167,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "flagKey": "fbd",
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).",
+      "inputLeafAnnotations": {
+        "dates": "sampling.date",
+      },
       "name": "fbd-tree-prior",
       "operators": [
         {
@@ -241,6 +244,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "flagKey": "bdsky",
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).",
+      "inputLeafAnnotations": {
+        "dates": "sampling.date",
+      },
       "name": "bdsky-tree-prior",
       "operators": [
         {
@@ -312,6 +318,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "flagKey": "bdsir",
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).",
+      "inputLeafAnnotations": {
+        "dates": "sampling.date",
+      },
       "name": "bdsir-tree-prior",
       "operators": [
         {
@@ -396,6 +405,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "flagKey": "phydyn",
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--phydyn implies --time-tree (Mode-2): the PhyDyn SIR coalescent scores node times (serial tip ages via --dates).",
+      "inputLeafAnnotations": {
+        "dates": "sampling.date",
+      },
       "name": "phydyn-tree-prior",
       "operators": [
         {
@@ -489,6 +501,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--seir-phydyn implies --time-tree (Mode-2): the structured SIR coalescent scores node times (serial tip ages via --dates; per-leaf demes via --seir-phydyn-deme-data).",
+      "inputLeafAnnotations": {
+        "dates": "sampling.date",
+      },
       "name": "seir-phydyn-tree-prior",
       "operators": [
         {
@@ -590,6 +605,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "flagKey": "epiinf",
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--epiinf implies --time-tree (Mode-2): the EpiInf stochastic-epidemic prior scores node times (serial tip ages via --dates).",
+      "inputLeafAnnotations": {
+        "dates": "sampling.date",
+      },
       "name": "epiinf-tree-prior",
       "operators": [
         {
@@ -786,6 +804,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).",
+      "inputLeafAnnotations": {
+        "dates": "sampling.date",
+      },
       "name": "bdmm-tree-prior",
       "operators": [
         {

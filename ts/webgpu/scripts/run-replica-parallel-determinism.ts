@@ -99,7 +99,7 @@ interface Scenario {
     moveWeights: ReplicaMCMCAsyncConfig['moveWeights'];
     seed: number;
     truthSeed: number;
-    numIter: number;
+    numIterations: number;
     swapInterval: number;
     thinning: number;
 }
@@ -118,10 +118,10 @@ async function runScenario(sc: Scenario): Promise<string[]> {
     const N = sc.temperatures.sub.length;
     const baseConfig: ReplicaMCMCAsyncConfig = {
         seed: sc.seed,
-        numIter: sc.numIter,
+        numIterations: sc.numIterations,
         params,
         moveWeights: sc.moveWeights,
-        asExpansionProb: 0.5,
+        subtreeExpansionProb: 0.5,
         bandWidth: Infinity,
         thinning: sc.thinning,
         temperatures: sc.temperatures,
@@ -175,12 +175,25 @@ async function runScenario(sc: Scenario): Promise<string[]> {
             parallel.allResults[c].logLikelihoodThinned,
             `rung ${c} logLikelihoodThinned`));
     }
+    for (const [label, run] of [['serial', serial], ['parallel', parallel]] as const) {
+        const cold = run.coldResult;
+        const proposed = Object.values(cold.acceptanceCounts).reduce((sum, c) => sum + c.proposed, 0);
+        // The runner emits thinning records within each swap block, restarting
+        // that block's counter; include the final partial block explicitly.
+        const expected = Math.floor(sc.numIterations / sc.swapInterval) * Math.floor(sc.swapInterval / sc.thinning)
+            + Math.floor((sc.numIterations % sc.swapInterval) / sc.thinning);
+        if (cold.logLikelihoodThinned.length !== expected || cold.sampledHistories.length !== expected
+            || !cold.logLikelihoodThinned.every(Number.isFinite) || proposed !== sc.numIterations
+            || run.swapStats.reduce((sum, c) => sum + c.proposed, 0) === 0) {
+            checks.push(`${label}: incomplete workload (samples=${cold.sampledHistories.length}/${expected}, proposals=${proposed}/${sc.numIterations})`);
+        }
+    }
     const failures = checks.filter((x): x is string => x !== null);
 
     const accepted = s.acceptanceCounts.alignSubtree.accepted
         + s.acceptanceCounts.pruneGraftAlign.accepted + s.acceptanceCounts.pruneGraft.accepted
         + s.acceptanceCounts.nniAlign.accepted + s.acceptanceCounts.nni.accepted;
-    console.log(`[${sc.name}] N=${N} numIter=${sc.numIter} swap=${sc.swapInterval} | `
+    console.log(`[${sc.name}] N=${N} numIter=${sc.numIterations} swap=${sc.swapInterval} | `
         + `serial ${serialMs}ms parallel ${parMs}ms | thinned=${s.logLikelihoodThinned.length} `
         + `accepted=${accepted} swaps=${serial.swapStats.reduce((a, x) => a + x.accepted, 0)} | `
         + (failures.length === 0 ? 'match' : `MISMATCH(${failures.length})`));
@@ -195,13 +208,13 @@ async function main(): Promise<void> {
             name: 'AS-heavy N=4', nLeaves: 5, treeHeight: 1.2,
             temperatures: { sub: [1, 1.4, 2.0, 3.0], indel: [1, 1.4, 2.0, 3.0] },
             moveWeights: { alignSubtree: 3, pruneGraftAlign: 1, pruneGraft: 1 },
-            seed: 90210, truthSeed: 424242, numIter: 240, swapInterval: 30, thinning: 10,
+            seed: 90210, truthSeed: 424242, numIterations: 240, swapInterval: 30, thinning: 10,
         },
         {
             name: 'PG-heavy N=3', nLeaves: 6, treeHeight: 1.6,
             temperatures: { sub: [1, 1.8, 3.2], indel: [1, 1.8, 3.2] },
             moveWeights: { alignSubtree: 1, pruneGraftAlign: 2, pruneGraft: 2, nni: 1 },
-            seed: 13579, truthSeed: 271828, numIter: 200, swapInterval: 25, thinning: 10,
+            seed: 13579, truthSeed: 271828, numIterations: 200, swapInterval: 25, thinning: 10,
         },
     ];
 

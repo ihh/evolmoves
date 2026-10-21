@@ -103,6 +103,13 @@ export function beastToEvolMoves(parsed: ParsedBeastXML): BeastConversion {
     const dataType = normaliseDataType(aln?.dataType ?? '', root);
     const alignmentFasta = aln ? rowsToFasta(aln.rows) : '';
     if (!aln) warnings.push('No <alignment>/<data> with sequences found — the alignment FASTA is empty.');
+    if (aln && dataType && !['nucleotide', 'aminoacid', 'codon'].includes(dataType)) {
+        unsupported.push({
+            construct: `Alignment dataType="${aln.dataType}"`,
+            reason: 'Automatic datatype mapping is unsupported. Review the state definitions and supply an explicit ' +
+                '--alphabet with a compatible --subst-model or -m model before running; DNA auto-detection is not a conversion.',
+        });
+    }
 
     // ---- Tip dates + discrete trait TSVs ----
     const { datesTSV, traitTSV, traitName } = extractTipData(parsed, warnings);
@@ -380,6 +387,18 @@ function mapTreePrior(
     const specs = specNodes.map(n => ({ node: n, leaf: specLeaf(n.attrs.get('spec')) }));
     const has = (pred: (leaf: string) => boolean) => specs.find(s => pred(s.leaf));
 
+    // Recognize unsupported epidemic models even when their surrounding XML also
+    // contains a generic coalescent. Keep the existing fallback explicit and named.
+    const bdsir = has(l => l.startsWith('bdsir'));
+    const phydyn = specs.find(s => s.node.attrs.get('spec')?.toLowerCase().startsWith('phydyn.'));
+    for (const model of [bdsir, phydyn]) {
+        if (model) unsupported.push({
+            construct: model.node.attrs.get('spec')!,
+            reason: 'Automatic epidemic-model conversion is unsupported; the fallback tree prior does not reproduce this model. ' +
+                (model === bdsir ? 'Configure --bdsir manually.' : 'Configure --phydyn or --seir-phydyn manually after reviewing the ODE model.'),
+        });
+    }
+
     // --- Birth-death skyline (bdsky package) — the R_e(t) estimator ---
     const bdsky = has(l => l === 'birthdeathskylinemodel' || l === 'birthdeathskylineserial' ||
         l === 'bdskyserial' || l.startsWith('birthdeathskyline'));
@@ -393,9 +412,14 @@ function mapTreePrior(
     const bdmm = has(l => l.startsWith('bdmm') || l.startsWith('birthdeathmigration'));
     if (bdmm) {
         flags.push({ flag: '--bdmm', from: `BDMM (${bdmm.node.attrs.get('spec')})` });
+        if (traitName) flags.push({ flag: '--bdmm-deme-data', value: 'trait.tsv', from: 'BDMM type trait' });
+        else unsupported.push({
+            construct: `BDMM (${bdmm.node.attrs.get('spec')}) without a type trait`,
+            reason: 'EvolMoves --bdmm requires per-leaf types via --bdmm-deme-data; no discrete trait TSV could be built from the XML.',
+        });
         warnings.push('BDMM → --bdmm (multi-type birth-death): per-leaf types must be supplied via ' +
             '--bdmm-deme-data (a leaf→type TSV — use the emitted trait TSV if the BEAST XML carries a type trait). ' +
-            'v1 EvolMoves BDMM is density-only (ancestral-type reconstruction + sampled origin-frequency deferred).');
+            'Review the epidemic parameterization, priors and skyline settings; origin type-frequency sampling is opt-in via --bdmm-origin-freq.');
         return { impliesTimeTree: true };
     }
 
