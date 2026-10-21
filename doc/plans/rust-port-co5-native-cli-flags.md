@@ -1,5 +1,36 @@
 # CO-5 (#140): native-CLI single-chain flag wiring — remaining slices S33/S37–S41
 
+> **PROGRESS (2026-10-21).** Per-flag engine-readiness verified by a 9-agent read-only workflow
+> (corrected the optimistic "engine ✓" map — e.g. CatWire has no topology/profile-informed field).
+> SHIPPED this session (each native-vs-TS gated + committed):
+> - **S38 `--branch-site-omega-moving`** — `native-cli-branch-site-moving.test.ts` (native self-run; TS
+>   byte gate blocked by the codon-realign crash, engine runs it clean).
+> - **S41 front-door `--beast-mode` / `--indel-model` / `--verbose`** — `native-cli-model-frontdoor.test.ts`
+>   9/9 native==TS byte-for-byte.
+> - **S40 `--weights`** — `native-cli-weights-file.test.ts` 4/4 (the 4 `--class-weight-*` flags became
+>   `Option<f64>` so explicit beats file beats default, matching TS `opts[flag]===undefined`; byte-neutral
+>   when neither passed — 84/84 native-cli regression green).
+>
+> **REMAINING ready-wire (the harder config-channel tier — each needs a `NativeRunConfig` field +
+> `run_mcmc_native` assembly, NOT a main.rs-only edit):**
+> - **S40 `--summed-out-msa` / `--summed-out-model`** — engine supports it via the x5 channel
+>   (`summed_out_model: Option<u8>` + `w_resample_ancestral`, CO-3 §CO3-chain gated 0.00e+0), but
+>   `NativeRunConfig` has NO summed_out field and `run_mcmc_native` builds no summed_out x5.  Needs:
+>   NativeRunConfig `{summed_out_model, w_resample_ancestral}` → threaded into the x5_json run_mcmc_native
+>   passes to EngineState::new; main.rs clap `--summed-out-msa`/`--summed-out-model {fixed-pairhmm,
+>   tkf92-identity}` → sets them; the owns-BOTH-factors exclusivity (mutually exclusive with --final-target/
+>   --mixfrag/--mixdom/--sample-mixdom) + topology-off (like electric-monk); + the P_seq model params.
+>   `--align-aux uniform` is an engine gap (tkf92 only).  Gate: native==TS byte (DNA, no codon crash).
+> - **S37 `--adapt-weights`(+gain/interval/objective)** — engine adaptMoveWeights (§X4a/b/c) shipped +
+>   gated; the serde-default helpers `nrc_adapt_{objective,interval,gain}` (engine.rs:26054) are pre-staged
+>   but NO NativeRunConfig field consumes them.  Needs: a NativeRunConfig adapt sub-config → the `adapt_json`
+>   that run_mcmc_native passes to EngineState::new (`parse_adapt`), built from the RAW m_i (code→m) + per-move
+>   C_class (code→C) decomposition (the §X4c / task-#83 non-associativity — the native move-weight assembly
+>   must emit raw+class separately, not the pre-multiplied effective weight); main.rs `--adapt-weights`/
+>   `--adapt-objective {esjd,mixed}`/`--adapt-weights-interval`/`--adapt-weights-gain`.  Gate: native==TS byte
+>   at N>interval (the retune fires).
+
+
 > Scope map from a read-only comprehension agent (2026-10-21, 31 tool-uses). **Premise correction:** the gap
 > is NOT `die()`-rejected "ported-but-unwired models" — EVERY `NativeRunConfig` model field (gtr/gy94/raser/
 > mutsel/site_omega/mutsel_sites/branch_omega/branch_site_omega/partition/cat/cmixture/indel_off/mixfrag/
