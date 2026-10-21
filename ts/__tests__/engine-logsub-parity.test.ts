@@ -33,6 +33,7 @@ import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { makeFixedPairHMM, fixedPairHMMSeqLogLik, tkf92IdentitySeqLogLik } from '../summed-out-examples';
 import { tkf92AlignmentAuxTotal } from '../alignment-auxiliary';
 import { drawAncestralSeqs, historyWithAncestralSeqs, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND } from '../ancestral-sampling';
+import { logAncestralSequencesProb } from '../ancestral';
 import { mixfragIndelTarget, mixfragSamplingTarget, MIXFRAG_F2_PFAM, MIXFRAG_SLOT } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
 import { raserPerSitePrior, defaultNuGrid, SITE_NU_CLASS_SLOT, SITE_NU_WEIGHT_SLOT } from '../substmodels/raser-persite';
@@ -5367,6 +5368,57 @@ describe('P2 §CO3-value — engine_summed_out_ell == TS ell (--summed-out-msa, 
       expect(Math.abs(engA - tsEllA)).toBe(0);   // fixed-pairhmm model: EXACTLY 0.00e+0
       expect(Math.abs(engB - tsEllB)).toBe(0);   // tkf92-identity model: EXACTLY 0.00e+0
       expect(Math.abs(tsEllA - tsEllB)).toBeGreaterThan(1e-6);  // teeth: the two P_seq models differ
+    });
+  }
+});
+
+// ============================================================================
+// §CO3-value-2a (CO-3 Inc-2a) — the ancestral-sequence density `log π_Fels(anc|H)` = `Σ_col[ColumnLogProb(
+// internals PINNED) − ColumnLogProb(leaves only)]` (ts/ancestral.ts logAncestralSequencesProb).  The finest
+// canary for the pinned-minus-free peel — the density the MH resampleAncestral + the realign reconcile both
+// need (the engine had only the DRAW, sample_ancestral_sequences).  Engine `engine_log_ancestral_seqs_prob`
+// (base leaves-only + full leaves+internals; anc reconstructed by seq-map membership diff) == TS, 0.00e+0.
+// ============================================================================
+describe('P2 §CO3-value-2a — engine_log_ancestral_seqs_prob == TS logAncestralSequencesProb', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_ancestral_seqs_prob?: (base: string, full: string, q: Float64Array, pi: Float64Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_log_ancestral_seqs_prob !== 'function') {
+    test.skip('WASM engine_log_ancestral_seqs_prob unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const simHist = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      if (BuildMSA(h).filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= 2) return h;
+    }
+    throw new Error(`§CO3-2a simHist: no multi-residue seed in [${seed0}, ${seed0 + 200})`);
+  };
+  const cases = [
+    { name: 'sim DNA (4-taxon)', hist: () => simHist('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (8-taxon)', hist: () => simHist('(((A:0.4,B:0.45)P:0.3,(C:0.5,D:0.4)U:0.3)X:0.3,((E:0.45,F:0.5)Q:0.3,(G:0.4,H:0.5)V:0.3)Y:0.3)R;', protGtr(), 11, 40), rm: protGtr },
+  ];
+  for (const cse of cases) {
+    test(`${cse.name}: ancestral-seq density bit-identical`, () => {
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const h0raw = cse.hist();
+      const anc = drawAncestralSeqs(h0raw, base.sub, seededRNG(777));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const extra = new Map<string, any>([[ANCESTRAL_SEQS_SLOT, { kind: ANCESTRAL_SEQS_KIND, value: anc }]]);
+      const h0full = historyWithAncestralSeqs(h0raw, extra);
+      const { q, pi } = qFlatAndPi(rm);
+      const tsVal = logAncestralSequencesProb(h0raw, anc, base.sub, canonicalRoot(h0raw.tree));
+      const engVal = mod.engine_log_ancestral_seqs_prob!(serializeHistory(h0raw), serializeHistory(h0full), q, pi);
+      // eslint-disable-next-line no-console
+      console.log(`[anc-seq-density ${cse.name}] eng=${engVal.toFixed(9)} ts=${tsVal.toFixed(9)} Δ=${Math.abs(engVal - tsVal).toExponential(3)}`);
+      expect(Number.isFinite(engVal)).toBe(true);
+      expect(Math.abs(engVal - tsVal)).toBe(0);              // bit-identical
+      expect(Math.abs(tsVal)).toBeGreaterThan(1e-6);         // teeth: a real nonzero conditional density
     });
   }
 });

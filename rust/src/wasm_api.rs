@@ -2369,6 +2369,21 @@ pub fn engine_summed_out_ell(history_json: &str, model: u8, q: &[f64], pi: &[f64
     }
 }
 
+/// CO-3 Inc-2a VALUE gate: `logAncestralSequencesProb(anc | H)` = `Σ_col[ColumnLogProb(internals-pinned) −
+/// ColumnLogProb(leaves-only)]`, bit-identical to TS `ts/ancestral.ts logAncestralSequencesProb`.  `history_json`
+/// = the BASE (leaves-only) history; `full_history_json` = the FULL history (leaves+internals); the engine
+/// reconstructs `anc` by seq-map membership diff.  `q`/`pi` = the base substitution generator + eqm.
+#[wasm_bindgen]
+pub fn engine_log_ancestral_seqs_prob(history_json: &str, full_history_json: &str, q: &[f64], pi: &[f64]) -> f64 {
+    match (
+        serde_json::from_str::<crate::engine::HistoryData>(history_json),
+        serde_json::from_str::<crate::engine::HistoryData>(full_history_json),
+    ) {
+        (Ok(base), Ok(full)) => crate::engine::log_ancestral_seqs_prob_from_data(&base, &full, q, pi),
+        _ => f64::NAN,
+    }
+}
+
 /// MutSel Inc-a value gate: the MutSel substitution-override score (the --sample-mutsel factorOverride)
 /// from a serialized codon HistoryData + the length-20 AA fitness vector + κ + nucleotide freqs (ACGT),
 /// for a direct bit-identity check vs the TS `mutSelPrior` `subOverride`.  NaN on a bad history/build.

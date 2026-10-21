@@ -14523,14 +14523,100 @@ fn summed_out_fixed_seq_logl(h: &History, hmm: &SummedOutFixedPairHmm) -> f64 {
 /// Value-gate entry (CO-3 Inc-1): `ell(full) = seqLogLik(full) + logServiceA(full,'tkf92')` for a FULL-residue
 /// History.  model 0 = fixed-pairhmm (`pi` = base eqm), 1 = tkf92-identity.  Exported via wasm
 /// `engine_summed_out_ell`; bit-identical to TS `ell`.
-pub fn summed_out_ell_from_data(d: &HistoryData, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
-    let h = History::from_data(d);
+/// `ell` core over a FULL-residue history — the verbatim Inc-1 seq/aux fns (H2: delegate, never reimplement,
+/// or the Inc-1 nodeMarginalCorrection float-association ULP returns).
+fn summed_out_ell_history(full: &History, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
     let seq_ll = if model == 0 {
-        summed_out_fixed_seq_logl(&h, &SummedOutFixedPairHmm::new(pi))
+        summed_out_fixed_seq_logl(full, &SummedOutFixedPairHmm::new(pi))
     } else {
-        summed_out_tkf92_seq_logl(&h, q, pi, lambda, mu, r)
+        summed_out_tkf92_seq_logl(full, q, pi, lambda, mu, r)
     };
-    seq_ll + summed_out_aux_total(&h, q, pi, lambda, mu, r)
+    seq_ll + summed_out_aux_total(full, q, pi, lambda, mu, r)
+}
+
+pub fn summed_out_ell_from_data(d: &HistoryData, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    summed_out_ell_history(&History::from_data(d), model, q, pi, lambda, mu, r)
+}
+
+/// Overlay the ancestral (internal) residues onto a LEAVES-ONLY history to get the FULL-residue history the
+/// `ell` / density evals peel (== TS `historyWithAncestralSeqs`).  Every tree node gets a seqs entry (EMPTY
+/// for a zero-length internal) so the per-branch `h.seqs[&lo]` indexing never panics (H1: a hard precondition,
+/// not a nicety — the all-gap branch factor).  Used ONLY inside evals; the resident history stays leaves-only
+/// (H3 — else the DECOUPLED base peel would silently pin internals and the non-telescoped cancellation breaks).
+fn with_summed_out_seqs(h: &History, anc: &FxHashMap<Node, Vec<u32>>) -> History {
+    let mut full = h.clone();
+    for (&n, seq) in anc {
+        full.seqs.insert(n, seq.clone());
+    }
+    for n in get_tree_nodes(&h.tree) {
+        full.seqs.entry(n).or_insert_with(Vec::new);
+    }
+    full
+}
+
+/// `log π_Fels(anc | H)` = `Σ_col [ColumnLogProb(internals PINNED) − ColumnLogProb(leaves only, internals
+/// FREE)]` (== TS `logAncestralSequencesProb`, ts/ancestral.ts:138).  THE ONE canonical density (A1) the MH
+/// resampleAncestral op + the realign reconcile both call.  Reuses the EXACT `log_sub_history` column peel
+/// (`column_log_prob_probspace`) — pinning internals is just ADDING their (node,residue) pairs to the per-column
+/// `leaf_residues` list (the peel treats any listed node as observed, leaf or internal; H5).  Per-column
+/// `pinned − free` DIFFERENCED INSIDE the loop (float association — never `(Σpinned)−(Σfree)`).  Single-class
+/// only (the pinned-minus-free peel is class-summed-exact; a mixture is deferred-by-name).
+fn log_ancestral_sequences_prob(h: &History, anc: &FxHashMap<Node, Vec<u32>>, q: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    let a = pi.len();
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let (params, branch) = build_felsenstein_params(h, root, q, pi, table);
+    let full = with_summed_out_seqs(h, anc);
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+    let mut total = 0.0f64;
+    for col in &msa {
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut pinned: Vec<(Node, u8)> = Vec::new(); // ColumnResidues(col, full)  — internals PINNED
+        let mut free: Vec<(Node, u8)> = Vec::new(); // ColumnResidues(col, h.seqs) — internals FREE
+        for &(n, pos) in col {
+            if let Some(seq) = full.seqs.get(&n) {
+                if pos < seq.len() {
+                    pinned.push((n, seq[pos] as u8));
+                }
+            }
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    free.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(&params, &branch, &column_nodes, &pinned, sroot, &mut scratch)
+            - column_log_prob_probspace(&params, &branch, &column_nodes, &free, sroot, &mut scratch);
+    }
+    total
+}
+
+/// `ell(h, anc)` — the chain's both-factors TARGET (overlay anc, then the `ell` core).  cur_ll carries this.
+#[allow(dead_code)]
+fn summed_out_ell(h: &History, anc: &FxHashMap<Node, Vec<u32>>, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    summed_out_ell_history(&with_summed_out_seqs(h, anc), model, q, pi, lambda, mu, r)
+}
+
+/// Value-gate entry (CO-3 Inc-2a): `logAncestralSequencesProb`.  Takes the BASE (leaves-only) history + the
+/// FULL (leaves+internals) history; reconstructs `anc` by seq-map membership difference (NOT degree — H6, the
+/// faithful-port hazard for FBD observed-internal nodes) and calls the canonical density.
+pub fn log_ancestral_seqs_prob_from_data(base: &HistoryData, full: &HistoryData, q: &[f64], pi: &[f64]) -> f64 {
+    let hb = History::from_data(base);
+    let hf = History::from_data(full);
+    let mut anc: FxHashMap<Node, Vec<u32>> = FxHashMap::default();
+    for (&n, seq) in &hf.seqs {
+        if !hb.seqs.contains_key(&n) {
+            anc.insert(n, seq.clone());
+        }
+    }
+    log_ancestral_sequences_prob(&hb, &anc, q, pi, &ObsTable::default())
 }
 
 // ===========================================================================
