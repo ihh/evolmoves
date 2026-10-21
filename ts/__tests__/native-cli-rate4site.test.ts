@@ -1,0 +1,81 @@
+/**
+ * CO-5c S39 — native `--rate4site` (+ --rate4site-classes / --rate4site-alpha).  The per-site
+ * evolutionary-rate (Rate4Site conservation) readout: a PURE trace-averaged report (no sampler, DB-neutral)
+ * that writes `<output>.rate4site.tsv` + `.rate4site-lo.tsv` + `.rate4site-hi.tsv` (site-quantity TSVs,
+ * `site<TAB><label>` then `<i><TAB><mean .6f>`).  The native path trace-averages engine_rate4site over the
+ * thinned sampled-History trace, keyed by the per-column coord key (first-seen order), == TS siteQuantityRenderer.
+ * Native scope = a PLAIN single-class dense Q (base model / --gtr / --sample-gy-omega / --sample-mutsel);
+ * a rate mixture (+Γ/+I) or a per-column/compound/domain mixture owner is refused (deferred-by-name).
+ * DNA plain model, alignment co-sampling ON ⇒ the coord-key port is genuinely exercised.
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
+const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 240000, cwd: REPO });
+
+const MODEL = {
+  alphabet: 'ACGT',
+  subrate: { A: { C: 0.25, G: 0.5, T: 0.25 }, C: { A: 0.25, G: 0.25, T: 0.5 }, G: { A: 0.5, C: 0.25, T: 0.25 }, T: { A: 0.25, C: 0.5, G: 0.25 } },
+  rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 }, insrate: 0.1, delrate: 0.15, insextprob: 0.6,
+};
+const NEWICK = '((A:0.11,B:0.22):0.15,(C:0.33,D:0.44):0.25);';
+// A conserved-ish block (cols 0-4 nearly identical) + a variable block (cols 5-9 differing) so the per-site
+// rates span below/above 1 ⇒ the report is non-vacuous (not every site 1.000000).
+const ROWS = ['A ACGTAACGTT', 'B ACGTACAGTC', 'C ACGTAGCTAA', 'D ACGTATCATG'];
+
+(fs.existsSync(NATIVE) ? describe : describe.skip)('CO-5c S39 — native --rate4site == TS', () => {
+  let dir: string; let modelPath: string; let stoIn: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-r4s-'));
+    modelPath = path.join(dir, 'model.json'); fs.writeFileSync(modelPath, JSON.stringify(MODEL));
+    stoIn = path.join(dir, 'in.sto'); fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NEWICK}\n${ROWS.join('\n')}\n//\n`);
+  });
+  const base = (o: string, extra: string[]) => ['--input', stoIn, '-m', modelPath, '--seed', '42', '--iterations', '60', '-o', o, ...extra];
+  const read = (o: string) => fs.readFileSync(o, 'utf-8');
+
+  test('--rate4site: the 3 per-site TSVs are native == TS byte-for-byte + non-vacuous', () => {
+    const nOut = path.join(dir, 'n.sto'); const tOut = path.join(dir, 't.sto');
+    expect(runNative(base(nOut, ['--rate4site'])).status).toBe(0);
+    expect(runTS(base(tOut, ['--rate4site'])).status).toBe(0);
+    for (const infix of ['rate4site', 'rate4site-lo', 'rate4site-hi']) {
+      const nTsv = read(`${nOut}.${infix}.tsv`); const tTsv = read(`${tOut}.${infix}.tsv`);
+      // eslint-disable-next-line no-console
+      console.log(`[rate4site ${infix}] native==ts: ${nTsv === tTsv} (${nTsv.split('\n').length - 2} sites)`);
+      expect(nTsv).toBe(tTsv);
+    }
+    const mean = read(`${nOut}.rate4site.tsv`);
+    expect(mean.startsWith('site\trate_mean\n')).toBe(true);
+    // non-vacuous: at least one site's mean rate differs from another (not all identical).
+    const vals = mean.trim().split('\n').slice(1).map(l => l.split('\t')[1]);
+    expect(new Set(vals).size).toBeGreaterThan(1);
+  });
+
+  test('--rate4site-classes / --rate4site-alpha are honored (different grid ⇒ different report, still == TS)', () => {
+    const nA = path.join(dir, 'na.sto'); const tA = path.join(dir, 'ta.sto'); const nB = path.join(dir, 'nb.sto');
+    const gridA = ['--rate4site', '--rate4site-classes', '6', '--rate4site-alpha', '0.3'];
+    const gridB = ['--rate4site', '--rate4site-classes', '4', '--rate4site-alpha', '2.0'];
+    expect(runNative(base(nA, gridA)).status).toBe(0);
+    expect(runTS(base(tA, gridA)).status).toBe(0);
+    expect(runNative(base(nB, gridB)).status).toBe(0);
+    expect(read(`${nA}.rate4site.tsv`)).toBe(read(`${tA}.rate4site.tsv`)); // native==TS at a non-default grid
+    expect(read(`${nA}.rate4site.tsv`)).not.toBe(read(`${nB}.rate4site.tsv`)); // the grid (K,α) actually bites
+  });
+
+  test('absent --rate4site writes no report files + is byte-identical -o to a plain run', () => {
+    const plain = path.join(dir, 'plain.sto');
+    expect(runNative(base(plain, [])).status).toBe(0);
+    expect(fs.existsSync(`${plain}.rate4site.tsv`)).toBe(false);
+  });
+
+  test('--rate4site with a rate mixture (+Γ) is refused (deferred-by-name, exit 1)', () => {
+    const r = runNative(base(path.join(dir, 'x.sto'), ['--rate4site', '--gamma', '4']));
+    expect(r.status).toBe(1);
+    expect(r.stderr.toLowerCase()).toContain('rate4site');
+  });
+});

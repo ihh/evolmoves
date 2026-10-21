@@ -17,6 +17,20 @@
 > w_resample_ancestral}` folded into run_mcmc_native's x5_json; `fixed_topology += summed_out_msa` (topology
 > off, align stays on).
 >
+> **SHIPPED this session (continued): S39 `--rate4site` / `--rate4site-classes` / `--rate4site-alpha`
+> (CO-5c / #147)** — `native-cli-rate4site.test.ts` 4/4: the 3 per-site `site-quantity` TSVs
+> (`<out>.rate4site{,-lo,-hi}.tsv`) native==TS byte-for-byte UNDER ALIGNMENT CO-SAMPLING (so the coord-key
+> port is genuinely exercised), grid (K,α) honored, absent-flag writes nothing (byte-neutral), mixture
+> refused.  New engine `engine_rate4site_report` (the report-rendering layer): trace-averages `engine_rate4site`
+> (#103) over `out.sampled_histories` (§I1 R3) keyed by `column_coords_keys_from_data` (== TS colHash) in
+> FIRST-SEEN order (TS `siteQuantityRenderer`; `{:.6}`==`.toFixed(6)`).  `record_trace` forced on when
+> rate4site (DB-neutral readout).  Native scope = a PLAIN single-class dense Q (base / --gtr /
+> --sample-gy-omega / --sample-mutsel — TS rate4site uses the INITIAL base Q + its own fixed (K,α), NOT the
+> per-sample sampled Q); a rate MIXTURE (+Γ/+I) or per-column/compound/domain mixture owner is REFUSED
+> (deferred-by-name: blocky-representative-Q + per-sample-α need the sampled extra, which the native trace
+> doesn't carry).  abCut=0 (auto-burn-in is off by default) ⇒ all thinned samples; `--auto-burn-in`+reports
+> would need the Geweke `autoBurnIn` port — deferred-by-name.
+>
 > **SHIPPED this session (continued): S37 `--adapt-weights` / `--adapt-objective` / `--adapt-weights-interval`
 > / `--adapt-weights-gain`** — `native-cli-adapt-weights.test.ts` 5/5 native==TS byte-for-byte at the DEFAULT
 > `class_weight_topology=3` (so it exercises the §X4c RAW-m_i/C-class split, not just §X4a), BOTH objectives

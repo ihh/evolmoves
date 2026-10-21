@@ -270,6 +270,19 @@ enum Cmd {
         /// alignment-ESJD and topology RF-jump² so the tree movers keep a fair share).
         #[arg(long = "adapt-objective", default_value = "esjd")]
         adapt_objective: String,
+        // CO-5c S39 --rate4site: per-site evolutionary-rate (conservation) readout — a PURE trace-averaged
+        // report (no sampler, DB-neutral), writes `<output>.rate4site{,-lo,-hi}.tsv`.  Uses its OWN Γ grid
+        // (K, α) independent of the substitution model's +Γ.  The --sample-gamma per-sample-α path is refused
+        // native-side (no sampled-extra α is recorded).
+        /// Estimate a per-site evolutionary rate (Rate4Site conservation score); writes per-site TSV reports.
+        #[arg(long = "rate4site", default_value_t = false)]
+        rate4site: bool,
+        /// With --rate4site: number of discrete-Γ rate categories K for the per-site rate grid (default 4).
+        #[arg(long = "rate4site-classes", default_value_t = 4)]
+        rate4site_classes: usize,
+        /// With --rate4site: the Γ shape α controlling the rate-category spread (default 1; mean rate is 1).
+        #[arg(long = "rate4site-alpha", default_value_t = 1.0)]
+        rate4site_alpha: f64,
         // S30 envelopes + forward-memory (TS options-spec defaults).
         /// Band width for alignment envelopes (Infinity = full envelope; TS --band-width).
         #[arg(long = "band-width", default_value_t = f64::INFINITY)]
@@ -2241,6 +2254,7 @@ fn dispatch(cli: Cli) {
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
             class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param, weights,
             adapt_weights, adapt_weights_interval, adapt_weights_gain, adapt_objective,
+            rate4site, rate4site_classes, rate4site_alpha,
             band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, forward_memory_budget,
             max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
             slice_steps, slice_width, slide_decay, slide_reach,
@@ -2563,6 +2577,22 @@ fn dispatch(cli: Cli) {
                 c.electric_monk = electric_monk;
                 c.sample_indel = sample_indel;
                 c.check().unwrap_or_else(|e| die(e));
+            }
+            // CO-5c --rate4site: a per-site evolutionary-rate readout (trace-averaged, DB-neutral) over the
+            // thinned sampled-History trace.  Native scope = a PLAIN single-class dense Q (base model, incl.
+            // --gtr / --sample-gy-omega / --sample-mutsel — all single dense): the engine's base q_row_major
+            // IS the Q TS `rate4SitePosterior` reads (TS uses the INITIAL base Q + its OWN fixed (K,α) grid,
+            // NOT the per-sample sampled Q).  A rate MIXTURE (+Γ/+I) OR a per-column/compound/domain mixture
+            // substitution owner makes TS read a blocky-params representative Q + a per-sample α off the
+            // sampled extra (which the native trace does not carry) ⇒ REFUSE those combos (deferred-by-name).
+            if rate4site && (has_gamma || invariable || sample_site_omega || mss_on || bso_on || branch_omega_on
+                || sample_raser || sample_raser_persite || sample_cat || sample_cmixture || sample_tkfdp
+                || mixdom || sample_mixdom || partition_on) {
+                die("--rate4site with a rate mixture (+Γ/+I) or a per-column/compound/domain mixture substitution \
+                     owner is deferred-by-name (the native per-site readout uses the base single-class Q; the \
+                     mixture-representative-Q + per-sample-α paths need the sampled extra, which the native trace \
+                     does not record). Use --rate4site on a plain model (optionally --gtr / --sample-gy-omega / \
+                     --sample-mutsel).".into());
             }
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
             // (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒ satisfy codon-factor too.)
@@ -3553,7 +3583,9 @@ fn dispatch(cli: Cli) {
                 trait_json,
                 mode2_json,
                 // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).
-                record_trace: trace.is_some(),
+                // CO-5c: --rate4site also needs the thinned sampled-History trace (the per-site report
+                // trace-averages engine_rate4site over it) ⇒ turn recording on.  DB-neutral (a readout).
+                record_trace: trace.is_some() || rate4site,
                 thinning,
                 burn_in,
                 // A2 --target-ess single-chain ESS stop (None ⇒ full -n, byte-identical).
@@ -3706,6 +3738,25 @@ fn dispatch(cli: Cli) {
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
             fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+            // CO-5c --rate4site: write the trace-averaged per-site rate report (3 site-quantity TSVs), port
+            // of the TS CLI's renderReport over result.sampledHistories[abCut..].  Default run ⇒ no
+            // --auto-burn-in ⇒ abCut=0 ⇒ ALL thinned samples (record_trace was forced on above).  The
+            // node→name map (index == node id, from parse) drives the coord-key canonicalization.
+            if rate4site {
+                // node→name pairs (index == node id, from parse) drive the coord-key canonicalization.
+                let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+                    .filter(|(_, n)| !n.is_empty())
+                    .map(|(i, n)| (i as u32, n.clone()))
+                    .collect();
+                let (mean_tsv, lo_tsv, hi_tsv) = evolmoves::engine::engine_rate4site_report(
+                    &out.sampled_histories, &q, &pi, rate4site_classes, rate4site_alpha,
+                    &alphabet, electric_monk, &leaf_names,
+                );
+                for (infix, content) in [("rate4site", &mean_tsv), ("rate4site-lo", &lo_tsv), ("rate4site-hi", &hi_tsv)] {
+                    let p = format!("{output}.{infix}.tsv");
+                    fs::write(&p, content).unwrap_or_else(|e| die(format!("write {p}: {e}")));
+                }
+            }
             // --checkpoint: write a resumable snapshot (the evolved History + the exact MT stream position +
             // the absolute iteration = resume_start + iterations).  v1 writes at END only; periodic mid-run
             // snapshots (--snapshot-interval) need an engine callback ⇒ DEFERRED-BY-NAME (flag accepted, inert).

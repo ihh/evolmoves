@@ -8648,6 +8648,64 @@ pub fn engine_rate4site(
     out
 }
 
+/// CO-5c §A4 — the native Rate4Site trace-averaged report.  Port of the TS CLI's
+/// `renderReport(rate4site sources, traceSamples)` (ts/cli/evolmoves.ts) over `result.sampledHistories
+/// [abCut..]`: for each thinned post-burn-in sampled history compute [`engine_rate4site`] (per-column
+/// mean/lo/hi) + the per-column coord key ([`column_coords_key`], == TS `colHash`), then trace-average
+/// per key in FIRST-SEEN order (TS `siteQuantityRenderer`).  Returns the 3 `site-quantity` TSV contents
+/// (rate_mean / rate_lo / rate_hi), each `site\t<label>\n` then rows `<i>\t<mean .6f>\n` — byte-identical
+/// to the TS renderer (`lines.join('\n')+'\n'`).  FIXED Γ grid `(gamma_k, gamma_alpha)`; the
+/// `--sample-gamma` per-sample-α path (TS reads `rates.gammaAlpha` off each sample) is REFUSED native-side
+/// (no sampled-extra α is recorded) — the caller gates on it.  `abCut` slicing is the caller's (slice
+/// `sampled`); the default run has `abCut=0` (auto-burn-in off) ⇒ all samples.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_rate4site_report(
+    sampled: &[HistoryRecord], q_row_major: &[f64], pi: &[f64], gamma_k: usize, gamma_alpha: f64,
+    alphabet: &[String], gaps_as_missing: bool, leaf_names_pairs: &[(Node, String)],
+) -> (String, String, String) {
+    let leaf_names: FxHashMap<Node, String> = leaf_names_pairs.iter().cloned().collect();
+    // The ObsTable matches run_mcmc_native's: the IUPAC wildcard CSR for gaps-as-missing, else empty.
+    let table = if gaps_as_missing {
+        let (offsets, flat) = crate::iupac::obs_expansion_table_csr(alphabet);
+        ObsTable { offsets, flat }
+    } else {
+        ObsTable { offsets: Vec::new(), flat: Vec::new() }
+    };
+    let mut order: Vec<String> = Vec::new();
+    let mut idx: FxHashMap<String, usize> = FxHashMap::default();
+    let (mut sum_mean, mut sum_lo, mut sum_hi, mut cnt): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for rec in sampled {
+        let hd = rec.to_history_data();
+        let vals = engine_rate4site(&hd, q_row_major, pi, gamma_k, gamma_alpha, &table);
+        let keys = column_coords_keys_from_data(&hd, Some(&leaf_names));
+        // vals and keys share the build_msa column order (both go through the same canonical peel) ⇒ aligned.
+        for (key, &(m, lo, hi)) in keys.iter().zip(vals.iter()) {
+            let i = *idx.entry(key.clone()).or_insert_with(|| {
+                order.push(key.clone());
+                sum_mean.push(0.0);
+                sum_lo.push(0.0);
+                sum_hi.push(0.0);
+                cnt.push(0.0);
+                order.len() - 1
+            });
+            sum_mean[i] += m;
+            sum_lo[i] += lo;
+            sum_hi[i] += hi;
+            cnt[i] += 1.0;
+        }
+    }
+    let render = |label: &str, sums: &[f64]| -> String {
+        let mut s = format!("site\t{label}\n");
+        for i in 0..order.len() {
+            // `.toFixed(6)` ⇒ Rust `{:.6}` (6 fractional digits; generic posterior means ⇒ no tie ambiguity).
+            s.push_str(&format!("{}\t{:.6}\n", i, sums[i] / cnt[i]));
+        }
+        s
+    };
+    (render("rate_mean", &sum_mean), render("rate_lo", &sum_lo), render("rate_hi", &sum_hi))
+}
+
 // ============================================================================
 // Model-finder guide tree + per-column peel (F2.7) — engine-internal API.
 //
