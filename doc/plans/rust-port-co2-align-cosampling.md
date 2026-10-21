@@ -42,10 +42,19 @@ Reusable machinery (engine.rs line refs as of HEAD c515e16c):
 - **(b) branch-ω — SHIPPED** (commit 344cd767). §A0-BranchOmega-C 3/3 = 0.00e+0 (alignBranch+alignNode+
   alignSubtree ALL fire on ungapped codon + ω-slides; per-branch SubFactor::BranchOmega target). Byte-neutral
   (70 align gates stay 0.00e+0).
-- **(c) RASER — REMAINING** (the dual-obs-table; the hardest). Full plan in §(c) below. After RASER, run the
-  full engine-logsub-parity backstop on the MutSel+branch-ω+RASER batch.
+- **(c) RASER — SHIPPED** (commit 1766de64, align-only; topology deferred-by-name). §A0-RASER-C 4/4 =
+  0.00e+0 (treeScale+branchSlide+alignBranch+alignNode+alignSubtree+nuSlide[+alphaSlide], sim DNA-4 /
+  protein-8 × sampleAlpha∈{false,true}; non-vacuous: alignB 5-7 / alignN 5-8 / alignS 6-7 / nu 3-9,
+  28-32 accepts, final MSA+ν(+α)+BL bit-identical). The dual-obs-table threading (scorer_table resident +
+  prop_table through the 3 align fns) was correct; the ACTUAL bug was the one-line `prop_q` classification
+  — RASER's resident `q` is the m·A COMPOUND (unlike GY94/MutSel), so the `else { (q,pi) }` branch peeled an
+  m·A generator against the base-A `prop_table` ⇒ OOB/garbage proposal profile ⇒ multi-nat divergence; fix =
+  `gy94||mutsel||raser` (RASER is a factor-override ⇒ base proposal). Gate-hole lesson: §A0-Inc3b
+  (fixed-alignment) never exercises an align PROPOSAL, so scorer_q/prop_table were unvalidated there.
+  **CO-2 is COMPLETE for all three owners.** Full engine-logsub-parity backstop running (batch confirm).
 - DEFERRED-BY-NAME across all three: the opt-in non-MTM topology movers under --bl-prior-rate (the Class-E
-  owner-const-before-bl #83 ordering, shared with trait × bl-prior #101); Mode-2 dated-topology.
+  owner-const-before-bl #83 ordering, shared with trait × bl-prior #101); Mode-2 dated-topology; RASER ×
+  topology (the reattach/SPR/nni WEIGHT needs the same dual-table + use_fast_logsub/Class-E as scoped in §(c)).
 
 ## Per-owner implementation (do in this order — easiest first)
 
