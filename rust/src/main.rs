@@ -346,6 +346,10 @@ enum Cmd {
         /// BMTR non-realigning variant (TS --bmtr-no-realign).
         #[arg(long = "bmtr-no-realign", default_value_t = false)]
         bmtr_no_realign: bool,
+        /// BMTR deferred-pendant Rao-Blackwellised variant (TS --bmtr-defer-pendant). DEFERRED-BY-NAME in
+        /// the native engine (the deferred-pendant RB numeric is not yet ported) — accepted, then refused.
+        #[arg(long = "bmtr-defer-pendant", default_value_t = false)]
+        bmtr_defer_pendant: bool,
         /// Resample the TKF92 indel parameters (λ, μ, r) under their priors (three Metropolis moves).
         #[arg(long = "sample-indel", default_value_t = false)]
         sample_indel: bool,
@@ -619,6 +623,11 @@ enum Cmd {
         /// With --sample-cat --cat-gtr: selection weight of the shared-exchangeabilities resampling move.
         #[arg(long = "weight-cat-rho", default_value_t = 1.0)]
         weight_cat_rho: f64,
+        /// With --sample-cat: selection weight of the CAT TOPOLOGY co-sampling move (the tkfdpTopology move).
+        /// DEFERRED-BY-NAME in the native engine (the tkfdpTopology move — symmetric NNI + decoupled realign
+        /// through the born-only column-changing repair — is not yet ported) — accepted, then refused if > 0.
+        #[arg(long = "weight-cat-topology", default_value_t = 0.0)]
+        weight_cat_topology: f64,
         /// Resample a site-class profile MIXTURE (LG+C-style) via Holmes-Rubin block-Gibbs (weights +
         /// per-class profiles + shared exchangeabilities).  Requires a profile-mixture model (`-m lg-c10.json`
         /// etc.).  FIXED alignment.  Mutually exclusive with the other substitution owners / +Γ / +I.
@@ -2258,7 +2267,7 @@ fn dispatch(cli: Cli) {
             band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, forward_memory_budget,
             max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
             slice_steps, slice_width, slide_decay, slide_reach,
-            weight_batch_reattach, bmtr_candidates, bmtr_external, bmtr_reach, bmtr_no_realign,
+            weight_batch_reattach, bmtr_candidates, bmtr_external, bmtr_reach, bmtr_no_realign, bmtr_defer_pendant,
             sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
             bl_prior_rate, beta_power, gamma, weight_gamma_alpha, invariable, weight_pinv,
             gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
@@ -2276,7 +2285,7 @@ fn dispatch(cli: Cli) {
             branch_site_omega, branch_site_omega_mode, branch_site_omega_kappa, weight_branch_site_omega, branch_site_omega_moving,
             partition, partition_model, partition_conc, partition_freq_conc, partition_exch_conc,
             weight_partition_rate, weight_partition_freq, weight_partition_exch,
-            sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho,
+            sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho, weight_cat_topology,
             sample_cmixture, weight_cmixture_weights, weight_cmixture_profiles, weight_cmixture_exch, no_cmixture_normalize,
             sample_tkfdp, weight_tkfdp_reassign, weight_tkfdp_potts, tkfdp_sigma_h, tkfdp_reassign_subsample,
             tkfdp_alphaz, sample_tkfdp_alphaz, weight_tkfdp_alphaz, tkfdp_pair_cache_max, tkfdp_anneal_rungs,
@@ -2593,6 +2602,16 @@ fn dispatch(cli: Cli) {
                      mixture-representative-Q + per-sample-α paths need the sampled extra, which the native trace \
                      does not record). Use --rate4site on a plain model (optionally --gtr / --sample-gy-omega / \
                      --sample-mutsel).".into());
+            }
+            // CO-9 faithfulness: --bmtr-defer-pendant (the Rao-Blackwellised deferred-pendant BMTR variant)
+            // and --weight-cat-topology (the CAT tkfdpTopology co-sampling move) are DEFERRED-BY-NAME in the
+            // native engine (neither numeric is ported yet).  Refuse with a clear message rather than let a
+            // user pass them silently (the flags are now DEFINED so a graceful die() fires, not a clap error).
+            if bmtr_defer_pendant {
+                die("--bmtr-defer-pendant: the deferred-pendant Rao-Blackwellised BMTR variant is not yet ported to the native engine (deferred-by-name; doc/plans/rust-port-bmtr-port-spec.md Part 4). Drop the flag for the standard sampled-pendant BMTR (--weight-batch-reattach).".into());
+            }
+            if weight_cat_topology > 0.0 {
+                die("--weight-cat-topology: CAT topology co-sampling (the tkfdpTopology move — symmetric NNI + decoupled realign through the born-only column-changing repair) is not yet ported to the native engine (deferred-by-name). CAT moving-ALIGNMENT co-sampling (the default alignBranch/alignNode/alignSubtree) is supported.".into());
             }
             // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
             // (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒ satisfy codon-factor too.)
@@ -3760,6 +3779,13 @@ fn dispatch(cli: Cli) {
             // --checkpoint: write a resumable snapshot (the evolved History + the exact MT stream position +
             // the absolute iteration = resume_start + iterations).  v1 writes at END only; periodic mid-run
             // snapshots (--snapshot-interval) need an engine callback ⇒ DEFERRED-BY-NAME (flag accepted, inert).
+            // CO-6 faithfulness: TS honours --snapshot-interval (a mid-run snapshot every N iters); the native
+            // writes ONLY an end-of-run snapshot.  Surface the divergence LOUDLY (not silently) when the user
+            // asked for ≥1 mid-run snapshot — resume-from-the-end snapshot still works, so this is a note, not
+            // a refusal.
+            if checkpoint.is_some() && snapshot_interval > 0 && snapshot_interval < iterations {
+                eprintln!("note: --snapshot-interval {snapshot_interval} requests periodic mid-run snapshots, which are deferred-by-name in the native binary — only a single end-of-run snapshot is written to the --checkpoint file (resume works from it).");
+            }
             if let Some(cp_path) = &checkpoint {
                 let total_iter = resume_start_iter + iterations;
                 let rng_hex = evolmoves::rng::MersenneTwister::from_state(&out.final_rng_state.0, out.final_rng_state.1).save_state_hex();
