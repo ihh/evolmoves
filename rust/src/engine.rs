@@ -18468,6 +18468,7 @@ fn reattach_mtm_move(
     // threads minimalRealignEnvelope WITHOUT minimalEnvFlankErode ⇒ the SPRA caller MUST pass 0 here.
     minimal_env_flank_erode: usize,
     trait_ref: Option<&TraitModel>,
+    mutsel: Option<&MutSelModel>, // CO-2: a MutSel factorOverride ⇒ disable the carried-CLV weight fast path + fold the Class-E owner prior
     // §A2 INC-4: the standalone ancestral `onHistoryProposed` plain-hook.  `Some` ⇒ redraw the ancestral
     // residues on the SELECTED candidate h_prime (the TS `applyHistoryProposedHooks` fire at
     // mcmc-runner.ts:3600 — after logZR's finite check, before the accept draw; logHR 0), adopt on accept.
@@ -18505,8 +18506,12 @@ fn reattach_mtm_move(
     // arithmetic, but NOT through the K-trial `logSumExp` (`logSumExp(w+c)−logSumExp(w'+c) ≠ logSumExp(w)−
     // logSumExp(w')` in float — the Class-E non-cancellation), so it must enter EVERY trial weight's prior.
     // (The K=1 moves — pruneGraft/nni/SPRA — cancel it exactly, so only this K-try MTM needs it.)
-    // `trait_prior` is history-independent, so one constant serves all four weight priors.
-    let trait_prior_const = trait_ref.map_or(0.0, trait_prior);
+    // `trait_prior` is history-independent, so one constant serves all four weight priors.  CO-2: the MutSel
+    // owner prior (factorOverride) is ALSO history-independent ⇒ folds in the same way (Class-E).  trait=0 for
+    // a MutSel chain ⇒ the trait+mutsel sum order is moot; the owner-const-before-bl #83 ordering under
+    // --bl-prior-rate is deferred-by-name (shared with trait × bl-prior #101) — the gate runs no bl-prior.
+    let trait_prior_const = trait_ref.map_or(0.0, trait_prior)
+        + mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa));
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
 
     // useFastLogSub (ts/mcmc-runner.ts): single-class + realign (always here) + K≥kStar(b), b=branch
@@ -18542,7 +18547,7 @@ fn reattach_mtm_move(
     // weight shortcut and routes `logLHPrime` through the full (tempered) peel.  The carried-CLV fast peel is
     // ~1 ULP off the exact peel, so under T≠1 the engine MUST take the exact `log_sub_history_mix` branch too
     // (now result-level-tempered by `temper_logsub`), else a ~1e-14 weight canary vs TS.
-    let use_fast_logsub = single_enough && gy94.is_none() && indel_factor.is_rates() && trait_ref.is_none()
+    let use_fast_logsub = single_enough && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none()
         && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0;
     let fwd_scorer: Option<CarriedClvScorer> =
         if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
@@ -18673,6 +18678,7 @@ fn batch_reattach_move(
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
     n_candidates: usize, external_carried: bool, reach: f64, realign: bool, pendant_sigma: f64, beta: f64,
     table: &ObsTable, indel_factor: &IndelFactor, band_width: f64, trait_ref: Option<&TraitModel>,
+    mutsel: Option<&MutSelModel>, // CO-2: a MutSel factorOverride ⇒ disable the carried-CLV weight fast path + fold the Class-E owner prior
 ) -> (u8, f64, bool) {
     const MT: u8 = 116; // batchReattach move-type code
     // ★ #114: BMTR's realign seqm must use the MAX-rooted whole-tree `forEdge` peel (TS usePeelBatch), not
@@ -18731,14 +18737,16 @@ fn batch_reattach_move(
     //    override (gy94/mixfrag) or a trait factor, matching TS's `factorOverrides.size==0`.
     let enough_fast = n >= k_star(history.tree.len());
     let use_edge_peel = realign && sub.mix.is_trivial() && enough_fast;
-    let use_fast_logsub = use_edge_peel && gy94.is_none() && indel_factor.is_rates() && trait_ref.is_none();
+    let use_fast_logsub = use_edge_peel && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none();
     // The carried-CLV WEIGHT scorer is built ONCE per base and REUSED across the trial set (candidate-
     // invariant construction from (base, j, x); scoreExternalHPrime takes the candidate's (l,n)), exactly as
     // reattach_mtm_move + TS's forEdge/scoreExternalHPrime.  Reuse across DIFFERENT (l,n) is bit-safe
     // (verified: a fresh-per-candidate scorer gave byte-identical results ⇒ no RefCell state-leak).
     let fwd_scorer = if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
 
-    let trait_prior_const = trait_ref.map_or(0.0, trait_prior);
+    // CO-2: + the MutSel owner (factorOverride) Class-E prior const — history-independent, like trait's.
+    let trait_prior_const = trait_ref.map_or(0.0, trait_prior)
+        + mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa));
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
 
     // ── Trial index set (TS :3368-3370): exhaustive ⇒ 0..|C| (NO draws, g inert); subsampled ⇒ N i.i.d.
@@ -20757,16 +20765,22 @@ impl EngineState {
             assert!(sub.mix.is_trivial(), "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)");
         }
         if mutsel.is_some() {
-            // MutSel × align/topology is DEFERRED-BY-NAME (Inc-c): the reattach/nni WEIGHT fast path
-            // (use_fast_logsub over the base scorer_q) must be disabled for a factorOverride, needing a
-            // mutsel signal threaded into the move fns (like GY94's gy94 param).  A loud guard until then;
-            // the basic chain (treeScale/branchSlide/fitnessSlide/kappaSlide) is bit-identical.
+            // MutSel × align + reattachMtm/batchReattach co-sampling IS wired (CO-2, 2026-10-20): TS keeps
+            // align + topology ON for --sample-mutsel (the run-analysis.ts:789 "FIXED alignment" log is only
+            // a string, not a move-disable).  The align moves score their PROPOSAL emission at the base
+            // scorer_q (the prop_q switch already lists mutsel) and their TARGET at the resident MutSel q via
+            // SubFactor::Folded{q} (q==the MutSel generator); the align Δprior is 0 (alignment-only ⇒ tree +
+            // params unchanged ⇒ the owner prior const cancels exactly), so they need no owner threading.
+            // reattach_mtm/batch_reattach drop the carried-CLV weight fast path (factorOverride ⇒ exact peel)
+            // and fold the MutSel Class-E prior const into each K-trial weight prior.  STILL DEFERRED-BY-NAME
+            // (loud guard): the OPT-IN non-MTM topology movers (nni/nniAlign/pruneGraft/SPRA/slideNode) + the
+            // Mode-2 dated-topology movers — their K=1/realign Class-E owner-prior fold under --bl-prior-rate
+            // is unverified (a CO-2 follow-up).
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
-                "engine: MutSel × align/topology moves not yet wired (the factorOverride reattach/nni fast-path gate + proposal base-sub threading) — deferred-by-name (Inc-c), INCLUDING the Mode-2 dated-topology moves (timeValidSlide/-Mtm). Use treeScale/branchSlide/fitnessSlide/kappaSlide (+ Mode-2 node-time/rate/clock moves)."
+                "engine: MutSel × {{nni, nniAlign, pruneGraft, SPRA, slideNode, slideNodeAlign}} + Mode-2 dated-topology not yet wired (the K=1/realign Class-E owner-prior fold under --bl-prior-rate is unverified) — deferred-by-name (CO-2 follow-up). align moves + reattachMtm + batchReattach ARE supported."
             );
             assert!(sub.mix.is_trivial(), "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)");
         }
@@ -22758,7 +22772,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref(),
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref(), mutsel.as_ref(),
                 if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None });
         }
         // BMTR batchReattach (wBMTR, MT=116) — selectMove order places it AFTER reattachMtm (wSPM) and
@@ -22768,7 +22782,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return batch_reattach_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return batch_reattach_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, obs_table, &indel_factor, band_width, trait_model.as_ref(), mutsel.as_ref());
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove

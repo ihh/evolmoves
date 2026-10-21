@@ -14772,6 +14772,102 @@ describe('P2 §A0-MutSel-b — MutSel fitness/κ sampling == real runMCMC (treeS
 });
 
 // ============================================================================
+// §A0-MutSel-c (CO-2) — MutSel × align + reattachMtm(likelihood) co-sampling == real runMCMC.  TS keeps
+// align + topology ON for --sample-mutsel (run-analysis.ts:789 "FIXED alignment" is an unenforced log
+// string).  The engine now narrows its panic to allow align + reattachMtm/batchReattach: the align moves
+// score the PROPOSAL at the base scorer_q (prop_q switch) + the TARGET at the resident MutSel q (q rebuilt
+// on a fitnessSlide accept), their Δprior is 0 (alignment-only); reattach drops the carried-CLV weight fast
+// path (factorOverride ⇒ exact peel) + folds the MutSel Class-E owner prior const.  UNGAPPED codon fixtures
+// (dodge the gapped-codon realign crash [[codon-alignment-rewind-bug]], like the GY94 fast-path gate).
+// ============================================================================
+describe('P2 §A0-MutSel-c — MutSel × align + reattachMtm(likelihood) co-sampling == runMCMC (final MSA bit-identical)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 90210, N = 40, BETA = 0.1, PHI = [0.25, 0.25, 0.25, 0.25];
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: ${N}-iter reattachMtm-L + alignBranch + fitnessSlide matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      // base.sub = the all-0-fitness MutSel codon Q (== the resident q at init; a fitnessSlide accept makes
+      // q ≠ scorer_q ⇒ the base-q PROPOSAL seam becomes live, exactly the thing being validated).
+      const base: TKF92Params = { sub: buildMutSelRateMatrix(new Array(20).fill(0), 2, PHI, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1, reattachMtm: 1, alignBranch: 1 },
+        priorTerms: [mutSelPrior({ nucFreqs: PHI, initialKappa: 2, sampleKappa: false, fitnessMode: 'aa', referenceAA: 'A', fitnessWeight: 1, kappaWeight: 0 })],
+        reattachAttach: 'likelihood', reattachAttachBeta: BETA, maxInternalSeqLenRatio: 2,
+        bandWidth: Infinity, pendantSigma: 1, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(base.sub);
+      const freeIdx = Array.from({ length: 20 }, (_, k) => k).filter((k) => k !== 0); // ref 'A' = index 0
+      const mutselJson = JSON.stringify({
+        fitness: new Array(20).fill(0), free_indices: freeIdx, kappa: 2, nuc_freqs: PHI,
+        codon_mode: false, sample_kappa: false, normalize: true,
+        sigma_fitness: 0.5, sigma_kappa: 0.3, w_fitness: 1, w_kappa: 0,
+        fitness_prior_sd: 2, kappa_shape: 2, kappa_rate: 1,
+      });
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        1, 1, 0.1, 0, 0, 0, 0, 0,          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+        1, 0, 0, 0.5,                       // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+        0, 2, Infinity, Infinity,           // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+        1, 4, 1, BETA,                      // wReattach,reattachK,pendantSigma,attachBeta
+        0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson, '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_pairwise: [number, number, number[][]][];
+        final_mutsel: [number[], number] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : t === 9 ? 'reattachMtm' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nReattach = 0, nAlign = 0, nFit = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        const mt = out.trace[i].move_type;
+        if (mt === 9) nReattach++; else if (mt === 5) nAlign++; else if (mt === 63) nFit++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = result.finalHistory.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      const tsFit = result.finalExtra.get('mutsel.fitness')!.value as number[];
+      let maxParam = 0; for (let k = 0; k < 20; k++) maxParam = Math.max(maxParam, Math.abs(out.final_mutsel![0][k] - tsFit[k]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) { const eng = out.final_branch_lengths.find((e) => e[0] === tsFinalBL[i][0] && e[1] === tsFinalBL[i][1]); if (!eng) { maxBL = Infinity; break; } maxBL = Math.max(maxBL, Math.abs(eng[2] - tsFinalBL[i][2])); }
+      let fitnessMoved = 0; for (let k = 0; k < 20; k++) fitnessMoved += Math.abs(out.final_mutsel![0][k]);
+      // eslint-disable-next-line no-console
+      console.log(`[mutsel-c ${cse.name}] N=${N} reattach=${nReattach} align=${nAlign} fit=${nFit} acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMis=${pwMismatch} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);     // rng synced ⇒ selection bit-identical (base-q attach + align proposal)
+      expect(accMismatch).toBe(0);    // every accept matches (exact weight peel + realign under the MutSel q)
+      expect(maxHR).toBe(0);          // per-move logHR bit-identical
+      expect(pwMismatch).toBe(0);     // final MSA bit-identical (MutSel q drives the align target)
+      expect(maxBL).toBe(0);
+      expect(maxParam).toBe(0);       // final fitness vector bit-identical
+      expect(nReattach).toBeGreaterThan(0);
+      expect(nAlign).toBeGreaterThan(0);
+      expect(nFit).toBeGreaterThan(0);              // fitnessSlide fired (termOp) ⇒ q ≠ scorer_q mid-chain
+      expect(fitnessMoved).toBeGreaterThan(1e-6);   // fitness moved off zero (non-vacuous base-q seam)
+    });
+  }
+});
+
+// ============================================================================
 // §A0 (codon-site-ω) Inc-A step 3 — coord-key subsystem byte-match (engine_column_coords_keys ==
 // TS buildClusterContext columnCoordsKey over BuildMSA, in build_msa ORDER).  The per-column latent
 // key the site.omegaClass StringMap is indexed by (and every future per-column-class plugin).  For a
