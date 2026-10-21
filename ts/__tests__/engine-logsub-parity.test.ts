@@ -15815,6 +15815,93 @@ describe('P2 §A0-BranchOmega-B — engine chain (treeScale+branchSlide+ω-slide
 // fixed init + per-class log-RW slides, NO rng draw in sampleInitial).  The foreground branch set is resolved
 // by resolveBranchOmegaFgPairs (the same canonical-root foregroundBranchSet the native binary ports);
 // final ω-vector + branch lengths bit-identical.
+// ============================================================================
+// §A0-BranchOmega-C (CO-2) — branch-ω × align (alignBranch+alignNode+alignSubtree) co-sampling == runMCMC.
+// TS keeps ALIGNMENT moves ON for --branch-omega (run-analysis.ts:419; κ is branch-keyed) and fixes ONLY
+// TOPOLOGY (the fg_set is topology-keyed).  The align PROPOSAL scores at the base scorer_q (q==scorer_q==base
+// for branch-ω); the per-branch TARGET peel dispatches via SubFactor::BranchOmega threaded into the align
+// arms; the align Δprior is 0 (alignment-only).  UNGAPPED codon fixtures (gapped-codon realign crash
+// [[codon-alignment-rewind-bug]]).  Reduction: C=1 / degenerate ω_bg==ω_fg ⇒ per-branch target collapses to
+// one generator ⇒ equals the plain-codon align chain.
+// ============================================================================
+describe('P2 §A0-BranchOmega-C — branch-ω × align (alignBranch+Node+Subtree) co-sampling == runMCMC (final MSA bit-identical)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS, N = 40, SEED = 7788;
+  const INIT_OMEGAS = [0.4, 1.0];
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: branch-ω + align chain matches runMCMC (final MSA + ω vector + branch lengths bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1, alignBranch: 1, alignNode: 1, alignSubtree: 1 },
+        priorTerms: [branchOmegaPrior({ codonFreqs: NUC, kappa: KAP, foregroundTaxa: ['A', 'B'], mode: 'stem', initialOmegas: INIT_OMEGAS, omegaWeight: 1, initialSigma: 0.3, omegaPrior: { shape: 1, rate: 1 }, normalize: true })],
+        bandWidth: Infinity, pendantSigma: 1, maxInternalSeqLenRatio: 2, subtreeExpansionProb: 0.5,
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+      } as any);
+      expect(rec.length).toBe(N);
+      const fgPairs = resolveBranchOmegaFgPairs(h0, ['A', 'B'], 'stem');
+      const branchOmegaJson = JSON.stringify({ grid_omegas: INIT_OMEGAS, kappa: KAP, codon_freqs: NUC, normalize: true, fg_set: fgPairs, omega_shape: 1, omega_rate: 1, sigma: [0.3, 0.3], w_omega: 1 });
+      const { q, pi } = qFlatAndPi(base.sub);
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        1, 1, 0.1, 0, 0, 0, 0, 0,          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+        1, 1, 1, 0.5,                       // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+        0, 2, Infinity, Infinity,           // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen (topology OFF — fg_set is topology-keyed)
+        0, 4, 1, 0,                         // wReattach,reattachK,pendantSigma,attachBeta
+        0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', branchOmegaJson, '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_pairwise: [number, number, number[][]][];
+        final_branch_omega: number[] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAlignB = 0, nAlignN = 0, nAlignS = 0, nOmega = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        const mt = out.trace[i].move_type;
+        if (mt === 5) nAlignB++; else if (mt === 6) nAlignN++; else if (mt === 7) nAlignS++; else if (mt >= 67) nOmega++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = result.finalHistory.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      const tsOmegas = result.finalExtra.get(BRANCH_SUB_CLASS_PARAMS_SLOT)!.value as number[];
+      let maxOmega = 0; for (let i = 0; i < INIT_OMEGAS.length; i++) maxOmega = Math.max(maxOmega, Math.abs(out.final_branch_omega![i] - tsOmegas[i]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) { const eng = out.final_branch_lengths.find((e) => e[0] === tsFinalBL[i][0] && e[1] === tsFinalBL[i][1]); if (!eng) { maxBL = Infinity; break; } maxBL = Math.max(maxBL, Math.abs(eng[2] - tsFinalBL[i][2])); }
+      // eslint-disable-next-line no-console
+      console.log(`[branch-omega-C ${cse.name}] N=${N} alignB=${nAlignB} alignN=${nAlignN} alignS=${nAlignS} omega=${nOmega} acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMis=${pwMismatch} maxOmegaΔ=${maxOmega.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);     // per-branch SubFactor::BranchOmega target + base-q proposal ⇒ selection bit-identical
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(pwMismatch).toBe(0);     // final MSA bit-identical (per-branch ω target drives the align accept)
+      expect(maxOmega).toBe(0);
+      expect(maxBL).toBe(0);
+      expect(nAlignB).toBeGreaterThan(0);
+      expect(nOmega).toBeGreaterThan(0);
+    });
+  }
+});
+
 describe('§N7 native config-struct — engine_run_mcmc_native(branch-ω --branch-omega) == runMCMC {branchOmegaPrior}', () => {
   const mod = getWasmModuleSync() as unknown as {
     engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;

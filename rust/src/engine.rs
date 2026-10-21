@@ -12900,7 +12900,8 @@ fn align_branch_move(
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
-    trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+    trait_ref: Option<&TraitModel>,
+    branch_omega: Option<&BranchOmegaResident>) -> (u8, f64, bool) { // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     const MT_ALIGN_BRANCH: u8 = 5;
     let branches = canonical_sorted_branches(history);
     if branches.is_empty() {
@@ -12940,7 +12941,12 @@ fn align_branch_move(
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, sub.mix.t_indel);
-    let new_ll = engine_likelihood(&h_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+    // CO-2: branch-ω scores the TARGET via the per-branch SubFactor::BranchOmega (q==scorer_q==base here, so
+    // the PROPOSAL already used the base; only the target is per-branch).  None ⇒ the plain Folded base fold.
+    let new_ll = match branch_omega {
+        Some(bo_rs) => engine_likelihood(&h_prime, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
+        None => engine_likelihood(&h_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
+    };
     // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
     // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
     // i.e. `(log_h2 − log_h1) + (((log_rev − log_fwd) + new_ll) − cur_ll)`.  All summands are already
@@ -13363,6 +13369,7 @@ fn align_node_move(
     indel_factor: &IndelFactor,
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     trait_ref: Option<&TraitModel>,
+    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     // §A2 INC-1b: Some ⇒ a CAT chain — divert the fold to `cat_realign_fold` (the moving-alignment born-only
     // column repair) at the fold point.  None ⇒ the ordinary base fold runs ⇒ byte-identical.
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
@@ -13447,7 +13454,10 @@ fn align_node_move(
         (make_branch_key(cn, m), _phi_mc_new),
     ];
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag, sub.mix.t_indel);
-    let new_ll = engine_likelihood(&h_mx, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+    let new_ll = match branch_omega { // CO-2: per-branch ω TARGET (None ⇒ plain Folded base fold)
+        Some(bo_rs) => engine_likelihood(&h_mx, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
+        None => engine_likelihood(&h_mx, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
+    };
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio,
     // the DEG+STD rewind Hastings; underflow guard = the same three-density finiteness check).
@@ -13693,6 +13703,7 @@ fn align_subtree_move(
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
     local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
     trait_ref: Option<&TraitModel>,
+    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     // §A2 INC-1b: Some ⇒ a CAT chain — divert to `cat_realign_fold`.  None ⇒ base fold ⇒ byte-identical.
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
@@ -13768,7 +13779,10 @@ fn align_subtree_move(
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag, sub.mix.t_indel);
-    let new_ll = engine_likelihood(&history_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+    let new_ll = match branch_omega { // CO-2: per-branch ω TARGET (None ⇒ plain Folded base fold)
+        Some(bo_rs) => engine_likelihood(&history_prime, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
+        None => engine_likelihood(&history_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
+    };
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio).
     // CAT + local-envelope is DEFERRED-BY-NAME (the §X3 env-coord Hastings is not folded into cat_realign_fold);
     // the CAT CLI default + the §A2-CAT-NS gate use the full envelope.
@@ -20722,18 +20736,18 @@ impl EngineState {
             assert!(sub.mix.is_trivial(), "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)");
         }
         if branch_omega.is_some() {
-            // branch-ω v1 is FIXED-topology (the fg_set is resolved once) AND — DEFERRED-BY-NAME — fixed-
-            // alignment: TS allows alignment moves (κ is branch-keyed, not column-keyed), but the align
-            // PROPOSAL scores its emission at `params.sub` (the BASE for a factorOverride), while the per-branch
-            // TARGET peel dispatches by class — the same align-proposal-emission seam deferred for RASER/MutSel
-            // ([[align-proposal-base-vs-current-sub]]).  So v1 guards align OFF too (loud, not silent), pending
-            // that seam.  Topology moves re-key the fg_set ⇒ always refused.
+            // branch-ω × align co-sampling IS wired (CO-2, 2026-10-20): TS keeps ALIGNMENT moves ON for
+            // --branch-omega (run-analysis.ts:419 "Alignment + branch-length moves stay"; κ is branch-keyed,
+            // not column-keyed) and fixes ONLY TOPOLOGY (the fg_set is topology-keyed).  The align PROPOSAL
+            // scores at the base scorer_q (== params.sub for a factorOverride; q==scorer_q==base here); the
+            // per-branch TARGET peel dispatches via SubFactor::BranchOmega threaded into the align arms; the
+            // align Δprior is 0 (alignment-only ⇒ tree + ω's unchanged).  TOPOLOGY (pruneGraft/reattachMtm/
+            // nni/SPRA/slideNode) + Mode-2 dated-topology re-key the fg_set ⇒ still refused (loud).
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
                     && !m2_dated_topo,
-                "engine: branch-ω × align/topology moves not yet wired (align-proposal emission scores the per-branch generator; topology re-keys the foreground set) — deferred-by-name (rust-port-branch-omega.md). Use treeScale/branchSlide + the ω-class slides."
+                "engine: branch-ω × topology moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) not wired — they re-key the topology-keyed foreground set — deferred-by-name (rust-port-branch-omega.md). align moves + treeScale/branchSlide + the ω-class slides ARE supported."
             );
             assert!(sub.mix.is_trivial(), "engine: branch-ω owns the substitution factor — sub.mix must be trivial (the classes are per-branch ω's, not +Γ)");
         }
@@ -22644,7 +22658,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -22667,13 +22681,13 @@ impl EngineState {
             if let Some(rs) = branch_site_omega.as_mut() {
                 return align_branch_move_branchsite(history, cur_ll, &mut child, rs, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, mode2.as_ref(), caps, obs_table, &indel_factor, band_width);
             }
-            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref());
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut());
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
