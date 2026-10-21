@@ -62,7 +62,7 @@ import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass, LikelihoodFactorOverride } from '../priors';
 import { type Move } from '../moves/move';
 import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
-import { ColumnLogProb } from '../felsenstein';
+import { ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext, ClusterContext } from '../cluster/cluster-likelihood';
 import { DenseRateMatrix } from '../submat';
@@ -174,6 +174,7 @@ function branchLengthSignature(branchLength: Map<number, number>): string {
  */
 export class BranchSiteColumnLLCache {
     private sig: string | null = null;
+    private prefels: PrecomputedFelsensteinParams[] = [];
     private table = new Map<string, number[]>();   // coord-key → [f_c(k) for k in 0..3]
     constructor(
         private readonly kappa: Real,
@@ -182,7 +183,15 @@ export class BranchSiteColumnLLCache {
         private readonly foregroundOf: (history: History, root: Node) => Set<BranchKey>,
     ) {}
 
-    /** The `[#cols][4]` table under the given `(ω0, ω2)`.  Rebuilds on an `(ω0, ω2, branchSig)` miss. */
+    /**
+     * The `[#cols][4]` table under the given `(ω0, ω2)`.  Rebuilds the prefels on an
+     * `(ω0, ω2, branchSig)` miss; on a hit, any column key NOT yet in the table (a column BORN by a
+     * moving-alignment realign, `\secref{branchsite-moving-align}`) is filled lazily from the
+     * retained prefels.  Reusing an existing entry is exact: a coordinate key pins every node's
+     * residue position in the column, and the topology + branch lengths are in the signature, so an
+     * identical key has an identical `f_c(k)` (issue #43 — the table used to be indexed by the
+     * PREVIOUS alignment's keys and a born column dereferenced `undefined`).
+     */
     get(history: ChainState['history'], ctx: ClusterContext, omega0: Real, omega2: Real): Map<string, number[]> {
         const s = `${omega0}|${omega2}|${branchLengthSignature(history.branchLength)}`;
         if (s !== this.sig) {
@@ -193,13 +202,15 @@ export class BranchSiteColumnLLCache {
             ];
             const fg = this.foregroundOf(history, ctx.root);
             // One branch-masked prefels per site-class (each splices two of the 3 generators).
-            const prefels = SITE_CLASS_OF.map(build => branchMaskedPrefels(gridQ, history, ctx.root, build(fg)));
+            this.prefels = SITE_CLASS_OF.map(build => branchMaskedPrefels(gridQ, history, ctx.root, build(fg)));
             this.table = new Map();
-            for (const col of ctx.msa) {
-                const res = ColumnResidues(col, history.seqs);
-                this.table.set(ctx.colHash.get(col)!, prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
-            }
             this.sig = s;
+        }
+        for (const col of ctx.msa) {
+            const key = ctx.colHash.get(col)!;
+            if (this.table.has(key)) continue;
+            const res = ColumnResidues(col, history.seqs);
+            this.table.set(key, this.prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
         }
         return this.table;
     }

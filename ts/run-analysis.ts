@@ -103,6 +103,10 @@ export interface AnalysisResolvedInputs {
         rngCallCount?: number;
         /** Per-move adaptation state to restore. */
         moveState: Record<string, unknown>;
+        /** F4.6 (#39) — the mid-window adaptive-op acceptance counters (absent on legacy checkpoints). */
+        adaptWindow?: Record<string, { accepted: number; proposed: number }>;
+        /** F4.6 (#39) — the checkpoint's cached log-target (adopted when it matches to rounding). */
+        logLikelihood?: number;
         /** Iteration index to resume AT (snapshot iter + 1). */
         startIter: number;
     };
@@ -211,6 +215,13 @@ export async function buildAnalysisConfig(
     // drive its opts normalisation.
     const { selectTreePrior } = await import('./timetree/tree-prior-registry');
     const activeTreePrior = selectTreePrior(opts);
+    // Issue #54 item 5: the FBD sampled-ancestor toggle is not yet an exact move on a dated-tree run
+    // (see fbdSampledAncestorUnsupportedReason) — refuse here too so manifest/web launches fail cleanly.
+    {
+        const { fbdSampledAncestorUnsupportedReason } = await import('./timetree/tree-prior-registry');
+        const saReason = fbdSampledAncestorUnsupportedReason(opts);
+        if (saReason) { log(saReason); fail(); }
+    }
     // buildTerm reaches fs-tainted factories (trait-ctmc → leaf-annotations) — load
     // it lazily so this module's STATIC import closure stays fs-free.
     const { buildTerm } = await import('./term-codec');
@@ -1634,7 +1645,10 @@ export async function buildAnalysisConfig(
                 || opts.growthCoalescentLogistic || opts.bdmm
                 // --trace-dashboard renders per-parameter scalar traces from the thinned `extra`s
                 // (pure additive storage ⇒ DB-neutral; the kernel is byte-identical when off).
-                || opts.traceDashboard),
+                || opts.traceDashboard
+                // --samples writes each draw's sampled model parameters into the posterior trace
+                // (issue #46, consumed by posterior-predictive) — the same pure additive storage.
+                || opts.samples),
             logScaleBound: scaleBound,
             maxInternalSeqLenRatio,
             maxSeqLength,
@@ -1656,6 +1670,8 @@ export async function buildAnalysisConfig(
             resumeRngState: resumeState?.rngState,
             resumeRngCallCount: resumeState && resumeState.rngState === undefined ? resumeState.rngCallCount : undefined,
             resumeMoveState: resumeState?.moveState,
+            resumeAdaptWindow: resumeState?.adaptWindow,
+            resumeLogLikelihood: resumeState?.logLikelihood,
             resumeIter: resumeState?.startIter,
             // Live trace: write + fsync each thinned row as it is sampled, so the
             // file is tailable while the chain runs.  Single-chain only; the

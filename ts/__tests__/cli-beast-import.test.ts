@@ -231,6 +231,44 @@ describe('evolmoves import — end to end', () => {
         }
     });
 
+    // Issue #54 item 3: a BEAST alignment whose dataType has no EvolMoves alphabet mapping (e.g. the
+    // user-defined `standard` morphological/discrete states, `binary`) used to exit 0 and write a
+    // manifest that could not launch.  It must refuse (exit 1, clear message, no files written).
+    it.each(['standard', 'binary'])('refuses (exit 1, nothing written) an alignment with dataType="%s"', (dt) => {
+        const out = tmpDir();
+        try {
+            const xmlPath = path.join(out, 'in.xml');
+            fs.writeFileSync(xmlPath, `<beast><data dataType="${dt}">
+  <sequence taxon="A" value="0101"/><sequence taxon="B" value="0111"/>
+  <sequence taxon="C" value="1101"/><sequence taxon="D" value="0100"/>
+</data></beast>`);
+            const dest = path.join(out, 'imported');
+            const { stdout, stderr, status } = runCLI(['import', xmlPath, '-o', dest]);
+            expect(status).toBe(1);
+            expect(stderr).toMatch(new RegExp(`Error: .*dataType="${dt}".*(not supported|cannot)`, 'i'));
+            expect(stdout).toBe('');
+            expect(fs.existsSync(path.join(dest, 'manifest.json'))).toBe(false);
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
+    });
+
+    it('a <data> block with no dataType (BEAST default: nucleotide) still imports', () => {
+        const out = tmpDir();
+        try {
+            const xmlPath = path.join(out, 'in.xml');
+            fs.writeFileSync(xmlPath, `<beast><data>
+  <sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/>
+  <sequence taxon="C" value="ACGG"/><sequence taxon="D" value="ACGC"/>
+</data></beast>`);
+            const { status } = runCLI(['import', xmlPath, '-o', path.join(out, 'imported')]);
+            expect(status).toBe(0);
+            expect(fs.existsSync(path.join(out, 'imported', 'manifest.json'))).toBe(true);
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
+    });
+
     it('the imported manifest is directly runnable — `evolmoves launch` consumes it', () => {
         const out = tmpDir();
         // Mode-1 GTR+Γ+I fixture (no clock / time-tree) — the simplest to replay quickly.

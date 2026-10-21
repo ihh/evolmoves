@@ -26,7 +26,9 @@
  *
  * The two alignments must be of the SAME underlying sequences for every common
  * taxon (in BAliBASE the test aligns exactly the reference's sequences); the
- * scorer verifies that the ungapped length of each common taxon agrees and
+ * scorer verifies that the ungapped residues of each common taxon agree — same
+ * length AND the same residue at every index, compared case-insensitively
+ * (BAliBASE lower-cases non-core columns, and aligners may re-case) — and
  * throws otherwise, because otherwise the residue indices do not correspond and
  * the scores are meaningless.
  */
@@ -130,7 +132,8 @@ function isCoreChar(ch: string): boolean {
  * Both arguments map taxon name → gapped alignment row (e.g. from
  * {@link parseGappedMSA}).  Only taxa present in both are scored; the rest are
  * reported in `testOnlyTaxa` / `refOnlyTaxa`.  Throws if a common taxon has a
- * different number of residues in the two alignments.
+ * different ungapped sequence (length or case-insensitive residue identity) in
+ * the two alignments.
  */
 export function scoreMSA(
     test: Map<string, string>,
@@ -158,7 +161,7 @@ export function scoreMSA(
     testOnlyTaxa.sort();
     refOnlyTaxa.sort();
 
-    // Per-taxon residue→column maps; verify per-taxon residue counts agree.
+    // Per-taxon residue→column maps; verify per-taxon ungapped sequences agree.
     const testCols = new Map<string, number[]>();
     const refCols = new Map<string, number[]>();
     const coreFlag = new Map<string, boolean[]>();   // coreFlag[name][k], only when coreOnly
@@ -170,6 +173,16 @@ export function scoreMSA(
                 `Taxon "${name}" has ${t.length} residues in the test alignment but ` +
                 `${r.length} in the reference; the two alignments must be of the same ` +
                 `sequences for residue indices to correspond.`);
+        }
+        const tRes = residueChars(test.get(name)!);
+        const rRes = residueChars(reference.get(name)!);
+        for (let k = 0; k < tRes.length; k++) {
+            if (tRes[k].toUpperCase() !== rRes[k].toUpperCase()) {
+                throw new Error(
+                    `Taxon "${name}" differs between the test and reference alignments at ` +
+                    `ungapped residue ${k + 1} ('${tRes[k]}' vs '${rRes[k]}'); the two ` +
+                    `alignments must be of the same sequences for residue indices to correspond.`);
+            }
         }
         testCols.set(name, t);
         refCols.set(name, r);

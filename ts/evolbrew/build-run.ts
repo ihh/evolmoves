@@ -36,7 +36,7 @@
 
 import { Alphabet, parseAlphabet, ALPHABET_PRESETS, alphabetTokenWidth, tokenizeFixedWidth } from '../sequence';
 import { codonAlphabet } from '../substmodels/codon';
-import { isGapToken } from '../gap-config';
+import { isGapToken, isGapChar } from '../gap-config';
 import { alphabetKind, autoPickProposalModel, proposalModelByName, proposalModelRegistry } from '../proposal-models';
 import { History, parseStockholm, isValidHistory, suppressDegree2Nodes, GetPairwiseAlignmentMap } from '../history';
 import { parseMSA } from '../msa';
@@ -49,6 +49,8 @@ import {
     historyFromTreelessInput, alignmentRows, type DataFormat, type WarmInitModelParams,
 } from '../io/warm-init-input';
 import { FileResolver, fsFileResolver } from '../io/file-resolver';
+import { classifyResidues } from '../alphabet-detect';
+import { assertNewickSafeTaxonNames } from '../io/taxon-names';
 import { parseOptions } from '../options-spec';
 import { ingestGapsAsMissingActive } from '../factor-registry';
 // mcmc-runner statically imports `fs`; pull the finalTarget TYPE only (erased).
@@ -75,6 +77,37 @@ function assertRectangularFixedAlignment(h: History): void {
     }
 }
 
+/**
+ * Issue #54 item 8: true when NO leaf row of the input carries a single residue (every leaf row is
+ * empty or all gap characters).  Such an input has nothing to align or infer from — the run used to
+ * succeed and write an empty, prior-only history (a star tree with branch lengths ~5 and no columns).
+ * Rows are the RAW input rows, so the check is independent of the gaps-as-missing decoder.  Only rows
+ * named as leaves of `h` are considered (a joint-history Stockholm also carries internal-node
+ * placeholder rows); if no row matches a leaf name the check abstains (returns false).
+ *
+ * An INDIVIDUAL empty/all-gap row is deliberately NOT refused: a zero-length sequence is a legitimate
+ * TKF92 observation (e.g. a taxon that deleted the whole aligned region), and the resulting history
+ * is valid.
+ */
+export function inputHasNoResidues(rows: { name: string; row: string }[], h: History): boolean {
+    const leafNames = new Set<string>();
+    for (const node of GetTreeNodes(h.tree)) {
+        if (degree(node, h.tree) <= 1) {
+            const name = h.nodeName.nodeToName.get(node);
+            if (name !== undefined) leafNames.add(name);
+        }
+    }
+    const leafRows = rows.filter(r => leafNames.has(r.name));
+    if (leafRows.length === 0) {
+        // No raw row matched (e.g. every FASTA record had no sequence line at all): fall back to the
+        // parsed leaf sequences — refuse only if there are leaves and every one is empty.
+        const leafSeqLens: number[] = [];
+        for (const [node, seq] of h.seqs) if (leafNames.has(h.nodeName.nodeToName.get(node) ?? '')) leafSeqLens.push(seq.length);
+        return leafSeqLens.length > 0 && leafSeqLens.every(n => n === 0);
+    }
+    return leafRows.every(r => Array.from(r.row).every(c => isGapChar(c) || /\s/.test(c)));
+}
+
 /** In a fixed MSA each column spans the entire tree, including unobserved internal
  * nodes. Leaf-only inputs do not carry the internal placeholder rows needed by the
  * joint-history parser to connect homologous columns. Rebuild that connectivity
@@ -94,6 +127,37 @@ function fixedAlignmentHistory(h: History): History {
         pairwise: GetPairwiseAlignmentMap(msa, h.tree),
         seqLen: new Map(nodes.map(node => [node, width])),
     };
+}
+
+/** The input rows of the history's LEAVES (degree 1), keyed by taxon name — the immutable
+ *  fixed alignment that output must reproduce (see {@link restoreFixedLeafRows}). */
+function leafInputRows(h: History, rows: { name: string; row: string }[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const { name, row } of rows) {
+        const node = h.nodeName.nameToNode.get(name);
+        if (node !== undefined && degree(node, h.tree) === 1) out.set(name, row);
+    }
+    return out;
+}
+
+/**
+ * Fixed-alignment output fix-up: replace each LEAF row of a Stockholm record (as written by
+ * `historyToStockholm`, one `name row` line per node) with that taxon's original input row.
+ * Under gaps-as-missing ingest a fixed gap is stored as a wildcard observation, which the generic
+ * writer cannot tell apart from a genuine ambiguity code and would print as a residue (`X`/`N`);
+ * the leaf alignment is immutable in this profile, so the input row IS the correct output.
+ * Tree, internal-node rows and `#=` markup are untouched.  A row whose width differs from the
+ * input (which the fixed profile never produces) is left as written.
+ */
+export function restoreFixedLeafRows(stk: string, fixedLeafRows: ReadonlyMap<string, string>): string {
+    return stk.split('\n').map((line) => {
+        if (line === '' || line.startsWith('#') || line.startsWith('//')) return line;
+        const sp = line.indexOf(' ');
+        if (sp <= 0) return line;
+        const input = fixedLeafRows.get(line.slice(0, sp));
+        return input !== undefined && input.length === line.length - sp - 1
+            ? `${line.slice(0, sp)} ${input}` : line;
+    }).join('\n');
 }
 
 /** Host sinks for the assembly: stderr writer + option-validation abort.  Both
@@ -202,20 +266,27 @@ export function resolveAlphabet(spec: string): Alphabet {
     return parseAlphabet(spec);
 }
 
-/** Guess a single-character alphabet (dna | rna | protein) from a Stockholm alignment's residues, for
- *  the no-`-m`, no-`--alphabet` case. Any amino-acid-only letter ⇒ protein; U-without-T ⇒ rna; else dna.
- *  (Codon/token alphabets can't be told from DNA by residue set, so they need an explicit --alphabet.) */
+/** Guess a single-character alphabet (dna | rna | protein) from a Stockholm (or aligned FASTA)
+ *  alignment's residues, for the no-`-m`, no-`--alphabet` case, via the shared {@link classifyResidues}
+ *  rule (nucleotide iff every residue is `ACGTU`/IUPAC-nucleotide and ≥75% are `ACGTUN`; `U` without
+ *  `T` ⇒ rna).  An alignment with no residue letters defaults to dna.  (Codon/token alphabets can't be
+ *  told from DNA by residue set, so they need an explicit --alphabet.) */
 export function detectAlphabet(stkContent: string): string {
-    const letters = new Set<string>();
-    for (const line of stkContent.split(/\r?\n/)) {
-        if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    const rows: string[] = [];
+    const isFasta = detectInputFormat(stkContent) === 'fasta';
+    for (const raw of stkContent.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line) continue;
+        if (isFasta) {
+            if (line.startsWith('>') || line.startsWith('(')) continue;   // header / pasted Newick
+            rows.push(line);
+            continue;
+        }
+        if (line.startsWith('#') || line.startsWith('//')) continue;
         const m = line.match(/^\S+\s+(.+)$/);   // "name   SEQ"
-        if (!m) continue;
-        for (const c of m[1].toUpperCase()) if (c >= 'A' && c <= 'Z') letters.add(c);
+        if (m) rows.push(m[1]);
     }
-    if ('DEFHIKLMPQRSVWY'.split('').some((c) => letters.has(c))) return 'protein';
-    if (letters.has('U') && !letters.has('T')) return 'rna';
-    return 'dna';
+    return classifyResidues(rows) ?? 'dna';
 }
 
 /** Build model parameters WITHOUT a -m file: the alphabet from `--alphabet`, the substitution matrix
@@ -345,6 +416,11 @@ export interface BuiltRunInputs {
     stkContent: string;
     /** `--final-target` substitution-only swap target, or undefined. */
     finalTarget?: MCMCConfig['finalTarget'];
+    /** Fixed-alignment (gaps-as-missing, e.g. `--electric-monk`) runs only: each leaf's ORIGINAL
+     *  input row (gaps included) keyed by taxon name.  Internally those gaps are wildcard
+     *  observations, which the generic Stockholm writer would print as residues (`X`/`N`), so the
+     *  CLI restores these rows on output via {@link restoreFixedLeafRows}. */
+    fixedLeafRows?: Map<string, string>;
 }
 
 /**
@@ -436,9 +512,25 @@ export async function buildRunFromConfig(
     const gapsAsMissing = ingestGapsAsMissingActive(opts);
     const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput, gapsAsMissing);
     let initialHistory: History;
+    let fixedLeafRows: Map<string, string> | undefined;
+    if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
+        // Taxon identifiers are written into Newick trees (samples, final output, manifests); a name
+        // containing Newick syntax would be re-read as tree structure, so reject it up front.
+        try {
+            assertNewickSafeTaxonNames(alignmentRows(
+                inputFormat === 'fasta' ? splitCombinedFastaNewick(stkContent).fasta : stkContent, inputFormat,
+            ).map((r) => r.name));
+        } catch (e) {
+            log(`Error: ${(e as Error).message}\n`);
+            return fail();
+        }
+    }
     if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
         ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));
-        if (gapsAsMissing) initialHistory = fixedAlignmentHistory(initialHistory);
+        if (gapsAsMissing) {
+            initialHistory = fixedAlignmentHistory(initialHistory);
+            fixedLeafRows = leafInputRows(initialHistory, alignmentRows(stkContent, 'stockholm'));
+        }
         noteDegenerate(initialHistory, ext, quiet, log);
     } else if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
         // No tree in the input — build a BioNJ starting tree from the alignment.
@@ -482,10 +574,12 @@ export async function buildRunFromConfig(
             // BioNJ estimates the guide tree using biological (ungapped) sequences.
             // For the fixed target, re-read the ORIGINAL columns with the tolerant
             // missing-data decoder; gap coordinates cannot be recovered from seqs.
-            const nodeRows = new Map(alignmentRows(body, format).map(({ name, row }) =>
+            const inputRows = alignmentRows(body, format);
+            const nodeRows = new Map(inputRows.map(({ name, row }) =>
                 [initialHistory.nodeName.nameToNode.get(name)!, row]));
             const { seqs } = parseMSA(nodeRows, ext.alphabet, '-', decodeChar, tokenizeRow);
             initialHistory = fixedAlignmentHistory({ ...initialHistory, seqs });
+            fixedLeafRows = leafInputRows(initialHistory, inputRows);
             noteDegenerate(initialHistory, ext, quiet, log);
         }
     } else {
@@ -494,6 +588,19 @@ export async function buildRunFromConfig(
             '(optionally with a #=GF NH tree) or an aligned FASTA. A bare Newick tree needs a companion ' +
             'alignment; unaligned sequences need `evolmoves init` first.\n');
         return fail();
+    }
+
+    // Issue #54 item 8: refuse an input whose leaf rows carry no residues at all (every row empty or
+    // all gaps) — there is nothing to align or infer, and the run would write an empty history.
+    {
+        const rawRows = inputFormat === 'fasta'
+            ? alignmentRows(splitCombinedFastaNewick(stkContent).fasta, 'fasta')
+            : alignmentRows(stkContent, 'stockholm');
+        if (inputHasNoResidues(rawRows, initialHistory)) {
+            log(`Error: the input alignment '${inputPath}' contains no residues — every sequence is empty or ` +
+                'all gaps — so there is nothing to align or infer. Provide sequences with at least one residue.\n');
+            return fail();
+        }
     }
 
     // Mode-1 un-rooting: merge out the bifurcating (degree-2) root so topology
@@ -532,5 +639,5 @@ export async function buildRunFromConfig(
         log('Warning: Input history failed validation\n');
     }
 
-    return { initialHistory, params, alphabet, ext, decodeChar, tokenizeRow, stkContent, finalTarget };
+    return { initialHistory, params, alphabet, ext, decodeChar, tokenizeRow, stkContent, finalTarget, fixedLeafRows };
 }

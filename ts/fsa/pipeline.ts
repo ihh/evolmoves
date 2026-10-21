@@ -28,7 +28,7 @@
  */
 
 import { Real, RandomNumberGenerator } from '../mathutil';
-import { Tree, Node, BranchLengthMap, GetTreeNodes, Children } from '../tree';
+import { Tree, Node, BranchLengthMap, GetTreeNodes, Children, parseBranch, makeBranchKey } from '../tree';
 import { NodeNameMap, MSA, MSAColumn, MSALengths } from '../msa';
 import { NodeSeqMap, SeqLenMap, Sequence } from '../sequence';
 import { History, GetPairwiseAlignmentMap } from '../history';
@@ -191,6 +191,77 @@ function postorderInternal(tree: Tree, root: Node, leaves: Set<Node>): Node[] {
  *  in step C.  Matches `MIN_BL` used inside the profile-NJ aligner. */
 const MIN_WARMSTART_BRANCH_LENGTH = 1e-3;
 
+/**
+ * Relabel a user-supplied tree (e.g. from `parseNewick`, whose node ids follow
+ * parse order) into the node-numbering {@link initialAlignmentPipeline} assumes:
+ * the leaf named `names[i]` becomes node `i`, internal nodes follow in their
+ * original id order, and the root (the max original id — the last group closed
+ * by `parseNewick`) stays the max id.  Throws with a clear message if the input
+ * names are duplicated, if a tree leaf is not an input name (or vice versa), or
+ * if a non-root node has a single child (what a duplicated Newick leaf name
+ * produces, since `parseNewick` merges same-named nodes).
+ */
+export function relabelTreeToInputOrder(
+  parsed: { tree: Tree; branchLengths: BranchLengthMap; nodeNames: string[] },
+  names: string[],
+): { tree: Tree; branchLength: BranchLengthMap; nodeName: NodeNameMap } {
+  const seen = new Set<string>();
+  const dupInput = new Set<string>();
+  for (const nm of names) { if (seen.has(nm)) dupInput.add(nm); seen.add(nm); }
+  if (dupInput.size > 0) {
+    throw new Error(`Duplicate sequence name(s) in input: ${[...dupInput].join(', ')}`);
+  }
+  const degree = new Map<Node, number>();
+  for (const b of parsed.tree) {
+    const [i, j] = parseBranch(b);
+    degree.set(i, (degree.get(i) ?? 0) + 1);
+    degree.set(j, (degree.get(j) ?? 0) + 1);
+  }
+  const oldNodes = Array.from(degree.keys()).sort((a, b) => a - b);
+  const root = oldNodes[oldNodes.length - 1];
+  const leafName = new Map<Node, string>();
+  for (const n of oldNodes) {
+    const d = degree.get(n)!;
+    if (n !== root && d === 1) leafName.set(n, parsed.nodeNames[n]);
+    else if (n === root ? d < 2 : d < 3) {
+      throw new Error(
+        `Tree node "${parsed.nodeNames[n]}" has a single child; the tree must not ` +
+        `contain unary nodes (a duplicated leaf name in the Newick produces one).`);
+    }
+  }
+  const leafNames = new Set(leafName.values());
+  const missing = names.filter(nm => !leafNames.has(nm));
+  const extra = [...leafNames].filter(nm => !seen.has(nm));
+  if (missing.length > 0 || extra.length > 0) {
+    const parts: string[] = [];
+    if (missing.length > 0) parts.push(`input sequence(s) not tree leaves: ${missing.join(', ')}`);
+    if (extra.length > 0) parts.push(`tree leaves with no input sequence: ${extra.join(', ')}`);
+    throw new Error(`Tree leaf names do not match the input sequence names (${parts.join('; ')})`);
+  }
+  const nameIndex = new Map(names.map((nm, i) => [nm, i] as const));
+  const newId = new Map<Node, Node>();
+  let next = names.length;
+  for (const n of oldNodes) {
+    newId.set(n, leafName.has(n) ? nameIndex.get(leafName.get(n)!)! as Node : next++ as Node);
+  }
+  const tree: Tree = new Set();
+  const branchLength: BranchLengthMap = new Map();
+  for (const b of parsed.tree) {
+    const [i, j] = parseBranch(b);
+    const nb = makeBranchKey(newId.get(i)!, newId.get(j)!);
+    tree.add(nb);
+    const len = parsed.branchLengths.get(b);
+    if (len !== undefined) branchLength.set(nb, len);
+  }
+  const nodeToName = new Map<Node, string>();
+  const nameToNode = new Map<string, Node>();
+  for (const n of oldNodes) {
+    nodeToName.set(newId.get(n)!, parsed.nodeNames[n]);
+    nameToNode.set(parsed.nodeNames[n], newId.get(n)!);
+  }
+  return { tree, branchLength, nodeName: { nodeToName, nameToNode } };
+}
+
 export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOutput {
   const backend = input.backend ?? defaultFsaBackend;
   const nSeqs = input.sequences.length;
@@ -261,6 +332,14 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
   let distances: Real[][] | undefined;
 
   if (input.tree) {
+    // Leaves must be nodes 0..nSeqs-1 in input order (see relabelTreeToInputOrder).
+    for (let si = 0; si < nSeqs; si++) {
+      if (input.tree.nodeName.nameToNode.get(input.names[si]) !== si) {
+        throw new Error(
+          `initialAlignmentPipeline: supplied tree must label the leaf named ` +
+          `"${input.names[si]}" as node ${si} (use relabelTreeToInputOrder)`);
+      }
+    }
     tree = input.tree.tree;
     branchLength = input.tree.branchLength;
     nodeName = input.tree.nodeName;

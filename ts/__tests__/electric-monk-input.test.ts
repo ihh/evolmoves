@@ -1,5 +1,5 @@
-import { buildRunFromConfig } from '../evolbrew/build-run';
-import { BuildMSA, History, isValidHistory } from '../history';
+import { buildRunFromConfig, restoreFixedLeafRows } from '../evolbrew/build-run';
+import { BuildMSA, History, isValidHistory, historyToStockholm } from '../history';
 import { GetTreeNodes, degree, parseBranch } from '../tree';
 import { computeLogSub } from '../mcmc';
 
@@ -74,6 +74,26 @@ describe('fixed-alignment production ingest', () => {
         const expected = jc69FromOriginalColumns(h);
         if (input === stockholm(true)) expect(expected).toBeCloseTo(-33.900079164040505, 10);
         expect(computeLogSub(h, built.params.sub)).toBeCloseTo(expected, 9);
+    });
+
+    // Issue #40: gaps are wildcard observations internally; output must restore the input rows.
+    it.each([
+        ['Stockholm with a starting tree', stockholm(true), { electricMonk: true }],
+        ['tree-less Stockholm', stockholm(false), { electricMonk: true }],
+        ['tree-less FASTA via the legacy alias', fasta, { beastMode: true }],
+    ])('%s: written leaf rows equal the input rows (gaps kept)', async (_label, input, profile) => {
+        const built = await buildRunFromConfig({ input: 'input', alphabet: 'dna', substModel: 'jc69', ...profile }, () => input);
+        expect(built.fixedLeafRows).toEqual(rows);
+        const raw = historyToStockholm(built.initialHistory, built.ext.alphabet);
+        expect(raw).not.toContain('elm ACGT-CGTACGA');          // the generic writer loses the gap
+        const out = restoreFixedLeafRows(raw, built.fixedLeafRows!);
+        for (const [name, row] of rows) expect(out).toContain(`\n${name} ${row}\n`);
+        expect(out.split('\n')[1]).toBe(raw.split('\n')[1]);    // tree line untouched
+    });
+
+    it('joint (non-fixed) runs carry no fixed leaf rows', async () => {
+        const built = await buildRunFromConfig({ input: 'input', alphabet: 'dna', substModel: 'jc69' }, () => stockholm(true));
+        expect(built.fixedLeafRows).toBeUndefined();
     });
 
     it('rejects an unobserved leaf instead of constructing a partial fixed alignment', async () => {

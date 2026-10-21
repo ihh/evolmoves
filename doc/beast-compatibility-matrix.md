@@ -41,11 +41,11 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 
 | BEAST2 construct | EvolMoves target | Status | Notes |
 |---|---|---|---|
-| `<trait traitname="date" value="A=x,B=y">` (TraitSet) | `--dates <tsv>` | ✓ | Decimal-year values written to a dates TSV. |
-| `<date value=>` per-taxon child (BEAST1) | `--dates <tsv>` | ✓ | Same path. |
+| `<trait traitname="date" value="A=x,B=y">` (TraitSet) | `--dates <tsv>` | ✓ | Decimal-year values written to a dates TSV. `traitname="date-backward"` (ages before present) is written as negated ages (`-age`), preserving relative tip ages, with an import warning; mixing forward and backward dates is refused. Numeric values honour `units` (`year`, `month`, `day`). |
+| `<date value=>` per-taxon child (BEAST1) | `--dates <tsv>` | ✓ | Same path, including `direction="backwards"` and `units` (`years`, `months`, `days`). |
 | `<trait traitname="location">` / typeTrait | `--masco-deme-data` (under `--masco`) / trait TSV | ~ | The discrete-trait TSV is always written, but a phylogeography *flag* is auto-emitted only as `--masco-deme-data` when the tree prior is Mascot. A plain Lemey trait-CTMC run (`--trait-ctmc` / `--trait-data`) is not auto-wired — pass the emitted TSV manually. |
 | `<attr name= value=>` per-taxon (BEAST1) | trait TSV | ✓ | Same path. |
-| Calendar-date STRINGS (`2011-05-03`) | — | ✗ | EvolMoves takes numeric decimal years only. Convert dates first. |
+| Calendar-date STRINGS (`2011-05-03`, `2011-05`) | `--dates <tsv>` | ✓ | Converted to decimal years with the same leap-aware rule as `--dates` sidecars (`2011-05-03` → 2011.334…). A TraitSet `dateFormat` built from `y`/`M`/`d` fields (e.g. `dd/MM/yyyy`, `d MMM yyyy`) is honoured; two-digit years and time-of-day fields are refused. An unparseable date fails the import instead of being truncated. |
 | Sampled tip-date UNCERTAINTY (date prior + move) | — | ✗ | EvolMoves fixes dated leaf ages; no tip-date sampling. |
 
 ## Tree priors (genealogy)

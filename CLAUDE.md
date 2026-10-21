@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-10-21)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3091 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 345 suites, ~5 min; the native-CLI closeout added ~6 `native-cli-*.test.ts` suites on top of the origin/main merge; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -553,6 +553,24 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   Per-increment `-t "§29"` + batched full runs. **The dated time-tree family is COMPLETE in the engine.**
   (Mode-2 under `--replica` on the PARALLEL rung path — the TS worker-pool follow-up, NOT a Rust-engine item —
   SHIPPED as task #69; see the F3.6 section.)
+
+### External-tester issue sweep (#38–#54) — FIXED (2026-09-26)
+Krishna's (blizzard-labs) bug reports, all reproduced then fixed with regression tests:
+- **Resume** (#39): `--resume` appends to the trace/samples files and **burn-in is seamless across a
+  checkpoint** — the snapshot records burnIn/thinning (a resume under different values is refused), the
+  adaptive ops' partial 100-iter windows, and (for `--auto-burn-in`) every thinned record, so the cut is
+  computed over the combined trace. Straight N == N/2 + resume N/2, byte-identical files
+  (`cli-resume-trace-continuity.test.ts`). The snapshot also restores Map/Set iteration order.
+- **CLI safety**: path collisions refused before any sink opens (#45, `ts/cli/path-collisions.ts`);
+  all-gap input refused (#54); taxon names with Newick metacharacters/whitespace refused (#49,
+  `ts/io/taxon-names.ts`); `import` refuses unmappable BEAST dataTypes (#54); BEAST calendar /
+  backward dates parsed via `parseSamplingDate` (#42).
+- **Tools**: `init --newick` maps sequences to leaves by name (#38) and keeps ambiguity codes (#41);
+  `score-msa` checks residue identity (#47); one shared alphabet detector `ts/alphabet-detect.ts`
+  (IUPAC DNA no longer read as protein, #50); Electric Monk output restores the input gaps (#40).
+- **Science/kernel**: `logGapProb` underflow → NaN H-R (#48, PR #61); branch-site-ω column cache crash
+  after a column-changing realign (#43); `--samples` records `#=GF param.<slot>` per draw and
+  `posterior-predictive` simulates from each draw's parameters (#46, `ts/postproc/sample-params.ts`).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
@@ -1568,8 +1586,11 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   closed-form (1-D quadrature over t_p); the toggle reproduces P(SA)=0.6431 (emp 0.6463) and the
   leaf-mode t_p mean 0.5586 (emp 0.5597). CLI `--fbd-removal-prob <r>` (default 1) / `--weight-fbd-sa`
   (default 0).
-- **Degree-2-node likelihood integration — SHIPPED end-to-end (2026-07-10, `--weight-fbd-sa>0`
-  un-guarded).** A sampled ancestor is a DEGREE-2 **observed-internal** node (one parent + one child,
+- **Degree-2-node likelihood integration — likelihood SHIPPED (2026-07-10); the SA toggle is DB-exact only
+  on the library fixtures (rates fixed at 1, single column). From the CLI `--weight-fbd-sa>0` is REFUSED
+  (issue #54, `fbdSampledAncestorUnsupportedReason`): on a real clocked, multi-residue run the toggle has no
+  clock-rate RJ proposal density and its alignment carry is not an involution. Unblocking it needs a
+  `\secref{fbdsa}` amendment (rate-draw density + identity-parent-alignment restriction).** A sampled ancestor is a DEGREE-2 **observed-internal** node (one parent + one child,
   its sequence pinned like a leaf's). The likelihood already handled it almost entirely — the
   Mode-2 degree-2 root proves the indel `(deg−1)` marginal-length correction is degree-generic, and
   Felsenstein keys "observed" off `seqs` membership (`ColumnResidues`), so an observed node WITH a
@@ -2609,6 +2630,11 @@ are fixed — listed so a stale note elsewhere doesn't send you chasing a zombie
   simplex), not a kernel bug; fixed by `sampleBranchLengthsPerReplicate` on `SBCConfig`.
 - **PruneGraft / AlignSubtree NaN H-R** — forward-density underflow; fixed by
   `safeLogSub` + forward-only guards (see "Complete and Tested" above).
+- **`logGapProb` linear-product underflow (issue #48, 2026-09-26)** — at extreme branch lengths the
+  transition-probability prefactors of `hmm.ts:logGapProb` underflowed to 0 in linear space, so a gap read
+  −∞ against a finite path density and the SPR/SPRA H-R became NaN. Products are now assembled from logs
+  when (and only when) the linear value is sub-normal — bit-identical otherwise. Gate `gap-prob-underflow.test.ts`.
+  (Chains with no branch-length prior can still drift to huge lengths; that is an improper target, not a bug.)
 - **displaceHistory no-op** — the recovery harness silently applied ZERO displacement
   after the async rollup (called async/tuple `PruneGraftAlign` as sync/object); fixed
   2026-06-10.  Any recovery / topology-mixing conclusion drawn from displaced-init runs

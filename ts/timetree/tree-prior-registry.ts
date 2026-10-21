@@ -602,3 +602,31 @@ export function selectTreePrior(opts: any): TreePriorDescriptor | null {
     }
     return set.length === 1 ? set[0] : null;
 }
+
+/**
+ * Refusal reason for the FBD sampled-ancestor toggle (`--weight-fbd-sa > 0`) on a CLI / manifest /
+ * web run, or `undefined` when the options are fine.  Issue #54 item 5.
+ *
+ * The toggle (`fbd.sampledAncestorToggle`, `ts/timetree/fbd.ts`) is DB-validated only on its library
+ * fixtures (every clock rate fixed at 1, no clock prior, single-column alignment).  A real run always
+ * goes through the dated-tree path with a clock prior (UCLN or strict) and multi-residue alignments,
+ * and there the toggle is NOT an exact reversible jump:
+ *   - it removes/creates a per-branch CLOCK RATE together with the deleted/reinserted parent node,
+ *     setting created rates to 1 deterministically with no proposal density for the rate dimension
+ *     it adds or removes (and breaking a strict clock's all-rates-equal invariant outright);
+ *   - leaf→SA composes the alignment through the deleted parent for ANY parent alignment, while the
+ *     reverse reinserts the parent only as an exact copy of the fossil, so for multi-residue
+ *     histories the move is not an involution (the forward move has no reverse move for most states).
+ * The runner's dated-tree compatibility check (`validateTermOpModeCompatibility`) therefore — correctly
+ * — rejects the operator at the first move.  Declaring `preserves: ['derivedBranchLengths']` would be
+ * dishonest until the reversible jump is extended (a `\secref{fbdsa}` amendment + the move); until
+ * then the option is refused upfront with a clear message instead of crashing mid-run.
+ */
+export function fbdSampledAncestorUnsupportedReason(opts: any): string | undefined {
+    const w = num(opts?.weightFbdSa);
+    if (!opts?.fbd || w === undefined || !(w > 0)) return undefined;
+    return 'Error: --weight-fbd-sa (the add/remove-sampled-ancestor move) is not yet supported from the CLI: '
+        + 'in a dated time-tree run the move does not yet handle the clock rates or the alignment of the node '
+        + 'it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave --weight-fbd-sa at 0 '
+        + '(--fbd-removal-prob below 1 is still accepted; sampled ancestors are then not proposed).\n';
+}
