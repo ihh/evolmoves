@@ -1770,6 +1770,77 @@ describe('§87 audit-fix — GTR freqBlockGibbs + --sample-indel (CLI order [gtr
   }
 });
 
+// ============================================================================
+// §CO4-tierA — burnIn>0 MULTI-boundary adaptation of the UNGUARDED ops (indel σ + GTR freq K/S) ==
+// runMCMC{burnIn}.  The engine's adapt gate was `iter < 0+100` (single iter-99 fire); CO-4 Tier A makes it
+// `iter < burn_in+100` (= self.burn_in_iters, via x5.burn_in).  At burnIn=450/N=500 the adapt fires at iters
+// 99/199/299/399 (burn-in) + 499 (finalise); the freq K-hill-climb (every 4th adaptation) steps at the 4th
+// (iter 399, B5).  maxHRΔ=0 over 500 moves proves the adapted σ/K/S fed every post-boundary slide identically.
+// ============================================================================
+describe('P2 §CO4-tierA — burnIn>0 multi-boundary adaptation (indel σ + GTR freq K/S) == runMCMC{burnIn}', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable', () => {});
+    return;
+  }
+  const SEED = 61616, N = 500, BURN = 450, H = 1, FREQ_K = 4, FREQ_S = 8, EXCH_K = 4, A_PI = 1, A_RHO = 1, B_RHO = 1;
+  for (const cse of CASES) {
+    test(`${cse.name}: burnIn=${BURN} GTR-freq + indel-σ chain adapts at every boundary, matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const k = rm.getSize();
+      const nexch = (k * (k - 1)) / 2;
+      const exch = Array.from({ length: nexch }, (_, i) => 1 + ((i * 5) % 9) * 0.3);
+      const raw = Array.from({ length: k }, (_, i) => 1 + ((i * 3) % 7) * 0.4);
+      const fs = raw.reduce((a, b) => a + b, 0);
+      const freq = raw.map((v) => v / fs);
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [
+          gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 0, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K }),
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }),
+        ],
+        thinning: 1, burnIn: BURN, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: 0, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
+      const x5Json = JSON.stringify({ burn_in: BURN });
+      const { q, pi } = qFlatAndPi(rm);
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', x5Json, '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_gtr: [number[], number[]] | null;
+        final_indel_rates: [number, number, number];
+      };
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nFreq = 0, nIndel = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 15) nFreq++; else if (mt >= 2 && mt <= 4) nIndel++;
+      }
+      const tsFreq = result.finalExtra.get('gtr.frequencies')!.value as number[];
+      let maxFreq = 0; for (let i = 0; i < k; i++) maxFreq = Math.max(maxFreq, Math.abs(out.final_gtr![1][i] - tsFreq[i]));
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      // eslint-disable-next-line no-console
+      console.log(`[co4-tierA ${cse.name}] N=${N} burnIn=${BURN} freq=${nFreq} indel=${nIndel} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxFreqΔ=${maxFreq.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);         // multi-boundary adaptation of indel σ + GTR K/S matches TS bit-for-bit
+      expect(maxFreq).toBe(0);
+      expect(maxIndel).toBe(0);
+      expect(nFreq).toBeGreaterThan(4); expect(nIndel).toBeGreaterThan(0);  // ≥5 freq moves ⇒ the K-step fired
+    });
+  }
+});
+
 describe('§87 audit-fix — +I+Γ (αSlide + pInvSlide) + --sample-indel (CLI order [gamma, invariable, indel]) == runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {

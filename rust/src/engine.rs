@@ -22444,10 +22444,14 @@ impl EngineState {
                 }
             }
         }
-        // Adapt σ / K / S at the hundred-boundary (burnIn=0 ⇒ the single isFirstPostBurnIn finalise at
-        // iter 99).  burnIn>0 (multiple adaptations) is DEFERRED-BY-NAME — the engine has no burnIn param (§15).
-        const BURN_IN: usize = 0;
-        if (iter + 1) % 100 == 0 && iter < BURN_IN + 100 {
+        // CO-4 Tier A: adapt σ / K / S at EVERY hundred-boundary with `iter < burnIn + 100` (TS runMCMC
+        // `ts/mcmc-runner.ts:4789` — the isBurnIn boundaries + the single isFirstPostBurnIn finalise).  The
+        // UNGUARDED ops below adapt at all of them; the GUARDED scalar log-slides (Tier B) adapt only during
+        // burn-in (`iter < burn_in`, nested below).  At `burn_in = 0` this reduces to `iter < 100` ≡ iter == 99
+        // ⇒ byte-identical to the pre-CO-4 single-fire.  `self.burn_in_iters` (= x5.burn_in) is the SAME burnIn
+        // TS uses for BOTH the R2 recording layer and adaptation (there is only one burnIn).
+        let burn_in = self.burn_in_iters;
+        if (iter + 1) % 100 == 0 && iter < burn_in + 100 {
             for ax in 0..3 {
                 let (proposed, accepted) = self.indel_window[ax];
                 if proposed == 0 {
