@@ -660,6 +660,17 @@ enum Cmd {
         /// there.  Mutually exclusive with --mixfrag.
         #[arg(long = "sample-mixfrag", num_args = 0..=1, default_missing_value = "")]
         sample_mixfrag: Option<String>,
+        /// Alias for --electric-monk (backward-compat): a fixed-alignment, gaps-as-missing, indel-off run.
+        #[arg(long = "beast-mode", default_value_t = false)]
+        beast_mode: bool,
+        /// High-level indel-model front-door (explicit flags still win): tkf92 (default; no-op) | mixfrag
+        /// (==--mixfrag) | sample-mixfrag (==--sample-mixfrag) | off / none / electric-monk (==--electric-monk).
+        #[arg(long = "indel-model", default_value = "")]
+        indel_model: String,
+        /// Print acceptance rates / diagnostics after the run (stderr only; does NOT affect -o) — accepted for
+        /// CLI-surface parity with the TS CLI.
+        #[arg(short = 'v', long = "verbose", default_value_t = false)]
+        verbose: bool,
 
         // ── MixDom generalised Phylo-HMM (--mixdom ordered / --sample-mixdom train) ──
         /// Use the MixDom generalised Phylo-HMM as the JOINT substitution+indel target (the bundled d3f1 model:
@@ -2217,7 +2228,7 @@ fn dispatch(cli: Cli) {
             tkfdp_alphaz, sample_tkfdp_alphaz, weight_tkfdp_alphaz, tkfdp_pair_cache_max, tkfdp_anneal_rungs,
             tkfdp_realign, weight_tkfdp_topology,
             electric_monk,
-            mixfrag, sample_mixfrag,
+            mixfrag, sample_mixfrag, beast_mode, indel_model, verbose: _verbose,
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
             time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates, constraint, calibrate, calibrate_correction,
@@ -2249,6 +2260,20 @@ fn dispatch(cli: Cli) {
             weight_seir_phydyn_origin, weight_seir_phydyn_mig, weight_seir_phydyn_n,
         } => {
             use evolmoves::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
+            // S41 model front-door (TS model-selectors.ts applyModelSelectors + normalizeElectricMonkAlias):
+            // --beast-mode aliases --electric-monk; --indel-model <name> sets the concrete indel flags, and an
+            // EXPLICIT flag always wins (set only where the target is not already present), so shadow the
+            // destructured bindings here before any downstream use.  tkf92/tkf ⇒ no-op.
+            let indel_sel = indel_model.trim().to_lowercase();
+            if !indel_sel.is_empty()
+                && !matches!(indel_sel.as_str(), "tkf92" | "tkf" | "mixfrag" | "sample-mixfrag" | "off" | "none" | "electric-monk" | "electricmonk" | "beast")
+            {
+                die(format!("--indel-model '{indel_model}' is not a known indel model. Choices: tkf92, mixfrag, sample-mixfrag, off, electric-monk."));
+            }
+            let electric_monk = electric_monk || beast_mode
+                || matches!(indel_sel.as_str(), "off" | "none" | "electric-monk" | "electricmonk" | "beast");
+            let mixfrag = if mixfrag.is_some() { mixfrag } else if indel_sel == "mixfrag" { Some(String::new()) } else { None };
+            let sample_mixfrag = if sample_mixfrag.is_some() { sample_mixfrag } else if indel_sel == "sample-mixfrag" { Some(String::new()) } else { None };
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
             // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
             // derivation + move-forcing fire; the overlay switches the engine arm.
