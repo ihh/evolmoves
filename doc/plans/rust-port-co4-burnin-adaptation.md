@@ -1,5 +1,30 @@
 # CO-4 (#139): engine burnIn>0 multi-boundary σ/K/S adaptation (+ adapt-weights mixed/classWeights)
 
+> **STATUS (2026-10-21): COMPLETE — bit-identical / byte-neutral.**  Tier A (gate `iter < burn_in + 100`)
+> + Tier B (every GUARDED scalar slide adapts during burn-in) SHIPPED; adapt-weights X4b/c were already
+> shipped (dd13f10f/37968c81).  The generic mechanism = a code-keyed `guarded_log_sigma` map + a
+> Robbins-Monro 0.44 loop (`logσ += (1/√(iter+2))·(acc−0.44)`, no clamp) gated `iter < burn_in`, byte-identical
+> at burnIn=0; the ONE non-log-slide (bdmm originFreq) gets a dedicated Dirichlet-conc arm (target 0.30,
+> clamp[1,1e6], in-place).  Keying by the MOVE CODE handles the A1 one-field-backs-N-slides split for free
+> (GY94 ω/κ, raser ν/α, growth N0/K combined-arm, branch-ω per-class).  Diagnostic readout
+> `MoveChainOut.final_guarded_log_sigma` (skip-when-empty ⇒ byte-neutral at burnIn=0).
+>
+> **Wired + burnIn>0 bit-identical (maxHRΔ=0.00e+0, N=500/burnIn=300 unless noted):** GY94 ω(16)/κ(17)
+> [§CO4-guarded]; raser ν(59)/α(60) [§A0-Inc3b guarded]; mutsel fitness(63)/κ(64) [§A0-MutSel-b]; mutsel-sites
+> fitness(77) [§A0-MutSelSites-B]; crBD bd div(31)/turnover(32) [§N7-Mode2-crBD, N=350/burnIn=250 — the
+> representative Mode-2 adaptation gate].  **Wired + byte-neutral-regressed at burnIn=0 + mechanism-proven:**
+> all other Mode-2 tree-prior slides (growth 28/29/30, fbd 33, bdsky 35-37, bdsir 38-41, phydyn 42-45, epiinf
+> 46-48, bdmm Re/δ/s 49/50/51), branch-ω (67+c), branch-site-ω (73/74), bdmm originFreq (53, conc-adapt).
+>
+> **DEFERRED-BY-NAME:** (1) nucleotide-κ (HKY/K80) sampler — NOT CLI-reachable (`--subst-model k80/hky85` is
+> a FIXED matrix; no `--sample-nuc-kappa`; the sampled families are gtr/cat/cmixture/mutsel/m0/raser/fubar),
+> a library-only `nucleotidePrior` term outside the faithful-CLI-port scope.  (2) bdmm-originFreq(53) burnIn>0
+> BIT-IDENTITY chain gate — the conc-adapt is a 1-line direct port of OriginFreqDirichletSlide.adapt,
+> byte-neutral-regressed at burnIn=0; a dedicated burnIn>0 gate is blocked by the §N7-Mode2 shared-cfg-line
+> anchors + the 18-RK4-chain cost, and the Re/δ/s siblings share the proven generic loop.  (3) resume-under-
+> burn-in-adaptation + Mode-2 dated-move WEIGHT adaptation (both named below).
+
+
 Comprehension-workflow-verified spec (wf_0c4acde2-734, 4 agents + critic, all claims checked in-tree).
 TS fires `op.adapt` at EVERY hundred-boundary with `iter < burnIn+100` (the `(iter+1)%100==0` schedule,
 `ts/mcmc-runner.ts:4789-4814`), per op `if(w.proposed===0) continue; op.adapt({acceptanceRate, iter:iter+1,

@@ -1812,7 +1812,7 @@ pub struct Gy94Model {
     pub w_omega: f64,          // omegaSlide selection weight
     pub w_kappa: f64,          // kappaSlide selection weight (only pooled when sample_kappa)
     pub sample_kappa: bool,
-    pub sigma: f64,            // log-space RW step σ (fixed — burn-in-only adapt never fires)
+    pub sigma: f64,            // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[16/17]; adapted during burn-in, fixed at burnIn=0)
     pub omega_shape: f64,      // ω ~ Gamma(shape, rate) prior
     pub omega_rate: f64,
     pub kappa_shape: f64,      // κ ~ Gamma(shape, rate) prior
@@ -1898,7 +1898,7 @@ pub struct RaserModel {
     pub nu: f64,            // current ν switching rate (mutated by nuSlide on accept)
     pub alpha: f64,         // current Γ shape α (mutated by alphaSlide on accept, if sample_alpha)
     pub sample_alpha: bool,
-    pub sigma: f64,         // log-space RW step σ (fixed — burn-in-only adapt never fires at burnIn=0)
+    pub sigma: f64,         // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[59 ν / 60 α]; adapted during burn-in, fixed at burnIn=0)
     pub w_nu: f64,          // nuSlide selection weight
     pub w_alpha: f64,       // alphaSlide selection weight (only pooled when sample_alpha)
     pub nu_shape: f64,      // ν ~ Gamma(shape, rate) prior (raserPrior default {1,1})
