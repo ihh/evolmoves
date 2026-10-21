@@ -84,7 +84,37 @@ stays OFF (fg_set topology-keyed). Gate: ungapped codon, treeScale+branchSlide+a
 +ω-class slides, N≥120 (ClassOmegaSlideOperator.adapt DOES fire, unlike GY94), branchOmegaPrior stem/clade.
 Reductions: C=1 and degenerate ω_bg==ω_fg ⇒ collapses to plain-codon align chain.
 
-### (c) RASER global-ν — template + DUAL obs-table (HARDEST)
+### (c) RASER global-ν — template + DUAL obs-table (HARDEST) — NEXT (fully scoped 2026-10-20)
+
+**scorer_table capture (exact):** in `EngineState::new`, the input `obs_table` param is the BASE-A table; it
+is shadowed at engine.rs:20897 by the m·A CSR for raser/site_nu (`else { obs_table }` keeps base). Insert
+`let scorer_table = obs_table.clone();` IMMEDIATELY BEFORE line 20897, store it as a resident field
+`scorer_table: ObsTable` (struct ~20611 + the Self construction). For every non-raser owner scorer_table ==
+obs_table ⇒ byte-neutral.
+
+**prop_table routing (the crux):** add `prop_table: &ObsTable` to the move fns (align_branch/node/subtree,
+reattach_mtm, prune_graft, nni_move_impl, batch_reattach, time_valid_slide, slide_node + prune_graft_align).
+Inside each, route prop_table to the PROPOSAL/attach sub-calls ONLY, keep `table` for the TARGET peels:
+- PROPOSAL → prop_table: split_and_align + log_split_and_align_prob; align_nodes + log_align_nodes_prob;
+  align_subtree_rewind_splits; propose_attachment_point_likelihood; attach_log_hr_likelihood;
+  candidate_logits_for_host; score_dated_edge_exact.
+- TARGET → keep `table`: the `new_ll = engine_likelihood(..., table)` (the branch-ω match arm's Folded/BranchOmega),
+  the weight `log_sub_history_mix(..., table)`, cur_ll recompute.
+step() passes `scorer_table` as prop_table (= obs_table for non-raser ⇒ `&& true`/same-ptr byte-identical).
+NOTE the MutSel+branch-ω edits shifted line numbers — re-grep the sub-call sites fresh.
+
+**Remaining gaps (like MutSel):** panic narrow (allow align+topology, keep sub.mix trivial); prop_q (22324)
+add `|| raser.is_some()`; use_fast_logsub (reattach 18545 + batch) add `&& raser.is_none()` (thread a raser
+signal like mutsel); Class-E `raser_scalar_prior` const folded into the K-trial weight prior (mirror the
+mutsel_prior_const fold — both owner consts now live in the reattach/batch prior defs).
+
+**Gate §A0-RASER-align:** DNA(A=4)+protein(A=20) multi-residue 4/8-taxon (NOT codon), full move set
+{treeScale,branchSlide,alignBranch,alignNode,alignSubtree,reattachMtm(likelihood β=0.1),nni,pruneGraft,nuSlide
+(+alphaSlide)}, PINS bandWidth:Infinity/subtreeExpansionProb:0.5/pendantSigma:1/maxInternalSeqLenRatio:2, final
+ν bit-identical + non-vacuous; reductions: empty raserJson ⇒ prop_table==obs_table ⇒ all existing gates
+byte-identical. Risks: leaf-broadcast OOB if prop_table not routed; batch_reattach shares the seam (fix or guard).
+
+#### (c-orig) original notes
 Panic: :20745-20757. FIVE gaps: (1) panic. (2) DUAL-OBS-TABLE: TARGET peel needs the m·A compound CSR
 (self.obs_table, built :20869-71) but PROPOSAL/attach need the base-A table — passing the m·A CSR to an
 A-sized `light_up` (:754-767) writes OOB {k·A+x}. Add resident `scorer_table = obs_table.clone()` captured
