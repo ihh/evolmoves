@@ -119,7 +119,9 @@ export function makeFixedPairHMM(pi: number[], opts: FixedPairHMMOpts = {}): Fix
 export function fixedPairHMMSeqLogLik(hmm: FixedPairHMM): SeqLogLik {
   return (full: History): Real => {
     let v = 0;
-    for (const branch of full.pairwise.keys()) {
+    // CANONICAL ascending-BranchKey order (ledger reproducibility — f64 sum order; `pairwise.keys()` is
+    // build-history-dependent Map-insertion order, matching the `tkf92SummedOutParts`/`tkf92AlignmentAuxTotal` fix).
+    for (const branch of [...full.pairwise.keys()].sort((a, b) => a - b)) {
       const [m, n] = parseBranch(branch);
       v += hmm.logJoint(full.seqs.get(m)!, full.seqs.get(n)!);
     }

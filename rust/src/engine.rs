@@ -14315,6 +14315,224 @@ pub fn raser_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], 
     log_sub_history_mix(&History::from_data(d), &cq, &cpi, MixtureCfg::trivial(), &obs)
 }
 
+// ============================ CO-3: summed-out-MSA target `ell` (--summed-out-msa) ============================
+// Port of ts/ancestral-target.ts `ell(full,p) = seqLogLik(full) + logServiceA(full,p,'tkf92')` — the
+// both-factors summed-out SEQUENCE target that REPLACES base TKF92, co-sampling ancestral sequences.
+// Increment 1 = the VALUE of `ell` on a FULL-residue History (every node has explicit residues), for the two
+// CLI P_seq models, bit-identical (0.00e+0) to TS.  model 0 = fixed-pairhmm (ts/summed-out-examples.ts
+// `makeFixedPairHMM` defaults λ=0.4,α=0.5,β=0.15), model 1 = tkf92-identity (`tkf92SummedOutSeqLogL`, which
+// recovers the base-TKF92 joint via the summed-out decomposition).  The per-branch Forward (`summed_out_pair_forward`)
+// is the engine's probspace Forward (already bit-identical to TS `smideProbspaceLogForward`); it appears +once
+// in the summed-out `sub` and −once in the alignment-aux total, both in CANONICAL ascending-BranchKey order
+// (the ledger-repro fix applied symmetrically to BOTH tiers — TS `tkf92AlignmentAuxTotal`/`fixedPairHMMSeqLogLik`
+// were iterating `pairwise` Map order), so the Forward terms bit-cancel.
+
+/// One-hot (`log 1 / log 0`) delta log-profile of an explicit residue sequence (single-class ⇒ aug=A).
+/// == TS `deltaLogProfile` for a trivial mixture (the leaf-broadcast one-hot).
+fn summed_out_delta_profile(seq: &[u32], a: usize) -> Vec<Vec<f64>> {
+    seq.iter()
+        .map(|&res| {
+            let mut row = vec![NEG_INF; a];
+            row[res as usize] = 0.0;
+            row
+        })
+        .collect()
+}
+
+/// `log P(x, y | TKF92, t)` over two EXPLICIT residue sequences (== TS `tkf92PairForward`, non-neutral):
+/// the probspace Forward over one-hot delta profiles.
+fn summed_out_pair_forward(x: &[u32], y: &[u32], t: f64, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    let a = pi.len();
+    let px = summed_out_delta_profile(x, a);
+    let py = summed_out_delta_profile(y, a);
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q, pi, t, MixtureCfg::trivial());
+    build_fwd_matrix(&log_trans, &log_sub, &log_ins, &log_del, &px, &py, a, a, None).get_log_forward()
+}
+
+/// `logPairAlignProb(a, x, y, t)` over explicit residues (== TS `logPairAlignProb` with delta profiles):
+/// emit (match = `log(π_a·exp(Qt)_ab)`, ins/del = `log π`) + gap (summed over indel orderings).  With
+/// one-hot profiles TS's per-cell `logSumExp` collapses to the single finite term ⇒ a direct add is
+/// bit-identical (`logSumExp([v]) == v`).  Accumulation order = TS: matches (in `pairs` order), then
+/// inserts (y-index order), then deletes (x-index order), then `+ logGapProb`.
+fn summed_out_pair_align_prob(pairs: &[[usize; 2]], x: &[u32], y: &[u32], t: f64, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    let a = pi.len();
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q, pi, t, MixtureCfg::trivial());
+    let mut visited_x = vec![false; x.len()];
+    let mut visited_y = vec![false; y.len()];
+    let mut log_prob = 0.0;
+    for p in pairs {
+        let (i, j) = (p[0], p[1]);
+        log_prob += log_sub[x[i] as usize * a + y[j] as usize];
+        visited_x[i] = true;
+        visited_y[j] = true;
+    }
+    for (j, &vy) in visited_y.iter().enumerate() {
+        if !vy {
+            log_prob += log_ins[y[j] as usize];
+        }
+    }
+    for (i, &vx) in visited_x.iter().enumerate() {
+        if !vx {
+            log_prob += log_del[x[i] as usize];
+        }
+    }
+    log_prob + log_pair_align_gap_prob(&log_trans, pairs, x.len(), y.len())
+}
+
+/// `Σ_branch [logPairAlignProb(a,x,y,t) − pairForward(x,y,t)]` in CANONICAL sorted-BranchKey order
+/// (== TS `tkf92AlignmentAuxTotal` + the ledger-repro canonical-sort fix applied on BOTH tiers).
+fn summed_out_aux_total(h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    let mut branches: Vec<BranchKey> = h.pairwise.keys().copied().collect();
+    branches.sort_unstable();
+    let mut total = 0.0;
+    for bk in branches {
+        let (lo, hi) = parse_branch(bk);
+        let (x, y) = (&h.seqs[&lo], &h.seqs[&hi]);
+        let t = h.branch_length[&bk];
+        let pairs = &h.pairwise[&bk];
+        let log_joint = summed_out_pair_align_prob(pairs, x, y, t, q, pi, lambda, mu, r);
+        let log_z = summed_out_pair_forward(x, y, t, q, pi, lambda, mu, r);
+        total += log_joint - log_z;
+    }
+    total
+}
+
+/// `tkf92SummedOutSeqLogL = indel + sub` (== TS `tkf92SummedOutParts` summed): the TKF92 summed-out marginal
+/// `P(seqs)`.  indel = `−Σ_internal (deg−1)·tkf92RootLengthLogProb(seqLen, 1)`; sub = `Σ_branch(sorted)
+/// pairForward − Σ_internal (deg−1)·Σ_res logπ`.  Nodes iterated ascending-id (= TS `GetTreeNodes`).
+fn summed_out_tkf92_seq_logl(h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    let mut nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut indel = 0.0;
+    for &n in &nodes {
+        let deg = degree(n, &h.tree);
+        if deg <= 1 {
+            continue;
+        }
+        indel -= (deg as f64 - 1.0) * tkf92_root_length_log_prob(h.seq_len[&n], lambda, mu, r, 1.0);
+    }
+    let mut branches: Vec<BranchKey> = h.pairwise.keys().copied().collect();
+    branches.sort_unstable();
+    let mut sub = 0.0;
+    for bk in branches {
+        let (lo, hi) = parse_branch(bk);
+        sub += summed_out_pair_forward(&h.seqs[&lo], &h.seqs[&hi], h.branch_length[&bk], q, pi, lambda, mu, r);
+    }
+    let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
+    for &n in &nodes {
+        let deg = degree(n, &h.tree);
+        if deg <= 1 {
+            continue;
+        }
+        let mut comp = 0.0;
+        for &res in &h.seqs[&n] {
+            comp += log_pi[res as usize];
+        }
+        sub -= (deg as f64 - 1.0) * comp;
+    }
+    indel + sub
+}
+
+/// The fixed, time-INDEPENDENT pair HMM `P_seq` of Example A (== ts/summed-out-examples.ts `makeFixedPairHMM`).
+struct SummedOutFixedPairHmm {
+    lambda: f64,
+    alpha: f64,
+    beta: f64,
+    log_pi: Vec<f64>,
+    pi: Vec<f64>,
+}
+impl SummedOutFixedPairHmm {
+    fn new(pi: &[f64]) -> Self {
+        let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
+        SummedOutFixedPairHmm { lambda: 0.4, alpha: 0.5, beta: 0.15, log_pi, pi: pi.to_vec() }
+    }
+    /// `logPi[a] + log((a==b?1−λ:0) + λ·pi[b])` — the symmetric joint match emission.
+    fn log_emit_m(&self, a: usize, b: usize) -> f64 {
+        let inner = (if a == b { 1.0 - self.lambda } else { 0.0 }) + self.lambda * self.pi[b];
+        self.log_pi[a] + inner.dln()
+    }
+    /// The 2D forward `logJoint(x,y)` over M/I/D (pushed in [M, Insert, Delete] order per cell).
+    fn log_joint(&self, x: &[u32], y: &[u32]) -> f64 {
+        let (lx, ly) = (x.len(), y.len());
+        let e = 1.0 - self.alpha - 2.0 * self.beta;
+        let (log_alpha, log_beta, log_e) = (self.alpha.dln(), self.beta.dln(), e.dln());
+        let mut t = vec![vec![NEG_INF; ly + 1]; lx + 1];
+        t[0][0] = 0.0;
+        for i in 0..=lx {
+            for j in 0..=ly {
+                if i == 0 && j == 0 {
+                    continue;
+                }
+                let mut terms: Vec<f64> = Vec::new();
+                if i > 0 && j > 0 {
+                    terms.push(self.log_emit_m(x[i - 1] as usize, y[j - 1] as usize) + log_alpha + t[i - 1][j - 1]);
+                }
+                if j > 0 {
+                    terms.push(self.log_pi[y[j - 1] as usize] + log_beta + t[i][j - 1]);
+                }
+                if i > 0 {
+                    terms.push(self.log_pi[x[i - 1] as usize] + log_beta + t[i - 1][j]);
+                }
+                t[i][j] = log_sum_exp(&terms);
+            }
+        }
+        log_e + t[lx][ly]
+    }
+    /// `logMargConst + |x|·logRho + Σ logPi` (geometric length).
+    fn log_marginal(&self, x: &[u32]) -> f64 {
+        let e = 1.0 - self.alpha - 2.0 * self.beta;
+        let rho = (self.alpha + self.beta) / (1.0 - self.beta);
+        let log_marg_const = (e / (1.0 - self.beta)).dln();
+        let mut s = log_marg_const + (x.len() as f64) * rho.dln();
+        for &c in x {
+            s += self.log_pi[c as usize];
+        }
+        s
+    }
+}
+
+/// `fixedPairHMMSeqLogLik(full)` = `Σ_branch(sorted) logJoint + nodeMarginalCorrection` where
+/// `nodeMarginalCorrection = −Σ_internal (deg−1)·logMarginal` (ledger-repro canonical-sort fix on BOTH tiers).
+fn summed_out_fixed_seq_logl(h: &History, hmm: &SummedOutFixedPairHmm) -> f64 {
+    let mut branches: Vec<BranchKey> = h.pairwise.keys().copied().collect();
+    branches.sort_unstable();
+    let mut v = 0.0;
+    for bk in branches {
+        let (lo, hi) = parse_branch(bk);
+        v += hmm.log_joint(&h.seqs[&lo], &h.seqs[&hi]);
+    }
+    // `nodeMarginalCorrection` is a SEPARATE accumulator (starts 0) that TS then ADDS to the branch sum
+    // (`v += nodeMarginalCorrection(...)`) — NOT a subtraction into `v`.  The float association
+    // `branchSum + (0 − t1 − t2 − …)` differs from `((branchSum − t1) − t2) …` at the ULP on protein's
+    // many internal nodes (DNA's few happened to coincide), so match TS exactly.
+    let mut nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut corr = 0.0;
+    for &n in &nodes {
+        let deg = degree(n, &h.tree);
+        if deg <= 1 {
+            continue;
+        }
+        corr -= (deg as f64 - 1.0) * hmm.log_marginal(&h.seqs[&n]);
+    }
+    v + corr
+}
+
+/// Value-gate entry (CO-3 Inc-1): `ell(full) = seqLogLik(full) + logServiceA(full,'tkf92')` for a FULL-residue
+/// History.  model 0 = fixed-pairhmm (`pi` = base eqm), 1 = tkf92-identity.  Exported via wasm
+/// `engine_summed_out_ell`; bit-identical to TS `ell`.
+pub fn summed_out_ell_from_data(d: &HistoryData, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    let h = History::from_data(d);
+    let seq_ll = if model == 0 {
+        summed_out_fixed_seq_logl(&h, &SummedOutFixedPairHmm::new(pi))
+    } else {
+        summed_out_tkf92_seq_logl(&h, q, pi, lambda, mu, r)
+    };
+    seq_ll + summed_out_aux_total(&h, q, pi, lambda, mu, r)
+}
+
 // ===========================================================================
 // codon-site-ω coord-key subsystem (port of ts/cache/canonical-hash.ts) — the per-COLUMN latent key
 // the site.omegaClass StringMap (and every future per-column-class plugin) is indexed by.  For a

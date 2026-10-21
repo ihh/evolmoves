@@ -2357,6 +2357,18 @@ pub fn engine_raser_logsub(history_json: &str, base_q: &[f64], base_pi: &[f64], 
     }
 }
 
+/// CO-3 (--summed-out-msa) Inc-1 VALUE gate: `ell(full) = seqLogLik(full) + logServiceA(full,'tkf92')` for a
+/// FULL-residue History (every node carries explicit residues), bit-identical to TS `ts/ancestral-target.ts`
+/// `ell`.  `model` 0 = fixed-pairhmm (`makeFixedPairHMM` defaults; `pi` = the base eqm), 1 = tkf92-identity.
+/// `q`/`pi` = the base TKF92 substitution generator + eqm; `lambda`/`mu`/`r` = the base indel params.
+#[wasm_bindgen]
+pub fn engine_summed_out_ell(history_json: &str, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::summed_out_ell_from_data(&d, model, q, pi, lambda, mu, r),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// MutSel Inc-a value gate: the MutSel substitution-override score (the --sample-mutsel factorOverride)
 /// from a serialized codon HistoryData + the length-20 AA fitness vector + κ + nucleotide freqs (ACGT),
 /// for a direct bit-identity check vs the TS `mutSelPrior` `subOverride`.  NaN on a bad history/build.

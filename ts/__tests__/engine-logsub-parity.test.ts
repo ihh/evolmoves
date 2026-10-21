@@ -30,6 +30,9 @@ import { indelRatesPrior } from '../substmodels/indel-rates';
 import { betaLadder, runSteppingStone } from '../posterior/stepping-stone';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
+import { makeFixedPairHMM, fixedPairHMMSeqLogLik, tkf92IdentitySeqLogLik } from '../summed-out-examples';
+import { tkf92AlignmentAuxTotal } from '../alignment-auxiliary';
+import { drawAncestralSeqs, historyWithAncestralSeqs, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND } from '../ancestral-sampling';
 import { mixfragIndelTarget, mixfragSamplingTarget, MIXFRAG_F2_PFAM, MIXFRAG_SLOT } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
 import { raserPerSitePrior, defaultNuGrid, SITE_NU_CLASS_SLOT, SITE_NU_WEIGHT_SLOT } from '../substmodels/raser-persite';
@@ -5303,6 +5306,67 @@ describe('P2 §A0-Inc3a — Rust engine_raser_logsub == TS raser subOverride (--
       // Teeth: ν genuinely enters the compound peel (a switch bug would be washed out by single-residue cols).
       expect(Math.abs(vals['ν=0.3'].ts - vals['ν=3'].ts)).toBeGreaterThan(1e-3);      // ν moves the score
       expect(Math.abs(vals['m=1(base)'].ts - vals['ν=0.3'].ts)).toBeGreaterThan(1e-3); // the 4-class compound ≠ base
+    });
+  }
+});
+
+// ============================================================================
+// §CO3-value (CO-3 Inc 1) — the summed-out-MSA target `ell(full) = seqLogLik + logServiceA('tkf92')`
+// (ts/ancestral-target.ts + ts/summed-out-examples.ts).  The engine `engine_summed_out_ell` scores a
+// FULL-residue History (every node carries explicit residues, as SimulateHistory produces) BIT-IDENTICALLY
+// to TS `ell` for BOTH CLI P_seq models — the numeric core of `--summed-out-msa`, de-risked before the
+// chain (Increments 2-4: resampleAncestral MH + the reconcile-folded align moves + CLI).  Plus the
+// identity cross-check (model-B `ell` == base-TKF92 joint, to the probspace-Forward residual).
+// ============================================================================
+describe('P2 §CO3-value — engine_summed_out_ell == TS ell (--summed-out-msa, both P_seq models)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_summed_out_ell?: (j: string, model: number, q: Float64Array, pi: Float64Array, l: number, m: number, r: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_summed_out_ell !== 'function') {
+    test.skip('WASM engine_summed_out_ell unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const simHist = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      if (BuildMSA(h).filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= 2) return h;
+    }
+    throw new Error(`§CO3 simHist: no multi-residue seed in [${seed0}, ${seed0 + 200})`);
+  };
+  const cases = [
+    { name: 'sim DNA (4-taxon)', hist: () => simHist('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (8-taxon)', hist: () => simHist('(((A:0.4,B:0.45)P:0.3,(C:0.5,D:0.4)U:0.3)X:0.3,((E:0.45,F:0.5)Q:0.3,(G:0.4,H:0.5)V:0.3)Y:0.3)R;', protGtr(), 11, 40), rm: protGtr },
+  ];
+  for (const cse of cases) {
+    test(`${cse.name}: ell bit-identical (both models) + model-B identity cross-check`, () => {
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      // SimulateHistory returns LEAF seqs only; `ell` needs EXPLICIT residues at every node, so draw the
+      // ancestral (internal) seqs and build the full-residue history (== TS `historyWithAncestralSeqs`, which
+      // also gives every tree node a seqs entry — empty for zero-length internals — the all-gap branch factor).
+      const h0raw = cse.hist();
+      const anc = drawAncestralSeqs(h0raw, base.sub, seededRNG(777));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const extra = new Map<string, any>([[ANCESTRAL_SEQS_SLOT, { kind: ANCESTRAL_SEQS_KIND, value: anc }]]);
+      const h0 = historyWithAncestralSeqs(h0raw, extra);
+      const { q, pi } = qFlatAndPi(rm);
+      const piArr = Array.from(pi);
+      const aux = tkf92AlignmentAuxTotal(h0, base);
+      const tsEllA = fixedPairHMMSeqLogLik(makeFixedPairHMM(piArr))(h0) + aux;   // model 0: fixed-pairhmm
+      const tsEllB = tkf92IdentitySeqLogLik(base)(h0) + aux;                     // model 1: tkf92-identity
+      const engA = mod.engine_summed_out_ell!(serializeHistory(h0), 0, q, pi, INDEL.lambda, INDEL.mu, INDEL.r);
+      const engB = mod.engine_summed_out_ell!(serializeHistory(h0), 1, q, pi, INDEL.lambda, INDEL.mu, INDEL.r);
+      // eslint-disable-next-line no-console
+      console.log(`[summed-out-ell ${cse.name}] A eng=${engA.toFixed(9)} ts=${tsEllA.toFixed(9)} Δ=${Math.abs(engA - tsEllA).toExponential(3)} | B eng=${engB.toFixed(9)} ts=${tsEllB.toFixed(9)} Δ=${Math.abs(engB - tsEllB).toExponential(3)}`);
+      expect(Number.isFinite(engA)).toBe(true);
+      expect(Number.isFinite(engB)).toBe(true);
+      expect(Math.abs(engA - tsEllA)).toBe(0);   // fixed-pairhmm model: EXACTLY 0.00e+0
+      expect(Math.abs(engB - tsEllB)).toBe(0);   // tkf92-identity model: EXACTLY 0.00e+0
+      expect(Math.abs(tsEllA - tsEllB)).toBeGreaterThan(1e-6);  // teeth: the two P_seq models differ
     });
   }
 });

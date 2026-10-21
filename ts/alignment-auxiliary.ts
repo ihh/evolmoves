@@ -250,7 +250,10 @@ export function tkf92AlignmentAuxTotal(
   forwardCache?: AlignmentAuxiliaryForwardCache,
 ): Real {
   let total = 0;
-  for (const [branch, alignment] of history.pairwise) {
+  // CANONICAL ascending-BranchKey order (ledger reproducibility — the f64 sum + the per-branch Forward
+  // that appears here with a `−` sign and in `tkf92SummedOutParts` with a `+` sign must cancel in the SAME
+  // order to stay bit-stable; `history.pairwise` iteration is Map-insertion (build-history-dependent) order).
+  for (const [branch, alignment] of [...history.pairwise].sort((a, b) => a[0] - b[0])) {
     const [m, n] = parseBranch(branch);
     const x = history.seqs.get(m)!;
     const y = history.seqs.get(n)!;
