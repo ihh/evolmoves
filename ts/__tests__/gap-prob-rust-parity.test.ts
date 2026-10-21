@@ -49,7 +49,7 @@ describe('logGapProb TS↔Rust parity (issue #48 / PR #61)', () => {
             maxDelta = Math.max(maxDelta, Math.abs(ts - rust));
         }
         console.log(`[gap-prob-parity extreme] maxΔ=${maxDelta.toExponential(2)}`);
-        expect(maxDelta).toBeLessThan(1e-9);
+        expect(maxDelta).toBe(0);   // CO-1 canary-tight: 2F1 gap-prob bit-identical (measured 0.00e+0)
     });
 
     run('matches TS at moderate transitions', () => {
@@ -62,6 +62,6 @@ describe('logGapProb TS↔Rust parity (issue #48 / PR #61)', () => {
             maxDelta = Math.max(maxDelta, Math.abs(ts - rust));
         }
         console.log(`[gap-prob-parity moderate] maxΔ=${maxDelta.toExponential(2)}`);
-        expect(maxDelta).toBeLessThan(1e-9);
+        expect(maxDelta).toBe(0);   // CO-1 canary-tight: 2F1 gap-prob bit-identical (measured 0.00e+0)
     });
 });

@@ -236,7 +236,7 @@ describe('P2 — Rust engine target log-likelihood == TS (computeLogSub + comput
     return;
   }
   for (const cse of CASES) {
-    test(`${cse.name}: full-history logSub + logIndel + logTarget match to ~1e-9`, () => {
+    test(`${cse.name}: full-history logSub + logIndel + logTarget bit-identical (0.00e+0)`, () => {
       const h = cse.hist();
       const rm = cse.rm();
       const params: TKF92Params = { sub: rm, indel: INDEL };
@@ -4002,7 +4002,7 @@ describe('P2 — Rust triad kernel == TS (TriadElim / Forward-traceback / Restor
     // eslint-disable-next-line no-console
     console.log(`[triad-elim] maxΔ=${maxΔ.toExponential(2)} infMismatch=${infMismatch}`);
     expect(infMismatch).toBe(0);
-    expect(maxΔ).toBeLessThan(1e-12);
+    expect(maxΔ).toBe(0);   // CO-1 canary-tight: Schur-complement cells bit-identical (measured 0.00e+0)
   });
 
   test('C: triad_forward+traceback path + logProb bit-identical to TS (same seed)', () => {
@@ -4404,7 +4404,7 @@ describe('P2 — Rust prune_graft_forward == TS pruneGraftForward (SPR breakdown
           Math.abs(ts.destLiftSum - rust.logProbSampledPathsPrime),
           Math.abs(ts.logProbMidFwd - rust.logProbMidFwd),
           Math.abs(ts.logProbMidRev - rust.logProbMidRev));
-        // Target logL (probspace Felsenstein) is machine-precise (~1e-9), not bit-identical.
+        // Target logL (probspace Felsenstein): bit-identical (Class A–F elimination, 2026-09-27).
         maxLLD = Math.max(maxLLD,
           Math.abs((ts.logLHPrime as number) - (rust.logLHPrime as number)),
           Math.abs((ts.logLHistory as number) - (rust.logLHistory as number)));
@@ -4435,8 +4435,8 @@ describe('P2 — Rust prune_graft_forward == TS pruneGraftForward (SPR breakdown
       expect(mismatch).toBe(0);
       expect(nValid).toBeGreaterThan(0);
       expect(maxDensityD).toBe(0);
-      expect(maxLLD).toBeLessThan(1e-6);
-      expect(maxLenD).toBeLessThan(1e-12);
+      expect(maxLLD).toBe(0);           // CO-1 canary-tight: measured 0.00e+0 (Class A–F)
+      expect(maxLenD).toBe(0);
       expect(branchMismatch).toBe(0);
       expect(pwMismatch).toBe(0);
     });
@@ -5777,8 +5777,8 @@ describe('P2 (D5.2) — Rust prune_graft_align_forward == TS pruneGraftAlignForw
       expect(mismatch).toBe(0);
       expect(nValid).toBeGreaterThan(0);
       expect(maxDensityD).toBe(0);
-      expect(maxLLD).toBeLessThan(1e-6);
-      expect(maxLenD).toBeLessThan(1e-12);
+      expect(maxLLD).toBe(0);           // CO-1 canary-tight: measured 0.00e+0 (Class A–F)
+      expect(maxLenD).toBe(0);
       expect(branchMismatch).toBe(0);
       expect(pwMismatch).toBe(0);
     });
@@ -5813,8 +5813,8 @@ describe('P2 (D5.1) — Rust logNormal-multiplier pendant == TS (reattachMtm res
     }
     // eslint-disable-next-line no-console
     console.log(`[engine-lnm] n=${n} maxSampleΔ=${maxS.toExponential(2)} maxDensityΔ=${maxD.toExponential(2)}`);
-    expect(maxS).toBeLessThan(1e-12);   // standard_normal (resample loop) + exp via detmath ⇒ bit-identical
-    expect(maxD).toBeLessThan(1e-12);
+    expect(maxS).toBe(0);   // standard_normal (resample loop) + exp via detmath ⇒ bit-identical (measured 0.00e+0)
+    expect(maxD).toBe(0);
   });
 });
 
