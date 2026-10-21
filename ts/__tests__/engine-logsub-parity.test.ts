@@ -8763,7 +8763,11 @@ describe('§N7-Mode2-crBD — engine_run_mcmc_native(--birth-death, d/ε DRAWN) 
     test.skip('WASM engine_run_mcmc_native unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
-  const SEED = 818181, N = 120, D0 = 1.0, EPS0 = 0.5, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.3;
+  // CO-4 Tier B: burnIn>0 (N=350) so the bd div(31)/turnover(32) guarded log-slides ADAPT at iters 99/199
+  // (both < burnIn) then freeze — the representative Mode-2 tree-prior adaptation gate (every Mode-2 slide
+  // uses the identical generic guarded_slide_sigma + 0.44 loop; the other families' burnIn=0 §N7 gates stay
+  // byte-neutral regressions).  bit-identity over 350 moves proves the adapted bd σ matched TS.
+  const SEED = 818181, BURN = 250, N = 350, D0 = 1.0, EPS0 = 0.5, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.3;
   const D_RATE = 1.0, RHO = 1.0, ROOT_RATE = 1.0, SLIDE_SIGMA = 0.3;
   const INDELB: TKF92IndelParams = { lambda: 0.05, mu: 0.06, r: 0.4 };
   function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
@@ -8803,7 +8807,7 @@ describe('§N7-Mode2-crBD — engine_run_mcmc_native(--birth-death, d/ε DRAWN) 
       const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
       const result = await runMCMC(h0, {
         seed: SEED, numIterations: N, params: { sub: rm, indel: INDELB },
-        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: BURN, skipSampledHistoriesStorage: true,
         moveWeights: {
           treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
           pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
@@ -8833,7 +8837,7 @@ describe('§N7-Mode2-crBD — engine_run_mcmc_native(--birth-death, d/ε DRAWN) 
         time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
       });
       const cfg = {
-        lambda: INDELB.lambda, mu: INDELB.mu, r: INDELB.r, seed: SEED, n: N,
+        lambda: INDELB.lambda, mu: INDELB.mu, r: INDELB.r, seed: SEED, n: N, burn_in: BURN,
         w_tree_scale: 0, w_branch_slide: 0, w_align_branch: 0, w_align_node: 0, w_align_subtree: 0, w_prune_graft: 0, w_reattach_mtm: 0,
         indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
@@ -8874,6 +8878,13 @@ describe('§N7-Mode2-crBD — engine_run_mcmc_native(--birth-death, d/ε DRAWN) 
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(dMismatch).toBe(0); expect(epsMismatch).toBe(0); expect(blMismatch).toBe(0);
       expect(Number.isFinite(out.final_tree_prior_params[0])).toBe(true);   // non-vacuity: d,ε DRAWN + matched
       expect(nAcc).toBeGreaterThan(0);
+      // CO-4 Tier B non-vacuity: the bd div(31)/turnover(32) σ ADAPTED off log(SLIDE_SIGMA) during burn-in
+      // (if they stayed fixed the readout would equal log(0.3)) — the chain bit-identity above proves the
+      // adapted σ VALUE matched TS, this proves it was non-vacuous (adaptation actually fired).
+      const gls = new Map((out as unknown as { final_guarded_log_sigma: [number, number][] }).final_guarded_log_sigma);
+      const l03 = Math.log(SLIDE_SIGMA);
+      expect(Math.abs((gls.get(31) ?? l03) - l03)).toBeGreaterThan(0); // bd.diversificationSlide σ adapted
+      expect(Math.abs((gls.get(32) ?? l03) - l03)).toBeGreaterThan(0); // bd.turnoverSlide σ adapted (independently)
     });
   }
 });

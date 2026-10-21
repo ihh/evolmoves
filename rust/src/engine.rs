@@ -4189,6 +4189,10 @@ pub struct Mode2State {
     /// mig-slide (op 52) acceptance window (proposed, accepted) — adapts bdmm_mig_sigma at iter 99 (the
     /// PositiveVectorSlide has NO isBurnIn guard, unlike the scalar slides). Runtime state, not wired.
     pub bdmm_mig_win: (u64, u64),
+    /// CO-4 Tier B: originFreqSlide (op 53) acceptance window — the OriginFreqDirichletSlide is GUARDED
+    /// (`if(!isBurnIn) return`) and adapts the Dirichlet CONCENTRATION `conc` (NOT a log-slide σ): during
+    /// burn-in `conc = clamp(conc·exp(0.30 − acc), 1, 1e6)` (target 0.30).  Runtime state, not serialized.
+    pub bdmm_origin_freq_win: (u64, u64),
     // --- MASCO / MASCOT structured coalescent ---
     pub mascot_k: usize,
     pub mascot_ne: Vec<f64>,
@@ -4564,6 +4568,7 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_bdmm_mig_slide: w.w_bdmm_mig_slide,
         w_bdmm_origin_freq_slide: w.w_bdmm_origin_freq_slide,
         bdmm_mig_win: (0, 0),
+        bdmm_origin_freq_win: (0, 0),
         mascot_k: w.mascot_k,
         mascot_ne: w.mascot_ne,
         mascot_migration: w.mascot_migration,
@@ -21146,8 +21151,19 @@ fn guarded_slide_sigma(map: &mut FxHashMap<usize, f64>, axis: usize, initial_sig
 /// burn-in-gated adapt loop drive exactly these codes; a code enters the set only once its propose site
 /// reads `guarded_slide_sigma(...)` (so the set == what is actually wired + gated).  Substitution:
 /// goldman-yang ω(16)/κ(17), raser ν(59)/α(60), mutsel fitness(63)/κ(64), mutsel-sites fitness(77).
-/// (Mode-2 tree-prior slides are added family-by-family as each is wired + gated under §29.)
-const GUARDED_SLIDE_CODES: &[usize] = &[16, 17, 59, 60, 63, 64, 77];
+/// Mode-2 tree-prior scalar slides (all guarded 0.44 log/logit/additive slides — `if(!isBurnIn) return`):
+/// growth growthRate(28)/N0(29)/K(30); birth-death div(31)/turnover(32)/[fbd-serial](33); bdsky Re(35)/
+/// δ(36)/s(37); bdsir R0(38)/δ(39)/s(40)/N(41); phydyn R0(42)/γ(43)/origin(44)/N(45); epiinf (46/47/48);
+/// bdmm Re(49)/δ(50)/s(51).  (bdmm mig(52)=unguarded PositiveVectorSlide [adapts always]; bdmm
+/// originFreq(53)=Dirichlet conc [target 0.30, its own arm, NOT this generic 0.44 loop].)
+/// Substitution branch models (also guarded 0.44 log-slides): branch-ω per-class ClassOmegaSlide
+/// (67+c, c=0..C−1 — 67..=71 covers C≤5); branch-site-ω ω0(73)/ω2(74).  (branch-site weightGibbs(72)
+/// is a Dirichlet Gibbs ⇒ NOT a guarded slide.)
+const GUARDED_SLIDE_CODES: &[usize] = &[
+    16, 17, 59, 60, 63, 64, 77,
+    28, 29, 30, 31, 32, 33, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+    67, 68, 69, 70, 71, 73, 74,
+];
 
 impl EngineState {
     #[allow(clippy::too_many_arguments)]
@@ -22332,13 +22348,24 @@ impl EngineState {
                 }
             }
         }
-        // Accumulate the BDMM mig-slide (op 52) window — the ONLY adapting BDMM slide (PositiveVectorSlide
-        // has no isBurnIn guard; the scalar slides 49/50/51/53 have σ FIXED).
+        // Accumulate the BDMM mig-slide (op 52) window — the only UNGUARDED BDMM slide (PositiveVectorSlide
+        // has no isBurnIn guard ⇒ adapts at every boundary even burnIn=0).  The scalar slides Re(49)/δ(50)/
+        // s(51) ARE guarded log/logit-slides (they DO adapt during burn-in — handled by GUARDED_SLIDE_CODES,
+        // CO-4 Tier B); originFreq(53) is a guarded Dirichlet conc slide (its own arm).
         if out.0 == 52 {
             if let Some(m2) = self.mode2.as_mut() {
                 m2.bdmm_mig_win.0 += 1;
                 if out.2 {
                     m2.bdmm_mig_win.1 += 1;
+                }
+            }
+        }
+        // CO-4 Tier B: accumulate the BDMM originFreqSlide (op 53) window — the guarded Dirichlet-conc slide.
+        if out.0 == 53 {
+            if let Some(m2) = self.mode2.as_mut() {
+                m2.bdmm_origin_freq_win.0 += 1;
+                if out.2 {
+                    m2.bdmm_origin_freq_win.1 += 1;
                 }
             }
         }
@@ -22561,6 +22588,21 @@ impl EngineState {
                     let rate = a as f64 / p as f64;
                     m2.bdmm_mig_sigma = (m2.bdmm_mig_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
                     m2.bdmm_mig_win = (0, 0);
+                }
+            }
+            // CO-4 Tier B: BDMM originFreqSlide (op 53) Dirichlet-CONCENTRATION adaptation (port of
+            // OriginFreqDirichletSlide.adapt) — GUARDED (`if(!isBurnIn) return`), so adapt only during burn-in:
+            // `conc = clamp(conc·exp(0.30 − acc), 1, 1e6)` (target 0.30 — raise conc ⇒ smaller steps ⇒ higher
+            // accept).  The op reads `bdmm_origin_freq_conc` directly ⇒ mutating it here feeds the next propose;
+            // at burnIn=0 the window never adapts ⇒ byte-identical.  Reset the window at every boundary (TS).
+            if let Some(m2) = self.mode2.as_mut() {
+                let (p, a) = m2.bdmm_origin_freq_win;
+                if p > 0 {
+                    if iter < burn_in {
+                        let rate = a as f64 / p as f64;
+                        m2.bdmm_origin_freq_conc = (m2.bdmm_origin_freq_conc * (0.30 - rate).dexp()).clamp(1.0, 1e6);
+                    }
+                    m2.bdmm_origin_freq_win = (0, 0);
                 }
             }
             // MASCO NeSlide/migSlide σ adaptation (mascot.ts PositiveVectorSlide.adapt): both adapt at iter
@@ -23962,7 +24004,7 @@ impl EngineState {
                 let c = (bo_code - 67) as usize;
                 let rs = branch_omega.as_mut().unwrap();
                 let cur_omega = rs.grid_omegas[c];
-                let sigma = rs.sigma[c].dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, bo_code as usize, rs.sigma[c]);
                 let z = sample_normal(rng);
                 let new_omega = cur_omega * (sigma * z).dexp();
                 let op_log_hr = new_omega.dln() - cur_omega.dln();
@@ -24019,7 +24061,7 @@ impl EngineState {
                 // constraint lives in the prior, not the kernel).  Full sumPrior differences.
                 let rs = branch_site_omega.as_mut().unwrap();
                 let is_omega2 = axis == 74;
-                let (cur, sigma) = if is_omega2 { (rs.omega2, rs.sigma2.dln().dexp()) } else { (rs.omega0, rs.sigma0.dln().dexp()) };
+                let (cur, sigma) = if is_omega2 { (rs.omega2, guarded_slide_sigma(guarded_log_sigma, 74, rs.sigma2)) } else { (rs.omega0, guarded_slide_sigma(guarded_log_sigma, 73, rs.sigma0)) };
                 let z = sample_normal(rng);
                 let new = cur * (sigma * z).dexp();
                 let op_log_hr = new.dln() - cur.dln();
@@ -24755,7 +24797,7 @@ impl EngineState {
                 // adapt guards `if(!isBurnIn) return`, so it never fires at the engine's burnIn=0.  g
                 // is tree-prior-only ⇒ ΔLL=0, op_log_hr=0 (symmetric) ⇒ logAccept = Δ mode2_log_prior.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().growth_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().growth_slide_sigma);
                 let g_old = mode2.as_ref().unwrap().growth_rate;
                 let z = sample_normal(rng);
                 mode2.as_mut().unwrap().growth_rate = g_old + sigma * z;
@@ -24774,7 +24816,7 @@ impl EngineState {
                 // op_log_hr = ln(x') − ln(x); σ FIXED at exp(ln(initialSigma)) (adapt guards isBurnIn).
                 // N0/K are tree-prior-only ⇒ ΔLL=0 ⇒ logAccept = op_log_hr + Δ mode2_log_prior.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().growth_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().growth_slide_sigma);
                 let x_old = if axis == 29 { mode2.as_ref().unwrap().growth_n0 } else { mode2.as_ref().unwrap().growth_k };
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -24802,7 +24844,7 @@ impl EngineState {
                 // MULTIPLICATIVE log-space RW `d' = d·exp(exp(logSigma)·Z)`, Jacobian op_log_hr =
                 // ln(d')−ln(d); σ FIXED (adapt guards isBurnIn).  d is tree-prior-only ⇒ ΔLL=0.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bd_slide_sigma);
                 let d_old = mode2.as_ref().unwrap().bd_diversification;
                 let z = sample_normal(rng);
                 let d_new = d_old * (sigma * z).dexp();
@@ -24829,7 +24871,7 @@ impl EngineState {
                     let accepted = accept_draw < f64::NEG_INFINITY; // always false; ε unchanged
                     (32, f64::NEG_INFINITY, accepted)
                 } else {
-                    let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
+                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bd_slide_sigma);
                     let z = sample_normal(rng);
                     let y = (eps_old / (1.0 - eps_old)).dln();
                     let y_new = y + sigma * z;
@@ -24851,7 +24893,7 @@ impl EngineState {
                 // ψ'=ψ·exp(exp(ln σ)·sample_normal), Jacobian op_log_hr=ln(ψ')−ln(ψ); σ FIXED (adapt
                 // guards isBurnIn); uses bd_slide_sigma (= FBD's initialSigma).  ψ tree-prior-only ⇒ ΔLL=0.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bd_slide_sigma);
                 let psi_old = mode2.as_ref().unwrap().fbd_serial_rate;
                 let z = sample_normal(rng);
                 let psi_new = psi_old * (sigma * z).dexp();
@@ -24913,7 +24955,7 @@ impl EngineState {
                 // Re is tree-prior-only ⇒ ΔLL=0.  RNG ORDER: [interval-pick, u1, u2, accept] — the pick
                 // draw comes BEFORE sample_normal (the ONLY tree-prior slide with a pre-normal draw).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsky_slide_sigma);
                 let len = mode2.as_ref().unwrap().bdsky_re.len();
                 let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
                 let re_old = mode2.as_ref().unwrap().bdsky_re[i];
@@ -24934,7 +24976,7 @@ impl EngineState {
                 // bdsky.deltaSlide: multiplicative log-space RW δ'=δ·exp(exp(ln σ)·sample_normal),
                 // op_log_hr=ln(δ')−ln(δ); σ FIXED.  δ tree-prior-only ⇒ ΔLL=0.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsky_slide_sigma);
                 let d_old = mode2.as_ref().unwrap().bdsky_delta;
                 let z = sample_normal(rng);
                 let d_new = d_old * (sigma * z).dexp();
@@ -24960,7 +25002,7 @@ impl EngineState {
                     let accepted = accept_draw < f64::NEG_INFINITY;
                     (37, f64::NEG_INFINITY, accepted)
                 } else {
-                    let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
+                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsky_slide_sigma);
                     let z = sample_normal(rng);
                     let y = (s_old / (1.0 - s_old)).dln();
                     let y_new = y + sigma * z;
@@ -24980,7 +25022,7 @@ impl EngineState {
             38 => {
                 // bdsir.R0Slide: multiplicative log-space R0'=R0·exp(exp(ln σ)·sample_normal); σ FIXED.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().bdsir_r0;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -24998,7 +25040,7 @@ impl EngineState {
             39 => {
                 // bdsir.deltaSlide: multiplicative log-space on bdsir_delta.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().bdsir_delta;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25022,7 +25064,7 @@ impl EngineState {
                     let accepted = accept_draw < f64::NEG_INFINITY;
                     (40, f64::NEG_INFINITY, accepted)
                 } else {
-                    let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
                     let z = sample_normal(rng);
                     let y = (s_old / (1.0 - s_old)).dln();
                     let y_new = y + sigma * z;
@@ -25042,7 +25084,7 @@ impl EngineState {
             41 => {
                 // bdsir.NSlide: multiplicative log-space on bdsir_n (only pushed when sample_bdsir_n).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().bdsir_n;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25060,7 +25102,7 @@ impl EngineState {
             42 => {
                 // phydyn.R0Slide: multiplicative log-space on phydyn_r0; σ FIXED (adapt guards !isBurnIn).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().phydyn_r0;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25078,7 +25120,7 @@ impl EngineState {
             43 => {
                 // phydyn.gammaSlide: multiplicative log-space on phydyn_gamma (recovery rate γ≡δ).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().phydyn_gamma;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25097,7 +25139,7 @@ impl EngineState {
                 // phydyn.originSlide: multiplicative log-space on phydyn_origin (the origin>rootAge
                 // constraint enters ONLY through new_prior=−∞, not the proposal — matching TS).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().phydyn_origin;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25115,7 +25157,7 @@ impl EngineState {
             45 => {
                 // phydyn.NSlide: multiplicative log-space on phydyn_n (only pushed when sample_phydyn_n).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().phydyn_n;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25133,7 +25175,7 @@ impl EngineState {
             46 => {
                 // epiinf.ReSlide: multiplicative log-space on epiinf_re; σ FIXED (adapt guards !isBurnIn).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().epiinf_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().epiinf_re;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25151,7 +25193,7 @@ impl EngineState {
             47 => {
                 // epiinf.deltaSlide: multiplicative log-space on epiinf_delta (becoming-uninfectious δ).
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().epiinf_slide_sigma);
                 let x_old = mode2.as_ref().unwrap().epiinf_delta;
                 let z = sample_normal(rng);
                 let x_new = x_old * (sigma * z).dexp();
@@ -25175,7 +25217,7 @@ impl EngineState {
                     let accepted = accept_draw < f64::NEG_INFINITY;
                     (48, f64::NEG_INFINITY, accepted)
                 } else {
-                    let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
+                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().epiinf_slide_sigma);
                     let z = sample_normal(rng);
                     let y = (s_old / (1.0 - s_old)).dln();
                     let y_new = y + sigma * z;
@@ -25196,7 +25238,7 @@ impl EngineState {
                 // bdmm.ReSlide: multiplicative log-space over the L·K Re vector — ALWAYS draws the
                 // interval-pick (like bdsky arm 35), NO len==1 special-case. σ round-tripped.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdmm_slide_sigma);
                 let len = mode2.as_ref().unwrap().bdmm_re.len();
                 let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
                 let old = mode2.as_ref().unwrap().bdmm_re[i];
@@ -25215,7 +25257,7 @@ impl EngineState {
             50 => {
                 // bdmm.deltaSlide: multiplicative log-space; len==1 ⇒ i=0 (NO pick draw) else pick.
                 let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), mode2.as_ref().unwrap(), &history.tree);
-                let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
+                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdmm_slide_sigma);
                 let len = mode2.as_ref().unwrap().bdmm_delta.len();
                 let i = if len == 1 { 0 } else { ((rng.random() * len as f64).floor() as usize).min(len - 1) };
                 let old = mode2.as_ref().unwrap().bdmm_delta[i];
@@ -25241,7 +25283,7 @@ impl EngineState {
                     let accepted = rng.random().dln() < f64::NEG_INFINITY;
                     (51, f64::NEG_INFINITY, accepted)
                 } else {
-                    let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
+                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdmm_slide_sigma);
                     let z = sample_normal(rng);
                     let y = (s_old / (1.0 - s_old)).dln();
                     let y_new = y + sigma * z;
