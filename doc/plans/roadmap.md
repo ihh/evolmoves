@@ -652,12 +652,17 @@ declarative machinery:
 
 ### 3.7 Performance / ports
 
-- **Rust production engine + native binary** (the deferred native tier, re-planned 2026-09-24): one Rust
-  source → WASM (browser/Node) + a native CLI; TS stays the definitive reference. The boundary moves down in
-  phases, each gated on measured RF/s and ESS/s: P0 (root-PSWM probspace, batched det-math, mathjs off the hot
-  path) → P1 (regraft-candidate machinery + incremental CLV reuse; the TS peel/scorer is ~25–28% of wall-clock)
-  → P2 (History resident in Rust + core moves) → P3 (runner + native CLI) → P4 (plugin waves) → P5 (native-only
-  GPU extras behind the WGSL baseline). Targets the measured BAli-Phy gap, which is runtime per attempt, not
+- **Rust production engine + native binary** (the deferred native tier, re-planned 2026-09-24; **P0–P3
+  SHIPPED as of 2026-10-21, P4–P5 remaining**): one Rust source → WASM (browser/Node) + a native CLI; TS stays
+  the definitive reference. The boundary moves down in phases, each gated on measured RF/s and ESS/s: **P0 ✓**
+  (root-PSWM probspace, batched det-math, mathjs off the hot path) → **P1 ✓** (regraft-candidate machinery +
+  incremental CLV reuse) → **P2 ✓** (History resident in Rust + the full move set + subst/indel/Mode-2
+  params, all bit-identical) → **P3 ✓** (the §I1 runner + a native `evolmoves` CLI — 13 subcommands, ~45
+  `native-cli-*.test.ts` gates, `evolmoves mcmc` byte-identical to the TS CLI incl. resume + serial replica;
+  build `cargo build --release --features cli`) → P4 (plugin waves — the §A0 substitution/cluster/indel +
+  phylodynamics + trait plugins are already ported; the deferred-by-name tail = owner/Mode-2/trait
+  resume+replica rungs, CAT-topology, periodic snapshot, TS-exact manifestDigest) → P5 (native-only GPU
+  extras behind the WGSL baseline). Targets the measured BAli-Phy gap, which is runtime per attempt, not
   acceptance. Unblocks the ledger audit tier (native and WASM bit-identical via `libm`, no FMA) · *(XL)* ·
   `doc/plans/rust-port.md`, `doc/plans/wasm-everywhere.md`, `doc/proposals/incremental-subst-clv.md`.
 - **WGSL gap-block GPU kernel** — currently an orphaned draft; triad gap-block runs TS-only ·

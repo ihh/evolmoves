@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-10-12)
+## Current state (last updated 2026-10-21)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3091 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -56,6 +56,23 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-port native-CLI closeout (CO-1..CO-9) — the native binary is a REAL, bit-identical CLI (2026-10-21)
+- A working native binary `rust/src/main.rs` (clap, 13 subcommands; build with **`cargo build --release
+  --features cli`** — the `[[bin]]` has `required-features=['cli']`, so a plain `cargo build --release` is
+  lib-only and leaves the binary stale/absent, [[native-binary-build-features-cli]]) runs `evolmoves mcmc`
+  BYTE-IDENTICALLY to the TS CLI, gated by ~45 `native-cli-*.test.ts` suites. Closeout increments this session:
+  CO-1 canary-hygiene; CO-2 RASER/branch-ω/MutSel × alignment co-sampling; CO-3 summed-out-msa; CO-4 burnIn>0
+  σ/K/S adaptation + adapt-weights mixed/classWeights (§X4b/c); **CO-5** native single-chain flag wiring
+  (branch-site-moving, beast-mode/indel-model, weights-file, summed-out-msa, **--adapt-weights** §X4c
+  raw/class split, **--rate4site** 3-TSV report-render); **CO-7** native `--replica` for the FOLDED sampled-param
+  rungs (--sample-indel/--gtr/--sample-gy-omega/--sample-raser/--sample-mutsel) + the +Γ/+I rate mixture
+  (per-rung `RungCarry` carry + swap-along + the sampleInitial-skip-on-resume guard); **CO-9** mixture×BMTR
+  validation gate + graceful deferred-by-name refusals (--bmtr-defer-pendant / --weight-cat-topology, +
+  --sample-raser×topology → die not panic, + the --snapshot-interval loud note). Native resume (I3b) is
+  remarkably complete (11 families straight==resume byte-identical). DEFERRED-BY-NAME tail: owner/Mode-2/trait
+  resume+replica rungs, CAT-topology (tkfdpTopology) move, periodic snapshot write, TS-exact manifestDigest,
+  CAT data-informed profile move (#146). dynfield (cap>2) is OMITTED from the port by directive — NOT a gap.
 
 ### Rust-port P0 ("close the kernel gaps") — P0.1 + P0.3 SHIPPED, P0.2 measured-skip (2026-09-24)
 - Plan `doc/plans/rust-port.md` §5; outcome `doc/findings/rust-port-p0-2026-09-24.md`. Rust stays the production
@@ -423,9 +440,12 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   route:** R4's 2⁻⁴⁷ realign bl-prior-delta (the 3 realign moves omitted the `priorLogProb(h')−priorLogProb(h)`
   fold TS's `buildAlignProposal` adds; `realign_prior_delta` folds the full `engine_prior` delta, provably 0.0
   with no prior) and R6's L6 `classWeights` non-associativity (`(C+bl')−(C+bl) ≠ bl'−bl` — pass RAW `m_i`+`C`,
-  reweight RAW, `·C` in TS's order). **DEFERRED-BY-NAME (P3 #82):** populated `finalMoveState` per-op serialize +
-  resume fs/store + MTState hex codec (I3); the config-struct `engine_run_mcmc` native-binary entry (I6); replica
-  MC³ (I2); native I/O (I5, #71).
+  reweight RAW, `·C` in TS's order). **NOW SHIPPED (the native-CLI closeout, 2026-10-21):** the config-struct
+  `run_mcmc_native` native-binary entry (I6, `rust/src/main.rs`); native I/O (I5, #71 — Newick/FASTA/Stockholm);
+  native resume (I3b — 11 families); `--replica` serial MC³ (I2/C2b — base + folded sub/indel + +Γ/+I rungs).
+  **STILL DEFERRED-BY-NAME:** the OTHER resume/replica families (per-column owners + Mode-2 + trait rungs), the
+  periodic `--snapshot-interval` write (end-of-run snapshot only), the TS-exact `manifestDigest` sha256 (native
+  uses a self-consistent Rust-internal fingerprint; matters only for cross-tier TS↔native checkpoint interop).
 
 ### Rust-port §A2 — onHistoryProposed reconcile hook: COMPLETE for every CLI-reachable consumer, all 0.00e+0 (2026-10-12)
 - Plan `doc/plans/rust-port-onhistoryproposed.md`; memory [[rust-port-onhistoryproposed-cat]]. The reconcile
@@ -2282,7 +2302,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | (planned, not started) | The phased plan in `doc/plans/rust-port.md` (2026-09-24) makes Rust the production engine for both WASM and a native binary, with TS remaining the definitive reference; the native CLI is phase P3. |
+| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  TS remains the definitive reference; native-STYLE perf is Phase 2. |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 
