@@ -1,0 +1,102 @@
+/**
+ * CO-7 — native `--replica` for the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega /
+ * --sample-raser / --sample-mutsel).  C2b (#131) shipped the base-TKF92 serial MC³; this extends it to carry
+ * each rung's drifted FOLDED substitution/indel state across blocks + swaps (RungCarry = TS chainExtras[c];
+ * C2a tempering is already correct for the Folded SubFactor).  Gate: the cold-rung Stockholm is native ==
+ * `tsx evolmoves.ts mcmc --replica --rung-concurrency 1` BYTE-FOR-BYTE, with multiple swap blocks (so the
+ * per-rung carry + swap-along is exercised) and the param actually DRIFTING (explicit sampling weights).
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
+const ECM = path.join(__dirname, '__data__', 'ecm-rest.json');
+const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 240000, cwd: REPO });
+const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+
+const DNA_MODEL = {
+  alphabet: 'ACGT',
+  subrate: { A: { C: 0.25, G: 0.5, T: 0.25 }, C: { A: 0.25, G: 0.25, T: 0.5 }, G: { A: 0.5, C: 0.25, T: 0.25 }, T: { A: 0.25, C: 0.5, G: 0.25 } },
+  rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 }, insrate: 0.1, delrate: 0.15, insextprob: 0.6,
+};
+const DNA_NWK = '((A:0.11,B:0.22):0.15,(C:0.33,D:0.44):0.25);';
+const DNA_ROWS = ['A ACGTACGTAC', 'B ACGTACGTTC', 'C AGGTACGTAC', 'D ACGTACCTAC'];
+const CODON_NWK = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
+const CODON_ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT', 'D CTTGGGAAACCAGAA'];
+// codon: treeScale+branchSlide + the ω/fitness slide ONLY (no align/topology ⇒ avoids the codon-realign bug).
+const NOREALIGN = ['--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0',
+  '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
+// Replica with 4 swap blocks (iterations 40 / swap-interval 10) so the per-rung carry + swap-along is exercised.
+const REPLICA = ['--replica', '--rungs', '3', '--hot-temp', '3', '--swap-interval', '10', '--iterations', '40', '--seed', '42'];
+
+(fs.existsSync(NATIVE) ? describe : describe.skip)('CO-7 — native --replica FOLDED sampled-param rungs == TS --rung-concurrency 1', () => {
+  let dir: string; let dnaModel: string; let dnaSto: string; let codonSto: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-replica-folded-'));
+    dnaModel = path.join(dir, 'dna.json'); fs.writeFileSync(dnaModel, JSON.stringify(DNA_MODEL));
+    dnaSto = path.join(dir, 'dna.sto'); fs.writeFileSync(dnaSto, `# STOCKHOLM 1.0\n#=GF NH ${DNA_NWK}\n${DNA_ROWS.join('\n')}\n//\n`);
+    codonSto = path.join(dir, 'codon.sto'); fs.writeFileSync(codonSto, `# STOCKHOLM 1.0\n#=GF NH ${CODON_NWK}\n${CODON_ROWS.join('\n')}\n//\n`);
+  });
+  const read = (o: string) => fs.readFileSync(o, 'utf-8');
+
+  // RASER (global ν) × topology is deferred-by-name in the engine ⇒ raser runs with topology OFF (align +
+  // branch-length + ν slide only — the supported raser scope).
+  const TOPO_OFF = ['--weight-spra-pendant-mtm', '0', '--weight-spr', '0', '--weight-nni', '0', '--weight-nnia', '0',
+    '--weight-spra', '0', '--weight-slide-node', '0', '--weight-slide-node-align', '0', '--weight-batch-reattach', '0'];
+  // Each family drifts its FOLDED param (explicit sampling weights) so the per-rung carry across blocks matters.
+  const DNA_FAMILIES: Array<{ name: string; flags: string[] }> = [
+    { name: '--gtr (freq+exch block-Gibbs)', flags: ['--gtr', '--weight-gtr-freq', '1', '--weight-gtr-exch', '1'] },
+    { name: '--sample-indel (λ/μ/r slides)', flags: ['--sample-indel'] },
+    { name: '--sample-raser (ν global, topology off)', flags: ['--sample-raser', ...TOPO_OFF] },
+  ];
+  for (const fam of DNA_FAMILIES) {
+    test(`${fam.name}: native --replica == TS --rung-concurrency 1 (byte-for-byte cold rung)`, () => {
+      const nOut = path.join(dir, `n-${fam.name.replace(/\W+/g, '_')}.sto`);
+      const tOut = path.join(dir, `t-${fam.name.replace(/\W+/g, '_')}.sto`);
+      const argsN = ['--input', dnaSto, '-m', dnaModel, ...REPLICA, ...fam.flags, '-o', nOut];
+      const argsT = ['--input', dnaSto, '-m', dnaModel, ...REPLICA, '--rung-concurrency', '1', ...fam.flags, '-o', tOut];
+      const n = runNative(argsN); const t = runTS(argsT);
+      expect(n.status).toBe(0); expect(t.status).toBe(0);
+      // eslint-disable-next-line no-console
+      console.log(`[replica ${fam.name}] native==ts: ${read(nOut) === read(tOut)}`);
+      expect(read(nOut)).toBe(read(tOut));
+      expect(read(nOut)).toContain('# STOCKHOLM');
+    });
+  }
+
+  const CODON_FAMILIES: Array<{ name: string; flags: string[] }> = [
+    { name: '--sample-gy-omega (ω)', flags: ['--sample-gy-omega'] },
+    { name: '--sample-mutsel (fitness)', flags: ['--sample-mutsel'] },
+  ];
+  for (const fam of CODON_FAMILIES) {
+    (fs.existsSync(ECM) ? test : test.skip)(`${fam.name}: native --replica == TS --rung-concurrency 1 (codon, no-realign)`, () => {
+      const nOut = path.join(dir, `nc-${fam.name.replace(/\W+/g, '_')}.sto`);
+      const tOut = path.join(dir, `tc-${fam.name.replace(/\W+/g, '_')}.sto`);
+      const argsN = ['--input', codonSto, '-m', ECM, ...REPLICA, ...NOREALIGN, ...fam.flags, '-o', nOut];
+      const argsT = ['--input', codonSto, '-m', ECM, ...REPLICA, '--rung-concurrency', '1', ...NOREALIGN, ...fam.flags, '-o', tOut];
+      const n = runNative(argsN); const t = runTS(argsT);
+      expect(n.status).toBe(0); expect(t.status).toBe(0);
+      // eslint-disable-next-line no-console
+      console.log(`[replica ${fam.name}] native==ts: ${read(nOut) === read(tOut)}`);
+      expect(read(nOut)).toBe(read(tOut));
+    });
+  }
+
+  test('a still-refused rung (+Γ) exits 1 with a deferred-by-name message', () => {
+    const r = runNative(['--input', dnaSto, '-m', dnaModel, ...REPLICA, '--gamma', '4', '-o', path.join(dir, 'x.sto')]);
+    expect(r.status).toBe(1);
+    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
+  });
+
+  test('--sample-raser × topology (default moves) is a graceful die, NOT an engine panic (exit 1, not 101)', () => {
+    // single-chain (the pre-existing engine assert → now a clean main.rs refusal)
+    const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20', '--sample-raser', '-o', path.join(dir, 'y.sto')]);
+    expect(r.status).toBe(1);                         // graceful die, NOT 101 (Rust panic)
+    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
+    expect(r.stderr.toLowerCase()).toContain('raser');
+  });
+});

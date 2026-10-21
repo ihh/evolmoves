@@ -2071,12 +2071,30 @@ fn extract_nh_newick(record: &str) -> Option<String> {
 /// (resume-param carry), Mode-2, the per-column OWNER models, adaptive ladder, worker-pool concurrency,
 /// targetESS cold-stop, the coupling axis, and the accumulated cold-rung thinned trace (v1 outputs the final
 /// cold history only, matching the native single-chain `-o`).
+/// CO-7 per-rung FOLDED sampled-param carry — the native analogue of TS `chainExtras[c]` (replica-mcmc.ts:915).
+/// Holds a rung's drifted Folded substitution/indel state; captured from `MoveChainOut.final_*` after each
+/// block, threaded into the next block's `cfg` (block 0 uses the default-empty carry ⇒ the template's init,
+/// matching TS's `resumeExtra: undefined` on the first block), and swapped in lockstep with the history + the
+/// swap-energy components on an accepted swap.  Only the FOLDED families that draw NO sampleInitial rng are
+/// carried here (indel λ/μ/r + the slide σ/window, GTR exch/freq+adapt, GY94 ω/κ, RASER ν/α, MutSel
+/// fitness/κ); +Γ/+I + Mode-2 (which DO draw sampleInitial rng ⇒ need the skip-on-resume guard) stay
+/// deferred-by-name in the --replica gate.
+#[derive(Clone, Default)]
+struct RungCarry {
+    indel: Option<([f64; 3], [f64; 3], [(u32, u32); 3])>, // (λ/μ/r, slide σ, slide window) — --sample-indel only
+    gtr: Option<evolmoves::engine::GtrResumeState>,
+    gy94: Option<(f64, f64)>,
+    raser: Option<(f64, f64)>,
+    mutsel: Option<(Vec<f64>, f64)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_replica_native(
     init: &HistoryData, q: &[f64], pi: &[f64], template: &NativeRunConfig,
     k: usize, hot: f64, swap_interval: usize, indel_temper_fraction: f64,
     num_iterations: usize, seed: u32,
 ) -> HistoryData {
+    let carry_indel = template.indel_prior_h != 0.0; // --sample-indel ⇒ the drifted rates must carry
     let tsub: Vec<f64> = (0..k)
         // #133 TRAP 1: DetMath::dpowf (→ libm/fdlibm on BOTH targets), NOT bare f64::powf — native glibc pow
         // vs wasm fdlibm pow differ ~1 ULP, and a ladder-temperature ULP near a swap boundary flips which
@@ -2088,6 +2106,8 @@ fn run_replica_native(
         .map(|&t| if indel_temper_fraction == 1.0 { t } else { 1.0 + (t - 1.0) * indel_temper_fraction })
         .collect();
     let mut chains: Vec<HistoryData> = (0..k).map(|_| init.clone()).collect();
+    // CO-7: per-rung FOLDED sampled-param carry (TS chainExtras[c]).  Empty on block 0 ⇒ template init.
+    let mut carries: Vec<RungCarry> = vec![RungCarry::default(); k];
     let mut f_sub = vec![0.0f64; k];
     let mut f_ind = vec![0.0f64; k];
     let mut swap_rng = evolmoves::rng::MersenneTwister::new(seed.wrapping_add(0x99999));
@@ -2102,10 +2122,33 @@ fn run_replica_native(
             cfg.n = block;
             cfg.temperature_sub = tsub[c];
             cfg.temperature_indel = tind[c];
+            // CO-7: thread the rung's carried FOLDED param state (block 0 ⇒ default-empty ⇒ template init,
+            // matching TS resumeExtra:undefined on the first block).  No rng/iter resume (fresh cfg.seed +
+            // iter 0 per block, exactly as TS buildRungSubConfig) — only the param residents are restored.
+            let cc = &carries[c];
+            if let Some((rates, sigma, window)) = &cc.indel {
+                cfg.lambda = rates[0];
+                cfg.mu = rates[1];
+                cfg.r = rates[2];
+                cfg.resume_indel_sigma = Some(*sigma);
+                cfg.resume_indel_window = Some(*window);
+            }
+            cfg.resume_gtr = cc.gtr.clone();
+            cfg.resume_gy94 = cc.gy94;
+            cfg.resume_raser = cc.raser;
+            cfg.resume_mutsel = cc.mutsel.clone();
             let out = run_mcmc_native(&chains[c], q, pi, cfg);
             chains[c] = out.final_history.to_history_data();
             f_sub[c] = out.final_log_sub_untempered;
             f_ind[c] = out.final_log_indel_untempered;
+            // Capture the drifted FOLDED param state for this rung's NEXT block.
+            carries[c] = RungCarry {
+                indel: if carry_indel { Some((out.final_indel_rates, out.final_indel_sigma, out.final_indel_window)) } else { None },
+                gtr: out.final_gtr_resume.clone(),
+                gy94: out.final_gy94,
+                raser: out.final_raser,
+                mutsel: out.final_mutsel.clone(),
+            };
         }
         total += block;
         for c in 0..k.saturating_sub(1) {
@@ -2115,6 +2158,7 @@ fn run_replica_native(
             // the SAME fdlibm; a ULP difference flips a boundary swap (DNA-4 K=4 n=60 caught exactly this).
             if evolmoves::detm::DetMath::dln(swap_rng.random()) < log_hr {
                 chains.swap(c, c + 1);
+                carries.swap(c, c + 1); // CO-7: the rung's FOLDED param state rides along on an accepted swap
                 f_sub.swap(c, c + 1);
                 f_ind.swap(c, c + 1);
             }
@@ -3517,6 +3561,15 @@ fn dispatch(cli: Cli) {
             let eff_spra = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
             let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
             let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
+            // CO-7 faithfulness: RASER (global ν/α) × TOPOLOGY is DEFERRED-BY-NAME in the engine
+            // (prune_graft_align_forward's internal base-A-proposal vs m·A-weight dual obs-table is unwired;
+            // engine.rs asserts).  TS supports raser×topology, so this is a native engine GAP — surface it as a
+            // graceful die() (not the raw engine panic) when any topology mover is active.  RASER + align +
+            // treeScale/branchSlide/ν/α slides IS supported (zero the topology movers to run raser).
+            if sample_raser && (eff_reattach_mtm > 0.0 || eff_prune_graft > 0.0 || eff_nni > 0.0 || eff_nnia > 0.0
+                || eff_spra > 0.0 || eff_slide_node > 0.0 || eff_slide_node_align > 0.0 || eff_batch_reattach > 0.0 || time_tree) {
+                die("--sample-raser × topology moves (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach + Mode-2 dated-topology) is deferred-by-name in the native engine (the RASER compound-Q m·A weight is not yet wired through the topology-move realign path). Zero the topology movers (e.g. --weight-spra-pendant-mtm 0 --weight-spr 0 --weight-nni 0 --weight-nnia 0) to run RASER with align + branch-length + ν/α slides.".into());
+            }
             // CO-5 S37 --adapt-weights: build the §X4c adapt_json (AdaptCfg).  Emit the RAW m_i + per-move
             // C_class separately (NOT the pre-multiplied effective weight — the L6 non-associativity landmine:
             // reweighting effective weights within a class ULP-desyncs selection).  Emit ONLY the ACTIVE
@@ -3732,13 +3785,20 @@ fn dispatch(cli: Cli) {
                 }
                 // Base-TKF92-only gate: no sampled params / mixture / owner model / Mode-2 / trait / electric-monk
                 // (those rungs need the resume-param carry across blocks — deferred-by-name).
-                let cfg_is_base = !cfg.has_gamma && !cfg.has_invariable && cfg.gtr.is_none() && cfg.gy94.is_none()
-                    && cfg.raser.is_none() && cfg.mutsel.is_none() && cfg.site_omega.is_none() && cfg.mutsel_sites.is_none()
-                    && cfg.branch_omega.is_none() && cfg.branch_site_omega.is_none() && cfg.partition.is_none()
-                    && cfg.cat.is_none() && cfg.cmixture.is_none() && !cfg.indel_off && cfg.mixfrag.is_none()
-                    && cfg.mixdom_term.is_none() && cfg.trait_json.is_empty() && cfg.indel_prior_h == 0.0;
-                if !cfg_is_base || time_tree {
-                    die("--replica supports base TKF92 only in C2b v1 (no sampled params / mixture / owner model / Mode-2 / trait / electric-monk); those replica rungs are deferred-by-name".into());
+                // CO-7: --replica now carries the FOLDED sampled-param rungs (--sample-indel, --gtr,
+                // --sample-gy-omega, --sample-raser, --sample-mutsel) — their drifted state carries across
+                // blocks + swaps via RungCarry (TS chainExtras[c]), and C2a tempering is already correct for the
+                // Folded SubFactor.  STILL DEFERRED-BY-NAME (they DRAW sampleInitial rng ⇒ need the skip-on-resume
+                // guard, OR are result-level-untempered owners / Mode-2 / trait): +Γ/+I, Mode-2, the per-column
+                // OWNER models (site-ω/mutsel-sites/branch-ω/branch-site-ω/partition/cat/cmixture/mixdom),
+                // electric-monk, MixFrag, trait.
+                let replica_unsupported = cfg.has_gamma || cfg.has_invariable || time_tree
+                    || cfg.site_omega.is_some() || cfg.mutsel_sites.is_some() || cfg.branch_omega.is_some()
+                    || cfg.branch_site_omega.is_some() || cfg.partition.is_some() || cfg.cat.is_some()
+                    || cfg.cmixture.is_some() || cfg.indel_off || cfg.mixfrag.is_some()
+                    || cfg.mixdom_term.is_some() || !cfg.trait_json.is_empty();
+                if replica_unsupported {
+                    die("--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) only; +Γ/+I, --time-tree (Mode-2), the per-column owner models (--sample-cat / --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and trait-ctmc replica rungs are deferred-by-name".into());
                 }
                 // ★ The TS `replicaConfig` (ts/cli/evolmoves.ts) does NOT pass `reattachAttach`/`reattachAttachBeta`,
                 // so each rung's `runMCMC` falls to the kernel DEFAULT = UNIFORM attach (mcmc-runner.ts:4123 needs

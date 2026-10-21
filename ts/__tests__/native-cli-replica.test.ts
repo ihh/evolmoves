@@ -62,11 +62,14 @@ const ready = fs.existsSync(NATIVE);
     }
   }
 
-  test('base-only refusal: --replica --gtr exits 1 (deferred-by-name)', () => {
+  // CO-7: --replica now SUPPORTS the Folded sampled-param rungs (--gtr / --sample-indel / --sample-gy-omega /
+  // --sample-raser / --sample-mutsel; see native-cli-replica-folded.test.ts).  Still-refused: +Γ/+I, Mode-2,
+  // the per-column owner models, electric-monk, MixFrag, trait — those replica rungs are deferred-by-name.
+  test('still-refused replica rung: --replica --gamma exits 1 (deferred-by-name)', () => {
     const stoIn = path.join(dir, 'in-refuse.sto');
     fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${FIXTURES[0].newick}\n${FIXTURES[0].rows.join('\n')}\n//\n`);
-    const r = runNative(['--input', stoIn, '-m', modelPath, '--seed', '42', '--replica', '--gtr', '--iterations', '20', '-o', path.join(dir, 'refuse.sto')]);
+    const r = runNative(['--input', stoIn, '-m', modelPath, '--seed', '42', '--replica', '--gamma', '4', '--iterations', '20', '-o', path.join(dir, 'refuse.sto')]);
     expect(r.status).not.toBe(0);
-    expect((r.stderr ?? '').toLowerCase()).toContain('base tkf92');
+    expect((r.stderr ?? '').toLowerCase()).toContain('deferred-by-name');
   });
 });
