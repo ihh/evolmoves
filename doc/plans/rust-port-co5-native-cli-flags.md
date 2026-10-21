@@ -11,24 +11,29 @@
 >   `Option<f64>` so explicit beats file beats default, matching TS `opts[flag]===undefined`; byte-neutral
 >   when neither passed — 84/84 native-cli regression green).
 >
-> **REMAINING ready-wire (the harder config-channel tier — each needs a `NativeRunConfig` field +
-> `run_mcmc_native` assembly, NOT a main.rs-only edit):**
-> - **S40 `--summed-out-msa` / `--summed-out-model`** — engine supports it via the x5 channel
->   (`summed_out_model: Option<u8>` + `w_resample_ancestral`, CO-3 §CO3-chain gated 0.00e+0), but
->   `NativeRunConfig` has NO summed_out field and `run_mcmc_native` builds no summed_out x5.  Needs:
->   NativeRunConfig `{summed_out_model, w_resample_ancestral}` → threaded into the x5_json run_mcmc_native
->   passes to EngineState::new; main.rs clap `--summed-out-msa`/`--summed-out-model {fixed-pairhmm,
->   tkf92-identity}` → sets them; the owns-BOTH-factors exclusivity (mutually exclusive with --final-target/
->   --mixfrag/--mixdom/--sample-mixdom) + topology-off (like electric-monk); + the P_seq model params.
->   `--align-aux uniform` is an engine gap (tkf92 only).  Gate: native==TS byte (DNA, no codon crash).
-> - **S37 `--adapt-weights`(+gain/interval/objective)** — engine adaptMoveWeights (§X4a/b/c) shipped +
->   gated; the serde-default helpers `nrc_adapt_{objective,interval,gain}` (engine.rs:26054) are pre-staged
->   but NO NativeRunConfig field consumes them.  Needs: a NativeRunConfig adapt sub-config → the `adapt_json`
->   that run_mcmc_native passes to EngineState::new (`parse_adapt`), built from the RAW m_i (code→m) + per-move
->   C_class (code→C) decomposition (the §X4c / task-#83 non-associativity — the native move-weight assembly
->   must emit raw+class separately, not the pre-multiplied effective weight); main.rs `--adapt-weights`/
->   `--adapt-objective {esjd,mixed}`/`--adapt-weights-interval`/`--adapt-weights-gain`.  Gate: native==TS byte
->   at N>interval (the retune fires).
+> **SHIPPED this session (continued): S40 `--summed-out-msa` / `--summed-out-model`** —
+> `native-cli-summed-out.test.ts` 5/5 native==TS byte-for-byte (both P_seq models), non-vacuous, the 5
+> indel-owner exclusivities + align-aux-uniform + bad-model refused.  NativeRunConfig `{summed_out_model,
+> w_resample_ancestral}` folded into run_mcmc_native's x5_json; `fixed_topology += summed_out_msa` (topology
+> off, align stays on).
+>
+> **REMAINING ready-wire — S37 `--adapt-weights` (the one intricate flag, the §X4c path):**
+> Engine adaptMoveWeights (§X4a/b/c, incl. 'mixed') is shipped + gated; `parse_adapt(adapt_json, weights)`
+> (engine.rs:20507) builds the AdaptState from `AdaptCfg = {objective, interval, gain0, count0, raw_weights:
+> [(code,m_i)], class_weights:[(code,C)]}`.  ★ The §X4a ENGINE gate used classWeights=1 (empty raw/class maps
+> ⇒ the simple effective-fallback), but the native CLI DEFAULT is `class_weight_topology=3` ⇒ native
+> --adapt-weights is the §X4c path and MUST emit the raw-m_i/class-weight decomposition (the L6
+> non-associativity landmine — passing effective weights + reweighting them ULP-desyncs selection).  Needs:
+> (1) NativeRunConfig `adapt_json: String` (serde default "") → run_mcmc_native passes cfg.adapt_json (instead
+> of "") to EngineState::new; (2) main.rs builds the full adapt_json when --adapt-weights, emitting
+> `raw_weights`=[(code, raw weight_Y)] + `class_weights`=[(code, c_X)] for every adapt-tracked BUILTIN code
+> (treeScale 0→weight_scale·c_blen; branchSlide 1→weight_slide·c_blen; alignBranch 5→weight_branch·c_align;
+> alignNode 6→weight_node·c_align; alignSubtree 7→weight_align·c_align; pruneGraft 8→weight_spr·c_topo;
+> reattachMtm 9→weight_spra_pendant_mtm·c_topo; nni 10→weight_nni·c_topo; nniAlign 11→weight_nnia·c_topo;
+> + the §X5 slide/slice/SPRA codes 95-98) — derive the exact code→(raw,C) from the main.rs eff_* assembly
+> (verify c_blen exists for treeScale/branchSlide; cross-check adapt_move_class(code) for the class);
+> (3) clap `--adapt-weights`/`--adapt-objective {esjd,mixed}`/`--adapt-weights-interval`/`--adapt-weights-gain`.
+> Gate: native==TS byte at N>interval WITH the default class_weight_topology=3 (exercises §X4c, not just §X4a).
 
 
 > Scope map from a read-only comprehension agent (2026-10-21, 31 tool-uses). **Premise correction:** the gap
