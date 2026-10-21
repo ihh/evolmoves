@@ -677,6 +677,22 @@ enum Cmd {
         /// CLI-surface parity with the TS CLI.
         #[arg(short = 'v', long = "verbose", default_value_t = false)]
         verbose: bool,
+        /// Sample the summed-out-MSA target π(H,anc) ∝ P_seq(seqs)·P(align|seqs): a full-sequence model P_seq
+        /// (the MSA summed OUT of each per-branch marginal) + the explicit alignment as a NORMALISED nuisance
+        /// (Service-A).  Ancestral residues are a sampled latent, co-sampled on the alignment moves.  OWNS both
+        /// likelihood factors ⇒ mutually exclusive with --mixfrag / --sample-mixfrag / --mixdom / --sample-mixdom
+        /// / --electric-monk; disables TOPOLOGY moves (alignment + branch-length + ancestral moves remain).
+        #[arg(long = "summed-out-msa", default_value_t = false)]
+        summed_out_msa: bool,
+        /// With --summed-out-msa: the summed-out sequence model P_seq — 'fixed-pairhmm' (default; a fixed
+        /// time-independent pair HMM demonstrator) or 'tkf92-identity' (the TKF92 summed-out marginal; a
+        /// sanity/reference mode that reproduces the base-TKF92 chain).
+        #[arg(long = "summed-out-model", default_value = "fixed-pairhmm")]
+        summed_out_model: String,
+        /// With --summed-out-msa: the Service-A alignment-auxiliary P(align|seqs) model.  'tkf92' (default).
+        /// ('uniform' is not ported to the native engine — deferred-by-name.)
+        #[arg(long = "align-aux", default_value = "tkf92")]
+        align_aux: String,
 
         // ── MixDom generalised Phylo-HMM (--mixdom ordered / --sample-mixdom train) ──
         /// Use the MixDom generalised Phylo-HMM as the JOINT substitution+indel target (the bundled d3f1 model:
@@ -2234,7 +2250,7 @@ fn dispatch(cli: Cli) {
             tkfdp_alphaz, sample_tkfdp_alphaz, weight_tkfdp_alphaz, tkfdp_pair_cache_max, tkfdp_anneal_rungs,
             tkfdp_realign, weight_tkfdp_topology,
             electric_monk,
-            mixfrag, sample_mixfrag, beast_mode, indel_model, verbose: _verbose,
+            mixfrag, sample_mixfrag, beast_mode, indel_model, verbose: _verbose, summed_out_msa, summed_out_model, align_aux,
             mixdom, sample_mixdom,
             trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
             time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates, constraint, calibrate, calibrate_correction,
@@ -2299,6 +2315,26 @@ fn dispatch(cli: Cli) {
             let class_weight_topology: f64 = class_weight_topology.or(file_cwt).unwrap_or(3.0);
             let class_weight_branch_length: f64 = class_weight_branch_length.or(file_cwb).unwrap_or(1.0);
             let class_weight_param: f64 = class_weight_param.or(file_cwp).unwrap_or(1.0);
+            // CO-5 S40 --summed-out-msa setup (TS run-analysis.ts:486-541): resolve the P_seq model code
+            // (0 fixed-pairhmm / 1 tkf92-identity), validate the Service-A alignAux, and enforce the
+            // owns-BOTH-factors single-ownership (mutually exclusive with the other indel-factor owners —
+            // the native analogue of checkFactorExclusivity's 'indel-factor' group).  Topology is disabled
+            // below (fixed_topology += summed_out_msa); alignment + branch-length + resampleAncestral stay on.
+            let summed_out_model_code: Option<u8> = if summed_out_msa {
+                if mixfrag.is_some() || sample_mixfrag.is_some() || mixdom || sample_mixdom || electric_monk {
+                    die("--summed-out-msa OWNS the indel likelihood factor, so it is mutually exclusive with --mixfrag / --sample-mixfrag / --mixdom / --sample-mixdom / --electric-monk (and the --indel-model selectors that set them)".into());
+                }
+                match align_aux.as_str() {
+                    "tkf92" => {}
+                    "uniform" => die("--summed-out-msa --align-aux uniform is not ported to the native engine (deferred-by-name); use the default --align-aux tkf92".into()),
+                    other => die(format!("--align-aux must be 'tkf92' or 'uniform', got '{other}'")),
+                }
+                match summed_out_model.as_str() {
+                    "fixed-pairhmm" => Some(0u8),
+                    "tkf92-identity" => Some(1u8),
+                    other => die(format!("--summed-out-model must be 'fixed-pairhmm' or 'tkf92-identity', got '{other}'")),
+                }
+            } else { None };
             // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
             // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
             // derivation + move-forcing fire; the overlay switches the engine arm.
@@ -3346,7 +3382,7 @@ fn dispatch(cli: Cli) {
             }
             // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
             // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
-            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite || sample_tkfdp;
+            let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite || sample_tkfdp || summed_out_msa;
             // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
             // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
             // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
@@ -3435,6 +3471,8 @@ fn dispatch(cli: Cli) {
                 w_indel_r: c_param * weight_indel_r, bl_prior_rate,
                 beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
                 temperature_sub: 1.0, temperature_indel: 1.0, // C2b: untempered single-chain template (the --replica driver clones this + overrides per rung)
+                summed_out_model: summed_out_model_code, // CO-5 S40 --summed-out-msa (None ⇒ byte-identical)
+                w_resample_ancestral: if summed_out_msa { 1.0 } else { 0.0 }, // the resampleAncestral MH op weight (TS term default 1)
                 has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
                 has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
                 gtr: gtr_wire,
