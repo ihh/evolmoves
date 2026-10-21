@@ -84,20 +84,21 @@ maybe('native launch == native mcmc (faithful manifest replay)', () => {
   }, 60000);
 
   test('an override on an unwired option → rejected cleanly (not silently dropped)', () => {
-    // adaptObjective default 'esjd'; set it to the non-default 'mixed' ⇒ an override on --adapt-objective,
-    // which the native mcmc does not wire ⇒ launch must reject, never run a different analysis.
+    // traceDashboard maps to --trace-dashboard, a TS CLI flag NOT defined in the native mcmc clap set, so
+    // build_mcmc_argv must REFUSE (never silently drop the override and run a different analysis).
+    // (Was --adapt-objective, which CO-5 S37 wired; this uses an option whose flag is genuinely absent.)
     const input = tmp('in', DNA);
     const manifest = tmp('manifest', JSON.stringify({
       manifestVersion: 1,
-      options: { adaptObjective: 'mixed', iterations: '50', seed: '42' },
+      options: { traceDashboard: 'dash.html', iterations: '50', seed: '42' },
       inputs: { inputAbsPath: input, modelAbsPath: null },
       outputs: { outputAbsPath: tmp('o', ''), traceAbsPath: null },
     }));
     try {
       const r = native(['launch', manifest]);
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain('not yet supported');
-      expect(r.stderr).toContain('adapt-objective');
+      expect(r.stderr.toLowerCase()).toContain('not yet supported');
+      expect(r.stderr.toLowerCase()).toContain('trace-dashboard');
     } finally {
       try { fs.unlinkSync(input); } catch { /* */ }
       try { fs.unlinkSync(manifest); } catch { /* */ }

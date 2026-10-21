@@ -2171,6 +2171,86 @@ fn run_replica_native(
     chains.into_iter().next().expect("replica: at least one rung")
 }
 
+/// CO-10 re-port of origin/main #38 (ts/fsa/pipeline.ts `relabelTreeToInputOrder`): renumber a parsed Newick
+/// so the leaf NAMED `names[i]` becomes node `i` (internal nodes follow after the leaves; the root — the max
+/// old id — stays the max new id), mapping input sequences to tree leaves BY NAME, not parse-order position.
+/// `parse_newick` numbers nodes in parse order, so a tree that closes an internal node before its last leaf
+/// silently put sequences on the wrong taxa; this fixes it.  Rejects duplicate input names, missing/extra leaf
+/// names, and unary nodes.  Returns the renumbered (tree, branch_length, node_names[by-new-id]).
+fn relabel_tree_to_input_order(
+    tree: &evolmoves::tree::Tree,
+    branch_lengths: &rustc_hash::FxHashMap<u64, f64>,
+    node_names: &[String],
+    names: &[String],
+) -> Result<(evolmoves::tree::Tree, rustc_hash::FxHashMap<u64, f64>, Vec<String>), String> {
+    use evolmoves::tree::{make_branch_key, parse_branch, Node};
+    use std::collections::HashSet;
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut dup: Vec<String> = Vec::new();
+    for nm in names {
+        if !seen.insert(nm.as_str()) { dup.push(nm.clone()); }
+    }
+    if !dup.is_empty() {
+        return Err(format!("Duplicate sequence name(s) in input: {}", dup.join(", ")));
+    }
+    let mut degree: rustc_hash::FxHashMap<Node, usize> = rustc_hash::FxHashMap::default();
+    for b in tree.iter() {
+        let (i, j) = parse_branch(*b);
+        *degree.entry(i).or_insert(0) += 1;
+        *degree.entry(j).or_insert(0) += 1;
+    }
+    let mut old_nodes: Vec<Node> = degree.keys().copied().collect();
+    old_nodes.sort_unstable();
+    let root = *old_nodes.last().ok_or_else(|| "empty tree".to_string())?;
+    let name_of = |n: Node| node_names.get(n as usize).cloned().unwrap_or_default();
+    let mut leaf_name: rustc_hash::FxHashMap<Node, String> = rustc_hash::FxHashMap::default();
+    for &n in &old_nodes {
+        let d = degree[&n];
+        if n != root && d == 1 {
+            leaf_name.insert(n, name_of(n));
+        } else if (n == root && d < 2) || (n != root && d < 3) {
+            return Err(format!(
+                "Tree node \"{}\" has a single child; the tree must not contain unary nodes (a duplicated leaf name in the Newick produces one).",
+                name_of(n)
+            ));
+        }
+    }
+    let leaf_names_set: HashSet<&String> = leaf_name.values().collect();
+    let missing: Vec<String> = names.iter().filter(|nm| !leaf_names_set.contains(nm)).cloned().collect();
+    let extra: Vec<String> = leaf_name.values().filter(|nm| !seen.contains(nm.as_str())).cloned().collect();
+    if !missing.is_empty() || !extra.is_empty() {
+        let mut parts: Vec<String> = Vec::new();
+        if !missing.is_empty() { parts.push(format!("input sequence(s) not tree leaves: {}", missing.join(", "))); }
+        if !extra.is_empty() { parts.push(format!("tree leaves with no input sequence: {}", extra.join(", "))); }
+        return Err(format!("Tree leaf names do not match the input sequence names ({})", parts.join("; ")));
+    }
+    let name_index: rustc_hash::FxHashMap<&str, usize> =
+        names.iter().enumerate().map(|(i, nm)| (nm.as_str(), i)).collect();
+    let mut new_id: rustc_hash::FxHashMap<Node, Node> = rustc_hash::FxHashMap::default();
+    let mut next = names.len() as Node;
+    for &n in &old_nodes {
+        let id = match leaf_name.get(&n) {
+            Some(nm) => name_index[nm.as_str()] as Node,
+            None => { let id = next; next += 1; id }
+        };
+        new_id.insert(n, id);
+    }
+    let mut new_tree: evolmoves::tree::Tree = evolmoves::tree::Tree::default();
+    let mut new_bl: rustc_hash::FxHashMap<u64, f64> = rustc_hash::FxHashMap::default();
+    for b in tree.iter() {
+        let (i, j) = parse_branch(*b);
+        let nb = make_branch_key(new_id[&i], new_id[&j]);
+        new_tree.insert(nb);
+        if let Some(len) = branch_lengths.get(b) { new_bl.insert(nb, *len); }
+    }
+    let max_new = new_id.values().copied().max().unwrap_or(0);
+    let mut new_names = vec![String::new(); (max_new as usize) + 1];
+    for &n in &old_nodes {
+        new_names[new_id[&n] as usize] = name_of(n);
+    }
+    Ok((new_tree, new_bl, new_names))
+}
+
 fn main() {
     dispatch(Cli::parse());
 }
@@ -4556,11 +4636,12 @@ fn dispatch(cli: Cli) {
                     let clean = strip_newick_metadata(&nw_text)
                         .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
                     let parsed = parse_newick(&clean);
-                    Some(PresupTree {
-                        tree: parsed.tree,
-                        branch_length: parsed.branch_lengths,
-                        node_names: parsed.node_names,
-                    })
+                    // CO-10 (#38): map input sequences to tree leaves BY NAME (not parse-order position) —
+                    // renumber so leaf names[i] = node i.  Rejects dup/missing/extra/unary (matches TS).
+                    let (tree, branch_length, node_names) =
+                        relabel_tree_to_input_order(&parsed.tree, &parsed.branch_lengths, &parsed.node_names, &fasta.names)
+                            .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+                    Some(PresupTree { tree, branch_length, node_names })
                 }
                 None => None,
             };
