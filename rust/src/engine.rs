@@ -13085,6 +13085,98 @@ fn align_branch_move_mixdom(
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
 
+/// The shared CO-3 summed-out moving-alignment accept fold — the engine analogue of TS `withAncestralSeqs`'s
+/// `onHistoryProposed` for the 3 realign moves (shared by `align_branch_move_summed_out` + the align_node/
+/// align_subtree `so_arm`).  Mirrors `mixdom_realign_fold` EXACTLY: anc-reconcile instead of ψ-reconcile, the
+/// `ell(h,anc)` target instead of the ordered forward, the SAME NON-telescoped base_new/base_old structure
+/// (reproducing `buildAlignProposal`'s two equal base evals so `los_new − los_old` cancels at the ULP — the
+/// telescoped form leaves a multi-branch ~1e-14 canary).  Mutates `history`/`cur_ll`/`so.anc` on accept.
+#[allow(clippy::too_many_arguments)]
+fn summed_out_realign_fold(
+    history: &mut History, cur_ll: &mut f64, so: &mut SummedOutResident, child: &mut MersenneTwister,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base (TS strips the summed-out overrides for the realign ⇒ base TKF folded; trait_ref=None).
+    let base_fac = SubFactor::Folded { q, pi, mix };
+    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + base_new) - base_old);
+    if !proposal_finite {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Reconcile anc (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
+    let (new_anc, anc_hr) = reconcile_ancestral(history, &so.anc, &h_prime, child, q, pi, table);
+    let ell_new = summed_out_ell(&h_prime, &new_anc, so.model, q, pi, lambda, mu, r_frag);
+    let ell_old = *cur_ll;
+    let los_new = ell_new - base_new;
+    let los_old = ell_old - base_old;
+    let hook_log_hr = anc_hr + (los_new - los_old);
+    let log_hr = kernel_log_hr + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = ell_new;
+        so.anc = new_anc;
+    }
+    (log_hr, accepted)
+}
+
+/// Reconcile the ancestral slot across a realign proposal (== TS `withAncestralSeqs.onHistoryProposed`'s
+/// ψ-side; mirror of `reconcile_ordering`): logQold (rng-FREE) on the OLD history + old anc → draw new anc on
+/// `h_prime` (the rng) → logQnew on `h_prime` + new anc; returns `(new_anc, logQold − logQnew)`.
+fn reconcile_ancestral(
+    old_history: &History, old_anc: &FxHashMap<Node, Vec<u32>>, h_prime: &History,
+    child: &mut MersenneTwister, q: &[f64], pi: &[f64], table: &ObsTable,
+) -> (FxHashMap<Node, Vec<u32>>, f64) {
+    let log_q_old = log_ancestral_sequences_prob(old_history, old_anc, q, pi, table);
+    let new_anc = sample_ancestral_sequences(h_prime, q, pi, table, child);
+    let log_q_new = log_ancestral_sequences_prob(h_prime, &new_anc, q, pi, table);
+    (new_anc, log_q_old - log_q_new)
+}
+
+/// The alignBranch move for a summed-out chain (mirror `align_branch_move_mixdom`): the DECOUPLED base realign
+/// proposal (q/pi = the base generator — summed-out is single-class, so `q` is the base, not a compound) + the
+/// summed-out reconcile fold.
+#[allow(clippy::too_many_arguments)]
+fn align_branch_move_summed_out(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    so: &mut SummedOutResident, q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+) -> (u8, f64, bool) {
+    const MT_ALIGN_BRANCH: u8 = 5;
+    let branches = canonical_sorted_branches(history);
+    if branches.is_empty() {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    let (u, v) = parse_branch(branches[idx]);
+    let bk = branches[idx];
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, mix.t_indel);
+    let psi_uv = fwd_paths[0].1.clone();
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
+    let (hm, hx, ell) = delete_branch(history, u, v);
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
+    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table, guide_rev.as_deref(), band_width, None, None);
+    let mut h_prime = history.clone();
+    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, mix.t_indel);
+    let (log_hr, accepted) = summed_out_realign_fold(
+        history, cur_ll, so, child, h_prime, log_h2 - log_h1,
+        log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor,
+    );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
 /// The shared CAT moving-alignment accept fold (§A2 INC-1) — the engine analogue of TS `buildAlignProposal`
 /// for a CAT chain: takes a DECOUPLED realign proposal (`h_prime` + its base-generator proposal densities)
 /// produced by a CAT align arm, fires the born-only `cat_column_changing_repair` in the mid-move rng slot,
@@ -13379,7 +13471,7 @@ fn align_node_move(
     bs_arm: Option<&mut BranchSiteOmegaResident>,
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold` (ψ reconcile +
     // telescoped ordered target).  None ⇒ the ordinary base fold ⇒ byte-identical.
-    md_arm: Option<&mut MixDomResident>) -> (u8, f64, bool) {
+    md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
     let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
@@ -13477,6 +13569,15 @@ fn align_node_move(
             history, cur_ll, rs, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
             q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
+    // CO-3: a summed-out chain diverts to the anc-reconcile fold (same rewind_hr + densities as MixDom).
+    if let Some(so) = so_arm {
+        let (hr, acc) = summed_out_realign_fold(
+            history, cur_ll, so, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -13710,7 +13811,7 @@ fn align_subtree_move(
     // §A2 INC-1b: Some ⇒ a CAT chain — divert to `cat_realign_fold`.  None ⇒ base fold ⇒ byte-identical.
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
-    md_arm: Option<&mut MixDomResident>) -> (u8, f64, bool) {
+    md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
     if leaves.len() < 2 {
@@ -13795,6 +13896,28 @@ fn align_subtree_move(
             history, cur_ll, rs, child, history_prime, log_proposal_ratio,
             sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
             q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_SUBTREE, hr, acc);
+    }
+    // CO-3: a summed-out chain diverts to the anc-reconcile fold.  rewind_hr = log_proposal_ratio + the §X3
+    // env-coord Hastings (folded FIRST, same as the MixDom/base arms below — bit-load-bearing add order).
+    if let Some(so) = so_arm {
+        let mut rewind_hr = log_proposal_ratio;
+        if local_envelope {
+            let log_env_fwd = uniform_admissible_log_env_coords_prob(&guide_msa_shared, &region, box_cols.as_ref());
+            let msa_prime = {
+                let r = canonical_root(&history_prime.tree);
+                let d = directed_topology(&history_prime.tree, r);
+                let p = postorder(&history_prime.tree, r);
+                build_msa(&history_prime, r, &d, &p)
+            };
+            let log_env_rev = uniform_admissible_log_env_coords_prob(&msa_prime, &region, box_cols.as_ref());
+            rewind_hr += log_env_rev - log_env_fwd;
+        }
+        let (hr, acc) = summed_out_realign_fold(
+            history, cur_ll, so, child, history_prime, rewind_hr,
+            sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
         );
         return (MT_ALIGN_SUBTREE, hr, acc);
     }
@@ -21250,15 +21373,14 @@ impl EngineState {
         }
         if summed_out.is_some() {
             // CO-3 summed-out-MSA (withAncestralSeqs) OWNS BOTH factors — the target is `ell(h,anc)`, NOT base
-            // TKF92.  Topology is refused v1 (the reconcile is align-only, like MixDom); indel_off / mixfrag /
-            // base-indel-sampling refused (it owns indel); sub.mix trivial (single-class — the pinned-minus-free
-            // density is class-summed-exact, a mixture is deferred-by-name).  Align moves (alignBranch/Node/
-            // Subtree) are wired via the reconcile fold in Inc-2b-2 — until then they are refused here too.
+            // TKF92.  ALLOWS alignment moves (alignBranch/Node/Subtree, via the summed_out_realign_fold anc-
+            // reconcile — the MixDom pattern); TOPOLOGY is refused v1 (the reconcile is align-only); indel_off /
+            // mixfrag / base-indel-sampling refused (it owns indel); sub.mix trivial (single-class — the
+            // pinned-minus-free density is class-summed-exact, a mixture is deferred-by-name).
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
-                "engine: CO-3 summed-out-MSA topology is deferred-by-name; align moves are wired in Inc-2b-2. Use treeScale/branchSlide + resampleAncestral (op-108 MH)."
+                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
+                "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral."
             );
             assert!(sub.mix.is_trivial(), "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).");
             assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.");
@@ -23065,7 +23187,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -23073,6 +23195,9 @@ impl EngineState {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
+            if let Some(so) = summed_out.as_mut() {
+                return align_branch_move_summed_out(history, cur_ll, &mut child, so, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, &indel_factor, band_width);
+            }
             if let Some(md) = mixdom_term.as_mut() {
                 return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, &indel_factor, band_width);
             }
@@ -23094,7 +23219,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut());
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
