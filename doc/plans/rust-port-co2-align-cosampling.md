@@ -37,9 +37,19 @@ Reusable machinery (engine.rs line refs as of HEAD c515e16c):
   priorTerms [gy94Term], reattachAttach 'likelihood' β, UNGAPPED codon fixtures (dodge the gapped-codon
   realign crash [[codon-alignment-rewind-bug]]). Asserts mt/acc mismatch 0, maxHR 0, pwMismatch 0 (final MSA).
 
+## STATUS (2026-10-20)
+- **(a) MutSel — SHIPPED** (commit 695d0edc). §A0-MutSel-c 3/3 = 0.00e+0 (reattach+alignBranch+fitnessSlide).
+- **(b) branch-ω — SHIPPED** (commit 344cd767). §A0-BranchOmega-C 3/3 = 0.00e+0 (alignBranch+alignNode+
+  alignSubtree ALL fire on ungapped codon + ω-slides; per-branch SubFactor::BranchOmega target). Byte-neutral
+  (70 align gates stay 0.00e+0).
+- **(c) RASER — REMAINING** (the dual-obs-table; the hardest). Full plan in §(c) below. After RASER, run the
+  full engine-logsub-parity backstop on the MutSel+branch-ω+RASER batch.
+- DEFERRED-BY-NAME across all three: the opt-in non-MTM topology movers under --bl-prior-rate (the Class-E
+  owner-const-before-bl #83 ordering, shared with trait × bl-prior #101); Mode-2 dated-topology.
+
 ## Per-owner implementation (do in this order — easiest first)
 
-### (a) MutSel — DIRECT transfer (easiest; prop_q already done)
+### (a) MutSel — DIRECT transfer (easiest; prop_q already done) — SHIPPED 695d0edc
 Panic: :20759-20771. Already done: prop_q (:22324 has mutsel), scorer_q/pi (:20947-48), resident q_res =
 `ms.build_q(fitness,kappa)` (:20886-87), rebuilt on fitnessSlide arm 63 / kappaSlide arm 64.
 **Two gaps:** (1) use_fast_logsub (:18545 + :18734): add `&& mutsel.is_none()`. (2) Class-E: fold
