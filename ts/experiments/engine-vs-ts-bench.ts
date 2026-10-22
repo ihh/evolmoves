@@ -1,13 +1,22 @@
 /**
- * P2 perf benchmark — the Rust engine chain (`engine_move_chain`, whole chain = ONE WASM crossing) vs
- * the TS reference `runMCMC` (per-move JS orchestration + per-kernel WASM crossings), on the full mixed
- * move set (align + topology + likelihood attach + NNI/NNIA + treeScale/branchSlide + indel slides).
+ * P2 perf benchmark — THREE-WAY (TS reference vs Rust-via-WASM vs the native Rust binary), on the full
+ * mixed move set (align + topology + likelihood attach + NNI/NNIA + treeScale/branchSlide + indel slides).
  * The P2 thesis: moving the ENGINE (not just kernels) into Rust wins by crossing the boundary once/chain.
  *
- * Run (CPU-ISOLATED — nothing else on the box, per the timed-A/B discipline):
+ * Two framings, each internally fair (same fixture + model within a framing), clearly separated:
+ *   Part A — IN-PROCESS ENGINE (pure kernel, no process startup), protGtr model, N iters in one call:
+ *            TS `runMCMC` (per-move JS + per-kernel WASM crossings)  vs  Rust `engine_move_chain` (WASM,
+ *            whole chain = ONE crossing).  → "the engine kernel is X× faster" (the headline wasm-vs-TS).
+ *   Part B — CLI END-TO-END (includes process startup + I/O — the real user-facing cost), built-in `lg`
+ *            model, same fixtures written to Stockholm, each CLI spawned:
+ *            `tsx ts/cli/evolmoves.ts mcmc` (TS CLI)  vs  `evolmoves mcmc` (native binary).
+ *            → "the binary is Y× faster end-to-end" (binary-vs-TS; native's ~0 startup is a real win).
+ *
+ * Run (CPU-ISOLATED — nothing else on the box, per the timed-A/B discipline; build the native binary first
+ * with `cargo build --release --features cli`, else Part B is skipped):
  *   npx tsx ts/experiments/engine-vs-ts-bench.ts
- * Measured 2026-09-25 (this box): protein-6 6.5×, protein-8 4.1× (median of 5, N=500).  Excluded from
- * jest (not a *.test.ts) + tsc (ts/experiments is tsconfig-excluded).  Diagnostic, not a gate.
+ * Measured 2026-09-25 (Part A, this box): protein-6 6.5×, protein-8 4.1× (median of 5, N=500).  Excluded
+ * from jest (not a *.test.ts) + tsc (ts/experiments is tsconfig-excluded).  Diagnostic, not a gate.
  */
 import '../wasm/node-preload'; // FIRST — WASM loadable under ESM on Node
 import { runMCMC } from '../mcmc-runner';
@@ -18,6 +27,10 @@ import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { indelRatesPrior } from '../substmodels/indel-rates';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const INDEL: TKF92IndelParams = { lambda: 0.08, mu: 0.1, r: 0.4 };
 const protAlpha: Alphabet = 'ACDEFGHIKLMNPQRSTVWY'.split('');
@@ -27,15 +40,27 @@ function protGtr(): DenseRateMatrix {
   m.setNegativeDiagonal();
   return m;
 }
-function gappedProt(): History {
-  return parseTreeAndMSA('(((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,((D:0.5,E:0.6)Q:0.4,F:0.8)V:0.4)R;', new Map([
-    ['A', 'MKV-LSTIC'], ['B', 'M-VALSTIC'], ['C', 'MKVALST-C'], ['D', 'MKVAL-TIC'], ['E', '-KVALSTIC'], ['F', 'MKVA-STIC'],
-  ]), protAlpha).history;
+
+// Shared fixtures (newick + rows) so Part A (parse → History, in-process) and Part B (write → Stockholm,
+// spawn the CLIs) run the SAME tree + alignment.
+type Fixture = { name: string; newick: string; rows: [string, string][] };
+const FIXTURES: Fixture[] = [
+  {
+    name: 'protein-6',
+    newick: '(((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,((D:0.5,E:0.6)Q:0.4,F:0.8)V:0.4)R;',
+    rows: [['A', 'MKV-LSTIC'], ['B', 'M-VALSTIC'], ['C', 'MKVALST-C'], ['D', 'MKVAL-TIC'], ['E', '-KVALSTIC'], ['F', 'MKVA-STIC']],
+  },
+  {
+    name: 'protein-8',
+    newick: '((((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,(D:0.7,E:0.55)W:0.5)X:0.3,((F:0.5,G:0.6)Q:0.4,H:0.8)V:0.4)R;',
+    rows: [['A', 'MKV-LSTIC'], ['B', 'M-VALSTIC'], ['C', 'MKVALST-C'], ['D', 'MKVAL-TIC'], ['E', '-KVALSTIC'], ['F', 'MKVA-STIC'], ['G', 'MKVALSTIC'], ['H', 'MK-ALSTIC']],
+  },
+];
+function fixtureHistory(f: Fixture): History {
+  return parseTreeAndMSA(f.newick, new Map(f.rows), protAlpha).history;
 }
-function gappedProt8(): History {
-  return parseTreeAndMSA('((((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,(D:0.7,E:0.55)W:0.5)X:0.3,((F:0.5,G:0.6)Q:0.4,H:0.8)V:0.4)R;', new Map([
-    ['A', 'MKV-LSTIC'], ['B', 'M-VALSTIC'], ['C', 'MKVALST-C'], ['D', 'MKVAL-TIC'], ['E', '-KVALSTIC'], ['F', 'MKVA-STIC'], ['G', 'MKVALSTIC'], ['H', 'MK-ALSTIC'],
-  ]), protAlpha).history;
+function fixtureStockholm(f: Fixture): string {
+  return `# STOCKHOLM 1.0\n#=GF NH ${f.newick}\n${f.rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`;
 }
 function serializeHistory(h: History): string {
   const edges: number[][] = []; const branchLength: [number, number, number][] = []; const pairwise: { lo: number; hi: number; pairs: number[][] }[] = [];
@@ -51,6 +76,8 @@ function qFlatAndPi(m: DenseRateMatrix): { q: Float64Array; pi: Float64Array } {
 }
 
 const mod = getWasmModuleSync() as unknown as { engine_move_chain: (...a: unknown[]) => string };
+const NATIVE_BIN = join(__dirname, '..', '..', 'rust', 'target', 'release', 'evolmoves');
+const TS_CLI = join(__dirname, '..', 'cli', 'evolmoves.ts');
 
 async function tsChain(h0: History, rm: DenseRateMatrix, seed: number, N: number): Promise<void> {
   await runMCMC(h0, {
@@ -74,17 +101,42 @@ async function median(fn: () => Promise<void> | void, reps: number): Promise<num
 }
 
 async function main() {
-  const cases: Array<[string, () => History, () => DenseRateMatrix]> = [
-    ['protein-6', gappedProt, protGtr], ['protein-8', gappedProt8, protGtr],
-  ];
   const N = 500, REPS = 5, SEED = 12345;
-  for (const [name, mkH, mkRm] of cases) {
-    const h0 = mkH(), rm = mkRm();
+
+  // ── Part A: in-process engine (wasm-Rust vs TS runMCMC), protGtr model.
+  // eslint-disable-next-line no-console
+  console.log(`=== Part A — IN-PROCESS engine (N=${N}, median of ${REPS}, protGtr): TS runMCMC vs Rust-via-WASM ===`);
+  for (const f of FIXTURES) {
+    const h0 = fixtureHistory(f), rm = protGtr();
     await tsChain(h0, rm, SEED, 50); rustChain(h0, rm, SEED, 50); // warm-up
     const tTs = await median(() => tsChain(h0, rm, SEED, N), REPS);
     const tRs = await median(() => { rustChain(h0, rm, SEED, N); }, REPS);
     // eslint-disable-next-line no-console
-    console.log(`[${name}] N=${N}  TS runMCMC=${tTs.toFixed(1)}ms (${(tTs / N).toFixed(3)} ms/it)  Rust engine=${tRs.toFixed(1)}ms (${(tRs / N).toFixed(3)} ms/it)  speedup=${(tTs / tRs).toFixed(2)}x`);
+    console.log(`[${f.name}] TS=${tTs.toFixed(1)}ms (${(tTs / N).toFixed(3)} ms/it)  wasm-Rust=${tRs.toFixed(1)}ms (${(tRs / N).toFixed(3)} ms/it)  wasm speedup=${(tTs / tRs).toFixed(2)}x`);
+  }
+
+  // ── Part B: CLI end-to-end (native binary vs TS CLI), built-in lg model, spawned (incl process startup).
+  if (!existsSync(NATIVE_BIN)) {
+    // eslint-disable-next-line no-console
+    console.log(`=== Part B — SKIPPED: native binary not built (cargo build --release --features cli) ===`);
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'evm-bench-'));
+  const CLI_N = N, CLI_REPS = 3;
+  // eslint-disable-next-line no-console
+  console.log(`=== Part B — CLI END-TO-END (N=${CLI_N}, median of ${CLI_REPS}, -m lg, incl startup): TS CLI vs native binary ===`);
+  for (const f of FIXTURES) {
+    const sto = join(dir, `${f.name}.sto`);
+    writeFileSync(sto, fixtureStockholm(f));
+    const tsArgs = ['tsx', TS_CLI, 'mcmc', '-i', sto, '-m', 'lg', '-n', String(CLI_N), '--seed', String(SEED), '-o', join(dir, `${f.name}.ts.out`)];
+    const binArgs = ['mcmc', '-i', sto, '-m', 'lg', '-n', String(CLI_N), '--seed', String(SEED), '-o', join(dir, `${f.name}.bin.out`)];
+    const spawnTs = () => { execFileSync('npx', tsArgs, { stdio: 'ignore', cwd: join(__dirname, '..', '..') }); };
+    const spawnBin = () => { execFileSync(NATIVE_BIN, binArgs, { stdio: 'ignore', cwd: join(__dirname, '..', '..') }); };
+    spawnTs(); spawnBin(); // warm-up (filesystem/compile cache)
+    const tTs = await median(spawnTs, CLI_REPS);
+    const tBin = await median(spawnBin, CLI_REPS);
+    // eslint-disable-next-line no-console
+    console.log(`[${f.name}] TS CLI=${tTs.toFixed(0)}ms  native binary=${tBin.toFixed(0)}ms  binary speedup=${(tTs / tBin).toFixed(2)}x (end-to-end, incl startup)`);
   }
 }
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -31,6 +31,10 @@ use nalgebra::{DMatrix, DVector};
 /// One-time reversible eigendecomposition of a rate matrix `Q` (reversible
 /// w.r.t. equilibrium `π`), so `exp(Q·t)` at MANY branch lengths amortises the
 /// O(n³) factorisation instead of re-running Padé scaling-and-squaring per `t`.
+/// `Clone` is an O(n²) copy of the eigendecomposition (`u`,`lambda`,`d_*`) — far
+/// cheaper than the O(n³) `symmetric_eigen` in [`ReversibleExp::new`], so the
+/// per-run [`reversible_exp_cached`] memo hands out clones of a cached decomposition.
+#[derive(Clone)]
 pub struct ReversibleExp {
     d_half: Vec<Real>,     // √π_i
     d_inv_half: Vec<Real>, // 1/√π_i
@@ -176,6 +180,61 @@ impl ReversibleExp {
     pub fn size(&self) -> usize {
         self.n
     }
+}
+
+// ── INC-O2a: per-run cache of the reversible eigendecomposition ─────────────────────────────────────
+// The engine's hot peels (`column_log_prob_probspace` + the probspace/blocky variants) rebuild a fresh
+// `ReversibleExp` for the SAME generator on EVERY peel (the eigensolve is once-per-peel, but a fixed-Q
+// chain runs thousands of peels on one Q).  This thread-local memo keys a small LRU on the EXACT bits of
+// (q_row, pi) — a LOSSLESS key (no 64-bit digest, so no false collision ⇒ a changed generator is always a
+// MISS → rebuild, matching the [[checkpoint-resume-safety-class]] lossless-key discipline).  A hit returns a
+// CLONE of the cached decomposition (O(n²)) instead of re-running `symmetric_eigen` (O(n³)); `exp_at(t)` is
+// still called per-branch afterwards, so the ExecMode-gated detgemm matmul runs unchanged ⇒ BIT-IDENTICAL
+// (0.00e+0) by construction.  The §27c reversibility assert in `new` runs on a MISS (a non-reversible Q has
+// distinct bits from any cached reversible Q, so it never hits ⇒ its assert always fires).  Single-threaded
+// per chain; bounded ⇒ no unbounded growth; a stale entry can only be returned for a BIT-IDENTICAL (q,pi)
+// (which rebuilds to the identical decomposition anyway), so it is a pure, reproducibility-safe memo.
+const REV_EXP_CACHE_CAP: usize = 8;
+thread_local! {
+    // (q_row, pi, decomposition).  Keys are the STORED copies (made once per distinct generator on insert);
+    // lookups compare the caller's slices against them BIT-for-bit WITHOUT allocating a per-call key — the
+    // per-call `Vec<u64>` key of the first cut cost more (a ~420-elem heap alloc per peel at A=20) than the
+    // eigensolve it saved, regressing protein-8.
+    static REV_EXP_CACHE: std::cell::RefCell<Vec<(Vec<f64>, Vec<f64>, ReversibleExp)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Bit-for-bit f64 slice equality (NOT `==`, which collapses ±0 and fails on NaN) — the lossless match the
+/// cache keys on, so a changed generator (any differing bit) is always a MISS → rebuild.
+#[inline]
+fn f64_bits_eq(a: &[f64], b: &[f64]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// Return a reversible eigendecomposition of the row-major `n×n` generator `q_row` (equilibrium `pi`),
+/// reusing a cached decomposition when the EXACT (q_row, pi) bits recur (the common fixed-Q-chain case).
+/// A CLONE of the cached (or freshly built) [`ReversibleExp`]; use `.log_exp_at(t)` / `.exp_at(t)` as before.
+pub fn reversible_exp_cached(q_row: &[f64], n: usize, pi: &[f64]) -> ReversibleExp {
+    debug_assert_eq!(q_row.len(), n * n);
+    debug_assert_eq!(pi.len(), n);
+    REV_EXP_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        if let Some(idx) = cache.iter().position(|(kq, kpi, _)| f64_bits_eq(kq, q_row) && f64_bits_eq(kpi, pi)) {
+            // Hit: move-to-front (LRU) + return a clone (O(n²), vs the O(n³) eigensolve it skips).
+            let entry = cache.remove(idx);
+            let re = entry.2.clone();
+            cache.push(entry);
+            return re;
+        }
+        // Miss: build (the O(n³) eigensolve + the §27c reversibility assert), store (copy the key slices
+        // ONCE here, never per-call), return a clone.
+        let re = ReversibleExp::new(&DMatrix::from_row_slice(n, n, q_row), pi);
+        cache.push((q_row.to_vec(), pi.to_vec(), re.clone()));
+        if cache.len() > REV_EXP_CACHE_CAP {
+            cache.remove(0); // evict LRU (front)
+        }
+        re
+    })
 }
 
 #[cfg(test)]

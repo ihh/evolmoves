@@ -18,7 +18,7 @@ use crate::felsenstein_probspace::{
 use crate::envelope::{make_alignment_banded_envelope, make_minimal_realign_band, Envelope, LocalAlignmentEnvelope, StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::trace_diag::{mixed_adapt_scores, windowed_structure_ess, HistSig};
 use crate::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
-use crate::matexp::ReversibleExp;
+use crate::matexp::{ReversibleExp, reversible_exp_cached};
 use crate::rng::MersenneTwister;
 use crate::smide_probspace::{
     build_probspace_forward_matrix, build_probspace_forward_matrix_enveloped, ProbspaceForwardMatrix,
@@ -809,7 +809,7 @@ fn build_felsenstein_params(
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
     let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
-    let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
+    let rev = reversible_exp_cached(q_row_major, a, pi);
     let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
     for (&p, kids) in &dir.children {
         children_of[p as usize] = kids.clone();
@@ -915,7 +915,7 @@ fn build_felsenstein_params_mixture(
                     }
                     scaled[i * a + i] = diag;
                 }
-                Some(ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &scaled), pi))
+                Some(reversible_exp_cached(&scaled, a, pi))
             }
         })
         .collect();
@@ -1011,7 +1011,7 @@ fn build_felsenstein_params_profile_mixture(
     let post = postorder(&h.tree, root);
     let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
     let revs: Vec<ReversibleExp> = (0..c)
-        .map(|k| ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &class_q[k]), &class_pi[k]))
+        .map(|k| reversible_exp_cached(&class_q[k], a, &class_pi[k]))
         .collect();
     let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
     for (&p, kids) in &dir.children {
@@ -10027,7 +10027,7 @@ fn midpoint_seqm_edge_peel(
     let a = pi.len();
     let ell = *contracted.branch_length.get(&make_branch_key(l, n))?;
     // The two u-dependent half-edge log-transition matrices (l→m over u·ℓ, m→n over (1−u)·ℓ).
-    let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
+    let rev = reversible_exp_cached(q_row_major, a, pi);
     let half_l = flatten_amat(&rev.log_exp_at(u * ell), a); // l-side propagation
     let half_n = flatten_amat(&rev.log_exp_at((1.0 - u) * ell), a); // n-side propagation
 
@@ -10173,7 +10173,7 @@ fn midpoint_seqm_edge_peel(
 fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64, mix: MixtureCfg) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let a = pi.len();
     let (mut log_sub, mut log_ins, mut log_del) = if mix.is_trivial() {
-        let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
+        let rev = reversible_exp_cached(q_row_major, a, pi);
         let le = rev.log_exp_at(ell); // ln(max(exp(Q·ell), 0)), A×A
         let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
         let mut log_sub = vec![0.0f64; a * a];
@@ -10248,7 +10248,7 @@ fn block_log_exp_at(blk: &MixtureBlock, q_row_major: &[f64], pi: &[f64], a: usiz
                 }
                 scaled[i * a + i] = diag;
             }
-            let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &scaled), pi);
+            let rev = reversible_exp_cached(&scaled, a, pi);
             let le = rev.log_exp_at(ell);
             let mut out = vec![0.0f64; a * a];
             for i in 0..a {
@@ -18370,7 +18370,7 @@ fn scaled_rev(q_row_major: &[f64], pi: &[f64], s: f64, a: usize) -> ReversibleEx
         }
         scaled[i * a + i] = diag;
     }
-    ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &scaled), pi)
+    reversible_exp_cached(&scaled, a, pi)
 }
 
 /// The per-class pendant/half branch matrix as a BLOCK-DIAGONAL `aug×aug` (row-major) LOG matrix:
@@ -18409,7 +18409,7 @@ fn mixture_logexp_blockdiag(revs: &[Option<ReversibleExp>], len: f64, block_a: u
 /// drift by a ULP).  The mixture path builds one `scaled_rev` per `Scaled` block (Invariant ⇒ None).
 fn build_scorer_revs(q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, a: usize) -> Vec<Option<ReversibleExp>> {
     if mix.is_trivial() {
-        vec![Some(ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi))]
+        vec![Some(reversible_exp_cached(q_row_major, a, pi))]
     } else {
         mix.blocks()
             .iter()
@@ -20105,7 +20105,7 @@ fn make_peeled_log_sub(h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, tabl
             static_sum += column_log_prob_probspace(&params, &branch, nodes, residues, root, &mut scratch);
         }
     }
-    let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q), pi);
+    let rev = reversible_exp_cached(q, a, pi);
     let log_pi: Vec<f64> = pi.iter().map(|&p| p.dln()).collect();
     PeeledLogSub { static_sum, dyn_cols, wu, wv, log_pi, rev, a }
 }
