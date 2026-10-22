@@ -327,13 +327,30 @@ pub fn column_log_profile_probspace_into(
 #[inline]
 fn dot_fast_reassoc(a: &[f64], b: &[f64]) -> f64 {
     use wide::f64x4;
-    let mut acc = f64x4::splat(0.0);
+    // TWO independent FMA accumulators (even/odd 4-lanes) to break the ~4-cycle FMA latency chain, +
+    // a contiguous `[f64;4]` load (check-free; lowers to one 256-bit move) rather than element-wise
+    // `new([x[0]..])`.  Still Throughput-only (reassociated + FMA).
+    let mut acc0 = f64x4::splat(0.0);
+    let mut acc1 = f64x4::splat(0.0);
     let mut ca = a.chunks_exact(4);
     let mut cb = b.chunks_exact(4);
-    for (x, y) in ca.by_ref().zip(cb.by_ref()) {
-        acc = f64x4::new([x[0], x[1], x[2], x[3]]).mul_add(f64x4::new([y[0], y[1], y[2], y[3]]), acc);
+    loop {
+        let (x0, y0) = match (ca.next(), cb.next()) {
+            (Some(x), Some(y)) => (x, y),
+            _ => break,
+        };
+        let ax0: &[f64; 4] = x0.try_into().unwrap();
+        let ay0: &[f64; 4] = y0.try_into().unwrap();
+        acc0 = f64x4::from(*ax0).mul_add(f64x4::from(*ay0), acc0);
+        let (x1, y1) = match (ca.next(), cb.next()) {
+            (Some(x), Some(y)) => (x, y),
+            _ => break,
+        };
+        let ax1: &[f64; 4] = x1.try_into().unwrap();
+        let ay1: &[f64; 4] = y1.try_into().unwrap();
+        acc1 = f64x4::from(*ax1).mul_add(f64x4::from(*ay1), acc1);
     }
-    let s = acc.to_array();
+    let s = (acc0 + acc1).to_array();
     let mut msg = (s[0] + s[1]) + (s[2] + s[3]);
     for (x, y) in ca.remainder().iter().zip(cb.remainder()) {
         msg += x * y;
