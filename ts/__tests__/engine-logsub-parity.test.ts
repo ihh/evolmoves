@@ -16,7 +16,7 @@ import { monophylyConstraintTerm } from '../timetree/monophyly';
 import { makeCarriedCLVScorer } from '../carried-clv';
 import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { DenseRateMatrix } from '../submat';
+import { DenseRateMatrix, RateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
 import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths, pruneGraftForward, pruneGraftAlignForward } from '../mcmc';
 import { DeleteBranch } from '../history';
@@ -51,7 +51,7 @@ import { orderingFromExtra } from '../indel-ordering';
 import { holmesRubinMixtureEStep, holmesRubinMixDomEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { buildRate4SiteConfig, rate4SitePosterior } from '../substmodels/rate4site';
-import { ancestralSequencesTerm, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND, drawAncestralSeqs } from '../ancestral-sampling';
+import { ancestralSequencesTerm } from '../ancestral-sampling';
 import { columnCRPCap2Prior } from '../cluster/column-crp';
 import { pairClusterId, pottsToSlot } from '../cluster/cluster-likelihood';
 import { setPairWasmDisabled } from '../wasm/felsenstein-paired-wasm';
@@ -155,7 +155,9 @@ function serializeHistory(h: History): string {
   return JSON.stringify({ edges, branch_length: branchLength, seq_len: seqLen, seqs, pairwise });
 }
 
-function qFlatAndPi(m: DenseRateMatrix): { q: Float64Array; pi: Float64Array } {
+// Accepts any RateMatrix — it reads only the interface methods getSize/getMatrix/getEqmProbs, so a
+// concrete DenseRateMatrix was never required (callers pass `base.sub`, typed RateMatrix).
+function qFlatAndPi(m: RateMatrix): { q: Float64Array; pi: Float64Array } {
   const A = m.getSize();
   const arr = m.getMatrix().toArray() as number[][];
   const q = new Float64Array(A * A);

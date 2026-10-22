@@ -16,7 +16,7 @@ import { GetPair, ColumnNodes } from '../msa';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { logHistoryRootPSWM } from '../felsenstein';
-import { makeBranchKey, parseBranch, GetTreeNodes, Node } from '../tree';
+import { makeBranchKey, parseBranch, GetTreeNodes, Node, BranchKey } from '../tree';
 import { TKF92JointPairHMM, TKF92Params } from '../tkf';
 import { AlignTraceback } from '../hmm';
 import { SampleMidpoint, __ALIGN_PSWM_DBG } from '../mcmc';
@@ -195,7 +195,7 @@ describe('#115: forEdge seqm == exact logHistoryRootPSWM even when max-id is an 
         ['A', 'ACDEFG'], ['B', 'AC-EFG'], ['C', 'A-DEFG'], ['D', 'ACDE-G'],
         ['E', 'ACDEF-'], ['F', 'A-DEFG'], ['G', '--DEF-'], ['I', '---EFG'],
       ]), protAlpha).history;
-    const nbrs = (v: Node, tree: Set<number>): Node[] => {
+    const nbrs = (v: Node, tree: Set<BranchKey>): Node[] => {
       const o: Node[] = [];
       for (const bk of tree) { const [a, b] = parseBranch(bk); if (a === v) o.push(b); else if (b === v) o.push(a); }
       return o;
