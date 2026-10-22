@@ -26416,6 +26416,33 @@ pub struct NativeRunConfig {
 // fields EXPLICITLY (the long-standing `beta_power: 1.0` pattern).  A NEW NRC field whose serde default differs
 // from its type default MUST be added to those sites.
 
+/// INC-O0b cross-engine trajectory digest (Phase-2 gate-opener).  Fold the per-move trajectory of a
+/// [`MoveChainOut`] into a deterministic, dependency-free 64-bit FNV-1a hex: for each move,
+/// `move_type` (1 byte) ‖ `log_hr.to_bits()` (8 LE bytes, so ±∞/NaN fold as fixed patterns — no float
+/// FORMATTING, unlike serde_json which maps non-finite → null) ‖ `accepted` (1 byte); then the 624-word
+/// MT state (4 LE bytes each) ‖ the MT index (`usize` as u64 LE).  Pure integer ops ⇒ NO libm, NO float
+/// arithmetic ⇒ bit-identical between the native binary and the wasm export BY CONSTRUCTION (both compile
+/// this one fn).  Diffing the two digests over a MATCHED config proves native == wasm per-move (the audit
+/// tier rests on this; today native == wasm is same-libm by construction but never tested).
+pub fn trajectory_fnv1a(out: &MoveChainOut) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a 64-bit offset basis
+    #[inline]
+    fn fold(h: &mut u64, b: u8) {
+        *h ^= b as u64;
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3); // FNV-1a 64-bit prime
+    }
+    for rec in &out.trace {
+        fold(&mut h, rec.move_type);
+        for b in rec.log_hr.to_bits().to_le_bytes() { fold(&mut h, b); }
+        fold(&mut h, rec.accepted as u8);
+    }
+    for w in &out.final_rng_state.0 {
+        for b in w.to_le_bytes() { fold(&mut h, b); }
+    }
+    for b in (out.final_rng_state.1 as u64).to_le_bytes() { fold(&mut h, b); }
+    format!("{h:016x}")
+}
+
 /// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
 /// of `run_mcmc_minimal*`).  Builds the SubModel (base `SubModel::none()` ⇔ no mixture, else the +Γ/+I wire),
 /// the GTR resident (if `cfg.gtr`), constructs `EngineState`, replays the `sampleInitial` rng-draw phase in
@@ -27466,6 +27493,17 @@ mod tests {
         }
         assert!(out_bl.trace.iter().map(|t| t.accepted).ne(out.trace.iter().map(|t| t.accepted)),
             "bl-prior should change the accept trajectory");
+
+        // INC-O0b: trajectory_fnv1a is a deterministic 16-hex digest of the WHOLE per-move trajectory +
+        // final MT state — reproducible across identical runs, and SENSITIVE to any trajectory change
+        // (the bl-prior run must digest differently).  The TS gate diffs the native-binary digest against
+        // the wasm engine_run_mcmc_native_trajectory_hash digest to prove native == wasm per-move.
+        let h1 = trajectory_fnv1a(&out);
+        let out2 = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
+        let h2 = trajectory_fnv1a(&out2);
+        assert_eq!(h1, h2, "trajectory digest must be reproducible across identical native runs");
+        assert_eq!(h1.len(), 16, "FNV-1a 64-bit digest is 16 hex chars");
+        assert_ne!(h1, trajectory_fnv1a(&out_bl), "digest must be sensitive to a trajectory change (bl-prior)");
     }
 
     /// The engine also SAMPLES the TKF92 indel parameters natively (`--sample-indel`): three

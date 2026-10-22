@@ -163,6 +163,14 @@ enum Cmd {
         /// With `--checkpoint`: write a snapshot every N iterations (0 = only at end).
         #[arg(long = "snapshot-interval", default_value_t = 0)]
         snapshot_interval: usize,
+        /// INC-O0b (Phase-2 gate): write a deterministic FNV-1a digest of the per-move trajectory
+        /// (each move's move_type || log_hr bits || accepted, folded in order, + the final MT stream
+        /// position) to this file.  The cross-engine gate diffs it against the wasm
+        /// engine_run_mcmc_native_trajectory_hash digest to PROVE native == wasm per-move (today
+        /// bit-identical by construction — same engine_move_chain_inner + detm/libm — but never tested).
+        /// Single-chain only; default-off ⇒ byte-neutral for every other run.
+        #[arg(long = "trajectory-hash")]
+        trajectory_hash: Option<String>,
         /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein) | a dense model .json
         /// FILE.  A built-in NAME uses the native convenience indel defaults (0.05/0.06/0.4); a dense FILE
         /// carries its own λ/μ/r.  If `--alphabet` is given AND `-m` is not a FILE, the MODELLESS path wins
@@ -2385,7 +2393,7 @@ fn dispatch(cli: Cli) {
             input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
             seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
             trace, thinning, burn_in,
-            checkpoint, resume, snapshot_interval,
+            checkpoint, resume, snapshot_interval, trajectory_hash,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             reattach_attach, reattach_attach_beta,
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
@@ -3914,6 +3922,13 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
             let resume_start_iter = cfg.resume_iter;
             let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
+            // INC-O0b cross-engine trajectory-hash gate: fold the per-move trace + final MT state into a
+            // deterministic FNV-1a digest (the SAME shared helper the wasm engine_run_mcmc_native_trajectory_hash
+            // export uses), so the gate can prove native == wasm per-move.  Default-off ⇒ byte-neutral.
+            if let Some(th_path) = &trajectory_hash {
+                let hex = evolmoves::engine::trajectory_fnv1a(&out);
+                fs::write(th_path, hex).unwrap_or_else(|e| die(format!("write {th_path}: {e}")));
+            }
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
             fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));

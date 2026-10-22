@@ -1726,6 +1726,26 @@ pub fn engine_run_mcmc_native(history_json: &str, q_row_major: &[f64], pi: &[f64
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
+/// INC-O0b cross-engine trajectory-hash gate: the `engine_run_mcmc_native` sibling that returns the
+/// deterministic per-move trajectory DIGEST (`trajectory_fnv1a`) instead of the full MoveChainOut JSON.
+/// Driven with the SAME (history_json, q, pi, config_json) the native binary's `--trajectory-hash` run
+/// used (native-cli-parity already proves that config match via byte-equal final Stockholm), its hex must
+/// equal the binary's — the shared `trajectory_fnv1a` is compiled to both targets, so a mismatch is a REAL
+/// native≠wasm per-move divergence, never a formatting artifact.
+#[wasm_bindgen]
+pub fn engine_run_mcmc_native_trajectory_hash(history_json: &str, q_row_major: &[f64], pi: &[f64], config_json: &str) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(e) => return format!("{{\"err\":\"history_json: {e}\"}}"),
+    };
+    let cfg = match serde_json::from_str::<crate::engine::NativeRunConfig>(config_json) {
+        Ok(c) => c,
+        Err(e) => return format!("{{\"err\":\"config_json: {e}\"}}"),
+    };
+    let out = crate::engine::run_mcmc_native(&d, q_row_major, pi, cfg);
+    crate::engine::trajectory_fnv1a(&out)
+}
+
 /// N7 (native-CLI, Mode-2): the warm-start Mode2Wire DERIVATION — build the Mode2Wire JSON from a warm-start
 /// `history_json` (HistoryData) + optional per-leaf decimal-year dates (`dates_json` = `[[node,date],…]`, "" ⇒
 /// contemporaneous).  `clock_mean`/`clock_sd`/`coalescent_ne` NaN ⇒ auto-fit (the TS `undefined` overrides).
