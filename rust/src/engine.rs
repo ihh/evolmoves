@@ -12944,6 +12944,56 @@ fn realign_prior_delta(
         - (engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_c)
 }
 
+/// INC-O1 item 8 (the align reconcile seam, step 1): the VERBATIM-shared forward prefix of all five
+/// `align_branch_move` variants (base / `_mixdom` / `_summed_out` / `_cat` / `_branchsite`) — byte-identical
+/// across them modulo the mixture-binding NAME (`sub.mix` / `mix` / `sub_snap.mix`, all the same `t_indel`).
+/// It does the 1-draw canonical branch pick, the forward SamplePaths, the forward over-length guard, and the
+/// branch delete; the variant-specific `align_nodes`-fwd / reverse-density / fold stays per-variant (that is
+/// where they legitimately diverge — base scores the proposal at `scorer_q`/`prop_table`, the others at
+/// `q`/`table`).  The rng draw order (branch pick → SamplePaths draws) is reproduced EXACTLY ⇒ bit-neutral.
+/// `None` ⇒ reject (empty tree OR over-length guard fired): the caller returns `(MT, −∞, false)` consuming
+/// no further draws (`child` is a per-move fork discarded on reject, so skipping the post-guard draws is
+/// rng-invariant — same note as the inline guards).
+struct AlignBranchPrefix {
+    bk: BranchKey,
+    u: Node,
+    v: Node,
+    psi_uv: Vec<u8>,
+    hm: History,
+    hx: History,
+    ell: f64,
+    guide_fwd: Option<Vec<[usize; 2]>>,
+    log_fwd: f64,
+}
+fn align_branch_prefix(
+    history: &History, child: &mut MersenneTwister,
+    lambda: f64, mu: f64, r_frag: f64, t_indel: f64,
+    proposal_seq_cap: f64, band_width: f64,
+) -> Option<AlignBranchPrefix> {
+    let branches = canonical_sorted_branches(history);
+    if branches.is_empty() {
+        return None; // empty tree ⇒ no-op (no child draws)
+    }
+    // Branch pick — 1 child draw, canonical-sorted (rng-stream-stable); u=lo (root/ancestor), v=hi.
+    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    let (u, v) = parse_branch(branches[idx]);
+    let bk = branches[idx];
+    // Forward SamplePaths on {(u,v)} rooted at u.
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, t_indel);
+    let psi_uv = fwd_paths[0].1.clone();
+    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
+    if proposal_seq_cap.is_finite()
+        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > proposal_seq_cap
+    {
+        return None;
+    }
+    // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).  §X1 DEG band center: fwd = the
+    // pre-delete (u,v) pairwise (u→v).
+    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
+    let (hm, hx, ell) = delete_branch(history, u, v);
+    Some(AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd })
+}
+
 fn align_branch_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     // `q`/`pi` = the resident generator (current ω/GTR) — scores the TARGET likelihood (`new_ll`),
@@ -12967,33 +13017,14 @@ fn align_branch_move(
     trait_ref: Option<&TraitModel>,
     branch_omega: Option<&BranchOmegaResident>) -> (u8, f64, bool) { // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     const MT_ALIGN_BRANCH: u8 = 5;
-    let branches = canonical_sorted_branches(history);
-    if branches.is_empty() {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false); // empty tree ⇒ no-op (no child draws)
-    }
-    // Branch pick — 1 child draw, canonical-sorted (rng-stream-stable); u=lo (root/ancestor), v=hi.
-    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
-    let (u, v) = parse_branch(branches[idx]);
-    let bk = branches[idx];
-    // Forward SamplePaths on {(u,v)} rooted at u.
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, sub.mix.t_indel);
-    let psi_uv = fwd_paths[0].1.clone();
-    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
-    // RNG-INVARIANT (also holds for align_node/align_subtree/prune_graft guards): early-return here
-    // skips the move's remaining CHILD-rng draws that TS would consume post-guard, but (1) `child` is
-    // a per-move FORK that is DISCARDED after the move (the chain rng advanced only by selectMove+fork),
-    // and (2) guard-fire forces logHR=−∞ ⇒ a GUARANTEED reject ⇒ state unchanged.  So the observable
-    // outcome (accepted, h_prime, cur_ll, chain-rng position) is identical to TS's caught reject.  If
-    // this move is ever un-forked (drawn from the chain rng directly), this early-return WOULD desync.
-    if caps.proposal_seq_cap.is_finite()
-        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
-    {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).
-    // §X1 DEG band center: fwd = the pre-delete (u,v) pairwise (u→v); rev = the just-sampled fwd path.
-    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
-    let (hm, hx, ell) = delete_branch(history, u, v);
+    // INC-O1 item 8: the shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
+    // rng-invariant (see `align_branch_prefix`).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub.mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
     // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).  Proposal density
     // uses the BASE generator (scorer_q) = TS's params.sub (see the fn-doc note).
     let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
@@ -13112,23 +13143,12 @@ fn align_branch_move_mixdom(
     band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
-    let branches = canonical_sorted_branches(history);
-    if branches.is_empty() {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
-    let (u, v) = parse_branch(branches[idx]);
-    let bk = branches[idx];
-    // Forward SamplePaths on {(u,v)} rooted at u — the align PROPOSAL's own path draw (base generator).
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, mix.t_indel);
-    let psi_uv = fwd_paths[0].1.clone();
-    if caps.proposal_seq_cap.is_finite()
-        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
-    {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
-    let (hm, hx, ell) = delete_branch(history, u, v);
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
     // AlignNodes fwd/rev — the DECOUPLED base generator (q/pi, trivial mix); scores the realign proposal.
     let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
     let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
@@ -13210,22 +13230,12 @@ fn align_branch_move_summed_out(
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
-    let branches = canonical_sorted_branches(history);
-    if branches.is_empty() {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
-    let (u, v) = parse_branch(branches[idx]);
-    let bk = branches[idx];
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, mix.t_indel);
-    let psi_uv = fwd_paths[0].1.clone();
-    if caps.proposal_seq_cap.is_finite()
-        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
-    {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
-    let (hm, hx, ell) = delete_branch(history, u, v);
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
     let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
     let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
     let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table, guide_rev.as_deref(), band_width, None, None);
@@ -13313,22 +13323,12 @@ fn align_branch_move_cat(
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
-    let branches = canonical_sorted_branches(history);
-    if branches.is_empty() {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
-    let (u, v) = parse_branch(branches[idx]);
-    let bk = branches[idx];
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, sub_snap.mix.t_indel);
-    let psi_uv = fwd_paths[0].1.clone();
-    if caps.proposal_seq_cap.is_finite()
-        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
-    {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
-    let (hm, hx, ell) = delete_branch(history, u, v);
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
     let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
     let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
     let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
@@ -13475,22 +13475,12 @@ fn align_branch_move_branchsite(
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
-    let branches = canonical_sorted_branches(history);
-    if branches.is_empty() {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
-    let (u, v) = parse_branch(branches[idx]);
-    let bk = branches[idx];
-    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, sub_snap.mix.t_indel);
-    let psi_uv = fwd_paths[0].1.clone();
-    if caps.proposal_seq_cap.is_finite()
-        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
-    {
-        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
-    }
-    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
-    let (hm, hx, ell) = delete_branch(history, u, v);
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
     let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
     let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
     let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
