@@ -61,6 +61,22 @@ const FIXTURES: Fixture[] = [
     rows: [['A', 'MKV-LSTIC'], ['B', 'M-VALSTIC'], ['C', 'MKVALST-C'], ['D', 'MKVAL-TIC'], ['E', '-KVALSTIC'], ['F', 'MKVA-STIC'], ['G', 'MKVALSTIC'], ['H', 'MK-ALSTIC']],
   },
 ];
+// A REALISTIC-length protein fixture: 8 taxa × `len`-residue ungapped MSA (so the O(A²) Felsenstein
+// peel + O(L²) align Forward actually DOMINATE per-iteration cost — the small len-9 fixtures above are
+// orchestration-bound, where kernel SIMD can't show).  Deterministic residues; same 8-taxon tree shape.
+function largeProteinFixture(len: number): Fixture {
+  const rows: [string, string][] = [];
+  for (let i = 0; i < 8; i++) {
+    let s = '';
+    for (let j = 0; j < len; j++) s += protAlpha[(i * 7 + j * 3 + ((i * j) % 5)) % 20];
+    rows.push([String.fromCharCode(65 + i), s]);
+  }
+  return {
+    name: `protein-8-len${len}`,
+    newick: '((((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,(D:0.7,E:0.55)W:0.5)X:0.3,((F:0.5,G:0.6)Q:0.4,H:0.8)V:0.4)R;',
+    rows,
+  };
+}
 function fixtureHistory(f: Fixture): History {
   return parseTreeAndMSA(f.newick, new Map(f.rows), protAlpha).history;
 }
@@ -154,6 +170,27 @@ async function main() {
     console.log(`[${f.name}] TS=${tTs.toFixed(1)}ms (${(tTs / N).toFixed(3)} ms/it)  wasm-Rust=${tRs.toFixed(1)}ms (${(tRs / N).toFixed(3)} ms/it)  wasm speedup=${(tTs / tRs).toFixed(2)}x`);
   }
   if (dumpDir) console.log(`(dumped identical-workload inputs to ${dumpDir} — run \`EVM_BENCH_DIR=${dumpDir} cargo bench --bench engine_external\` for native ms)`);
+
+  // ── Part A-large: REALISTIC-length protein (8 taxa × len-L).  At len-9 the engine is orchestration-bound,
+  // so the O(A²) peel + O(L²) Forward SIMD can't show; here they dominate.  wasm-only timing + dump (the TS
+  // runMCMC side is too slow at this length to time every rep); the native-vs-wasm ratio comes from the
+  // dumped-input engine_external bench.
+  const LARGE_N = Number(process.env.EVM_BENCH_LARGE_N ?? 150), LARGE_LEN = Number(process.env.EVM_BENCH_LARGE_LEN ?? 160);
+  for (const f of [largeProteinFixture(LARGE_LEN)]) {
+    const h0 = fixtureHistory(f), rm = protGtr();
+    if (dumpDir) {
+      const fd = join(dumpDir, f.name); mkdirSync(fd, { recursive: true });
+      const { q, pi } = qFlatAndPi(rm);
+      writeFileSync(join(fd, 'history.json'), serializeHistory(h0));
+      writeFileSync(join(fd, 'q.json'), JSON.stringify([...q]));
+      writeFileSync(join(fd, 'pi.json'), JSON.stringify([...pi]));
+      writeFileSync(join(fd, 'config.json'), rustConfig(SEED, LARGE_N));
+    }
+    rustChain(h0, rm, SEED, 20); // warm-up
+    const tRs = await median(() => { rustChain(h0, rm, SEED, LARGE_N); }, 3);
+    // eslint-disable-next-line no-console
+    console.log(`[${f.name}] wasm-Rust=${tRs.toFixed(1)}ms (${(tRs / LARGE_N).toFixed(3)} ms/it)  (TS side skipped — too slow at this length; native via engine_external on the dump)`);
+  }
 
   // ── Part B: CLI end-to-end (native binary vs TS CLI), built-in lg model, spawned (incl process startup).
   if (!existsSync(NATIVE_BIN)) {
