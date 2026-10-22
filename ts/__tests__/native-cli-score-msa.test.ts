@@ -18,7 +18,7 @@ const TS_CLI = resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const ready = existsSync(BIN);
 
 function runNative(args: string[]): { stdout: string; stderr: string; status: number } {
-  const r = spawnSync(BIN, args, { encoding: 'utf8' });
+  const r = spawnSync(BIN, ['--reproducible', ...args], { encoding: 'utf8' });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', status: r.status ?? -1 };
 }
 function runTS(args: string[]): { stdout: string; stderr: string; status: number } {

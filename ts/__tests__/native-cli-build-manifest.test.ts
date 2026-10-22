@@ -24,7 +24,7 @@ const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 
 function runNative(configPath: string): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync(NATIVE, ['__build-manifest', configPath], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
+  const r = spawnSync(NATIVE, ['--reproducible', '__build-manifest', configPath], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 function tmp(name: string, body: string): string {

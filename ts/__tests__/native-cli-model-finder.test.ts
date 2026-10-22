@@ -31,7 +31,7 @@ const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 
 function runNative(args: string[]): { stdout: string; stderr: string; status: number | null } {
-  const r = spawnSync(NATIVE, ['model-finder', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
+  const r = spawnSync(NATIVE, ['--reproducible', 'model-finder', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', status: r.status };
 }
 function runTS(args: string[]): { stdout: string; stderr: string; status: number | null } {

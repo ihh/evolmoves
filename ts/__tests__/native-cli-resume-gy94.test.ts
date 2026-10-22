@@ -16,7 +16,7 @@ import * as path from 'path';
 const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const ECM = path.join(__dirname, '__data__', 'ecm-rest.json');
-const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+const runNative = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
 
 const NWK = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
 const CODON_ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT', 'D CTTGGGAAACCAGAA'].join('\n');

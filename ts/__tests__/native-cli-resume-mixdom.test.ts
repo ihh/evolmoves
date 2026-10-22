@@ -15,7 +15,7 @@ import * as path from 'path';
 
 const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
-const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+const runNative = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
 
 const NWK = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
 // 4-taxon protein (PAML residues; gaps exercise the per-domain TKF92 indel) — the N9-mixdom fixture.

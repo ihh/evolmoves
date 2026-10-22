@@ -13,7 +13,7 @@ import * as path from 'path';
 
 const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
-const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
+const runNative = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
 
 const MODEL = {
   alphabet: 'ACGT',

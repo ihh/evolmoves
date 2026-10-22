@@ -96,7 +96,7 @@ const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa &&
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NEWICK}\n${ROWS.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69',
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69',
         '--iterations', String(c.n), '--seed', String(c.seed), ...BASE_FLAGS, ...c.flags]);
       const outNative = readFileSync(stoOut, 'utf8');
 

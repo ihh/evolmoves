@@ -24,7 +24,7 @@ function nativeParse(raw: Record<string, unknown>, command = 'mcmc'): unknown {
   const p = path.join(os.tmpdir(), `optspec-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
   fs.writeFileSync(p, JSON.stringify(raw));
   try {
-    const r = spawnSync(NATIVE, ['__parse-options', p, command], { encoding: 'utf-8', timeout: 60000 });
+    const r = spawnSync(NATIVE, ['--reproducible', '__parse-options', p, command], { encoding: 'utf-8', timeout: 60000 });
     if (r.status !== 0) throw new Error(`native __parse-options exit ${r.status}: ${r.stderr}`);
     return JSON.parse(r.stdout);
   } finally {

@@ -95,13 +95,18 @@ struct IndelSnapshot {
 #[derive(Parser)]
 #[command(name = "evolmoves", version, about = "EvolMoves native MCMC (native-CLI M0 slice)")]
 struct Cli {
-    /// Use the FAST native nalgebra matmul for exp(Q·t) instead of the default REPRODUCIBLE detgemm.
-    /// Reproducible mode (default) is bit-identical native⇔wasm — ledger-auditable — at zero cost for
-    /// protein/codon/mixture models (the matmul is a negligible run fraction); FAST is ~2.5× quicker only
-    /// on the 400-state TKF-DP pair peel but is NOT wasm-bit-reproducible (not ledger-auditable), exactly
-    /// like the GPU tier.  Use --fast only for heavy non-ledger runs.
+    /// DEPRECATED / now a NO-OP: the native CLI is FAST by default (see --reproducible).  Retained so
+    /// existing scripts/manifests carrying `--fast` still parse; it only errors if combined with
+    /// --reproducible/--ledger (contradictory).
     #[arg(long, global = true)]
     fast: bool,
+    /// Opt into the bit-identical, native⇔wasm-reproducible, LEDGER-AUDITABLE "Audit" numeric path (the
+    /// reproducible detgemm matmul + the strict-order scalar kernels) instead of the DEFAULT fast path.
+    /// The default (fast) reassociates / SIMD-vectorizes the hot kernels — same posterior (DB-correct) and
+    /// deterministic on a given binary, but NOT bit-identical across tiers/CPUs, like the GPU tier.  Use
+    /// --reproducible / --ledger for ledger submission or cross-tier audit (a niche but always-tested mode).
+    #[arg(long, visible_alias = "ledger", global = true)]
+    reproducible: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -2267,11 +2272,17 @@ fn main() {
 /// argv (recursion) — reusing the ENTIRE clap→config→run path, so a replayed manifest is bit-identical
 /// to a direct `mcmc` run with the same flags.
 fn dispatch(cli: Cli) {
-    // #133 ExecMode: --fast opts into the ledger-UNSAFE native nalgebra matmul for exp(Q·t); the default
-    // (reproducible detgemm) is bit-identical native⇔wasm.  Set BEFORE any engine run (covers launch re-entry).
-    if cli.fast {
-        evolmoves::detgemm::set_reproducible(false);
+    // ExecMode (INC-O2* Phase-2): the native CLI is FAST (ExecMode::Throughput) BY DEFAULT — the
+    // reassociated/SIMD hot kernels (up-down sweep, matmul); DB-correct + deterministic per-binary, but NOT
+    // cross-tier bit-identical.  `--reproducible`/`--ledger` opts into the bit-identical,
+    // native⇔wasm-reproducible, ledger-auditable Audit path.  Set BEFORE any engine run (covers launch
+    // re-entry).  The lib DEFAULT stays Audit, so wasm/TS + any non-CLI embedder are unaffected — only the
+    // binary flips here.
+    if cli.fast && cli.reproducible {
+        eprintln!("Error: --fast (now the default) and --reproducible/--ledger are contradictory.");
+        exit(1);
     }
+    evolmoves::detgemm::set_reproducible(cli.reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
     match cli.cmd {
         Cmd::Launch { manifest } => {
             // Build the native mcmc flag set from clap, then reconstruct + replay the mcmc invocation.

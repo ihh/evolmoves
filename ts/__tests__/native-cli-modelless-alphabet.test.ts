@@ -16,7 +16,7 @@ const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 
-const runNative = (args: string[]) => spawnSync(NATIVE, ['mcmc', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
+const runNative = (args: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
 const runTS = (args: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
 
 // A rooted-binary (degree-2-root) tree so the modelless path also exercises suppressDegree2.

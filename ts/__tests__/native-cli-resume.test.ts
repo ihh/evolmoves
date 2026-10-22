@@ -53,9 +53,9 @@ const CASES: { name: string; model: string; newick: string; rows: [string, strin
       const resumed = join(dir, 'resumed.sto');
       const ckpt = join(dir, 'ckpt.json');
       const base = ['mcmc', '--input', stoIn, '-m', c.model, '--seed', String(c.seed)];
-      execFileSync(BIN, [...base, '-o', straight, '-n', String(c.n)]);
-      execFileSync(BIN, [...base, '-o', join(dir, 'half.sto'), '-n', String(half), '--checkpoint', ckpt]);
-      execFileSync(BIN, [...base, '-o', resumed, '-n', String(c.n - half), '--resume', ckpt]);
+      execFileSync(BIN, ['--reproducible', ...base, '-o', straight, '-n', String(c.n)]);
+      execFileSync(BIN, ['--reproducible', ...base, '-o', join(dir, 'half.sto'), '-n', String(half), '--checkpoint', ckpt]);
+      execFileSync(BIN, ['--reproducible', ...base, '-o', resumed, '-n', String(c.n - half), '--resume', ckpt]);
       expect(readFileSync(resumed, 'utf8')).toBe(readFileSync(straight, 'utf8'));
       expect(readFileSync(straight, 'utf8')).toContain('# STOCKHOLM 1.0');
     });
@@ -66,7 +66,7 @@ const CASES: { name: string; model: string; newick: string; rows: [string, strin
     let failed = false;
     let stderr = '';
     try {
-      execFileSync(BIN, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      execFileSync(BIN, ['--reproducible', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     } catch (e) {
       failed = true;
       stderr = String((e as { stderr?: Buffer }).stderr ?? '');
@@ -88,7 +88,7 @@ const CASES: { name: string; model: string; newick: string; rows: [string, strin
     expectExit1([...base, '-o', join(dir, 'o2.sto'), '-n', '10', '--resume', corrupt], /corrupt snapshot/i);
     // fingerprint mismatch: checkpoint at seed 7, resume with seed 999
     const ckpt = join(dir, 'ck.json');
-    execFileSync(BIN, [...base, '-o', join(dir, 'h.sto'), '-n', '10', '--checkpoint', ckpt]);
+    execFileSync(BIN, ['--reproducible', ...base, '-o', join(dir, 'h.sto'), '-n', '10', '--checkpoint', ckpt]);
     expectExit1(['mcmc', '--input', stoIn, '-m', c.model, '--seed', '999', '-o', join(dir, 'o3.sto'), '-n', '10', '--resume', ckpt], /fingerprint mismatch/i);
     // a still-refused family is rejected (--mixfrag owns the indel factor incompatibly; --gamma/--gtr/--sample-cat/
     // --time-tree etc. are now I3b-resumable, so this must pick one of the genuinely-deferred families).

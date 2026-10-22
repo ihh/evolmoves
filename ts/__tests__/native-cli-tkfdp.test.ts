@@ -19,7 +19,7 @@ const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const MODEL = path.join(__dirname, '__data__', 'lg-c10.json');
-const runNative = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+const runNative = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
 const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 360000, cwd: REPO });
 
 // A PROPER aligned MSA: NAMED internal nodes (X/Y/Z) + their `*`-placeholder rows aligned to the leaf columns
@@ -70,12 +70,13 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(MODEL);
       const nOut = path.join(dir, `n-${tag}.sto`); const tOut = path.join(dir, `t-${tag}.sto`);
       const nTr = path.join(dir, `n-${tag}.trace`); const tTr = path.join(dir, `t-${tag}.trace`);
       const common = (o: string, tr: string) => ['--input', stoIn, '-m', MODEL, '--seed', '42', '--iterations', '30', '--trace', tr, '--thinning', '1', '-o', o, ...v.flags];
-      // LEDGER BIT-IDENTITY (#132/#133): native runs in the DEFAULT reproducible ExecMode (detgemm), so the
-      // 400-state TKF-DP pair peel's exp(Q·t) is bit-identical to TS (TS routes exp through the SAME detgemm
-      // wasm handle).  We therefore assert the per-iteration trace logL matches TS EXACTLY (0.00e+0) — the
-      // real native⇔wasm/TS ledger-audit claim — not merely within a tolerance.  (The native --fast / nalgebra
-      // path is ~2.5× quicker on this 400-state peel but is the ledger-UNSAFE mode, like the GPU tier: it drifts
-      // ~2.84e-14 from the detgemm reference.  This gate guards the ledger mode, so it does NOT pass --fast.
+      // LEDGER BIT-IDENTITY (#132/#133): every native spawn here runs with --reproducible (prepended below),
+      // i.e. the ledger/Audit ExecMode (detgemm; INC-O2* made the CLI FAST by default, so this is now an
+      // explicit opt-in, no longer the default), so the 400-state TKF-DP pair peel's exp(Q·t) is bit-identical
+      // to TS (TS routes exp through the SAME detgemm wasm handle).  We therefore assert the per-iteration
+      // trace logL matches TS EXACTLY (0.00e+0) — the real native⇔wasm/TS ledger-audit claim — not merely
+      // within a tolerance.  (The native fast default / nalgebra path is ~2.5× quicker on this 400-state peel
+      // but is the ledger-UNSAFE mode, like the GPU tier: it drifts ~2.84e-14 from the detgemm reference.
       // The reproducible 30-iter native run is ~200 s, inside the 300 s spawn timeout.)
       const n = runNative(common(nOut, nTr));
       const t = runTS(common(tOut, tTr));

@@ -122,7 +122,7 @@ const ready = !!(mod?.engine_run_mcmc_native_trajectory_hash && mod.engine_parse
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${cse.newick}\n${body}\n//\n`);
 
       // (1) Native binary → write the trajectory digest.
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
         '--iterations', String(cse.n), '--seed', String(cse.seed), ...nativeFlags(cse), '--trajectory-hash', hashFile]);
       const nativeHex = readFileSync(hashFile, 'utf8').trim();
       expect(nativeHex).toMatch(/^[0-9a-f]{16}$/);

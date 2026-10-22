@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-10-21)
+## Current state (last updated 2026-10-22)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 345 suites, ~5 min; the native-CLI closeout added ~6 `native-cli-*.test.ts` suites on top of the origin/main merge; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -530,6 +530,43 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   ts|rust` DB-backend switch) is DEFERRED dependency-correctly to just-before-INC-O3 (INC-O1/O2 stay 0.00e+0 ⇒
   bit-identity still carries DB). NEXT: INC-O1 bit-neutral dedup/refactor (MoveCtx / SubOwner enum / the align
   reconcile seam [5 align_branch_move variants] / term-op dedup) — each a backstop-gated 0.00e+0 refactor.
+
+### Rust-port Phase 2 — INC-O1 (dedup) + INC-O2a–d (perf) + CLI fast-default flip SHIPPED (2026-10-22)
+- Plan `doc/plans/rust-port-optimization-phase.md`; memory [[rust-port-phase2-inc-o0]]. The post-INC-O0 perf
+  passes, each backstop-gated (the bit-neutral ones re-prove engine-logsub-parity 1012/1012 at **exactly
+  0.00e+0**; the CLI flip re-proves every `native-cli-*.test.ts` byte-identity gate via `--reproducible`).
+- **INC-O1** (`119313ec`/`0de710fd`, bit-neutral dedup): the 5 `align_branch_move` variants
+  (base/mixdom/summed-out/cat/branchsite) share an extracted `align_branch_core` (verbatim prefix +
+  AlignNodes/reverse-density/install); + branch-wide typecheck/lint hygiene. 0.00e+0 by construction.
+- **INC-O2 perf (callgrind-guided — `updown_column_probspace_into`, the inside+outside up-down sweep, is
+  ~80% of a likelihood-attach reattach move; op-counting was ~100× off ⇒ use callgrind):** **O2a** (`2d427f3e`)
+  per-run cache of the reversible eigendecomposition (bit-identical; ~6-7% native). **O2b** (`a29bae8d`) hoist
+  the base-history `logLHHistory` out of the reattach K-try loop (bit-identical; ~flat — the whole-tree peel
+  is a small slice). **★ O2d (`0de94cab`) — the big BIT-NEUTRAL win: reattach EDGE-PEEL REUSE.**
+  `midpoint_seqm_edge_peel`'s per-column `by_content` up-down sweep is invariant across a reattach direction's
+  K tries (the forward-split varies only in the fraction u → cheap half-matrices; the reverse-density call is
+  base-only), so it is built ONCE per direction and reused — an `Option<EdgePeelByContent>`
+  (`FxHashMap<Vec<(Node,u8)>,(Vec<f64>,Vec<f64>)>`) build-on-first-use cache threaded fwd+rev through
+  `midpoint_seqm_edge_peel`/`split_and_align`/`log_split_and_align_prob`/`prune_graft_align_forward`; the
+  reattach + dated K-loops declare one cell pair per direction, EVERY other caller (align_node/subtree, pg/nni,
+  BMTR per-candidate, test) passes a fresh `&mut None` ⇒ byte-identical (-t "(D3)" 18 + "BMTR" 33 + "§29" 147
+  all maxHRΔ=0.00e+0). **reattach move 2.18×, mixed chain 1.76×, ALL TIERS** (Audit default unchanged ⇒
+  wasm/browser/TS benefit too, not just `--fast`). **O2c** (`87b73226`/`c1d12bb3`) a `--fast`-ONLY
+  `wide::f64x4` dual-accumulator contiguous-load dot for the residual up-down-sweep mat-vecs
+  (`dot_fast_reassoc`, gated `!ExecMode::is_audit()`; Audit/wasm keep the scalar loop ⇒ bit-identical); stacks
+  ~1.2-1.3× on the reattach move over the O2d baseline.
+- **★ CLI fast-default flip (#154, 2026-10-22, Ian-directed):** the native binary now runs **FAST
+  (ExecMode::Throughput) BY DEFAULT** — the reassociated/SIMD hot kernels; DB-correct + deterministic
+  per-binary, but NOT cross-tier bit-identical (the GPU-tier posture). **`--reproducible` / `--ledger`** opts
+  into the bit-identical, native⇔wasm-reproducible, ledger-auditable **Audit** path (`main.rs dispatch()`:
+  `detgemm::set_reproducible(cli.reproducible)`; `--fast` is a deprecated parse-only no-op that errors ONLY if
+  combined with `--reproducible`; **NO env var** — Ian rejected it). **The lib DEFAULT stays Audit** ⇒ wasm/TS
+  + every non-CLI embedder are byte-identical exactly as before (only the `[[bin]]` flips — `main.rs` is the
+  sole `set_reproducible` caller, and it is cli-feature-gated). Every `native-cli-*.test.ts` byte-identity gate
+  now spawns the binary with **`--reproducible` prepended** (44 suites), so the ledger-audit tier is ALWAYS
+  TESTED (Ian: "ledger mode always accessible + always tested, but a niche use case"). Gate: the full native-cli
+  suite green byte-identical via `--reproducible` (e.g. the 400-state TKF-DP peel: `output==true
+  maxLogLΔ=0.00e+0`).
 
 ### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–19 (COMPLETE) SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
 - Plan/live tracker: `doc/plans/rust-port-mode2.md` (19-increment dependency-ordered); memory
@@ -2392,7 +2429,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  TS remains the definitive reference; native-STYLE perf is Phase 2. |
+| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 

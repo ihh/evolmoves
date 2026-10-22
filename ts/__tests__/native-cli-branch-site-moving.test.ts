@@ -22,7 +22,7 @@ import * as path from 'path';
 const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const ECM = path.join(__dirname, '__data__', 'ecm-rest.json');
-const run = (a: string[]) => spawnSync(NATIVE, ['mcmc', ...a], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+const run = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
 // Ungapped sense-codon MSA (4 taxa × 5 codons) — the engine-logsub GY94_CASES codon-4 fixture.
 const NEWICK = '((A:0.11,B:0.22):0.15,(C:0.33,D:0.44):0.25);';
 const ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT', 'D CTTGGGAAACCAGAA'];

@@ -219,7 +219,7 @@ describe('N3/N9: native evolmoves binary == via-wasm run_mcmc_minimal pipeline (
         if (cse.invariable) wArgs.push('--invariable');
         if (cse.gtr) { wArgs.push('--gtr'); if (cse.gtrExchW) wArgs.push('--weight-gtr-exch', String(cse.gtrExchW)); }
         if (cse.raser) { wArgs.push('--sample-raser'); if (cse.raserSampleAlpha) wArgs.push('--sample-raser-alpha'); }
-        execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
+        execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', cse.model,
           '--iterations', String(cse.n), '--seed', String(cse.seed), ...wArgs]);
         const outNative = readFileSync(stoOut, 'utf8');
 
@@ -323,7 +323,7 @@ describe('N-stripmeta: native binary strips [&…] newick metadata (bracketed tr
       const dir = mkdtempSync(join(tmpdir(), `evm-strip-${tag}-`));
       const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${body}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', '40', '--seed', '12321']);
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', '40', '--seed', '12321']);
       return readFileSync(stoOut, 'utf8');
     };
     test('bracketed-tree Stockholm runs byte-for-byte identically to the bracket-free tree', () => {
@@ -360,7 +360,7 @@ describe('N-trace (I1-WIRE): native --trace TSV == engine thinned recording', ()
         // Explicit move weights so the native defaults (scale=2/slide=3/…) match the reference cfg (all 1);
         // the flag→cfg mapping is scale→tree_scale, slide→branch_slide, branch→align_branch, node→align_node,
         // align→align_subtree, spr→prune_graft, spra-pendant-mtm→reattach_mtm.
-        execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', String(c.n), '--seed', String(c.seed),
+        execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', String(c.n), '--seed', String(c.seed),
           '--trace', tracePath, '--thinning', String(c.thin), '--burn-in', String(c.burn),
           '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '1', '--weight-align', '1', '--weight-spr', '1', '--weight-spra-pendant-mtm', '1', '--class-weight-topology', '1']);
         const nativeTrace = readFileSync(tracePath, 'utf8');
@@ -427,7 +427,7 @@ describe('N9-codon: native -m ecm-rest.json --sample-gy-omega == via-wasm engine
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0',
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-gy-omega']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -493,7 +493,7 @@ describe('N9-codon-mutsel: native -m ecm-rest.json --sample-mutsel == via-wasm e
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0',
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-mutsel']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -563,7 +563,7 @@ describe('N9-codon-site-omega: native -m ecm-rest.json --sample-site-omega == vi
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0',
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-site-omega']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -633,7 +633,7 @@ describe('N9-codon-mutsel-sites: native -m ecm-rest.json --sample-mutsel-sites 2
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0',
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--sample-mutsel-sites', '2']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -704,7 +704,7 @@ describe('N9-codon-branch-omega: native -m ecm-rest.json --branch-omega A,B == v
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0',
         '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0', '--branch-omega', 'A,B']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -776,7 +776,7 @@ describe('N9-codon-branch-site-omega: native -m ecm-rest.json --branch-site-omeg
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${codonRows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', ecmPath, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--branch-site-omega', 'A,B']);
       const outNative = readFileSync(stoOut, 'utf8');
 
@@ -845,7 +845,7 @@ describe('N9-partition: native -m jc69 --partition codon == via-wasm engine_run_
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--partition', 'codon']);
       const outNative = readFileSync(stoOut, 'utf8');
 
@@ -909,7 +909,7 @@ describe('N9-cat: native -m lg --sample-cat == via-wasm engine_run_mcmc_native',
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0', '--sample-cat']);
       const outNative = readFileSync(stoOut, 'utf8');
 
@@ -981,7 +981,7 @@ describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engin
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', lgc10Path, '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', lgc10Path, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0',
         '--sample-cmixture', '--weight-cmixture-weights', '1', '--weight-cmixture-profiles', '1']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -1085,7 +1085,7 @@ describe('N9-electric-monk-GAPPED: native --electric-monk gaps-as-missing == TS 
         const dir = mkdtempSync(join(tmpdir(), 'evm-emg-'));
         const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto');
         writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${c.newick}\n${c.rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-        execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', c.model, '--iterations', String(c.n), '--seed', String(c.seed),
+        execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', c.model, '--iterations', String(c.n), '--seed', String(c.seed),
           '--weight-scale', '1', '--weight-slide', '1', '--weight-spr', '1', '--class-weight-topology', '1', '--electric-monk']);
         const outNative = readFileSync(stoOut, 'utf8');
 
@@ -1109,7 +1109,7 @@ describe('N9-electric-monk-GAPPED: native --electric-monk gaps-as-missing == TS 
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ((A:0.5,B:0.6)P:0.4,(C:0.7,D:0.8)Q:0.3)R;\nA ACG-T\nB A-GT\nC ACGT-\nD -CGTA\n//\n`);
       let failed = false, stderr = '';
       try {
-        execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', '10', '--seed', '1', '--electric-monk'], { stdio: ['ignore', 'ignore', 'pipe'] });
+        execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'jc69', '--iterations', '10', '--seed', '1', '--electric-monk'], { stdio: ['ignore', 'ignore', 'pipe'] });
       } catch (e) { failed = true; stderr = String((e as { stderr?: Buffer }).stderr ?? ''); }
       expect(failed).toBe(true);                        // non-zero exit
       expect(stderr.toLowerCase()).toContain('rectangular'); // clean precondition message
@@ -1141,7 +1141,7 @@ describe('N9-mixfrag: native -m lg --mixfrag == via-wasm engine_run_mcmc_native'
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '1', '--weight-align', '1',
         '--weight-spra-pendant-mtm', '1', '--class-weight-topology', '1', '--mixfrag']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -1225,7 +1225,7 @@ describe('N9-mixdom: native -m lg --mixdom / --sample-mixdom == via-wasm engine_
       const stoIn = join(dir, 'in.sto');
       const stoOut = join(dir, 'out.sto');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([nm, s]) => `${nm} ${s}`).join('\n')}\n//\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(n), '--seed', String(seed),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(n), '--seed', String(seed),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '1', '--weight-node', '0', '--weight-align', '0',
         '--weight-spra-pendant-mtm', '0', flag]);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -1272,7 +1272,7 @@ describe('N9-trait: native --trait-ctmc --trait-data == via-wasm engine_run_mcmc
       const stoIn = join(dir, 'in.sto'), stoOut = join(dir, 'out.sto'), tsv = join(dir, 'demes.tsv');
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
       writeFileSync(tsv, `# taxon\tdeme\n${rows.map(([n]) => `${n}\t${demeOf[n]}`).join('\n')}\n`);
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', 'lg', '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0',
         '--weight-spra-pendant-mtm', '0', '--trait-ctmc', STATES.join(','), '--trait-data', tsv, '--trait-bssvs']);
       const outNative = readFileSync(stoOut, 'utf8');
@@ -1344,7 +1344,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--time-tree', '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
@@ -1392,7 +1392,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--yule', '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
@@ -1443,7 +1443,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--birth-death', '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
@@ -1493,7 +1493,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--growth-coalescent-exp', '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
@@ -1541,7 +1541,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--growth-coalescent-logistic', '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const histJson = mod!.engine_parse_tree_and_msa!(newick, JSON.stringify(rows), JSON.stringify(PAML_AA), '-');
@@ -1595,7 +1595,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--time-tree', '--dates', datesPath, '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         // Reference node ids via the SAME parser the binary uses; dates via TS parseSamplingDate (the authority).
@@ -1652,7 +1652,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--fbd', '--dates', datesPath, '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -1712,7 +1712,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -1771,7 +1771,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -1830,7 +1830,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -1889,7 +1889,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -1952,7 +1952,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -2020,7 +2020,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -2085,7 +2085,7 @@ describe('N9-mode2: native --time-tree == via-wasm engine_run_mcmc_native', () =
           '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0', '--weight-node', '0',
           '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0'];
         if (strict) args.push('--strict-clock');
-        execFileSync(BIN, args);
+        execFileSync(BIN, ['--reproducible', ...args]);
         const outNative = readFileSync(stoOut, 'utf8');
 
         const nameToNode = parseTreeAndMSA(newick, new Map(rows), PAML_AA).history.nodeName.nameToNode;
@@ -2156,7 +2156,7 @@ describe('N-marginal-likelihood: native subcommand == wasm stepping-stone (engin
       const dir = mkdtempSync(join(tmpdir(), 'evm-ml-'));
       const sto = join(dir, 'ml.sto');
       writeFileSync(sto, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
-      const native = JSON.parse(execFileSync(BIN, ['marginal-likelihood', '-i', sto, '-m', 'jc69',
+      const native = JSON.parse(execFileSync(BIN, ['--reproducible', 'marginal-likelihood', '-i', sto, '-m', 'jc69',
         '--mcmc-k', String(K), '--mcmc-alpha', String(ALPHA), '--iters-per-rung', String(ITERS),
         '--burnin-per-rung', String(BURN), '--thinning', String(THIN), '--seed', String(SEED),
         '--bootstrap', String(BOOT), '--bl-prior-rate', String(BL), '-q'], { encoding: 'utf8' })) as {
@@ -2210,13 +2210,13 @@ describe('N-beta-power: native `mcmc --beta-power` flag (validation + non-vacuit
       const out = join(dir, `o${beta ?? 'def'}.sto`);
       const args = ['mcmc', '--input', join(dir, 'in.sto'), '-o', out, '-m', 'jc69', '--iterations', '60', '--seed', String(seed)];
       if (beta !== null) args.push('--beta-power', beta);
-      execFileSync(BIN, args);
+      execFileSync(BIN, ['--reproducible', ...args]);
       return readFileSync(out, 'utf8');
     };
     test('--beta-power 1.5 is rejected (exit 1, [0,1] message)', () => {
       const [, p] = mkIn();
       let err: unknown;
-      try { execFileSync(BIN, ['mcmc', '--input', p, '-o', join(tmpdir(), 'x.sto'), '-m', 'jc69', '--iterations', '10', '--beta-power', '1.5'], { encoding: 'utf8', stdio: 'pipe' }); }
+      try { execFileSync(BIN, ['--reproducible', 'mcmc', '--input', p, '-o', join(tmpdir(), 'x.sto'), '-m', 'jc69', '--iterations', '10', '--beta-power', '1.5'], { encoding: 'utf8', stdio: 'pipe' }); }
       catch (e) { err = e; }
       expect(err).toBeDefined();
       const msg = String((err as { stderr?: Buffer }).stderr ?? (err as Error).message);
@@ -2258,7 +2258,7 @@ describe('N-loadmodel-dense: native `mcmc -m <dense.json>` == wasm engine_run_mc
       const stoIn = join(dir, 'in.sto'); writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
       const stoOut = join(dir, 'out.sto');
       // --- native binary: default move weights (no --weight flags), the dense model file ---
-      execFileSync(BIN, ['mcmc', '--input', stoIn, '-o', stoOut, '-m', mj, '--iterations', String(N), '--seed', String(SEED), '--class-weight-topology', '1']);
+      execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', mj, '--iterations', String(N), '--seed', String(SEED), '--class-weight-topology', '1']);
       const outNative = readFileSync(stoOut, 'utf8');
       // --- reference: TS loadModel(dense.json) → rescaled Q/π + λ/μ/r; the SAME engine via wasm ---
       const { params } = loadModel(mj);

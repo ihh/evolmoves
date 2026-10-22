@@ -18,7 +18,7 @@ const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 
-function runNative(args: string[]) { return spawnSync(NATIVE, args, { encoding: 'utf-8', timeout: 120000, cwd: REPO }); }
+function runNative(args: string[]) { return spawnSync(NATIVE, ['--reproducible', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO }); }
 function runTS(args: string[]) { return spawnSync('npx', ['tsx', CLI, 'mcmc', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO }); }
 function tmp(name: string, body: string): string {
   const p = path.join(os.tmpdir(), `vc-${name}-${Date.now()}-${Math.random().toString(36).slice(2)}`);

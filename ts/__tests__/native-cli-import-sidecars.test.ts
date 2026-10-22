@@ -19,7 +19,7 @@ const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const CORPUS = path.join(REPO, 'doc', 'examples', 'beast');
 
 function runNative(args: string[]) {
-  return spawnSync(NATIVE, args, { encoding: 'utf-8', timeout: 120000, cwd: REPO });
+  return spawnSync(NATIVE, ['--reproducible', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
 }
 function runTS(args: string[]) {
   return spawnSync('npx', ['tsx', CLI, 'import', ...args], { encoding: 'utf-8', timeout: 120000, cwd: REPO });
