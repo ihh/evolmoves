@@ -11661,6 +11661,23 @@ fn k_star(b: usize) -> usize {
 /// lift sums STRIP the single pendant lift (destLiftSum = logProbSampledPathsPrime − L_mx, srcLiftSum
 /// = logProbSampledPaths − L_jx), and the align densities are non-zero.
 #[allow(clippy::too_many_arguments)]
+/// The reattach WEIGHT's base-history target `logLHHistory` (= `makeTargetLogLikelihood(params,config)(h)`):
+/// the tempered whole-tree substitution peel + indel + trait.  A pure, rng-free function of the base
+/// history + fixed params — IDENTICAL across all K length-tries of a direction — so it is hoisted OUT of
+/// the per-try loop by the callers (port of TS `pruneGraftAlignForward`'s `precomputedLogLHistory`, consumed
+/// at ts/mcmc.ts:2669; the runner hoists it via `memoBaseLL`).  INC-O2b: computed ONCE per direction instead
+/// of per-try (was 7 full peels / reattach move, only 2 distinct).  Bit-neutral — the value is byte-identical
+/// to the former per-try recompute (same `log_sub_history_mix`), only the COUNT changes.
+#[inline]
+fn history_weight_target(
+    h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>,
+) -> f64 {
+    temper_logsub(log_sub_history_mix(h, q, pi, mix, table), mix.t_sub)
+        + indel_factor.log_indel(h)
+        + trait_ref.map_or(0.0, |tm| trait_log_likelihood(h, tm))
+}
+
 fn prune_graft_align_forward(
     rng: &mut MersenneTwister,
     i: Node, j: Node, x: Node, l: Node, n: Node,
@@ -11697,6 +11714,10 @@ fn prune_graft_align_forward(
     minimal_realign_envelope: bool,
     flank_erode: usize,
     trait_ref: Option<&TraitModel>,
+    // INC-O2b: the base-history target `logLHHistory`, computed ONCE per direction by the caller (port of
+    // TS `precomputedLogLHistory`) instead of a full whole-tree peel per length-try.  Must equal
+    // `history_weight_target(history, q, pi, mix, table, indel_factor, trait_ref)` — bit-neutral (same value).
+    base_log_lh_history: f64,
 ) -> PgaBreakdown {
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
@@ -11861,9 +11882,15 @@ fn prune_graft_align_forward(
         Some(sc) => temper_logsub(sc.score_external_hprime(&h_prime, m, l, n), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
         None => temper_logsub(log_sub_history_mix(&h_prime, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
     };
-    let log_lh_history =
-        temper_logsub(log_sub_history_mix(history, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(history)
-            + trait_ref.map_or(0.0, |tm| trait_log_likelihood(history, tm));
+    // INC-O2b: the caller passes `base_log_lh_history` (= history_weight_target(history, …)), hoisted once
+    // per direction (was a full whole-tree peel here on EVERY length-try).  debug_assert pins the bit-identity
+    // in debug builds (any drift = a canary the caller's hoist diverged from the per-try value).
+    debug_assert_eq!(
+        base_log_lh_history.to_bits(),
+        history_weight_target(history, q, pi, mix, table, indel_factor, trait_ref).to_bits(),
+        "base_log_lh_history must equal history_weight_target(history, …) exactly"
+    );
+    let log_lh_history = base_log_lh_history;
     let valid = log_prob_split.is_finite() && log_prob_sampled_paths.is_finite();
 
     PgaBreakdown {
@@ -11988,7 +12015,9 @@ pub fn engine_prune_graft_align_forward(
 ) -> String {
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 }, f64::INFINITY, false, 0, None);
+    let idf = IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 };
+    let bllh = history_weight_target(&h, q, pi, MixtureCfg::trivial(), &ObsTable::default(), &idf, None);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &idf, f64::INFINITY, false, 0, None, bllh);
     pga_breakdown_json(&bd)
 }
 
@@ -19117,6 +19146,9 @@ fn reattach_mtm_move(
         if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
 
     // ── K forward trials: undated wrapper (l_lm + logNormal-multiplier pendant) → realign forward.
+    // INC-O2b: the base-history weight target is invariant across the K tries → hoist it (one whole-tree
+    // peel instead of K).
+    let base_llh_fwd = history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
         let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
@@ -19127,7 +19159,7 @@ fn reattach_mtm_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_fwd);
         let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
@@ -19180,6 +19212,8 @@ fn reattach_mtm_move(
     // Reverse scorer: same gate, but the (j,x) prune is on h_prime (j is now the split node m, degree-3).
     let rev_scorer: Option<CarriedClvScorer> =
         if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
+    // INC-O2b: the reverse base is h_prime, invariant across the (K−1) reverse tries → hoist its weight target.
+    let base_llh_rev = history_weight_target(&h_prime, q, pi, sub.mix, table, indel_factor, trait_ref);
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let len_ln_r = *h_prime.branch_length.get(&make_branch_key(lr, nr)).unwrap();
@@ -19190,7 +19224,7 @@ fn reattach_mtm_move(
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_rev);
         let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
@@ -19341,7 +19375,10 @@ fn batch_reattach_move(
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
         let bd = if realign {
-            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, use_edge_peel, table, None, indel_factor, band_width, false, 0, trait_ref)
+            // INC-O2b: BMTR's do_candidate is called per-candidate over a per-direction `base`; the base
+            // weight target is computed inline here (bit-identical, no regression vs the former per-call peel).
+            // Hoisting it per-direction for BMTR is a follow-up (BMTR is not the measured default bottleneck).
+            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, use_edge_peel, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(base, q, pi, sub.mix, table, indel_factor, trait_ref))
         } else {
             prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
         };
@@ -19529,11 +19566,13 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     };
     // (4) K forward trials via the dated wrapper.
     let prior_hist = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), &base, &history.tree);
+    // INC-O2b: hoist the dated-forward base weight target (invariant across the K dated tries).
+    let base_llh_fwd = history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     let mut fwd_extras: Vec<(FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
         let (l_lm, l_mx, l_mn, l_ik, log_q, log_q_tilde, nt, nr) = dated_wrapper(&base.node_times, &base.clock_rates, base.clock_log_mean, base.clock_log_sd, i, j, k, x, l, n, child);
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)), indel_factor, band_width, false, 0, trait_ref);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)), indel_factor, band_width, false, 0, trait_ref, base_llh_fwd);
         let prior_prime = if bd.valid {
             let mut cm = base.clone();
             cm.node_times = nt.clone();
@@ -19602,10 +19641,12 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     prior_hp.node_times = new_times.clone();
     prior_hp.clock_rates = new_rates.clone();
     let prior_hist_hp = mode2_log_prior_onto(param_prior_const + log_bl_prior(&h_prime, bl_rate), &prior_hp, &h_prime.tree);
+    // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).
+    let base_llh_rev = history_weight_target(&h_prime, q, pi, sub.mix, table, indel_factor, trait_ref);
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let (l_lm_r, l_mx_r, l_mn_r, l_ik_r, log_q_r, log_q_tilde_r, ntr, nrr) = dated_wrapper(&new_times, &new_rates, base.clock_log_mean, base.clock_log_sd, ir, j, kr, x, lr, nr, child);
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)), indel_factor, band_width, false, 0, trait_ref);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)), indel_factor, band_width, false, 0, trait_ref, base_llh_rev);
         let prior_prime_r = if bd_r.valid {
             let mut cm = base.clone();
             cm.node_times = ntr;
@@ -19818,7 +19859,7 @@ fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref))
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
@@ -19907,7 +19948,7 @@ fn prune_graft_align_move(
     //    useFastLogSub off ⇒ exact peel (scorer None, use_edge_peel false); minimalRealignEnvelope threaded,
     //    flank_erode 0 (TS SPRA never threads minimalEnvFlankErode).
     let bd = if use_realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref))
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
@@ -19976,7 +20017,7 @@ fn slide_node_move(
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown — slideNodeAlign (realign, full envelope, no downgrade / minimal-env) vs slideNode.
     let bd = if realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, false, 0, trait_ref)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref))
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
