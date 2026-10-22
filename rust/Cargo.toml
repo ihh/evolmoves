@@ -57,7 +57,10 @@ bytemuck  = { version = "1.18", features = ["derive"], optional = true }
 clap      = { version = "4", features = ["derive"], optional = true }
 
 [dev-dependencies]
-# criterion held off until benchmark task; getting kernels parity-tested first.
+# Phase-2 perf-regression harness (optimization-phase plan, infra-prereq #5): criterion micro/macro
+# benches of the hot engine path, so INC-O2/O3 optimizations have a committed before/after baseline.
+# `default-features = false` drops criterion's plotters/rayon deps (we don't need HTML plots in CI).
+criterion = { version = "0.5", default-features = false }
 
 [profile.release]
 opt-level = 3
@@ -81,3 +84,12 @@ required-features = ["gpu"]
 name = "evolmoves"
 path = "src/main.rs"
 required-features = ["cli"]
+
+# Phase-2 engine-chain perf macro-bench (optimization-phase infra-prereq #5).  Run CPU-ISOLATED:
+#   cargo bench --bench engine_chain -- --save-baseline p2-pre     (capture the pre-optimization baseline)
+#   cargo bench --bench engine_chain -- --baseline p2-pre          (compare an INC-O2/O3 change against it)
+# NOT a CI gate (shared-runner timing is too noisy for an absolute-threshold gate); it is the local
+# before/after measurement the perf increments quote.  harness=false ⇒ criterion owns main().
+[[bench]]
+name = "engine_chain"
+harness = false
