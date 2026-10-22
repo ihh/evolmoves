@@ -109,6 +109,9 @@ fn prune_column_probspace_into(
     leaf_residues: &[(Node, u8)],
     scratch: &mut FelsensteinProbspaceScratch,
 ) {
+    // INC-O2c `--fast`: route the per-symbol block reduction through the reassociated f64x4 FMA dot
+    // (one atomic read per column, negligible).  Audit/ledger default keeps the scalar loop ⇒ bit-identical.
+    let throughput = !crate::exec_mode::mode().is_audit();
     let a = params.alphabet_size;
     debug_assert_eq!(a, branch.alphabet_size);
     debug_assert_eq!(params.block_size, branch.block_size);
@@ -182,10 +185,16 @@ fn prune_column_probspace_into(
                 let b = s / bs;
                 let block_start = b * bs;
                 let row_base = b * bs * bs + (s - block_start) * bs;
-                let mut msg = 0.0f64;
-                for k in 0..bs {
-                    msg += mat[row_base + k] * scratch.clv[child_base + block_start + k];
-                }
+                let clv_off = child_base + block_start;
+                let msg = if throughput {
+                    dot_fast_reassoc(&mat[row_base..row_base + bs], &scratch.clv[clv_off..clv_off + bs])
+                } else {
+                    let mut m = 0.0f64;
+                    for k in 0..bs {
+                        m += mat[row_base + k] * scratch.clv[clv_off + k];
+                    }
+                    m
+                };
                 scratch.clv[node_base + s] *= msg;
             }
         }
@@ -309,16 +318,43 @@ pub fn column_log_profile_probspace_into(
 /// block(s)} mat[row(s)+k]·vec[block_start(s)+k]`.  Mirrors the TS `pullUpProb`
 /// and the inside prune's inner reduction (block-restricted mul-add, NO
 /// transcendentals).  `mat` is a child's exp'd block-packed transition matrix.
-fn pull_up_prob_into(mat: &[f64], vec: &[f64], a: usize, bs: usize, out: &mut [f64]) {
+/// Throughput-mode reassociated `f64x4` FMA dot — the shared `--fast` block-reduction primitive for the
+/// up-down sweep (the callgrind-measured ~80% of the reattach move).  NOT bit-identical to the strict
+/// left-to-right scalar sum (4-lane partials + FMA reorder rounding), so it is selected ONLY under
+/// [`ExecMode::Throughput`] (`--fast`), NEVER on Audit/ledger (which keeps the scalar loop ⇒
+/// engine-logsub-parity + native⇔wasm stay exactly 0.00e+0).  `wide::f64x4` lowers to AVX natively; the
+/// browser/wasm tier stays Audit (needs simd128 to vectorize) ⇒ this is a native-CLI throughput lever.
+#[inline]
+fn dot_fast_reassoc(a: &[f64], b: &[f64]) -> f64 {
+    use wide::f64x4;
+    let mut acc = f64x4::splat(0.0);
+    let mut ca = a.chunks_exact(4);
+    let mut cb = b.chunks_exact(4);
+    for (x, y) in ca.by_ref().zip(cb.by_ref()) {
+        acc = f64x4::new([x[0], x[1], x[2], x[3]]).mul_add(f64x4::new([y[0], y[1], y[2], y[3]]), acc);
+    }
+    let s = acc.to_array();
+    let mut msg = (s[0] + s[1]) + (s[2] + s[3]);
+    for (x, y) in ca.remainder().iter().zip(cb.remainder()) {
+        msg += x * y;
+    }
+    msg
+}
+
+fn pull_up_prob_into(mat: &[f64], vec: &[f64], a: usize, bs: usize, out: &mut [f64], throughput: bool) {
     for s in 0..a {
         let b = s / bs;
         let block_start = b * bs;
         let row_base = b * bs * bs + (s - block_start) * bs;
-        let mut msg = 0.0f64;
-        for k in 0..bs {
-            msg += mat[row_base + k] * vec[block_start + k];
-        }
-        out[s] = msg;
+        out[s] = if throughput {
+            dot_fast_reassoc(&mat[row_base..row_base + bs], &vec[block_start..block_start + bs])
+        } else {
+            let mut msg = 0.0f64;
+            for k in 0..bs {
+                msg += mat[row_base + k] * vec[block_start + k];
+            }
+            msg
+        };
     }
 }
 
@@ -399,6 +435,10 @@ pub fn updown_column_probspace_into(
 ) {
     let a = params.alphabet_size;
     let bs = params.block_size;
+    // INC-O2c `--fast`: the up-down sweep is callgrind-measured ~80% of a reattach move; its inside prune
+    // (self-gates) + the outside `pull_up_prob_into` mat-vecs route through the f64x4 FMA dot under
+    // Throughput.  One atomic read per sweep.  Audit/ledger default keeps scalar ⇒ bit-identical.
+    let throughput = !crate::exec_mode::mode().is_audit();
 
     // --- INSIDE pass (the shared prune): fills scratch.inside.clv / log_scale. ---
     prune_column_probspace_into(params, branch, column_nodes, leaf_residues, &mut scratch.inside);
@@ -447,7 +487,7 @@ pub fn updown_column_probspace_into(
         for &c in children {
             let cbase = (c as usize) * a;
             let mat = &branch.per_child[c as usize];
-            pull_up_prob_into(mat, &clv[cbase..cbase + a], a, bs, &mut childup[cbase..cbase + a]);
+            pull_up_prob_into(mat, &clv[cbase..cbase + a], a, bs, &mut childup[cbase..cbase + a], throughput);
             childup_scale[c as usize] = clv_scale[c as usize];
         }
         for &c in children {
@@ -474,7 +514,7 @@ pub fn updown_column_probspace_into(
             restatp_scale[c as usize] = scale;
             // A_out[c] = pullUp(edge p→c, restAtP[c]) — for the recursion below c.
             let mat = &branch.per_child[c as usize];
-            pull_up_prob_into(mat, acc, a, bs, outp);
+            pull_up_prob_into(mat, acc, a, bs, outp, throughput);
             let out_scale = scale + rescale_prob(outp);
             for s in 0..a {
                 aout[cbase + s] = outp[s];
