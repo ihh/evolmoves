@@ -30,7 +30,7 @@ import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,14 +132,28 @@ async function main() {
   // ── Part A: in-process engine (wasm-Rust vs TS runMCMC), protGtr model.
   // eslint-disable-next-line no-console
   console.log(`=== Part A — IN-PROCESS engine (N=${N}, median of ${REPS}, protGtr): TS runMCMC vs Rust-via-WASM ===`);
+  // EVM_BENCH_DUMP=<dir>: also write the EXACT (history, q, pi, config) JSON per fixture, so the native
+  // criterion bench (`EVM_BENCH_DIR=<dir> cargo bench --bench engine_external`) can run run_mcmc_native on
+  // BYTE-IDENTICAL inputs — the clean head-to-head native-vs-wasm (same deterministic trajectory, O0b-proven,
+  // so the time gap is PURE codegen).  Printed so you can point the native bench at it.
+  const dumpDir = process.env.EVM_BENCH_DUMP;
   for (const f of FIXTURES) {
     const h0 = fixtureHistory(f), rm = protGtr();
+    if (dumpDir) {
+      const fd = join(dumpDir, f.name); mkdirSync(fd, { recursive: true });
+      const { q, pi } = qFlatAndPi(rm);
+      writeFileSync(join(fd, 'history.json'), serializeHistory(h0));
+      writeFileSync(join(fd, 'q.json'), JSON.stringify([...q]));
+      writeFileSync(join(fd, 'pi.json'), JSON.stringify([...pi]));
+      writeFileSync(join(fd, 'config.json'), rustConfig(SEED, N));
+    }
     await tsChain(h0, rm, SEED, 50); rustChain(h0, rm, SEED, 50); // warm-up
     const tTs = await median(() => tsChain(h0, rm, SEED, N), REPS);
     const tRs = await median(() => { rustChain(h0, rm, SEED, N); }, REPS);
     // eslint-disable-next-line no-console
     console.log(`[${f.name}] TS=${tTs.toFixed(1)}ms (${(tTs / N).toFixed(3)} ms/it)  wasm-Rust=${tRs.toFixed(1)}ms (${(tRs / N).toFixed(3)} ms/it)  wasm speedup=${(tTs / tRs).toFixed(2)}x`);
   }
+  if (dumpDir) console.log(`(dumped identical-workload inputs to ${dumpDir} — run \`EVM_BENCH_DIR=${dumpDir} cargo bench --bench engine_external\` for native ms)`);
 
   // ── Part B: CLI end-to-end (native binary vs TS CLI), built-in lg model, spawned (incl process startup).
   if (!existsSync(NATIVE_BIN)) {

@@ -93,3 +93,11 @@ required-features = ["cli"]
 [[bench]]
 name = "engine_chain"
 harness = false
+
+# Direct native-vs-wasm head-to-head on a byte-identical workload (dumped by the TS bench):
+#   EVM_BENCH_DUMP=<dir> npx tsx ts/experiments/engine-vs-ts-bench.ts    (writes inputs + prints wasm ms)
+#   EVM_BENCH_DIR=<dir>  cargo bench --bench engine_external             (native ms on the SAME inputs)
+# wasm_ms / native_ms = the pure codegen ratio (same deterministic trajectory per O0b).  Run CPU-ISOLATED.
+[[bench]]
+name = "engine_external"
+harness = false
