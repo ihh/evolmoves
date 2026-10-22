@@ -5760,7 +5760,7 @@ fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, sa_set: &Fx
 /// history + m2 (node_times ±p, clock_rates ±edges@1.0, sampled_ancestors ±f); on reject restores BL.
 #[allow(clippy::too_many_arguments)]
 fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel,
+    q: &[f64], pi: &[f64], _lambda: f64, _mu: f64, _r_frag: f64, sub: SubModel,
     site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, partition: Option<&PartitionResident>, cmixture: Option<&CMixtureResident>, indel_factor: &IndelFactor,
     caps: CapCfg, table: &ObsTable, param_prior_const: f64, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>, beta_power: f64) -> (u8, f64, bool) {
     const MT: u8 = 56;
@@ -23074,16 +23074,10 @@ impl EngineState {
         // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):
         // coalescent.NeGibbs(18, only when sample_ne) FIRST, then nodeHeightSlide(19) / timesScaling(20)
         // / rootHeightSlide(21) (timeTreeMovesTerm), then upDown(22) (timeTreeRateMovesTerm).
-        // Tree-prior param-op weight is DISPATCHED (`tree_prior_op_weight`); the node-time / clock-rate
-        // move weights are shared across every dated prior.
-        #[allow(clippy::type_complexity)]
-        let (m2_tree_prior_w, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down, m2_clock_slide, m2_clock_swap, m2_tip_date): (f64, f64, f64, f64, f64, f64, f64, f64) = match mode2.as_ref() {
-            Some(m2) => (
-                tree_prior_op_weight(m2), m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down, m2.w_clock_rate_slide, m2.w_clock_rate_swap,
-                if m2.tip_date_specs.is_empty() { 0.0 } else { m2.w_tip_date_slide },
-            ),
-            None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-        };
+        // (The per-op Mode-2 move weights — tree-prior-op / node-height / times-scaling / root-height /
+        // up-down / clock-slide / clock-swap / tip-date — are read DIRECTLY off `m2.w_*` where the
+        // selection pool is built below, e.g. `if m2.w_node_height > 0.0 { term_axes.push(...) }`; an
+        // earlier up-front destructure of all eight was dead (superseded by those direct reads) + removed.)
         // Dated-topology moves (Mode-2, UCLN only): timeValidSlideMtm (wTVSM) + timeValidSlide (wTVS).
         // Both require the per-branch UCLN rates to resample the created pendant ⇒ guarded on `m2.ucln`
         // (under a strict clock TS refuses these weights upfront; the engine never sets them there).

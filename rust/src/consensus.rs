@@ -14,7 +14,7 @@
 
 use crate::detm::DetMath;
 use crate::newick::js_number_to_string;
-use crate::tree::{make_branch_key, parse_branch, BranchKey, Node};
+use crate::tree::{make_branch_key, BranchKey, Node};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// One posterior-trace sample for MCC: the tree edges in Newick-parse order + branch lengths + id→name.
