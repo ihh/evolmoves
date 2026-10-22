@@ -7,15 +7,17 @@
  *   Part A — IN-PROCESS ENGINE (pure kernel, no process startup), protGtr model, N iters in one call:
  *            TS `runMCMC` (per-move JS + per-kernel WASM crossings)  vs  Rust `engine_move_chain` (WASM,
  *            whole chain = ONE crossing).  → "the engine kernel is X× faster" (the headline wasm-vs-TS).
- *   Part B — CLI END-TO-END (includes process startup + I/O — the real user-facing cost), built-in `lg`
- *            model, same fixtures written to Stockholm, each CLI spawned:
+ *   Part B — CLI END-TO-END (includes process startup + I/O — the real user-facing cost), modelless
+ *            `--alphabet protein` (LG08 + indel 0.01/0.011/0.5 on BOTH tiers — the only model invocation
+ *            both CLIs accept identically), same fixtures written to Stockholm, each CLI spawned:
  *            `tsx ts/cli/evolmoves.ts mcmc` (TS CLI)  vs  `evolmoves mcmc` (native binary).
  *            → "the binary is Y× faster end-to-end" (binary-vs-TS; native's ~0 startup is a real win).
  *
  * Run (CPU-ISOLATED — nothing else on the box, per the timed-A/B discipline; build the native binary first
  * with `cargo build --release --features cli`, else Part B is skipped):
  *   npx tsx ts/experiments/engine-vs-ts-bench.ts
- * Measured 2026-09-25 (Part A, this box): protein-6 6.5×, protein-8 4.1× (median of 5, N=500).  Excluded
+ * Measured 2026-10-22 (this box, CPU-isolated): Part A (wasm-Rust vs TS runMCMC) protein-6 5.4×, protein-8
+ * 4.2×; Part B (native binary vs TS CLI, end-to-end incl startup) protein-6 5.8×, protein-8 4.9×.  Excluded
  * from jest (not a *.test.ts) + tsc (ts/experiments is tsconfig-excluded).  Diagnostic, not a gate.
  */
 import '../wasm/node-preload'; // FIRST — WASM loadable under ESM on Node
@@ -30,7 +32,10 @@ import { indelRatesPrior } from '../substmodels/indel-rates';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url)); // ESM: no __dirname
 
 const INDEL: TKF92IndelParams = { lambda: 0.08, mu: 0.1, r: 0.4 };
 const protAlpha: Alphabet = 'ACDEFGHIKLMNPQRSTVWY'.split('');
@@ -75,9 +80,11 @@ function qFlatAndPi(m: DenseRateMatrix): { q: Float64Array; pi: Float64Array } {
   return { q, pi: Float64Array.from(m.getEqmProbs()) };
 }
 
-const mod = getWasmModuleSync() as unknown as { engine_move_chain: (...a: unknown[]) => string };
-const NATIVE_BIN = join(__dirname, '..', '..', 'rust', 'target', 'release', 'evolmoves');
-const TS_CLI = join(__dirname, '..', 'cli', 'evolmoves.ts');
+const mod = getWasmModuleSync() as unknown as {
+  engine_run_mcmc_native: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+};
+const NATIVE_BIN = join(HERE, '..', '..', 'rust', 'target', 'release', 'evolmoves');
+const TS_CLI = join(HERE, '..', 'cli', 'evolmoves.ts');
 
 async function tsChain(h0: History, rm: DenseRateMatrix, seed: number, N: number): Promise<void> {
   await runMCMC(h0, {
@@ -89,9 +96,28 @@ async function tsChain(h0: History, rm: DenseRateMatrix, seed: number, N: number
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any);
 }
+// Part A uses the STABLE config-struct entry `engine_run_mcmc_native` (4 args) rather than the 54-positional
+// `engine_move_chain` (which grows an arg per ported owner — trait/mixfrag/raser/… — and silently corrupts
+// memory when a hand-built list drifts).  The §N7 gates prove this entry == runMCMC bit-identically, so it
+// runs the IDENTICAL engine chain.  `Option` owner fields default to None when absent; band_width /
+// max_seq_length / max_branch_length are OMITTED so serde supplies +Infinity (JSON can't encode it).
+function rustConfig(seed: number, N: number): string {
+  return JSON.stringify({
+    lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed, n: N,
+    w_tree_scale: 1, w_branch_slide: 1,
+    w_align_branch: 1, w_align_node: 1, w_align_subtree: 1, subtree_expansion_prob: 0.5,
+    w_prune_graft: 1,
+    w_reattach_mtm: 1, reattach_attach_beta: 0.1, pendant_tries: 4, pendant_sigma: 1,
+    w_nni: 1, w_nni_align: 1, realign_only_when_necessary: true, minimal_realign_envelope: false,
+    max_internal_seq_len_ratio: 2, scale_bound: 0.1,
+    indel_prior_h: 1, w_indel_kappa: 1, w_indel_rate: 1, w_indel_r: 1, bl_prior_rate: 0,
+    has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+    has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
+  });
+}
 function rustChain(h0: History, rm: DenseRateMatrix, seed: number, N: number): void {
   const { q, pi } = qFlatAndPi(rm);
-  mod.engine_move_chain(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, seed, N, 1, 1, 0.1, 0, 1, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, 0.1, 1, 1, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '');
+  mod.engine_run_mcmc_native(serializeHistory(h0), q, pi, rustConfig(seed, N));
 }
 
 async function median(fn: () => Promise<void> | void, reps: number): Promise<number> {
@@ -124,14 +150,17 @@ async function main() {
   const dir = mkdtempSync(join(tmpdir(), 'evm-bench-'));
   const CLI_N = N, CLI_REPS = 3;
   // eslint-disable-next-line no-console
-  console.log(`=== Part B — CLI END-TO-END (N=${CLI_N}, median of ${CLI_REPS}, -m lg, incl startup): TS CLI vs native binary ===`);
+  console.log(`=== Part B — CLI END-TO-END (N=${CLI_N}, median of ${CLI_REPS}, --alphabet protein / LG08, incl startup): TS CLI vs native binary ===`);
   for (const f of FIXTURES) {
     const sto = join(dir, `${f.name}.sto`);
     writeFileSync(sto, fixtureStockholm(f));
-    const tsArgs = ['tsx', TS_CLI, 'mcmc', '-i', sto, '-m', 'lg', '-n', String(CLI_N), '--seed', String(SEED), '-o', join(dir, `${f.name}.ts.out`)];
-    const binArgs = ['mcmc', '-i', sto, '-m', 'lg', '-n', String(CLI_N), '--seed', String(SEED), '-o', join(dir, `${f.name}.bin.out`)];
-    const spawnTs = () => { execFileSync('npx', tsArgs, { stdio: 'ignore', cwd: join(__dirname, '..', '..') }); };
-    const spawnBin = () => { execFileSync(NATIVE_BIN, binArgs, { stdio: 'ignore', cwd: join(__dirname, '..', '..') }); };
+    // `--alphabet protein` (modelless LG08 + indel 0.01/0.011/0.5) is the ONE invocation both tiers accept
+    // identically — the TS `-m` is a FILE path, native `-m lg` is a built-in NAME with DIFFERENT indel
+    // defaults, and native lacks `--subst-model`.  --alphabet alone picks the SAME effective model on both.
+    const tsArgs = ['tsx', TS_CLI, 'mcmc', '-i', sto, '--alphabet', 'protein', '-n', String(CLI_N), '--seed', String(SEED), '-o', join(dir, `${f.name}.ts.out`)];
+    const binArgs = ['mcmc', '-i', sto, '--alphabet', 'protein', '-n', String(CLI_N), '--seed', String(SEED), '-o', join(dir, `${f.name}.bin.out`)];
+    const spawnTs = () => { execFileSync('npx', tsArgs, { stdio: 'ignore', cwd: join(HERE, '..', '..') }); };
+    const spawnBin = () => { execFileSync(NATIVE_BIN, binArgs, { stdio: 'ignore', cwd: join(HERE, '..', '..') }); };
     spawnTs(); spawnBin(); // warm-up (filesystem/compile cache)
     const tTs = await median(spawnTs, CLI_REPS);
     const tBin = await median(spawnBin, CLI_REPS);
