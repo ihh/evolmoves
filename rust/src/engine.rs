@@ -12994,6 +12994,45 @@ fn align_branch_prefix(
     Some(AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd })
 }
 
+/// INC-O1 item 8 (align reconcile seam, step 2): the VERBATIM-structured core of all five
+/// `align_branch_move` variants — the forward AlignNodes (SMIDE traceback draws) + the reverse
+/// AlignNodes density of the old path + the install (clone + replace the (u,v) pairwise with phi_mx) +
+/// the reverse SamplePaths density.  Structurally identical across variants; they differ ONLY in the
+/// PROPOSAL scorer they pass: base scores at `scorer_q`/`prop_table` (TS `params.sub`, to avoid the ~1e-14
+/// GY94 imperfect-cancellation residual), the others at `q`/`table`.  The `mix`/`t_indel` come from the
+/// variant's own mixture binding (`sub.mix` / `mix` / `sub_snap.mix` — all equal here).  The variant-specific
+/// FOLD (the accept step: base inline, else `mixdom_realign_fold`/`cat_realign_fold`/…) stays per-variant —
+/// that is the only genuinely-divergent part.  Reproduces the exact statements + the single AlignNodes rng
+/// draw ⇒ bit-neutral (0.00e+0).  Returns `(log_h1, log_h2, log_rev, h_prime)`; `phi_mx` is consumed here.
+struct AlignBranchCore {
+    log_h1: f64,
+    log_h2: f64,
+    log_rev: f64,
+    h_prime: History,
+}
+#[allow(clippy::too_many_arguments)]
+fn align_branch_core(
+    history: &History,
+    hm: &History, u: Node, hx: &History, v: Node, ell: f64, psi_uv: &[u8], bk: BranchKey,
+    guide_fwd: Option<&[[usize; 2]]>,
+    scorer_q: &[f64], scorer_pi: &[f64], mix: MixtureCfg, prop_table: &ObsTable,
+    lambda: f64, mu: f64, r_frag: f64, band_width: f64,
+    child: &mut MersenneTwister,
+) -> AlignBranchCore {
+    // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws); proposal density at the
+    // BASE generator (scorer_q) = TS's params.sub.
+    let (phi_mx, log_h1, _marg) = align_nodes(hm, u, hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, mix, None, prop_table, guide_fwd, band_width, None, None, &mut || child.random());
+    // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
+    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(hm, u, hx, v, ell, psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, mix, None, prop_table, guide_rev.as_deref(), band_width, None, None);
+    // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
+    let mut h_prime = history.clone();
+    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
+    // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, mix.t_indel);
+    AlignBranchCore { log_h1, log_h2, log_rev, h_prime }
+}
+
 fn align_branch_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     // `q`/`pi` = the resident generator (current ω/GTR) — scores the TARGET likelihood (`new_ll`),
@@ -13025,17 +13064,11 @@ fn align_branch_move(
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
-    // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).  Proposal density
-    // uses the BASE generator (scorer_q) = TS's params.sub (see the fn-doc note).
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
-    // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
-    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, guide_rev.as_deref(), band_width, None, None);
-    // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
-    let mut h_prime = history.clone();
-    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, sub.mix.t_indel);
+    // INC-O1 item 8: the shared align core (AlignNodes fwd + reverse density + install + reverse SamplePaths).
+    // Base scores the PROPOSAL at scorer_q/prop_table (TS's params.sub).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            scorer_q, scorer_pi, sub.mix, prop_table, lambda, mu, r_frag, band_width, child);
     // CO-2: branch-ω scores the TARGET via the per-branch SubFactor::BranchOmega (q==scorer_q==base here, so
     // the PROPOSAL already used the base; only the target is per-branch).  None ⇒ the plain Folded base fold.
     let new_ll = match branch_omega {
@@ -13149,13 +13182,10 @@ fn align_branch_move_mixdom(
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
-    // AlignNodes fwd/rev — the DECOUPLED base generator (q/pi, trivial mix); scores the realign proposal.
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
-    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table, guide_rev.as_deref(), band_width, None, None);
-    let mut h_prime = history.clone();
-    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, mix.t_indel);
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/mix/table, trivial mix).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, mix, table, lambda, mu, r_frag, band_width, child);
     // ── reconcile ψ + the telescoped ordered-target fold (the withIndelOrdering `onHistoryProposed`).  The
     //    shared `mixdom_realign_fold` reconciles over ALL branches in CANONICAL order (a single-branch
     //    realign ⇒ exactly one non-carried branch (u,v) ⇒ reduces bit-for-bit to the former inline), then
@@ -13236,12 +13266,10 @@ fn align_branch_move_summed_out(
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
-    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table, guide_rev.as_deref(), band_width, None, None);
-    let mut h_prime = history.clone();
-    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, mix.t_indel);
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/mix/table, trivial mix).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, mix, table, lambda, mu, r_frag, band_width, child);
     let (log_hr, accepted) = summed_out_realign_fold(
         history, cur_ll, so, child, h_prime, log_h2 - log_h1,
         log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
@@ -13329,12 +13357,10 @@ fn align_branch_move_cat(
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
-    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
-    let mut h_prime = history.clone();
-    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, sub_snap.mix.t_indel);
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/sub_snap.mix/table).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, sub_snap.mix, table, lambda, mu, r_frag, band_width, child);
     let (log_hr, accepted) = cat_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
         q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
@@ -13481,12 +13507,10 @@ fn align_branch_move_branchsite(
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_fwd.as_deref(), band_width, None, None, &mut || child.random());
-    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub_snap.mix, None, table, guide_rev.as_deref(), band_width, None, None);
-    let mut h_prime = history.clone();
-    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
-    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, sub_snap.mix.t_indel);
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/sub_snap.mix/table).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, sub_snap.mix, table, lambda, mu, r_frag, band_width, child);
     let (log_hr, accepted) = branch_site_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
         q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
