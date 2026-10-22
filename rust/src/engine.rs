@@ -10020,9 +10020,17 @@ fn whole_tree_peel_root(t: &Tree) -> Node {
     best.unwrap_or_else(|| canonical_root(t))
 }
 
+/// The per-column up-down edge-peel map (content key → (lSide, nSide) directional messages) — the
+/// INC-O2c-measured ~80% of a reattach move.  Memoised across a reattach direction's K tries via the
+/// caller's `peel_cache` (invariant: the sweep depends only on (contracted, l, n, q, pi), not the split u).
+type EdgePeelByContent = FxHashMap<Vec<(Node, u8)>, (Vec<f64>, Vec<f64>)>;
+
 fn midpoint_seqm_edge_peel(
     contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
     q_row_major: &[f64], pi: &[f64], table: &ObsTable,
+    // INC-O2d reuse: `&mut None` ⇒ build the sweep here (byte-identical to the pre-cache path); the two
+    // reattach K-loops pass ONE cell per direction so the (invariant) sweep is built once, not K times.
+    peel_cache: &mut Option<EdgePeelByContent>,
 ) -> Option<Vec<Vec<f64>>> {
     let a = pi.len();
     let ell = *contracted.branch_length.get(&make_branch_key(l, n))?;
@@ -10031,13 +10039,16 @@ fn midpoint_seqm_edge_peel(
     let half_l = flatten_amat(&rev.log_exp_at(u * ell), a); // l-side propagation
     let half_n = flatten_amat(&rev.log_exp_at((1.0 - u) * ell), a); // n-side propagation
 
+    // INC-O2d: build the per-column `by_content` sweep ONCE into `peel_cache` (invariant across a reattach
+    // direction's K tries — only `u` varies, feeding the half-matrices/combine below, NOT the sweep).
+    if peel_cache.is_none() {
     // Build content → (lSide, nSide) over EVERY contracted column (as TS iterates BuildMSA(contracted)).
     // The MSA is built at the canonical (max) root in both branches below.
     let c_root = canonical_root(&contracted.tree);
     let c_dir = directed_topology(&contracted.tree, c_root);
     let c_post = postorder(&contracted.tree, c_root);
     let c_msa = build_msa(contracted, c_root, &c_dir, &c_post);
-    let mut by_content: FxHashMap<Vec<(Node, u8)>, (Vec<f64>, Vec<f64>)> = FxHashMap::default();
+    let mut by_content: EdgePeelByContent = FxHashMap::default();
     // ★ #114: BMTR's exhaustive usePeelBatch uses the MAX-rooted whole-tree `forEdge` peel; reattachMtm /
     // SPRA / nni / slideNodeAlign use the l-rooted per-edge `contentKeyedEdgePeel`.  The two are
     // root-INVARIANT (~1e-12) when the column's present-node set CONTAINS the root (every reattachMtm /
@@ -10130,6 +10141,9 @@ fn midpoint_seqm_edge_peel(
             by_content.insert(column_content_key(col, contracted), (l_side, n_side));
         }
     }
+        *peel_cache = Some(by_content);
+    }
+    let by_content = peel_cache.as_ref().unwrap();
 
     // Apply per m-column of h_m (m present) — the mapped contracted column shares the content key.
     let m_root = canonical_root(&h_m.tree);
@@ -11718,6 +11732,11 @@ fn prune_graft_align_forward(
     // TS `precomputedLogLHistory`) instead of a full whole-tree peel per length-try.  Must equal
     // `history_weight_target(history, q, pi, mix, table, indel_factor, trait_ref)` — bit-neutral (same value).
     base_log_lh_history: f64,
+    // INC-O2d: forward/reverse edge-peel sweep caches (the ~80% up-down sweep, invariant across a reattach
+    // direction's K tries).  `&mut None, &mut None` ⇒ build-each-call (byte-identical to the pre-cache path);
+    // the reattach K-loops pass ONE cell pair per direction so each sweep is built once, not K times.
+    fwd_peel_cache: &mut Option<EdgePeelByContent>,
+    rev_peel_cache: &mut Option<EdgePeelByContent>,
 ) -> PgaBreakdown {
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
@@ -11806,7 +11825,7 @@ fn prune_graft_align_forward(
         (None, Vec::new())
     };
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
-        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), table, relay_fwd, &guide_msa_fwd, band_width, &pin_cols, None);
+        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), table, relay_fwd, &guide_msa_fwd, band_width, &pin_cols, None, fwd_peel_cache);
 
     // Reverse: phi_ik = compose(i→j, j→k); logSplitAndAlignProbDecomposed on the base history.
     let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
@@ -11824,7 +11843,7 @@ fn prune_graft_align_forward(
         (None, Vec::new())
     };
     let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
-        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table, relay_rev, &guide_msa_rev, band_width, &pin_cols, None);
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table, relay_rev, &guide_msa_rev, band_width, &pin_cols, None, rev_peel_cache);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
     let dir_l = directed_topology(&h_prime.tree, l);
@@ -12017,7 +12036,7 @@ pub fn engine_prune_graft_align_forward(
     let mut rng = MersenneTwister::new(seed);
     let idf = IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 };
     let bllh = history_weight_target(&h, q, pi, MixtureCfg::trivial(), &ObsTable::default(), &idf, None);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &idf, f64::INFINITY, false, 0, None, bllh);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
     pga_breakdown_json(&bd)
 }
 
@@ -12627,6 +12646,9 @@ fn split_and_align<R: FnMut() -> f64>(
     // below into a `[x1,y1,x2,y2]` box via the SAME relay proxy as pins (port of ts/history.ts MakePairGuide
     // L1051-1064; the +1 is added HERE, unlike pins).  `None` ⇒ no box (§X2/§X1).
     box_cols: Option<&[Vec<(Node, usize)>; 2]>,
+    // INC-O2d: the forward edge-peel sweep cache (invariant across the reattach K tries).  `&mut None` ⇒
+    // build-each-call (byte-identical).  The reattach forward loop passes ONE cell for all K tries.
+    peel_cache: &mut Option<EdgePeelByContent>,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>, History, f64, f64, f64) {
     // Mode-1: `t_ln` = the ORIGINAL (l,n) length; `t_mn = t_ln − l_lm`.  DATED (mode-2): `t_mn = l_mn`
     // DIRECTLY (the independently clock-rated (m,n) half) — NOT `(l_lm+l_mn)−l_lm` (a ULP-lossy round-trip
@@ -12644,7 +12666,7 @@ fn split_and_align<R: FnMut() -> f64>(
     // usePeel fast path: m's seqm from the edge peel of (l,n) on the contracted `h_ln` at u=l_lm/ℓ_ln.
     // Degenerate frame (edge absent / t_ln=0) ⇒ None ⇒ align_nodes falls back to the exact peel.
     let seqm_fast = if use_edge_peel && mix.is_trivial() && t_ln > 0.0 {
-        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi, table)
+        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi, table, peel_cache)
     } else {
         None
     };
@@ -12733,6 +12755,9 @@ fn log_split_and_align_prob(
     // §X3 local-envelope 2-anchor COLUMNS (SAME draw as the forward; resolved per-frame on THIS reverse
     // frame = history_0 — a DIFFERENT box than the forward frame, the per-frame-symmetry DB firewall).
     box_cols: Option<&[Vec<(Node, usize)>; 2]>,
+    // INC-O2d: the reverse edge-peel sweep cache (the reverse density is base-invariant across the K tries
+    // at full envelope).  `&mut None` ⇒ build-each-call (byte-identical).
+    peel_cache: &mut Option<EdgePeelByContent>,
 ) -> (f64, f64, f64) {
     let t_lm = *history_0.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
     let t_mn = *history_0.branch_length.get(&make_branch_key(m, n)).unwrap_or(&0.0);
@@ -12793,7 +12818,7 @@ fn log_split_and_align_prob(
         let t_ln = t_lm + t_mn;
         if t_ln > 0.0 {
             let contracted = merge_branches(l, m, n, &hm); // merge m out ⇒ edge (l,n), length t_lm+t_mn
-            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi, table)
+            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi, table, peel_cache)
         } else {
             None
         }
@@ -13644,9 +13669,9 @@ fn align_node_move(
     // history), rev guide_msa = BuildMSA(h_mx) [the fwd-realigned history] — TS's per-direction guideMSA.
     let g_std_fwd = if band_width.is_finite() { bmsa(history) } else { Vec::new() };
     let (_phi_am_new, _phi_mb_new, _phi_mc_new, h_mx, log_h1_std, _, _) =
-        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, None, prop_table, None, &g_std_fwd, band_width, &[], None);
+        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, None, prop_table, None, &g_std_fwd, band_width, &[], None, &mut None);
     let g_std_rev = if band_width.is_finite() { bmsa(&h_mx) } else { Vec::new() };
-    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, prop_table, None, &g_std_rev, band_width, &[], None);
+    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, prop_table, None, &g_std_rev, band_width, &[], None, &mut None);
     // 5. Reverse SamplePaths density on the rebuilt history, using the post-rebuild paths.
     let post_rebuild: Vec<(BranchKey, Vec<u8>)> = vec![
         (make_branch_key(a, m), _phi_am_new),
@@ -13826,6 +13851,7 @@ fn align_subtree_rewind_splits(
                 &mut || child.random(), split.l, split.m, split.n, split.x, &history_prime, &split.history_x,
                 &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag, mix, false, None, table,
                 None, guide_msa_shared, band_width, &[], box_cols, // §X1 STD fwd + §X2 no pins + §X3 box (alignSubtree ∉ reattach-family)
+                &mut None, // INC-O2d: fresh cache per split (alignSubtree re-splits different trees ⇒ MUST NOT share)
             );
             let psi_lm = sampled.get(&make_branch_key(split.l, split.m)).cloned().unwrap_or_default();
             let psi_mn = sampled.get(&make_branch_key(split.m, split.n)).cloned().unwrap_or_default();
@@ -13833,7 +13859,7 @@ fn align_subtree_rewind_splits(
             let g_std_rev = if want_guide { bmsa(&h_mx) } else { Vec::new() }; // §X1 rev: BuildMSA(h_mx) (+§X3)
             let (log_h2, _, _) = log_split_and_align_prob(
                 split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag, mix, false, table,
-                None, &g_std_rev, band_width, &[], box_cols,
+                None, &g_std_rev, band_width, &[], box_cols, &mut None, // INC-O2d: fresh cache per split
             );
             log_hr += log_h2 - log_h1;
             sum_log_h1 += log_h1;
@@ -19147,8 +19173,10 @@ fn reattach_mtm_move(
 
     // ── K forward trials: undated wrapper (l_lm + logNormal-multiplier pendant) → realign forward.
     // INC-O2b: the base-history weight target is invariant across the K tries → hoist it (one whole-tree
-    // peel instead of K).
+    // peel instead of K).  INC-O2d: ditto the fwd-split + reverse-density edge-peel SWEEPS (the ~80% cost) —
+    // ONE cell pair for the whole forward loop (the sweeps depend only on the fixed base + prune, not u).
     let base_llh_fwd = history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let (mut rfwd_pc0, mut rfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
         let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
@@ -19159,7 +19187,7 @@ fn reattach_mtm_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_fwd);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_fwd, &mut rfwd_pc0, &mut rfwd_pc1);
         let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
@@ -19213,7 +19241,9 @@ fn reattach_mtm_move(
     let rev_scorer: Option<CarriedClvScorer> =
         if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
     // INC-O2b: the reverse base is h_prime, invariant across the (K−1) reverse tries → hoist its weight target.
+    // INC-O2d: + the fwd-split (on h_prime) + reverse-density edge-peel sweeps — ONE cell pair per reverse loop.
     let base_llh_rev = history_weight_target(&h_prime, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let (mut rrev_pc0, mut rrev_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let len_ln_r = *h_prime.branch_length.get(&make_branch_key(lr, nr)).unwrap();
@@ -19224,7 +19254,7 @@ fn reattach_mtm_move(
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_rev);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_rev, &mut rrev_pc0, &mut rrev_pc1);
         let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
@@ -19378,7 +19408,7 @@ fn batch_reattach_move(
             // INC-O2b: BMTR's do_candidate is called per-candidate over a per-direction `base`; the base
             // weight target is computed inline here (bit-identical, no regression vs the former per-call peel).
             // Hoisting it per-direction for BMTR is a follow-up (BMTR is not the measured default bottleneck).
-            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, use_edge_peel, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(base, q, pi, sub.mix, table, indel_factor, trait_ref))
+            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, use_edge_peel, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(base, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
         } else {
             prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
         };
@@ -19566,13 +19596,14 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     };
     // (4) K forward trials via the dated wrapper.
     let prior_hist = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), &base, &history.tree);
-    // INC-O2b: hoist the dated-forward base weight target (invariant across the K dated tries).
+    // INC-O2b: hoist the dated-forward base weight target (invariant across the K dated tries).  INC-O2d: + edge-peel sweeps.
     let base_llh_fwd = history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let (mut dfwd_pc0, mut dfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     let mut fwd_extras: Vec<(FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
         let (l_lm, l_mx, l_mn, l_ik, log_q, log_q_tilde, nt, nr) = dated_wrapper(&base.node_times, &base.clock_rates, base.clock_log_mean, base.clock_log_sd, i, j, k, x, l, n, child);
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)), indel_factor, band_width, false, 0, trait_ref, base_llh_fwd);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)), indel_factor, band_width, false, 0, trait_ref, base_llh_fwd, &mut dfwd_pc0, &mut dfwd_pc1);
         let prior_prime = if bd.valid {
             let mut cm = base.clone();
             cm.node_times = nt.clone();
@@ -19641,12 +19672,13 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     prior_hp.node_times = new_times.clone();
     prior_hp.clock_rates = new_rates.clone();
     let prior_hist_hp = mode2_log_prior_onto(param_prior_const + log_bl_prior(&h_prime, bl_rate), &prior_hp, &h_prime.tree);
-    // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).
+    // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).  INC-O2d: + sweeps.
     let base_llh_rev = history_weight_target(&h_prime, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let (mut drev_pc0, mut drev_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let (l_lm_r, l_mx_r, l_mn_r, l_ik_r, log_q_r, log_q_tilde_r, ntr, nrr) = dated_wrapper(&new_times, &new_rates, base.clock_log_mean, base.clock_log_sd, ir, j, kr, x, lr, nr, child);
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)), indel_factor, band_width, false, 0, trait_ref, base_llh_rev);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)), indel_factor, band_width, false, 0, trait_ref, base_llh_rev, &mut drev_pc0, &mut drev_pc1);
         let prior_prime_r = if bd_r.valid {
             let mut cm = base.clone();
             cm.node_times = ntr;
@@ -19859,7 +19891,7 @@ fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref))
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
@@ -19948,7 +19980,7 @@ fn prune_graft_align_move(
     //    useFastLogSub off ⇒ exact peel (scorer None, use_edge_peel false); minimalRealignEnvelope threaded,
     //    flank_erode 0 (TS SPRA never threads minimalEnvFlankErode).
     let bd = if use_realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref))
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
@@ -20017,7 +20049,7 @@ fn slide_node_move(
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown — slideNodeAlign (realign, full envelope, no downgrade / minimal-env) vs slideNode.
     let bd = if realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref))
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
