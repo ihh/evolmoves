@@ -20,7 +20,6 @@
  * effective weights) so the two chains are the same run.
  */
 import '../wasm/node-preload';
-import { parseTreeAndMSA, GetTreeNodes } from '../history';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { denseRateMatrixFromJSON } from '../submat';
