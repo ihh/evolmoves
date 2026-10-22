@@ -96,3 +96,27 @@ export function claimFromRun<T extends LedgerTier>(run: TaggedRun<T, unknown>, b
 export function auditTierClaim(run: TaggedRun<'wasm-f64', unknown>, body: ClaimBody): BlockClaim & { tier: 'wasm-f64' } {
     return claimFromRun(run, body);
 }
+
+// --- INC-O0c: the 3-value SEMANTIC execution mode (Phase-2 plan) -------------------------------------------
+//
+// This is DISTINCT from the branded {@link ExecMode}`<T>` above (which is the 2-value compile-time
+// ledger-TRUST tag).  `ExecModeKind` is the RUST engine's `exec_mode::ExecMode` (`rust/src/exec_mode.rs`):
+// the 3-value SEMANTIC mode the Phase-2 parity gate pins to.  `LedgerTier` is its 2-value TRUST projection,
+// via the many-to-one {@link execModeToLedgerTier}.  `LedgerTier` stays binary — a reordered CPU-f64
+// ('throughput') run is no more cross-engine bit-reproducible than a GPU run, so both project to the
+// statistical 'gpu-f32' trust class; only 'audit' is bit-exact ('wasm-f64').  Widening `LedgerTier` to 3
+// values was rejected (it ripples into block signing / storage / quorum).
+
+/** The engine's semantic execution mode (mirrors Rust `exec_mode::ExecMode`): `'audit'` = bit-identical
+ *  native⇔wasm⇔TS (the parity gate pins here, the DEFAULT); `'throughput'` = CPU-f64 reordered for speed
+ *  (INC-O3+, not cross-engine reproducible); `'gpu-f32'` = f32 on-device (INC-O6, throughput-only). */
+export type ExecModeKind = 'audit' | 'throughput' | 'gpu-f32';
+
+/** Project the 3-value semantic mode to the 2-value ledger TRUST tier (many-to-one): only `'audit'` keeps
+ *  the bit-identical / re-runnable `'wasm-f64'` trust; `'throughput'` (reordered CPU-f64) and `'gpu-f32'`
+ *  are both the statistical / quorum-checked `'gpu-f32'` class.  The worker's gpuPolicy-only derivation
+ *  (`gpuPolicy==='neither' ? 'wasm-f64' : 'gpu-f32'`) cannot tell audit from a throughput CPU run — this
+ *  closes that gap once the active ExecMode is threaded through (P3 wire-format work). */
+export function execModeToLedgerTier(k: ExecModeKind): LedgerTier {
+    return k === 'audit' ? 'wasm-f64' : 'gpu-f32';
+}

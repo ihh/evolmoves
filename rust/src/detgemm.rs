@@ -23,23 +23,21 @@
 //! tiers (native, wasm, and TS via the wasm handle) compute the identical sequence.
 
 use wide::f64x4;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// Whether the reversible-exp matmul uses the DETERMINISTIC [`matmul_abt_rowmajor`] (bit-identical
-/// native⇔wasm — ledger-safe) or the faster native nalgebra BLAS (ledger-UNSAFE, like the GPU tier).
-/// Default `true` (reproducible) — fast is opt-in, mirroring the GPU precedent.  wasm never flips it
-/// (it is the ledger/reference tier); the native CLI sets it from `--fast` / `--reproducible`.
-static REPRODUCIBLE: AtomicBool = AtomicBool::new(true);
 
 /// Set the reversible-exp matmul mode: `true` = reproducible detgemm (ledger-safe), `false` = fast
-/// nalgebra BLAS (native-only, not wasm-bit-identical).  Call once at startup.
+/// nalgebra BLAS (native-only, not wasm-bit-identical).  Call once at startup.  INC-O0c: this is now a
+/// thin alias over [`crate::exec_mode`] — the ExecMode enum is the SINGLE SOURCE, so `true` ⇒ `Audit`
+/// and `false` ⇒ `Throughput` (which in INC-O0c still means exactly "non-reproducible matmul", today's
+/// `--fast`; INC-O3 adds further Throughput numeric branches).  Kept so the existing `--fast` CLI wiring
+/// and the `matexp.rs` call site read identically; prefer `exec_mode::set_mode` for new call sites.
 pub fn set_reproducible(v: bool) {
-    REPRODUCIBLE.store(v, Ordering::Relaxed);
+    crate::exec_mode::set_mode(if v { crate::exec_mode::ExecMode::Audit } else { crate::exec_mode::ExecMode::Throughput });
 }
 
-/// Current matmul mode — read by [`crate::matexp::ReversibleExp::exp_at`].
+/// Current matmul mode — read by [`crate::matexp::ReversibleExp::exp_at`].  Derives from the single
+/// [`crate::exec_mode`] source: reproducible ⇔ the mode keeps the bit-identical (Audit) numeric order.
 pub fn is_reproducible() -> bool {
-    REPRODUCIBLE.load(Ordering::Relaxed)
+    crate::exec_mode::mode().is_audit()
 }
 
 /// `C = A · Bᵀ` for row-major `n×n` `a`, `b` into row-major `out` (len `n·n`):

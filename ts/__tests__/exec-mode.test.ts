@@ -6,7 +6,7 @@
  * config + the tier-derivation; the `@ts-expect-error` line is the actual gate (checked by `tsc --noEmit`,
  * which the CI type-checks — swc strips types at jest runtime, so that line is a compile-time assertion).
  */
-import { bitExactMode, acceleratedMode, tagRun, claimFromRun, auditTierClaim, activeBackendIsBitExact, ClaimBody } from '../ledger/exec-mode';
+import { bitExactMode, acceleratedMode, tagRun, claimFromRun, auditTierClaim, activeBackendIsBitExact, ClaimBody, execModeToLedgerTier, ExecModeKind } from '../ledger/exec-mode';
 import { resetGpuPolicy, getGpuPolicyRaw } from '../gpu-policy';
 
 const BODY: ClaimBody = {
@@ -48,5 +48,17 @@ describe('ExecMode — compile-time bit-exactness tier', () => {
         auditTierClaim(gpuRun, BODY);
         // (At jest runtime swc has stripped the types, so this call runs; the assertion above is the point.)
         expect(true).toBe(true);
+    });
+
+    // INC-O0c: the 3-value semantic ExecModeKind (mirrors Rust exec_mode::ExecMode) projects many-to-one
+    // onto the 2-value ledger trust tier — only 'audit' is bit-exact ('wasm-f64'); 'throughput' (reordered
+    // CPU-f64) and 'gpu-f32' are both the statistical 'gpu-f32' class.  LedgerTier stays binary.
+    it('execModeToLedgerTier: audit→wasm-f64, throughput+gpu-f32→gpu-f32 (binary trust projection)', () => {
+        expect(execModeToLedgerTier('audit')).toBe('wasm-f64');
+        expect(execModeToLedgerTier('throughput')).toBe('gpu-f32');
+        expect(execModeToLedgerTier('gpu-f32')).toBe('gpu-f32');
+        // Every ExecModeKind maps to a real LedgerTier (exhaustive, no 3rd trust value leaks out).
+        const kinds: ExecModeKind[] = ['audit', 'throughput', 'gpu-f32'];
+        for (const k of kinds) expect(['wasm-f64', 'gpu-f32']).toContain(execModeToLedgerTier(k));
     });
 });
