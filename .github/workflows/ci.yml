@@ -65,6 +65,21 @@ jobs:
       - name: Build node-target WASM (rust/pkg)
         run: npm run build:wasm:node
 
+      # INC-O0a (Phase-2 gate-opener): run the native crate's 155 #[test]s + MAKE THE
+      # native⇔wasm det-math seam-guard (clippy.toml disallowed_methods) ENFORCING — a new
+      # bare-f64 transcendental call site now BLOCKS the merge instead of riding along as an
+      # advisory warning (it would silently reintroduce the system-libm dependency that breaks
+      # native==wasm bit-identity within ~10 accept iterations).  Debug `cargo test` (no LTO)
+      # keeps the compile fast; f64 numerics are identical to the release build (no fast-math).
+      # Both feature sets: lib-only AND --features cli (the clap binary compiles main.rs).
+      - name: Rust native tests (cargo test)
+        run: cargo test --manifest-path rust/Cargo.toml --features cli
+      - name: Rust det-math seam-guard (clippy disallowed_methods, denied)
+        run: |
+          rustup component add clippy
+          cargo clippy --manifest-path rust/Cargo.toml -- -D clippy::disallowed_methods
+          cargo clippy --manifest-path rust/Cargo.toml --features cli -- -D clippy::disallowed_methods
+
       - name: Typecheck
         run: npm run typecheck
 

@@ -983,7 +983,7 @@ enum Cmd {
         #[arg(long = "bdsir-sample-n", default_value_t = false)]
         bdsir_sample_n: bool,
         /// With --bdsir: log-mean of the LogNormal prior on R_0 (default log 2 ⇒ median 2).
-        #[arg(long = "bdsir-r0-mean", default_value_t = 0.6931471805599453)]
+        #[arg(long = "bdsir-r0-mean", default_value_t = std::f64::consts::LN_2)]
         bdsir_r0_mean: f64,
         /// With --bdsir: log-sd of the LogNormal prior on R_0.
         #[arg(long = "bdsir-r0-sd", default_value_t = 0.5)]
@@ -1021,7 +1021,7 @@ enum Cmd {
         #[arg(long = "phydyn-sample-n", default_value_t = false)]
         phydyn_sample_n: bool,
         /// With --phydyn: log-mean of the LogNormal prior on R_0 (default log 2 ⇒ median 2).
-        #[arg(long = "phydyn-r0-mean", default_value_t = 0.6931471805599453)]
+        #[arg(long = "phydyn-r0-mean", default_value_t = std::f64::consts::LN_2)]
         phydyn_r0_mean: f64,
         /// With --phydyn: log-sd of the LogNormal prior on R_0.
         #[arg(long = "phydyn-r0-sd", default_value_t = 0.5)]
@@ -1058,7 +1058,7 @@ enum Cmd {
         #[arg(long = "epiinf-substeps", default_value_t = 100)]
         epiinf_substeps: i64,
         /// With --epiinf: log-mean of the LogNormal prior on R_e (default log 2 ⇒ median 2).
-        #[arg(long = "epiinf-re-mean", default_value_t = 0.6931471805599453)]
+        #[arg(long = "epiinf-re-mean", default_value_t = std::f64::consts::LN_2)]
         epiinf_re_mean: f64,
         /// With --epiinf: log-sd of the LogNormal prior on R_e.
         #[arg(long = "epiinf-re-sd", default_value_t = 0.5)]
@@ -1191,7 +1191,7 @@ enum Cmd {
         #[arg(long = "seir-phydyn-sample-n", default_value_t = false)]
         seir_phydyn_sample_n: bool,
         /// With --seir-phydyn: log-mean of the LogNormal prior on per-deme R_0 (default log 2 ⇒ median 2).
-        #[arg(long = "seir-phydyn-r0-mean", default_value_t = 0.6931471805599453)]
+        #[arg(long = "seir-phydyn-r0-mean", default_value_t = std::f64::consts::LN_2)]
         seir_phydyn_r0_mean: f64,
         /// With --seir-phydyn: log-sd of the LogNormal prior on R_0.
         #[arg(long = "seir-phydyn-r0-sd", default_value_t = 0.5)]
