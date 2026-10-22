@@ -515,6 +515,22 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   merge/closeout. Capstone: fast suite 358/358 (ex native-cli; the 2 dump-parity now green), native-cli 317/317
   (isolated), engine-logsub-parity backstop re-run vs the post-merge TS.
 
+### Rust-port Phase 2 (perf / native re-baseline) — INC-O0 gate-opener COMPLETE (2026-10-21)
+- Plan `doc/plans/rust-port-optimization-phase.md`; memory [[rust-port-phase2-inc-o0]]. Phase 2 STARTED after
+  the Phase-1 port + CO-10 merge closeout. INC-O0 (the prerequisite scaffolding for ALL numerics-reordering
+  work) is DONE + pushed: **O0a** CI (`ci.yml`) now runs `cargo test --features cli` + makes the det-math
+  seam-guard ENFORCING (`clippy -D clippy::disallowed_methods`, lib + cli); **O0b** the cross-engine
+  trajectory-hash gate PROVES native==wasm PER MOVE (`engine::trajectory_fnv1a` + native `--trajectory-hash`
+  + wasm `engine_run_mcmc_native_trajectory_hash` + `native-cli-trajectory-hash.test.ts` 5/5) — the foundation
+  INC-O3 rests on; **O0c** `rust/src/exec_mode.rs` `ExecMode{Audit,Throughput,GpuF32}` as the SINGLE SOURCE of
+  detgemm's reproducible flag (bit-neutral at default Audit — full engine-logsub-parity backstop 1012/1012 at
+  **exactly 0.00e+0**) + TS `ExecModeKind`/`execModeToLedgerTier`; plus the **criterion `engine_chain` bench**
+  (baseline `p2-pre`: dna4 54ms / protein8 840ms — the before-numbers INC-O2/O3 compare against) + a
+  branch-wide **typecheck-clean** fix (49 pre-existing latent errors) + lint hygiene. O0d (`EVOLMOVES_ENGINE=
+  ts|rust` DB-backend switch) is DEFERRED dependency-correctly to just-before-INC-O3 (INC-O1/O2 stay 0.00e+0 ⇒
+  bit-identity still carries DB). NEXT: INC-O1 bit-neutral dedup/refactor (MoveCtx / SubOwner enum / the align
+  reconcile seam [5 align_branch_move variants] / term-op dedup) — each a backstop-gated 0.00e+0 refactor.
+
 ### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–19 (COMPLETE) SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
 - Plan/live tracker: `doc/plans/rust-port-mode2.md` (19-increment dependency-ordered); memory
   [[rust-port-mode2-foundation]]. The engine's dated time-tree: `EngineState.mode2` (node ages + per-edge
