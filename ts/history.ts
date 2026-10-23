@@ -1183,3 +1183,59 @@ export function serializeHistoryData(h: History): string {
   for (const [n, s] of h.seqs) seqs.push([n, [...s]]);
   return JSON.stringify({ edges, branch_length: branchLength, seq_len: seqLen, seqs, pairwise });
 }
+
+/** The JSON shape the Rust engine EMITS for a sampled / final history (`HistoryRecord` in
+ *  `rust/src/engine.rs`).  It is ALMOST the inverse of {@link serializeHistoryData}'s input, but note:
+ *  (a) `pairwise` here is an array of bare `[lo, hi, pairs]` TUPLES (not `{lo,hi,pairs}` objects);
+ *  (b) records are sorted (edges / pairwise / seq_len / seqs by node); (c) the Mode-2 fields
+ *  (`node_times`/`clock_rates`/`ne`/`root`) appear only for dated runs. */
+export interface EngineHistoryRecord {
+  edges: [number, number][];
+  branch_length: [number, number, number][];
+  pairwise: [number, number, [number, number][]][];
+  seq_len: [number, number][];
+  seqs: [number, number[]][];
+  node_times?: [number, number][];
+  clock_rates?: [number, number, number][];
+  ne?: number;
+  root?: number;
+}
+
+/** Reconstruct a TS {@link History} from the Rust engine's {@link EngineHistoryRecord} JSON — the REVERSE
+ *  of {@link serializeHistoryData} (INC-O0d: lets the DB/SBC statistical harness consume the engine's
+ *  `sampled_histories`/`final_history` as real `History` objects for `stateKey`/`topologyKey`/flux, once a
+ *  throughput-tier numerics reordering moves the chain off engine==TS bit-identity and the parity backstop
+ *  can no longer carry DB).  Node ids are PRESERVED by the engine's cigar stored-id round-trip, so
+ *  `nodeName`/`leafAnnotations` from the INITIAL history (same ids) are threaded through unchanged — the
+ *  engine emits neither.  The Mode-2 age/rate/Ne/root fields are NOT part of a `History` (they ride in the
+ *  runner's `extra`); callers that need them read `rec.node_times`/… directly. */
+export function historyFromRecord(
+  rec: EngineHistoryRecord,
+  nodeName?: NodeNameMap,
+  leafAnnotations?: Map<string, Map<Node, unknown>>,
+): History {
+  const tree: Tree = new Set();
+  for (const [lo, hi] of rec.edges) tree.add(makeBranchKey(lo, hi));
+  const branchLength: BranchLengthMap = new Map();
+  for (const [lo, hi, len] of rec.branch_length) branchLength.set(makeBranchKey(lo, hi), len);
+  const seqLen: SeqLenMap = new Map();
+  for (const [n, l] of rec.seq_len) seqLen.set(n, l);
+  const seqs: NodeSeqMap = new Map();
+  for (const [n, s] of rec.seqs) seqs.set(n, s);
+  // The engine stores each branch CANONICALLY (lo < hi), pairs oriented lo→hi; `PairwiseAlignmentMap.set`
+  // with m < n installs as-is (no transpose).  Lx = seqLen[lo], Ly = seqLen[hi].
+  const pairwise = new PairwiseAlignmentMap();
+  for (const [lo, hi, pairs] of rec.pairwise) {
+    pairwise.set(lo, hi, new PairwiseAlignment(pairs, seqLen.get(lo) ?? 0, seqLen.get(hi) ?? 0));
+  }
+  const h: History = {
+    tree,
+    branchLength,
+    seqLen,
+    seqs,
+    pairwise,
+    nodeName: nodeName ?? { nodeToName: new Map(), nameToNode: new Map() },
+  };
+  if (leafAnnotations) h.leafAnnotations = leafAnnotations;
+  return h;
+}
