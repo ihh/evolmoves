@@ -81,17 +81,25 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
 
 ### INC-O3 — Numerics-reordering perf, BEHIND `ExecMode::throughput` (requires INC-O0)
 **Items 20, 21, 22, 23.** This is where the big algorithmic wins live and where the delta is *allowed* to move — but only in the throughput tier, with DB re-proven via `EVOLMOVES_ENGINE=rust`.
-- **O3a:** ⛔ **DROPPED (Ian, 2026-10-23).** Degree-2 invariant-block peel repair. MEASURED (temporary probe on a
-  protein+Γ likelihood-attach reattachMtm chain): the degenerate-host exact fallback fires on **100% of
-  mixture reattach moves** — because every rooted binary tree has a **degree-2 root**, which trips
-  `history_is_attach_degenerate` (NOT narrow / NOT a Mode-2-only thing, as the earlier assessment assumed). So
-  under any mixture the fast carried-CLV peel is disabled and the move pays the exact per-candidate score. The
-  peel's error splits by model: **+Γ-only ≈ 1e-14** (benign float — a safe narrowing could use the peel), but
-  **+I/+I+Γ ≈ 4 NATS** (a REAL bug: the invariant rate-0 identity block mis-combines through the degree-2
-  pass-through node — the `scoreAll` comment at ts/mcmc-runner.ts:809-819). Recovering +I would need the actual
-  invariant-block peel FIX (Class-F-grade canary work); using the buggy ~4-nat peel instead would be an
-  O3d-class mixing hazard. The current exact fallback is CORRECT + bit-identical (0.00e+0) — dropping O3a just
-  leaves mixture reattach slower-than-possible, not buggy. Not worth the canary work vs O3c's bigger raw win.
+- **O3a:** 📋 **DIAGNOSED — scheduled as its own focused increment (2026-10-23).** Pursued (Ian go-ahead,
+  accepting open-ended/higher-risk) to a CONCLUSIVE root cause but NOT a verified fix; keeping the correct
+  `historyIsAttachDegenerate` exact fallback meanwhile. The ~40% ceiling (the exact per-candidate selection
+  peel is ≈40% of a +Γ reattach move, confirmed real cycle cost) is REAL but mixture-only.
+  **Root cause (pinned, independently, two ways — full write-up `doc/findings/o3a-carried-clv-invariant-rootinvariance-2026-10-23.md`, repro `ts/experiments/o3a-probe.ts`):** on EVOLVED +I/+I+Γ histories the fast
+  carried-CLV combine roots each column's peel at the attachment node **m**, which is NOT root-invariant with
+  the exact `ColumnLogProb` (rooted at the subtree root) **for the rate-0 invariant class specifically** on
+  **indel-disconnected columns** (absent edge endpoint v / present-empty internals). +Γ-alone is bit-clean
+  (3.4e-13) because every class has rate>0 → root-invariant as usual; the rate-0 identity block cannot smooth
+  the broken connectivity, so the m-rooted combine mis-scores it (up to 31.5 nats). Both the fast sweep AND
+  `computeFelsensteinMatrix`-at-m share it; only subtree-rooted `ColumnLogProb` is right. **NOT** the bounded
+  Class-A–F residual-chase first assumed. **Fix approach:** score the rate-0 class by its root-independent
+  CLOSED FORM (`w_inv·π(r)` iff all present residues share r, else 0) and the variable classes by the fast
+  combine; OR re-root the combine like `ColumnLogProb`. Dual-tier (TS + engine) + remove BOTH fallbacks (D3
+  selection scorer AND the reattach-weight `useFastLogSub`/`usePeel`) + gate the +I/+I+Γ × taxon/alphabet
+  matrix + backstop. (The per-column exact-fallback shortcut is pointless — degenerate structure is a HISTORY
+  property, so it fires on exactly the evolved histories the win targets.) Deferred because a bit-identical
+  closed-form across both tiers needs a clean session grounded in the +I block-structure spec, not
+  reverse-engineering from probes at a marathon-session tail.
 - **O3b:** single-numeric-space carried-CLV/align peel (21) — kill the log↔exp round-trips kept only for TS-fidelity.
 - **O3c:** ✅ **SHIPPED (2026-10-23) — rayon column-parallel edge-peel, native-only, BIT-NEUTRAL (no
   ExecMode gate).** `midpoint_seqm_edge_peel`'s per-column up-down sweeps (`updown_column_probspace_prob_into`
