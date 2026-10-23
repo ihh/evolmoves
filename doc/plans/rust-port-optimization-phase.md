@@ -81,7 +81,17 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
 
 ### INC-O3 — Numerics-reordering perf, BEHIND `ExecMode::throughput` (requires INC-O0)
 **Items 20, 21, 22, 23.** This is where the big algorithmic wins live and where the delta is *allowed* to move — but only in the throughput tier, with DB re-proven via `EVOLMOVES_ENGINE=rust`.
-- **O3a:** degree-2 invariant-block peel repair (20) — recovers the fast peel on degenerate × mixture hosts.
+- **O3a:** ⛔ **DROPPED (Ian, 2026-10-23).** Degree-2 invariant-block peel repair. MEASURED (temporary probe on a
+  protein+Γ likelihood-attach reattachMtm chain): the degenerate-host exact fallback fires on **100% of
+  mixture reattach moves** — because every rooted binary tree has a **degree-2 root**, which trips
+  `history_is_attach_degenerate` (NOT narrow / NOT a Mode-2-only thing, as the earlier assessment assumed). So
+  under any mixture the fast carried-CLV peel is disabled and the move pays the exact per-candidate score. The
+  peel's error splits by model: **+Γ-only ≈ 1e-14** (benign float — a safe narrowing could use the peel), but
+  **+I/+I+Γ ≈ 4 NATS** (a REAL bug: the invariant rate-0 identity block mis-combines through the degree-2
+  pass-through node — the `scoreAll` comment at ts/mcmc-runner.ts:809-819). Recovering +I would need the actual
+  invariant-block peel FIX (Class-F-grade canary work); using the buggy ~4-nat peel instead would be an
+  O3d-class mixing hazard. The current exact fallback is CORRECT + bit-identical (0.00e+0) — dropping O3a just
+  leaves mixture reattach slower-than-possible, not buggy. Not worth the canary work vs O3c's bigger raw win.
 - **O3b:** single-numeric-space carried-CLV/align peel (21) — kill the log↔exp round-trips kept only for TS-fidelity.
 - **O3c:** Felsenstein gemm + rayon column-parallel with **fixed-order reductions** (22).
 - **O3d:** ⛔ **DISPROVEN — DROPPED (Ian, 2026-10-23).** The Phase-2 "carried-scored weight, realign winner only" (score candidates by the carried likelihood WITHOUT realigning them, realign only the selected winner — the `incremental-subst-clv.md §4.3/§7/§9` weight-promotion / BAli-Phy-style structure) was **TRIED and mixes WORSE**. You must realign EVERY candidate; the per-candidate realign-marginal weight is load-bearing for topology mixing. This has been re-proposed ≥2× after being disproven — do NOT resurrect it (the incremental-subst-clv.md "headline win" framing is MISLEADING). [[realign-every-candidate-not-winner-only]], same class as [[minimal-envelope-topology-mixing-loss]] / [[STOP-baliphy-is-not-magic]]. The only legitimate carried-CLV work here is the BIT-NEUTRAL *reuse* that KEEPS realigning every candidate (O2d edge-peel reuse + Lever D's dedup of the 2× forward-selection scorer), which is a pure speedup, not the proposal change.

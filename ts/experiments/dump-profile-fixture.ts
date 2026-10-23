@@ -32,11 +32,17 @@ function caterpillar(n: number): string {
   for (let i = 2; i < n - 1; i++) s = `(${s},${nm(i)}:${(0.5 + 0.1 * (i % 4)).toFixed(2)})P${i - 1}:0.4`;
   return `(${s},${nm(n - 1)}:0.8)R;`;
 }
+// GAPFRAC>0 sprinkles '-' into the aligned rows (per-leaf, deterministic) so internal nodes can go empty
+// in some columns — exercises the O3A degenerate-host (seq_len==0) branch. 0 ⇒ the original ungapped rows.
+const GAPFRAC = Number(process.env.GAPFRAC ?? 0);
 function rows(n: number, len: number): [string, string][] {
   const out: [string, string][] = [];
   for (let i = 0; i < n; i++) {
     let r = '';
-    for (let j = 0; j < len; j++) r += protAlpha[(i * 7 + j * 3 + ((i * j) % 5)) % 20];
+    for (let j = 0; j < len; j++) {
+      const gap = GAPFRAC > 0 && (((i * 131 + j * 71 + ((i + 1) * (j + 1)) % 97) % 1000) / 1000) < GAPFRAC;
+      r += gap ? '-' : protAlpha[(i * 7 + j * 3 + ((i * j) % 5)) % 20];
+    }
     out.push([String.fromCharCode(65 + i), r]);
   }
   return out;
@@ -60,7 +66,8 @@ const cfg = {
   w_nni: 0, w_nni_align: 0, realign_only_when_necessary: true, minimal_realign_envelope: false,
   max_internal_seq_len_ratio: 2, scale_bound: 0.1,
   indel_prior_h: 0, w_indel_kappa: 0, w_indel_rate: 0, w_indel_r: 0, bl_prior_rate: 0,
-  has_gamma: false, gamma_k: 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
+  // GAMMA=1 ⇒ +Γ (k=4, α=0.5) so mix is non-trivial — required to even reach the O3A degenerate branch.
+  has_gamma: process.env.GAMMA === '1', gamma_k: process.env.GAMMA === '1' ? 4 : 0, gamma_alpha: process.env.GAMMA === '1' ? 0.5 : 0, w_gamma_alpha: 0, gamma_alpha_sigma: 0, gamma_alpha_prior_rate: 0,
   has_invariable: false, w_pinv: 0, p_inv_sigma: 0, beta_a: 0, beta_b: 0,
 };
 mkdirSync(OUT, { recursive: true });
