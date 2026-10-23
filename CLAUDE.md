@@ -535,9 +535,22 @@ Recent landmarks (do **not** re-open these as if open — they are done):
 - Plan `doc/plans/rust-port-optimization-phase.md`; memory [[rust-port-phase2-inc-o0]]. The post-INC-O0 perf
   passes, each backstop-gated (the bit-neutral ones re-prove engine-logsub-parity 1012/1012 at **exactly
   0.00e+0**; the CLI flip re-proves every `native-cli-*.test.ts` byte-identity gate via `--reproducible`).
-- **INC-O1** (`119313ec`/`0de710fd`, bit-neutral dedup): the 5 `align_branch_move` variants
+- **INC-O1** (bit-neutral dedup): (a) `119313ec`/`0de710fd` — the 5 `align_branch_move` variants
   (base/mixdom/summed-out/cat/branchsite) share an extracted `align_branch_core` (verbatim prefix +
-  AlignNodes/reverse-density/install); + branch-wide typecheck/lint hygiene. 0.00e+0 by construction.
+  AlignNodes/reverse-density/install); + branch-wide typecheck/lint hygiene. (b) **item 6 `MoveCtx` SHIPPED
+  (2026-10-22):** a single `struct MoveCtx<'a,'b>` (all-`Copy`: shared refs + `SubModel`/`CapCfg`/`GtrPriorArgs`/
+  `Gy94PriorArgs`) bundles the ~16 run-constant config params (`q/pi/scorer_q/pi, λ/μ/r, bl_prior_rate,
+  indel_h, sub, gtr, gy94, caps, attach_likelihood, table, prop_table, indel_factor, band_width,
+  param_prior_const, beta_power, trait_ref`) that threaded through every move fn; built ONCE per `run_move`
+  from the current resident state, passed `&ctx`, and **destructured back into the same-named locals at each
+  fn top** so the body stays byte-identical. **16 of 17 move fns** converted (prune_graft/reattach_mtm/
+  batch_reattach/nni/pga/slide_node/slice_branch/time_valid_slide + the 3 align mains + 4 owner-variants);
+  `fbd_sa_toggle_move` stays on individual params by design — its arm sits PAST the `gtr.as_mut()` term-op
+  arm, so threading the gtr-borrowing `ctx` there would over-extend the borrow (and it needs no gtr). The
+  base-vs-current `prop_q/pi` selection is the ctx `scorer_q/pi` source; renames (`prop_q`↔`scorer_q`,
+  `bl_rate`↔`bl_prior_rate`) handled at the per-fn destructure. 0.00e+0 by construction — full
+  engine-logsub-parity backstop **1012/1012, every maxHRΔ=0.00e+0** + 155 cargo tests. All subsequent
+  move/plugin additions now thread ONE param, not ~16.
 - **INC-O2 perf (callgrind-guided — `updown_column_probspace_into`, the inside+outside up-down sweep, is
   ~80% of a likelihood-attach reattach move; op-counting was ~100× off ⇒ use callgrind):** **O2a** (`2d427f3e`)
   per-run cache of the reversible eigendecomposition (bit-identical; ~6-7% native). **O2b** (`a29bae8d`) hoist

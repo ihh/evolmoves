@@ -13064,6 +13064,40 @@ struct AlignBranchCore {
     log_rev: f64,
     h_prime: History,
 }
+
+/// INC-O1 (item 6): the run-constant immutable config that threads through every MCMC move function.
+/// Built once per `run_move` from the resident `EngineState` (so it carries the CURRENT sub/indel/params
+/// each step), passed by `&MoveCtx` instead of ~16 separate params.  All fields are `Copy` (shared refs +
+/// `SubModel`/`CapCfg`/`GtrPriorArgs`/`Gy94PriorArgs`, all Copy), so a move destructures it back into the
+/// same-named locals at the top — the move body stays byte-identical ⇒ bit-neutral by construction.
+/// `scorer_q`/`scorer_pi` are the proposal scorer pair (the base-vs-current `prop_q`/`prop_pi` selection,
+/// `engine.rs` run_move); some moves name them `prop_q`/`prop_pi`.  `'a` = the borrowed run-constants,
+/// `'b` = the indel-factor's inner mixfrag borrow (kept distinct to avoid over-constraining covariance).
+#[derive(Clone, Copy)]
+struct MoveCtx<'a, 'b> {
+    q: &'a [f64],
+    pi: &'a [f64],
+    scorer_q: &'a [f64],
+    scorer_pi: &'a [f64],
+    lambda: f64,
+    mu: f64,
+    r_frag: f64,
+    bl_prior_rate: Option<f64>,
+    indel_h: Option<f64>,
+    sub: SubModel,
+    gtr: GtrPriorArgs<'a>,
+    gy94: Gy94PriorArgs,
+    caps: CapCfg,
+    attach_likelihood: Option<f64>,
+    table: &'a ObsTable,
+    prop_table: &'a ObsTable,
+    indel_factor: &'a IndelFactor<'b>,
+    band_width: f64,
+    param_prior_const: f64,
+    beta_power: f64,
+    trait_ref: Option<&'a TraitModel>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn align_branch_core(
     history: &History,
@@ -13098,17 +13132,15 @@ fn align_branch_move(
     // the ω-shift is a COMMON factor of the fwd + rev densities that cancels in `log_h2 − log_h1` to ~0,
     // so it never flips a decision, but scoring the proposal at the current ω instead of the base left a
     // ~1e-14 imperfect-cancellation residual in the logHR (GY94 codon fast-path parity).
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    ctx: &MoveCtx,
+    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
+) -> (u8, f64, bool) {
     // alignBranch changes ONLY one branch's pairwise alignment — never a branch length — so its prior delta
-    // (`realign_prior_delta`) is provably EXACTLY 0.0 (engine_prior is branch-length-only-varying here).  The
-    // fold is kept for a uniform realign-move signature + faithfulness (TS's buildAlignProposal folds it for
-    // every realign move); it is a bit-identical no-op.  cur_ll is the LIKELIHOOD.
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    prop_table: &ObsTable, // CO-2: BASE-A table for the align PROPOSAL peel (== `table` for non-RASER; the base-A scorer_table for a RASER m·A-compound chain)
-    indel_factor: &IndelFactor,
-    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
-    trait_ref: Option<&TraitModel>,
-    branch_omega: Option<&BranchOmegaResident>) -> (u8, f64, bool) { // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
+    // (`realign_prior_delta`) is provably EXACTLY 0.0; the fold is kept for a uniform realign-move signature
+    // + faithfulness (a bit-identical no-op).  `scorer_q`/`scorer_pi` (= prop_q/pi) = the INPUT params.sub
+    // (base ω/GTR) scoring the align PROPOSAL density; `q`/`pi` = resident, scoring the TARGET.  Equal for
+    // non-sampled / +Γ chains; `prop_table` = the BASE-A proposal-peel table (== `table` off RASER).  cur_ll = LIKELIHOOD.
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: the shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
@@ -13225,10 +13257,11 @@ fn mixdom_realign_fold(
 #[allow(clippy::too_many_arguments)]
 fn align_branch_move_mixdom(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
-    md: &mut MixDomResident, q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
-    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
+    md: &mut MixDomResident,
+    ctx: &MoveCtx,
 ) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, table, indel_factor, band_width, sub, .. } = *ctx;
+    let mix = sub.mix;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
@@ -13310,9 +13343,11 @@ fn reconcile_ancestral(
 #[allow(clippy::too_many_arguments)]
 fn align_branch_move_summed_out(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
-    so: &mut SummedOutResident, q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+    so: &mut SummedOutResident,
+    ctx: &MoveCtx,
 ) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, table, indel_factor, band_width, sub, .. } = *ctx;
+    let mix = sub.mix;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
@@ -13400,10 +13435,9 @@ fn cat_realign_fold(
 #[allow(clippy::too_many_arguments)]
 fn align_branch_move_cat(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut CatResident,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+    ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, table, indel_factor, band_width, .. } = *ctx;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
@@ -13550,10 +13584,9 @@ fn branch_site_realign_fold(
 #[allow(clippy::too_many_arguments)]
 fn align_branch_move_branchsite(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut BranchSiteOmegaResident,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
+    ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, table, indel_factor, band_width, .. } = *ctx;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
@@ -13585,15 +13618,7 @@ fn align_node_move(
     // `q`/`pi` score the TARGET (`new_ll`, current params); `scorer_q`/`scorer_pi` (base `params.sub`)
     // score the align PROPOSAL density — see the note on `align_branch_move`.  Equal (byte-identical) for
     // non-sampled / +Γ chains; distinct for a sampled substitution model (GY94 ω / GTR).
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    // alignNode CAN perturb a branch length by ~1 ULP in the rebuilt history, so the prior delta is NOT
-    // exactly 0 when a bl-prior is active — `realign_prior_delta` folds the full `priorLogProb(h')−priorLogProb(h)`
-    // TS's buildAlignProposal adds (no-op without a prior).  cur_ll = LIKELIHOOD.
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    prop_table: &ObsTable, // CO-2: BASE-A table for the align PROPOSAL peel (== `table` for non-RASER; the base-A scorer_table for a RASER m·A-compound chain)
-    indel_factor: &IndelFactor,
-    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
-    trait_ref: Option<&TraitModel>,
+    ctx: &MoveCtx,
     branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     // §A2 INC-1b: Some ⇒ a CAT chain — divert the fold to `cat_realign_fold` (the moving-alignment born-only
     // column repair) at the fold point.  None ⇒ the ordinary base fold runs ⇒ byte-identical.
@@ -13603,6 +13628,7 @@ fn align_node_move(
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold` (ψ reconcile +
     // telescoped ordered target).  None ⇒ the ordinary base fold ⇒ byte-identical.
     md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT_ALIGN_NODE: u8 = 6;
     // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
     let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
@@ -13933,17 +13959,14 @@ fn align_subtree_move(
     // PROPOSAL density (the rewind) — see the note on `align_branch_move`.  Equal for non-sampled / +Γ.
     // alignSubtree CAN perturb a branch length by ~1 ULP in the rebuilt history ⇒ `realign_prior_delta`
     // folds the full `priorLogProb(h')−priorLogProb(h)` TS's buildAlignProposal adds (no-op without a prior).
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    prop_table: &ObsTable, // CO-2: BASE-A table for the align PROPOSAL peel (== `table` for non-RASER; the base-A scorer_table for a RASER m·A-compound chain)
-    indel_factor: &IndelFactor,
-    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
+    ctx: &MoveCtx,
     local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
-    trait_ref: Option<&TraitModel>,
     branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     // §A2 INC-1b: Some ⇒ a CAT chain — divert to `cat_realign_fold`.  None ⇒ base fold ⇒ byte-identical.
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
     md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
     if leaves.len() < 2 {
@@ -18985,7 +19008,8 @@ pub fn engine_carried_clv_score_edge_mix(
 #[allow(clippy::too_many_arguments)]
 fn prune_graft_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    ctx: &MoveCtx,
+) -> (u8, f64, bool) {
     // The reattach_weight's prior_prime/prior_hist use the FULL `engine_prior` (= TS `priorLogProb`:
     // sub +I/+Γ + indel-rates + bl), NOT bl alone.  These terms are history-independent (a topology move
     // leaves the params fixed) so they CANCEL mathematically in logZF−logZR — but only in exact arithmetic;
@@ -18995,10 +19019,7 @@ fn prune_graft_move(
     // prior is threaded (`gy94`) for the SAME reason (GY94 × topology gate). GTR-prior is still None here (a
     // GTR+reattach chain's gtr-prior would also need threading — deferred, no regression: GTR × topology
     // is not yet gated, unlike GY94 × topology which is).
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, attach_likelihood: Option<f64>, table: &ObsTable,
-    indel_factor: &IndelFactor,
-    trait_ref: Option<&TraitModel>,
-) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, trait_ref, .. } = *ctx;
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
     //    or likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, CLI default —
@@ -19075,24 +19096,21 @@ fn prune_graft_move(
 #[allow(clippy::too_many_arguments)]
 fn reattach_mtm_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
-    k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>, table: &ObsTable,
-    indel_factor: &IndelFactor,
-    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
+    ctx: &MoveCtx,
+    k_tries: usize, pendant_sigma: f64,
     minimal_realign_envelope: bool, // §X2 (false ⇒ byte-identical)
     // Only the reattachMtm dispatch (MT9) threads the GLOBAL flank_erode here — matching TS reattachMtm
     // (core-moves.ts:260, the ONLY mover that threads minimalEnvFlankErode).  §X5 CAUTION: when SPRA
     // (pruneGraftAlign, K=1) is ported it will ALSO route through this fn, but TS SPRA (core-moves.ts:187)
     // threads minimalRealignEnvelope WITHOUT minimalEnvFlankErode ⇒ the SPRA caller MUST pass 0 here.
     minimal_env_flank_erode: usize,
-    trait_ref: Option<&TraitModel>,
     mutsel: Option<&MutSelModel>, // CO-2: a MutSel factorOverride ⇒ disable the carried-CLV weight fast path + fold the Class-E owner prior
     // §A2 INC-4: the standalone ancestral `onHistoryProposed` plain-hook.  `Some` ⇒ redraw the ancestral
     // residues on the SELECTED candidate h_prime (the TS `applyHistoryProposedHooks` fire at
     // mcmc-runner.ts:3600 — after logZR's finite check, before the accept draw; logHR 0), adopt on accept.
     // `None` ⇒ no draw ⇒ byte-identical.
     ancestral_hook: Option<&mut Option<FxHashMap<Node, Vec<u32>>>>) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT: u8 = 9; // reattachMtm move-type code
     // §A2 INC-4 — mirror TS `reattachMTMProposal`'s K>1 + hook REFUSAL (mcmc-runner.ts:2810: the MTM +
     // onHistoryProposed composition is NOT DB-validated ⇒ TS throws).  TS fires the hook ONLY at K=1 (the
@@ -19302,12 +19320,11 @@ fn reattach_mtm_move(
 #[allow(clippy::too_many_arguments)]
 fn batch_reattach_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
+    ctx: &MoveCtx,
     n_candidates: usize, external_carried: bool, reach: f64, realign: bool, pendant_sigma: f64, beta: f64,
-    table: &ObsTable, indel_factor: &IndelFactor, band_width: f64, trait_ref: Option<&TraitModel>,
     mutsel: Option<&MutSelModel>, // CO-2: a MutSel factorOverride ⇒ disable the carried-CLV weight fast path + fold the Class-E owner prior
 ) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT: u8 = 116; // batchReattach move-type code
     // ★ #114: BMTR's realign seqm must use the MAX-rooted whole-tree `forEdge` peel (TS usePeelBatch), not
     // the l-rooted per-edge peel.  RAII-set the flag for the WHOLE move (fwd + reverse candidate loops); the
@@ -19538,7 +19555,8 @@ fn dated_wrapper(times: &FxHashMap<Node, f64>, rates: &FxHashMap<BranchKey, f64>
 /// the dated prior is `mode2_log_prior` (tree-prior + UCLN) over the candidate's re-keyed times/rates.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, k_tries: usize, reach: f64, attach_likelihood: Option<f64>, table: &ObsTable, mt: u8, indel_factor: &IndelFactor, param_prior_const: f64, bl_rate: Option<f64>, band_width: f64, trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, ctx: &MoveCtx, k_tries: usize, reach: f64, mt: u8) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub, caps, attach_likelihood, table, indel_factor, param_prior_const, bl_prior_rate: bl_rate, band_width, trait_ref, .. } = *ctx;
     let base = mode2.clone(); // snapshot for reads (times/rates/root/clock hyper); mutate `mode2` on accept only
     let root = base.root;
     // (1) prune node j — canonical internal non-root degree≥3 — DRAW 1.
@@ -19856,11 +19874,9 @@ fn nni_move_impl(
     // off the base (#90A: NNIA was the ONE realign mover #89A left un-threaded; the other six movers +
     // reattach_mtm all already take prop_q/prop_pi and TS pruneGraftAlignForward scores the proposal over
     // params.sub, mcmc-runner.ts:3160).  For non-override / +I/+Γ chains prop_q == q ⇒ byte-identical.
-    q: &[f64], pi: &[f64], prop_q: &[f64], prop_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, realign: bool,
-    realign_only_when_necessary: bool, table: &ObsTable,
-    indel_factor: &IndelFactor,
-    band_width: f64, // §X1 (Infinity ⇒ full ⇒ byte-identical)
+    ctx: &MoveCtx,
+    realign: bool,
+    realign_only_when_necessary: bool,
     minimal_realign_envelope: bool, // §X2 (false ⇒ byte-identical)
     // §X2 FAITHFULNESS: TS nniAlign (core-moves.ts:329) + SPRA (:187) pass `minimalRealignEnvelope`
     // to reattachMTMProposal but NEVER `minimalEnvFlankErode` ⇒ their realign forward reads
@@ -19868,7 +19884,8 @@ fn nni_move_impl(
     // param is ignored here and flank_erode is hardcoded 0 at the forward call (guard-inside so no
     // caller can diverge); reattach_mtm_move keeps the live global.
     _minimal_env_flank_erode: usize,
-    trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, indel_factor, band_width, trait_ref, .. } = *ctx;
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
     let att = match propose_nni_point(&mut || child.random(), history) {
@@ -19947,14 +19964,10 @@ fn prune_graft_align_move(
     // at the call site).  (Adversarial-review Finding-1: the earlier split — base `scorer_q` for the attach,
     // `prop_q` for the emission — diverged from runMCMC on a GTR-SAMPLED chain, where base ≠ current; the
     // static-matrix gate couldn't see it.)
-    q: &[f64], pi: &[f64], prop_q: &[f64], prop_pi: &[f64],
-    lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
-    attach_likelihood: Option<f64>,
+    ctx: &MoveCtx,
     realign_only_when_necessary: bool, minimal_realign_envelope: bool,
-    table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
-    trait_ref: Option<&TraitModel>,
 ) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT: u8 = 95; // pruneGraftAlign (SPRA) move-type code
     // 1. attachment — cfgAttach (uniform 3 draws, likelihood 2 + reject-if-unscorable).  null ⇒ reject.
     let att = match match attach_likelihood {
@@ -20026,11 +20039,10 @@ fn prune_graft_align_move(
 #[allow(clippy::too_many_arguments)]
 fn slide_node_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
-    q: &[f64], pi: &[f64], prop_q: &[f64], prop_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
+    ctx: &MoveCtx,
     realign: bool, slide_reach: f64, slide_decay: f64,
-    table: &ObsTable, indel_factor: &IndelFactor, band_width: f64,
-    trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, indel_factor, band_width, trait_ref, .. } = *ctx;
     let mt: u8 = if realign { 97 } else { 96 };
     // 1. distance-weighted attachment — j(1)+x(1)+target(1).  null ⇒ reject.
     let att = match propose_attachment_point_distance(&mut || child.random(), history, slide_reach, slide_decay) {
@@ -20195,10 +20207,10 @@ fn make_peeled_log_sub(h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, tabl
 #[allow(clippy::too_many_arguments)]
 fn slice_branch_move(
     history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs,
-    indel_factor: &IndelFactor, slice_width: f64, slice_steps: usize, table: &ObsTable,
-    trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+    ctx: &MoveCtx,
+    slice_width: f64, slice_steps: usize,
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, indel_factor, table, trait_ref, .. } = *ctx;
     const MT: u8 = 98;
     // 1. canonical-sorted branch pick — 1 CHAIN draw (content-determined, resume-safe; ts:2562).
     let mut branches: Vec<BranchKey> = history.tree.iter().copied().collect();
@@ -23157,6 +23169,34 @@ impl EngineState {
         } else {
             IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }
         };
+        // INC-O1 (item 6): bundle the run-constant config into ONE MoveCtx (built from the CURRENT resident
+        // state each step), passed by `&ctx` to the move fns.  All values are the SAME expressions the call
+        // sites passed individually (scorer_q/pi = the base-vs-current prop_q/pi; beta_power = bp), so this is
+        // bit-neutral.  `ctx`'s borrows mirror the existing `ga`/`prop_q`/`&indel_factor` whole-arm borrows;
+        // NLL ends `ctx` at the last builtin-move arm, before the term-op/param arms that take `gtr.as_mut()`.
+        let ctx = MoveCtx {
+            q,
+            pi,
+            scorer_q: prop_q,
+            scorer_pi: prop_pi,
+            lambda: *lambda,
+            mu: *mu,
+            r_frag: *r,
+            bl_prior_rate: *bl_prior_rate,
+            indel_h,
+            sub: sub_snap,
+            gtr: ga,
+            gy94: gy94_args,
+            caps,
+            attach_likelihood,
+            table: obs_table,
+            prop_table: scorer_table,
+            indel_factor: &indel_factor,
+            band_width,
+            param_prior_const,
+            beta_power: bp,
+            trait_ref: trait_model.as_ref(),
+        };
         // Mode-2 dated term-ops: present ⟺ the chain is Mode-2 (mode2 = Some).  Pool order (TS
         // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):
         // coalescent.NeGibbs(18, only when sample_ne) FIRST, then nodeHeightSlide(19) / timesScaling(20)
@@ -23437,7 +23477,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, local_envelope, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut(), summed_out.as_mut());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, &ctx, local_envelope, branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -23446,30 +23486,30 @@ impl EngineState {
             let mut child = MersenneTwister::new(seed);
             // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
             if let Some(so) = summed_out.as_mut() {
-                return align_branch_move_summed_out(history, cur_ll, &mut child, so, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, &indel_factor, band_width);
+                return align_branch_move_summed_out(history, cur_ll, &mut child, so, &ctx);
             }
             if let Some(md) = mixdom_term.as_mut() {
-                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table, &indel_factor, band_width);
+                return align_branch_move_mixdom(history, cur_ll, &mut child, md, &ctx);
             }
             // §A2 INC-1: a CAT chain routes alignBranch through the moving-alignment born-only repair
             // (onHistoryProposed).  CAT's resident generator IS base (q/pi) — the mixture lives in the
             // z-map/profiles — so the realign proposal scores decoupled on q/pi, then cat_realign_fold
             // fires the repair + the exact buildAlignProposal fold.
             if let Some(rs) = cat.as_mut() {
-                return align_branch_move_cat(history, cur_ll, &mut child, rs, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, mode2.as_ref(), caps, obs_table, &indel_factor, band_width);
+                return align_branch_move_cat(history, cur_ll, &mut child, rs, &ctx, mode2.as_ref());
             }
             // §A2 INC-3: a branch-site-ω moving chain (--branch-site-omega-moving) routes alignBranch through
             // the finite-mixture born-only repair fold (base generator q/pi = GY94(ω=1), the decoupled scorer).
             if let Some(rs) = branch_site_omega.as_mut() {
-                return align_branch_move_branchsite(history, cur_ll, &mut child, rs, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, mode2.as_ref(), caps, obs_table, &indel_factor, band_width);
+                return align_branch_move_branchsite(history, cur_ll, &mut child, rs, &ctx, mode2.as_ref());
             }
-            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref());
+            return align_branch_move(history, cur_ll, &mut child, &ctx, branch_omega.as_ref());
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, scorer_table, &indel_factor, band_width, trait_model.as_ref(), branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut(), summed_out.as_mut());
+            return align_node_move(history, cur_ll, &mut child, &ctx, branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
@@ -23477,7 +23517,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return prune_graft_align_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, attach_likelihood, spra_realign_only, spra_minimal_env, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return prune_graft_align_move(history, cur_ll, &mut child, &ctx, spra_realign_only, spra_minimal_env);
         }
         // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
         // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
@@ -23485,7 +23525,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, attach_likelihood, obs_table, &indel_factor, trait_model.as_ref());
+            return prune_graft_move(history, cur_ll, &mut child, &ctx);
         }
         // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
         // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
@@ -23493,14 +23533,14 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref());
+            return nni_move_impl(history, cur_ll, &mut child, &ctx, true, realign_only_when_necessary, minimal_realign_envelope, minimal_env_flank_erode);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref());
+            return nni_move_impl(history, cur_ll, &mut child, &ctx, false, realign_only_when_necessary, minimal_realign_envelope, minimal_env_flank_erode);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
@@ -23560,19 +23600,19 @@ impl EngineState {
         // treeScale/branchSlide, NOT a forked child).
         acc_w += w_slice_branch;
         if sel < acc_w {
-            return slice_branch_move(history, cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, &indel_factor, slice_width, slice_steps, obs_table, trait_model.as_ref());
+            return slice_branch_move(history, cur_ll, rng, &ctx, slice_width, slice_steps);
         }
         acc_w += w_slide_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return slide_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, false, slide_reach, slide_decay, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return slide_node_move(history, cur_ll, &mut child, &ctx, false, slide_reach, slide_decay);
         }
         acc_w += w_slide_node_align;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return slide_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, true, slide_reach, slide_decay, obs_table, &indel_factor, band_width, trait_model.as_ref());
+            return slide_node_move(history, cur_ll, &mut child, &ctx, true, slide_reach, slide_decay);
         }
         // reattachMtm (wSPM) — the DEFAULT topology mover; selectMove order places it AFTER branchSlide
         // and the §X5 slice/slide moves.  Forks a child rng (1 chain draw).
@@ -23580,7 +23620,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table, &indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_model.as_ref(), mutsel.as_ref(),
+            return reattach_mtm_move(history, cur_ll, &mut child, &ctx, reattach_k, pendant_sigma, minimal_realign_envelope, minimal_env_flank_erode, mutsel.as_ref(),
                 if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None });
         }
         // BMTR batchReattach (wBMTR, MT=116) — selectMove order places it AFTER reattachMtm (wSPM) and
@@ -23590,7 +23630,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return batch_reattach_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, obs_table, &indel_factor, band_width, trait_model.as_ref(), mutsel.as_ref());
+            return batch_reattach_move(history, cur_ll, &mut child, &ctx, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, mutsel.as_ref());
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
@@ -23602,14 +23642,14 @@ impl EngineState {
             let mut child = MersenneTwister::new(seed);
             let m2 = mode2.as_mut().unwrap();
             let (k_tries, reach) = (m2.pendant_tries, m2.slide_reach);
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54, &indel_factor, param_prior_const, *bl_prior_rate, band_width, trait_model.as_ref());
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, &ctx, k_tries, reach, 54);
         }
         acc_w += m2_tvs;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             let m2 = mode2.as_mut().unwrap();
-            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, prop_q, prop_pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55, &indel_factor, param_prior_const, *bl_prior_rate, band_width, trait_model.as_ref());
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, &ctx, 1, f64::INFINITY, 55);
         }
         // `term_axes` (the term-op selection pool) was built ABOVE, before `total` (#89C) — mirror TS
         // `selectMove`'s term-op pass EXACTLY: accumulate + first `sel < acc_w` wins, with a right-edge
