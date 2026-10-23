@@ -57,7 +57,7 @@ import {
 } from './felsenstein';
 import { RateMatrix } from './submat';
 import { buildCarriedHPrime } from './mcmc';
-import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog, pullUpLogViaProb } from './reattach-peel-probspace';
+import { insideProbspace, outsideProbspaceRestAtP, pullUpLogViaProb, pullUpScaledVec, type ScaledVec } from './reattach-peel-probspace';
 import * as math from 'mathjs';
 
 const NEG = -Infinity;
@@ -155,7 +155,9 @@ export function makeCarriedCLVScorer(
   const logP_pendant = logExpMatrixBlocks(sub, l_jx);
 
   // --- lazy content caches (amortise the DP across candidates) -------------------
-  const upDownCache = new Map<string, { down: Map<Node, Real[]>; restAtP: Map<Node, Real[]> }>();
+  // INC-O3b: cache the rescaled-prob ScaledVec messages directly (pullUpScaledVec consumes prob+scale) —
+  // no scaledVecToLog read-out + re-exp round-trip.
+  const upDownCache = new Map<string, { down: Map<Node, ScaledVec>; restAtP: Map<Node, ScaledVec> }>();
   const colProbCache = new Map<string, Real>();   // x-absent T′ column prob
   const xMsgCache = new Map<string, Real[]>();     // pendant message π-less, pre-pulled over l_jx
   const xColProbCache = new Map<string, Real>();   // x-only-insertion column prob (X subtree, own root)
@@ -217,8 +219,8 @@ export function makeCarriedCLVScorer(
       } else {                                                   // x and contracted both present: combine at m
         const xMsg = getXMsg(col, res);
         const { down, restAtP } = getUpDown(cKey, col, res);
-        const downMsg = pullUpLogViaProb(half, down.get(v) ?? zeros(A), blockMembers, A, bs);
-        const restMsg = pullUpLogViaProb(half, restAtP.get(v) ?? zeros(A), blockMembers, A, bs);
+        const downMsg = pullUpScaledVec(half, down.get(v) ?? onesSV(A), blockMembers, A, bs);
+        const restMsg = pullUpScaledVec(half, restAtP.get(v) ?? onesSV(A), blockMembers, A, bs);
         const terms: Real[] = [];
         for (let s = 0; s <= A; s++) terms.push(logPi[s] + downMsg[s] + restMsg[s] + xMsg[s]);
         total += logSumExp(terms);
@@ -262,8 +264,8 @@ export function makeCarriedCLVScorer(
       } else {
         const xMsg = pullUpLogViaProb(xPend, getClvX(col, res), blockMembers, A, bs);
         const { down, restAtP } = getUpDown(cKey, col, res);
-        const downMsg = pullUpLogViaProb(halfDown, down.get(v) ?? zeros(A), blockMembers, A, bs);
-        const restMsg = pullUpLogViaProb(halfRest, restAtP.get(v) ?? zeros(A), blockMembers, A, bs);
+        const downMsg = pullUpScaledVec(halfDown, down.get(v) ?? onesSV(A), blockMembers, A, bs);
+        const restMsg = pullUpScaledVec(halfRest, restAtP.get(v) ?? onesSV(A), blockMembers, A, bs);
         const terms: Real[] = [];
         for (let s = 0; s <= A; s++) terms.push(logPi[s] + downMsg[s] + restMsg[s] + xMsg[s]);
         total += logSumExp(terms);
@@ -293,21 +295,19 @@ export function makeCarriedCLVScorer(
     }
     return v;
   }
-  function getUpDown(cKey: string, col: MSAColumn, res: NodeSymMap): { down: Map<Node, Real[]>; restAtP: Map<Node, Real[]> } {
+  function getUpDown(cKey: string, col: MSAColumn, res: NodeSymMap): { down: Map<Node, ScaledVec>; restAtP: Map<Node, ScaledVec> } {
     let ud = upDownCache.get(cKey);
     if (ud === undefined) {
       const { col: cTp, res: rTp } = restrict(col, res, TpNodeSet);
       // Probspace inside+outside — the FAST tier.  Replaces the log-space per-column sweep
       // (`computeFelsensteinMatrix` + `upPass`), the measured 233 ms first-candidate bottleneck.
-      // Converted back to log-space so the combine below is unchanged; ~1e-12 parity with the
-      // log-space sweep (same primitives as the BMTR whole-tree peel).
+      // INC-O3b: KEEP the ScaledVec (rescaled prob + scale) messages; pullUpScaledVec consumes prob as
+      // vecProb and logScale as vmax directly, so the scaledVecToLog read-out + the pull's re-exp are gone.
+      // (A node absent from downSV / restAtPSV ⇒ `?? onesSV(A)` at the consumer = the old scaledVecToLog(⊥)
+      // neutral.)  Same primitives as the BMTR whole-tree peel.
       const { down: downSV, probExpMap } = insideProbspace(prefelsTp, cTp, rTp, logExpByEdge, A, bs);
       const restAtPSV = outsideProbspaceRestAtP(downSV, prefelsTp, probExpMap, logExpByEdge, rootTp, A, bs, undefined);
-      const down = new Map<Node, Real[]>();
-      for (const node of prefelsTp.postorderNodes) down.set(node, scaledVecToLog(downSV.get(node), A));
-      const restAtP = new Map<Node, Real[]>();
-      for (const [node, sv] of restAtPSV) restAtP.set(node, scaledVecToLog(sv, A));
-      ud = { down, restAtP };
+      ud = { down: downSV, restAtP: restAtPSV };
       upDownCache.set(cKey, ud);
     }
     return ud;
@@ -352,6 +352,9 @@ export function makeCarriedCLVScorer(
 // ---------------------------------------------------------------------------- //
 
 function zeros(A: number): Real[] { return new Array<Real>(A + 1).fill(0); }
+/** INC-O3b: the prob-space neutral ScaledVec (all-ones prob, scale 0) — the pullUpScaledVec fallback for a
+ *  node absent from the inside/outside maps, = the old scaledVecToLog(undefined) → all-zeros log vector. */
+function onesSV(A: number): ScaledVec { return { prob: new Float64Array(A + 1).fill(1), logScale: 0 }; }
 
 function neighboursOf(v: Node, tree: Set<BranchKey>): Node[] {
   const out: Node[] = [];

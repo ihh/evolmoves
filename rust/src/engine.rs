@@ -13,7 +13,7 @@ use crate::detm::DetMath;
 use crate::felsenstein::{column_log_profile_into, FelsensteinParams, FelsensteinScratch};
 use crate::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
-    FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
+    updown_column_probspace_prob_into, FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
 use crate::envelope::{make_alignment_banded_envelope, make_minimal_realign_band, Envelope, LocalAlignmentEnvelope, StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::trace_diag::{mixed_adapt_scores, windowed_structure_ess, HistSig};
@@ -10088,6 +10088,9 @@ fn midpoint_seqm_edge_peel(
             }
             // All-ones root mask (None) — contentKeyedWholeTreePeel convention; CORRECT because wt_root is
             // unobserved (no emission to fold).  The per-edge parent emission is folded below (forEdge pMask).
+            // NOTE (O3b): this whole-tree branch stays on the LOG read-out + `pull_up_log_via_prob` apply — its
+            // TS twin `contentKeyedWholeTreePeel` sources messages from the `felsenstein_batch_updown` wasm
+            // export (kept log), so the probspace handoff is deferred to O3b-2 (needs the wasm export changed).
             updown_column_probspace_into(
                 &params, &branch, &col_nodes, &leaf_res, wt_root, &mut ud, &mut down_out, &mut restatp_out, None,
             );
@@ -18420,6 +18423,28 @@ fn pull_up_log_via_prob(log_mat: &[f64], log_vec: &[f64], a: usize) -> Vec<f64> 
     out
 }
 
+/// INC-O3b: the probspace-handoff image of [`pull_up_log_via_prob`].  Takes the sweep message as a
+/// RESCALED PROB vector `prob_vec` (max entry 1, from `updown_column_probspace_prob_into`) + its scalar
+/// `scale`, instead of the log vector `ln(prob)+scale`.  Because the log consumer's `vmax` equals `scale`
+/// and its `vec_prob` equals `prob_vec` exactly (the sweep already rescaled max→1), this uses `prob_vec`
+/// as `vecProb` and `scale` as `vmax` DIRECTLY — removing the sweep read-out `.dln()` and the consumer
+/// re-`.dexp()` round-trip.  The mul-add loop + final `ln(msg)+scale` are byte-for-byte as the log
+/// consumer, so the same substitution on the TS side (`pullUpScaledVec`) keeps the two tiers bit-identical.
+/// Degenerate cases need no guard: an all-zero `prob_vec` ⇒ `msg=0` ⇒ `−∞`; a `scale=−∞` ⇒ `ln(msg)+(−∞)=−∞`
+/// (matching the log consumer's `vmax==−∞` short-circuit).  Numerically equal (not byte-identical) to the
+/// log path — the intended O3b ~1-ULP shift that re-baselines the absolute goldens.
+fn pull_up_prob(log_mat: &[f64], prob_vec: &[f64], scale: f64, a: usize) -> Vec<f64> {
+    let mut out = vec![0.0f64; a];
+    for s in 0..a {
+        let mut msg = 0.0f64;
+        for t in 0..a {
+            msg += log_mat[s * a + t].dexp() * prob_vec[t];
+        }
+        out[s] = if msg > 0.0 { msg.dln() + scale } else { f64::NEG_INFINITY };
+    }
+    out
+}
+
 /// Flatten a `DMatrix` (from `ReversibleExp`) to a row-major `a·a` Vec.
 fn flatten_amat(m: &nalgebra::DMatrix<f64>, a: usize) -> Vec<f64> {
     let mut f = vec![0.0f64; a * a];
@@ -18534,7 +18559,9 @@ struct CarriedClvScorer {
     // O(N²·C·A²), an asymptotic regression vs TS's O(N·C·A²); §18 fix 2).  Pure memoization ⇒ bit-neutral
     // (a hit returns the value a recompute would); a canonical sorted key hits at least as often as TS's
     // order-dependent string key.  RefCell ⇒ score_edge stays &self.
-    up_down_cache: RefCell<FxHashMap<Vec<(Node, i32)>, (Vec<f64>, Vec<f64>)>>,
+    // INC-O3b: (down_prob, down_scale, restatp_prob, restatp_scale) — rescaled prob (n·a) + per-node scale (n)
+    // for both directional messages, so the pull-up consumer takes prob+scale directly (no log round-trip).
+    up_down_cache: RefCell<FxHashMap<Vec<(Node, i32)>, (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)>>,
     col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
     clv_x_cache: RefCell<FxHashMap<Vec<(Node, i32)>, Vec<f64>>>,
     x_col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
@@ -18701,8 +18728,11 @@ impl CarriedClvScorer {
         let n_tp = self.tp_params.n_nodes;
         let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
         let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
-        let mut down_out = vec![0.0f64; n_tp * a];
-        let mut restatp_out = vec![0.0f64; n_tp * a];
+        // INC-O3b: rescaled prob (n·a) + per-node scale (n) for both directional messages.
+        let mut down_prob = vec![0.0f64; n_tp * a];
+        let mut down_scale = vec![0.0f64; n_tp];
+        let mut restatp_prob = vec![0.0f64; n_tp * a];
+        let mut restatp_scale = vec![0.0f64; n_tp];
         let mut x_log = self
             .x_params
             .as_ref()
@@ -18771,16 +18801,16 @@ impl CarriedClvScorer {
                 let tkey = self.tp_content_key(col, &res);
                 if !self.up_down_cache.borrow().contains_key(&tkey) {
                     let (nodes, lr) = self.tp_restrict(col, &res);
-                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out, None);
-                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_out.clone(), restatp_out.clone()));
+                    updown_column_probspace_prob_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale, None);
+                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_prob.clone(), down_scale.clone(), restatp_prob.clone(), restatp_scale.clone()));
                 }
                 let vb = (v as usize) * a;
                 let (down_msg, rest_msg) = {
                     let cache = self.up_down_cache.borrow();
-                    let (down_arr, restatp_arr) = cache.get(&tkey).unwrap();
+                    let (down_arr, down_sc, restatp_arr, restatp_sc) = cache.get(&tkey).unwrap();
                     (
-                        pull_up_log_via_prob(&half, &down_arr[vb..vb + a], a),
-                        pull_up_log_via_prob(&half, &restatp_arr[vb..vb + a], a),
+                        pull_up_prob(&half, &down_arr[vb..vb + a], down_sc[v as usize], a),
+                        pull_up_prob(&half, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
                     )
                 };
                 let mut terms = vec![0.0f64; a];
@@ -18827,8 +18857,11 @@ impl CarriedClvScorer {
         let n_tp = self.tp_params.n_nodes;
         let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
         let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
-        let mut down_out = vec![0.0f64; n_tp * a];
-        let mut restatp_out = vec![0.0f64; n_tp * a];
+        // INC-O3b: rescaled prob (n·a) + per-node scale (n) for both directional messages.
+        let mut down_prob = vec![0.0f64; n_tp * a];
+        let mut down_scale = vec![0.0f64; n_tp];
+        let mut restatp_prob = vec![0.0f64; n_tp * a];
+        let mut restatp_scale = vec![0.0f64; n_tp];
         let mut x_log = self
             .x_params
             .as_ref()
@@ -18892,16 +18925,16 @@ impl CarriedClvScorer {
                 let tkey = self.tp_content_key(col, &res);
                 if !self.up_down_cache.borrow().contains_key(&tkey) {
                     let (nodes, lr) = self.tp_restrict(col, &res);
-                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out, None);
-                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_out.clone(), restatp_out.clone()));
+                    updown_column_probspace_prob_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale, None);
+                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_prob.clone(), down_scale.clone(), restatp_prob.clone(), restatp_scale.clone()));
                 }
                 let vb = (v as usize) * a;
                 let (down_msg, rest_msg) = {
                     let cache = self.up_down_cache.borrow();
-                    let (down_arr, restatp_arr) = cache.get(&tkey).unwrap();
+                    let (down_arr, down_sc, restatp_arr, restatp_sc) = cache.get(&tkey).unwrap();
                     (
-                        pull_up_log_via_prob(&half_down, &down_arr[vb..vb + a], a),
-                        pull_up_log_via_prob(&half_rest, &restatp_arr[vb..vb + a], a),
+                        pull_up_prob(&half_down, &down_arr[vb..vb + a], down_sc[v as usize], a),
+                        pull_up_prob(&half_rest, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
                     )
                 };
                 let mut terms = vec![0.0f64; a];

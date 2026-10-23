@@ -248,3 +248,25 @@ export function pullUpLogViaProb(
   for (let a = 0; a <= A; a++) out[a] = msg[a] > 0 ? Util.log(msg[a]) + vmax : -Infinity;
   return out;
 }
+
+/**
+ * INC-O3b: the probspace-handoff image of {@link pullUpLogViaProb}.  Takes the sweep message as a rescaled
+ * prob-space {@link ScaledVec} (`prob` with max 1, + `logScale`) instead of the log vector `log(prob)+logScale`.
+ * Because `pullUpLogViaProb`'s `vmax` equals `logScale` and its `vecProb` equals `prob` exactly (the sweep
+ * rescaled each message's max → 1), this uses `prob` as `vecProb` and `logScale` as `vmax` DIRECTLY —
+ * removing the `scaledVecToLog` read-out and the consumer's re-`exp`.  The mul-add + final `log(msg)+logScale`
+ * are byte-for-byte as `pullUpLogViaProb`, so the matching Rust substitution (`pull_up_prob`) keeps the two
+ * tiers bit-identical.  Degenerate cases need no guard: an all-zero `prob` ⇒ `msg=0` ⇒ `−∞`; a `logScale=−∞`
+ * ⇒ `log(msg)+(−∞)=−∞` (matching `pullUpLogViaProb`'s `vmax===−∞` short-circuit).  Numerically equal (not
+ * byte-identical) to the log path — the intended O3b ~1-ULP shift that re-baselines the absolute goldens.
+ */
+export function pullUpScaledVec(
+  logBlocks: number[][][], sv: ScaledVec, block: SymIndex[][], A: number, bs: number,
+): Real[] {
+  const vmax = sv.logScale;
+  const probBlocks = logBlocks.map(bk => flatProbExp(bk, bs));
+  const msg = pullUpProb(probBlocks, sv.prob, block, A, bs);
+  const out = new Array<Real>(A + 1);
+  for (let a = 0; a <= A; a++) out[a] = msg[a] > 0 ? Util.log(msg[a]) + vmax : -Infinity;
+  return out;
+}
