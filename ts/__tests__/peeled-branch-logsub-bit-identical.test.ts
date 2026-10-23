@@ -37,6 +37,7 @@ import { GetTreeNodes, parseBranch, makeBranchKey, Node, BranchLengthMap } from 
 import { SimulateHistory } from '../simulator';
 import { makeTKFLogLikelihoodComponents } from '../mcmc';
 import { makePeeledLogSub } from '../felsenstein';
+import { buildGY94RateMatrix, N_SENSE_CODONS } from '../substmodels/goldman-yang';
 import { mersenneTwisterRNG } from '../rng';
 
 const DNA_ALPH: Alphabet = ['a', 'c', 'g', 't'];
@@ -140,5 +141,52 @@ describe('peeled single-branch logSub — bit-identical to full re-score', () =>
 
     it('matches under a block-diagonal +Γ matrix (block-restricted combine)', () => {
         for (const seed of [20260618, 20260902]) checkBitIdentical(gammaDNA(), buildFixture(seed), `+Γ s=${seed}`);
+    });
+
+    // Guard-audit #5 regression: a 61-codon GY94 reversible-eigensolve exp(Q·t) at a TINY branch length
+    // rounds ~744 off-diagonals slightly negative (t~1e-5), and the per-length combine's `logExpArr`
+    // used a bare `Util.log(val)` → NaN (the slice sampler step-outs/shrinks to exactly these tiny ℓ_b).
+    // The `Util.log(Math.max(val,0))` clamp (mirroring carried-clv.ts) keeps the result FINITE (log(0)=−∞
+    // for the rounding artifacts) and bit-identical to the full re-score.  Pre-fix this `it` hit NaN at the
+    // tiny lengths; post-fix it is finite and matches makeTKFLogLikelihoodComponents.logSub.
+    it('codon GY94 at tiny branch lengths: PeeledLogSub stays finite (no log-of-negative NaN)', () => {
+        // non-uniform codon freqs (deterministic)
+        const freqs: number[] = [];
+        for (let i = 0; i < N_SENSE_CODONS; i++) freqs.push(1 + ((i * 37) % 13));
+        const z = freqs.reduce((a, b) => a + b, 0);
+        for (let i = 0; i < N_SENSE_CODONS; i++) freqs[i] /= z;
+        const codonParams: TKF92Params = { sub: buildGY94RateMatrix(0.3, 2.5, freqs, true), indel: INDEL };
+        // Reuse the 8-leaf tree scaffold (topology/lengths/names are alphabet-independent), but SIMULATE
+        // a real codon history on it so some branches carry both-endpoints-present ("dynamic") columns.
+        const dummyMsa = new Map(LEAVES.map((nm) => [nm, 'a'] as [string, string]));
+        const parsed = parseTreeAndMSA(NEWICK, dummyMsa, DNA_ALPH).history;
+        const treeNodes = Array.from(GetTreeNodes(parsed.tree));
+        const simRoot = parsed.nodeName.nameToNode.get('R')!;
+        const h0 = SimulateHistory(mersenneTwisterRNG(20260123), parsed.tree, parsed.branchLength, simRoot, parsed.nodeName, codonParams, 40);
+        const rootNode = treeNodes[treeNodes.length - 1];
+        const msa = BuildMSA(h0);
+        // Pick a branch with at least one both-endpoints-present column (so logExpArr feeds a used column).
+        let u = -1, v = -1;
+        for (const bk of h0.tree) {
+            const [a, b] = parseBranch(bk);
+            const both = msa.reduce((s, col) => { const cn = ColumnNodes(col); return s + (cn.has(a) && cn.has(b) ? 1 : 0); }, 0);
+            if (both > 0) { u = a; v = b; break; }
+        }
+        expect(u).toBeGreaterThanOrEqual(0);
+        const peel = makePeeledLogSub(h0, codonParams.sub, u, v, rootNode);
+        expect(peel.dynamicColumns).toBeGreaterThan(0); // the tiny-length combine must actually matter
+        const components = makeTKFLogLikelihoodComponents(codonParams);
+        const uvKey = makeBranchKey(u, v);
+        // TINY lengths are where exp(Q·t) rounds negative — the regression lives here — plus a normal length.
+        for (const len of [1e-5, 1e-4, 1e-3, 0.01, h0.branchLength.get(uvKey)!]) {
+            const bl: BranchLengthMap = new Map(h0.branchLength);
+            bl.set(uvKey, len);
+            const full = components({ ...h0, branchLength: bl }).logSub;
+            const peeled = peel.evaluate(len);
+            expect(Number.isNaN(peeled)).toBe(false);
+            expect(Number.isFinite(peeled)).toBe(true);
+            expect(Number.isFinite(full)).toBe(true);
+            expect(Math.abs(full - peeled)).toBeLessThan(1e-9);
+        }
     });
 });

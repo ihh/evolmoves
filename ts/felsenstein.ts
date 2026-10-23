@@ -588,8 +588,15 @@ export function makePeeledLogSub(
 
   // (3) Per-length combine: couple W_v through the candidate branch matrix and
   //     reduce against logPi + W_u.  This is the only length-dependent work.
+  //     `Util.log(Math.max(val, 0))` (NOT a bare `Util.log(val)`): a reversible-eigensolve
+  //     `exp(Q·t)` off-diagonal can round slightly negative (~1e-15) for a large alphabet at a
+  //     TINY branch length (a 61-codon Q at t~1e-5 has ~744 such entries), and `Util.log` of a
+  //     negative is NaN — which the slice sampler (`sliceBranch`, which step-outs/shrinks to tiny
+  //     ℓ_b) would propagate into a NaN per-length logSub and H-R.  Clamping the rounding artifact
+  //     to 0 ⇒ `log(0) = −∞` is the correct limit (a near-impossible transition).  Bit-identical for
+  //     positive val (`max(v,0)=v`).  Mirrors the sibling `carried-clv.ts:logExpMatrixBlocks`.
   const logExpArr = (length: Real): number[][] =>
-    (math.map(sub.exp(length), (val) => Util.log(val)) as math.Matrix).toArray() as number[][];
+    (math.map(sub.exp(length), (val) => Util.log(Math.max(val, 0))) as math.Matrix).toArray() as number[][];
 
   return {
     dynamicColumns: dyn.length,
