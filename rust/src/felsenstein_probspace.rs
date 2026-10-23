@@ -974,4 +974,55 @@ mod tests {
             log_ns / ps_ns
         );
     }
+
+    /// INC-O3 DB-NEUTRALITY GATE for the up-down sweep.  The Throughput path (O2c's `--fast` reassociated
+    /// `wide::f64x4` `dot_fast_reassoc`, and any future O3 sweep reordering) must stay within a tight
+    /// tolerance of the Audit path: a reassociation preserves the value up to float, so the sampler's
+    /// acceptance probabilities match to tolerance (DB-neutral; only measure-zero accept flips, which the
+    /// governing plan permits for the throughput tier).  The `engine-logsub-parity` backstop pins Audit
+    /// EXACTLY to TS but runs the lib at its Audit default, so it CANNOT see the Audit↔Throughput delta —
+    /// THIS test bounds it.  It also retroactively validates O2c (landed with "Audit 0.00e+0 + reasoning",
+    /// no formal throughput gate until now) and is the harness every subsequent O3 sweep reordering lands
+    /// against.
+    #[test]
+    fn updown_sweep_throughput_db_neutral_vs_audit() {
+        use crate::exec_mode::{self, ExecMode};
+        for &a in &[4usize, 20usize] {
+            let mut rng = Lcg(0x00DB_0000 ^ (a as u64));
+            let params = balanced_params(a, &mut rng);
+            let branch = ProbspaceBranchMatrices::from_params(&params);
+            let nodes: Vec<Node> = vec![0, 1, 4, 2, 3, 5, 6];
+            let residues: Vec<(Node, u8)> =
+                vec![(0, (1 % a) as u8), (1, (3 % a) as u8), (2, (7 % a) as u8), (3, (2 % a) as u8)];
+            let root: Node = 6;
+            let run = |mode: ExecMode| {
+                exec_mode::set_mode(mode);
+                let mut scratch = FelsensteinUpDownScratch::new(params.n_nodes, a);
+                let mut down = vec![0.0f64; params.n_nodes * a];
+                let mut rest = vec![0.0f64; params.n_nodes * a];
+                updown_column_probspace_into(
+                    &params, &branch, &nodes, &residues, root, &mut scratch, &mut down, &mut rest, None,
+                );
+                (down, rest)
+            };
+            let (da, ra) = run(ExecMode::Audit);
+            let (dt, rt) = run(ExecMode::Throughput);
+            exec_mode::set_mode(ExecMode::Audit); // restore the global default (other tests assume Audit)
+            let mut maxd = 0.0f64;
+            for i in 0..da.len() {
+                if da[i].is_finite() && dt[i].is_finite() {
+                    maxd = maxd.max((da[i] - dt[i]).abs());
+                } else {
+                    assert_eq!(da[i].is_finite(), dt[i].is_finite(), "down finiteness mismatch at [{i}] (A={a})");
+                }
+                if ra[i].is_finite() && rt[i].is_finite() {
+                    maxd = maxd.max((ra[i] - rt[i]).abs());
+                } else {
+                    assert_eq!(ra[i].is_finite(), rt[i].is_finite(), "restAtP finiteness mismatch at [{i}] (A={a})");
+                }
+            }
+            println!("INC-O3 up-down sweep Audit-vs-Throughput max|Δ| (A={a}): {maxd:.3e}");
+            assert!(maxd < 1e-9, "throughput sweep Δ={maxd:.3e} exceeds DB-neutral tol 1e-9 (A={a})");
+        }
+    }
 }
