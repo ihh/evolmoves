@@ -1,9 +1,9 @@
-import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile, ColumnLogProb, logHistoryRootPSWM } from '../felsenstein';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile, ColumnLogProfile, ColumnLogProb, logHistoryRootPSWM } from '../felsenstein';
 import { BuildMSA, parseStockholm, History } from '../history';
 import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchKey, BranchLengthMap, makeBranchKey, Node, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap, invertObservedSym } from '../sequence';
-import { tkf92ParamsFromState } from '../tkf';
+import { tkf92ParamsFromState, TKF92Params } from '../tkf';
 import { StateSlot } from '../priors';
 import { MSAColumn } from '../msa';
 import { Util, logSumExp } from '../mathutil';
@@ -332,6 +332,67 @@ test('BlockyRateMatrix: ColumnLogProb equals the weighted per-class mixture', as
       perClassParams.map((p, c) => Math.log(w[c]) + ColumnLogProb(colResidues, msaColumn, tree, p, 3))
     );
     expect(got).toBeCloseTo(reference, 10);
+  }
+});
+
+// ── O3A regression: the +I invariant class must survive the LOG-space Felsenstein peel ────────────
+// `ts/felsenstein.ts` reads a log-transition as `flatMat[...] ?? -Infinity` — NOT `|| -Infinity`.
+// The rate-0 invariant class has an IDENTITY branch matrix, so its log-diagonal is EXACTLY 0 (= log 1,
+// a certain transition).  A falsy `|| -Infinity` coerces that legitimate 0 to −∞, which KILLS the
+// invariant class as soon as it propagates through a PRESENT INTERNAL node (a shared-residue column):
+// the log peel (computeFelsensteinMatrix → ColumnLogProfile → logRootProfile/logHistoryRootPSWM, the
+// PSWM + align/attach PROPOSAL path) then diverges from the PROB-space production kernel
+// (columnLogProbRescaled = ColumnLogProb), which multiplies the identity (prob 1) straight through.
+// Observed: 0.64 nats on 2 leaves, ~0.86 through 2 internal nodes, up to ~31 nats on deeper evolved
+// histories (the O3A carried-CLV scoreEdge gap).  `?? -Infinity` keeps the real 0 and still maps
+// genuine out-of-bounds reads (undefined) to −∞.  DB-safe (proposals only — the production likelihood
+// already uses the prob-space kernel), but a genuine core correctness bug in the log peel.  This gate
+// FAILS (≫1e-9) if `??` ever regresses to `||`; single-class and distinct-residue columns are immune
+// (no finite identity-diagonal contributes), so the shared-residue cases below are the teeth.
+test('+I invariant class survives the log-space Felsenstein peel (ColumnLogProfile == ColumnLogProb)', () => {
+  const am = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
+  const base = new DenseRateMatrix(am);
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) { const v = 0.2 + 0.1 * ((i + j) % 3); base.setRate(i, j, v); base.setRate(j, i, v); }
+  base.setNegativeDiagonal();
+  // tkf92ParamsFromState with a nonzero invariant fraction yields a BlockyRateMatrix:
+  // block 0 = rate-0 invariant class (identity branch matrix), block 1 = the variable class.
+  const extra = new Map<string, StateSlot>([['rates.invariantFraction', { kind: 'RealArray', value: [0.3] }]]);
+  const params = tkf92ParamsFromState(extra, { sub: base, indel: { lambda: 0.08, mu: 0.1, r: 0.4 } } as TKF92Params);
+  const sub = params.sub;
+
+  type Fx = { tree: Tree; bl: BranchLengthMap; col: MSAColumn; root: Node; leaves: Node[] };
+  const fixtures: Fx[] = [
+    { // 2 leaves (1,2) under internal root 3 — invariant propagates 1→3 and 2→3 (1 internal node).
+      tree: new Set([makeBranchKey(3, 1), makeBranchKey(3, 2)]),
+      bl: new Map([[makeBranchKey(3, 1), 0.2], [makeBranchKey(3, 2), 0.5]]),
+      col: new Map([[1, 0], [2, 0], [3, 0]]), root: 3, leaves: [1, 2],
+    },
+    { // 3 leaves: ((1,2)4,3)5 — invariant propagates through TWO present internals (4 and 5) ⇒ compounds.
+      tree: new Set([makeBranchKey(4, 1), makeBranchKey(4, 2), makeBranchKey(5, 4), makeBranchKey(5, 3)]),
+      bl: new Map([[makeBranchKey(4, 1), 0.3], [makeBranchKey(4, 2), 0.4], [makeBranchKey(5, 4), 0.2], [makeBranchKey(5, 3), 0.6]]),
+      col: new Map([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]), root: 5, leaves: [1, 2, 3],
+    },
+  ];
+  for (const fx of fixtures) {
+    const prefels = precomputeFelsensteinParams(sub, fx.bl, fx.tree, fx.root);
+    const { logPi } = prefels;
+    // Residue assignments: all-equal (invariant class CONSISTENT ⇒ contributes a finite term — the teeth),
+    // plus mixed (invariant class inconsistent ⇒ 0, a control that is immune to the bug).
+    const assignments: number[][] = [
+      fx.leaves.map(() => 0),            // all 'A'  — invariant contributes
+      fx.leaves.map(() => 3),            // all 'T'  — invariant contributes
+      fx.leaves.map((_, k) => k % 4),    // distinct — invariant class = −∞ (control)
+    ];
+    for (const res of assignments) {
+      const colResidues: NodeSymMap = new Map(fx.leaves.map((lf, k) => [lf, res[k]]));
+      const probPeel = ColumnLogProb(colResidues, fx.col, fx.tree, prefels, fx.root);
+      const profile = ColumnLogProfile(colResidues, fx.col, fx.tree, prefels, fx.root);
+      const logPeel = logSumExp(profile.map((v, s) => logPi[s] + v));
+      expect(Number.isFinite(probPeel)).toBe(true);
+      // The two kernels compute the SAME column likelihood by different arithmetic; they must agree to
+      // ~1e-12.  Pre-fix (`|| -Infinity`) an all-equal-residue +I column is off by 0.64–0.86 nats.
+      expect(logPeel).toBeCloseTo(probPeel, 9);
+    }
   }
 });
 

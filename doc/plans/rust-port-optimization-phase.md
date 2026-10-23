@@ -81,25 +81,43 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
 
 ### INC-O3 — Numerics-reordering perf, BEHIND `ExecMode::throughput` (requires INC-O0)
 **Items 20, 21, 22, 23.** This is where the big algorithmic wins live and where the delta is *allowed* to move — but only in the throughput tier, with DB re-proven via `EVOLMOVES_ENGINE=rust`.
-- **O3a:** 📋 **DIAGNOSED — scheduled as its own focused increment (2026-10-23).** Pursued (Ian go-ahead,
-  accepting open-ended/higher-risk) to a CONCLUSIVE root cause but NOT a verified fix; keeping the correct
-  `historyIsAttachDegenerate` exact fallback meanwhile. The ~40% ceiling (the exact per-candidate selection
-  peel is ≈40% of a +Γ reattach move, confirmed real cycle cost) is REAL but mixture-only.
-  **Root cause (pinned, independently, two ways — full write-up `doc/findings/o3a-carried-clv-invariant-rootinvariance-2026-10-23.md`, repro `ts/experiments/o3a-probe.ts`):** on EVOLVED +I/+I+Γ histories the fast
-  carried-CLV combine roots each column's peel at the attachment node **m**, which is NOT root-invariant with
-  the exact `ColumnLogProb` (rooted at the subtree root) **for the rate-0 invariant class specifically** on
-  **indel-disconnected columns** (absent edge endpoint v / present-empty internals). +Γ-alone is bit-clean
-  (3.4e-13) because every class has rate>0 → root-invariant as usual; the rate-0 identity block cannot smooth
-  the broken connectivity, so the m-rooted combine mis-scores it (up to 31.5 nats). Both the fast sweep AND
-  `computeFelsensteinMatrix`-at-m share it; only subtree-rooted `ColumnLogProb` is right. **NOT** the bounded
-  Class-A–F residual-chase first assumed. **Fix approach:** score the rate-0 class by its root-independent
-  CLOSED FORM (`w_inv·π(r)` iff all present residues share r, else 0) and the variable classes by the fast
-  combine; OR re-root the combine like `ColumnLogProb`. Dual-tier (TS + engine) + remove BOTH fallbacks (D3
-  selection scorer AND the reattach-weight `useFastLogSub`/`usePeel`) + gate the +I/+I+Γ × taxon/alphabet
-  matrix + backstop. (The per-column exact-fallback shortcut is pointless — degenerate structure is a HISTORY
-  property, so it fires on exactly the evolved histories the win targets.) Deferred because a bit-identical
-  closed-form across both tiers needs a clean session grounded in the +I block-structure spec, not
-  reverse-engineering from probes at a marathon-session tail.
+- **O3a:** ✅ **ROOT-CAUSED + FIXED (2026-10-23) — it was a genuine core bug, not a root-invariance
+  re-derivation.** Pursued (Ian go-ahead, accepting open-ended/higher-risk) to the actual root cause: a
+  **falsy-zero** in the LOG-space Felsenstein peel, `ts/felsenstein.ts` `flatMat[...] || -Infinity` →
+  `?? -Infinity`. A log-transition of exactly 0 (= log 1, the rate-0 +I invariant class's identity-matrix
+  diagonal, or any zero-length branch) is falsy, so `0 || -Infinity === -Infinity` silently KILLED the
+  invariant class as it propagated through the first PRESENT INTERNAL node. Affects `computeFelsensteinMatrix`
+  → `ColumnLogProfile`/`logRootProfile`/`logHistoryRootPSWM`/the carried-CLV `peelX` leg (PSWM + align/attach
+  PROPOSALS); +I/+I+Γ only (+Γ immune — no rate-0 class). **DB-SAFE** (proposals only; the production
+  likelihood uses the prob-space `columnLogProbRescaled`, always correct). **The Rust engine needed NO fix**
+  (`peel_x`→`column_log_profile_into` reads the transition directly; `log_history_root_pswm` is prob-space —
+  both already correct), and the fix is cross-tier-safe by construction (every green TS↔Rust gate's fixtures
+  provably don't hit the buggy path, else they'd have been red pre-fix). The earlier "m-rooted combine is
+  non-root-invariant for the rate-0 class" read was WRONG — `computeFelsensteinMatrix` disagreed with
+  `ColumnLogProb` at the SUBTREE root too, so rooting was never the issue. Full write-up:
+  `doc/findings/o3a-invariant-class-falsy-zero-2026-10-23.md` (repro `ts/experiments/o3a-probe.ts`: worst +I
+  `scoreEdge` 31.5 nats → 3.4e-13). Permanent gate: `felsenstein.test.ts` "+I invariant class survives the
+  log-space Felsenstein peel" (teeth-proven: `||` fails by 0.64 nats). **Perf consequence:** with
+  `scoreEdge == exact` to ~1e-13, the `historyIsAttachDegenerate` fallback + the reattach-weight
+  `useFastLogSub`/`usePeel`/`usePeelBatch` gates likely become REMOVABLE (re-enabling the fast carried-CLV
+  peel on mixtures — the ~40% reattach-move win) — being re-tested next (O3a-perf).
+- **O3a-perf:** 📋 **NEXT (partially unblocked by O3a).** TWO DISTINCT guards — do NOT conflate:
+  - **Part 1 — the SELECTION fallback (unblocked by O3a):** remove `historyIsAttachDegenerate` (`scoreAll` +
+    batch paths) so the D3 carried-CLV attach SELECTION `scoreEdge` runs on degenerate multi-class hosts
+    (now `== exact` to 3.4e-13 — the fix's direct payoff). Caveats, hence its own increment: the fast peel
+    NEVER ran on a degenerate host in any gate ⇒ **TS-fast vs engine-fast on degenerate hosts is
+    cross-tier-UNVERIFIED** (expected 0.00e+0; a residual = new canary); and it **moves the reference
+    PROPOSAL trajectory** (~1e-13 logit shifts ⇒ occasional selection flips, bit-identical between tiers but
+    not vs fallback-ON goldens). Remove both tiers → rebuild wasm+native → gate +I/+I+Γ × {4,6,8}-taxon ×
+    {DNA,protein} to 0.00e+0 cross-tier → backstop → measure.
+  - **Part 2 — the reattach-WEIGHT gates (SEPARATE, not touched by O3a):** `usePeel`/`usePeelBatch`/
+    `useFastLogSub` are gated on `subIsSingleClass` because the PROB-SPACE up-down `logLHPrime` peel
+    (`reattach-peel-probspace.ts`, a DIFFERENT path from the log-space `computeFelsensteinMatrix` the `||`
+    fix touched) "mis-scores the INVARIANT class" by ~4 nats under +I (the +I+Γ finding's Bug 1). The `||`
+    fix does NOT automatically fix this. First INVESTIGATE whether that up-down-peel invariant mis-scoring
+    shares the `||` root cause (does the weight peel route any leg through `computeFelsensteinMatrix`?) or is
+    an independent prob-space incremental-CLV limitation; only then decide if the gate is removable. Do not
+    assume.
 - **O3b:** single-numeric-space carried-CLV/align peel (21) — kill the log↔exp round-trips kept only for TS-fidelity.
 - **O3c:** ✅ **SHIPPED (2026-10-23) — rayon column-parallel edge-peel, native-only, BIT-NEUTRAL (no
   ExecMode gate).** `midpoint_seqm_edge_peel`'s per-column up-down sweeps (`updown_column_probspace_prob_into`

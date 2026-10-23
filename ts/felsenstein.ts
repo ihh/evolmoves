@@ -337,7 +337,13 @@ export function computeFelsensteinMatrix(
         // rather than O((C·A)²).  Exact (cross-block transitions are -∞).
         let childLogLikelihoods: Real[] = [];
         for (const childSymIndex of blockMembers[symIndex]) {
-          const logTransitionProb = flatMat[rowBase + (childSymIndex - blkStart)] || -Infinity;
+          // `?? -Infinity` (NOT `|| -Infinity`): a legitimate log-transition of EXACTLY 0 (= log 1, a
+          // CERTAIN transition — the rate-0 invariant class's identity-matrix diagonal, or any zero-length
+          // branch) must be KEPT.  `0 || -Infinity === -Infinity` silently zeroed it, killing the invariant
+          // class as it propagated through the first empty internal node (prob-space `columnProbspaceRootCLV`
+          // never had this — identity diagonal = prob 1, multiplied straight through).  Out-of-bounds reads
+          // still yield `undefined ?? -Infinity === -Infinity`.
+          const logTransitionProb = flatMat[rowBase + (childSymIndex - blkStart)] ?? -Infinity;
           const cll = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
           childLogLikelihoods.push(cll);
         }
