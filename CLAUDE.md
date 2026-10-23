@@ -52,10 +52,9 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 **Closures that CAPTURE durable configuration/parameters or mutable state and are then STORED or RETURNED
 are FORBIDDEN in this codebase.** They defeat serialization (checkpoint/resume, the ledger), engine
 marshalling (the TS↔Rust config boundary), and debugging — every value buried in a closure is a value you
-cannot read back, round-trip, inspect, or marshal. **This rule was established once before and LOST** (a
-prior refactor on another machine that never transferred — agent memory is machine-local and has been lost
-before). It lives HERE, in the repo, so it cannot be lost again. If you find yourself writing a factory
-that returns an object whose methods close over the factory's parameters, STOP.
+cannot read back, round-trip, inspect, or marshal. It lives in the repo (not machine-local agent
+memory) so it travels with the code. If you find yourself writing a factory that returns an object whose
+methods close over the factory's parameters, STOP.
 
 **THE ANTI-PATTERN — never write this:**
 ```ts
@@ -69,17 +68,20 @@ export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
   Every parameter is a readable FIELD (serializable, marshallable, inspectable).
 - Behaviour lives in a **REGISTRY of PURE functions keyed by `kind`**; the consumer dispatches by tag
   (`IMPLS[t.kind].logProb(state, t.params)`) and NEVER stores a closure over the params.
-- Canonical shape: **`ts/term-registry.ts`** (the `TermRecord` + `termImplRegistry` + dispatch accessors).
+- Canonical shape: **the Rust engine** — plain `struct`s (`NativeRunConfig`, `GtrModel`, `Mode2State`, …) +
+  `match`-on-enum / the `SubFactor` dispatch. Rust gets this from the language; new TS should mirror it.
 
 **What is NOT forbidden** (don't over-apply): transient inline lambdas that capture nothing durable and are
 consumed immediately — `arr.map(x=>x+1)`, `.filter`, `.sort((a,b)=>a-b)`, `.reduce`, a one-shot `.then`.
 A class **method** reading `this.params` (a public `readonly` field) is also fine — the state is a readable
 field, not buried. The rule targets **buried state**, not the existence of functions.
 
-**ENFORCEMENT:** any `LogTargetTerm` / `Operator` / config factory you add or touch MUST expose its config
-as fields/`params` and route behaviour through the registry. *A params value you cannot read off the object
-is a bug.* The de-closuring of the ~60 existing terms the 2026-10-22 audit found (task #155, `doc/plans/`)
-is in progress; **new code must already comply.**
+**SCOPE — a GOING-FORWARD convention, not a retrofit mandate.** The **Rust engine already follows it**
+(structs + enum/`match`). The existing **TypeScript** has ~60 closure-terms (a 2026-10-22 audit found 87),
+but the TS is being RETIRED (the Rust port is the production engine), so they are NOT being retrofitted —
+the one case that bit the TS↔Rust marshalling is handled by the direct-config `runMCMCViaEngine` driver
+(`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
+behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
 ## Current state (last updated 2026-10-22)
 
