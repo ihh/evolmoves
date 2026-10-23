@@ -47,6 +47,40 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
+## ⛔ HARD RULE: no closures that capture state or parameters (Ian, 2026-10-22)
+
+**Closures that CAPTURE durable configuration/parameters or mutable state and are then STORED or RETURNED
+are FORBIDDEN in this codebase.** They defeat serialization (checkpoint/resume, the ledger), engine
+marshalling (the TS↔Rust config boundary), and debugging — every value buried in a closure is a value you
+cannot read back, round-trip, inspect, or marshal. **This rule was established once before and LOST** (a
+prior refactor on another machine that never transferred — agent memory is machine-local and has been lost
+before). It lives HERE, in the repo, so it cannot be lost again. If you find yourself writing a factory
+that returns an object whose methods close over the factory's parameters, STOP.
+
+**THE ANTI-PATTERN — never write this:**
+```ts
+export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
+  return { name, logProb: (state) => ... rate ... };   // `rate` is BURIED — unreadable, unserializable
+}
+```
+
+**THE REQUIRED PATTERN — data is data; behaviour is a pure function keyed by a tag:**
+- A term / operator / config object is **PURE DATA**: `{ kind: string, params: <plain JSON-cloneable data>, … }`.
+  Every parameter is a readable FIELD (serializable, marshallable, inspectable).
+- Behaviour lives in a **REGISTRY of PURE functions keyed by `kind`**; the consumer dispatches by tag
+  (`IMPLS[t.kind].logProb(state, t.params)`) and NEVER stores a closure over the params.
+- Canonical shape: **`ts/term-registry.ts`** (the `TermRecord` + `termImplRegistry` + dispatch accessors).
+
+**What is NOT forbidden** (don't over-apply): transient inline lambdas that capture nothing durable and are
+consumed immediately — `arr.map(x=>x+1)`, `.filter`, `.sort((a,b)=>a-b)`, `.reduce`, a one-shot `.then`.
+A class **method** reading `this.params` (a public `readonly` field) is also fine — the state is a readable
+field, not buried. The rule targets **buried state**, not the existence of functions.
+
+**ENFORCEMENT:** any `LogTargetTerm` / `Operator` / config factory you add or touch MUST expose its config
+as fields/`params` and route behaviour through the registry. *A params value you cannot read off the object
+is a bug.* The de-closuring of the ~60 existing terms the 2026-10-22 audit found (task #155, `doc/plans/`)
+is in progress; **new code must already comply.**
+
 ## Current state (last updated 2026-10-22)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 345 suites, ~5 min; the native-CLI closeout added ~6 `native-cli-*.test.ts` suites on top of the origin/main merge; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
