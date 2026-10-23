@@ -31,7 +31,7 @@ import { LogProfile } from './felsenstein';
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
 import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
-import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog, pullUpLogViaProb } from './reattach-peel-probspace';
+import { insideProbspace, outsideProbspaceRestAtP, pullUpScaledVec, type ScaledVec } from './reattach-peel-probspace';
 import { felsensteinBatchUpDown, rustUpDownEnabled } from './wasm/felsenstein-wasm';
 import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
@@ -148,13 +148,17 @@ export function peelEdge(history: History, l: Node, n: Node, rateMatrix: RateMat
  *  side present) and where n is absent (but n's side present) are INCLUDED — the gapped-midpoint
  *  m-columns map onto them.  Existing {@link peelEdge} is left untouched (its `.cols` list is the
  *  all-match fast path); this is the alongside variant for the sampled midpoint. */
+/** INC-O3b-2: the prob-space neutral ScaledVec (all-ones prob, scale 0) — the pullUpScaledVec fallback
+ *  for a node absent from the inside/outside maps, = the old scaledVecToLog(undefined) → all-zeros log. */
+function scaledOnes(A: number): ScaledVec { return { prob: new Float64Array(A + 1).fill(1), logScale: 0 }; }
+
 export interface ContentKeyedEdgePeel {
   ell: Real;
   A: number;
   bs: number;
   blockMembers: number[][];
   /** content-key → the two directional messages on edge (l,n) for that contracted column. */
-  byContent: Map<string, { lSide: Real[]; nSide: Real[] }>;
+  byContent: Map<string, { lSide: ScaledVec; nSide: ScaledVec }>;
   /** Scratch length used for {@link columnLeafKeyPacked} — the apply MUST reuse the same length so
    *  its packed keys match the peel's (the packed key is scratch-length-dependent).  Reserves a slot
    *  for the future midpoint node m (a fresh id = maxContractedNode+1); m is internal ⇒ its byte is
@@ -194,7 +198,7 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
   let maxNode = 0; for (const v of GetTreeNodes(history.tree)) if (v > maxNode) maxNode = v;
   const scratchLen = maxNode + 2;
   const scratch = new Uint8Array(scratchLen);
-  const byContent = new Map<string, { lSide: Real[]; nSide: Real[] }>();
+  const byContent = new Map<string, { lSide: ScaledVec; nSide: ScaledVec }>();
   for (const col of BuildMSA(history)) {
     const nodes = ColumnNodes(col);
     // Skip columns whose edge component is entirely absent (they produce no m-column): m sits on the
@@ -220,8 +224,10 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
     const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, l, A, bs, rootMask);
     const key = leafKey(col, history.seqs, scratch);   // O(1) packed leaf key (no m present here)
     byContent.set(key, {
-      lSide: scaledVecToLog(restAtP.get(n), A),   // l-side message at l's position (l's observation folded in if present)
-      nSide: scaledVecToLog(down.get(n), A),      // n-side inside at n's position (n's observation folded in if present)
+      // INC-O3b-2: store the rescaled-prob ScaledVec directly (pullUpScaledVec consumes prob+scale);
+      // a missing endpoint ⇒ scaledOnes(A) = the old scaledVecToLog(undefined) neutral.
+      lSide: restAtP.get(n) ?? scaledOnes(A),   // l-side message at l's position (l's observation folded in if present)
+      nSide: down.get(n) ?? scaledOnes(A),      // n-side inside at n's position (n's observation folded in if present)
     });
   }
   return { ell, A, bs, blockMembers, byContent, scratchLen };
@@ -302,7 +308,7 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
   const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
 
   // byEdge[branchKey][contentKey] = the two messages, tagged with the R-child so `forEdge` can orient.
-  const byEdge = new Map<BranchKey, Map<string, { childMsg: Real[]; parentMsg: Real[]; child: Node }>>();
+  const byEdge = new Map<BranchKey, Map<string, { childMsg: ScaledVec; parentMsg: ScaledVec; child: Node }>>();
   for (const bk of history.tree) byEdge.set(bk, new Map());
 
   // Phase 0b: the inside+outside sweep runs in the Rust/WASM kernel (`felsenstein_batch_updown`) —
@@ -332,36 +338,43 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
       for (let i = 0; i <= A; i++) if (!allowed.has(i)) mask[i] = -Infinity;
       return mask;
     };
-    // Directional-message accessors (log space): Rust flat arrays, or the TS per-column sweep.
-    let downOf: (v: Node) => Real[];
-    let restOf: (v: Node) => Real[];
+    // Directional-message accessors (INC-O3b-2: rescaled-prob ScaledVec): Rust flat prob+scale arrays,
+    // or the TS per-column sweep's ScaledVec maps.  Consumed by pullUpScaledVec (prob as vecProb, scale
+    // as vmax) — no log read-out / re-exp round-trip.
+    let downOf: (v: Node) => ScaledVec;
+    let restOf: (v: Node) => ScaledVec;
     if (rust) {
-      const cbase = ci * rust.nNodes * rust.A;
+      const pbase = ci * rust.nNodes * rust.A;   // offset into the prob flat arrays
+      const sbase = ci * rust.nNodes;            // offset into the per-node scale arrays
       downOf = (v: Node) => {
-        const b = cbase + v * rust.A; const r = new Array<Real>(rust.A);
-        for (let s = 0; s < rust.A; s++) r[s] = rust.downFlat[b + s];
-        return r;
+        const b = pbase + v * rust.A; const prob = new Float64Array(rust.A);
+        for (let s = 0; s < rust.A; s++) prob[s] = rust.downProbFlat[b + s];
+        return { prob, logScale: rust.downScaleFlat[sbase + v] };
       };
       restOf = (v: Node) => {
-        const b = cbase + v * rust.A; const r = new Array<Real>(rust.A);
-        for (let s = 0; s < rust.A; s++) r[s] = rust.restFlat[b + s];
-        return r;
+        const b = pbase + v * rust.A; const prob = new Float64Array(rust.A);
+        for (let s = 0; s < rust.A; s++) prob[s] = rust.restProbFlat[b + s];
+        return { prob, logScale: rust.restScaleFlat[sbase + v] };
       };
     } else {
       const logExpMap = getLogExpMap();
       const { down, probExpMap } = insideProbspace(prefels, col, res, logExpMap, A, bs);
       const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, root, A, bs, undefined);
-      downOf = (v: Node) => scaledVecToLog(down.get(v), A);
-      restOf = (v: Node) => scaledVecToLog(restAtP.get(v), A);
+      downOf = (v: Node) => down.get(v) ?? scaledOnes(A);
+      restOf = (v: Node) => restAtP.get(v) ?? scaledOnes(A);
     }
     for (const bk of history.tree) {
       const [a, b] = parseBranch(bk);
       const c = parentOf.get(b) === a ? b : a;    // the R-child of this edge
       const p = c === a ? b : a;                   // the R-parent
       const childMsg = downOf(c);                   // at c, incl. c's emission (inside)
-      const parentMsg = restOf(c);                  // at p, EXCLUDING p's own emission
+      let parentMsg = restOf(c);                    // at p, EXCLUDING p's own emission
       const pMask = emissionMask(p);
-      if (pMask !== undefined) for (let s = 0; s <= A; s++) parentMsg[s] += pMask[s];   // fold p's emission
+      if (pMask !== undefined) {                    // fold p's emission in PROB space (disallowed ⇒ 0 ⇔ log −∞)
+        const prob = new Float64Array(parentMsg.prob);   // copy — never mutate the sweep map / flat buffer
+        for (let s = 0; s <= A; s++) if (pMask[s] === -Infinity) prob[s] = 0;
+        parentMsg = { prob, logScale: parentMsg.logScale };
+      }
       byEdge.get(bk)!.set(key, { childMsg, parentMsg, child: c });
     }
   }
@@ -371,7 +384,7 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
     const ell = history.branchLength.get(bk);
     if (ell === undefined) throw new Error(`contentKeyedWholeTreePeel.forEdge: edge (${l},${n}) absent`);
     const em = byEdge.get(bk)!;
-    const byContent = new Map<string, { lSide: Real[]; nSide: Real[] }>();
+    const byContent = new Map<string, { lSide: ScaledVec; nSide: ScaledVec }>();
     for (const [key, { childMsg, parentMsg, child }] of em) {
       // lSide = the message at l's endpoint (incl. l's emission); nSide = at n's endpoint.
       const lSide = l === child ? childMsg : parentMsg;
@@ -409,7 +422,6 @@ export function midpointColumnPSWMForSplitFromPeel(
   const { ell, A, bs, blockMembers, byContent, scratchLen } = peel;
   const halfL = logExpMatrixBlocks(rateMatrix, u * ell);          // l-side: propagate u·ℓ
   const halfN = logExpMatrixBlocks(rateMatrix, (1 - u) * ell);    // n-side: propagate (1−u)·ℓ
-  const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
   const scratch = new Uint8Array(scratchLen);   // SAME length as the peel's ⇒ matching packed keys
   const out: LogProfile = [];
   for (const col of BuildMSA(h_m)) {
@@ -417,12 +429,12 @@ export function midpointColumnPSWMForSplitFromPeel(
     // m-column with m removed = the mapped contracted column (the linchpin); m is internal ⇒
     // `leafKey` auto-excludes it, so the same packed key indexes the peel's messages.
     const msgs = byContent.get(leafKey(col, h_m.seqs, scratch));
-    // A pure m-insertion (both sides absent) misses the map; m's CLV = zeros.
-    const lSide = msgs?.lSide ?? zeros();
-    const nSide = msgs?.nSide ?? zeros();
-    // Prob-space pullUp of the two log messages (mul-add, no per-cell logSumExp) — bit-parity (~1e-12).
-    const lAtM = pullUpLogViaProb(halfL, lSide, blockMembers, A, bs);
-    const nAtM = pullUpLogViaProb(halfN, nSide, blockMembers, A, bs);
+    // INC-O3b-2: ScaledVec messages; a pure m-insertion (both sides absent) misses the map ⇒ neutral.
+    const lSide = msgs?.lSide ?? scaledOnes(A);
+    const nSide = msgs?.nSide ?? scaledOnes(A);
+    // Prob-space pullUp (prob as vecProb, scale as vmax; mul-add, no per-cell logSumExp / re-exp).
+    const lAtM = pullUpScaledVec(halfL, lSide, blockMembers, A, bs);
+    const nAtM = pullUpScaledVec(halfN, nSide, blockMembers, A, bs);
     const prof = new Array<Real>(A + 1);
     for (let s = 0; s <= A; s++) prof[s] = lAtM[s] + nAtM[s];   // WITHOUT the root prior logπ (as logHistoryRootPSWM)
     out.push(prof);

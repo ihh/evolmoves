@@ -124,11 +124,15 @@ describe('Phase 0b — Rust up-down sweep == TS insideProbspace/outsideProbspace
         for (const v of prefels.postorderNodes) {
           const tsD = down.get(v)!, tsR = rest.get(v)!;
           const base = c * nNodes * alphabetSize + v * alphabetSize;
+          const sIdx = c * nNodes + v;   // per-node scale index
+          // INC-O3b-2: the Rust batch export now emits rescaled prob + per-node scale; reconstruct the
+          // log message ln(prob)+scale to compare against the TS log sweep (tolerance gate, Math.log OK).
+          const toLog = (prob: number, scale: number) => (prob > 0 ? Math.log(prob) + scale : -Infinity);
           for (let s = 0; s < alphabetSize; s++) {
-            maxDown = Math.max(maxDown, cmp(tsD[s], rust!.downFlat[base + s], `down c${c} v${v} s${s}`));
+            maxDown = Math.max(maxDown, cmp(tsD[s], toLog(rust!.downProbFlat[base + s], rust!.downScaleFlat[sIdx]), `down c${c} v${v} s${s}`));
             // restAtP at the root is never read (root is never an edge child); the TS map has no
-            // root entry ⇒ scaledVecToLog(undefined) = 0, and the Rust root restAtP is neutral (0).
-            maxRest = Math.max(maxRest, cmp(tsR[s], rust!.restFlat[base + s], `rest c${c} v${v} s${s}`));
+            // root entry ⇒ scaledVecToLog(undefined) = 0, and the Rust root restAtP is neutral (prob 0, scale 0).
+            maxRest = Math.max(maxRest, cmp(tsR[s], toLog(rust!.restProbFlat[base + s], rust!.restScaleFlat[sIdx]), `rest c${c} v${v} s${s}`));
           }
         }
       }
@@ -169,11 +173,15 @@ describe('Phase 0b — contentKeyedWholeTreePeel Rust sweep ON == OFF (byte-iden
         expect([...a.keys()].sort()).toEqual([...b.keys()].sort());
         for (const [k, av] of a) {
           const bv = b.get(k)!;
-          for (let s = 0; s < av.lSide.length; s++) {
-            expect(Object.is(av.lSide[s], bv.lSide[s])).toBe(true);
-            expect(Object.is(av.nSide[s], bv.nSide[s])).toBe(true);
+          // INC-O3b-2: lSide/nSide are ScaledVec now — the consumer (pullUpScaledVec) uses prob and
+          // logScale SEPARATELY, so ON==OFF requires BOTH individually byte-identical (not just their log-sum).
+          for (let s = 0; s < av.lSide.prob.length; s++) {
+            expect(Object.is(av.lSide.prob[s], bv.lSide.prob[s])).toBe(true);
+            expect(Object.is(av.nSide.prob[s], bv.nSide.prob[s])).toBe(true);
             checks++;
           }
+          expect(Object.is(av.lSide.logScale, bv.lSide.logScale)).toBe(true);
+          expect(Object.is(av.nSide.logScale, bv.nSide.logScale)).toBe(true);
         }
       }
       expect(checks).toBeGreaterThan(20);

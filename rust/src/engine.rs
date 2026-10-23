@@ -12,8 +12,8 @@
 use crate::detm::DetMath;
 use crate::felsenstein::{column_log_profile_into, FelsensteinParams, FelsensteinScratch};
 use crate::felsenstein_probspace::{
-    column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
-    updown_column_probspace_prob_into, FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
+    column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_prob_into,
+    FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
 use crate::envelope::{make_alignment_banded_envelope, make_minimal_realign_band, Envelope, LocalAlignmentEnvelope, StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::trace_diag::{mixed_adapt_scores, windowed_structure_ess, HistSig};
@@ -10023,7 +10023,9 @@ fn whole_tree_peel_root(t: &Tree) -> Node {
 /// The per-column up-down edge-peel map (content key → (lSide, nSide) directional messages) — the
 /// INC-O2c-measured ~80% of a reattach move.  Memoised across a reattach direction's K tries via the
 /// caller's `peel_cache` (invariant: the sweep depends only on (contracted, l, n, q, pi), not the split u).
-type EdgePeelByContent = FxHashMap<Vec<(Node, u8)>, (Vec<f64>, Vec<f64>)>;
+// INC-O3b-2: (l_prob, l_scale, n_prob, n_scale) — the l-side and n-side messages as rescaled prob + scale,
+// so the per-m-column pull-up (`pull_up_prob`) takes them directly (no `ln` read-out / re-`exp`).
+type EdgePeelByContent = FxHashMap<Vec<(Node, u8)>, (Vec<f64>, f64, Vec<f64>, f64)>;
 
 fn midpoint_seqm_edge_peel(
     contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
@@ -10066,8 +10068,10 @@ fn midpoint_seqm_edge_peel(
         let (params, branch) = build_felsenstein_params(contracted, wt_root, q_row_major, pi, table);
         let n_nodes = params.n_nodes;
         let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
-        let mut down_out = vec![0.0f64; n_nodes * a];
-        let mut restatp_out = vec![0.0f64; n_nodes * a];
+        let mut down_prob = vec![0.0f64; n_nodes * a];
+        let mut down_scale = vec![0.0f64; n_nodes];
+        let mut restatp_prob = vec![0.0f64; n_nodes * a];
+        let mut restatp_scale = vec![0.0f64; n_nodes];
         // The parent/child of edge (l,n) under the wt_root rooting: p = anc(l,n) toward wt_root; c = the other.
         let (e_lo, e_hi) = parse_branch(make_branch_key(l, n));
         let p_node = anc(e_lo, e_hi, &wt_dir);
@@ -10088,30 +10092,38 @@ fn midpoint_seqm_edge_peel(
             }
             // All-ones root mask (None) — contentKeyedWholeTreePeel convention; CORRECT because wt_root is
             // unobserved (no emission to fold).  The per-edge parent emission is folded below (forEdge pMask).
-            // NOTE (O3b): this whole-tree branch stays on the LOG read-out + `pull_up_log_via_prob` apply — its
-            // TS twin `contentKeyedWholeTreePeel` sources messages from the `felsenstein_batch_updown` wasm
-            // export (kept log), so the probspace handoff is deferred to O3b-2 (needs the wasm export changed).
-            updown_column_probspace_into(
-                &params, &branch, &col_nodes, &leaf_res, wt_root, &mut ud, &mut down_out, &mut restatp_out, None,
+            // INC-O3b-2: probspace read-out (prob + scale); the TS twin's `felsenstein_batch_updown` wasm
+            // export now emits prob+scale too, and both consume via pull_up_prob / pullUpScaledVec.
+            updown_column_probspace_prob_into(
+                &params, &branch, &col_nodes, &leaf_res, wt_root, &mut ud,
+                &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale, None,
             );
-            let child_msg = down_out[cb..cb + a].to_vec(); // down(c): inside at the max-child (incl c's emission)
-            let mut parent_msg = restatp_out[cb..cb + a].to_vec(); // restAtP(c): outside at p (EXCL p's emission)
+            let child_prob = down_prob[cb..cb + a].to_vec(); // down(c): inside at the max-child (incl c's emission)
+            let child_sc = down_scale[c_node as usize];
+            let mut parent_prob = restatp_prob[cb..cb + a].to_vec(); // restAtP(c): outside at p (EXCL p's emission)
+            let parent_sc = restatp_scale[c_node as usize];
             if let Some(po) = p_obs {
                 let mut allowed = vec![false; a];
                 light_up(po, a, a, table, |k| allowed[k] = true); // IUPAC-expand p's observed symbol
-                for s in 0..a { if !allowed[s] { parent_msg[s] = NEG_INF; } } // fold p's emission (log-mask)
+                for s in 0..a { if !allowed[s] { parent_prob[s] = 0.0; } } // fold p's emission (prob-mask: 0 ⇔ log −∞)
             }
             // lSide/nSide by orientation (forEdge :364-365): the child endpoint gets childMsg.
-            let (l_side, n_side) = if l == c_node { (child_msg, parent_msg) } else { (parent_msg, child_msg) };
-            by_content.insert(column_content_key(col, contracted), (l_side, n_side));
+            let ((l_prob, l_sc), (n_prob, n_sc)) = if l == c_node {
+                ((child_prob, child_sc), (parent_prob, parent_sc))
+            } else {
+                ((parent_prob, parent_sc), (child_prob, child_sc))
+            };
+            by_content.insert(column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc));
         }
     } else {
         // === l-rooted contentKeyedEdgePeel (reattachMtm / SPRA / nni / slideNodeAlign) ===
         let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi, table);
         let n_nodes = params.n_nodes;
         let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
-        let mut down_out = vec![0.0f64; n_nodes * a];
-        let mut restatp_out = vec![0.0f64; n_nodes * a];
+        let mut down_prob = vec![0.0f64; n_nodes * a];
+        let mut down_scale = vec![0.0f64; n_nodes];
+        let mut restatp_prob = vec![0.0f64; n_nodes * a];
+        let mut restatp_scale = vec![0.0f64; n_nodes];
         let l_observed = contracted.seqs.contains_key(&l);
         let nb = (n as usize) * a;
         for col in &c_msa {
@@ -10135,13 +10147,16 @@ fn midpoint_seqm_edge_peel(
             } else {
                 None
             };
-            updown_column_probspace_into(
-                &params, &branch, &col_nodes, &leaf_res, l, &mut ud, &mut down_out, &mut restatp_out,
+            updown_column_probspace_prob_into(
+                &params, &branch, &col_nodes, &leaf_res, l, &mut ud,
+                &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale,
                 mask_vec.as_deref(),
             );
-            let l_side = restatp_out[nb..nb + a].to_vec(); // l-side message at n (incl. l's obs via mask)
-            let n_side = down_out[nb..nb + a].to_vec(); // n-side inside CLV at n
-            by_content.insert(column_content_key(col, contracted), (l_side, n_side));
+            let l_prob = restatp_prob[nb..nb + a].to_vec(); // l-side message at n (incl. l's obs via mask)
+            let l_sc = restatp_scale[n as usize];
+            let n_prob = down_prob[nb..nb + a].to_vec(); // n-side inside CLV at n
+            let n_sc = down_scale[n as usize];
+            by_content.insert(column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc));
         }
     }
         *peel_cache = Some(by_content);
@@ -10153,19 +10168,19 @@ fn midpoint_seqm_edge_peel(
     let m_dir = directed_topology(&h_m.tree, m_root);
     let m_post = postorder(&h_m.tree, m_root);
     let m_msa = build_msa(h_m, m_root, &m_dir, &m_post);
-    let zeros = vec![0.0f64; a];
+    let ones_prob = vec![1.0f64; a]; // prob-space neutral: all-ones (⇔ log all-zeros) with scale 0
     let mut out: Vec<Vec<f64>> = Vec::new();
     for col in &m_msa {
         if !col.iter().any(|&(nn, _)| nn == m) {
             continue; // logRootProfile skips columns without the root (=m)
         }
         let key = column_content_key(col, h_m);
-        let (l_side, n_side) = match by_content.get(&key) {
-            Some((ls, ns)) => (ls.as_slice(), ns.as_slice()),
-            None => (zeros.as_slice(), zeros.as_slice()), // pure m-insertion (both sides absent) ⇒ zeros
+        let (l_prob, l_sc, n_prob, n_sc) = match by_content.get(&key) {
+            Some((lp, ls, np, ns)) => (lp.as_slice(), *ls, np.as_slice(), *ns),
+            None => (ones_prob.as_slice(), 0.0, ones_prob.as_slice(), 0.0), // pure m-insertion (both absent) ⇒ neutral
         };
-        let l_at_m = pull_up_log_via_prob(&half_l, l_side, a);
-        let n_at_m = pull_up_log_via_prob(&half_n, n_side, a);
+        let l_at_m = pull_up_prob(&half_l, l_prob, l_sc, a);
+        let n_at_m = pull_up_prob(&half_n, n_prob, n_sc, a);
         let mut prof = vec![0.0f64; a];
         for s in 0..a {
             prof[s] = l_at_m[s] + n_at_m[s]; // WITHOUT the root prior logπ (as log_history_root_pswm)

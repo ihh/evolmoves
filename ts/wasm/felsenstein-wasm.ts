@@ -545,14 +545,18 @@ export function felsensteinMSALogProfile(
     return result;
 }
 
-/** Result of {@link felsensteinBatchUpDown}: per-column, per-node LOG-space
- *  directional messages, flat.  `downFlat[c*nNodes*A + v*A + s]` = the inside CLV
- *  at node `v` (= TS `scaledVecToLog(down[v])`); `restFlat[...]` = the outside
- *  `restAtP` at `v` (= TS `scaledVecToLog(restAtP[v])`).  Columns are in the SAME
- *  order as the input `columns`. */
+/** Result of {@link felsensteinBatchUpDown}: per-column, per-node directional messages, flat.
+ *  INC-O3b-2: RESCALED PROB (max entry 1) + per-node SCALE, NOT ln(prob)+scale — the consumer
+ *  (`pullUpScaledVec`) takes prob as vecProb and scale as vmax directly (no log read-out / re-exp).
+ *  `downProbFlat[c*nNodes*A + v*A + s]` = inside CLV prob at node `v`; `downScaleFlat[c*nNodes + v]` =
+ *  its logScale.  `restProbFlat`/`restScaleFlat` = the outside `restAtP`.  Columns are in the SAME
+ *  order as the input `columns`.  (Reconstruct a {@link ScaledVec} as
+ *  `{ prob: downProbFlat.subarray(c*nNodes*A+v*A, +A), logScale: downScaleFlat[c*nNodes+v] }`.) */
 export interface BatchUpDownResult {
-    downFlat: Float64Array;
-    restFlat: Float64Array;
+    downProbFlat: Float64Array;
+    downScaleFlat: Float64Array;
+    restProbFlat: Float64Array;
+    restScaleFlat: Float64Array;
     nNodes: number;
     A: number;           // alphabetSize
     nCols: number;
@@ -651,10 +655,15 @@ export function felsensteinBatchUpDown(
         obsTable.offsets, obsTable.flat,
         alphabetSize, blockSize, nNodes, nCols, root,
     );
+    // INC-O3b-2 layout: [down_prob (nCols·perCol), restatp_prob (nCols·perCol),
+    //                    down_scale (nCols·nNodes), restatp_scale (nCols·nNodes)].
     const perCol = nNodes * alphabetSize;
-    const downFlat = out.subarray(0, nCols * perCol);
-    const restFlat = out.subarray(nCols * perCol, 2 * nCols * perCol);
-    return { downFlat, restFlat, nNodes, A: alphabetSize, nCols };
+    const probTotal = 2 * nCols * perCol;
+    const downProbFlat = out.subarray(0, nCols * perCol);
+    const restProbFlat = out.subarray(nCols * perCol, probTotal);
+    const downScaleFlat = out.subarray(probTotal, probTotal + nCols * nNodes);
+    const restScaleFlat = out.subarray(probTotal + nCols * nNodes, probTotal + 2 * nCols * nNodes);
+    return { downProbFlat, downScaleFlat, restProbFlat, restScaleFlat, nNodes, A: alphabetSize, nCols };
 }
 
 // ============================================================

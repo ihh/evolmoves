@@ -25,7 +25,7 @@ use crate::felsenstein::FelsensteinParams;
 // Matches the log-space `column_log_prob` / `column_log_profile_into` to ~1e-12; the per-column
 // log-profile PSWM readout (`column_log_profile_probspace_into`) is now probability space too.
 use crate::felsenstein_probspace::{
-    column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
+    column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_prob_into,
     FelsensteinProbspaceScratch, FelsensteinUpDownScratch, ProbspaceBranchMatrices,
 };
 use crate::felsenstein_paired::pair_column_log_prob;
@@ -1436,7 +1436,13 @@ pub fn felsenstein_batch_updown(
     root: usize,
 ) -> Vec<f64> {
     let per_col = n_nodes * alphabet_size;
-    let total = 2 * n_columns * per_col;
+    // INC-O3b-2: emit RESCALED PROB + per-node SCALE (not ln(prob)+scale), so the TS consumer
+    // (`pullUpScaledVec`) takes prob as vecProb and scale as vmax directly — no log read-out / re-exp.
+    // Layout = [down_prob (n_cols·per_col), restatp_prob (n_cols·per_col),
+    //           down_scale (n_cols·n_nodes), restatp_scale (n_cols·n_nodes)].
+    let prob_total = 2 * n_columns * per_col;
+    let scale_total = 2 * n_columns * n_nodes;
+    let total = prob_total + scale_total;
     if log_pi.len() != alphabet_size
         || log_branch_matrices.len() != n_nodes * alphabet_size * block_size
         || n_children.len() != n_nodes
@@ -1470,7 +1476,9 @@ pub fn felsenstein_batch_updown(
     let branch = ProbspaceBranchMatrices::from_params(&params);
     let mut scratch = FelsensteinUpDownScratch::new(n_nodes, alphabet_size);
     let mut out = vec![0.0; total];
-    let (down_region, restatp_region) = out.split_at_mut(n_columns * per_col);
+    let (prob_part, scale_part) = out.split_at_mut(prob_total);
+    let (down_prob, restatp_prob) = prob_part.split_at_mut(n_columns * per_col);
+    let (down_scale, restatp_scale) = scale_part.split_at_mut(n_columns * n_nodes);
     for c in 0..n_columns {
         let n_start = column_offsets[c] as usize;
         let n_end = column_offsets[c + 1] as usize;
@@ -1482,15 +1490,17 @@ pub fn felsenstein_batch_updown(
             .zip(column_leaf_residue_obs_flat[l_start..l_end].iter())
             .map(|(&n, &s)| (n, s))
             .collect();
-        updown_column_probspace_into(
+        updown_column_probspace_prob_into(
             &params,
             &branch,
             &column_nodes,
             &leaf_residues,
             root as u32,
             &mut scratch,
-            &mut down_region[c * per_col..(c + 1) * per_col],
-            &mut restatp_region[c * per_col..(c + 1) * per_col],
+            &mut down_prob[c * per_col..(c + 1) * per_col],
+            &mut down_scale[c * n_nodes..(c + 1) * n_nodes],
+            &mut restatp_prob[c * per_col..(c + 1) * per_col],
+            &mut restatp_scale[c * n_nodes..(c + 1) * n_nodes],
             None,
         );
     }
