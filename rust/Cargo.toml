@@ -56,6 +56,14 @@ bytemuck  = { version = "1.18", features = ["derive"], optional = true }
 # Native-CLI arg parsing (`cli` feature only).
 clap      = { version = "4", features = ["derive"], optional = true }
 
+# `rayon`: data-parallelism for the carried-CLV up-down sweep fill (INC-O3c).  NATIVE-ONLY — wasm32 is
+# single-threaded (no threads), so this block is cfg'd out of the wasm build; the wasm/lib path keeps the
+# sequential fill.  The parallelised work (independent per-distinct-column `updown_column_probspace_prob_into`
+# sweeps, each a pure function cached candidate-invariantly) is BIT-NEUTRAL — native-parallel ==
+# native-sequential == wasm-sequential == 0.00e+0, so NO ExecMode gate (unlike O2c's reassociated SIMD).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1"
+
 [dev-dependencies]
 # Phase-2 perf-regression harness (optimization-phase plan, infra-prereq #5): criterion micro/macro
 # benches of the hot engine path, so INC-O2/O3 optimizations have a committed before/after baseline.

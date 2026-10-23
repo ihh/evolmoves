@@ -10027,6 +10027,53 @@ fn whole_tree_peel_root(t: &Tree) -> Node {
 // so the per-m-column pull-up (`pull_up_prob`) takes them directly (no `ln` read-out / re-`exp`).
 type EdgePeelByContent = FxHashMap<Vec<(Node, u8)>, (Vec<f64>, f64, Vec<f64>, f64)>;
 
+/// One built `by_content` entry: (content key, (lSide prob, lSide scale, nSide prob, nSide scale)).
+type PeelPair = (Vec<(Node, u8)>, (Vec<f64>, f64, Vec<f64>, f64));
+
+/// INC-O3c: whether to build `midpoint_seqm_edge_peel`'s per-column up-down sweeps in PARALLEL.  The sweep
+/// (`updown_column_probspace_prob_into`) over the contracted tree is the dominant single-class reattach cost
+/// (callgrind inclusive ≈483M Ir in this peel vs ≈112M for the whole selection scorer), each column is an
+/// INDEPENDENT pure function keyed by content, and the per-direction `by_content` is built ONCE (O2d reuse)
+/// — so parallelising across columns is BIT-NEUTRAL (native-parallel == sequential == wasm == 0.00e+0; no
+/// ExecMode gate).  NATIVE-ONLY (rayon); wasm always sequential.  Mode override (test/bench via
+/// `set_prefill_par_mode`): 1 force-par, 2 force-seq, else a threshold on the contracted-column count.
+#[cfg(not(target_arch = "wasm32"))]
+fn edge_peel_use_par(ncols: usize, a: usize) -> bool {
+    match EDGE_PEEL_PAR_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => ncols.saturating_mul(a) >= EDGE_PEEL_PAR_MIN_WORK,
+    }
+}
+#[cfg(target_arch = "wasm32")]
+fn edge_peel_use_par(_ncols: usize, _a: usize) -> bool {
+    false
+}
+
+/// Map each contracted column through `build` — in parallel (rayon) when `par`, else sequentially.  The
+/// result (hence the de-duplicated map built from it in c_msa order) is identical regardless of `par`: each
+/// `build(col)` is a pure function of the column, and duplicate content keys carry the same value.
+/// NATIVE-ONLY parallel arm; wasm always sequential.
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_peel<F>(cols: &[Vec<(Node, usize)>], par: bool, build: F) -> Vec<PeelPair>
+where
+    F: Fn(&Vec<(Node, usize)>) -> PeelPair + Sync + Send,
+{
+    use rayon::prelude::*;
+    if par {
+        cols.par_iter().map(|c| build(c)).collect()
+    } else {
+        cols.iter().map(|c| build(c)).collect()
+    }
+}
+#[cfg(target_arch = "wasm32")]
+fn collect_peel<F>(cols: &[Vec<(Node, usize)>], _par: bool, build: F) -> Vec<PeelPair>
+where
+    F: Fn(&Vec<(Node, usize)>) -> PeelPair,
+{
+    cols.iter().map(|c| build(c)).collect()
+}
+
 fn midpoint_seqm_edge_peel(
     contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
     q_row_major: &[f64], pi: &[f64], table: &ObsTable,
@@ -10051,6 +10098,10 @@ fn midpoint_seqm_edge_peel(
     let c_post = postorder(&contracted.tree, c_root);
     let c_msa = build_msa(contracted, c_root, &c_dir, &c_post);
     let mut by_content: EdgePeelByContent = FxHashMap::default();
+    // INC-O3c: parallelise the per-column up-down sweeps (the dominant reattach cost) on native when the
+    // alignment is large enough to amortise the thread-pool handoff; bit-neutral (see `collect_peel`/
+    // `edge_peel_use_par`).
+    let use_par = edge_peel_use_par(c_msa.len(), a);
     // ★ #114: BMTR's exhaustive usePeelBatch uses the MAX-rooted whole-tree `forEdge` peel; reattachMtm /
     // SPRA / nni / slideNodeAlign use the l-rooted per-edge `contentKeyedEdgePeel`.  The two are
     // root-INVARIANT (~1e-12) when the column's present-node set CONTAINS the root (every reattachMtm /
@@ -10067,17 +10118,20 @@ fn midpoint_seqm_edge_peel(
         let wt_dir = directed_topology(&contracted.tree, wt_root);
         let (params, branch) = build_felsenstein_params(contracted, wt_root, q_row_major, pi, table);
         let n_nodes = params.n_nodes;
-        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
-        let mut down_prob = vec![0.0f64; n_nodes * a];
-        let mut down_scale = vec![0.0f64; n_nodes];
-        let mut restatp_prob = vec![0.0f64; n_nodes * a];
-        let mut restatp_scale = vec![0.0f64; n_nodes];
         // The parent/child of edge (l,n) under the wt_root rooting: p = anc(l,n) toward wt_root; c = the other.
         let (e_lo, e_hi) = parse_branch(make_branch_key(l, n));
         let p_node = anc(e_lo, e_hi, &wt_dir);
         let c_node = if p_node == l { n } else { l };
         let cb = (c_node as usize) * a;
-        for col in &c_msa {
+        // INC-O3c: per-column sweep + combine as a PURE closure, mapped (rayon on native) by collect_peel.
+        // Scratch is per-call so each parallel task owns it; the shared inputs (params/branch/contracted/
+        // table) are read-only (Sync).  Byte-identical to the former sequential loop.
+        let build = |col: &Vec<(Node, usize)>| -> PeelPair {
+            let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+            let mut down_prob = vec![0.0f64; n_nodes * a];
+            let mut down_scale = vec![0.0f64; n_nodes];
+            let mut restatp_prob = vec![0.0f64; n_nodes * a];
+            let mut restatp_scale = vec![0.0f64; n_nodes];
             let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
             let mut leaf_res: Vec<(Node, u8)> = Vec::new();
             let mut p_obs: Option<u8> = None;
@@ -10113,20 +10167,25 @@ fn midpoint_seqm_edge_peel(
             } else {
                 ((parent_prob, parent_sc), (child_prob, child_sc))
             };
-            by_content.insert(column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc));
+            (column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc))
+        };
+        for (k, v) in collect_peel(&c_msa, use_par, build) {
+            by_content.insert(k, v);
         }
     } else {
         // === l-rooted contentKeyedEdgePeel (reattachMtm / SPRA / nni / slideNodeAlign) ===
         let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi, table);
         let n_nodes = params.n_nodes;
-        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
-        let mut down_prob = vec![0.0f64; n_nodes * a];
-        let mut down_scale = vec![0.0f64; n_nodes];
-        let mut restatp_prob = vec![0.0f64; n_nodes * a];
-        let mut restatp_scale = vec![0.0f64; n_nodes];
         let l_observed = contracted.seqs.contains_key(&l);
         let nb = (n as usize) * a;
-        for col in &c_msa {
+        // INC-O3c: pure per-column closure, mapped (rayon on native) by collect_peel — byte-identical to the
+        // former sequential loop (own scratch per call; read-only shared params/branch/contracted/table).
+        let build = |col: &Vec<(Node, usize)>| -> PeelPair {
+            let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+            let mut down_prob = vec![0.0f64; n_nodes * a];
+            let mut down_scale = vec![0.0f64; n_nodes];
+            let mut restatp_prob = vec![0.0f64; n_nodes * a];
+            let mut restatp_scale = vec![0.0f64; n_nodes];
             let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
             let mut leaf_res: Vec<(Node, u8)> = Vec::new();
             let mut l_obs: Option<u8> = None;
@@ -10156,7 +10215,10 @@ fn midpoint_seqm_edge_peel(
             let l_sc = restatp_scale[n as usize];
             let n_prob = down_prob[nb..nb + a].to_vec(); // n-side inside CLV at n
             let n_sc = down_scale[n as usize];
-            by_content.insert(column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc));
+            (column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc))
+        };
+        for (k, v) in collect_peel(&c_msa, use_par, build) {
+            by_content.insert(k, v);
         }
     }
         *peel_cache = Some(by_content);
@@ -18596,6 +18658,31 @@ struct CarriedClvScorer {
     col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
     clv_x_cache: RefCell<FxHashMap<Vec<(Node, i32)>, Vec<f64>>>,
     x_col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
+}
+
+/// INC-O3c: minimum per-column WORK PROXY (`c_msa.len() × a`) before `midpoint_seqm_edge_peel` builds its
+/// per-column up-down sweeps in PARALLEL (rayon); below it, sequentially (identical result, no thread-pool
+/// overhead).  Measured crossover is ≈500 (protein-6/8 len20–24); set well above it so TOY sizes stay
+/// single-threaded (no regression — the win scales with alignment length, e.g. 1.46× on a len-400 protein
+/// reattach-only chain vs ≈flat at len24) while real alignments (protein ≳len100, DNA ≳len512) parallelise.
+/// Uses `×a` not `×a²` deliberately — a linear proxy that still separates protein (a=20) from DNA (a=4).
+/// (Native-only; wasm ignores it.)
+#[cfg(not(target_arch = "wasm32"))]
+const EDGE_PEEL_PAR_MIN_WORK: usize = 2048;
+
+/// Edge-peel parallel-scheduling override: 0 = auto (threshold on column count), 1 = force parallel (rayon),
+/// 2 = force sequential.  Default 0.  The force modes let `edge_peel_parallel_bit_identical_to_sequential`
+/// exercise BOTH paths on one fixture regardless of size and assert the trajectory is identical; production
+/// stays 0 (one Relaxed load per edge-peel build, negligible beside the sweep).
+#[cfg(not(target_arch = "wasm32"))]
+static EDGE_PEEL_PAR_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Bench/test knob (native-only): override the edge-peel parallel scheduler — 0 auto, 1 force parallel,
+/// 2 force sequential.  Production never calls it (stays 0 ⇒ the threshold decides); used by the bit-identity
+/// test and the `reattach_profile` perf example (both paths are bit-identical, only speed differs).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_edge_peel_par_mode(m: u8) {
+    EDGE_PEEL_PAR_MODE.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
 impl CarriedClvScorer {
@@ -27407,6 +27494,35 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// INC-O3c: the rayon-parallel per-column up-down sweeps in `midpoint_seqm_edge_peel` must be
+    /// BIT-IDENTICAL to the sequential build.  Runs the same reattach-only chain twice — force-parallel then
+    /// force-sequential — on a ≥8-column fixture (TAXA=5, L=24, likelihood-attach reattachMtm K=4), so the
+    /// parallel path genuinely fires, and asserts the whole-run trajectory hash is identical.  Direct proof
+    /// the edge-peel parallelisation is bit-neutral (each column's sweep is an independent pure function; the
+    /// de-duplicated `by_content` map is order-independent).  Native-only — wasm always runs sequentially.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn edge_peel_parallel_bit_identical_to_sequential() {
+        let d: HistoryData =
+            serde_json::from_str(include_str!("../tests/data/o3c-prefill/history.json")).unwrap();
+        let q: Vec<f64> = serde_json::from_str(include_str!("../tests/data/o3c-prefill/q.json")).unwrap();
+        let pi: Vec<f64> = serde_json::from_str(include_str!("../tests/data/o3c-prefill/pi.json")).unwrap();
+        let cfg_par: NativeRunConfig =
+            serde_json::from_str(include_str!("../tests/data/o3c-prefill/config.json")).unwrap();
+        let cfg_seq: NativeRunConfig =
+            serde_json::from_str(include_str!("../tests/data/o3c-prefill/config.json")).unwrap();
+        set_edge_peel_par_mode(1); // force parallel (rayon) regardless of fixture size
+        let out_par = run_mcmc_native(&d, &q, &pi, cfg_par);
+        set_edge_peel_par_mode(2); // force sequential
+        let out_seq = run_mcmc_native(&d, &q, &pi, cfg_seq);
+        set_edge_peel_par_mode(0); // restore auto
+        assert_eq!(
+            trajectory_fnv1a(&out_par),
+            trajectory_fnv1a(&out_seq),
+            "INC-O3c: parallel edge-peel diverged from sequential — NOT bit-neutral"
+        );
+    }
 
     #[test]
     fn trace_diagnostics_tree_height_and_total_length() {

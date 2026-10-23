@@ -70,6 +70,28 @@ const CASES: Case[] = [
     rows: [['A', 'ACDEFGHIK'], ['B', 'AC-EFAGIK'], ['C', 'ADDE-FHIK'], ['D', 'ACE-FGHIK']], n: 50, seed: 313, raser: true, weights: [1, 1, 0, 0, 0, 0, 0] },
 ];
 
+// INC-O3c: a 6-taxon × 120-column protein fixture whose edge-peel work proxy (120·a=2400) crosses the native
+// EDGE_PEEL_PAR_MIN_WORK threshold (2048), so the NATIVE binary AUTO-SELECTS the rayon-parallel edge-peel
+// (the smaller fixtures above stay sequential).  Native-parallel must be per-move-identical to single-threaded
+// wasm — the direct cross-tier proof the parallelisation is bit-neutral AND that the production auto-threshold
+// path works.  Deterministic rows (a sparse gap pattern so columns vary); all exactly 120 chars (aligned).
+function bigProteinCase(): Case {
+  const AA = 'ACDEFGHIKLMNPQRSTVWY';
+  const rows: [string, string][] = [];
+  for (let i = 0; i < 6; i++) {
+    let r = '';
+    for (let j = 0; j < 120; j++) {
+      r += (i * 131 + j * 71 + ((i + 1) * (j + 3)) % 97) % 1000 < 60 ? '-' : AA[(i * 7 + j * 3 + (i * j) % 5) % 20];
+    }
+    rows.push([String.fromCharCode(65 + i), r]);
+  }
+  return {
+    name: 'protein-6 len120 n=24 seed=55 (native auto rayon-parallel edge-peel ≥ work threshold)', model: 'lg',
+    newick: '(((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R:0.4,(E:0.7,F:0.9)S:0.6)T;', rows, n: 24, seed: 55,
+  };
+}
+CASES.push(bigProteinCase());
+
 /** Build the NativeRunConfig the native binary assembles from the matched flags (raw effective weights). */
 function buildCfg(mod: Mod, cse: Case): { cfg: Record<string, unknown>; q: Float64Array; pi: Float64Array } {
   const w = cse.weights ?? WDEFAULT;
