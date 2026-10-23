@@ -426,28 +426,28 @@ impl FelsensteinUpDownScratch {
     }
 }
 
-/// One column's inside + outside sweep, rooted at `root`, in rescaled probability
-/// space.  Writes, for EVERY node `v`, the LOG-space directional messages:
-///   `down_out[v*A + s]    = ln(inside_clv[v][s]) + inside_logScale[v]`   (the c-side / inside CLV)
-///   `restatp_out[v*A + s] = ln(restAtP[v][s])    + restAtP_logScale[v]`  (the p-side / outside msg,
-///        EXCLUDING v's own emission and the root prior — the `contentKeyedWholeTreePeel` convention)
-/// (`−∞` where the probability is exactly 0).  The root's `restatp_out` is left
-/// neutral (never read: the max-id root is never an edge's child).  Mirrors the
-/// TS `insideProbspace` + `outsideProbspaceRestAtP` (rootMask = all-ones).
-pub fn updown_column_probspace_into(
+/// One column's inside + outside sweep, rooted at `root`, in rescaled probability space.
+/// Leaves, in `scratch`, for EVERY node `v`:
+///   `scratch.inside.clv[v*A+s]` / `scratch.inside.log_scale[v]`     — the c-side / inside CLV (prob+scale)
+///   `scratch.restatp[v*A+s]`    / `scratch.restatp_scale[v]`        — the p-side / outside message
+///        (EXCLUDING v's own emission and the root prior — the `contentKeyedWholeTreePeel` convention)
+/// Both in RESCALED probability space (each node's max entry is 1, the log of the rescale folded into
+/// its scale).  The root's `restatp` is left neutral (never read: the max-id root is never an edge's
+/// child).  Mirrors the TS `insideProbspace` + `outsideProbspaceRestAtP`.  The two read-out wrappers
+/// below expose it either in LOG space (`updown_column_probspace_into`) or directly as prob+scale
+/// (`updown_column_probspace_prob_into`); factoring the sweep keeps them byte-for-byte consistent (O3b).
+///
+/// `root_mask`: prob-space root mask (0/1 per augmented state) folded into `A_out[root]` — the outside
+/// pass's `rootMask` (ts/reattach-peel-probspace.ts outsideProbspaceRestAtP): used by the edge-peel
+/// midpoint (`content_keyed_edge_peel`, rooted at `l`) to fold l's own observation into the l-side
+/// message.  `None` ⇒ all-ones root (the contentKeyedWholeTreePeel case).
+fn updown_sweep_fill(
     params: &FelsensteinParams,
     branch: &ProbspaceBranchMatrices,
     column_nodes: &[Node],
     leaf_residues: &[(Node, u8)],
     root: Node,
     scratch: &mut FelsensteinUpDownScratch,
-    down_out: &mut [f64],
-    restatp_out: &mut [f64],
-    // Prob-space root mask (0/1 per augmented state) folded into `A_out[root]` — the outside
-    // pass's `rootMask` (ts/reattach-peel-probspace.ts outsideProbspaceRestAtP): used by the
-    // edge-peel midpoint (`content_keyed_edge_peel`, rooted at `l`) to fold l's own observation
-    // into the l-side message.  `None` ⇒ all-ones root (the contentKeyedWholeTreePeel case) ⇒
-    // byte-identical to the pre-mask callers.
     root_mask: Option<&[f64]>,
 ) {
     let a = params.alphabet_size;
@@ -539,9 +539,33 @@ pub fn updown_column_probspace_into(
             aout_scale[c as usize] = out_scale;
         }
     }
+}
 
-    // --- Read out both messages in LOG space (ln(prob)+logScale; −∞ for 0). ---
+/// One column's up-down sweep, read out in LOG space:
+///   `down_out[v*A + s]    = ln(inside_clv[v][s]) + inside_logScale[v]`   (the c-side / inside CLV)
+///   `restatp_out[v*A + s] = ln(restAtP[v][s])    + restAtP_logScale[v]`  (the p-side / outside msg)
+/// (`−∞` where the probability is exactly 0).  For callers that consume the directional messages in
+/// log space directly (the per-edge `logSumExp` in `content_keyed_whole_tree_peel`).  See
+/// [`updown_sweep_fill`]; `root_mask` as there.
+pub fn updown_column_probspace_into(
+    params: &FelsensteinParams,
+    branch: &ProbspaceBranchMatrices,
+    column_nodes: &[Node],
+    leaf_residues: &[(Node, u8)],
+    root: Node,
+    scratch: &mut FelsensteinUpDownScratch,
+    down_out: &mut [f64],
+    restatp_out: &mut [f64],
+    root_mask: Option<&[f64]>,
+) {
+    updown_sweep_fill(params, branch, column_nodes, leaf_residues, root, scratch, root_mask);
+    let a = params.alphabet_size;
     let n = params.n_nodes;
+    let clv = &scratch.inside.clv;
+    let clv_scale = &scratch.inside.log_scale;
+    let restatp = &scratch.restatp;
+    let restatp_scale = &scratch.restatp_scale;
+    // --- Read out both messages in LOG space (ln(prob)+logScale; −∞ for 0). ---
     for v in 0..n {
         let vb = v * a;
         let ds = clv_scale[v];
@@ -551,6 +575,45 @@ pub fn updown_column_probspace_into(
             down_out[vb + s] = if d > 0.0 { d.dln() + ds } else { f64::NEG_INFINITY };
             let r = restatp[vb + s];
             restatp_out[vb + s] = if r > 0.0 { r.dln() + rs } else { f64::NEG_INFINITY };
+        }
+    }
+}
+
+/// One column's up-down sweep, read out directly as RESCALED PROBABILITY + per-node scale (NO `ln`):
+///   `down_prob_out[v*A+s]`   = inside_clv[v][s]       (rescaled, max 1), `down_scale_out[v]`   = inside_logScale[v]
+///   `restatp_prob_out[v*A+s]`= restAtP[v][s]          (rescaled, max 1), `restatp_scale_out[v]`= restAtP_logScale[v]
+/// This is the O3b hot-path read-out: a pull-up consumer ([`pull_up_prob`] / TS `pullUpScaledVec`)
+/// takes the prob vector as `vecProb` and the scale as `vmax` directly, so the `ln(prob)+scale` read-out
+/// and the consumer's re-`exp` round-trip are both removed.  Numerically equal (not byte-identical) to
+/// routing through [`updown_column_probspace_into`] + `pull_up_log_via_prob`; see [`updown_sweep_fill`].
+#[allow(clippy::too_many_arguments)]
+pub fn updown_column_probspace_prob_into(
+    params: &FelsensteinParams,
+    branch: &ProbspaceBranchMatrices,
+    column_nodes: &[Node],
+    leaf_residues: &[(Node, u8)],
+    root: Node,
+    scratch: &mut FelsensteinUpDownScratch,
+    down_prob_out: &mut [f64],
+    down_scale_out: &mut [f64],
+    restatp_prob_out: &mut [f64],
+    restatp_scale_out: &mut [f64],
+    root_mask: Option<&[f64]>,
+) {
+    updown_sweep_fill(params, branch, column_nodes, leaf_residues, root, scratch, root_mask);
+    let a = params.alphabet_size;
+    let n = params.n_nodes;
+    let clv = &scratch.inside.clv;
+    let clv_scale = &scratch.inside.log_scale;
+    let restatp = &scratch.restatp;
+    let restatp_scale = &scratch.restatp_scale;
+    for v in 0..n {
+        let vb = v * a;
+        down_scale_out[v] = clv_scale[v];
+        restatp_scale_out[v] = restatp_scale[v];
+        for s in 0..a {
+            down_prob_out[vb + s] = clv[vb + s];
+            restatp_prob_out[vb + s] = restatp[vb + s];
         }
     }
 }
