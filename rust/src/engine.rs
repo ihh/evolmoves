@@ -11183,9 +11183,12 @@ fn candidate_logits_for_host(
 /// `j` (1 draw) + `x` (1 draw) picks as the uniform policy, then select the target edge
 /// `∝ exp(β·scoreEdge)` (1 draw).  Returns `None` (with the matching partial rng budget) on a
 /// degenerate tree or when no candidate is scorable.
+/// INC-O3b-perf (Lever D): also returns the forward candidate set + its selection logits, so the paired
+/// `attach_log_hr_likelihood` can reuse them (the forward log q is over this SAME (history,j,x)) instead of
+/// rebuilding a 2nd `CarriedClvScorer` + re-running the ~O(C·N·A²) up-down sweep. Byte-identical reuse.
 fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
     rng: &mut R, history: &History, beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
-) -> Option<AttachmentPoint> {
+) -> Option<(AttachmentPoint, Vec<OrientedCandidate>, Vec<f64>)> {
     let nodes = get_tree_nodes(&history.tree);
     let mut internal_nodes: Vec<Node> =
         nodes.iter().copied().filter(|&n| degree(n, &history.tree) >= 3).collect();
@@ -11210,7 +11213,8 @@ fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
         return None; // no scorable candidate
     }
     let c = candidates[idx as usize];
-    Some(AttachmentPoint { j, x, i: c.i, k: c.k, l: c.l, n: c.n, target_branch: c.target_branch })
+    let ap = AttachmentPoint { j, x, i: c.i, k: c.k, l: c.l, n: c.n, target_branch: c.target_branch };
+    Some((ap, candidates, log_ws)) // candidates + logits handed to attach_log_hr_likelihood (Lever D reuse)
 }
 
 /// Port of `likelihoodWeightedAttachmentProposal.logHRContribution` (ts/mcmc-runner.ts:832):
@@ -11222,19 +11226,31 @@ fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
 fn attach_log_hr_likelihood(
     history: &History, h_prime: &History, i: Node, j: Node, x: Node, k: Node, l: Node, n: Node,
     beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    // INC-O3b-perf (Lever D): the forward (candidate set, logits) the selection already computed on this
+    // identical (history,j,x).  `Some` ⇒ reuse (byte-identical to recomputing — the logits are a pure fn of
+    // (history,j,x) + the candidate enumeration, which is deterministic); `None` ⇒ recompute (the only
+    // caller without a preceding likelihood propose).  Avoids a 2nd ~O(C·N·A²) up-down sweep per move.
+    fwd_precomp: Option<(&[OrientedCandidate], &[f64])>,
 ) -> f64 {
     let m = j; // the slid node reuses j's index in h'
     // forward q over history's candidate set around (j,x).
-    let mut neigh_f = neighbours_of(j, &history.tree);
-    neigh_f.sort_unstable();
-    let fwd_cands = enumerate_attachment_candidates(&history.tree, j, x, &neigh_f);
-    let fwd_ls: Vec<f64> = candidate_logits_for_host(history, j, x, &fwd_cands, beta, q, pi, mix, table);
+    let (fc_owned, fl_owned);
+    let (fwd_cands, fwd_ls): (&[OrientedCandidate], &[f64]) = match fwd_precomp {
+        Some((c, ls)) => (c, ls),
+        None => {
+            let mut neigh_f = neighbours_of(j, &history.tree);
+            neigh_f.sort_unstable();
+            fc_owned = enumerate_attachment_candidates(&history.tree, j, x, &neigh_f);
+            fl_owned = candidate_logits_for_host(history, j, x, &fc_owned, beta, q, pi, mix, table);
+            (fc_owned.as_slice(), fl_owned.as_slice())
+        }
+    };
     let ln_key = make_branch_key(l, n);
     let fwd_idx = match fwd_cands.iter().position(|c| c.target_branch == ln_key) {
         Some(ix) => ix,
         None => return f64::NEG_INFINITY, // TS throws → reject
     };
-    let log_q_fwd = selection_log_q(&fwd_ls, fwd_idx);
+    let log_q_fwd = selection_log_q(fwd_ls, fwd_idx);
     // reverse q over h_prime's candidate set around (m,x); return target is the merged (i,k) edge.
     let mut neigh_r = neighbours_of(m, &h_prime.tree);
     neigh_r.sort_unstable();
@@ -19072,12 +19088,15 @@ fn prune_graft_move(
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
     //    or likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, CLI default —
     //    D3); likelihood consumes only 2 + rejects when no candidate is scorable (Z non-finite), per TS.
-    let att = match match attach_likelihood {
-        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table),
-        None => propose_attachment_point(&mut || child.random(), history),
-    } {
-        Some(a) => a,
-        None => return (MT, NEG_INF, false), // rejectP (no wrapper/forward/select/accept draws)
+    let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table) {
+            Some((a, cands, ls)) => (a, Some((cands, ls))),
+            None => return (MT, NEG_INF, false), // rejectP (no wrapper/forward/select/accept draws)
+        },
+        None => match propose_attachment_point(&mut || child.random(), history) {
+            Some(a) => (a, None),
+            None => return (MT, NEG_INF, false),
+        },
     };
     let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
     // 2. undated wrapper, inherited pendant: l_lm = rng()·lenLn (1 draw), l_mx = lenJx (no draw).
@@ -19114,7 +19133,7 @@ fn prune_graft_move(
     // logAttach: 0 for uniform; `log q(rev) − log q(fwd)` for likelihood (D3).  No rng; a −∞
     // (fwd/rev target absent — TS throws → reject) rejects before the accept draw.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table),
+        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -19178,12 +19197,15 @@ fn reattach_mtm_move(
     // consume 3 child draws (j, x, candidate) ⇒ identical downstream rng; likelihood consumes only 2
     // and rejects when NO candidate is scorable (all-−∞ logits ⇒ Z non-finite ⇒ pick returns −1 with
     // no draw), matching TS `pickProportionalLog` (ts/mcmc-runner.ts:740).
-    let att = match match attach_likelihood {
-        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table),
-        None => propose_attachment_point(&mut || child.random(), history),
-    } {
-        Some(a) => a,
-        None => return (MT, NEG_INF, false), // rejectP (no forward/select/accept)
+    let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table) {
+            Some((a, cands, ls)) => (a, Some((cands, ls))),
+            None => return (MT, NEG_INF, false), // rejectP (no forward/select/accept)
+        },
+        None => match propose_attachment_point(&mut || child.random(), history) {
+            Some(a) => (a, None),
+            None => return (MT, NEG_INF, false),
+        },
     };
     let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
     // §A5: TS's reattach WEIGHT prior is the FULL `priorLogProb(H')`, which includes the trait param prior
@@ -19286,7 +19308,7 @@ fn reattach_mtm_move(
     // the CLI default).  A −∞ (a fwd/rev target absent from its candidate set — TS THROWS there, and
     // its throw fires before the reverse trials) ⇒ reject with no reverse-trial / accept draws.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table),
+        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -20018,12 +20040,15 @@ fn prune_graft_align_move(
     let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT: u8 = 95; // pruneGraftAlign (SPRA) move-type code
     // 1. attachment — cfgAttach (uniform 3 draws, likelihood 2 + reject-if-unscorable).  null ⇒ reject.
-    let att = match match attach_likelihood {
-        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, prop_q, prop_pi, sub.mix, table),
-        None => propose_attachment_point(&mut || child.random(), history),
-    } {
-        Some(a) => a,
-        None => return (MT, NEG_INF, false),
+    let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history, beta, prop_q, prop_pi, sub.mix, table) {
+            Some((a, cands, ls)) => (a, Some((cands, ls))),
+            None => return (MT, NEG_INF, false),
+        },
+        None => match propose_attachment_point(&mut || child.random(), history) {
+            Some(a) => (a, None),
+            None => return (MT, NEG_INF, false),
+        },
     };
     let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
     // F2.10 Part 1 downgrade (no rng): SPRA→PG when the realign is unnecessary (SPRA is realign=true).
@@ -20060,7 +20085,7 @@ fn prune_graft_align_move(
     }
     // 4b. logAttach — 0 (uniform) or `log q(rev) − log q(fwd)` (likelihood D3).  No rng; −∞ ⇒ reject.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, prop_q, prop_pi, sub.mix, table),
+        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, prop_q, prop_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
