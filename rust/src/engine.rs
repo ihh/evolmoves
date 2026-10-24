@@ -240,7 +240,11 @@ fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<
     if h.tree.is_empty() {
         return vec![];
     }
-    let mut state_path: FxHashMap<Node, Vec<u8>> = FxHashMap::default();
+    // INC-O2 item 13: node-keyed working state is Vec-by-node-id (node ids are bounded by `max+1`,
+    // the same dense indexing the Felsenstein peels already use), NOT FxHashMap — removes hashing
+    // from the inner column loop of every whole-tree peel.  Bit-neutral: same algorithm + output order.
+    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    let mut state_path: Vec<Vec<u8>> = vec![Vec::new(); n_nodes];
     let root_len = *h.seq_len.get(&root).unwrap_or(&0);
     let mut rp = Vec::with_capacity(root_len + 2);
     rp.push(ST_S);
@@ -248,7 +252,7 @@ fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<
         rp.push(ST_I);
     }
     rp.push(ST_E);
-    state_path.insert(root, rp);
+    state_path[root as usize] = rp;
     for &bk in h.tree.iter() {
         let (lo, hi) = parse_branch(bk); // lo < hi (canonical pairwise orientation x=lo, y=hi)
         let m = anc(lo, hi, dir);
@@ -266,28 +270,23 @@ fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<
         };
         let lx = *h.seq_len.get(&m).unwrap_or(&0);
         let ly = *h.seq_len.get(&n).unwrap_or(&0);
-        state_path.insert(n, most_probable_state_path(&oriented, lx, ly));
+        state_path[n as usize] = most_probable_state_path(&oriented, lx, ly);
     }
 
-    let nodes = get_tree_nodes(&h.tree);
-    let mut jc: FxHashMap<Node, usize> = FxHashMap::default();
-    let mut kc: FxHashMap<Node, usize> = FxHashMap::default();
-    for &n in &nodes {
-        jc.insert(n, 0);
-        kc.insert(n, 0);
-    }
+    let mut jc: Vec<usize> = vec![0; n_nodes];
+    let mut kc: Vec<usize> = vec![0; n_nodes];
     let mut msa: Vec<Vec<(Node, usize)>> = Vec::new();
     loop {
-        let rk = *kc.get(&root).unwrap();
-        if state_path[&root][rk] == ST_E {
+        let rk = kc[root as usize];
+        if state_path[root as usize][rk] == ST_E {
             break;
         }
         // First postorder node whose NEXT state is an insertion (bounds-guarded:
         // an out-of-range index is TS `undefined !== I` ⇒ skip).
         let mut m = root;
         for &n in post {
-            let kn = *kc.get(&n).unwrap();
-            let sp = &state_path[&n];
+            let kn = kc[n as usize];
+            let sp = &state_path[n as usize];
             if kn + 1 < sp.len() && sp[kn + 1] == ST_I {
                 m = n;
                 break;
@@ -296,13 +295,13 @@ fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<
         let mut column: Vec<(Node, usize)> = Vec::new();
         let mut unexpanded = vec![m];
         while let Some(cur) = unexpanded.pop() {
-            let knew = *kc.get(&cur).unwrap() + 1;
-            kc.insert(cur, knew);
-            let state = state_path[&cur][knew];
+            let knew = kc[cur as usize] + 1;
+            kc[cur as usize] = knew;
+            let state = state_path[cur as usize][knew];
             if state == ST_M || state == ST_I {
-                let jj = *jc.get(&cur).unwrap();
+                let jj = jc[cur as usize];
                 column.push((cur, jj));
-                jc.insert(cur, jj + 1);
+                jc[cur as usize] = jj + 1;
             }
             if state != ST_D {
                 if let Some(kids) = dir.children.get(&cur) {
