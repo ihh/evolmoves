@@ -750,17 +750,6 @@ export function selectionLogQ(logW: Real[], idx: number): Real {
     return (Number.isFinite(logW[idx]) && Number.isFinite(Z)) ? logW[idx] - Z : -Infinity;
 }
 
-/** True if `h` is a DEGENERATE attachment host for the carried-CLV up-down peel scorer:
- *  it has a degree-2 node (a pass-through the contracted-tree peel mis-handles for a mixture's
- *  identity/invariant block) OR a zero-length sequence.  On such histories under a multi-class
- *  `params.sub`, `makeCarriedCLVScorer.scoreEdge` diverges from the exact per-edge score, so the
- *  proposal falls back to the exact `scoreCarriedEdgeSub` (which matches the Rust engine to ~1e-14). */
-function historyIsAttachDegenerate(h: History): boolean {
-    for (const v of GetTreeNodes(h.tree)) if (degree(v, h.tree) === 2) return true;
-    for (const l of h.seqLen.values()) if (l === 0) return true;
-    return false;
-}
-
 export function likelihoodWeightedAttachmentProposal(
     params: TKF92Params, beta: number,
     /** Extension I (`\secref{pluggableattach}`): term-supplied additive residuals `f_θ`.
@@ -798,32 +787,27 @@ export function likelihoodWeightedAttachmentProposal(
         return Number.isFinite(acc) ? acc : -Infinity;
     };
 
-    // A +I/+Γ rate mixture is a multi-component (blocky) `params.sub`; single reversible class ⇒ 1.
-    const subIsMultiClass = params.sub.getConnectedComponents().length > 1;
     const scoreAll = async (base: History, jj: Node, xx: Node, cands: OrientedCandidate[]): Promise<Real[]> => {
         // Optimized batch path (#127): build the carried-CLV scorer once and amortise the
         // Felsenstein DP across all candidates (up-down directional CLV over the contracted
         // tree + pre-peeled X), bit-parity with the per-edge `scoreCarriedEdge`.  Falls back
         // to the per-edge scorer if the batch build fails structurally (e.g. j not degree-3).
         //
-        // The up-down peel is bit-parity with the exact per-edge score ONLY for the
-        // topologies/models it was validated on.  A MULTI-CLASS mixture (+I/+Γ folded into a
-        // BLOCKY `params.sub`) on a DEGENERATE history (a degree-2 node, or a zero-length
-        // sequence) exposes a scorer bug: the invariant class's identity block is mis-combined
-        // through a degree-2 pass-through node, so `scoreEdge` diverges from the exact
-        // `scoreCarriedEdgeSub` by several nats (found by the Rust-port +I parity — the engine's
-        // full `column_log_prob_probspace` peel matches the exact to ~1e-14 while TS's up-down
-        // scorer was ~4 nats off).  DB-safe (proposal-only), but it breaks bit-identity of the
-        // likelihood-attach q on degenerate mixture histories.  When both conditions hold, fall
-        // back to the exact per-edge score; the single-class / +Γ / non-degenerate cases keep the
-        // fast path (peel == exact there ⇒ bit-identical + no perf cost on the common run).
-        const useExact = subIsMultiClass && historyIsAttachDegenerate(base);
-        if (!useExact) {
-            try {
-                const scorer = makeCarriedCLVScorer(base, jj, xx, params);
-                return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, jj, xx, c));
-            } catch { /* structural (e.g. j not degree-3) ⇒ exact fallback below */ }
-        }
+        // O3a-perf: the fast up-down carried-CLV `scoreEdge` runs on degenerate MIXTURE hosts too.
+        // The old `historyIsAttachDegenerate` exact fallback worked around the O3A bug — the +I
+        // invariant class's identity-matrix diagonal was falsy-zeroed (`|| -Infinity`) in the
+        // log-space `computeFelsensteinMatrix` that `scoreEdge`'s pendant leg uses, so `scoreEdge`
+        // diverged from the exact `scoreCarriedEdgeSub` by several nats on a degree-2 pass-through
+        // node.  With that fixed (ts/felsenstein.ts `?? -Infinity`), `scoreEdge == exact` to the
+        // log-vs-prob floor (~1e-12) on degenerate hosts across every model — single-class / +Γ /
+        // +I+Γ / C-mixture / codon / protein (guard-audit P3) — exactly as on non-degenerate hosts,
+        // so the degenerate carve-out is no longer needed and the engine (which never had the bug)
+        // stays bit-identical.  The `catch` still routes structural failures (e.g. j not degree-3)
+        // to the exact fallback below.
+        try {
+            const scorer = makeCarriedCLVScorer(base, jj, xx, params);
+            return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, jj, xx, c));
+        } catch { /* structural (e.g. j not degree-3) ⇒ exact fallback below */ }
         // Fallback: `scoreCarriedEdgeSub` returns the β-LESS logSub (same quantity the
         // batch path's `scorer.scoreEdge` returns), so the residual sees a β-less ctx on
         // BOTH paths and `withResidual` applies β + residual uniformly.
@@ -3428,20 +3412,19 @@ export async function reattachMTMProposal(
             for (const f of candidateScorers) acc += f(ctx);
             return Number.isFinite(acc) ? acc : -Infinity;
         };
-        // Same shared-machinery guard as the single-target `scoreAll`: the carried-CLV up-down
-        // peel mis-scores a mixture's invariant/identity block through a degenerate node
-        // (degree-2 / empty-seq), so under a multi-class `params.sub` on a degenerate history use
-        // the exact per-edge score.  Single-class / non-degenerate keep the amortised fast path.
-        const gSubMulti = params.sub.getConnectedComponents().length > 1;
+        // O3a-perf (same as the single-target `scoreAll`): the fast carried-CLV up-down peel runs on
+        // degenerate MIXTURE hosts too, now that the O3A `||` falsy-zero is fixed (`scoreEdge == exact`
+        // to the log-vs-prob floor on degenerate hosts across every model — guard-audit P3 — and the
+        // engine never had the bug, so it stays bit-identical).  Dated still uses the exact per-edge
+        // score (the dated carried scorer is a separate path); `catch` routes structural failures to
+        // the exact fallback below.
         const scoreG = async (base: History, cands: Cand[]): Promise<Real[]> => {
             if (batch.external === 'uniform') return cands.map(() => 0);
             if (dated) return Promise.all(cands.map(async c => withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
-            if (!(gSubMulti && historyIsAttachDegenerate(base))) {
-                try {
-                    const scorer = makeCarriedCLVScorer(base, j, x, params);
-                    return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, c));
-                } catch { /* structural ⇒ exact fallback below */ }
-            }
+            try {
+                const scorer = makeCarriedCLVScorer(base, j, x, params);
+                return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, c));
+            } catch { /* structural ⇒ exact fallback below */ }
             return Promise.all(cands.map(async c => withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
         };
         const bWrapper = dated ? makeDatedWrapper(batchDatedState!.nodeTimes, batchDatedState!.clockRates, currentExtra) : undatedWrapper;
