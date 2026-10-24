@@ -176,6 +176,14 @@ enum Cmd {
         /// Single-chain only; default-off ⇒ byte-neutral for every other run.
         #[arg(long = "trajectory-hash")]
         trajectory_hash: Option<String>,
+        /// INC-O0d-3 (Phase-2 DB re-proof): write EVERY thinned post-burn-in sampled History as a
+        /// multi-record Stockholm (one `# STOCKHOLM 1.0 … //` block per draw) to this file — the
+        /// sampled-state STREAM a detailed-balance flux harness lumps to (topology ⊕ alignment) to
+        /// re-prove DB directly against the Rust engine's own move loop (independent of the TS
+        /// runMCMC DB proofs; the teeth are the THROUGHPUT build, where numerics leave bit-identity).
+        /// Forces trace recording on; default-off ⇒ byte-neutral for every other run.
+        #[arg(long = "sample-histories")]
+        sample_histories: Option<String>,
         /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein) | a dense model .json
         /// FILE.  A built-in NAME uses the native convenience indel defaults (0.05/0.06/0.4); a dense FILE
         /// carries its own λ/μ/r.  If `--alphabet` is given AND `-m` is not a FILE, the MODELLESS path wins
@@ -2404,7 +2412,7 @@ fn dispatch(cli: Cli) {
             input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
             seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
             trace, thinning, burn_in,
-            checkpoint, resume, snapshot_interval, trajectory_hash,
+            checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories,
             weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
             reattach_attach, reattach_attach_beta,
             weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
@@ -3770,7 +3778,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).
                 // CO-5c: --rate4site also needs the thinned sampled-History trace (the per-site report
                 // trace-averages engine_rate4site over it) ⇒ turn recording on.  DB-neutral (a readout).
-                record_trace: trace.is_some() || rate4site,
+                record_trace: trace.is_some() || rate4site || sample_histories.is_some(),
                 thinning,
                 burn_in,
                 // A2 --target-ess single-chain ESS stop (None ⇒ full -n, byte-identical).
@@ -3943,6 +3951,18 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let final_data = out.final_history.to_history_data();
             let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
             fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+            // INC-O0d-3 --sample-histories: concatenate every thinned post-burn-in sampled History as
+            // a multi-record Stockholm (one `//`-terminated block per draw).  record_trace was forced
+            // on above; a flux harness lumps each block to (topology ⊕ alignment) and checks DB.
+            if let Some(sh_path) = &sample_histories {
+                let mut blob = String::new();
+                for rec in &out.sampled_histories {
+                    let data = rec.to_history_data();
+                    blob.push_str(&history_to_stockholm(&data, &alphabet, &parsed.node_names, '-', '*', &[]));
+                    if !blob.ends_with('\n') { blob.push('\n'); }
+                }
+                fs::write(sh_path, &blob).unwrap_or_else(|e| die(format!("write {sh_path}: {e}")));
+            }
             // CO-5c --rate4site: write the trace-averaged per-site rate report (3 site-quantity TSVs), port
             // of the TS CLI's renderReport over result.sampledHistories[abCut..].  Default run ⇒ no
             // --auto-burn-in ⇒ abCut=0 ⇒ ALL thinned samples (record_trace was forced on above).  The

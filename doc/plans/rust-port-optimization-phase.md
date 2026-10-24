@@ -62,31 +62,33 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
 - **O0b** Cross-engine **trajectory-hash gate** (item 2): run the identical chain natively, hash `logHR`+state per move, diff against the wasm/TS golden. Proves native==wasm (today unverified — same-libm by *construction*, never *tested*).
 - **O0c** `ExecMode { audit, throughput, gpu-f32 }` (item 3): the parity gate pins to `audit`; `throughput` may reorder. No reassociation/SIMD/probspace-straggler work lands before this exists.
 - **O0d** Rust-engine DB/SBC backend (item 4): re-prove DB directly against the Rust engine — required the moment any delta moves off 0.00e+0. **★ Mechanism PIVOTED (2026-10-22) from the planned transparent `EVOLMOVES_ENGINE=ts|rust` `runMCMC`-interception switch to a DIRECT-CONFIG driver**, because `MCMCConfig.priorTerms` are OPAQUE CLOSURES (e.g. `exponentialBranchLengthPrior`'s `rate` is closure-captured, not a field; GTR/CAT far worse) — a transparent switch can't marshal them back into the engine's typed `NativeRunConfig`. Same GOAL, sounder mechanism; the alternative (refactor every priorTerm factory to expose params) is disproportionate. **SHIPPED:** O0d-1 `historyFromRecord` (engine `HistoryRecord` JSON → TS `History`, the reverse of `serializeHistoryData`; `e2f2dc59`) + O0d-2 `runMCMCViaEngine(initial, nativeConfig, q, pi)` (`ts/mcmc-engine-driver.ts`; `f8301da2`), each proven == `runMCMC` on the pre-reordering bit-identical baseline (sampledHistories canonical-equal, maxThinnedLLΔ=0.00e+0). **O0d-3 (remaining):** the slow `_stat_db_engine_*` re-proof test (explicit NativeRunConfig + flux balance) — built TOGETHER with the first INC-O3 reordering, since it only has teeth once a throughput delta exists.
-- **O0d-3 — BUILD SPEC (ready; scoped 2026-10-23, Ian chose "CPU/throughput wins first").** A Rust-direct
-  DB re-proof in TWO layers (the wasm engine is Audit-only; throughput lives in the native binary):
-  - **Audit layer (low-risk, additive, no engine edit — build first):** `ts/__tests__/_stat_db_engine_reattach.test.ts`
-    (slow `_stat_` tier). Fixture = a NON-DEGENERATE 4-taxon DNA reattach fixture (the `_stat_db_reattach_mtm`
-    recipe: divergent length-~5 seqs, high indel λ≈μ, flat/Exp prior). Run a `reattachMtm`+`branchSlide` chain via
-    `runMCMCViaEngine(initial, nativeConfig, q, pi)` (`ts/mcmc-engine-driver.ts`, wasm=Audit) for ~200k iters,
-    collect `out.sampledHistories`. nativeConfig = a `NativeRunConfig` JSON literal (fields at `engine.rs:26371`;
-    most have serde defaults) — only need `{lambda, mu, r, seed, n, w_reattach_mtm:2, w_branch_slide:1,
-    reattach_attach:"likelihood", reattach_attach_beta:0.1, thinning:1, burn_in:0, band_width:1e99,
-    max_internal_seq_len_ratio:2}` (`record_trace` forced true by the driver). Flux check = the `_stat_db_reattach_mtm`
-    methodology: lump each sampled history to its `multiLeafMatchKey` (topology⊕alignment) state, tally
-    flux(i→j) vs flux(j→i), assert `maxDev < 0.5`. This re-proves DB directly against the RUST engine's own
-    move-loop (independent of the TS `runMCMC` DB proofs) — in Audit it should pass trivially (engine
-    bit-identical to TS), establishing the harness.
-  - **Throughput layer (the real teeth — build WITH the first INC-O3 reordering):** the same fixture run through
-    the NATIVE binary `--fast` (ExecMode::Throughput), flux-checked. REQUIRES the native binary to emit the
-    sampled-history STREAM (today `--trace` is per-iter scalars + `-o` is final only) — add a native
-    `--sample-histories <file>` (Stockholm-per-thinned-draw) OR reuse the trace-dashboard sampled-extras path;
-    this small native-CLI addition is the one piece of new plumbing. The teeth: when a throughput reordering
-    moves the numerics off bit-identity, this confirms the sampled POSTERIOR is unchanged (DB preserved), which
-    the audit backstop (bit-identity to TS) cannot — it only sees the Audit build.
+- **O0d-3 — SHIPPED (2026-10-23).** The Rust-direct DB re-proof, built NATIVE (spawns the real binary, so the
+  SAME harness serves both tiers). **Native plumbing:** `--sample-histories <file>` writes every thinned
+  post-burn-in sampled History as a multi-record Stockholm (one `//`-block per draw); byte-neutral (forces
+  `record_trace`, which snapshots only — `-o` is bit-identical with/without the flag, verified). **Harness:**
+  `ts/__tests__/_stat_db_engine_reattach.test.ts` (slow `_stat_`) spawns native `mcmc` on a 4-taxon DNA fixture
+  (reattachMtm `--weight-spra-pendant-mtm 4` + alignBranch `--weight-branch 3` + branchSlide, likelihood attach
+  β=0.1, **`--bl-prior-rate 5`** — a PROPER target; without it branchSlide drives the documented improper-target
+  length runaway [[tempering-length-runaway]], NOT an engine bug), parses the stream, lumps to `multiLeafMatchKey`
+  (topology⊕alignment), and flux-checks `maxDev<0.5` — the `_stat_db_reattach_mtm` methodology, now re-proven
+  against the Rust engine's OWN move loop (independent of the TS `runMCMC` DB proofs). **AUDIT (`--reproducible`)
+  PASSES: 80k samples, 2776 states, dbPairs=5, maxDev=0.127.** A live THROUGHPUT test (default/`--fast`) runs the
+  same check on the fast build.
+  - **★ FINDING (teeth of the throughput re-proof):** at every runnable fixture scale probed (4-taxon DNA,
+    4-taxon protein LG, 6-taxon×40-col DNA, multiple seeds) the throughput build's DISCRETE TRAJECTORY is
+    **bit-identical to audit** — the shipped throughput opts (O2c `f64x4` reassociated up-down dot; O2d edge-peel
+    reuse is bit-neutral by design) perturb logHR only SUB-ULP, which never flips an MCMC accept, so the sampled
+    histories coincide. So the throughput DB test currently re-checks the same chain; it is kept LIVE so it is
+    already the safety net the moment a LARGER-numerical-change optimisation flips an accept and `--fast` ≠
+    `--reproducible`. The harness's flux check is self-contained (pure reversibility on the sampled stream, no
+    TS dependency), so it re-proves DB on whatever trajectory the fast build produces — no new code needed when
+    it diverges. **Sequencing consequence:** the audit-layer safety net is UP now; the throughput re-proof gains
+    teeth with the first accept-flipping optimisation (item 21).
   - **First throughput reordering to pair it with (item 21):** the single-numeric-space carried-CLV/align peel
     (kill the log↔exp round-trips, ~36 transcendentals/cell) behind `!ExecMode::is_audit()`; Audit keeps the
-    round-trip ⇒ `engine-logsub-parity` stays 0.00e+0. Alternatively a reassociated hot-kernel reduction (DB-neutral
-    by argument — the target π is mathematically unchanged — with O0d-3 as the confirmatory backstop).
+    round-trip ⇒ `engine-logsub-parity` stays 0.00e+0. This is the first opt expected to move logHR by MORE than
+    a ULP (a genuine space change, not a reassociation) ⇒ the first to flip accepts ⇒ the one that makes the
+    O0d-3 throughput test non-vacuous.
 - **Gating:** O0a/O0b are test-only (neutral). O0c/O0d must be **bit-neutral when off/audit** — gate by re-running the full `engine-logsub-parity` suite, must stay 0.00e+0.
 
 ### INC-O1 — Bit-neutral dedup + native-idiom refactor (0.00e+0 by construction)
