@@ -10,12 +10,14 @@
  */
 import { pruneGraftAlignForward } from '../mcmc';
 import { makeCarriedCLVScorer } from '../carried-clv';
+import { contentKeyedEdgePeel } from '../reattach-marginal';
 import { parseNewick, Node, parseBranch, makeBranchKey, degree, GetTreeNodes, Children } from '../tree';
 import { SimulateHistory } from '../simulator';
-import { suppressDegree2Nodes, History } from '../history';
+import { suppressDegree2Nodes, History, MergeBranches, DeleteBranch } from '../history';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { DenseRateMatrix } from '../submat';
-import { TKF92Params } from '../tkf';
+import { tkf92ParamsFromState, TKF92Params } from '../tkf';
+import { StateSlot } from '../priors';
 import { seededRNG, forkRng } from '../rng';
 
 const alphabet: Alphabet = ['0', '1'];
@@ -84,6 +86,68 @@ describe('Phase 1 wiring — pruneGraftAlignForward logLHPrime: fast up-down == 
             console.log(`  [seed ${simSeed}] ${nChecked} logLHPrime checks, max|Δ|=${maxErr.toExponential(2)}`);
             expect(nChecked).toBeGreaterThan(10);
             expect(maxErr).toBeLessThan(1e-9);
+        });
+    }
+});
+
+// O3a-perf Part 2 DB-safety gate: the reattach-WEIGHT fast paths must equal the exact full re-peel
+// ON A MIXTURE (+I / +Γ), the regime the `subIsSingleClass` weight gate used to carve out.  Both weight
+// fast paths are exercised DIRECTLY (bypassing the mcmc-runner gate): useFastLogSub via the `fast`
+// scorer arg, and usePeel via the `peels` arg (contentKeyedEdgePeel, the ACTIVE path for a K>=kStar
+// realign reattach).  A cross-tier gate (TS==engine) cannot catch a both-tiers-wrong weight — THIS
+// fast-vs-EXACT check can.  Pre-O3A-fix the +I invariant class was ~4 nats off (the `||` bug via the
+// carried peelX); post-fix both paths match the full re-peel to the log-vs-prob floor.
+describe('O3a-perf Part 2 — reattach-weight fast paths == full re-peel UNDER A MIXTURE (usePeel + useFastLogSub)', () => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<Node, string>(); const nameToNode = new Map<string, Node>();
+    nodeNames.forEach((nm, idx) => { nodeToName.set(idx, nm); nameToNode.set(nm, idx); });
+    const rootNode = Math.max(...GetTreeNodes(tree));
+    const mixtures: Array<[string, TKF92Params]> = [
+        ['+I(0.3)', (() => { const e = new Map<string, StateSlot>([['rates.invariantFraction', { kind: 'RealArray', value: [0.3] }]]); return tkf92ParamsFromState(e, params); })()],
+        ['+Γ(K4,α0.5)', (() => { const e = new Map<string, StateSlot>([['rates.gammaAlpha', { kind: 'RealArray', value: [0.5] }], ['rates.gammaK', { kind: 'RealArray', value: [4] }]]); return tkf92ParamsFromState(e, params); })()],
+        ['+I+Γ(0.3,K4,α0.5)', (() => { const e = new Map<string, StateSlot>([['rates.invariantFraction', { kind: 'RealArray', value: [0.3] }], ['rates.gammaAlpha', { kind: 'RealArray', value: [0.5] }], ['rates.gammaK', { kind: 'RealArray', value: [4] }]]); return tkf92ParamsFromState(e, params); })()],
+    ];
+    for (const [tag, mparams] of mixtures) {
+        it(`${tag}: usePeel + useFastLogSub logLHPrime == full re-peel`, async () => {
+            // Simulate under the BASE single-class generator (the mixture is a SCORING model); long enough for degenerate columns.
+            const h0: History = suppressDegree2Nodes(
+                SimulateHistory(seededRNG(31), tree, branchLengths, rootNode, { nodeToName, nameToNode }, params, 40));
+            let maxPeel = 0, maxFast = 0, nChecked = 0;
+            const internals = [...GetTreeNodes(h0.tree)].filter((v) => degree(v, h0.tree) >= 3);
+            for (const j of internals) {
+                const nbrs = neighbours(h0, j);
+                for (const x of nbrs) {
+                    const others = nbrs.filter((v) => v !== x);
+                    if (others.length !== 2) continue;
+                    const i = others[0];
+                    const kk = Children(j, h0.tree, i).find((c) => c !== x);
+                    if (kk === undefined) continue;
+                    const X = subtreeNodes(h0, x, j);
+                    const scorer = makeCarriedCLVScorer(h0, j, x, mparams);
+                    const fast = (hp: History, m: Node, l: Node, nn: Node): number => scorer.scoreExternalHPrime(hp, m, l, nn);
+                    // usePeel peels for THIS base (mirrors mcmc-runner peelsFor): peel the merged (i,k) contracted tree.
+                    const history_ik = MergeBranches(i, j, kk, DeleteBranch(j, x, h0)[0])[0];
+                    for (const bk of h0.tree) {
+                        const [a, b] = parseBranch(bk);
+                        if (a === j || b === j || X.has(a) || X.has(b)) continue;
+                        const lLn = h0.branchLength.get(makeBranchKey(a, b))!;
+                        const seed = 0xCD ^ (j << 12) ^ (x << 6) ^ a ^ (b << 3);
+                        const full = await pruneGraftAlignForward(forkRng(seededRNG(seed)), i, j, x, a, b, h0, 0.4 * lLn, 0.2, Infinity, mparams, Infinity);
+                        if (!full.valid || !Number.isFinite(full.logLHPrime)) continue;
+                        const fastBd = await pruneGraftAlignForward(forkRng(seededRNG(seed)), i, j, x, a, b, h0, 0.4 * lLn, 0.2, Infinity, mparams, Infinity, undefined, undefined, undefined, undefined, undefined, fast);
+                        let peels; try { peels = { fwdPeel: contentKeyedEdgePeel(history_ik, a, b, mparams.sub), revPeel: contentKeyedEdgePeel(history_ik, i, kk, mparams.sub) }; } catch { peels = undefined; }
+                        const peelBd = peels ? await pruneGraftAlignForward(forkRng(seededRNG(seed)), i, j, x, a, b, h0, 0.4 * lLn, 0.2, Infinity, mparams, Infinity, undefined, undefined, undefined, undefined, peels) : undefined;
+                        if (fastBd.valid && Number.isFinite(fastBd.logLHPrime)) { maxFast = Math.max(maxFast, Math.abs(full.logLHPrime - fastBd.logLHPrime)); }
+                        if (peelBd && peelBd.valid && Number.isFinite(peelBd.logLHPrime)) { maxPeel = Math.max(maxPeel, Math.abs(full.logLHPrime - peelBd.logLHPrime)); }
+                        nChecked++;
+                    }
+                }
+            }
+            // eslint-disable-next-line no-console
+            console.log(`  [${tag}] ${nChecked} checks — usePeel max|Δ|=${maxPeel.toExponential(2)}, useFastLogSub max|Δ|=${maxFast.toExponential(2)}`);
+            expect(nChecked).toBeGreaterThan(10);
+            expect(maxPeel).toBeLessThan(1e-9);
+            expect(maxFast).toBeLessThan(1e-9);
         });
     }
 });

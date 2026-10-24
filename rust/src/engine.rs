@@ -19288,7 +19288,12 @@ fn reattach_mtm_move(
     // is active (buildMinimalEnv !== undefined, mcmc-runner.ts:3068) but KEEPS the WEIGHT carried-CLV shortcut
     // (`useFastLogSub`, :3141) ON — so they must NOT be derived from each other, else the weight logLHPrime
     // wrongly switches to the exact peel under minimal and diverges.
-    let single_enough = sub.mix.is_trivial() && k_tries >= k_star(history.tree.len());
+    // O3a-perf Part 2: the WEIGHT carried-CLV shortcut (`use_fast_logsub`) runs on a MIXTURE too — gate
+    // only on the crossover `enough`, NOT `single_enough` — while the FORWARD edge peel (`use_edge_peel`,
+    // `midpoint_seqm_edge_peel`) stays single-class (`single_enough`).  Mirrors TS (useFastLogSub drops
+    // subIsSingleClass; usePeel keeps it).
+    let enough = k_tries >= k_star(history.tree.len());
+    let single_enough = sub.mix.is_trivial() && enough;
     let use_edge_peel = single_enough && !minimal_realign_envelope;
     // TS `useFastLogSub` (mcmc-runner.ts:3141) gates on `factorOverrides.size === 0` — ANY factor override
     // (sub via GY94, OR the indel-pairhmm override of MixFrag/Electric Monk) forces the exact peel.  So
@@ -19305,7 +19310,7 @@ fn reattach_mtm_move(
     // weight shortcut and routes `logLHPrime` through the full (tempered) peel.  The carried-CLV fast peel is
     // ~1 ULP off the exact peel, so under T≠1 the engine MUST take the exact `log_sub_history_mix` branch too
     // (now result-level-tempered by `temper_logsub`), else a ~1e-14 weight canary vs TS.
-    let use_fast_logsub = single_enough && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none()
+    let use_fast_logsub = enough && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none()
         && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0;
     let fwd_scorer: Option<CarriedClvScorer> =
         if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
@@ -19503,7 +19508,9 @@ fn batch_reattach_move(
     //    override (gy94/mixfrag) or a trait factor, matching TS's `factorOverrides.size==0`.
     let enough_fast = n >= k_star(history.tree.len());
     let use_edge_peel = realign && sub.mix.is_trivial() && enough_fast;
-    let use_fast_logsub = use_edge_peel && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none();
+    // O3a-perf Part 2: the WEIGHT shortcut runs on a mixture too — base it on `realign && enough_fast`, NOT
+    // `use_edge_peel` (which stays single-class for the FORWARD peel).  Mirrors TS useFastLogSub.
+    let use_fast_logsub = realign && enough_fast && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none();
     // The carried-CLV WEIGHT scorer is built ONCE per base and REUSED across the trial set (candidate-
     // invariant construction from (base, j, x); scoreExternalHPrime takes the candidate's (l,n)), exactly as
     // reattach_mtm_move + TS's forEdge/scoreExternalHPrime.  Reuse across DIFFERENT (l,n) is bit-safe

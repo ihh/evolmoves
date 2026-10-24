@@ -101,31 +101,29 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
   `scoreEdge == exact` to ~1e-13, the `historyIsAttachDegenerate` fallback + the reattach-weight
   `useFastLogSub`/`usePeel`/`usePeelBatch` gates likely become REMOVABLE (re-enabling the fast carried-CLV
   peel on mixtures — the ~40% reattach-move win) — being re-tested next (O3a-perf).
-- **O3a-perf:** 📋 **NEXT (partially unblocked by O3a).** TWO DISTINCT guards — do NOT conflate:
-  - **Part 1 — the SELECTION fallback (unblocked by O3a):** remove `historyIsAttachDegenerate` (`scoreAll` +
-    batch paths) so the D3 carried-CLV attach SELECTION `scoreEdge` runs on degenerate multi-class hosts
-    (now `== exact` to 3.4e-13 — the fix's direct payoff). Caveats, hence its own increment: the fast peel
-    NEVER ran on a degenerate host in any gate ⇒ **TS-fast vs engine-fast on degenerate hosts is
-    cross-tier-UNVERIFIED** (expected 0.00e+0; a residual = new canary); and it **moves the reference
-    PROPOSAL trajectory** (~1e-13 logit shifts ⇒ occasional selection flips, bit-identical between tiers but
-    not vs fallback-ON goldens). Remove both tiers → rebuild wasm+native → gate +I/+I+Γ × {4,6,8}-taxon ×
-    {DNA,protein} to 0.00e+0 cross-tier → backstop → measure.
-  - **Part 2 — the reattach-WEIGHT gates — INVESTIGATED (2026-10-23): removable, but DB-affecting.**
-    `usePeel`/`usePeelBatch`/`useFastLogSub` are gated on `subIsSingleClass` because of the +I+Γ finding's
-    Bug-1 "~4-nat weight mis-scoring under +I". Root cause now pinned: of the three, ONLY `useFastLogSub`
-    (`scoreExternalHPrime`, carried-clv.ts) routes a leg through the `||`-affected log peel (`peelX` →
-    `computeFelsensteinMatrix`); `usePeel`/`usePeelBatch` (`contentKeyedEdgePeel`) are PURE prob-space (no
-    `computeFelsensteinMatrix`, so identity×1 → invariant-correct by construction, never had the `||` bug).
-    DECISIVE PROBE (`part2-weight.ts`, fast-vs-EXACT — a cross-tier gate alone can't catch a both-tiers-wrong
-    weight): post-`||`-fix `scoreExternalHPrime == makeTKFLogLikelihoodComponents(h').logSub` to **3.4e-13 /
-    6.0e-13 / 3.4e-13** on +I / +I+Γ / +Γ degenerate histories (was ~4 nats). So the ~4-nat was the `||` bug
-    (in the carried path's peelX), now fixed; the prob-space `usePeel` was gated conservatively alongside.
-    ⇒ the weight gate is REMOVABLE. **Execution is its own DB-affecting increment** (the weight enters the MH
-    accept, so removing the gate shifts the sampled trajectory AND must be proven fast==EXACT on mixtures, not
-    just TS==engine): (1) a direct `usePeel`-vs-exact mixture probe to close the prob-space path too (extend
-    `reattach-wholetree-peel`/`pga-fast-logsub-parity` to a mixture fixture); (2) drop `subIsSingleClass` on
-    both tiers; (3) rebuild + full engine-logsub-parity backstop + the fast-vs-exact mixture gate. Win may
-    EXCEED Part 1's (the weight is K full peels — the dominant reattach cost). Pending go-ahead (DB-affecting).
+- **O3a-perf:** ✅ **SHIPPED (2026-10-23) — both guards' WEIGHT/SELECTION fast paths un-gated on mixtures,
+  bit-identical cross-tier.** TWO DISTINCT guards:
+  - **Part 1 — the SELECTION fallback — SHIPPED (`ca060dc8`).** Removed `historyIsAttachDegenerate` (`scoreAll`
+    + batch; Rust `candidate_logits_for_host`) so the D3 carried-CLV attach SELECTION `scoreEdge` runs on
+    degenerate multi-class hosts (now `== exact` to 3.4e-13). Cross-tier-clean: full engine-logsub-parity
+    backstop 0.00e+0, native==wasm, no golden shift (the single-class frozen goldens are unaffected — the
+    fallback only fired under a mixture). ~6.5% on a +Γ reattach chain (CPU-isolated A/B).
+  - **Part 2 — the reattach-WEIGHT fast path — SHIPPED (2026-10-23, DB-affecting, Ian-approved "execute now").**
+    The WEIGHT `logLHPrime` carried-CLV shortcut (`useFastLogSub` / engine `use_fast_logsub`, the K-trial cost
+    = the DOMINANT reattach cost) was gated on `subIsSingleClass` by the +I+Γ finding's Bug-1 "~4-nat weight
+    mis-scoring", which is now pinned as the `||` bug (via `scoreExternalHPrime`'s `peelX`), now fixed.
+    Dropped the single-class gate on `useFastLogSub` (TS) + `use_fast_logsub` (both engine callers
+    `reattach_mtm_move` + `prune_graft_move`), decoupling it from the FORWARD edge-peel gate (`usePeel` /
+    `use_edge_peel`, which STAYS single-class — see the forward-peel follow-up below). The mixture-capable
+    `CarriedClvScorer.scoreExternalHPrime` (same scorer as the D3 SELECTION) now computes the weight on +Γ/+I
+    runs. **DB-safe + bit-identical cross-tier:** new permanent gate `pga-fast-logsub-parity.test.ts`
+    "O3a-perf Part 2" — usePeel + useFastLogSub `logLHPrime` == the full re-peel on +I/+Γ/+I+Γ mixtures
+    (**usePeel 0.00e+0, useFastLogSub 3.55e-15** — the fast-vs-EXACT check a cross-tier gate can't give); full
+    engine-logsub-parity backstop 0.00e+0 (TS==engine, sampled +I+Γ × reattachMtm); native==wasm.
+    - **Forward-peel follow-up (smaller, pure-perf):** `usePeel`/`use_edge_peel` (`midpoint_seqm_edge_peel`)
+      stays single-class. TS's `contentKeyedEdgePeel` IS mixture-capable (0.00e+0 in the Part-2 gate), but the
+      ENGINE's `midpoint_seqm_edge_peel` is gated `mix.is_trivial()` and would need a C·A-augmented mixture
+      port to un-gate symmetrically. Deferred as a separate engine increment (bit-exact forward ⇒ pure perf).
 - **O3b:** single-numeric-space carried-CLV/align peel (21) — kill the log↔exp round-trips kept only for TS-fidelity.
 - **O3c:** ✅ **SHIPPED (2026-10-23) — rayon column-parallel edge-peel, native-only, BIT-NEUTRAL (no
   ExecMode gate).** `midpoint_seqm_edge_peel`'s per-column up-down sweeps (`updown_column_probspace_prob_into`

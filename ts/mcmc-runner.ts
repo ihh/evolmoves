@@ -3221,7 +3221,15 @@ export async function reattachMTMProposal(
     // kStar=∞ for b≤4): small trees / few tries use the full peel (setup unamortized), so tiny goldens
     // stay BIT-IDENTICAL; only enough-candidate moves take the fast path.
     const enoughTriesFast = opts.batch ? (opts.batch.N ?? 1) >= kStar(history.tree.size) : K >= kStar(history.tree.size);
-    const useFastLogSub = subIsSingleClass && opts.realign && !deferPendant && !opts.dated && enoughTriesFast
+    // O3a-perf Part 2: the WEIGHT carried-CLV shortcut runs on a MIXTURE too (NOT gated on subIsSingleClass,
+    // unlike the FORWARD edge peel `usePeel`/`usePeelBatch` above).  `makeCarriedCLVScorer` is mixture-aware
+    // (the +Γ/+I block-diagonal pendant/half + block-broadcast leaf — the same scorer used for the D3 attach
+    // SELECTION on mixtures), and post-O3A-||-fix `scoreExternalHPrime == the full logTarget re-peel` to the
+    // log-vs-prob floor (3.55e-15) on +I/+Γ/+I+Γ degenerate hosts — pinned by the "O3a-perf Part 2" mixture
+    // gate in `pga-fast-logsub-parity.test.ts` (usePeel 0.00e+0, useFastLogSub 3.55e-15 vs full).  Still OFF
+    // under any factor override (GY94/MixFrag/Electric-Monk/trait — a BLOCKY `params.sub` from a +Γ/+I
+    // *mixture* is NOT a factor override, so it stays ON) or tempering, matching the engine.
+    const useFastLogSub = opts.realign && !deferPendant && !opts.dated && enoughTriesFast
         && !reattachTargetConfig?.finalTarget
         && (reattachTargetConfig?.factorOverrides?.size ?? 0) === 0
         && (params.temperature ?? 1) === 1 && (params.temperatureSub ?? 1) === 1 && (params.temperatureIndel ?? 1) === 1;
