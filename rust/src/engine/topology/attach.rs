@@ -4,6 +4,7 @@
 
 #[allow(unused_imports)]
 use crate::engine::*;
+use std::rc::Rc;
 
 /// A candidate target branch, oriented for the graft: `i` = j's neighbour on the target side,
 /// `k` = j's other (kept-sibling) neighbour, `(l,n)` = the target edge with `l` on the j-side.
@@ -237,10 +238,11 @@ pub(crate) fn candidate_logit(scorer: &Option<CarriedClvScorer>, c: &OrientedCan
 /// too (guard-audit P3), exactly as on non-degenerate hosts.  Both tiers run the same fast peel ⇒
 /// byte-identical.
 pub(crate) fn candidate_logits_for_host(
-    host: &History, j: Node, x: Node, cands: &[OrientedCandidate], beta: f64,
+    host: &Rc<History>, j: Node, x: Node, cands: &[OrientedCandidate], beta: f64,
     q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
 ) -> Vec<f64> {
-    let scorer = CarriedClvScorer::new(host, j, x, q, pi, mix, table);
+    // A1: hand the scorer a cheap Rc bump of the caller's shared history (no per-call deep clone).
+    let scorer = CarriedClvScorer::new(Rc::clone(host), j, x, q, pi, mix, table);
     cands.iter().map(|c| candidate_logit(&scorer, c, beta)).collect()
 }
 
@@ -252,7 +254,7 @@ pub(crate) fn candidate_logits_for_host(
 /// `attach_log_hr_likelihood` can reuse them (the forward log q is over this SAME (history,j,x)) instead of
 /// rebuilding a 2nd `CarriedClvScorer` + re-running the ~O(C·N·A²) up-down sweep. Byte-identical reuse.
 pub(crate) fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
-    rng: &mut R, history: &History, beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    rng: &mut R, history: &Rc<History>, beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
 ) -> Option<(AttachmentPoint, Vec<OrientedCandidate>, Vec<f64>)> {
     let nodes = get_tree_nodes(&history.tree);
     let mut internal_nodes: Vec<Node> =
@@ -289,7 +291,7 @@ pub(crate) fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
 /// or a selection density is non-finite.  Deterministic (no rng).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attach_log_hr_likelihood(
-    history: &History, h_prime: &History, i: Node, j: Node, x: Node, k: Node, l: Node, n: Node,
+    history: &Rc<History>, h_prime: &Rc<History>, i: Node, j: Node, x: Node, k: Node, l: Node, n: Node,
     beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
     // INC-O3b-perf (Lever D): the forward (candidate set, logits) the selection already computed on this
     // identical (history,j,x).  `Some` ⇒ reuse (byte-identical to recomputing — the logits are a pure fn of

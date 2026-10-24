@@ -4,6 +4,7 @@
 
 #[allow(unused_imports)]
 use crate::engine::*;
+use std::rc::Rc;
 
 /// pruneGraft (non-realigning SPR) as a resident-state move — the K=1, `realign:false`,
 /// `pendant:'inherited'`, uniform-attachment corner of `reattachMTMProposal` (ts/mcmc-runner.ts).
@@ -31,8 +32,11 @@ pub(crate) fn prune_graft_move(
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
     //    or likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, CLI default —
     //    D3); likelihood consumes only 2 + rejects when no candidate is scorable (Z non-finite), per TS.
+    // A1 (history-overlay Stage A): share the pre-move history by `Rc` with the D3 selection scorer.  PG is
+    // non-realigning (no carried-CLV weight scorer), so only likelihood-attach consumes it ⇒ uniform ⇒ no clone.
+    let history_rc: Option<Rc<History>> = attach_likelihood.map(|_| Rc::new(history.clone()));
     let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
-        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table) {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, scorer_q, scorer_pi, sub.mix, table) {
             Some((a, cands, ls)) => (a, Some((cands, ls))),
             None => return (MT, NEG_INF, false), // rejectP (no wrapper/forward/select/accept draws)
         },
@@ -76,7 +80,11 @@ pub(crate) fn prune_graft_move(
     // logAttach: 0 for uniform; `log q(rev) − log q(fwd)` for likelihood (D3).  No rng; a −∞
     // (fwd/rev target absent — TS throws → reject) rejects before the accept draw.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
+        Some(beta) => {
+            // A1: share the pre-move base Rc; the reverse host (h_prime) is used only here in PG ⇒ build inline.
+            let hp_rc = Rc::new(bd.h_prime.clone());
+            attach_log_hr_likelihood(history_rc.as_ref().unwrap(), &hp_rc, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice())))
+        }
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -140,8 +148,15 @@ pub(crate) fn reattach_mtm_move(
     // consume 3 child draws (j, x, candidate) ⇒ identical downstream rng; likelihood consumes only 2
     // and rejects when NO candidate is scorable (all-−∞ logits ⇒ Z non-finite ⇒ pick returns −1 with
     // no draw), matching TS `pickProportionalLog` (ts/mcmc-runner.ts:740).
+    // A1 (history-overlay Stage A): snapshot the pre-move history once into a shared `Rc`.  The D3 selection
+    // scorer (propose) and the carried-CLV weight scorer both prune x off j in this SAME base; sharing one Rc
+    // lets each `CarriedClvScorer::new` bump a refcount instead of deep-cloning.  Built iff likelihood-attach
+    // (the only pre-propose consumer); the fast-weight path below reuses it or builds its own.  Uniform-attach
+    // + no-fast-weight ⇒ never built ⇒ byte-identical AND no added clone (non-regressing).  Direct perf win is
+    // ~0 (a History clone is O(N·L) µs vs the ms-scale realign); A1 is the Stage-B (per-candidate overlay) enabler.
+    let history_rc: Option<Rc<History>> = attach_likelihood.map(|_| Rc::new(history.clone()));
     let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
-        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table) {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, scorer_q, scorer_pi, sub.mix, table) {
             Some((a, cands, ls)) => (a, Some((cands, ls))),
             None => return (MT, NEG_INF, false), // rejectP (no forward/select/accept)
         },
@@ -205,8 +220,11 @@ pub(crate) fn reattach_mtm_move(
     // (now result-level-tempered by `temper_logsub`), else a ~1e-14 weight canary vs TS.
     let use_fast_logsub = enough && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none()
         && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0;
-    let fwd_scorer: Option<CarriedClvScorer> =
-        if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
+    // A1: reuse the shared base Rc (likelihood attach already built it) or build it here (uniform + fast).
+    let fwd_scorer: Option<CarriedClvScorer> = if use_fast_logsub {
+        let base = history_rc.clone().unwrap_or_else(|| Rc::new(history.clone()));
+        CarriedClvScorer::new(base, j, x, q, pi, sub.mix, table)
+    } else { None };
 
     // ── K forward trials: undated wrapper (l_lm + logNormal-multiplier pendant) → realign forward.
     // INC-O2b: the base-history weight target is invariant across the K tries → hoist it (one whole-tree
@@ -250,6 +268,11 @@ pub(crate) fn reattach_mtm_move(
     }
     let star_log_w_home = fwd[star_idx].1;
     let h_prime = fwd[star_idx].2.h_prime.clone();
+    // A1: the proposed state is scored by the reverse-selection scorer (attach) + the reverse weight scorer,
+    // both pruning (j,x) in h_prime.  Share one Rc across them (h_prime itself stays owned for the reverse
+    // trials + accept materialization).  Built iff a scorer consumes it ⇒ non-regressing.
+    let hprime_rc: Option<Rc<History>> =
+        if attach_likelihood.is_some() || use_fast_logsub { Some(Rc::new(h_prime.clone())) } else { None };
 
     // ── logAttach (attachment-selection Hastings) — computed HERE, before the reverse trials, to match
     // TS `logHRContribution` (ts/mcmc-runner.ts:3529, before the reverse-trials loop at :3531).  It
@@ -257,7 +280,7 @@ pub(crate) fn reattach_mtm_move(
     // the CLI default).  A −∞ (a fwd/rev target absent from its candidate set — TS THROWS there, and
     // its throw fires before the reverse trials) ⇒ reject with no reverse-trial / accept draws.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
+        Some(beta) => attach_log_hr_likelihood(history_rc.as_ref().unwrap(), hprime_rc.as_ref().unwrap(), i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -275,8 +298,11 @@ pub(crate) fn reattach_mtm_move(
     let (ir, kr, lr, nr) = oriented_r;
     let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
     // Reverse scorer: same gate, but the (j,x) prune is on h_prime (j is now the split node m, degree-3).
-    let rev_scorer: Option<CarriedClvScorer> =
-        if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
+    // A1: reuse the shared h_prime Rc (built above whenever a scorer needs it).
+    let rev_scorer: Option<CarriedClvScorer> = if use_fast_logsub {
+        let base = hprime_rc.clone().unwrap_or_else(|| Rc::new(h_prime.clone()));
+        CarriedClvScorer::new(base, j, x, q, pi, sub.mix, table)
+    } else { None };
     // INC-O2b: the reverse base is h_prime, invariant across the (K−1) reverse tries → hoist its weight target.
     // INC-O2d: + the fwd-split (on h_prime) + reverse-density edge-peel sweeps — ONE cell pair per reverse loop.
     let base_llh_rev = history_weight_target(&h_prime, q, pi, sub.mix, table, indel_factor, trait_ref);
@@ -381,7 +407,10 @@ pub(crate) fn batch_reattach_move(
     // fallback = TS `gSubMulti && historyIsAttachDegenerate`); uniform ⇒ all-zeros.  Deterministic (no rng).
     let score_g = |host: &History, cands: &[OrientedCandidate]| -> Vec<f64> {
         if !external_carried { return vec![0.0; cands.len()]; }
-        candidate_logits_for_host(host, j, x, cands, beta, scorer_q, scorer_pi, sub.mix, table)
+        // A1: wrap the host in an Rc inline (BMTR is opt-in + rare, so reattach's cross-scorer Rc sharing isn't
+        // worth threading here).  `Rc::new(host.clone())` is byte-identical to the scorer's former internal
+        // `base.clone()` — same single deep copy ⇒ NON-regressing.
+        candidate_logits_for_host(&Rc::new(host.clone()), j, x, cands, beta, scorer_q, scorer_pi, sub.mix, table)
     };
     let g_fwd = score_g(history, &fwd_cands);
     let log_zg_fwd = log_sum_exp(&g_fwd);
@@ -411,7 +440,7 @@ pub(crate) fn batch_reattach_move(
     // invariant construction from (base, j, x); scoreExternalHPrime takes the candidate's (l,n)), exactly as
     // reattach_mtm_move + TS's forEdge/scoreExternalHPrime.  Reuse across DIFFERENT (l,n) is bit-safe
     // (verified: a fresh-per-candidate scorer gave byte-identical results ⇒ no RefCell state-leak).
-    let fwd_scorer = if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
+    let fwd_scorer = if use_fast_logsub { CarriedClvScorer::new(Rc::new(history.clone()), j, x, q, pi, sub.mix, table) } else { None };
 
     // CO-2: + the MutSel owner (factorOverride) Class-E prior const — history-independent, like trait's.
     let trait_prior_const = trait_ref.map_or(0.0, trait_prior)
@@ -496,7 +525,7 @@ pub(crate) fn batch_reattach_move(
     let log_zg_rev = log_sum_exp(&g_rev);
     let home_g_fold = if exhaustive { 0.0 } else { g_rev[home_idx] - log_zg_rev };
     let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
-    let rev_scorer = if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
+    let rev_scorer = if use_fast_logsub { CarriedClvScorer::new(Rc::new(h_prime.clone()), j, x, q, pi, sub.mix, table) } else { None };
     let mut ref_ws = vec![star_log_w_home - home_g_fold]; // TS :3453
     if exhaustive {
         for (ci, c) in rev_cands.iter().enumerate() {
@@ -994,8 +1023,12 @@ pub(crate) fn prune_graft_align_move(
     let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT: u8 = 95; // pruneGraftAlign (SPRA) move-type code
     // 1. attachment — cfgAttach (uniform 3 draws, likelihood 2 + reject-if-unscorable).  null ⇒ reject.
+    // A1: share the pre-move base Rc between the D3 selection scorer (propose) and attach's `history` arg.
+    // Crucially attach REUSES fwd_sel (fwd_precomp Some) ⇒ it does NOT clone history itself, so the shared Rc
+    // keeps history at ONE clone (= the old propose-internal clone) — an inline Rc::new there would regress.
+    let history_rc: Option<Rc<History>> = attach_likelihood.map(|_| Rc::new(history.clone()));
     let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
-        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history, beta, prop_q, prop_pi, sub.mix, table) {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, prop_q, prop_pi, sub.mix, table) {
             Some((a, cands, ls)) => (a, Some((cands, ls))),
             None => return (MT, NEG_INF, false),
         },
@@ -1039,7 +1072,9 @@ pub(crate) fn prune_graft_align_move(
     }
     // 4b. logAttach — 0 (uniform) or `log q(rev) − log q(fwd)` (likelihood D3).  No rng; −∞ ⇒ reject.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, prop_q, prop_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
+        // A1: history via the shared Rc (attach reuses fwd_sel ⇒ no history clone); h_prime inline (attach's
+        // reverse genuinely prunes it ⇒ 1 clone, = the old internal clone ⇒ non-regressing).
+        Some(beta) => attach_log_hr_likelihood(history_rc.as_ref().unwrap(), &Rc::new(bd.h_prime.clone()), i, j, x, k, l, n, beta, prop_q, prop_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {

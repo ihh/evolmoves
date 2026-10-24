@@ -4,6 +4,7 @@
 
 #[allow(unused_imports)]
 use crate::engine::*;
+use std::rc::Rc;
 
 // ============================================================================
 // D3 — likelihood-guided attachment: the carried-CLV edge scorer.
@@ -250,7 +251,12 @@ pub(crate) fn build_scorer_revs(q_row_major: &[f64], pi: &[f64], mix: MixtureCfg
 /// each candidate.  Mirrors `makeCarriedCLVScorer` (ts/carried-clv.ts:109).  `None` if `j`
 /// is not degree-3 after removing `x` (the batch-path precondition; TS falls back per-edge).
 pub(crate) struct CarriedClvScorer {
-    pub(crate) base: History,
+    // A1 (history-overlay Stage A): the pruning base is shared by `Rc` so a single move's selection-path
+    // (`candidate_logits_for_host`) and weight-path (`prune_graft_align_forward`) scorers — both built on the
+    // SAME current/proposed history — share ONE deep copy instead of each `new()` doing its own `base.clone()`.
+    // `Rc<History>` derefs to `&History` ⇒ every reader (`peel_x`, `score_edge`, `build_carried_hprime`) is
+    // unchanged; bit-safe by shared-identical-bytes.  (obs_table stays owned — its clone is marginal, item-11a.)
+    pub(crate) base: Rc<History>,
     pub(crate) j: Node,
     pub(crate) x: Node,
     pub(crate) i_anchor: Node,
@@ -336,7 +342,11 @@ impl CarriedClvScorer {
         k.sort_unstable();
         k
     }
-    pub(crate) fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Option<CarriedClvScorer> {
+    pub(crate) fn new(base_rc: Rc<History>, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Option<CarriedClvScorer> {
+        // A1: the caller hands us an `Rc<History>` it already holds (shared across this move's selection +
+        // weight scorers); we store that Rc instead of deep-cloning.  `base` is the `&History` the body reads
+        // (unchanged — Rc derefs), so every line below is byte-identical to the pre-A1 code.
+        let base: &History = &base_rc;
         let block_a = pi.len();
         let n_blocks = mix.block_count();
         let a = n_blocks * block_a; // CLV dimension (augmented under a mixture)
@@ -389,7 +399,7 @@ impl CarriedClvScorer {
         };
         let logp_pendant = mixture_logexp_blockdiag(&revs, l_jx, block_a, a);
         Some(CarriedClvScorer {
-            base: base.clone(),
+            base: base_rc, // A1: move the shared Rc in (was `base.clone()` — a full O(N·L) deep copy per scorer)
             j,
             x,
             i_anchor,
@@ -463,7 +473,7 @@ impl CarriedClvScorer {
             Some(&v) => v,
             None => return NEG_INF,
         };
-        let hp = match build_carried_hprime(self.i_anchor, self.j, self.x, l, n, &self.base, 0.5 * l_ln, self.l_jx) {
+        let hp = match build_carried_hprime(self.i_anchor, self.j, self.x, l, n, &*self.base, 0.5 * l_ln, self.l_jx) {
             Some(h) => h,
             None => return NEG_INF,
         };
@@ -761,7 +771,7 @@ pub fn engine_carried_clv_score_edge(
     d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
 ) -> f64 {
     let base = History::from_data(d);
-    match CarriedClvScorer::new(&base, j, x, q, pi, MixtureCfg::trivial(), &ObsTable::default()) {
+    match CarriedClvScorer::new(Rc::new(base), j, x, q, pi, MixtureCfg::trivial(), &ObsTable::default()) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
     }
@@ -778,7 +788,7 @@ pub fn engine_carried_clv_score_edge_mix(
 ) -> f64 {
     let base = History::from_data(d);
     let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k, t_sub: 1.0, t_indel: 1.0 };
-    match CarriedClvScorer::new(&base, j, x, q, pi, mix, &ObsTable::default()) {
+    match CarriedClvScorer::new(Rc::new(base), j, x, q, pi, mix, &ObsTable::default()) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
     }
