@@ -113,7 +113,7 @@ pub(crate) fn history_signature(h: &History) -> HistSig {
     if !h.tree.is_empty() {
         let root = canonical_root(&h.tree);
         let dir = directed_topology(&h.tree, root);
-        let post = postorder(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
         let msa = build_msa(h, root, &dir, &post);
         let mut leaves: Vec<Node> = h.seqs.keys().copied().collect();
         leaves.sort_unstable();

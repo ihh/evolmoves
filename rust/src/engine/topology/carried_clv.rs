@@ -84,7 +84,7 @@ pub(crate) fn build_carried_hprime(
     let (e, f) = near_far_endpoints(&history.tree, x, l, n);
     let root = canonical_root(&history.tree);
     let dir = directed_topology(&history.tree, root);
-    let post = postorder(&history.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(history, root, &dir, &post);
     let a_ex = get_pair(&msa, e, x); // m→x (m duplicates e)
     let a_ef = get_pair(&msa, e, f); // m→f (m's positions = e's positions)
@@ -490,7 +490,7 @@ impl CarriedClvScorer {
 
         let root = canonical_root(&hp.tree);
         let dir = directed_topology(&hp.tree, root);
-        let post = postorder(&hp.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
         let msa = build_msa(&hp, root, &dir, &post);
         let mut total = 0.0f64;
         for col in &msa {
@@ -619,7 +619,7 @@ impl CarriedClvScorer {
 
         let root = canonical_root(&hp.tree);
         let dir = directed_topology(&hp.tree, root);
-        let post = postorder(&hp.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
         let msa = build_msa(hp, root, &dir, &post);
         let mut total = 0.0f64;
         for col in &msa {

@@ -90,7 +90,7 @@ pub fn column_coords_keys_from_data(d: &HistoryData, leaf_names: Option<&FxHashM
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let canon = canonicalize_tree(&h.tree, root, leaf_names);
     build_msa(&h, root, &dir, &post).iter().map(|col| column_coords_key(col, &canon)).collect()
 }

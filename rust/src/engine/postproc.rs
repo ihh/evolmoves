@@ -66,7 +66,7 @@ pub(crate) fn trace_alignment_length(h: &History) -> usize {
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     build_msa(h, root, &dir, &post).len()
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn pp_summary_stats(d: &HistoryData) -> [f64; 7] {
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(&h, root, &dir, &post);
 
     // alignmentLength

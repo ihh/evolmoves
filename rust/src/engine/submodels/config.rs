@@ -1361,7 +1361,7 @@ pub fn partition_labels(d: &HistoryData, spec: &str) -> Result<(Vec<usize>, usiz
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(&h, root, &dir, &post);
     parse_partition_spec(spec, msa.len())
 }

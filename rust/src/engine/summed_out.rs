@@ -258,7 +258,7 @@ pub(crate) fn log_ancestral_sequences_prob(h: &History, anc: &FxHashMap<Node, Ve
     let a = pi.len();
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let (params, branch) = build_felsenstein_params(h, root, q, pi, table);
     let full = with_summed_out_seqs(h, anc);

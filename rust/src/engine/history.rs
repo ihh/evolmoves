@@ -119,7 +119,7 @@ pub fn history_to_stockholm(
             lines.push(format!("#=GF {k} {v}"));
         }
         let dir = directed_topology(&h.tree, root);
-        let post = postorder(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
         let msa = build_msa(&h, root, &dir, &post);
         let mut rows: FxHashMap<Node, String> = FxHashMap::default();
         for &n in &all_nodes {
@@ -204,7 +204,7 @@ pub fn build_msa_columns(data: &HistoryData) -> Vec<Vec<(Node, usize)>> {
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     build_msa(&h, root, &dir, &post)
 }
 

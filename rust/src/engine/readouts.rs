@@ -26,7 +26,7 @@ pub fn engine_rate4site(
     let a = pi.len();
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(&h, root, &dir, &post);
     let grid = crate::numerics::gamma::yang_gamma_rates(gamma_k, gamma_alpha); // length K, mean 1 (bit-identical to TS)
     let k = grid.len();
@@ -302,7 +302,7 @@ pub fn mf_build_guide(
     // Peel root = CANONICAL root (model-finder `guideRoot`), NOT the max-id assembly root.
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(&h, root, &dir, &post);
     MfGuide { h, root, dir, msa }
 }
@@ -499,7 +499,7 @@ pub(crate) fn sample_ancestral_sequences(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let (params, _branch) = build_felsenstein_params(h, root, q_row_major, pi, table);
     let a = params.alphabet_size; // full augmented dim (= A for single-class)

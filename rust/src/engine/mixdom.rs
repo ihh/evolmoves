@@ -105,7 +105,7 @@ pub(crate) fn mixdom_forward_logz(h: &History, p: &MixDomParamsR, table: &ObsTab
     }
     let root = canonical_root(&h.tree); // == TS Math.max(...nodes)
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     mixdom_forward_logz_for_columns(h, p, &msa, root, &dir, table)
 }

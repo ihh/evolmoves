@@ -110,7 +110,7 @@ pub(crate) fn build_felsenstein_params(
          mixtures/IUPAC/non-reversible models are out of P2 scope — route them to the TS fallback."
     );
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
     let rev = reversible_exp_cached(q_row_major, a, pi);
     let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
@@ -198,7 +198,7 @@ pub(crate) fn build_felsenstein_params_mixture(
     let c = blocks.len();
     let aug = c * a;
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
     // One ReversibleExp per non-invariant block, on the scaled generator (scaleDenseRateMatrix-exact).
     let revs: Vec<Option<ReversibleExp>> = blocks
@@ -311,7 +311,7 @@ pub(crate) fn build_felsenstein_params_profile_mixture(
         "build_felsenstein_params_profile_mixture requires each class Q_c reversible w.r.t. its own π^(c)"
     );
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
     let revs: Vec<ReversibleExp> = (0..c)
         .map(|k| reversible_exp_cached(&class_q[k], a, &class_pi[k]))
@@ -371,7 +371,7 @@ pub(crate) fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f6
     let aug = blocks.len() * a;
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let (params, branch) = build_felsenstein_params_mixture(h, root, q_row_major, pi, blocks, table);
     let n_nodes = params.n_nodes;
@@ -743,7 +743,7 @@ pub(crate) fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], tabl
     let a = pi.len();
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(&h, root, &dir, &post);
     let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi, table);
     let n_nodes = params.n_nodes;

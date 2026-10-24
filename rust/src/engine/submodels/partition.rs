@@ -22,7 +22,7 @@ pub(crate) fn partition_log_sub_h(h: &History, rs: &PartitionResident, table: &O
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let a = rs.base_pi.len();
     let k_count = rs.k();

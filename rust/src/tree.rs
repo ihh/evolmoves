@@ -109,7 +109,14 @@ pub fn directed_topology(t: &Tree, root: Node) -> Directed {
 /// Any valid postorder yields the same likelihood (the CLV combine is
 /// order-invariant); this one is content-canonical.
 pub fn postorder(t: &Tree, root: Node) -> Vec<Node> {
-    let d = directed_topology(t, root);
+    postorder_from_dir(&directed_topology(t, root), root)
+}
+
+/// Postorder over an ALREADY-computed `Directed` — avoids recomputing `directed_topology`
+/// when the caller holds it (INC-O2 item 12: `postorder(t, root)` recomputes it internally,
+/// so a `let dir = directed_topology(..); let post = postorder(t, root);` preamble built it
+/// TWICE).  Output is identical to `postorder(t, root)` ⇒ bit-neutral.
+pub fn postorder_from_dir(d: &Directed, root: Node) -> Vec<Node> {
     let mut out = Vec::new();
     let mut visited: FxHashSet<Node> = FxHashSet::default();
     fn dfs(n: Node, ch: &rustc_hash::FxHashMap<Node, Vec<Node>>, visited: &mut FxHashSet<Node>, out: &mut Vec<Node>) {

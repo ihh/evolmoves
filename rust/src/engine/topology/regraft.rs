@@ -51,7 +51,7 @@ pub(crate) fn cross_topology_persistent_pin_columns(
     let e = near_far_endpoints(&history.tree, x, l, n).0;
     let root = canonical_root(&history.tree);
     let dir = directed_topology(&history.tree, root);
-    let post = postorder(&history.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(history, root, &dir, &post);
     // nonPin[p] = NOT (all five of {j,x,e,i,k} present in column p).
     let non_pin: Vec<bool> = msa

@@ -42,7 +42,7 @@ pub(crate) fn site_omega_log_sub_h(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     // Resolve the per-column grid cell (build_msa order).
     let z_classes: Vec<usize> = if let Some(zm) = z_map {
@@ -114,7 +114,7 @@ pub(crate) fn branch_omega_log_sub_h(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     // One Felsenstein-params set per ω-class (each its OWN length-keyed exp — no cross-class collision).
     let mut per_class = Vec::with_capacity(grid_omegas.len());
@@ -232,7 +232,7 @@ pub(crate) fn branch_site_omega_log_sub_h(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let z_classes: Vec<usize> = if let Some(zm) = z_map {
         let canon = canonicalize_tree(&h.tree, root, leaf_names);
@@ -285,7 +285,7 @@ pub(crate) fn branch_site_block_sizes(rs: &BranchSiteOmegaResident, h: &History)
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     for col in &msa {
@@ -330,7 +330,7 @@ pub(crate) fn branch_site_reassign_sweep(h: &History, rs: &mut BranchSiteOmegaRe
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST (TS `ctx.msa.filter`).
@@ -384,7 +384,7 @@ pub(crate) fn omega_block_sizes(rs: &SiteOmegaResident, h: &History) -> Vec<usiz
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     for col in &msa {
@@ -425,7 +425,7 @@ pub(crate) fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident,
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST, exactly as TS `ctx.msa.filter`.
@@ -495,7 +495,7 @@ pub(crate) fn site_nu_log_sub_h(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     // Resolve the per-column grid cell (build_msa order).
     let z_classes: Vec<usize> = if let Some(zm) = z_map {
@@ -559,7 +559,7 @@ pub(crate) fn nu_block_sizes(rs: &SiteNuResident, h: &History) -> Vec<usize> {
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     for col in &msa {
@@ -598,7 +598,7 @@ pub(crate) fn site_nu_reassign_sweep(h: &History, rs: &mut SiteNuResident, rng: 
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST, exactly as TS `ctx.msa.filter`.
@@ -693,7 +693,7 @@ pub(crate) fn mutsel_sites_log_sub_h(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let z_classes: Vec<usize> = if let Some(zm) = z_map {
         let canon = canonicalize_tree(&h.tree, root, leaf_names);
@@ -752,7 +752,7 @@ pub(crate) fn mutsel_sites_block_sizes(rs: &MutSelSitesResident, h: &History) ->
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     for col in &msa {
@@ -795,7 +795,7 @@ pub(crate) fn mutsel_sites_reassign_sweep(h: &History, rs: &mut MutSelSitesResid
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     let mut grids = Vec::with_capacity(rs.profiles.len());

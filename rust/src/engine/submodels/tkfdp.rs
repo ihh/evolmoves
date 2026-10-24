@@ -380,7 +380,7 @@ pub(crate) fn tkfdp_sub_logl(
     let k = rs.a;
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(&h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, leaf_names);
     let empty = ObsTable::default();
@@ -466,7 +466,7 @@ pub(crate) fn tkfdp_log_prior(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(&h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, leaf_names);
     let col_key: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
@@ -539,7 +539,7 @@ pub(crate) fn tkfdp_reassign_sweep(
     let k = cmix.a;
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, leaf_names);
     let class_q = cmix.class_qs();
@@ -773,7 +773,7 @@ pub(crate) fn tkfdp_block_sizes(h: &History, partition: &FxHashMap<String, Strin
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, leaf_names);
     let col_key: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();

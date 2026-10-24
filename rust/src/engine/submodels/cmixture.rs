@@ -20,7 +20,7 @@ pub(crate) fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &Obs
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let class_q = rs.class_qs();
     let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &rs.frequencies, &rs.weights, table);

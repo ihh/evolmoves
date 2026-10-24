@@ -870,7 +870,7 @@ pub(crate) fn all_matches_persistent(history: &History, j: Node, x: Node, l: Nod
     let (e, _f) = near_far_endpoints(&history.tree, x, l, n);
     let root = canonical_root(&history.tree);
     let dir = directed_topology(&history.tree, root);
-    let post = postorder(&history.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(history, root, &dir, &post);
     let a_jx = get_pair(&msa, j, x); // pendant matches [p_j, p_x]
     let a_ex = get_pair(&msa, e, x); // x's homology to the near endpoint [p_e, p_x]

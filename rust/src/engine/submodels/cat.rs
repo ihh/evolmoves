@@ -61,7 +61,7 @@ pub(crate) fn cat_log_sub_h(
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let z_classes: Vec<usize> = if let Some(zm) = z_map {
         let canon = canonicalize_tree(&h.tree, root, leaf_names);
@@ -119,7 +119,7 @@ pub(crate) fn cat_block_sizes(rs: &CatResident, h: &History) -> Vec<usize> {
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     let mut counts: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
@@ -137,7 +137,7 @@ pub(crate) fn cat_occupied_classes(rs: &CatResident, h: &History) -> Vec<usize> 
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     let mut set: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
@@ -157,7 +157,7 @@ pub(crate) fn cat_occupied_first_appearance(rs: &CatResident, h: &History) -> Ve
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     let mut seen: FxHashSet<usize> = FxHashSet::default();
@@ -181,7 +181,7 @@ pub(crate) fn cat_block_sizes_first_appearance(rs: &CatResident, h: &History) ->
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     // Insertion-ordered map: first-appearance class-id → count (TS `new Map()` value order).
@@ -288,7 +288,7 @@ pub(crate) fn cat_coord_keys(h: &History, leaf_names: Option<&FxHashMap<Node, St
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, leaf_names);
     msa.iter().map(|col| column_coords_key(col, &canon)).collect()
@@ -450,7 +450,7 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
-    let post = postorder(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
     let a = rs.base_eqm.len();
