@@ -1,0 +1,1661 @@
+//! `evolmoves mcmc`.
+//!
+//! Split out of the former monolithic native `main.rs` (pure code motion: the dispatch arm's body,
+//! verbatim, behind a `let`-else that destructures the same `Cmd` pattern).
+
+#[allow(unused_imports)]
+use crate::*;
+
+pub(crate) fn run(cmd: Cmd) {
+    let Cmd::Mcmc {
+        input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
+        seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
+        trace, thinning, burn_in,
+        checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories,
+        weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
+        reattach_attach, reattach_attach_beta,
+        weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
+        class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param, weights,
+        adapt_weights, adapt_weights_interval, adapt_weights_gain, adapt_objective,
+        rate4site, rate4site_classes, rate4site_alpha,
+        band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, forward_memory_budget,
+        max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
+        slice_steps, slice_width, slide_decay, slide_reach,
+        weight_batch_reattach, bmtr_candidates, bmtr_external, bmtr_reach, bmtr_no_realign, bmtr_defer_pendant,
+        sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
+        bl_prior_rate, beta_power, gamma, weight_gamma_alpha, invariable, weight_pinv,
+        gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
+        sample_gy_omega, sample_gy_kappa, weight_gy_omega, weight_gy_kappa,
+        sample_raser, raser_classes, raser_alpha, sample_raser_alpha, weight_raser_nu, weight_raser_alpha,
+        sample_raser_persite, raser_persite_grid, raser_persite_nu_grid, raser_persite_conc,
+        weight_raser_persite_reassign, weight_raser_persite_weights,
+        sample_mutsel, sample_mutsel_kappa, mutsel_kappa, mutsel_fitness_sd, mutsel_nuc_freqs, mutsel_fitness,
+        weight_mutsel_fitness, weight_mutsel_kappa,
+        sample_site_omega, site_omega_classes, site_omega_grid, site_omega_conc,
+        weight_site_omega_reassign, weight_site_omega_weights,
+        sample_mutsel_sites, mutsel_sites_kappa, mutsel_sites_fitness_sd, mutsel_sites_conc,
+        mutsel_sites_nuc_freqs, weight_mutsel_sites_fitness, weight_mutsel_sites_reassign, weight_mutsel_sites_weights,
+        branch_omega, branch_omega_mode, branch_omega_kappa, weight_branch_omega,
+        branch_site_omega, branch_site_omega_mode, branch_site_omega_kappa, weight_branch_site_omega, branch_site_omega_moving,
+        partition, partition_model, partition_conc, partition_freq_conc, partition_exch_conc,
+        weight_partition_rate, weight_partition_freq, weight_partition_exch,
+        sample_cat, cat_alpha, cat_aux_classes, cat_gtr, weight_cat_reassign, weight_cat_profile, weight_cat_alpha, weight_cat_rho, weight_cat_topology,
+        sample_cmixture, weight_cmixture_weights, weight_cmixture_profiles, weight_cmixture_exch, no_cmixture_normalize,
+        sample_tkfdp, weight_tkfdp_reassign, weight_tkfdp_potts, tkfdp_sigma_h, tkfdp_reassign_subsample,
+        tkfdp_alphaz, sample_tkfdp_alphaz, weight_tkfdp_alphaz, tkfdp_pair_cache_max, tkfdp_anneal_rungs,
+        tkfdp_realign, weight_tkfdp_topology,
+        electric_monk,
+        mixfrag, sample_mixfrag, beast_mode, indel_model, verbose: _verbose, summed_out_msa, summed_out_model, align_aux,
+        mixdom, sample_mixdom,
+        trait_ctmc, trait_data, trait_bssvs, weight_trait_exch, weight_trait_freq, weight_trait_rate, weight_trait_bssvs,
+        time_tree, strict_clock, coalescent_ne, clock_mean, clock_sd, dates, constraint, calibrate, calibrate_correction,
+        date_uncertainty, tip_date_window, weight_tip_date,
+        yule, yule_lambda_prior, yule_root_prior, weight_yule_lambda,
+        birth_death, bd_diversification_prior, bd_sampling_fraction, bd_root_prior, weight_bd_diversification, weight_bd_turnover,
+        growth_coalescent_exp, growth_exp_ne_prior, growth_exp_rate_sd, weight_growth_exp_ne, weight_growth_exp_rate,
+        growth_coalescent_logistic, growth_logistic_n0_prior, growth_logistic_k_prior, growth_logistic_rate_sd,
+        weight_growth_logistic_n0, weight_growth_logistic_k, weight_growth_logistic_rate,
+        fbd, fbd_diversification_prior, fbd_serial_rate_prior, fbd_sampling_fraction, fbd_root_prior,
+        fbd_removal_prob, weight_fbd_diversification, weight_fbd_turnover, weight_fbd_serial_rate, weight_fbd_sa,
+        bdsky, bdsky_intervals, bdsky_change_times, bdsky_rho, bdsky_re_sd, bdsky_delta_prior, bdsky_root_prior,
+        weight_bdsky_re, weight_bdsky_delta, weight_bdsky_sampling_proportion,
+        bdsir, bdsir_intervals, bdsir_population, bdsir_sample_n, bdsir_r0_mean, bdsir_r0_sd, bdsir_delta_prior,
+        bdsir_rho, bdsir_root_prior, weight_bdsir_r0, weight_bdsir_delta, weight_bdsir_sampling_proportion, weight_bdsir_n,
+        phydyn, phydyn_population, phydyn_sample_n, phydyn_r0_mean, phydyn_r0_sd, phydyn_gamma_prior,
+        phydyn_origin_prior, phydyn_substeps, weight_phydyn_r0, weight_phydyn_gamma, weight_phydyn_origin, weight_phydyn_n,
+        epiinf, epiinf_rho, epiinf_substeps, epiinf_re_mean, epiinf_re_sd, epiinf_delta_prior, epiinf_root_prior,
+        weight_epiinf_re, weight_epiinf_delta, weight_epiinf_sampling_proportion,
+        bdmm, bdmm_deme_data, bdmm_types, bdmm_intervals, bdmm_change_times, bdmm_rho, bdmm_re_sd,
+        bdmm_delta_prior, bdmm_mig_prior, bdmm_root_prior, bdmm_skyline_delta, bdmm_skyline_s, bdmm_skyline_mig,
+        bdmm_origin_freq, bdmm_origin_freq_alpha, weight_bdmm_re, weight_bdmm_delta, weight_bdmm_sampling_proportion,
+        weight_bdmm_migration, weight_bdmm_origin_freq,
+        masco, masco_deme_data, masco_demes, masco_ne, masco_migration, masco_ne_prior, masco_mig_prior,
+        masco_ne_intervals, masco_ne_change_times, weight_masco_ne, weight_masco_migration,
+        seir_phydyn, seir_phydyn_deme_data, seir_phydyn_demes, seir_phydyn_population, seir_phydyn_sample_n,
+        seir_phydyn_r0_mean, seir_phydyn_r0_sd, seir_phydyn_gamma_prior, seir_phydyn_origin_prior,
+        seir_phydyn_mig_prior, seir_phydyn_substeps, weight_seir_phydyn_r0, weight_seir_phydyn_gamma,
+        weight_seir_phydyn_origin, weight_seir_phydyn_mig, weight_seir_phydyn_n,
+    } = cmd else { unreachable!() };
+    use evolmoves::numerics::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
+    // S41 model front-door (TS model-selectors.ts applyModelSelectors + normalizeElectricMonkAlias):
+    // --beast-mode aliases --electric-monk; --indel-model <name> sets the concrete indel flags, and an
+    // EXPLICIT flag always wins (set only where the target is not already present), so shadow the
+    // destructured bindings here before any downstream use.  tkf92/tkf ⇒ no-op.
+    let indel_sel = indel_model.trim().to_lowercase();
+    if !indel_sel.is_empty()
+        && !matches!(indel_sel.as_str(), "tkf92" | "tkf" | "mixfrag" | "sample-mixfrag" | "off" | "none" | "electric-monk" | "electricmonk" | "beast")
+    {
+        die(format!("--indel-model '{indel_model}' is not a known indel model. Choices: tkf92, mixfrag, sample-mixfrag, off, electric-monk."));
+    }
+    let electric_monk = electric_monk || beast_mode
+        || matches!(indel_sel.as_str(), "off" | "none" | "electric-monk" | "electricmonk" | "beast");
+    let mixfrag = if mixfrag.is_some() { mixfrag } else if indel_sel == "mixfrag" { Some(String::new()) } else { None };
+    let sample_mixfrag = if sample_mixfrag.is_some() { sample_mixfrag } else if indel_sel == "sample-mixfrag" { Some(String::new()) } else { None };
+    // S40 --weights: load calibrated cross-class shares from a `calibrate-weights --emit-weights` JSON
+    // ({"classWeights":{topology,alignment,branchLength,param}}), then resolve each class share as
+    // EXPLICIT flag > file > default (TS cli/evolmoves.ts:640-657 — file fills only shares you did NOT
+    // pass).  The 4 class_weight_* were Option<f64> (absent ⇒ no explicit flag); shadow to the effective
+    // f64 here so the manifest fingerprint + config see the same type as before (default topology 3, else 1).
+    let (mut file_cwa, mut file_cwt, mut file_cwb, mut file_cwp): (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = (None, None, None, None);
+    if let Some(ref wpath) = weights {
+        let raw = std::fs::read_to_string(wpath)
+            .unwrap_or_else(|e| die(format!("cannot read --weights file {wpath}: {e}")));
+        let v: serde_json::Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|e| die(format!("--weights file {wpath} is not valid JSON: {e}")));
+        let cw = v.get("classWeights");
+        let getf = |k: &str| cw.and_then(|c| c.get(k)).and_then(|x| x.as_f64());
+        file_cwa = getf("alignment"); file_cwt = getf("topology"); file_cwb = getf("branchLength"); file_cwp = getf("param");
+    }
+    let class_weight_alignment: f64 = class_weight_alignment.or(file_cwa).unwrap_or(1.0);
+    let class_weight_topology: f64 = class_weight_topology.or(file_cwt).unwrap_or(3.0);
+    let class_weight_branch_length: f64 = class_weight_branch_length.or(file_cwb).unwrap_or(1.0);
+    let class_weight_param: f64 = class_weight_param.or(file_cwp).unwrap_or(1.0);
+    // CO-5 S40 --summed-out-msa setup (TS run-analysis.ts:486-541): resolve the P_seq model code
+    // (0 fixed-pairhmm / 1 tkf92-identity), validate the Service-A alignAux, and enforce the
+    // owns-BOTH-factors single-ownership (mutually exclusive with the other indel-factor owners —
+    // the native analogue of checkFactorExclusivity's 'indel-factor' group).  Topology is disabled
+    // below (fixed_topology += summed_out_msa); alignment + branch-length + resampleAncestral stay on.
+    let summed_out_model_code: Option<u8> = if summed_out_msa {
+        if mixfrag.is_some() || sample_mixfrag.is_some() || mixdom || sample_mixdom || electric_monk {
+            die("--summed-out-msa OWNS the indel likelihood factor, so it is mutually exclusive with --mixfrag / --sample-mixfrag / --mixdom / --sample-mixdom / --electric-monk (and the --indel-model selectors that set them)".into());
+        }
+        match align_aux.as_str() {
+            "tkf92" => {}
+            "uniform" => die("--summed-out-msa --align-aux uniform is not ported to the native engine (deferred-by-name); use the default --align-aux tkf92".into()),
+            other => die(format!("--align-aux must be 'tkf92' or 'uniform', got '{other}'")),
+        }
+        match summed_out_model.as_str() {
+            "fixed-pairhmm" => Some(0u8),
+            "tkf92-identity" => Some(1u8),
+            other => die(format!("--summed-out-model must be 'fixed-pairhmm' or 'tkf92-identity', got '{other}'")),
+        }
+    } else { None };
+    // A tree-prior selector (--yule / --birth-death / --growth-coalescent-exp|logistic / --fbd / --bdsky /
+    // --bdsir / --phydyn / …) implies --time-tree (it scores node times).  Rebind time_tree so the Mode-2
+    // derivation + move-forcing fire; the overlay switches the engine arm.
+    // F4.4 betaPower validation (TS runMCMC mcmc-runner.ts:3789): β∈[0,1], finite.  (The TS
+    // `β≠1 × temperatureSub/Indel` reject is a replica-only concern — the native single-chain mcmc has
+    // no temperature flags — so only the range check applies here.)
+    if !(beta_power >= 0.0 && beta_power <= 1.0 && beta_power.is_finite()) {
+        die(format!("--beta-power must be in [0, 1], got {beta_power}"));
+    }
+    // FBD sampled-ancestor toggle (TS fbdSampledAncestorUnsupportedReason, tree-prior-registry.ts):
+    // --weight-fbd-sa > 0 under --fbd is REFUSED from the CLI — in a dated time-tree run the move
+    // does not yet handle clock rates / the removed-node alignment exactly, so it can't sample the
+    // posterior correctly.  --fbd-removal-prob < 1 is still accepted (no sampled ancestors proposed).
+    if fbd && weight_fbd_sa > 0.0 {
+        die("Error: --weight-fbd-sa (the add/remove-sampled-ancestor move) is not yet supported from the CLI: \
+in a dated time-tree run the move does not yet handle the clock rates or the alignment of the node \
+it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave --weight-fbd-sa at 0 \
+(--fbd-removal-prob below 1 is still accepted; sampled ancestors are then not proposed).".to_string());
+    }
+    // reattachMtm attach-selection policy (TS run-analysis.ts:1591 — default `likelihood`, β 0.1).
+    // The engine's `attach_likelihood: Option<f64>` encodes it: `uniform ⇒ 0.0 (→ None)`, else β>0.
+    let eff_attach_beta: f64 = match reattach_attach.as_str() {
+        "likelihood" => reattach_attach_beta,
+        "uniform" => 0.0,
+        "nn" => die("--reattach-attach nn is not ported (use likelihood or uniform)".into()),
+        other => die(format!("--reattach-attach must be likelihood|uniform, got {other}")),
+    };
+    // A2 `--target-ess`: validate the metric + compute the effective check cadence (TS
+    // `essCheckIntervalSamples = max(8, diagnosticInterval||50)`; `essMinSamples ?? 50`).
+    if target_ess.is_some() && !matches!(ess_metric.as_str(), "alignment" | "topology" | "mixed" | "logL") {
+        die(format!("--ess-metric must be alignment|topology|mixed|logL, got {ess_metric}"));
+    }
+    let eff_ess_check_interval = diagnostic_interval.max(8);
+    let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
+    let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
+    // B1: tree-TOLERANT parse — a Stockholm with NO `#=GF NH` tree line is a TREE-LESS input (the
+    // native `mcmc` BioNJ-warm-starts a tree from the aligned rows, port of TS historyFromTreelessInput).
+    let (newick_opt, rows) = evolmoves::io::parse_stockholm_min_opt(&text).unwrap_or_else(|e| die(e));
+    // loadModel (TS build-run.ts): a dense model FILE carries its own indel rates (λ/μ/r) + a #163
+    // unit-rate-rescaled Q; `model_indel` is Some for a dense single-char FILE or a C-mixture FILE
+    // (both carry insrate/delrate/insextprob — read via read_model_indel_fields), None for a built-in
+    // NAME / codon file (codon-file-rates is a named deferral).
+    // A3 modelless path (port of TS buildModellessParams): `--alphabet <spec>` with `-m` NOT an explicit
+    // FILE routes to the auto-picked built-in matrix + modelless indel {0.01,0.011,0.5} (TS precedence:
+    // a `-m` FILE wins; otherwise `--alphabet` wins over a `-m` built-in NAME).
+    let (alphabet, q, pi, model_indel) =
+        if alphabet_spec.is_some() && !std::path::Path::new(&model).is_file() {
+            let (a, q, pi, ind) = build_modelless_params(alphabet_spec.as_deref().unwrap()).unwrap_or_else(|e| die(e));
+            (a, q, pi, Some(ind))
+        } else {
+            resolve_model_with_rates(&model).unwrap_or_else(|e| die(e))
+        };
+    // §A2 Electric Monk: a fixed, gaps-as-missing alignment — gaps are a fully-ambiguous (missing-data)
+    // residue, every leaf present in every column, rectangular (TS build-run.ts fixedAlignmentHistory +
+    // decodeResidue gapsAsMissing).  Else the ordinary gaps-as-absent / statistical-alignment parse.
+    // B1 tree-less input (port of TS historyFromTreelessInput → bionjHistoryFromAlignedMSA): with a
+    // `#=GF NH` tree, parse it as before; WITHOUT one, BioNJ-warm-start a starting tree from the ALIGNED
+    // rows, seeded with THIS run's model (q/π/λ/μ/r) exactly as TS seeds `warmModel`.  Unaligned input ⇒
+    // the TS `{needs:'tree'}` error ("run `init` first"); dated/electric-monk tree-less are DEFERRED-BY-NAME.
+    let mut parsed = match &newick_opt {
+        Some(nwk) => {
+            if electric_monk {
+                parse_tree_and_msa_fixed_gaps_as_missing(nwk, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+            } else {
+                parse_tree_and_msa(nwk, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+            }
+        }
+        None => {
+            if electric_monk {
+                die("tree-less --electric-monk input is DEFERRED-BY-NAME in the native port (supply a `#=GF NH` tree)".to_string());
+            }
+            if time_tree {
+                die("tree-less input requires a `#=GF NH` tree for a dated (--time-tree) analysis".to_string());
+            }
+            build_treeless_bionj_parsed(&rows, &alphabet, &q, &pi, model_indel, seed)
+        }
+    };
+    // Mode-1 only: collapse degree-2 nodes (the rooted-binary root) exactly as TS build-run.ts
+    // assembleInitialHistory does (suppressDegree2Nodes, BEFORE the multifurcation reject) — so the
+    // initial history (hence the whole chain) matches `tsx evolmoves.ts mcmc` byte-for-byte. Mode-2
+    // (--time-tree) KEEPS its dated degree-2 root. Node ids preserved ⇒ parsed.node_names stays valid.
+    if !time_tree {
+        parsed.history = evolmoves::engine::suppress_degree2_nodes(&parsed.history);
+    }
+    // B6 (Ian 2026-10-17): reject a MULTIFURCATING starting tree (any node degree>3) cleanly at
+    // run-ingest — matching TS `build-run.ts assembleInitialHistory` — instead of panicking later
+    // in the reattachMtm K-trial.  High-degree hubs are LEGITIMATE in internal/parity contexts
+    // (carried-CLV T′ root, BMTR contracted trees, peel fixtures) that call `parse_tree_and_msa`
+    // directly, so the reject lives HERE in the handler, not in the shared parser.
+    {
+        let tree_set: evolmoves::tree::Tree = parsed.history.edges.iter()
+            .map(|e| evolmoves::tree::make_branch_key(e[0], e[1]))
+            .collect();
+        evolmoves::io::reject_multifurcating(&tree_set, &parsed.node_names).unwrap_or_else(|e| die(e));
+    }
+    // Move weights from the CLI (TS defaults: scale 2 / slide 3 / branch 3 / node 3 / align 5 /
+    // spr 0 / reattachMtm 4).  TKF92 indel λ=0.05, μ=0.06, r=0.4 (the exact TS default indel rates
+    // for a built-in model are reconciled in the full N7 config port).
+    const LAMBDA: f64 = 0.05;
+    // --sample-indel: prior rate h = 1/mean (default mean = λ); 0 ⇒ the indel move is OFF.
+    let indel_h = if sample_indel { 1.0 / indel_rate_prior_mean.unwrap_or(LAMBDA) } else { 0.0 };
+    // Folded rate mixture: +Γ (--gamma K, K≥2; α ~ Exp(1), slide σ 0.3) and/or +I (--invariable;
+    // p_inv ~ Beta(1,1), slide σ 0.5) — both drawn in a sampleInitial phase, in CLI registration
+    // order (gamma BEFORE invariable).  Per-flag α-prior/σ/Beta overrides are a later N5 slice.
+    let has_gamma = gamma >= 2;
+    // GTR (--gtr): seed exch/freq (fixed init, NO rng draw) from the -m model Q via
+    // gtr_params_from_rate_matrix; the TS-default block-Gibbs config (freq_k=4, freq_s=80, a_pi=1,
+    // exch_k=--gtr-block-size, a_rho=b_rho=1).  `--no-gtr-normalize` disables the unit-rate Q normalize.
+    let gtr_wire = if gtr {
+        let (exch, freq) = gtr_params_from_rate_matrix(&q, &pi);
+        Some(GtrModelWire {
+            exch, freq, normalize: !no_gtr_normalize,
+            w_freq: weight_gtr_freq, freq_k: 4, freq_s: 80.0, a_pi: 1.0,
+            w_exch: weight_gtr_exch, exch_k: gtr_block_size, a_rho: 1.0, b_rho: 1.0,
+        })
+    } else {
+        None
+    };
+    // GY94 (--sample-gy-omega): a codon model (`-m <codon.json>`) with ω/κ fixed init (0.4/2, NO rng
+    // draw) + log-RW slides; codon_freqs = the model's eqm (pi, STANDARD_CODON_ORDER).  σ 0.3, priors
+    // ω~Gamma(1,1) / κ~Gamma(2,1) (goldman-yang.ts defaults).
+    let is_codon = alphabet.first().map_or(false, |t| t.chars().count() == 3);
+    let gy94_wire = if sample_gy_omega {
+        if !is_codon {
+            die("--sample-gy-omega requires a codon model (-m <codon.json> with 61 sense codons)".into());
+        }
+        Some(Gy94ModelWire {
+            omega: 0.4, kappa: 2.0, codon_freqs: pi.clone(), normalize: true,
+            w_omega: weight_gy_omega, w_kappa: weight_gy_kappa, sample_kappa: sample_gy_kappa, sigma: 0.3,
+            omega_shape: 1.0, omega_rate: 1.0, kappa_shape: 2.0, kappa_rate: 1.0,
+        })
+    } else {
+        None
+    };
+    // MutSel (--sample-mutsel): a codon model; per-AA (or per-codon) fitness fixed init all-0 (NO rng
+    // draw) + HKY κ.  nuc_freqs = --mutsel-nuc-freqs OR nuc_freqs_from_codon_eqm(codon model eqm).
+    // refIdx 0 (reference AA 'A' / codon 0) pinned; σ_fitness 0.5, σ_κ 0.3, N(0,sd) fitness prior,
+    // κ~Gamma(2,1) (mutsel.ts defaults).
+    let mutsel_wire = if sample_mutsel {
+        if !is_codon {
+            die("--sample-mutsel requires a codon model (-m <codon.json> with 61 sense codons)".into());
+        }
+        let codon_mode = match mutsel_fitness.as_str() {
+            "aa" => false,
+            "codon" => true,
+            other => die(format!("--mutsel-fitness must be 'aa' or 'codon', got '{other}'")),
+        };
+        let dim = if codon_mode { 61 } else { 20 };
+        let nuc_freqs: Vec<f64> = match &mutsel_nuc_freqs {
+            Some(s) => {
+                let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                if v.len() != 4 || v.iter().any(|&f| !(f >= 0.0)) {
+                    die(format!("--mutsel-nuc-freqs must be 4 non-negative comma-separated values (A,C,G,T), got '{s}'"));
+                }
+                v
+            }
+            None => nuc_freqs_from_codon_eqm(&pi), // pi = the 61 codon eqm (STANDARD_CODON_ORDER)
+        };
+        Some(MutSelModelWire {
+            fitness: vec![0.0; dim], free_indices: (1..dim).collect(), kappa: mutsel_kappa,
+            nuc_freqs, codon_mode, sample_kappa: sample_mutsel_kappa, normalize: true,
+            sigma_fitness: 0.5, sigma_kappa: 0.3,
+            w_fitness: weight_mutsel_fitness, w_kappa: if sample_mutsel_kappa { weight_mutsel_kappa } else { 0.0 },
+            fitness_prior_sd: mutsel_fitness_sd, kappa_shape: 2.0, kappa_rate: 1.0,
+        })
+    } else {
+        None
+    };
+    let mss_on = sample_mutsel_sites >= 1;
+    let branch_omega_on = branch_omega.is_some();
+    let bso_on = branch_site_omega.is_some();
+    let partition_on = partition.is_some();
+    // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
+    // (rust/src/cli/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
+    // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
+    // electric-monk×sample-indel) + findDeclaredOptsConflict (owner × --gamma/--invariable) —
+    // with BYTE-IDENTICAL message CONTENT (the Error:/evolmoves: prefix differs by tier).
+    // Replaces the earlier ad-hoc per-flag refusals (whose messages diverged from TS).  The
+    // full manifest-builder validateComposition (alphabet-mismatch / requiresGroup clock-needs-
+    // dated / requiresInput dates) is the launch/import path — DEFERRED-BY-NAME to that port.
+    {
+        use evolmoves::cli::validate_composition::ActiveComposition;
+        let mut c = ActiveComposition::default();
+        if gtr { c.sub_owners.push("--gtr"); }
+        if sample_cmixture { c.sub_owners.push("--sample-cmixture"); }
+        if sample_tkfdp { c.sub_owners.push("--sample-tkfdp"); }
+        if sample_gy_omega { c.sub_owners.push("--sample-gy-omega"); }
+        if sample_site_omega { c.sub_owners.push("--sample-site-omega"); }
+        if sample_raser { c.sub_owners.push("--sample-raser"); }
+        if sample_raser_persite { c.sub_owners.push("--sample-raser-persite"); }
+        if branch_omega_on { c.sub_owners.push("--branch-omega"); }
+        if bso_on { c.sub_owners.push("--branch-site-omega"); }
+        if sample_mutsel { c.sub_owners.push("--sample-mutsel"); }
+        if mss_on { c.sub_owners.push("--sample-mutsel-sites"); }
+        if partition_on { c.sub_owners.push("--partition"); }
+        if sample_cat { c.sub_owners.push("--sample-cat"); }
+        if mixdom { c.sub_owners.push("--mixdom"); }
+        if sample_mixdom { c.sub_owners.push("--sample-mixdom"); }
+        if mixdom { c.indel_owners.push("--mixdom"); }
+        if sample_mixdom { c.indel_owners.push("--sample-mixdom"); }
+        if electric_monk { c.indel_owners.push("--electric-monk"); }
+        if mixfrag.is_some() { c.indel_owners.push("--mixfrag"); }
+        if sample_mixfrag.is_some() { c.indel_owners.push("--sample-mixfrag"); }
+        if yule { c.tree_priors.push("--yule"); }
+        if birth_death { c.tree_priors.push("--birth-death"); }
+        if growth_coalescent_exp { c.tree_priors.push("--growth-coalescent-exp"); }
+        if growth_coalescent_logistic { c.tree_priors.push("--growth-coalescent-logistic"); }
+        if fbd { c.tree_priors.push("--fbd"); }
+        if bdsky { c.tree_priors.push("--bdsky"); }
+        if bdsir { c.tree_priors.push("--bdsir"); }
+        if phydyn { c.tree_priors.push("--phydyn"); }
+        if epiinf { c.tree_priors.push("--epiinf"); }
+        if bdmm { c.tree_priors.push("--bdmm"); }
+        if masco { c.tree_priors.push("--masco"); }
+        if seir_phydyn { c.tree_priors.push("--seir-phydyn"); }
+        c.gamma = has_gamma;
+        c.invariable = invariable;
+        c.electric_monk = electric_monk;
+        c.sample_indel = sample_indel;
+        c.check().unwrap_or_else(|e| die(e));
+    }
+    // CO-5c --rate4site: a per-site evolutionary-rate readout (trace-averaged, DB-neutral) over the
+    // thinned sampled-History trace.  Native scope = a PLAIN single-class dense Q (base model, incl.
+    // --gtr / --sample-gy-omega / --sample-mutsel — all single dense): the engine's base q_row_major
+    // IS the Q TS `rate4SitePosterior` reads (TS uses the INITIAL base Q + its OWN fixed (K,α) grid,
+    // NOT the per-sample sampled Q).  A rate MIXTURE (+Γ/+I) OR a per-column/compound/domain mixture
+    // substitution owner makes TS read a blocky-params representative Q + a per-sample α off the
+    // sampled extra (which the native trace does not carry) ⇒ REFUSE those combos (deferred-by-name).
+    if rate4site && (has_gamma || invariable || sample_site_omega || mss_on || bso_on || branch_omega_on
+        || sample_raser || sample_raser_persite || sample_cat || sample_cmixture || sample_tkfdp
+        || mixdom || sample_mixdom || partition_on) {
+        die("--rate4site with a rate mixture (+Γ/+I) or a per-column/compound/domain mixture substitution \
+                     owner is deferred-by-name (the native per-site readout uses the base single-class Q; the \
+                     mixture-representative-Q + per-sample-α paths need the sampled extra, which the native trace \
+                     does not record). Use --rate4site on a plain model (optionally --gtr / --sample-gy-omega / \
+                     --sample-mutsel).".into());
+    }
+    // CO-9 faithfulness: --bmtr-defer-pendant (the Rao-Blackwellised deferred-pendant BMTR variant)
+    // and --weight-cat-topology (the CAT tkfdpTopology co-sampling move) are DEFERRED-BY-NAME in the
+    // native engine (neither numeric is ported yet).  Refuse with a clear message rather than let a
+    // user pass them silently (the flags are now DEFINED so a graceful die() fires, not a clap error).
+    if bmtr_defer_pendant {
+        die("--bmtr-defer-pendant: the deferred-pendant Rao-Blackwellised BMTR variant is not yet ported to the native engine (deferred-by-name; doc/plans/rust-port-bmtr-port-spec.md Part 4). Drop the flag for the standard sampled-pendant BMTR (--weight-batch-reattach).".into());
+    }
+    if weight_cat_topology > 0.0 {
+        die("--weight-cat-topology: CAT topology co-sampling (the tkfdpTopology move — symmetric NNI + decoupled realign through the born-only column-changing repair) is not yet ported to the native engine (deferred-by-name). CAT moving-ALIGNMENT co-sampling (the default alignBranch/alignNode/alignSubtree) is supported.".into());
+    }
+    // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
+    // (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒ satisfy codon-factor too.)
+    if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat && !sample_cmixture {
+        die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
+                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
+    }
+    // §A2 Electric-Monk gaps-as-missing uses a SINGLE-CLASS wildcard obs-table (idx A → {0..A-1},
+    // aug_dim=A).  A rate mixture (+Γ/+I) or any multi-class substitution owner needs the C·A
+    // expansion (a named follow-up), so refuse the compose rather than silently mis-light the peel.
+    // (Base model + --gtr are single-class ⇒ allowed — the common fixed-alignment case.)
+    if electric_monk && (has_gamma || invariable || sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom) {
+        die("--electric-monk gaps-as-missing composes with a SINGLE-CLASS substitution model only (base / --gtr) in the native binary; --gamma / --invariable / the per-column & profile-mixture owners need the C·A wildcard expansion (deferred-by-name).".into());
+    }
+    // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
+    // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
+    let raser_wire = if sample_raser {
+        Some(RaserModelWire {
+            base_q: q.clone(), base_pi: pi.clone(), m: raser_classes,
+            nu: 1.0, alpha: raser_alpha, sample_alpha: sample_raser_alpha, sigma: 0.3,
+            w_nu: weight_raser_nu, w_alpha: if sample_raser_alpha { weight_raser_alpha } else { 0.0 },
+            nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
+        })
+    } else {
+        None
+    };
+    // S34 RASER per-site ν (--sample-raser-persite): per-column ν-class over a FIXED compound-generator
+    // grid (m=--raser-classes rate classes, α=--raser-alpha; ν-grid = --raser-persite-nu-grid csv ELSE
+    // defaultNuGrid(--raser-persite-grid): cell0=0 + geometric 0.5·2^i) + conjugate Dirichlet(δ) weights +
+    // reassign/weight Gibbs.  z-map empty, weights uniform 1/G, leaf_names = parsed node→name (coord-key
+    // name-primary canonicalization, matching TS buildClusterContext).  ANY alphabet; FIXED-alignment.
+    let site_nu_wire = if sample_raser_persite {
+        let nu_grid: Vec<f64> = match &raser_persite_nu_grid {
+            Some(s) => {
+                let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                if v.is_empty() || v.iter().any(|&w| !(w >= 0.0) || !w.is_finite()) {
+                    die(format!("--raser-persite-nu-grid must be comma-separated finite ν ≥ 0, got '{s}'"));
+                }
+                v
+            }
+            None => {
+                // TS defaultNuGrid(G): G<=1 ⇒ [0]; else [0, 0.5·2^0, 0.5·2^1, …, 0.5·2^(G-2)] (exact powers of 2).
+                let g = raser_persite_grid;
+                if g <= 1 { vec![0.0] } else {
+                    let mut grid = vec![0.0];
+                    for i in 0..(g - 1) { grid.push(0.5 * 2.0f64.powi(i as i32)); }
+                    grid
+                }
+            }
+        };
+        let g = nu_grid.len();
+        let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+        Some(SiteNuWire {
+            base_q: q.clone(), base_pi: pi.clone(), m: raser_classes, alpha: raser_alpha,
+            nu_grid, z_map: Vec::new(), weights: vec![1.0 / g as f64; g], delta: raser_persite_conc,
+            leaf_names, w_reassign: weight_raser_persite_reassign, w_weight: weight_raser_persite_weights,
+            subsample: 1.0,
+        })
+    } else {
+        None
+    };
+    // codon-site-ω (--sample-site-omega): a per-column ω-class over a FIXED GY94 ω-grid.  grid =
+    // --site-omega-grid csv OR default_omega_grid(--site-omega-classes); κ fixed 2 (codonSiteOmegaPrior
+    // default, not a CLI flag); codon_freqs = the -m model eqm (pi); δ=--site-omega-conc, both Gibbs
+    // weights default 1; z-map empty, weights uniform 1/G.  leaf_names = the parsed node→name map (the
+    // coord-key name-primary canonicalization — matches TS buildClusterContext on the same history).
+    let site_omega_wire = if sample_site_omega {
+        if !is_codon {
+            die("--sample-site-omega requires a codon model (-m <codon.json> with 61 sense codons)".into());
+        }
+        let grid: Vec<f64> = match &site_omega_grid {
+            Some(s) => {
+                let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                if v.is_empty() || v.iter().any(|&w| !(w >= 0.0) || !w.is_finite()) {
+                    die(format!("--site-omega-grid must be comma-separated finite ω ≥ 0, got '{s}'"));
+                }
+                v
+            }
+            None => default_omega_grid(site_omega_classes),
+        };
+        let g = grid.len();
+        let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+        Some(SiteOmegaWire {
+            grid_omegas: grid, kappa: 2.0, codon_freqs: pi.clone(), normalize: true,
+            z_map: Vec::new(), weights: vec![1.0 / g as f64; g], delta: site_omega_conc,
+            leaf_names, w_reassign: weight_site_omega_reassign, w_weight: weight_site_omega_weights,
+            subsample: 1.0,
+        })
+    } else {
+        None
+    };
+    // MutSel-sites (--sample-mutsel-sites K): K sampled 20-aa fitness profiles (fixed init all-0, NO
+    // rng draw) + per-column z-map (empty init) + conjugate Dirichlet weights + per-class fitness
+    // slides.  free_indices = (1..20) (ref AA 'A' pinned); nuc_freqs = --mutsel-sites-nuc-freqs else
+    // nuc_freqs_from_codon_eqm(model eqm); σ_fitness 0.5 (mutSelSitesPrior default), κ shared fixed.
+    let mutsel_sites_wire = if mss_on {
+        if !is_codon {
+            die("--sample-mutsel-sites requires a codon model (-m <codon.json> with 61 sense codons)".into());
+        }
+        let k = sample_mutsel_sites;
+        let nuc_freqs: Vec<f64> = match &mutsel_sites_nuc_freqs {
+            Some(s) => {
+                let v: Vec<f64> = s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect();
+                if v.len() != 4 || v.iter().any(|&f| !(f >= 0.0)) {
+                    die(format!("--mutsel-sites-nuc-freqs must be 4 non-negative comma-separated values (A,C,G,T), got '{s}'"));
+                }
+                v
+            }
+            None => nuc_freqs_from_codon_eqm(&pi),
+        };
+        let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+        Some(MutSelSitesWire {
+            profiles: vec![vec![0.0; 20]; k], free_indices: (1..20).collect(), kappa: mutsel_sites_kappa,
+            nuc_freqs, normalize: true, z_map: Vec::new(), weights: vec![1.0 / k as f64; k],
+            delta: mutsel_sites_conc, fitness_prior_sd: mutsel_sites_fitness_sd, leaf_names,
+            sigma_fitness: 0.5, w_reassign: weight_mutsel_sites_reassign, w_weight: weight_mutsel_sites_weights,
+            w_fitness: weight_mutsel_sites_fitness,
+        })
+    } else {
+        None
+    };
+    // branch-ω (--branch-omega "A,B"): per-branch GY94 dispatch, C=2 classes [ω_bg=0.4, ω_fg=1.0]
+    // (TS hardcodes initialOmegas, NOT configurable), per-class log-RW σ=0.3, ω~Gamma(1,1) prior.  The
+    // foreground branch set is resolved NATIVELY (branch_omega_foreground_set — the TS
+    // foregroundBranchSet port, resolved against canonical_root, stem/clade) from the taxon names →
+    // node ids (invert parsed.node_names, skipping empty internal-node names).
+    let branch_omega_wire = if let Some(ref taxa_str) = branch_omega {
+        if !is_codon {
+            die("--branch-omega requires a codon model (-m <codon.json> with 61 sense codons)".into());
+        }
+        let fg_taxa: Vec<&str> = taxa_str.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
+        if fg_taxa.is_empty() {
+            die("--branch-omega needs at least one foreground taxon name".into());
+        }
+        let clade_mode = match branch_omega_mode.as_str() {
+            "stem" => false,
+            "clade" => true,
+            other => die(format!("--branch-omega-mode must be 'stem' or 'clade', got '{other}'")),
+        };
+        // taxon NAME → leaf Node id (parsed.node_names is id→name; skip empty internal names).
+        let leaf_ids: Vec<u32> = fg_taxa.iter().map(|&t| {
+            match parsed.node_names.iter().position(|n| n == t) {
+                Some(i) => i as u32,
+                None => die(format!("--branch-omega: foreground taxon '{t}' not found in the tree")),
+            }
+        }).collect();
+        let fg_set = branch_omega_foreground_set(&parsed.history, &leaf_ids, clade_mode)
+            .unwrap_or_else(|e| die(e));
+        Some(BranchOmegaWire {
+            grid_omegas: vec![0.4, 1.0], kappa: branch_omega_kappa, codon_freqs: pi.clone(), normalize: true,
+            fg_set, omega_shape: 1.0, omega_rate: 1.0, sigma: vec![0.3, 0.3], w_omega: weight_branch_omega,
+        })
+    } else {
+        None
+    };
+    // branch-site-ω (--branch-site-omega "A,B"): the site×branch 4-class mixture.  Reuses the SAME
+    // foreground resolver as branch-ω; per-column z-map (empty init) + Dir(δ=1) weights[4] + ω0/ω2
+    // (init [0.4,2.0] — TS hardcodes) per-class log-RW σ=0.3, ω0/ω2~Gamma(1,1).  FIXED alignment
+    // (moving deferred-by-name) + FIXED topology.  leaf_names for the coord-key canonicalization.
+    let branch_site_omega_wire = if let Some(ref taxa_str) = branch_site_omega {
+        if !is_codon {
+            die("--branch-site-omega requires a codon model (-m <codon.json> with 61 sense codons)".into());
+        }
+        let fg_taxa: Vec<&str> = taxa_str.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
+        if fg_taxa.is_empty() {
+            die("--branch-site-omega needs at least one foreground taxon name".into());
+        }
+        let clade_mode = match branch_site_omega_mode.as_str() {
+            "stem" => false,
+            "clade" => true,
+            other => die(format!("--branch-site-omega-mode must be 'stem' or 'clade', got '{other}'")),
+        };
+        let leaf_ids: Vec<u32> = fg_taxa.iter().map(|&t| {
+            match parsed.node_names.iter().position(|n| n == t) {
+                Some(i) => i as u32,
+                None => die(format!("--branch-site-omega: foreground taxon '{t}' not found in the tree")),
+            }
+        }).collect();
+        let fg_set = branch_omega_foreground_set(&parsed.history, &leaf_ids, clade_mode)
+            .unwrap_or_else(|e| die(e));
+        let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+        Some(BranchSiteOmegaWire {
+            kappa: branch_site_omega_kappa, codon_freqs: pi.clone(), normalize: true, fg_set,
+            omega0: 0.4, omega2: 2.0, z_map: Vec::new(), weights: vec![0.25; 4], delta: 1.0,
+            omega0_shape: 1.0, omega0_rate: 1.0, omega2_shape: 1.0, omega2_rate: 1.0, leaf_names,
+            sigma0: 0.3, sigma2: 0.3, w_reassign: 1.0, w_weight: 1.0,
+            w_omega0: weight_branch_site_omega, w_omega2: weight_branch_site_omega, subsample: 1.0, moving: branch_site_omega_moving,
+        })
+    } else {
+        None
+    };
+    // partitioned-model (--partition "codon"|ranges): GIVEN per-column category → per-category
+    // relative rate (linked, shared base Q scaled) or own GTR (unlinked).  labels resolved NATIVELY
+    // (partition_labels, in build_msa column order); p_k = col-proportion; q init = p (rate 1).  κ's:
+    // rate 500 / freq 300 / exch 300 (partitionRatePrior defaults, no CLI flag).  unlinked seeds the
+    // per-category freq/exch from the -m model Q via gtr_params_from_rate_matrix.
+    let partition_wire = if let Some(ref spec) = partition {
+        let (labels, k) = partition_labels(&parsed.history, spec).unwrap_or_else(|e| die(e));
+        let n = labels.len() as f64;
+        let mut counts = vec![0.0f64; k];
+        for &l in &labels { counts[l] += 1.0; }
+        let p: Vec<f64> = counts.iter().map(|&c| c / n).collect();
+        let unlinked = match partition_model.as_str() {
+            "linked-rate" => false,
+            "unlinked-gtr" => true,
+            other => die(format!("--partition-model must be 'linked-rate' or 'unlinked-gtr', got '{other}'")),
+        };
+        let (freqs, exch) = if unlinked {
+            let (e, f) = gtr_params_from_rate_matrix(&q, &pi);
+            (vec![f.clone(); k], vec![e.clone(); k])
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        Some(PartitionWire {
+            labels, p: p.clone(), q: p, unlinked, base_q: q.clone(), base_pi: pi.clone(),
+            freqs, exch, delta: partition_conc, a_freq: partition_freq_conc, a_exch: partition_exch_conc,
+            normalize: true, rate_kappa: 500.0, freq_kappa: 300.0, exch_kappa: 300.0,
+            w_rate: weight_partition_rate,
+            w_freq: if unlinked { weight_partition_freq } else { 0.0 },
+            w_exch: if unlinked { weight_partition_exch } else { 0.0 },
+        })
+    } else {
+        None
+    };
+    // CAT (--sample-cat): PhyloBayes DP site-profile mixture.  Starts from ONE seeded class
+    // (profiles=[model eqm], z-map empty ⇒ NO rng draw); Neal Alg-8 reassign + α slice + profile RW
+    // (+ ρ RW for --cat-gtr; rho = uniform exchangeabilities of length A(A−1)/2).  leaf_names for the
+    // coord-key canonicalization.  κ's 500, slice width 1, Dirichlet/Gamma hyperpriors 1 (cat.ts defaults).
+    let cat_wire = if sample_cat {
+        let a = pi.len();
+        let rho: Vec<f64> = if cat_gtr { vec![1.0; a * (a - 1) / 2] } else { Vec::new() };
+        let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as u32, n.clone())).collect();
+        Some(CatWire {
+            z_map: Vec::new(), profiles: vec![pi.clone()], alpha_z: cat_alpha, rho, base_eqm: pi.clone(),
+            a_pi: 1.0, alpha_shape: 1.0, alpha_rate: 1.0, a_rho: 1.0, normalize: true, leaf_names,
+            aux_classes: cat_aux_classes, subsample: 1.0, profile_kappa: 500.0, rho_kappa: 500.0, slice_width: 1.0,
+            w_reassign: weight_cat_reassign, w_alpha: weight_cat_alpha, w_profile: weight_cat_profile,
+            w_rho: if cat_gtr { weight_cat_rho } else { 0.0 },
+        })
+    } else {
+        None
+    };
+    // C-mixture (--sample-cmixture): seed weights/per-class π^(c)/shared ρ from the `-m <lg-cN.json>`
+    // profile-mixture model (load_cmixture_model_file = the mixtureParamsFromRateMatrix port).  κ's
+    // profile_k 4 / profile_s 80 / exch_k 8, Dirichlet/Gamma hyperpriors 1 (cMixtureBlockGibbsPrior
+    // defaults).  w_exch default 0 (exch fixed).  normalize on unless --no-cmixture-normalize.
+    let cmixture_wire = if sample_cmixture {
+        let m = load_cmixture_model_file(&model).unwrap_or_else(|e| {
+            die(format!("--sample-cmixture requires a profile-mixture model (-m lg-c10.json etc.): {e}"))
+        });
+        Some(CMixtureWire {
+            weights: m.weights, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
+            normalize: !no_cmixture_normalize, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: weight_cmixture_weights, w_profile: weight_cmixture_profiles, w_exch: weight_cmixture_exch,
+            profile_k: 4, profile_s: 80.0, exch_k: 8,
+            class_q: Vec::new(), // --sample-cmixture RESAMPLES freq/exch ⇒ rebuild each Q (both tiers round-trip)
+        })
+    } else {
+        None
+    };
+    // cap-2 TKF-DP (--sample-tkfdp, \secref{tkfdp}): reuse the C-mixture loader for the base profile
+    // vocabulary, serialize it as the `cmixture_json` field with the cmixture MOVE weights ZEROED (no
+    // cmixture move runs under TKF-DP; only the column-reassign / Potts-slide / α_z ops do).  Seed the
+    // shared Potts H from the bundled trained K_c8 default when the C-mixture alphabet is the 20 amino
+    // acids (kDp==20, matching TS run-analysis.ts), else the all-zero factorable-null point.  The initial
+    // partition is EMPTY (all singletons, column-crp.ts sampleInitial).  Owns the substitution factor.
+    // The realign / topology / anneal co-sampling hooks are NOT ported (cap-2 FIXED-alignment is the
+    // scope; the cap>2 dynfield is a separate, deliberately-unported model) ⇒ refuse them by name.
+    let _ = tkfdp_pair_cache_max; // RAM-only memo ceiling (correctness-neutral); not an engine field.
+    let tkfdp_json: Option<String> = if sample_tkfdp {
+        if tkfdp_realign {
+            die("--tkfdp-realign (S-1 pinned-pair realign co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is cap-2 FIXED-alignment".into());
+        }
+        if weight_tkfdp_topology > 0.0 {
+            die("--weight-tkfdp-topology (TKF-DP topology co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is FIXED-topology".into());
+        }
+        if tkfdp_anneal_rungs > 0 {
+            die("--tkfdp-anneal-rungs (DP-6b annealed column-changing repair) is not ported to the native binary (deferred-by-name)".into());
+        }
+        let m = load_cmixture_model_file(&model).unwrap_or_else(|e| {
+            die(format!("--sample-tkfdp requires a profile-mixture model (-m lg-c10.json etc.): {e}"))
+        });
+        let k_dp = m.a;
+        // LOADED raw per-class Q (row-major), bit-matching TS's `blockyRateMatrixFromJSON` →
+        // `denseRateMatrixFromJSON(subrate)` `getClassDense(c)`.  TS's tkfdp term scores with the LOADED
+        // raw Q directly; the extract→`build_gtr_q` round-trip is ~1e-15 off for empirical mixtures
+        // (lg-c10), which accumulates to a branch-length accept flip.  Pass the loaded Q so the engine
+        // (via `CMixtureResident::class_q_raw`) scores exactly as TS does.
+        let class_q_raw: Vec<Vec<f64>> = {
+            let model_text = fs::read_to_string(&model).unwrap_or_else(|e| die(format!("read -m {model}: {e}")));
+            let mv: serde_json::Value = serde_json::from_str(&model_text).unwrap_or_else(|e| die(format!("parse -m {model}: {e}")));
+            let alphabet_field = mv.get("alphabet").cloned().unwrap_or(serde_json::Value::Null);
+            let mixture = mv.get("mixture").and_then(|x| x.as_array()).cloned()
+                .unwrap_or_else(|| die(format!("-m {model}: --sample-tkfdp needs a profile-mixture model with a 'mixture' array")));
+            mixture.iter().map(|comp| {
+                let per_class = serde_json::json!({ "alphabet": alphabet_field, "subrate": comp.get("subrate").cloned(), "rootprob": comp.get("rootprob").cloned() });
+                let (_a, q, _pi, _l, _mu, _r) = evolmoves::io::load_model_dense_json(&per_class.to_string())
+                    .unwrap_or_else(|e| die(format!("-m {model} per-class dense: {e}")));
+                q
+            }).collect()
+        };
+        let cmix_wire = CMixtureWire {
+            weights: m.weights, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
+            normalize: true, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, profile_k: 4, profile_s: 80.0, exch_k: 8,
+            class_q: class_q_raw,
+        };
+        let cmixture_json = serde_json::to_string(&cmix_wire).expect("serialize cmixture wire for tkfdp");
+        let potts_slot: Vec<f64> = if k_dp == 20 {
+            evolmoves::engine::potts_to_slot(&evolmoves::engine::POTTS_KC8_H, 20)
+        } else {
+            vec![0.0; k_dp * (k_dp + 1) / 2]
+        };
+        let leaf_names: Vec<(i64, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as i64, n.clone())).collect();
+        // alphaZWeight = sampleAlphaZ ? weightTkfdpAlphaz : 0 (both the slice SELECTION weight AND the
+        // alphaz_weight prior gate — build_tkfdp_resident copies them separately but the TS path = equal).
+        let alphaz_w = if sample_tkfdp_alphaz { weight_tkfdp_alphaz } else { 0.0 };
+        // cmixture_json rides as a JSON STRING field (serde escapes it); the engine's X5TkfDp parser does
+        // parse_cmixture_json on it.  partition=[] (empty = all singletons).
+        Some(serde_json::json!({
+            "cmixture_json": cmixture_json,
+            "partition": serde_json::Value::Array(Vec::new()),
+            "potts_slot": potts_slot,
+            "alpha_z": tkfdp_alphaz,
+            "sigma_h": tkfdp_sigma_h,
+            "subsample_fraction": tkfdp_reassign_subsample,
+            "alphaz_weight": alphaz_w,
+            "alphaz_shape": 1.0,
+            "alphaz_rate": 1.0,
+            "leaf_names": leaf_names,
+            "w_reassign": weight_tkfdp_reassign,
+            "w_potts": weight_tkfdp_potts,
+            "w_alphaz": alphaz_w,
+        }).to_string())
+    } else {
+        None
+    };
+    // MixFrag fragment-mixture indel owner (--mixfrag fixed / --sample-mixfrag resampled).  No value ⇒
+    // the bundled trained F=2 Pfam mixture (MIXFRAG_F2_PFAM); a JSON file {"exts","weights"} ⇒ that.
+    // --sample-mixfrag additionally sets the sampling cfg (the two MH logit-slides; TS mixfragSamplingTarget
+    // defaults: ext_weight/weight_weight 1, ext_sigma/weight_sigma 0.3, weight_conc 1).  Owns the INDEL
+    // factor ⇒ mutually exclusive with --mixfrag itself AND with --electric-monk; composes with everything
+    // else (keeps the realigning moves + composes with --sample-indel, whose r-slide is auto-zeroed).
+    if mixfrag.is_some() && sample_mixfrag.is_some() {
+        die("use either --mixfrag (fixed mixture) or --sample-mixfrag (resampled), not both".into());
+    }
+    if (mixfrag.is_some() || sample_mixfrag.is_some()) && electric_monk {
+        die("--electric-monk and --mixfrag/--sample-mixfrag both own the indel factor — set at most one".into());
+    }
+    let mixfrag_wire = if let Some(spec) = mixfrag.as_ref().or(sample_mixfrag.as_ref()) {
+        // Default F=2 Pfam (substmodels/mixfrag.ts MIXFRAG_F2_PFAM); a non-empty value ⇒ a JSON file path.
+        let (exts, weights) = if spec.is_empty() {
+            (vec![0.4139631, 0.8603085], vec![0.7008607, 0.2991393])
+        } else {
+            let raw = fs::read_to_string(spec).unwrap_or_else(|e| die(format!("read --mixfrag file {spec}: {e}")));
+            let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|e| die(format!("parse --mixfrag file {spec}: {e}")));
+            let exts = v.get("exts").and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
+                .unwrap_or_else(|| die(format!("--mixfrag file {spec} must contain a numeric \"exts\" array")));
+            let weights = v.get("weights").and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
+                .unwrap_or_else(|| die(format!("--mixfrag file {spec} must contain a numeric \"weights\" array")));
+            (exts, weights)
+        };
+        let sample = if sample_mixfrag.is_some() {
+            Some(MixFragSampleCfg { ext_weight: 1.0, weight_weight: 1.0, ext_sigma: 0.3, weight_sigma: 0.3, weight_conc: 1.0 })
+        } else {
+            None
+        };
+        Some(MixFragWire { exts, weights, sample })
+    } else {
+        None
+    };
+    // MixDom (--mixdom ordered / --sample-mixdom train): the bundled d3f1 model (3 contiguous-domain
+    // classes), owns BOTH the substitution AND indel factors.  Mutually exclusive with each other, the
+    // other sub owners (counted above), AND the indel owners.  Requires the 20-aa PAML residue order (the
+    // d3f1 arrays' index order); FIXED-topology (keeps the realigning + branch-length moves).  ψ is
+    // seeded by a sampleInitial whole-tree SamplePaths inside run_mcmc_native's EngineState::new.
+    if mixdom && sample_mixdom {
+        die("use either --mixdom (fixed params) or --sample-mixdom (resampled), not both".into());
+    }
+    if (mixdom || sample_mixdom) && (electric_monk || mixfrag_wire.is_some()) {
+        die("--mixdom/--sample-mixdom own BOTH likelihood factors — incompatible with the indel owners (--electric-monk / --mixfrag / --sample-mixfrag)".into());
+    }
+    let mixdom_wire = if mixdom || sample_mixdom {
+        let alph: String = alphabet.iter().map(|t| t.as_str()).collect::<String>().to_uppercase();
+        if alph != MIXDOM_D3F1_ALPHABET {
+            die(format!("--mixdom requires the 20-amino-acid PAML residue order '{MIXDOM_D3F1_ALPHABET}' (the bundled d3f1 model's index order); the -m model alphabet is '{alph}' (use -m lg/wag/jtt/dayhoff)"));
+        }
+        let leaf_names: Vec<(i64, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as i64, n.clone())).collect();
+        Some(mixdom_d3f1_term_wire(leaf_names, sample_mixdom))
+    } else {
+        None
+    };
+    // §A5 trait-CTMC (--trait-ctmc <states> --trait-data <tsv>): a THIRD ADDITIVE likelihood factor
+    // (NOT an owner ⇒ no n_sub_owners / no forcing; composes with any substitution/indel model).  Build
+    // the TraitCfg-shaped JSON: `d` + the per-leaf (node_id, state_index) `leaf_trait` pairs (name→node
+    // via parsed.node_names, state label→index via the --trait-ctmc position) + the 4 move weights +
+    // (if --trait-bssvs) all-on indicators + poisson_mean=D-1.  exch/freq/rate/kappas/sigma OMITTED ⇒
+    // parse_trait's defaults (flat init, κ=100, σ=0.3) — exactly the TS flat-init CLI path.  "" ⇒ no trait.
+    let trait_json: String = if let Some(states_arg) = trait_ctmc.as_ref() {
+        let states: Vec<&str> = states_arg.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let d = states.len();
+        if d < 2 {
+            die("--trait-ctmc requires at least 2 comma-separated trait states (e.g. \"us,uk,china\")".into());
+        }
+        let tsv_path = trait_data.as_ref().unwrap_or_else(|| die("--trait-ctmc requires --trait-data <tsv> (a leaf-name<TAB>state map)".into()));
+        let tsv = fs::read_to_string(tsv_path).unwrap_or_else(|e| die(format!("read --trait-data {tsv_path}: {e}")));
+        let mut leaf_trait: Vec<(u32, usize)> = Vec::new();
+        for (lineno, line) in tsv.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') { continue; }
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() != 2 {
+                die(format!("--trait-data {tsv_path} line {}: expected exactly 2 tab-separated columns (name<TAB>state)", lineno + 1));
+            }
+            let (name, label) = (cols[0].trim(), cols[1].trim());
+            let node = parsed.node_names.iter().position(|n| n == name)
+                .unwrap_or_else(|| die(format!("--trait-data {tsv_path}: taxon {name:?} is not a leaf of the input tree")));
+            let idx = states.iter().position(|s| *s == label)
+                .unwrap_or_else(|| die(format!("--trait-data {tsv_path}: state {label:?} (taxon {name:?}) is not in --trait-ctmc {states_arg:?}")));
+            leaf_trait.push((node as u32, idx));
+        }
+        let n_exch = d * (d - 1) / 2;
+        let mut obj = serde_json::json!({
+            "d": d, "leaf_trait": leaf_trait, "poisson_mean": (d - 1) as f64,
+            "w_exch": weight_trait_exch, "w_freq": weight_trait_freq, "w_rate": weight_trait_rate, "w_bssvs": weight_trait_bssvs,
+        });
+        if trait_bssvs {
+            obj["indicators"] = serde_json::json!(vec![1u8; n_exch]);
+        }
+        obj.to_string()
+    } else {
+        if trait_data.is_some() {
+            die("--trait-data requires --trait-ctmc <states>".into());
+        }
+        String::new()
+    };
+    // Mode-2 (--time-tree): derive the warm-start Mode2Wire (node ages + per-edge clock rates + root
+    // + fixed-Ne coalescent + strict|UCLN clock) from the input tree via the shared
+    // derive_mode2_wire_from_data (steps A–G; contemporaneous v1 — --dates tip-dating is a later slice).
+    // scale_bound 0.1 = the CLI --scale-bound default (= run_mcmc_native's hardcoded logScaleBound).
+    let mode2_json: String = if time_tree {
+        // Tree-prior overlay: --yule ⇒ Yule arm, --birth-death ⇒ crBD arm, else the default coalescent.
+        // conditionOnSurvival=true / slide σ=0.3 / initial d=1 / initial ε=0.5 are the birthDeathTerm
+        // DEFAULTS (not CLI-exposed) — matching the registry build, which passes only priors+weights.
+        let tp_kind = if yule { "yule" } else if birth_death { "birth_death" }
+            else if growth_coalescent_exp { "growth_exp" } else if growth_coalescent_logistic { "growth_logistic" }
+            else if fbd { "fbd" } else if bdsky { "bdsky" } else if bdsir { "bdsir" }
+            else if phydyn { "phydyn" } else if epiinf { "epiinf" } else if bdmm { "bdmm" } else if masco { "masco" } else if seir_phydyn { "seir" } else { "coalescent" };
+        // --bdsky-change-times "t1,t2,..." → Vec<f64> (empty ⇒ equidistant grid over --bdsky-intervals).
+        let bdsky_ct: Vec<f64> = bdsky_change_times.as_ref()
+            .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdsky-change-times: bad number {x:?}")))).collect())
+            .unwrap_or_default();
+        // growth: initial Ne0/N0=1 / K=2 / g=0 / slide σ=0.3 are the growthCoalescent{Exp,Logistic}Term
+        // DEFAULTS (not CLI-exposed; the registry build passes only the hyper-rates/growthRateSd + weights).
+        // growth_rate_sd/slide_sigma are SHARED by the two growth arms — set from the active one's flags.
+        let (growth_rate_sd, growth_rate_weight) = if growth_coalescent_logistic {
+            (growth_logistic_rate_sd, weight_growth_logistic_rate)
+        } else {
+            (growth_exp_rate_sd, weight_growth_exp_rate)
+        };
+        // --bdmm structured prior: resolve the per-leaf TYPE vector from --bdmm-deme-data (the
+        // `--trait-data` loader pattern) + the type ORDERING (explicit --bdmm-types, else sorted-unique
+        // observed — TS `[...new Set(byLeaf.values())].sort()`, lexicographic; matches JS .sort() for
+        // ASCII labels).  leaf name → node via parsed.node_names; label → index via the type ordering.
+        // The vector rides IN tp_params ⇒ the overlay-merge delivers it to the wire's bdmm_leaf_types.
+        let (bdmm_leaf_types, bdmm_k): (Vec<(evolmoves::tree::Node, i64)>, usize) = if bdmm {
+            let path = bdmm_deme_data.as_ref().unwrap_or_else(|| die("--bdmm requires --bdmm-deme-data <tsv> (a leaf-name<TAB>type map)".into()));
+            let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --bdmm-deme-data {path}: {e}")));
+            let mut pairs: Vec<(usize, String)> = Vec::new();
+            for (lineno, line) in tsv.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') { continue; }
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() != 2 {
+                    die(format!("--bdmm-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>type)", lineno + 1));
+                }
+                let (name, label) = (cols[0].trim(), cols[1].trim());
+                let node = parsed.node_names.iter().position(|n| n == name)
+                    .unwrap_or_else(|| die(format!("--bdmm-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                pairs.push((node, label.to_string()));
+            }
+            let types: Vec<String> = match bdmm_types.as_ref() {
+                Some(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                None => { let mut u: Vec<String> = pairs.iter().map(|(_, l)| l.clone()).collect(); u.sort(); u.dedup(); u }
+            };
+            let leaf_types: Vec<(evolmoves::tree::Node, i64)> = pairs.iter().map(|(node, label)| {
+                let idx = types.iter().position(|t| t == label)
+                    .unwrap_or_else(|| die(format!("--bdmm-deme-data {path}: type {label:?} is not in the type set {types:?}")));
+                (*node as evolmoves::tree::Node, idx as i64)
+            }).collect();
+            (leaf_types, types.len())
+        } else {
+            (Vec::new(), 0)
+        };
+        // --masco structured prior: resolve the per-leaf DEME vector (same loader) + the deme ORDERING
+        // (explicit --masco-demes, else sorted-unique observed).  MASCO's sampleInitial is DETERMINISTIC,
+        // so we ALSO compute ne0 (L·K, tiled from --masco-ne or all 1) + mig0 (nOff, --masco-migration or
+        // all 0.1) HERE and pass them pre-tiled (the overlay forwards them verbatim as the resident init).
+        let masco_ct: Vec<f64> = masco_ne_change_times.as_ref()
+            .map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--masco-ne-change-times: bad number {x:?}")))).collect())
+            .unwrap_or_default();
+        let (masco_leaf_demes, masco_k, masco_ne_vec, masco_mig_vec): (Vec<(evolmoves::tree::Node, i64)>, usize, Vec<f64>, Vec<f64>) = if masco {
+            let path = masco_deme_data.as_ref().unwrap_or_else(|| die("--masco requires --masco-deme-data <tsv> (a leaf-name<TAB>deme map)".into()));
+            let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --masco-deme-data {path}: {e}")));
+            let mut pairs: Vec<(usize, String)> = Vec::new();
+            for (lineno, line) in tsv.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') { continue; }
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() != 2 {
+                    die(format!("--masco-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>deme)", lineno + 1));
+                }
+                let (name, label) = (cols[0].trim(), cols[1].trim());
+                let node = parsed.node_names.iter().position(|n| n == name)
+                    .unwrap_or_else(|| die(format!("--masco-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                pairs.push((node, label.to_string()));
+            }
+            let demes: Vec<String> = match masco_demes.as_ref() {
+                Some(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                None => { let mut u: Vec<String> = pairs.iter().map(|(_, l)| l.clone()).collect(); u.sort(); u.dedup(); u }
+            };
+            let k = demes.len();
+            let leaf_demes: Vec<(evolmoves::tree::Node, i64)> = pairs.iter().map(|(node, label)| {
+                let idx = demes.iter().position(|d| d == label)
+                    .unwrap_or_else(|| die(format!("--masco-deme-data {path}: deme {label:?} is not in the deme set {demes:?}")));
+                (*node as evolmoves::tree::Node, idx as i64)
+            }).collect();
+            let l = if masco_ct.is_empty() { masco_ne_intervals.max(1) } else { masco_ct.len() + 1 };
+            let n_off = k * (k - 1);
+            // ne0 (L·K): --masco-ne as-is (L·K) or TILED (K across L); else all 1.  mig0 (nOff): --masco-migration or all 0.1.
+            let ne0: Vec<f64> = match masco_ne.as_ref() {
+                Some(s) => {
+                    let v: Vec<f64> = s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--masco-ne: bad number {x:?}")))).collect();
+                    if v.len() == l * k { v }
+                    else if v.len() == k { let mut o = Vec::with_capacity(l * k); for _ in 0..l { o.extend_from_slice(&v); } o }
+                    else { die(format!("--masco-ne needs {k} (per-deme) or {} (per-interval-per-deme) values, got {}", l * k, v.len())) }
+                }
+                None => vec![1.0; l * k],
+            };
+            let mig0: Vec<f64> = match masco_migration.as_ref() {
+                Some(s) => {
+                    let v: Vec<f64> = s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--masco-migration: bad number {x:?}")))).collect();
+                    if v.len() == n_off { v } else { die(format!("--masco-migration needs {n_off} values (K(K-1) off-diagonal), got {}", v.len())) }
+                }
+                None => vec![0.1; n_off],
+            };
+            (leaf_demes, k, ne0, mig0)
+        } else {
+            (Vec::new(), 0, Vec::new(), Vec::new())
+        };
+        // --seir-phydyn structured prior: resolve the per-leaf DEME vector (same loader) + the deme
+        // ORDERING + the per-deme population N (--seir-phydyn-population = exactly K values, or 1000 each).
+        let (seir_leaf_demes, seir_k, seir_n_vec): (Vec<(evolmoves::tree::Node, i64)>, usize, Vec<f64>) = if seir_phydyn {
+            let path = seir_phydyn_deme_data.as_ref().unwrap_or_else(|| die("--seir-phydyn requires --seir-phydyn-deme-data <tsv> (a leaf-name<TAB>deme map)".into()));
+            let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --seir-phydyn-deme-data {path}: {e}")));
+            let mut pairs: Vec<(usize, String)> = Vec::new();
+            for (lineno, line) in tsv.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') { continue; }
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() != 2 {
+                    die(format!("--seir-phydyn-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>deme)", lineno + 1));
+                }
+                let (name, label) = (cols[0].trim(), cols[1].trim());
+                let node = parsed.node_names.iter().position(|n| n == name)
+                    .unwrap_or_else(|| die(format!("--seir-phydyn-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                pairs.push((node, label.to_string()));
+            }
+            let demes: Vec<String> = match seir_phydyn_demes.as_ref() {
+                Some(s) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                None => { let mut u: Vec<String> = pairs.iter().map(|(_, l)| l.clone()).collect(); u.sort(); u.dedup(); u }
+            };
+            let k = demes.len();
+            let leaf_demes: Vec<(evolmoves::tree::Node, i64)> = pairs.iter().map(|(node, label)| {
+                let idx = demes.iter().position(|d| d == label)
+                    .unwrap_or_else(|| die(format!("--seir-phydyn-deme-data {path}: deme {label:?} is not in the deme set {demes:?}")));
+                (*node as evolmoves::tree::Node, idx as i64)
+            }).collect();
+            let n_vec: Vec<f64> = match seir_phydyn_population.as_ref() {
+                Some(s) => {
+                    let v: Vec<f64> = s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--seir-phydyn-population: bad number {x:?}")))).collect();
+                    if v.len() == k { v } else { die(format!("--seir-phydyn-population needs exactly K={k} values, got {}", v.len())) }
+                }
+                None => vec![1000.0; k],
+            };
+            (leaf_demes, k, n_vec)
+        } else {
+            (Vec::new(), 0, Vec::new())
+        };
+        let tp_params = TreePriorCliParams {
+            yule_lambda_prior, yule_root_prior, yule_weight: weight_yule_lambda,
+            bd_diversification_prior, bd_rho: bd_sampling_fraction, bd_root_prior,
+            bd_condition_on_survival: true, bd_slide_sigma: 0.3,
+            bd_initial_diversification: 1.0, bd_initial_turnover: 0.5,
+            bd_diversification_weight: weight_bd_diversification, bd_turnover_weight: weight_bd_turnover,
+            growth_ne_hyper_rate: growth_exp_ne_prior, growth_rate_sd,
+            growth_slide_sigma: 0.3, growth_initial_ne0: 1.0, growth_initial_rate: 0.0,
+            growth_ne0_weight: weight_growth_exp_ne, growth_rate_weight,
+            growth_n0_hyper_rate: growth_logistic_n0_prior, growth_k_hyper_rate: growth_logistic_k_prior,
+            growth_initial_n0: 1.0, growth_initial_k: 2.0,
+            growth_n0_weight: weight_growth_logistic_n0, growth_k_weight: weight_growth_logistic_k,
+            // FBD: initial ψ=0.5 is the fbdTerm default; conditionOnSampling=true is baked in the overlay arm.
+            fbd_diversification_prior, fbd_serial_rate_prior, fbd_rho: fbd_sampling_fraction, fbd_root_prior,
+            fbd_removal_prob, fbd_initial_serial_rate: 0.5,
+            fbd_diversification_weight: weight_fbd_diversification, fbd_turnover_weight: weight_fbd_turnover,
+            fbd_serial_rate_weight: weight_fbd_serial_rate, fbd_sa_weight: weight_fbd_sa,
+            // BDSKY: re_log_mean=0 / initial Re=1 / δ=1 / s=0.5 / σ=0.3 / conditionOnSampling=true are
+            // bdskyTerm defaults (registry passes only reSd/deltaPrior/rootPrior/ρ/intervals/changeTimes + weights).
+            bdsky_intervals, bdsky_change_times: bdsky_ct, bdsky_rho, bdsky_re_log_mean: 0.0, bdsky_re_log_sd: bdsky_re_sd,
+            bdsky_delta_prior, bdsky_root_prior, bdsky_slide_sigma: 0.3,
+            bdsky_initial_re: 1.0, bdsky_initial_delta: 1.0, bdsky_initial_s: 0.5, bdsky_condition_on_sampling: true,
+            bdsky_re_weight: weight_bdsky_re, bdsky_delta_weight: weight_bdsky_delta, bdsky_s_weight: weight_bdsky_sampling_proportion,
+            // BDSIR: nLogMean=ln(N) (det-math, matching TS Util.log); nLogSd=1 / initial R_0=2/δ=1/s=0.5 /
+            // σ=0.3 / conditionOnSampling=true are bdsirTerm defaults.  --bdsir-sample-n gate is DEFERRED-BY-NAME
+            // (the sampleN N-draw path; the default sampleN=false is the shipped+gated config).
+            bdsir_intervals, bdsir_rho, bdsir_population, bdsir_sample_n,
+            bdsir_r0_log_mean: bdsir_r0_mean, bdsir_r0_log_sd: bdsir_r0_sd, bdsir_delta_prior,
+            bdsir_n_log_mean: bdsir_population.dln(), bdsir_n_log_sd: 1.0, bdsir_root_prior, bdsir_slide_sigma: 0.3,
+            bdsir_initial_r0: 2.0, bdsir_initial_delta: 1.0, bdsir_initial_s: 0.5,
+            bdsir_r0_weight: weight_bdsir_r0, bdsir_delta_weight: weight_bdsir_delta,
+            bdsir_s_weight: weight_bdsir_sampling_proportion, bdsir_n_weight: weight_bdsir_n,
+            // PhyDyn: substeps omitted ⇒ -1 ⇒ adaptive phydyn_substeps_for; nLogMean=ln(N) via DetMath;
+            // nLogSd=1 (term default; no CLI flag).  R_0/γ/origin initial placeholders are drawn by
+            // sample_initial_phydyn (origin via the valid-by-construction growth-floor + bump).
+            phydyn_population, phydyn_sample_n, phydyn_substeps: phydyn_substeps.unwrap_or(-1),
+            phydyn_r0_log_mean: phydyn_r0_mean, phydyn_r0_log_sd: phydyn_r0_sd,
+            phydyn_gamma_prior, phydyn_origin_prior,
+            phydyn_n_log_mean: phydyn_population.dln(), phydyn_n_log_sd: 1.0, phydyn_slide_sigma: 0.3,
+            phydyn_r0_weight: weight_phydyn_r0, phydyn_gamma_weight: weight_phydyn_gamma,
+            phydyn_origin_weight: weight_phydyn_origin, phydyn_n_weight: weight_phydyn_n,
+            // EpiInf: substeps omitted via -1? CLI default 100 (the i64 flag's default is 100, not an
+            // Option).  slide σ=0.3 (term default; no CLI flag).  R_e/δ/s initial placeholders are drawn
+            // by sample_initial_epiinf; origin = root age (NOT sampled, no origin draw).
+            epiinf_rho, epiinf_substeps,
+            epiinf_re_log_mean: epiinf_re_mean, epiinf_re_log_sd: epiinf_re_sd,
+            epiinf_delta_prior, epiinf_root_prior, epiinf_slide_sigma: 0.3,
+            epiinf_initial_re: 0.0, epiinf_initial_delta: 0.0, epiinf_initial_s: 0.0,
+            epiinf_re_weight: weight_epiinf_re, epiinf_delta_weight: weight_epiinf_delta,
+            epiinf_s_weight: weight_epiinf_sampling_proportion,
+            // BDMM: reLogMean NOT CLI-exposed (bdmmTerm default 0); slide σ=0.3, migSigma=0.4,
+            // originFreqConc=200 are the bdmmTerm defaults (the registry passes only priors/weights).
+            // bdmm_rho = a K-vector all = --bdmm-rho (TS samplingFraction = types.map(()=>ρ)).
+            bdmm_k,
+            bdmm_intervals: if bdmm { bdmm_intervals.max(1) } else { 0 },
+            bdmm_change_times: bdmm_change_times.as_ref().map(|s| s.split(',').map(|x| x.trim().parse::<f64>().unwrap_or_else(|_| die(format!("--bdmm-change-times: bad number {x:?}")))).collect()).unwrap_or_default(),
+            bdmm_rho: vec![bdmm_rho; bdmm_k],
+            bdmm_re_log_mean: 0.0, bdmm_re_log_sd: bdmm_re_sd,
+            bdmm_delta_prior, bdmm_mig_prior, bdmm_root_prior, bdmm_origin_freq_alpha,
+            bdmm_skyline_delta, bdmm_skyline_s, bdmm_skyline_mig, bdmm_sample_origin_freq: bdmm_origin_freq,
+            bdmm_slide_sigma: 0.3, bdmm_mig_sigma: 0.4, bdmm_origin_freq_conc: 200.0,
+            bdmm_leaf_types,
+            bdmm_re_weight: weight_bdmm_re, bdmm_delta_weight: weight_bdmm_delta,
+            bdmm_s_weight: weight_bdmm_sampling_proportion, bdmm_mig_weight: weight_bdmm_migration,
+            bdmm_origin_freq_weight: weight_bdmm_origin_freq,
+            // MASCO: nsub=16, ne/mig σ=0.4 are the mascotTerm defaults (the registry passes only
+            // priors+weights).  ne0/mig0 pre-tiled above; change_times forwarded (empty ⇒ equidistant/L).
+            masco_k,
+            masco_ne: masco_ne_vec, masco_migration: masco_mig_vec,
+            masco_intervals: if masco { masco_ne_intervals.max(1) } else { 0 },
+            masco_change_times: masco_ct,
+            masco_leaf_demes,
+            masco_ne_hyper_rate: masco_ne_prior, masco_mig_prior_rate: masco_mig_prior,
+            masco_nsub: 16, masco_ne_sigma: 0.4, masco_mig_sigma: 0.4,
+            masco_ne_weight: weight_masco_ne, masco_mig_weight: weight_masco_migration,
+            // SEIR-PhyDyn: substeps omitted ⇒ -1 ⇒ adaptive seir_sir_substeps; R0/γ/origin/mig
+            // placeholders drawn by sample_initial_seir (the valid-origin construction).  seir_n = the
+            // per-deme fixed population; sample_seir_n opt-in (the sampled-N native gate is deferred-by-name).
+            seir_k, seir_n: seir_n_vec, seir_leaf_demes,
+            seir_r0_log_mean: seir_phydyn_r0_mean, seir_r0_log_sd: seir_phydyn_r0_sd,
+            seir_gamma_prior: seir_phydyn_gamma_prior, seir_origin_prior: seir_phydyn_origin_prior,
+            seir_mig_prior: seir_phydyn_mig_prior, seir_sample_n: seir_phydyn_sample_n,
+            seir_substeps: seir_phydyn_substeps.unwrap_or(-1),
+            seir_r0_weight: weight_seir_phydyn_r0, seir_gamma_weight: weight_seir_phydyn_gamma,
+            seir_origin_weight: weight_seir_phydyn_origin, seir_mig_weight: weight_seir_phydyn_mig,
+            seir_n_weight: weight_seir_phydyn_n,
+        };
+        let overlay = tree_prior_overlay(tp_kind, &tp_params);
+        // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS
+        // loadLeafAnnotationsTSV (skip empty/#-comment lines, strip \r, exactly 2 \t-cols, name→node via
+        // parsed.node_names) + the SAME decimal-year coercion (parse_sampling_date — decimal OR YYYY[-MM[-DD]]).
+        // derive_mode2_wire's step B sets dateOrigin=max(date) + age=origin−date; absent ⇒ contemporaneous.
+        let leaf_dates: Vec<(evolmoves::tree::Node, f64)> = match dates.as_ref() {
+            None => Vec::new(),
+            Some(path) => {
+                let tsv = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read --dates {path}: {e}")));
+                let mut out: Vec<(evolmoves::tree::Node, f64)> = Vec::new();
+                for (lineno, raw) in tsv.lines().enumerate() {
+                    let line = raw.strip_suffix('\r').unwrap_or(raw);
+                    if line.is_empty() || line.starts_with('#') { continue; }
+                    let cols: Vec<&str> = line.split('\t').collect();
+                    if cols.len() != 2 {
+                        die(format!("--dates {path} line {}: expected exactly 2 tab-separated columns (name<TAB>date)", lineno + 1));
+                    }
+                    let name = cols[0];
+                    let node = parsed.node_names.iter().position(|n| n == name)
+                        .unwrap_or_else(|| die(format!("--dates {path}: taxon {name:?} is not a leaf of the input tree")));
+                    let date = evolmoves::io::decimal_year::parse_sampling_date(cols[1])
+                        .unwrap_or_else(|e| die(format!("--dates {path} line {}: {e}", lineno + 1)));
+                    out.push((node as evolmoves::tree::Node, date));
+                }
+                out
+            }
+        };
+        let base = derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
+            .unwrap_or_else(|e| die(format!("--time-tree: {e}")));
+        // S36 --constraint + --calibrate: inject monophyly_clades (the engine's Inc-17 candidate filter +
+        // the −∞-or-0 indicator) + calibration_specs (node-age density) into the derived Mode2Wire JSON.
+        // --calibrate BINDS the clade monophyletic too (TS nodeAgeCalibrationTerm's candidateFilter): the
+        // filter reads ONLY monophyly_clades, so the calibrated taxa are ALSO added there — the extra 0
+        // indicator is harmless (calibration_specs' own −∞-or-0 is the density guard; 0+density=density).
+        // Key / within-clade / spec order is irrelevant (the engine PARSES mode2_json; monophyly is a SET
+        // test, calibration is additive).  TS Number("")=0 for an empty param ⇒ empty/whitespace→0.0.
+        if constraint.is_none() && calibrate.is_none() && date_uncertainty.is_none() {
+            base
+        } else {
+            let resolve = |csv: &str| -> Vec<evolmoves::tree::Node> {
+                csv.split(',').map(|t| t.trim()).filter(|t| !t.is_empty())
+                    .map(|t| parsed.node_names.iter().position(|n| n == t)
+                        .unwrap_or_else(|| die(format!("--constraint/--calibrate: taxon {t:?} is not a leaf of the input tree"))) as evolmoves::tree::Node)
+                    .collect()
+            };
+            let num = |s: &str| -> f64 { let t = s.trim(); if t.is_empty() { 0.0 } else { t.parse::<f64>().unwrap_or(f64::NAN) } };
+            let mut monophyly: Vec<Vec<evolmoves::tree::Node>> = Vec::new();
+            if let Some(spec) = &constraint {
+                for grp in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) { monophyly.push(resolve(grp)); }
+            }
+            let mut cal_specs: Vec<serde_json::Value> = Vec::new();
+            if let Some(spec) = &calibrate {
+                if calibrate_correction {
+                    die("--calibrate-correction is not yet supported by the native binary (the coalescent node-age marginal is function-valued) — deferred-by-name. Drop it for the naive calibration.".into());
+                }
+                for one in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    let f: Vec<&str> = one.split(':').map(|s| s.trim()).collect();
+                    let taxa = resolve(f.first().copied().unwrap_or(""));
+                    let fam = f.get(1).copied().unwrap_or("").to_lowercase();
+                    let p: Vec<f64> = f.get(2).copied().unwrap_or("").split(',').map(num).collect();
+                    let offset = match f.get(3) { Some(s) if !s.is_empty() => num(s), _ => 0.0 };
+                    let needed = if fam == "exponential" || fam == "uniform" { 1 } else { 2 };
+                    if p.len() < needed || p[..needed].iter().any(|x| !x.is_finite()) || !offset.is_finite() {
+                        die(format!("--calibrate '{one}': family '{fam}' needs {needed} finite parameter(s) (and a finite offset)"));
+                    }
+                    let mut cw = serde_json::json!({ "taxa": taxa.clone(), "offset": offset, "kind": fam, "hd_correction": false, "is_root": false });
+                    match fam.as_str() {
+                        "lognormal" => { cw["log_mean"] = serde_json::json!(p[0]); cw["log_sd"] = serde_json::json!(p[1]); }
+                        "exponential" => { cw["mean"] = serde_json::json!(p[0]); }
+                        "gamma" => { cw["shape"] = serde_json::json!(p[0]); cw["rate"] = serde_json::json!(p[1]); }
+                        "uniform" => { cw["width"] = serde_json::json!(p[0]); }
+                        "normal" => { cw["mean"] = serde_json::json!(p[0]); cw["sd"] = serde_json::json!(p[1]); }
+                        _ => die(format!("--calibrate '{one}': unknown family '{fam}' (lognormal|exponential|gamma|uniform|normal)")),
+                    }
+                    cal_specs.push(cw);
+                    monophyly.push(taxa); // calibration binds the clade monophyletic (the candidate filter reads monophyly_clades)
+                }
+            }
+            // S36c --date-uncertainty: per-leaf sampled tip-date prior.  point_age = dateOrigin − date[leaf];
+            // uniform(1 param = half-width w>0 ⇒ [age−w,age+w]; ≥2 = increasing date bounds lo,hi ⇒
+            // [origin−hi, origin−lo]) | normal(sd>0 ⇒ mean=age).  params via the ported parse_date_or_number
+            // (decimal OR calendar).  dateOrigin = max(leaf dates) = present (TS run-analysis:1261).
+            let mut tip_specs: Vec<serde_json::Value> = Vec::new();
+            if let Some(spec) = &date_uncertainty {
+                if leaf_dates.is_empty() {
+                    die("--date-uncertainty requires --dates (the point date each prior is centred on)".into());
+                }
+                let date_origin = leaf_dates.iter().map(|&(_, d)| d).fold(f64::NEG_INFINITY, f64::max);
+                for raw in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    let f: Vec<&str> = raw.split(':').map(|s| s.trim()).collect();
+                    let name = f.first().copied().unwrap_or("");
+                    let node = parsed.node_names.iter().position(|n| n == name)
+                        .unwrap_or_else(|| die(format!("--date-uncertainty '{raw}': no leaf named {name:?}"))) as evolmoves::tree::Node;
+                    let point_date = leaf_dates.iter().find(|&&(nd, _)| nd == node).map(|&(_, d)| d)
+                        .unwrap_or_else(|| die(format!("--date-uncertainty '{raw}': leaf {name:?} has no --dates entry")));
+                    let point_age = date_origin - point_date;
+                    let fam = f.get(1).copied().unwrap_or("").to_lowercase();
+                    let p: Vec<f64> = f.get(2).copied().unwrap_or("").split(',')
+                        .map(|x| evolmoves::io::decimal_year::parse_date_or_number(x.trim())).collect();
+                    let tw = match fam.as_str() {
+                        "uniform" => {
+                            if p.len() == 1 && p[0].is_finite() && p[0] > 0.0 {
+                                serde_json::json!({ "node": node, "kind": "uniform", "lo": point_age - p[0], "hi": point_age + p[0] })
+                            } else if p.len() >= 2 && p[0].is_finite() && p[1].is_finite() && p[1] > p[0] {
+                                serde_json::json!({ "node": node, "kind": "uniform", "lo": date_origin - p[1], "hi": date_origin - p[0] })
+                            } else {
+                                die(format!("--date-uncertainty '{raw}': uniform needs a positive half-width, or two increasing date bounds lo,hi"));
+                            }
+                        }
+                        "normal" => {
+                            if !(!p.is_empty() && p[0].is_finite() && p[0] > 0.0) {
+                                die(format!("--date-uncertainty '{raw}': normal needs a positive sd"));
+                            }
+                            serde_json::json!({ "node": node, "kind": "normal", "mean": point_age, "sd": p[0] })
+                        }
+                        _ => die(format!("--date-uncertainty '{raw}': unknown family {fam:?} (uniform|normal)")),
+                    };
+                    tip_specs.push(tw);
+                }
+            }
+            let mut v: serde_json::Value = serde_json::from_str(&base).expect("derived mode2_json parses");
+            if !monophyly.is_empty() { v["monophyly_clades"] = serde_json::json!(monophyly); }
+            if !cal_specs.is_empty() { v["calibration_specs"] = serde_json::json!(cal_specs); }
+            if !tip_specs.is_empty() {
+                v["tip_date_specs"] = serde_json::json!(tip_specs);
+                v["tip_date_window_scale"] = serde_json::json!(tip_date_window);
+                v["w_tip_date_slide"] = serde_json::json!(weight_tip_date);
+            }
+            serde_json::to_string(&v).expect("re-serialize mode2_json")
+        }
+    } else {
+        if strict_clock {
+            die("--strict-clock requires --time-tree".into());
+        }
+        if constraint.is_some() {
+            die("--constraint requires --time-tree".into());
+        }
+        String::new()
+    };
+    // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
+    // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
+    // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
+    // moving-alignment variant is deferred) ⇒ additionally zero the realign moves.  branch-ω KEEPS
+    // alignment.  Warn if the user explicitly asked for a now-disabled mover.
+    // branch-ω / branch-site-ω / partition are fixed-topology; CAT's topology co-sampling is opt-in
+    // (default off) ⇒ also force reattach/pg off.  CAT KEEPS alignment (moving-align co-sampling).
+    // Electric Monk indel-off: reject --sample-indel (indel model off ⇒ no λ/μ/r rates to sample).
+    if electric_monk && sample_indel {
+        die("--electric-monk turns the indel model OFF — there are no indel rates to sample (drop --sample-indel)".into());
+    }
+    // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
+    // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
+    let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite || sample_tkfdp || summed_out_msa;
+    // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
+    // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
+    // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
+    // the dated moves ride inside the Mode2Wire.  Alignment moves STAY (topology/length-preserving).
+    // Cross-class effort weighting w_i = C_class·m_i (TS run-analysis `classWeightOf`).  The move→class
+    // map (moveClassOf = descriptor.class ?? samples[0]): reattachMtm/pruneGraft/nni/nniAlign/SPRA/
+    // slideNode/slideNodeAlign → TOPOLOGY; alignBranch/Node/Subtree → ALIGNMENT; treeScale/branchSlide/
+    // sliceBranch → BRANCH-LENGTH.  C_topology defaults to 3 (DEFAULT_CLASS_WEIGHT_TOPOLOGY) ⇒ the DEFAULT
+    // CLI run up-weights topology 3× — a chain-shaping scalar the native MUST apply to match the TS CLI.
+    // The disabling (→0 under fixed_topology/alignment/time_tree) wins (0·C = 0).  Mode-2 dated moves ride
+    // the mode2 wire with their own weights; class-scaling those is DEFERRED-BY-NAME (Mode-2 × non-unit C).
+    let c_align = class_weight_alignment;
+    let c_topo = class_weight_topology;
+    let c_bl = class_weight_branch_length;
+    // PARAM-class term-ops (indel λ/μ/r slides; the plugin scalar movers) — primary effectClass 'param'.
+    // Applied to the indel slide weights below; the plugin-wire term-op weights × c_param is
+    // DEFERRED-BY-NAME (a no-op at the default c_param=1, which every current gate uses).
+    let c_param = class_weight_param;
+    let eff_reattach_mtm = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_spra_pendant_mtm };
+    let eff_prune_graft = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_spr };
+    // S35 BMTR (batchReattachMTM, MT=116): a Mode-1 topology move — off in Mode-2 / fixed-topology /
+    // Electric-Monk (like reattachMtm).  bmtr_reach 0 ⇒ ∞ (TS convention, whole reduced tree).
+    let eff_batch_reattach = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_batch_reattach };
+    let bmtr_reach_eff = if bmtr_reach > 0.0 { bmtr_reach } else { f64::INFINITY };
+    // S30 --forward-memory-budget: the native AlignNodes realign path is full-matrix only; a FINITE budget
+    // switches TS to the linear-strip traceback (smide.ts) whose RNG order the engine does not reproduce
+    // ⇒ refuse (deferred-by-name).  Infinity (default) ⇒ full matrix ⇒ byte-identical.
+    if forward_memory_budget.is_finite() {
+        die("--forward-memory-budget <finite>: the native engine's realign path is full-matrix only (the linear-strip traceback's RNG order is not reproduced) — deferred-by-name. Omit the flag (Infinity) for byte-identical behavior.".to_string());
+    }
+    let eff_tree_scale = c_bl * if time_tree { 0.0 } else { weight_scale };
+    let eff_branch_slide = c_bl * if time_tree { 0.0 } else { weight_slide };
+    if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
+        eprintln!("note: the active owner disables topology move(s) (reattachMtm{})", if fixed_topology { " + pruneGraft" } else { "" });
+    }
+    // branch-site-ω / partition / C-mixture are fixed-ALIGNMENT; Electric Monk also disables realigning
+    // (align) moves.  branch-ω + CAT keep alignment.
+    // S34 RASER per-site: FIXED-alignment (column-keyed z) AND fixed-topology ⇒ zeroes all alignment +
+    // topology + sliceBranch (= TS FIXED_ALIGNMENT_DISABLED_MOVES), keeps treeScale/branchSlide + its Gibbs.
+    let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite || sample_tkfdp;
+    // S38 (--branch-site-omega-moving): co-sample the alignment via alignBranch + alignNode (the born-only
+    // column repair) — matches TS `bsKeepAlign = {alignBranch, alignNode}` (run-analysis.ts:394).  alignSubtree
+    // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard in engine/state.rs `EngineState` setup,
+    // admits moving ⇒ alignBranch+alignNode only).  Topology stays fixed (fixed_topology includes bso_on).
+    let bs_moving = bso_on && branch_site_omega_moving;
+    let (eff_align_branch, eff_align_node, eff_align_subtree) = if bs_moving {
+        (c_align * weight_branch, c_align * weight_node, 0.0)
+    } else if fixed_alignment {
+        if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
+            eprintln!("note: --branch-site-omega / --partition / --electric-monk disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
+        }
+        (0.0, 0.0, 0.0)
+    } else {
+        (c_align * weight_branch, c_align * weight_node, c_align * weight_align)
+    };
+    // §X5 move gating (matches ts/run-analysis move-class disabling): nni + slideNode are
+    // NON-realigning topology (kept under electric-monk, like pruneGraft) ⇒ off under fixed_topology
+    // || time_tree.  nniAlign / SPRA / slideNodeAlign REALIGN ⇒ also off under fixed_alignment (which
+    // includes electric_monk).  sliceBranch is a branch-length move but its peeled fast-path is
+    // disabled under the fixed-alignment factor-override owners + Mode-2 (F1.7 ELECTRIC_MONK_DISABLED_MOVES
+    // ∪ sliceBranch).  No-owner runs ⇒ eff == raw weight.
+    let eff_nni = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_nni };
+    let eff_slide_node = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_slide_node };
+    let eff_nnia = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_nnia };
+    let eff_spra = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
+    let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
+    let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
+    // CO-7 faithfulness: RASER (global ν/α) × TOPOLOGY is DEFERRED-BY-NAME in the engine
+    // (prune_graft_align_forward's internal base-A-proposal vs m·A-weight dual obs-table is unwired;
+    // engine/topology/regraft.rs asserts).  TS supports raser×topology, so this is a native engine GAP — surface it as a
+    // graceful die() (not the raw engine panic) when any topology mover is active.  RASER + align +
+    // treeScale/branchSlide/ν/α slides IS supported (zero the topology movers to run raser).
+    if sample_raser && (eff_reattach_mtm > 0.0 || eff_prune_graft > 0.0 || eff_nni > 0.0 || eff_nnia > 0.0
+        || eff_spra > 0.0 || eff_slide_node > 0.0 || eff_slide_node_align > 0.0 || eff_batch_reattach > 0.0 || time_tree) {
+        die("--sample-raser × topology moves (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach + Mode-2 dated-topology) is deferred-by-name in the native engine (the RASER compound-Q m·A weight is not yet wired through the topology-move realign path). Zero the topology movers (e.g. --weight-spra-pendant-mtm 0 --weight-spr 0 --weight-nni 0 --weight-nnia 0) to run RASER with align + branch-length + ν/α slides.".into());
+    }
+    // CO-5 S37 --adapt-weights: build the §X4c adapt_json (AdaptCfg).  Emit the RAW m_i + per-move
+    // C_class separately (NOT the pre-multiplied effective weight — the L6 non-associativity landmine:
+    // reweighting effective weights within a class ULP-desyncs selection).  Emit ONLY the ACTIVE
+    // adapt-tracked builtins (eff>0) so parse_adapt's `raw_m>0` filter matches the TS mwInitial set;
+    // the engine looks each code up in the raw/class maps (order-irrelevant — selection order comes
+    // from parse_adapt's own hardcoded 9-code list).  adapt_move_class tracks exactly {0,1,5,6,7,8,9,10,11}.
+    let adapt_json = if adapt_weights {
+        match adapt_objective.as_str() {
+            "esjd" | "mixed" => {}
+            o => die(format!("--adapt-objective '{o}' is not recognized (expected 'esjd' or 'mixed')")),
+        }
+        // (code, RAW move weight m_i, C_class, EFFECTIVE weight) for the 9 adapt-tracked builtins,
+        // in parse_adapt's `weights`-list order (tidy; behaviourally order-free).
+        let tracked: [(u8, f64, f64, f64); 9] = [
+            (7, weight_align, c_align, eff_align_subtree),
+            (5, weight_branch, c_align, eff_align_branch),
+            (6, weight_node, c_align, eff_align_node),
+            (8, weight_spr, c_topo, eff_prune_graft),
+            (11, weight_nnia, c_topo, eff_nnia),
+            (10, weight_nni, c_topo, eff_nni),
+            (0, weight_scale, c_bl, eff_tree_scale),
+            (1, weight_slide, c_bl, eff_branch_slide),
+            (9, weight_spra_pendant_mtm, c_topo, eff_reattach_mtm),
+        ];
+        let mut raw_parts: Vec<String> = Vec::new();
+        let mut cls_parts: Vec<String> = Vec::new();
+        for (code, raw, c, eff) in tracked {
+            if eff > 0.0 {
+                raw_parts.push(format!("[{code},{raw}]"));
+                cls_parts.push(format!("[{code},{c}]"));
+            }
+        }
+        format!(
+            r#"{{"objective":"{}","interval":{},"gain0":{},"count0":0,"raw_weights":[{}],"class_weights":[{}]}}"#,
+            adapt_objective, adapt_weights_interval, adapt_weights_gain,
+            raw_parts.join(","), cls_parts.join(",")
+        )
+    } else {
+        String::new()
+    };
+    let mut cfg = NativeRunConfig {
+        // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
+        lambda: model_indel.map(|x| x.0).unwrap_or(LAMBDA), mu: model_indel.map(|x| x.1).unwrap_or(0.06), r: model_indel.map(|x| x.2).unwrap_or(0.4), seed, n: iterations,
+        w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
+        w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
+        w_reattach_mtm: eff_reattach_mtm,
+        reattach_attach_beta: eff_attach_beta,
+        w_nni: eff_nni, w_nni_align: eff_nnia, subtree_expansion_prob: expansion_prob,
+        w_prune_graft_align: eff_spra, w_slice_branch: eff_slice_branch,
+        w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
+        // S30 envelopes + S31 move-tuning + S35 BMTR (defaults = TS options-spec ⇒ byte-identical).
+        band_width, local_envelope, minimal_realign_envelope,
+        realign_only_when_necessary: !no_realign_only_when_necessary, // TS --no-realign-only-when-necessary negation
+        scale_bound, max_internal_seq_len_ratio, max_seq_length, max_branch_length,
+        pendant_tries, pendant_sigma, slide_reach, slide_decay, slice_width, slice_steps,
+        w_batch_reattach: eff_batch_reattach, bmtr_candidates, bmtr_external: bmtr_external.clone(),
+        bmtr_reach: bmtr_reach_eff, bmtr_realign: !bmtr_no_realign, bmtr_beta: reattach_attach_beta,
+        indel_prior_h: indel_h, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
+        w_indel_r: c_param * weight_indel_r, bl_prior_rate,
+        beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
+        temperature_sub: 1.0, temperature_indel: 1.0, // C2b: untempered single-chain template (the --replica driver clones this + overrides per rung)
+        summed_out_model: summed_out_model_code, // CO-5 S40 --summed-out-msa (None ⇒ byte-identical)
+        w_resample_ancestral: if summed_out_msa { 1.0 } else { 0.0 }, // the resampleAncestral MH op weight (TS term default 1)
+        adapt_json, // CO-5 S37 --adapt-weights (empty ⇒ absent ⇒ byte-identical)
+        has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
+        has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
+        gtr: gtr_wire,
+        gy94: gy94_wire,
+        raser: raser_wire,
+        mutsel: mutsel_wire,
+        site_omega: site_omega_wire,
+        mutsel_sites: mutsel_sites_wire,
+        branch_omega: branch_omega_wire,
+        branch_site_omega: branch_site_omega_wire,
+        partition: partition_wire,
+        cat: cat_wire,
+        cmixture: cmixture_wire,
+        indel_off: electric_monk,
+        mixfrag: mixfrag_wire,
+        mixdom_term: mixdom_wire,
+        site_nu: site_nu_wire, // S34 RASER per-site
+        tkfdp_json, // S32 cap-2 TKF-DP coevolution
+        trait_json,
+        mode2_json,
+        // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).
+        // CO-5c: --rate4site also needs the thinned sampled-History trace (the per-site report
+        // trace-averages engine_rate4site over it) ⇒ turn recording on.  DB-neutral (a readout).
+        record_trace: trace.is_some() || rate4site || sample_histories.is_some(),
+        thinning,
+        burn_in,
+        // A2 --target-ess single-chain ESS stop (None ⇒ full -n, byte-identical).
+        target_ess,
+        ess_metric: ess_metric.clone(),
+        ess_check_interval: eff_ess_check_interval,
+        ess_min_samples: 50, // TS runMCMC essMinSamples ?? 50 (run-analysis exposes no flag)
+        // §A2 Electric-Monk gaps-as-missing ⇒ run_mcmc_native builds the IUPAC obs-table from `alphabet`.
+        gaps_as_missing: electric_monk,
+        alphabet: alphabet.clone(),
+        // §I3 — set by the resume path below; None/0 ⇒ a fresh run (byte-identical).
+        resume_rng_hex: None,
+        resume_iter: 0,
+        // §I3b — set by the `--sample-indel` / `--gamma`/`--invariable` / `--gtr` resume path below.
+        resume_indel_sigma: None,
+        resume_indel_window: None,
+        resume_sub_mix: None,
+        resume_gtr: None,
+        resume_gy94: None,
+        resume_cat: None,
+        resume_raser: None,
+        resume_mutsel: None,
+        resume_site_omega: None,
+        resume_branch_omega: None,
+        resume_branch_site_omega: None,
+        resume_mutsel_sites: None,
+        resume_mixdom: None,
+        resume_mode2: None,
+    };
+    // §I3 checkpoint/resume (base TKF92, native→native).  is_base: resume/checkpoint v1 supports ONLY a
+    // base-TKF92 chain (free branch lengths, no resident sampled slots + no adapting ops) — the
+    // `sampleInitial` draw phase is a no-op, so seeding the rng post-construction fully restores the
+    // state.  Any sampled-param / Mode-2 / plugin / Electric-Monk run is refused (I3b, DEFERRED-BY-NAME).
+    // §I3b — checkpoint/resume supports base TKF92 + `--sample-indel` (indel λ/μ/r + the 3 slides'
+    // adaptation σ/window) + the folded rate mixture `--gamma`/`--invariable` (the drifted
+    // [p_inv, gamma_alpha]; its slides are NON-adapting so there is no σ/window to carry, and though
+    // +Γ/+I DRAW a sampleInitial α/p_inv the resume discards that [rng overwritten] and restores the
+    // snapshot values + re-scores cur_ll).  Every OTHER sampled family (GTR/codon/CAT/MixDom/Mode-2/
+    // trait/electric-monk) stays refused (I3b, DEFERRED-BY-NAME — each needs its own resident-slot +
+    // per-op moveState codec).  The folded derived-q owners (GTR/GY94/RASER/MutSel), the growable DP
+    // (CAT), the folded rate mixture (+Γ/+I), and the per-column owners (site-ω/branch-ω/branch-site-ω/
+    // mutsel-sites via recompute_cur_ll_owner) are all resumable.  Still refused: partition / C-mixture /
+    // MixDom / Mode-2 / trait / electric-monk.
+    // Mode-2 (--time-tree) is resumable for the SIMPLE tree priors (coalescent / yule / birth-death /
+    // growth / FBD / BDSKY / BDSIR / PhyDyn / EpiInf): `Mode2ResumeState` round-trips their drifted,
+    // all-finite state (ages + clock rates + root + FBD-SA set + sampled scalars/vectors), and their
+    // slides carry an isBurnIn guard ⇒ no σ-adaptation at burnIn=0 to carry.  Still refused: --partition
+    // / C-mixture / MixFrag / trait / electric-monk, AND the STRUCTURED Mode-2 priors --bdmm / --masco /
+    // --seir-phydyn (whose per-deme sampled params are NOT captured and whose slides DO adapt at iter 99
+    // — deferred-by-name).  (Mode-2 × a substitution OWNER or trait mis-scores under the folded/owner
+    // rescore and stays refused via those terms.)
+    let is_resumable = cfg.partition.is_none()
+        && cfg.cmixture.is_none() && cfg.mixfrag.is_none()
+        && cfg.trait_json.is_empty() && !cfg.indel_off
+        && !bdmm && !masco && !seir_phydyn;
+    if (checkpoint.is_some() || resume.is_some()) && !is_resumable {
+        die("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + --mixdom/--sample-mixdom + --time-tree (dated, SIMPLE tree priors) only (no --partition / C-mixture / MixFrag / trait / electric-monk / --bdmm / --masco / --seir-phydyn); those resumes are I3b, deferred-by-name".into());
+    }
+    // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
+    // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
+    // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
+    let al_fp = alphabet_spec.as_deref().unwrap_or("");
+    let te_fp = target_ess.map(|t| format!("{t}")).unwrap_or_default();
+    let run_fp = format!(
+        "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel};wik={weight_indel_kappa};wir={weight_indel_rate};wirr={weight_indel_r};ih={indel_h};g={gamma};wga={weight_gamma_alpha};inv={invariable};wpi={weight_pinv};gtr={gtr};wge={weight_gtr_exch};wgf={weight_gtr_freq};gbs={gtr_block_size};gn={no_gtr_normalize};sgo={sample_gy_omega};sgk={sample_gy_kappa};wgo={weight_gy_omega};wgk={weight_gy_kappa};scat={sample_cat};ca={cat_alpha};cac={cat_aux_classes};cgtr={cat_gtr};wcr={weight_cat_reassign};wcp={weight_cat_profile};wca={weight_cat_alpha};wcrho={weight_cat_rho};sras={sample_raser};rcl={raser_classes};ral={raser_alpha};sraa={sample_raser_alpha};wrn={weight_raser_nu};wraa={weight_raser_alpha};smut={sample_mutsel};smk={sample_mutsel_kappa};mk={mutsel_kappa};mfsd={mutsel_fitness_sd};mnf={mutsel_nuc_freqs:?};mf={mutsel_fitness:?};wmf={weight_mutsel_fitness};wmk={weight_mutsel_kappa};sso={sample_site_omega};soc={site_omega_classes};sog={site_omega_grid:?};sod={site_omega_conc};wsor={weight_site_omega_reassign};wsow={weight_site_omega_weights};sms={sample_mutsel_sites};msk={mutsel_sites_kappa};msfsd={mutsel_sites_fitness_sd};msd={mutsel_sites_conc};msnf={mutsel_sites_nuc_freqs:?};wmsf={weight_mutsel_sites_fitness};wmsr={weight_mutsel_sites_reassign};wmsw={weight_mutsel_sites_weights};bo={branch_omega:?};bom={branch_omega_mode};bok={branch_omega_kappa};wbo={weight_branch_omega};bso={branch_site_omega:?};bsom={branch_site_omega_mode};bsok={branch_site_omega_kappa};wbso={weight_branch_site_omega};md={mixdom};smd={sample_mixdom};tt={time_tree};sclk={strict_clock};tpy={yule};tpbd={birth_death};tpge={growth_coalescent_exp};tpgl={growth_coalescent_logistic};tpfbd={fbd};tpbdsky={bdsky};tpbdsir={bdsir};tpphy={phydyn};tpepi={epiinf};tpbdmm={bdmm};tpmasco={masco};tpseir={seir_phydyn}"
+    );
+    // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
+    let parsed = if let Some(resume_path) = &resume {
+        let txt = fs::read_to_string(resume_path).unwrap_or_else(|e| die(format!("--resume read {resume_path}: {e}")));
+        let snap: Snapshot = serde_json::from_str(&txt).unwrap_or_else(|e| die(format!("--resume {resume_path}: corrupt snapshot ({e})")));
+        if snap.fingerprint != run_fp {
+            die(format!("--resume {resume_path}: run-identity fingerprint mismatch (the checkpoint was written for a different model/seed/weights; refusing to resume)"));
+        }
+        // Validate the MT hex is parseable before the engine (which would otherwise panic).
+        evolmoves::numerics::rng::MersenneTwister::from_hex(&snap.rng_hex).unwrap_or_else(|e| die(format!("--resume {resume_path}: {e}")));
+        cfg.resume_rng_hex = Some(snap.rng_hex);
+        cfg.resume_iter = snap.iter;
+        // §I3b `--sample-indel` resume: the drifted λ/μ/r ride in cfg.lambda/mu/r (so EngineState::new
+        // rebuilds cur_ll at them) + the slide σ/window counters restore the adaptation state.
+        if let Some(isnap) = &snap.indel {
+            cfg.lambda = isnap.rates[0];
+            cfg.mu = isnap.rates[1];
+            cfg.r = isnap.rates[2];
+            cfg.resume_indel_sigma = Some(isnap.sigma);
+            cfg.resume_indel_window = Some(isnap.window);
+        }
+        // §I3b `--gamma`/`--invariable` resume: restore the drifted [p_inv, gamma_alpha] (run_mcmc_native
+        // applies them AFTER sampleInitial + re-scores cur_ll).
+        cfg.resume_sub_mix = snap.sub_mix;
+        // §I3b `--gtr` resume: restore the drifted exch/freq + K/S adaptation (run_mcmc_native rebuilds
+        // the resident q/pi + re-scores cur_ll).
+        cfg.resume_gtr = snap.gtr.clone();
+        // §I3b `--sample-gy-omega` resume: restore the drifted codon (ω, κ).
+        cfg.resume_gy94 = snap.gy94;
+        // §I3b `--sample-cat` resume: restore the drifted DP state (run_mcmc_native re-scores via SubFactor::Cat).
+        cfg.resume_cat = snap.cat.clone();
+        // §I3b `--sample-raser` / `--sample-mutsel` resume: restore the drifted (ν,α) / (fitness,κ).
+        cfg.resume_raser = snap.raser;
+        cfg.resume_mutsel = snap.mutsel.clone();
+        // §I3b per-column OWNER resumes (run_mcmc_native re-scores via recompute_cur_ll_owner).
+        cfg.resume_site_omega = snap.site_omega.clone();
+        cfg.resume_branch_omega = snap.branch_omega.clone();
+        cfg.resume_branch_site_omega = snap.branch_site_omega.clone();
+        cfg.resume_mutsel_sites = snap.mutsel_sites.clone();
+        // §I3b `--mixdom`/`--sample-mixdom` resume (run_mcmc_native re-scores via the ordered forward).
+        cfg.resume_mixdom = snap.mixdom.clone();
+        // §I3b `--time-tree` resume: restore the DRIFTED dated state (ages/rates/root/SA-set + simple-prior
+        // params) into the EngineState::new-built Mode2State; run_mcmc_native then re-derives branch lengths
+        // from the restored ages/rates + re-scores (the Inf config fields come from the fresh construction).
+        cfg.resume_mode2 = snap.mode2.clone();
+        ParsedTreeMsa { history: snap.history, node_names: snap.node_names }
+    } else {
+        parsed
+    };
+    // C2b: replica exchange (MC³) — intercept BEFORE the single-chain run.  Base-TKF92 v1 only;
+    // the driver borrows `cfg` as the per-rung TEMPLATE (cloned per rung-block), so return early
+    // before the single-chain path consumes `cfg`.
+    if replica {
+        if rungs == 0 { die("--rungs must be ≥ 1".into()); }
+        if checkpoint.is_some() || resume.is_some() {
+            die("--replica does not support --checkpoint/--resume (C2b v1; deferred-by-name)".into());
+        }
+        if trace.is_some() || target_ess.is_some() {
+            die("--replica does not support --trace/--target-ess (C2b v1 outputs the cold-rung final history; deferred-by-name)".into());
+        }
+        // Base-TKF92-only gate: no sampled params / mixture / owner model / Mode-2 / trait / electric-monk
+        // (those rungs need the resume-param carry across blocks — deferred-by-name).
+        // CO-7: --replica now carries the FOLDED sampled-param rungs (--sample-indel, --gtr,
+        // --sample-gy-omega, --sample-raser, --sample-mutsel) — their drifted state carries across
+        // blocks + swaps via RungCarry (TS chainExtras[c]), and C2a tempering is already correct for the
+        // Folded SubFactor.  STILL DEFERRED-BY-NAME (they DRAW sampleInitial rng ⇒ need the skip-on-resume
+        // guard, OR are result-level-untempered owners / Mode-2 / trait): +Γ/+I, Mode-2, the per-column
+        // OWNER models (site-ω/mutsel-sites/branch-ω/branch-site-ω/partition/cat/cmixture/mixdom),
+        // electric-monk, MixFrag, trait.
+        // CO-7: --replica carries the FOLDED sampled-param rungs — the substitution/indel param
+        // families (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) AND
+        // the folded rate mixture +Γ/+I (the α/p_inv sampleInitial draw is skipped on resume, so each
+        // rung's mixture carries across blocks/swaps bit-identically).  STILL DEFERRED-BY-NAME:
+        // --time-tree (Mode-2 — the tree-prior sampleInitial draws + the dated carry), the per-column
+        // OWNER models (result-level T_sub owner tempering is deferred), electric-monk, MixFrag, trait.
+        let replica_unsupported = time_tree
+            || cfg.site_omega.is_some() || cfg.mutsel_sites.is_some() || cfg.branch_omega.is_some()
+            || cfg.branch_site_omega.is_some() || cfg.partition.is_some() || cfg.cat.is_some()
+            || cfg.cmixture.is_some() || cfg.indel_off || cfg.mixfrag.is_some()
+            || cfg.mixdom_term.is_some() || !cfg.trait_json.is_empty();
+        if replica_unsupported {
+            die("--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) + the folded rate mixture (--gamma / --invariable) only; --time-tree (Mode-2), the per-column owner models (--sample-cat / --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and trait-ctmc replica rungs are deferred-by-name".into());
+        }
+        // ★ The TS `replicaConfig` (ts/cli/evolmoves.ts) does NOT pass `reattachAttach`/`reattachAttachBeta`,
+        // so each rung's `runMCMC` falls to the kernel DEFAULT = UNIFORM attach (mcmc-runner.ts:4123 needs
+        // an explicit `'likelihood'`).  The single-chain CLI cfg this `cfg` was built as DOES set the A1
+        // default likelihood β=0.1 — so for the replica rungs reset it to uniform to match TS.
+        cfg.reattach_attach_beta = 0.0;
+        let cold = run_replica_native(
+            &parsed.history, &q, &pi, &cfg, rungs, hot_temp, swap_interval, indel_temper_fraction, iterations, seed,
+        );
+        let sto = history_to_stockholm(&cold, &alphabet, &parsed.node_names, '-', '*', &[]);
+        fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+        return;
+    }
+    let resume_start_iter = cfg.resume_iter;
+    let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
+    // INC-O0b cross-engine trajectory-hash gate: fold the per-move trace + final MT state into a
+    // deterministic FNV-1a digest (the SAME shared helper the wasm engine_run_mcmc_native_trajectory_hash
+    // export uses), so the gate can prove native == wasm per-move.  Default-off ⇒ byte-neutral.
+    if let Some(th_path) = &trajectory_hash {
+        let hex = evolmoves::engine::trajectory_fnv1a(&out);
+        fs::write(th_path, hex).unwrap_or_else(|e| die(format!("write {th_path}: {e}")));
+    }
+    let final_data = out.final_history.to_history_data();
+    let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
+    fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+    // INC-O0d-3 --sample-histories: concatenate every thinned post-burn-in sampled History as
+    // a multi-record Stockholm (one `//`-terminated block per draw).  record_trace was forced
+    // on above; a flux harness lumps each block to (topology ⊕ alignment) and checks DB.
+    if let Some(sh_path) = &sample_histories {
+        let mut blob = String::new();
+        for rec in &out.sampled_histories {
+            let data = rec.to_history_data();
+            blob.push_str(&history_to_stockholm(&data, &alphabet, &parsed.node_names, '-', '*', &[]));
+            if !blob.ends_with('\n') { blob.push('\n'); }
+        }
+        fs::write(sh_path, &blob).unwrap_or_else(|e| die(format!("write {sh_path}: {e}")));
+    }
+    // CO-5c --rate4site: write the trace-averaged per-site rate report (3 site-quantity TSVs), port
+    // of the TS CLI's renderReport over result.sampledHistories[abCut..].  Default run ⇒ no
+    // --auto-burn-in ⇒ abCut=0 ⇒ ALL thinned samples (record_trace was forced on above).  The
+    // node→name map (index == node id, from parse) drives the coord-key canonicalization.
+    if rate4site {
+        // node→name pairs (index == node id, from parse) drive the coord-key canonicalization.
+        let leaf_names: Vec<(u32, String)> = parsed.node_names.iter().enumerate()
+            .filter(|(_, n)| !n.is_empty())
+            .map(|(i, n)| (i as u32, n.clone()))
+            .collect();
+        let (mean_tsv, lo_tsv, hi_tsv) = evolmoves::engine::engine_rate4site_report(
+            &out.sampled_histories, &q, &pi, rate4site_classes, rate4site_alpha,
+            &alphabet, electric_monk, &leaf_names,
+        );
+        for (infix, content) in [("rate4site", &mean_tsv), ("rate4site-lo", &lo_tsv), ("rate4site-hi", &hi_tsv)] {
+            let p = format!("{output}.{infix}.tsv");
+            fs::write(&p, content).unwrap_or_else(|e| die(format!("write {p}: {e}")));
+        }
+    }
+    // --checkpoint: write a resumable snapshot (the evolved History + the exact MT stream position +
+    // the absolute iteration = resume_start + iterations).  v1 writes at END only; periodic mid-run
+    // snapshots (--snapshot-interval) need an engine callback ⇒ DEFERRED-BY-NAME (flag accepted, inert).
+    // CO-6 faithfulness: TS honours --snapshot-interval (a mid-run snapshot every N iters); the native
+    // writes ONLY an end-of-run snapshot.  Surface the divergence LOUDLY (not silently) when the user
+    // asked for ≥1 mid-run snapshot — resume-from-the-end snapshot still works, so this is a note, not
+    // a refusal.
+    if checkpoint.is_some() && snapshot_interval > 0 && snapshot_interval < iterations {
+        eprintln!("note: --snapshot-interval {snapshot_interval} requests periodic mid-run snapshots, which are deferred-by-name in the native binary — only a single end-of-run snapshot is written to the --checkpoint file (resume works from it).");
+    }
+    if let Some(cp_path) = &checkpoint {
+        let total_iter = resume_start_iter + iterations;
+        let rng_hex = evolmoves::numerics::rng::MersenneTwister::from_state(&out.final_rng_state.0, out.final_rng_state.1).save_state_hex();
+        let snap = Snapshot {
+            iter: total_iter,
+            num_iterations: total_iter,
+            history: out.final_history.to_history_data(),
+            node_names: parsed.node_names.clone(),
+            rng_hex,
+            fingerprint: run_fp,
+            alphabet: alphabet.clone(),
+            model: model.clone(),
+            // §I3b — capture the indel adaptation state for a `--sample-indel` chain (None otherwise
+            // ⇒ a base-TKF92 snapshot is byte-identical to the pre-I3b format).
+            indel: if sample_indel {
+                Some(IndelSnapshot {
+                    rates: out.final_indel_rates,
+                    sigma: out.final_indel_sigma,
+                    window: out.final_indel_window,
+                })
+            } else {
+                None
+            },
+            // §I3b — capture the folded rate-mixture [p_inv, gamma_alpha] for a +Γ/+I chain (None
+            // otherwise); `out.final_sub_mix` is [p_inv, gamma_alpha].
+            sub_mix: if has_gamma || invariable { Some(out.final_sub_mix) } else { None },
+            // §I3b — capture the full GTR run-state (exch/freq + K/S adaptation) for a --gtr chain.
+            gtr: out.final_gtr_resume.clone(),
+            // §I3b — capture the codon (ω, κ) for a --sample-gy-omega chain (None otherwise).
+            gy94: out.final_gy94,
+            // §I3b — capture the full CAT DP run-state (growable profiles + z_map + α [+ ρ]) for a --sample-cat chain.
+            cat: out.final_cat_resume.clone(),
+            // §I3b — capture the drifted RASER (ν,α) / MutSel (fitness,κ) (None otherwise).
+            raser: out.final_raser,
+            mutsel: out.final_mutsel.clone(),
+            // §I3b — capture the per-column OWNER drifted state (None otherwise).
+            site_omega: out.final_site_omega.clone(),
+            branch_omega: out.final_branch_omega.clone(),
+            branch_site_omega: out.final_branch_site_omega.clone(),
+            mutsel_sites: out.final_mutsel_sites.clone(),
+            // §I3b — capture the full MixDom run-state (per-domain params + ψ + K/S adaptation).
+            mixdom: out.final_mixdom_resume.clone(),
+            // §I3b — capture the dated DRIFTED state (ages + rates + root + FBD-SA set + simple-prior params).
+            mode2: out.final_mode2.clone(),
+        };
+        let js = serde_json::to_string(&snap).unwrap_or_else(|e| die(format!("--checkpoint serialize: {e}")));
+        fs::write(cp_path, js).unwrap_or_else(|e| die(format!("--checkpoint write {cp_path}: {e}")));
+    }
+    // §I1-WIRE — emit the trace TSV (TS writeTraceHeader + per-thinned-post-burn-in writeTraceRow:
+    // `iteration=iter+1, log_likelihood, tree_height, total_tree_length, alignment_length, 0, 0, 0`).
+    // Floats formatted as JS `String(num)` (= Rust `{}` in the branch-length range the values inhabit),
+    // matching the TS CLI's `[...].join('\t')`; tree_distance/alignment_distance/wall_clock_ms are 0.
+    if let Some(trace_path) = trace {
+        let mut t = String::new();
+        t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
+        for i in 0..out.thinned_iters.len() {
+            t.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
+                out.thinned_iters[i] + 1,
+                out.log_likelihood_thinned[i],
+                out.thinned_tree_height[i],
+                out.thinned_total_tree_length[i],
+                out.thinned_alignment_length[i],
+            ));
+        }
+        fs::write(&trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
+    }
+}

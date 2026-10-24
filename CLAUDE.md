@@ -93,7 +93,7 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
-### Rust engine split into `rust/src/engine/` (2026-10-24)
+### Rust crate re-layout: engine split + module groups + native CLI split (2026-10-24)
 - The 28k-line `rust/src/engine.rs` is now a module directory (37 files, largest `state.rs` ≈5.2k =
   `impl EngineState`). PURE code motion: private items widened to `pub(crate)`, every submodule does
   `use crate::engine::*;`, `engine/mod.rs` glob re-exports ⇒ all `crate::engine::X` paths unchanged.
@@ -102,9 +102,14 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   to the pre-split binary across 16 configs × {`--reproducible`, fast} (base, GTR, +Γ+indel, BMTR, Electric
   Monk, LG protein, CAT, TKF-DP, MixFrag, time-tree, Yule, FBD+dates, BDSKY, RASER, replica MC³, CAT+indel).
   Older plans/findings citing `engine.rs:<line>` refer to the pre-split file — find items by name.
+- The flat `rust/src/` modules are grouped into `numerics/ kernels/ models/ io/ analysis/ cli/` (paths
+  rewritten, no shims; map in `lib.rs`), and the 4.9k-line native `main.rs` is now `src/bin/evolmoves/`
+  (`args.rs` clap defs, helpers, `commands/<subcommand>.rs` each `run(cmd)` — the arm body verbatim behind a
+  `let`-else on the same `Cmd` pattern, so the clap surface is untouched). Both re-verified the same way
+  (+ every subcommand's `--help`/error output identical). `commands/mcmc.rs` is still one ~1.65k-line fn.
 
 ### Rust-port native-CLI closeout (CO-1..CO-9) — the native binary is a REAL, bit-identical CLI (2026-10-21)
-- A working native binary `rust/src/main.rs` (clap, 13 subcommands; build with **`cargo build --release
+- A working native binary `rust/src/bin/evolmoves/main.rs` (clap, 13 subcommands; build with **`cargo build --release
   --features cli`** — the `[[bin]]` has `required-features=['cli']`, so a plain `cargo build --release` is
   lib-only and leaves the binary stale/absent, [[native-binary-build-features-cli]]) runs `evolmoves mcmc`
   BYTE-IDENTICALLY to the TS CLI, gated by ~45 `native-cli-*.test.ts` suites. Closeout increments this session:
@@ -487,7 +492,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   fold TS's `buildAlignProposal` adds; `realign_prior_delta` folds the full `engine_prior` delta, provably 0.0
   with no prior) and R6's L6 `classWeights` non-associativity (`(C+bl')−(C+bl) ≠ bl'−bl` — pass RAW `m_i`+`C`,
   reweight RAW, `·C` in TS's order). **NOW SHIPPED (the native-CLI closeout, 2026-10-21):** the config-struct
-  `run_mcmc_native` native-binary entry (I6, `rust/src/main.rs`); native I/O (I5, #71 — Newick/FASTA/Stockholm);
+  `run_mcmc_native` native-binary entry (I6, `rust/src/bin/evolmoves/main.rs`); native I/O (I5, #71 — Newick/FASTA/Stockholm);
   native resume (I3b — 11 families); `--replica` serial MC³ (I2/C2b — base + folded sub/indel + +Γ/+I rungs).
   **STILL DEFERRED-BY-NAME:** the OTHER resume/replica families (per-column owners + Mode-2 + trait rungs), the
   periodic `--snapshot-interval` write (end-of-run snapshot only), the TS-exact `manifestDigest` sha256 (native
@@ -2488,7 +2493,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
+| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 
@@ -2585,7 +2590,8 @@ rust/src/             Rust port (WASM + native CLI) — module map in lib.rs
   analysis/           trace_diag, stepping_stone, consensus(+_alignment), msa_score, model_finder, calibrate_weights, simulator
   cli/                options_spec + plugin_descriptors (+ their generated .json), manifest_builder, launch, beast_import, validate_composition
   tree.rs sequence.rs iupac.rs runner.rs fsa/ wasm_api.rs wgpu_host.rs wgpu/
-  main.rs             native `evolmoves` CLI (needs --features cli)
+  bin/evolmoves/      native `evolmoves` CLI (needs --features cli): main.rs (dispatch) + args.rs (clap) + model/util/
+                      snapshot/replica.rs + commands/<subcommand>.rs (one `run(cmd)` per subcommand)
 doc/tex/main.tex      LaTeX specification of all algorithms and math
 doc/mathematica/      Mathematica notebooks for analytical calculations
 ```

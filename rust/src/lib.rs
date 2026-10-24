@@ -1,7 +1,7 @@
 //! evolmoves Rust port
 //!
 //! The Rust tier of EvolMoves: the hot kernels AND the full MCMC engine, compiled to WASM (for the
-//! TS host / browser) and to a native CLI (`src/main.rs`, `--features cli`).  The TypeScript in
+//! TS host / browser) and to a native CLI (`src/bin/evolmoves/`, `--features cli`).  The TypeScript in
 //! `ts/` is the **definitive correctness reference**; this crate is validated against it
 //! bit-for-bit (the `engine-logsub-parity` + `native-cli-*` gates).
 //!

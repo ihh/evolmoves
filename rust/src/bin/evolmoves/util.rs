@@ -1,0 +1,112 @@
+//! Shared helpers: `die`, version / git-sha / timestamp, Stockholm record helpers.
+//!
+//! Split out of the former monolithic native `main.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::*;
+
+pub(crate) fn die(msg: String) -> ! {
+    eprintln!("evolmoves: {msg}");
+    exit(1);
+}
+
+/// Port of `readEvolmovesVersion`: the npm package.json `version` (relative to the crate), else "0.0.0".
+pub(crate) fn read_evolmoves_version() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../package.json");
+    if let Ok(text) = fs::read_to_string(path) {
+        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(serde_json::Value::String(v)) = m.get("version") {
+                return v.clone();
+            }
+        }
+    }
+    "0.0.0".to_string()
+}
+
+/// Port of `readGitSha`: `git rev-parse HEAD` in the cwd, validated 40-hex, else None.
+pub(crate) fn read_git_sha() -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        Some(sha)
+    } else {
+        None
+    }
+}
+
+/// An ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS.sssZ` (the shape of JS `new Date().toISOString()`),
+/// from the system clock via the civil-from-days algorithm (no chrono dependency).  Non-reproducible by
+/// nature (wall clock) — NORMALIZED in the import-manifest byte gate, like gitSha/version.
+pub(crate) fn iso_timestamp() -> String {
+    let dur = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = dur.as_secs() as i64;
+    let millis = dur.subsec_millis();
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let (h, mi, s) = (tod / 3600, (tod % 3600) / 60, tod % 60);
+    // Howard Hinnant's civil_from_days (days since 1970-01-01).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{millis:03}Z")
+}
+
+/// Split a multi-record Stockholm trace into record bodies — port of the TS
+/// `traceText.split(/^\/\/\s*$/m).map(trim).filter(nonEmpty)` (ts/cli/evolmoves.ts posterior-predictive).
+/// A `//`-only line (after a leading `//`, all remaining chars whitespace) terminates a record.
+pub(crate) fn split_stockholm_records(text: &str) -> Vec<String> {
+    let mut records: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let is_sep = line.starts_with("//") && line[2..].chars().all(|c| c.is_whitespace());
+        if is_sep {
+            let t = cur.trim();
+            if !t.is_empty() {
+                records.push(t.to_string());
+            }
+            cur.clear();
+        } else {
+            cur.push_str(line);
+            cur.push('\n');
+        }
+    }
+    let t = cur.trim();
+    if !t.is_empty() {
+        records.push(t.to_string());
+    }
+    records
+}
+
+/// Extract the `#=GF NH <newick>` tree from one Stockholm record — mirrors TS `parseStockholm`'s
+/// `#=GF\s+NH` scan: the first such line, prefix stripped, trailing `;` ensured.
+pub(crate) fn extract_nh_newick(record: &str) -> Option<String> {
+    for line in record.lines() {
+        let l = line.trim_start();
+        if let Some(rest) = l.strip_prefix("#=GF") {
+            let rest = rest.trim_start();
+            if let Some(nh) = rest.strip_prefix("NH") {
+                // require whitespace (or nothing) after NH, matching `^#=GF\s+NH\s+`
+                let nwk = nh.trim();
+                let nwk = nwk.trim_end_matches(';');
+                return Some(format!("{nwk};"));
+            }
+        }
+    }
+    None
+}

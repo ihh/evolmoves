@@ -1,0 +1,105 @@
+//! `evolmoves calibrate-weights`.
+//!
+//! Split out of the former monolithic native `main.rs` (pure code motion: the dispatch arm's body,
+//! verbatim, behind a `let`-else that destructures the same `Cmd` pattern).
+
+#[allow(unused_imports)]
+use crate::*;
+
+pub(crate) fn run(cmd: Cmd) {
+    let Cmd::CalibrateWeights {
+        model, input, simulate, sim_leaves, sim_fixtures, sim_branch_scale, grid, iterations, reps, seed, emit_weights, quiet,
+    } = cmd else { unreachable!() };
+    use evolmoves::analysis::calibrate_weights::{
+        calibrate, reference_fixture, render_emit_weights, render_table, simulate_fixture, CalibFixture,
+    };
+    use evolmoves::io::load_model_dense_json;
+    use evolmoves::numerics::rng::MersenneTwister;
+    if !std::path::Path::new(&model).exists() {
+        eprintln!("Error: Model file not found: {model}");
+        exit(1);
+    }
+    let model_text = fs::read_to_string(&model)
+        .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
+    let (alphabet, q_flat, pi, lambda, mu, r) = load_model_dense_json(&model_text)
+        .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+    // DEFERRED-BY-NAME: the modelless `--alphabet` default (buildModellessParams → autoPickProposalModel)
+    // + codon/multi-char alphabets.  `-m <dense single-class model.json>` only.
+    if alphabet.iter().any(|t| t.chars().count() != 1) {
+        eprintln!("Error: codon/multi-char-alphabet calibrate-weights is DEFERRED-BY-NAME in the native port");
+        exit(1);
+    }
+    let a = pi.len();
+    let q_rows: Vec<Vec<f64>> = (0..a).map(|i| q_flat[i * a..(i + 1) * a].to_vec()).collect();
+    let log = |m: &str| { if !quiet { eprint!("{m}"); } };
+
+    let mut fixtures: Vec<CalibFixture> = Vec::new();
+    if let Some(inp) = input.as_ref() {
+        for path in inp.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if !std::path::Path::new(path).exists() {
+                eprintln!("Error: alignment not found: {path}");
+                exit(1);
+            }
+            let text = fs::read_to_string(path)
+                .unwrap_or_else(|e| { eprintln!("Error: read {path}: {e}"); exit(1) });
+            let rows = evolmoves::analysis::msa_score::parse_gapped_msa(&text);
+            if rows.len() < 3 {
+                eprintln!("Error: {path} has < 3 sequences.");
+                exit(1);
+            }
+            let base = path.rsplit('/').next().unwrap_or(path); // TS path.replace(/^.*\//,'')
+            match reference_fixture(base, &rows, &alphabet, &q_flat, &q_rows, &pi, lambda, mu, r) {
+                Ok(fx) => fixtures.push(fx),
+                Err(e) => { eprintln!("Error building fixture from {path}: {e}"); exit(1); }
+            }
+        }
+    }
+    if simulate {
+        let leaf_counts: Vec<usize> = sim_leaves
+            .split(',')
+            .filter_map(|s| s.trim().parse::<usize>().ok())
+            .filter(|&n| n >= 3)
+            .collect();
+        log(&format!(
+            "Simulating {}×{} fixture(s) from the model (leaf counts {})...\n",
+            leaf_counts.len(),
+            sim_fixtures,
+            leaf_counts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",")
+        ));
+        let mut rng = MersenneTwister::new(seed);
+        for nl in &leaf_counts {
+            for k in 0..sim_fixtures {
+                match simulate_fixture(
+                    &format!("sim-n{nl}-{k}"), *nl, &alphabet, &q_flat, &q_rows, &pi, lambda, mu, r,
+                    &mut rng, sim_branch_scale, 2000,
+                ) {
+                    Ok(fx) => fixtures.push(fx),
+                    Err(e) => { eprintln!("Error: {e}"); exit(1); }
+                }
+            }
+        }
+    }
+    if fixtures.is_empty() {
+        eprintln!("Error: no fixtures — pass --input <msa>[,<msa>...] and/or --simulate.");
+        exit(1);
+    }
+    let grid_parsed: Vec<f64> = grid
+        .split(',')
+        .filter_map(|s| s.trim().parse::<f64>().ok())
+        .filter(|x| x.is_finite() && *x > 0.0)
+        .collect();
+    log(&format!(
+        "Calibrating topology weight over grid [{}] on {} fixture(s), {} iters × {} reps (objective: topology trace-ESS)...\n",
+        grid_parsed.iter().map(|g| format!("{g}")).collect::<Vec<_>>().join(", "),
+        fixtures.len(), iterations, reps
+    ));
+    let res = calibrate(&fixtures, &grid_parsed, iterations, reps, seed);
+    print!("{}", render_table(&res));
+    if let Some(file) = emit_weights.as_ref() {
+        fs::write(file, render_emit_weights(&res))
+            .unwrap_or_else(|e| { eprintln!("Error: write {file}: {e}"); exit(1) });
+        if !quiet {
+            eprintln!("Calibrated weights written to {file} (load with: mcmc --weights {file})");
+        }
+    }
+}

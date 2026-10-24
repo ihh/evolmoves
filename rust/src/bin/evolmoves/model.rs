@@ -1,0 +1,432 @@
+//! Model / alphabet resolution: built-in + JSON models, alphabets, nucleotide Q, model-less params, tree-less BioNJ, C-mixture / codon loaders.
+//!
+//! Split out of the former monolithic native `main.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::*;
+
+/// Port of TS `defaultOmegaGrid(G)` (codon-site-omega.ts): G−1 evenly-spaced cells in (0,1] (0.1 +
+/// 0.9·i/(G−1)) plus a positive-selection cell ω=2.  G≤1 ⇒ [1.0].  Pure f64 arithmetic ⇒ IEEE-identical.
+pub(crate) fn default_omega_grid(g: usize) -> Vec<f64> {
+    if g <= 1 {
+        return vec![1.0];
+    }
+    let mut grid: Vec<f64> = (0..g - 1).map(|i| 0.1 + (0.9 * i as f64) / (g - 1) as f64).collect();
+    grid.push(2.0);
+    grid
+}
+
+/// Resolve a model name → (alphabet in the generator's index order, q_row_major, pi).  N9 slice:
+/// JC69 DNA + the four empirical protein built-ins (PAML amino-acid order).  DNA HKY/GTR presets, codon,
+/// and JSON model files are later increments (part of the full N7 model-config port).
+pub(crate) fn model_spec(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
+    match name.to_ascii_lowercase().as_str() {
+        "jc69" | "jc" => {
+            let (q, pi) = jc69_dna();
+            Ok((["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect(), q, pi))
+        }
+        "lg" | "wag" | "jtt" | "dayhoff" => {
+            let (q, pi) = evolmoves::models::protein_matrices::built_in_matrix(name)?;
+            let alphabet: Vec<String> =
+                evolmoves::models::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
+            Ok((alphabet, q, pi))
+        }
+        // A model FILE: either a C-mixture profile model (has a `mixture` array, e.g. lg-c10.json — for
+        // --sample-cmixture) or a codon model JSON (rootprob only, for GY94).  For a C-mixture we return its
+        // single-char alphabet + a DUMMY q (unused under the CMixture override) + class-0 rootprob as π.
+        _ if std::path::Path::new(name).is_file() => {
+            let text = fs::read_to_string(name).map_err(|e| format!("read model {name}: {e}"))?;
+            let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("parse model {name}: {e}"))?;
+            if v.get("mixture").is_some() {
+                let m = load_cmixture_model_file(name)?;
+                Ok((m.alphabet, vec![0.0; m.a * m.a], m.frequencies[0].clone()))
+            } else {
+                // codon model JSON for GY94: alphabet + equilibrium freqs (rootprob); the Q is NOT built here
+                // (GY94 derives its own Q from ω/κ/freqs), so it is ONLY usable with a codon factor.
+                load_codon_model_file(name)
+            }
+        }
+        _ => Err(format!("unknown model '{name}' (jc69 | lg | wag | jtt | dayhoff | a codon .json | a C-mixture .json file)")),
+    }
+}
+
+/// Resolve a model for a RUN: like `model_spec`, but a dense single-matrix model FILE (one carrying
+/// `subrate`/`submat`, not a `mixture`) is loaded via `load_model_dense_json` — the port of TS
+/// `build-run.ts loadModel` — so its OWN indel rates (`insrate`/`delrate`/`insextprob`) + the #163
+/// unit-rate rescale are honoured.  Returns `Some((λ,μ,r))` for such a file (the chain's TKF92 indel
+/// params), `None` for a built-in name / codon / C-mixture file (which carry no dense indel rates ⇒ the
+/// caller's default λ/μ/r hold — unchanged for the built-in `-m jc69/lg` path).
+pub(crate) fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, Option<(f64, f64, f64)>), String> {
+    if std::path::Path::new(name).is_file() {
+        if let Ok(text) = fs::read_to_string(name) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                // A DENSE single-matrix model with a SINGLE-CHAR alphabet (DNA/protein): `alphabet` is a JSON
+                // STRING + has `subrate`/`submat` + no `mixture`.  A CODON model (array alphabet, e.g.
+                // ecm-rest.json) or a C-mixture stays on the model_spec codon/cmixture path (its own loaders +
+                // the handler's default rates — codon-file-rates-via-loadModel is a named deferral).
+                let single_char_alphabet = v.get("alphabet").map(|a| a.is_string()).unwrap_or(false);
+                if single_char_alphabet && v.get("mixture").is_none() && (v.get("subrate").is_some() || v.get("submat").is_some()) {
+                    let (a, q, pi, l, m, r) = evolmoves::io::load_model_dense_json(&text)?;
+                    return Ok((a, q, pi, Some((l, m, r))));
+                }
+                // A C-MIXTURE model file (has a `mixture` array) ALSO carries its own TKF92 indel rates
+                // (`insrate`/`delrate`/`insextprob`/`delextprob`) — TS `build-run.ts loadModel` reads them for
+                // EVERY model file, including profile mixtures.  Mirror that EXACTLY (λ=insrate??0.01,
+                // μ=delrate??λ·1.1 with the λ≥μ→μ=λ·1.1 guard, r=insextprob??delextprob??0.5) so a
+                // `--sample-tkfdp`/`--sample-cmixture`/plain `-m <C-mixture>` run uses the model's indel rates,
+                // not the modelless default (the lg-c10 default-vs-model gap was a ~0.95-nat logIndel divergence).
+                if v.get("mixture").map(|m| m.is_array()).unwrap_or(false) {
+                    let (a, q, pi) = model_spec(name)?;
+                    return Ok((a, q, pi, Some(read_model_indel_fields(&v))));
+                }
+            }
+        }
+    }
+    let (a, q, pi) = model_spec(name)?;
+    Ok((a, q, pi, None))
+}
+
+/// Port of TS `build-run.ts loadModel`'s indel-rate parse (lines 179–192): `λ=insrate??0.01`,
+/// `μ=delrate??λ·1.1`, `r=insextprob??delextprob??0.5`, then the strict-`λ<μ` guard (`λ≥μ ⇒ μ=λ·1.1`).
+pub(crate) fn read_model_indel_fields(v: &serde_json::Value) -> (f64, f64, f64) {
+    let lambda = v.get("insrate").and_then(|x| x.as_f64()).unwrap_or(0.01);
+    let mut mu = v.get("delrate").and_then(|x| x.as_f64()).unwrap_or(lambda * 1.1);
+    let r = v.get("insextprob").and_then(|x| x.as_f64())
+        .or_else(|| v.get("delextprob").and_then(|x| x.as_f64()))
+        .unwrap_or(0.5);
+    if lambda >= mu {
+        mu = lambda * 1.1;
+    }
+    (lambda, mu, r)
+}
+
+// ─── A3: the modelless `--alphabet` path (port of TS `buildModellessParams`, build-run.ts:225) ──────────
+// Synthesize a proposal (alphabet, Q, π) + the modelless TKF92 indel defaults {0.01,0.011,0.5} from an
+// alphabet spec, with UNIFORM observed freqs (v1 does not re-fit equilibrium from data).  Auto-picks the
+// substitution matrix by alphabet kind, matching TS `autoPickProposalModel`: dna/rna → HKY85(κ=2,uniform π),
+// protein → LG08.  Codon / custom-'other' / custom-non-PAML-protein are DEFERRED-BY-NAME (clean error).
+
+#[derive(PartialEq)]
+pub(crate) enum AlphKind { Dna, Rna, Protein, Codon, Other }
+
+/// Port of TS `alphabetKind` (proposal-models.ts:30): classify by SHAPE.  Single-char & len 4 with {A,C,G,T}
+/// (uppercased) → Dna; with {A,C,G,U} → Rna; single-char & len 20 → Protein (LENGTH ONLY — a custom 20-char
+/// single-char set is classified Protein, the intentional TS quirk); any multi-char token → Codon; else Other.
+pub(crate) fn alphabet_kind(alph: &[String]) -> AlphKind {
+    let single = alph.iter().all(|t| t.chars().count() == 1);
+    if single && alph.len() == 4 {
+        let set: std::collections::HashSet<char> =
+            alph.iter().map(|t| t.chars().next().unwrap().to_ascii_uppercase()).collect();
+        if ['A', 'C', 'G', 'T'].iter().all(|c| set.contains(c)) { return AlphKind::Dna; }
+        if ['A', 'C', 'G', 'U'].iter().all(|c| set.contains(c)) { return AlphKind::Rna; }
+    }
+    if single && alph.len() == 20 { return AlphKind::Protein; }
+    if alph.iter().any(|t| t.chars().count() > 1) { return AlphKind::Codon; }
+    AlphKind::Other
+}
+
+/// Port of TS `parseAlphabet` (sequence.ts:172): an UNESCAPED comma makes a comma-separated TOKEN list
+/// (`\,` is a literal comma inside a token; tokens trimmed, empties dropped); else one Unicode code-point per
+/// token (Rust `chars()` == `Array.from`).  Enforces a prefix code + rejects empty.
+pub(crate) fn parse_alphabet(input: &str) -> Result<Vec<String>, String> {
+    let chars: Vec<char> = input.chars().collect();
+    let has_unescaped_comma = chars.iter().enumerate()
+        .any(|(i, &c)| c == ',' && (i == 0 || chars[i - 1] != '\\'));
+    let tokens: Vec<String> = if has_unescaped_comma {
+        let mut toks: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\\' && i + 1 < chars.len() && chars[i + 1] == ',' { cur.push(','); i += 2; continue; }
+            if c == ',' { toks.push(std::mem::take(&mut cur)); i += 1; continue; }
+            cur.push(c); i += 1;
+        }
+        toks.push(cur);
+        toks.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+    } else {
+        chars.iter().map(|c| c.to_string()).collect()
+    };
+    if tokens.is_empty() { return Err("parseAlphabet: empty alphabet".into()); }
+    // Prefix-code validation (no token may be a prefix of another).
+    for (i, a) in tokens.iter().enumerate() {
+        for (j, b) in tokens.iter().enumerate() {
+            if i != j && b.starts_with(a.as_str()) {
+                return Err(format!("parseAlphabet: token '{a}' is a prefix of token '{b}' (not a valid prefix code)"));
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+/// Port of TS `resolveAlphabet` (build-run.ts:198, the modelless/CLI variant): trim+lowercase for preset
+/// lookup; 'codon'/'codons' → the 61-codon alphabet (DEFERRED here); dna/rna/protein → the preset string;
+/// else parse the ORIGINAL (untrimmed/original-case) spec as a custom alphabet.
+pub(crate) fn resolve_alphabet(spec: &str) -> Result<Vec<String>, String> {
+    let s = spec.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "codon" | "codons" =>
+            Err("--alphabet codon: modelless codon init (GY94 + width-3 parse) is not ported — use `-m <codon.json>` (DEFERRED-BY-NAME)".into()),
+        "dna" => parse_alphabet("ACGT"),
+        "rna" => parse_alphabet("ACGU"),
+        "protein" => parse_alphabet("ARNDCQEGHILKMFPSTWYV"),
+        _ => parse_alphabet(spec), // custom: the ORIGINAL spec (TS passes the untrimmed/original-case string)
+    }
+}
+
+/// Port of TS `buildNucleotideRateMatrix` (nucleotide.ts:45) specialised to UNIFORM freqs: HKY85 with
+/// `Q_ij = π_j·(transition?κ:1)`, unit-rate normalised, negative diagonal.  π = uniform 1/4.  ts/tv per TS
+/// `isNucleotideTransition` (both-purine {A,G} or both-pyrimidine {C,T,U}).  Float op-order mirrors TS
+/// (meanRate = Σ_i Σ_{j≠i} π_i·(π_j·sOf); off-diag = (π_j·sOf)·inv; diag = −Σ_{j≠i}).  Returns (q_row_major, π).
+pub(crate) fn build_nucleotide_q(kappa: f64, alph: &[String]) -> (Vec<f64>, Vec<f64>) {
+    let n = alph.len();
+    let pi = vec![1.0 / (n as f64); n];
+    let letters: Vec<char> = alph.iter().map(|t| t.chars().next().unwrap()).collect();
+    let is_ts = |i: usize, j: usize| -> bool {
+        let pur = |c: char| c == 'A' || c == 'G';
+        let pyr = |c: char| c == 'C' || c == 'T' || c == 'U';
+        (pur(letters[i]) && pur(letters[j])) || (pyr(letters[i]) && pyr(letters[j]))
+    };
+    let mut mean = 0.0f64;
+    for i in 0..n { for j in 0..n { if i != j {
+        let rate = pi[j] * if is_ts(i, j) { kappa } else { 1.0 };
+        mean += pi[i] * rate;
+    }}}
+    let inv = if mean > 0.0 { 1.0 / mean } else { 1.0 };
+    let mut q = vec![0.0f64; n * n];
+    for i in 0..n {
+        let mut rowsum = 0.0f64;
+        for j in 0..n { if i != j {
+            let r = pi[j] * (if is_ts(i, j) { kappa } else { 1.0 }) * inv;
+            q[i * n + j] = r;
+            rowsum += r;
+        }}
+        q[i * n + i] = -rowsum;
+    }
+    (q, pi)
+}
+
+/// A3 modelless builder: (alphabet, Q, π, modelless-indel λ/μ/r).  `substModel` + codon/'other'/custom-non-PAML
+/// protein are DEFERRED-BY-NAME.
+pub(crate) fn build_modelless_params(alphabet_spec: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, (f64, f64, f64)), String> {
+    let alphabet = resolve_alphabet(alphabet_spec)?;
+    let (q, pi) = match alphabet_kind(&alphabet) {
+        AlphKind::Dna | AlphKind::Rna => build_nucleotide_q(2.0, &alphabet), // HKY85, κ=2 default, uniform π
+        AlphKind::Protein => {
+            let paml: Vec<String> = evolmoves::models::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
+            if alphabet != paml {
+                return Err("--alphabet modelless protein init is ported only for the PAML-order 20-aa preset (`--alphabet protein`); a custom non-PAML 20-char alphabet is DEFERRED-BY-NAME".into());
+            }
+            evolmoves::models::protein_matrices::built_in_matrix("lg")? // LG08, PAML order
+        }
+        AlphKind::Codon =>
+            return Err("--alphabet codon modelless init is not ported — use `-m <codon.json>` (DEFERRED-BY-NAME)".into()),
+        AlphKind::Other =>
+            return Err(format!("--alphabet modelless init for a custom non-standard ('other') alphabet [{} tokens] is DEFERRED-BY-NAME (dna/rna/protein only)", alphabet.len())),
+    };
+    Ok((alphabet, q, pi, (0.01, 0.011, 0.5)))
+}
+
+/// B1 — the native `mcmc` TREE-LESS path (port of TS `historyFromTreelessInput` →
+/// `bionjHistoryFromAlignedMSA`).  ALIGNED input rows (rectangular, incl. gaps) → encode → BioNJ warm-start
+/// (distances τ0=1.0 / 5 Newton iters / subs-only → BioNJ → Fitch presence) seeded with THIS run's model,
+/// wrapped as the initial [`ParsedTreeMsa`].  Reuses `initial_alignment_pipeline` with a presupplied aligned
+/// MSA + NO presupplied tree — its aligned branch is exactly `mf_build_guide`/`calib_bionj_history_data` (=
+/// TS `bionjHistoryFromAlignedMSA`) PLUS the BioNJ node_names (which `calib_bionj` drops).  UNALIGNED input ⇒
+/// the TS `{needs:'tree'}` error.  The flat A×A `q` is the run's substitution generator (= TS
+/// `params.sub.getRepresentativeDense()` for a single-class model); `model_indel` is the run's λ/μ/r (Some
+/// for a dense FILE / modelless `--alphabet`), else the built-in TKF92 defaults.
+pub(crate) fn build_treeless_bionj_parsed(
+    rows: &[(String, String)],
+    alphabet: &[String],
+    q: &[f64],
+    pi: &[f64],
+    model_indel: Option<(f64, f64, f64)>,
+    seed: u32,
+) -> evolmoves::io::ParsedTreeMsa {
+    use evolmoves::fsa::pair_selection::Strategy;
+    use evolmoves::fsa::pipeline::{
+        encode_with_gaps, initial_alignment_pipeline, Aligner, FsaModelParams, PipelineInput,
+    };
+    if rows.is_empty() {
+        die("tree-less input: no sequence rows found".to_string());
+    }
+    // ALIGNED precondition (TS `alignedInputToMSA` returns null ⇒ `{needs:'tree'}` on ragged input): every
+    // row must have the same (gap-inclusive) column count.
+    let cols_each: Vec<usize> = rows.iter().map(|(_, s)| s.chars().count()).collect();
+    let n_cols = cols_each[0];
+    if cols_each.iter().any(|&c| c != n_cols) {
+        die("tree-less input is NOT aligned (rows differ in length); run `evolmoves init` first to build an \
+             initial alignment + tree, then pass the result (with its `#=GF NH` tree) to `mcmc`"
+            .to_string());
+    }
+    // Encode each aligned row → residues + per-leaf column assignments (the presupplied MSA).
+    let mut sequences: Vec<Vec<u32>> = Vec::with_capacity(rows.len());
+    let mut col_assignments: Vec<Vec<u32>> = Vec::with_capacity(rows.len());
+    let names: Vec<String> = rows.iter().map(|(n, _)| n.clone()).collect();
+    for (name, s) in rows {
+        let (residues, col_map) = encode_with_gaps(s, alphabet)
+            .unwrap_or_else(|e| die(format!("tree-less input: encode row {name}: {e}")));
+        sequences.push(residues);
+        col_assignments.push(col_map);
+    }
+    // Reshape the flat A×A generator → row-major Vec<Vec<f64>> for the distance step.
+    let a = pi.len();
+    let qsub: Vec<Vec<f64>> = (0..a).map(|i| q[i * a..(i + 1) * a].to_vec()).collect();
+    // Indel rates for the BioNJ distance (TS `warmModel` = `params.indel`): the resolved model's rates for a
+    // dense FILE / modelless path, else the built-in TKF92 defaults (λ=0.05, μ=0.06, r=0.4).
+    let (lambda, mu, r) = model_indel.unwrap_or((0.05, 0.06, 0.4));
+    let input = PipelineInput {
+        sequences: &sequences,
+        names: &names,
+        params: FsaModelParams { lambda, mu, r, qsub, pi: pi.to_vec() },
+        presup_msa: Some((col_assignments, n_cols as u32)),
+        presup_tree: None,
+        // `mf_build_guide` / `bionjHistoryFromAlignedMSA` defaults (the aligned branch reads ONLY these two).
+        tau_init: 1.0,
+        n_newton_iters: 5,
+        // Step A (the aligner) is SKIPPED for a presupplied MSA ⇒ these are inert; harmless defaults.
+        posterior_threshold: 0.0,
+        pair_strategy: Strategy::Auto,
+        aligner: Aligner::ViterbiSl,
+        gap_factor: 1.0,
+        top_k_factor: None,
+        match_prob_threshold: None,
+        seed,
+    };
+    let out = initial_alignment_pipeline(&input);
+    evolmoves::io::ParsedTreeMsa { history: out.history, node_names: out.names }
+}
+
+/// The seed extracted from a C-mixture profile model file (LG+C-style, e.g. lg-c10.json) for the native
+/// `--sample-cmixture` path — the port of TS `mixtureParamsFromRateMatrix` over a loaded BlockyRateMatrix.
+pub(crate) struct CMixtureLoaded {
+    pub(crate) alphabet: Vec<String>,       // single-char tokens from the top-level `alphabet` string
+    pub(crate) a: usize,                    // alphabet size
+    pub(crate) weights: Vec<f64>,           // per-class mixture weights (as given; sum ≈ 1)
+    pub(crate) frequencies: Vec<Vec<f64>>,  // C × A per-class equilibria = each class's `rootprob` (= gtrParams freq)
+    pub(crate) exchangeabilities: Vec<f64>, // SHARED ρ = class-0's extracted exchangeabilities (canonical, TS convention)
+}
+
+/// Load a C-mixture model (`{alphabet, mixture: [{weight, rootprob, subrate}]}`) → the CMixture wire seed.
+/// Mirrors TS `mixtureParamsFromRateMatrix`: per-class frequency = that class's `rootprob` (what the loaded
+/// dense's eqm is, = gtrParamsFromRateMatrix(classDense).frequencies), and the SHARED exchangeabilities =
+/// class-0's `gtr_params_from_rate_matrix(Q_0, π_0).0` (off-diagonal-only ⇒ the diagonal convention is
+/// irrelevant).  Any-alphabet single-char model (the lg-c10..c60 fixtures use a 20-aa lowercase string).
+pub(crate) fn load_cmixture_model_file(path: &str) -> Result<CMixtureLoaded, String> {
+    #[derive(serde::Deserialize)]
+    struct Comp {
+        weight: f64,
+        rootprob: std::collections::HashMap<String, f64>,
+        subrate: std::collections::HashMap<String, std::collections::HashMap<String, f64>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct MixJson {
+        alphabet: String,
+        mixture: Vec<Comp>,
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("read model {path}: {e}"))?;
+    let m: MixJson = serde_json::from_str(&text).map_err(|e| format!("parse C-mixture model {path}: {e}"))?;
+    let alph: Vec<String> = m.alphabet.chars().map(|c| c.to_string()).collect();
+    let a = alph.len();
+    if m.mixture.is_empty() {
+        return Err(format!("C-mixture model {path}: empty `mixture`"));
+    }
+    let get = |h: &std::collections::HashMap<String, f64>, k: &str, what: &str| -> Result<f64, String> {
+        h.get(k).copied().ok_or_else(|| format!("C-mixture model {path}: {what} missing symbol '{k}'"))
+    };
+    let mut weights = Vec::with_capacity(m.mixture.len());
+    let mut frequencies: Vec<Vec<f64>> = Vec::with_capacity(m.mixture.len());
+    for comp in &m.mixture {
+        weights.push(comp.weight);
+        let pi_c: Vec<f64> = alph.iter().map(|s| get(&comp.rootprob, s, "rootprob")).collect::<Result<_, _>>()?;
+        frequencies.push(pi_c);
+    }
+    // Shared exchangeabilities from class 0: build Q_0 off-diagonals from `subrate` (row-major A×A; the
+    // diagonal is irrelevant to the exch extraction) and run the GTR parameteriser.
+    let c0 = &m.mixture[0];
+    let mut q0 = vec![0.0f64; a * a];
+    for (i, ri) in alph.iter().enumerate() {
+        if let Some(row) = c0.subrate.get(ri) {
+            for (j, cj) in alph.iter().enumerate() {
+                if i != j {
+                    q0[i * a + j] = *row.get(cj).unwrap_or(&0.0);
+                }
+            }
+        }
+    }
+    let (exchangeabilities, _freq0) = gtr_params_from_rate_matrix(&q0, &frequencies[0]);
+    Ok(CMixtureLoaded { alphabet: alph, a, weights, frequencies, exchangeabilities })
+}
+
+/// Load a codon model JSON (`{alphabet:[61], rootprob:{codon→f64}, ...}`, e.g. ECMrest) → (alphabet,
+/// placeholder-Q, equilibrium freqs).  The alphabet must be the 61 sense codons in STANDARD_CODON_ORDER
+/// (the native GY94 scope — a reordering codon model would need the freqs re-indexed); the returned Q is a
+/// zero placeholder (GY94 overrides the resident Q from ω/κ/freqs, so it is never scored — main.rs refuses a
+/// codon model without a codon factor so the placeholder never reaches a real run).
+pub(crate) fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
+    #[derive(serde::Deserialize)]
+    struct CodonModelJson {
+        alphabet: Vec<String>,
+        rootprob: std::collections::HashMap<String, f64>,
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("read model {path}: {e}"))?;
+    let m: CodonModelJson = serde_json::from_str(&text).map_err(|e| format!("parse model {path}: {e}"))?;
+    let std_order = evolmoves::models::codon::STANDARD_CODON_ORDER;
+    if m.alphabet.len() != std_order.len() {
+        return Err(format!("codon model {path}: expected {} codons, got {}", std_order.len(), m.alphabet.len()));
+    }
+    for (i, c) in m.alphabet.iter().enumerate() {
+        if c != std_order[i] {
+            return Err(format!(
+                "codon model {path}: alphabet[{i}]={c:?} ≠ STANDARD_CODON_ORDER[{i}]={:?} (native GY94 requires the KGH07/ECMrest codon order)",
+                std_order[i]
+            ));
+        }
+    }
+    let freqs: Vec<f64> = m
+        .alphabet
+        .iter()
+        .map(|c| m.rootprob.get(c).copied().ok_or_else(|| format!("codon model {path}: rootprob missing codon {c}")))
+        .collect::<Result<_, _>>()?;
+    let a = std_order.len();
+    Ok((m.alphabet, vec![0.0f64; a * a], freqs))
+}
+
+/// Port of `mutsel.ts nucFreqsFromCodonEqm`: marginalize the 61 codon eqm freqs (STANDARD_CODON_ORDER) to
+/// the 4 nucleotide freqs (ACGT = NUC_INDEX {A:0,C:1,G:2,T:3}) by position-counting.  Pure `+,/` ⇒
+/// IEEE-identical to TS.  The MutSel default `nuc_freqs` when `--mutsel-nuc-freqs` is absent.
+pub(crate) fn nuc_freqs_from_codon_eqm(codon_eqm: &[f64]) -> Vec<f64> {
+    let order = evolmoves::models::codon::STANDARD_CODON_ORDER;
+    let nuc_idx = |c: u8| -> usize {
+        match c {
+            b'A' => 0,
+            b'C' => 1,
+            b'G' => 2,
+            _ => 3, // 'T'
+        }
+    };
+    let mut counts = [0.0f64; 4];
+    let mut tot = 0.0f64;
+    for (i, codon) in order.iter().enumerate() {
+        let bytes = codon.as_bytes();
+        for &b in bytes.iter().take(3) {
+            counts[nuc_idx(b)] += codon_eqm[i];
+            tot += codon_eqm[i];
+        }
+    }
+    counts.iter().map(|&c| c / tot).collect()
+}
+
+/// Unit-rate-normalised JC69 (DNA): off-diagonal 1/3, diagonal −1 (rows sum to 0; mean rate 1 under
+/// uniform π); π = uniform 0.25.
+pub(crate) fn jc69_dna() -> (Vec<f64>, Vec<f64>) {
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    (q, vec![0.25f64; a])
+}

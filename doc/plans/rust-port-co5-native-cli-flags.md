@@ -66,13 +66,13 @@
 > Scope map from a read-only comprehension agent (2026-10-21, 31 tool-uses). **Premise correction:** the gap
 > is NOT `die()`-rejected "ported-but-unwired models" — EVERY `NativeRunConfig` model field (gtr/gy94/raser/
 > mutsel/site_omega/mutsel_sites/branch_omega/branch_site_omega/partition/cat/cmixture/indel_off/mixfrag/
-> mixdom/site_nu/tkfdp/trait/mode2) is ALREADY wired clap→wire→cfg in `rust/src/main.rs` (`cfg =
+> mixdom/site_nu/tkfdp/trait/mode2) is ALREADY wired clap→wire→cfg in `rust/src/bin/evolmoves/main.rs` (`cfg =
 > NativeRunConfig { … }` at main.rs:3355-3424). The die()s are genuine deferrals/validations (keep them).
 > The real remainder = **clap-NOT-DEFINED** flags (~113 TS `mcmc` flags still "unexpected argument" to native
 > `mcmc`), grouped by `doc/plans/rust-port-phase1-closeout.md:857-911` into slices S33/S37/S38/S39/S40/S41.
 
 ## The wiring template (every pure-wiring slice replicates `--gtr`)
-1. clap arg: `rust/src/main.rs:355-368` (`--gtr` + companions `--weight-gtr-exch/-freq`, `--gtr-block-size`, `--no-gtr-normalize`).
+1. clap arg: `rust/src/bin/evolmoves/main.rs:355-368` (`--gtr` + companions `--weight-gtr-exch/-freq`, `--gtr-block-size`, `--no-gtr-normalize`).
 2. read flag → build the `*Wire` (seed from the model Q, NO rng draw; hardcode the TS-default clamps not on the CLI — e.g. GTR `freq_k:4, freq_s:80, a_pi/a_rho/b_rho:1`): main.rs:2345-2354.
 3. populate the `NativeRunConfig` field: main.rs:3378 (`gtr: gtr_wire`); consumed `engine.rs:26368`.
 Per-family authoritative map: `doc/findings/rust-port-native-cli-config-assembly-map-2026-10-15.md` (GTR template §75-91 — dated, but the flag→wire→init→exclusivity→gate maps are current).

@@ -90,7 +90,7 @@ required-features = ["gpu"]
 # Native CLI binary — only built with `--features cli` (keeps the default lib / WASM builds clean).
 [[bin]]
 name = "evolmoves"
-path = "src/main.rs"
+path = "src/bin/evolmoves/main.rs"
 required-features = ["cli"]
 
 # Phase-2 engine-chain perf macro-bench (optimization-phase infra-prereq #5).  Run CPU-ISOLATED:

@@ -1,0 +1,96 @@
+//! `evolmoves marginal-likelihood`.
+//!
+//! Split out of the former monolithic native `main.rs` (pure code motion: the dispatch arm's body,
+//! verbatim, behind a `let`-else that destructures the same `Cmd` pattern).
+
+#[allow(unused_imports)]
+use crate::*;
+
+pub(crate) fn run(cmd: Cmd) {
+    let Cmd::MarginalLikelihood {
+        input, model, mcmc_k, mcmc_alpha, iters_per_rung, burnin_per_rung, thinning, seed,
+        bootstrap, bootstrap_seed, bl_prior_rate, weight_scale, weight_branch, sample_indel, gamma, invariable, quiet,
+    } = cmd else { unreachable!() };
+    use evolmoves::analysis::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
+    if !(bl_prior_rate > 0.0) { die("marginal-likelihood: --bl-prior-rate must be > 0 (a proper β=0 chain)".into()); }
+    if mcmc_k < 1 { die("marginal-likelihood: --mcmc-k must be >= 1".into()); }
+    let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
+    let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
+    // loadModel: a dense model file supplies its own λ/μ/r; else the built-in defaults (0.05/0.06/0.4).
+    let (alphabet, q, pi, model_indel) = resolve_model_with_rates(&model).unwrap_or_else(|e| die(e));
+    let lam = model_indel.map(|x| x.0).unwrap_or(0.05);
+    let muv = model_indel.map(|x| x.1).unwrap_or(0.06);
+    let rv = model_indel.map(|x| x.2).unwrap_or(0.4);
+    let mut parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
+    // marginal-likelihood is always Mode-1 ⇒ suppress degree-2 nodes exactly as TS (before reject),
+    // matching `assembleInitialHistory` so the stepping-stone chains start from the TS initial history.
+    parsed.history = evolmoves::engine::suppress_degree2_nodes(&parsed.history);
+    {
+        let tree_set: evolmoves::tree::Tree = parsed.history.edges.iter()
+            .map(|e| evolmoves::tree::make_branch_key(e[0], e[1]))
+            .collect();
+        evolmoves::io::reject_multifurcating(&tree_set, &parsed.node_names).unwrap_or_else(|e| die(e));
+    }
+    // F4.4 stepping-stone (TS `runSteppingStone`): K+1 β-tempered rungs via run_mcmc_native
+    // (= engine_move_chain, bit-identical to runMCMC per rung), β = betaLadder(K, α)[k],
+    // seed = seed + k·1000003, n = burnIn + iters.  Per-rung UNTEMPERED logL: β>0 ⇒ the recorded
+    // β·LL thinned series ÷ β (1/β FIRST — the TS op order); β=0 ⇒ the untempered thinned series
+    // (= TS's `makeTKFLogLikelihood` re-eval on the sampled history).  Then the estimator + bootstrap.
+    let betas = beta_ladder(mcmc_k, mcmc_alpha);
+    let boot_seed = bootstrap_seed.unwrap_or(seed.wrapping_add(0x12345));
+    let indel_h = if sample_indel { 1.0 / lam } else { 0.0 };
+    let (w_ik, w_ir, w_irr) = if sample_indel { (1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0) };
+    let has_gamma = gamma >= 2;
+    let mut per_rung: Vec<Vec<f64>> = Vec::with_capacity(betas.len());
+    for (k, &beta) in betas.iter().enumerate() {
+        let cfg = NativeRunConfig {
+            lambda: lam, mu: muv, r: rv,
+            seed: seed.wrapping_add((k as u32).wrapping_mul(1_000_003)),
+            n: burnin_per_rung + iters_per_rung,
+            w_tree_scale: weight_scale, w_branch_slide: weight_branch,
+            bl_prior_rate, beta_power: beta,
+            indel_prior_h: indel_h, w_indel_kappa: w_ik, w_indel_rate: w_ir, w_indel_r: w_irr,
+            has_gamma, gamma_k: gamma, w_gamma_alpha: if has_gamma { 1.0 } else { 0.0 },
+            gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
+            has_invariable: invariable, w_pinv: if invariable { 1.0 } else { 0.0 },
+            p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
+            record_trace: true, thinning, burn_in: burnin_per_rung,
+            alphabet: alphabet.clone(),
+            // S30/S31/S35 footgun fields — derive-Default gives type-zeros (scale_bound 0 ⇒ treeScale
+            // dead; caps 0 ⇒ reject everything; band_width 0 ⇒ NaN), so set to the serde defaults
+            // (= the pre-wiring run_mcmc_native hardcodes).  This chain runs treeScale/branchSlide.
+            band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+            scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+            pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
+            w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+            bmtr_realign: true, bmtr_beta: 0.1,
+            ..Default::default()
+        };
+        let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
+        let rung = if beta > 0.0 {
+            let inv = 1.0 / beta;
+            out.log_likelihood_thinned.iter().map(|&v| v * inv).collect::<Vec<f64>>()
+        } else {
+            out.log_likelihood_untempered_thinned.clone()
+        };
+        if !quiet {
+            eprintln!("  rung {k}/{mcmc_k}: β={beta:.6} samples={}", rung.len());
+        }
+        per_rung.push(rung);
+    }
+    let (log_ml, log_increments) = stepping_stone_estimator(&per_rung, &betas);
+    let log_se = if bootstrap >= 2 {
+        stepping_stone_bootstrap_se(&per_rung, &betas, bootstrap, boot_seed)
+    } else {
+        f64::NAN
+    };
+    if !quiet {
+        eprintln!("marginal-likelihood: log p(D) = {log_ml:.6} ± {log_se:.6}  (K={mcmc_k}, α={mcmc_alpha}, model={model})");
+    }
+    println!("{}", serde_json::to_string(&serde_json::json!({
+        "logMarginalLikelihood": log_ml,
+        "logSE": log_se,
+        "logIncrements": log_increments,
+        "betas": betas,
+    })).unwrap_or_default());
+}

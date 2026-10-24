@@ -370,7 +370,7 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
 - **Phase 0 — minimal reachable binary — ✅ SHIPPED (2026-10-15, M0 reached).** N1 `parse_tree_and_msa`
   (`rust/src/io/mod.rs`, Stockholm+tree → `HistoryData`; content-identical to TS, `engine-io-parity` N1 3/3,
   commit `03b07663`) → N2 `history_to_stockholm` (`rust/src/engine.rs`; byte-identical to TS, N2 3/3,
-  `360b9fa7`) → N3 the native binary (`rust/src/main.rs` + `[[bin]] evolmoves` behind the `cli` feature +
+  `360b9fa7`) → N3 the native binary (`rust/src/bin/evolmoves/main.rs` + `[[bin]] evolmoves` behind the `cli` feature +
   clap; `parse_stockholm_min` reader + `run_mcmc_minimal` [base-TKF92/Mode-1/JC69-DNA, the full base move
   set] + `final_history`/`to_history_data` extraction). **`evolmoves mcmc --input x.sto --iterations N
   --seed S -o out.sto` runs a real chain natively** and its output is byte-for-byte identical to the same
