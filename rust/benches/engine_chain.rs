@@ -81,7 +81,7 @@ fn balanced_history(n_leaves: u32, len: usize, a: u32, q: Vec<f64>, pi: Vec<f64>
 
 /// Protein generator from the built-in LG matrix (A=20) — the P2 wins are protein-dominated.
 fn lg_protein() -> (Vec<f64>, Vec<f64>) {
-    let (q, pi) = evolmoves::protein_matrices::built_in_matrix("lg").expect("built-in LG matrix");
+    let (q, pi) = evolmoves::models::protein_matrices::built_in_matrix("lg").expect("built-in LG matrix");
     (q, pi)
 }
 

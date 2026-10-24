@@ -1,6 +1,6 @@
 /**
  * N6: the native `mcmc` composition reject matches the TS mcmc CLI (checkFactorExclusivity +
- * selectTreePrior two-prior + findDeclaredOptsConflict), descriptor-driven (rust/src/validate_composition.rs),
+ * selectTreePrior two-prior + findDeclaredOptsConflict), descriptor-driven (rust/src/cli/validate_composition.rs),
  * with byte-identical message CONTENT.  Both tiers exit 1 + emit the same phrase on an invalid plugin
  * composition; both accept a valid one.  (The `Error:`-vs-`evolmoves:` CLI prefix differs by tier — the
  * assertions use `.toContain` on the core phrase, matching the other native-cli error-contract gates.)

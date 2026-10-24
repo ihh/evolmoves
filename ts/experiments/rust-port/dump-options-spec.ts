@@ -1,6 +1,6 @@
 /**
  * N5 options-spec dump: serialize OPTION_SPECS (the parseOptions-relevant fields) → a committed
- * JSON the Rust native binary embeds (rust/src/options_spec_data.json), so the ~hundreds of option
+ * JSON the Rust native binary embeds (rust/src/cli/options_spec_data.json), so the ~hundreds of option
  * defaults/kinds/choices are EXTRACTED, not hand-transcribed (a byte-identity hazard).  `parseArg`
  * (a function, non-serializable) is DROPPED — it is a commander argParser at registration, NOT part
  * of `parseOptions`/`coerceOption` (which are kind/choices/default-driven).  The drift-guard test
@@ -22,7 +22,7 @@ export function serializableSpecs(): unknown[] {
 
 // Run the write ONLY when invoked directly (not when the drift-guard test imports serializableSpecs).
 if (process.argv[1] && process.argv[1].includes('dump-options-spec')) {
-  const out = path.resolve(process.cwd(), 'rust/src/options_spec_data.json');
+  const out = path.resolve(process.cwd(), 'rust/src/cli/options_spec_data.json');
   fs.writeFileSync(out, JSON.stringify(serializableSpecs(), null, 0) + '\n');
   process.stderr.write(`Wrote ${OPTION_SPECS.length} option specs to ${out}\n`);
 }

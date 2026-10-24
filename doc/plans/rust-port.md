@@ -707,7 +707,7 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
 - **[+Γ / +I+G likelihood, increment 2a] discretised-Γ rate-MIXTURE Felsenstein SHIPPED byte-identical
   2026-09-25.** Reuses 1a's `build_felsenstein_params_mixture` with `K` `Scaled(r_k·invScale)` blocks
   (+ optional leading `Invariant(p_inv)` block for +I+G); the ONLY net-new piece is the special functions
-  — `rust/src/gamma.rs` = bit-faithful ports of `ts/substmodels/gamma.ts` (`log_gamma` Lanczos g=7 with
+  — `rust/src/numerics/gamma.rs` = bit-faithful ports of `ts/substmodels/gamma.ts` (`log_gamma` Lanczos g=7 with
   the z<0.5 reflection, `reg_lower_inc_gamma` NR §6.2 `gammp` [series x<a+1 / Lentz CF x≥a+1], its inverse
   by geometric-bracket + 80-iter bisection, `yang_gamma_rates(K,α)` = equal-area median quantiles of
   Γ(α,1/α) renormalised to mean 1). `engine_log_sub_gamma(h,q,pi,α,K,p_inv)` assembles the blocks
@@ -751,7 +751,7 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   (freq default, then exch).
 - **[GTR foundation] the three net-new numeric pieces of the Holmes-Rubin GTR block-Gibbs move —
   byte-identical vs TS 2026-09-25.** De-risking the move BEFORE wiring it (the +I/+Γ likelihood
-  pattern): `rust/src/block_gibbs.rs` ports `ts/substmodels/{gtr,block-gibbs}.ts` — `build_gtr_q`
+  pattern): `rust/src/kernels/block_gibbs.rs` ports `ts/substmodels/{gtr,block-gibbs}.ts` — `build_gtr_q`
   (the GTR generator from exch+freq, `Q_ij=exch·π_j`, meanRate normalise, neg-diagonal — port of
   `ts/tkf.ts buildGtrRateMatrix`), the TWO distinct Marsaglia-Tsang samplers (`sample_gamma_dirichlet`,
   scale=1 CLAMPED, for `sample_dirichlet` [the FREQ move]; `sample_gamma_block`, rate UNCLAMPED, for the
@@ -1314,7 +1314,7 @@ each have too few consumers to justify speculative generality. The per-arm runMC
 Rust==TS parity gate (the existing `_stat_db_*` are TS-correctness gates, not Rust-parity).
 
 ### ★ FIRST CHUNK — GY94-M0 (Goldman-Yang codon) + the SubstitutionFactor seam + codon tables — SHIPPED (2026-09-28, commit 40963eb0)
-`rust/src/codon.rs` (61 codons KGH07 + genetic code + single-nt connectivity + `build_gy94_rate_matrix`,
+`rust/src/models/codon.rs` (61 codons KGH07 + genetic code + single-nt connectivity + `build_gy94_rate_matrix`,
 reversible/unit-rate, 3 cargo tests) + `engine.rs` `Gy94Model` (q derived from ω/κ rebuilt on accept, pi
 fixed) + ω/κ multiplicative log-slides as TERM ops (σ round-tripped via detm ⇒ matches TS
 `ScalarLogSlideOperator`). Gates (`engine-logsub-parity`): gy94-matrix / gy94-basic (N=120>iter-99) /

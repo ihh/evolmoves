@@ -4,13 +4,13 @@
 //! match emission generalises the sequence pair HMM: `emitM(cX,cY)=Σ_a π_a e^{cX[a]}(Σ_b P_ab e^{cY[b]})`.
 //!
 //! Byte-identity: every `logSumExp`/`lse2` routes through the proven-matching `pair_fb::{lse_arr,lse_2}`
-//! (fsa_parity-gated == TS `mathutil.logSumExp`/`lse2`); exp/log via `crate::detm::DetMath` (fdlibm ==
+//! (fsa_parity-gated == TS `mathutil.logSumExp`/`lse2`); exp/log via `crate::numerics::detm::DetMath` (fdlibm ==
 //! TS `Util.exp`/`Util.log`).  The FB/Viterbi cell order, the W-emission `-40` threshold, and the
 //! Viterbi `v > bv` first-max tie-break reproduce the TS loops exactly.
 
-use crate::detm::DetMath;
+use crate::numerics::detm::DetMath;
 use crate::fsa::pair_fb::{lse_2, lse_arr, PairHMMParams};
-use crate::math::Real;
+use crate::numerics::math::Real;
 
 const NEG: Real = Real::NEG_INFINITY;
 const S: usize = 0;

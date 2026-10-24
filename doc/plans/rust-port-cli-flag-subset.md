@@ -160,8 +160,8 @@ CLI default** (the default selects the engine's existing hardcoded behavior).
 
 ## §X1 implementation plan (from the scoping workflow `wf_f6525bf9-8d2`)
 The enveloped forward + banded-envelope builder ALREADY exist in the crate
-(`rust/src/smide_probspace.rs:387 build_probspace_forward_matrix_enveloped`,
-`rust/src/envelope.rs:144 make_alignment_banded_envelope` — mirrors `ts/envelope.ts` AlignmentBandedEnvelope
+(`rust/src/kernels/smide_probspace.rs:387 build_probspace_forward_matrix_enveloped`,
+`rust/src/kernels/envelope.rs:144 make_alignment_banded_envelope` — mirrors `ts/envelope.ts` AlignmentBandedEnvelope
 incl. the connectivity overrides); used today only by standalone wasm exports, never the engine chain. The
 whole port = route them into the chain + supply the guide pair.
 

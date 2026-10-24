@@ -360,7 +360,7 @@ pub(crate) fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                         return f64::NEG_INFINITY;
                     }
                 }
-                let op = crate::block_gibbs::log_dirichlet_density(&pi, &vec![m2.bdmm_origin_freq_alpha; k]);
+                let op = crate::kernels::block_gibbs::log_dirichlet_density(&pi, &vec![m2.bdmm_origin_freq_alpha; k]);
                 if !op.is_finite() {
                     return f64::NEG_INFINITY;
                 }

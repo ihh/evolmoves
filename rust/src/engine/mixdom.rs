@@ -7,7 +7,7 @@ use crate::engine::*;
 
 // ============================================================================
 // MixDom — the generalised Phylo-HMM O(L²) partition Forward (§A0, `\secref{mixdom}`).  Owns BOTH
-// likelihood factors.  The pure DP is `crate::mixdom::mixdom_forward_log_z`; this builds the precompute
+// likelihood factors.  The pure DP is `crate::models::mixdom::mixdom_forward_log_z`; this builds the precompute
 // (per-domain Felsenstein U + per-branch TKF91 conditional matrices + per-column TKF types), mirroring
 // TS `mixdomPrecompute`, from a History, then calls the DP.  SLICE 1 = the fixed-param forward value.
 // ============================================================================
@@ -96,7 +96,7 @@ pub(crate) fn mixdom_root_singlet_log(ins: f64, del: f64) -> [[f64; 5]; 5] {
 
 /// MixDom partition Forward `log P(MSA|tree,params)` over the engine's BuildMSA column order — the
 /// engine port of TS `mixdomForwardLogZ`.  Builds the precompute (mirroring `mixdomPrecompute`) then
-/// calls the pure DP `crate::mixdom::mixdom_forward_log_z`.  Owns BOTH factors (the joint on
+/// calls the pure DP `crate::models::mixdom::mixdom_forward_log_z`.  Owns BOTH factors (the joint on
 /// substitution-felsenstein, 0 on indel).  Branch iteration is CANONICAL (ascending BranchKey) — the
 /// branch-sum-order landmine; TS `mixdomPrecompute` is canonicalized to match.
 pub(crate) fn mixdom_forward_logz(h: &History, p: &MixDomParamsR, table: &ObsTable) -> f64 {
@@ -111,7 +111,7 @@ pub(crate) fn mixdom_forward_logz(h: &History, p: &MixDomParamsR, table: &ObsTab
 }
 
 /// The flat MixDom precompute (`MixDomDPInputs`) over an explicit column order — the inputs the pure DP
-/// ([`crate::mixdom::mixdom_forward_log_z`] / [`crate::mixdom::mixdom_segment_posteriors`]) consumes.
+/// ([`crate::models::mixdom::mixdom_forward_log_z`] / [`crate::models::mixdom::mixdom_segment_posteriors`]) consumes.
 pub(crate) struct MixDomPrecomp {
     pub(crate) l: usize,
     pub(crate) ndom: usize,
@@ -203,7 +203,7 @@ pub(crate) fn mixdom_precompute_for_columns(
     for d in 0..ndom {
         let dom = &p.domains[d];
         // logU: per-column Felsenstein column log-prob under this domain's RAW Q (root = canonical = TS max).
-        let q = crate::block_gibbs::build_gtr_q(&dom.exch, &dom.freq, false);
+        let q = crate::kernels::block_gibbs::build_gtr_q(&dom.exch, &dom.freq, false);
         let (fparams, branch_mats) = build_felsenstein_params(h, root, &q, &dom.freq, table);
         let mut scratch = FelsensteinProbspaceScratch::new(fparams.n_nodes, a);
         for (j, col) in msa.iter().enumerate() {
@@ -224,7 +224,7 @@ pub(crate) fn mixdom_precompute_for_columns(
         // logBreal (per-branch TKF91 conditional at the branch length, r=0).
         for (r, &k) in keys.iter().enumerate() {
             let t = *h.branch_length.get(&k).unwrap_or(&0.0);
-            let cm = crate::tkf92::tkf91_cond_log_transition(dom.ins_rate, dom.del_rate, t);
+            let cm = crate::kernels::tkf92::tkf91_cond_log_transition(dom.ins_rate, dom.del_rate, t);
             for (from, crow) in cm.iter().enumerate() {
                 for (to, &v) in crow.iter().enumerate() {
                     log_breal[((r * ndom + d) * 5 + from) * 5 + to] = v;
@@ -268,14 +268,14 @@ pub(crate) fn mixdom_forward_logz_for_columns(
     table: &ObsTable,
 ) -> f64 {
     let pc = mixdom_precompute_for_columns(h, p, msa, root, dir, table);
-    crate::mixdom::mixdom_forward_log_z(
+    crate::models::mixdom::mixdom_forward_log_z(
         pc.l, pc.ndom, pc.nb, pc.f, &pc.log_u, &pc.log_breal, &pc.log_broot, &pc.log_ext, &pc.log_notext,
         &pc.log_frag, &pc.type_real, &pc.type_root, &pc.profile_id, &pc.log_v, pc.log_kappa, pc.log_1m_kappa,
     )
 }
 
 /// MixDom segmentation forward-backward over an explicit column order (the training E-step's
-/// responsibilities γ + E[D] + E[n^dom] + logZ) — precompute + [`crate::mixdom::mixdom_segment_posteriors`].
+/// responsibilities γ + E[D] + E[n^dom] + logZ) — precompute + [`crate::models::mixdom::mixdom_segment_posteriors`].
 pub(crate) fn mixdom_segment_posteriors_for_columns(
     h: &History,
     p: &MixDomParamsR,
@@ -283,9 +283,9 @@ pub(crate) fn mixdom_segment_posteriors_for_columns(
     root: Node,
     dir: &Directed,
     table: &ObsTable,
-) -> crate::mixdom::MixDomSegPost {
+) -> crate::models::mixdom::MixDomSegPost {
     let pc = mixdom_precompute_for_columns(h, p, msa, root, dir, table);
-    crate::mixdom::mixdom_segment_posteriors(
+    crate::models::mixdom::mixdom_segment_posteriors(
         pc.l, pc.ndom, pc.nb, pc.f, &pc.log_u, &pc.log_breal, &pc.log_broot, &pc.log_ext, &pc.log_notext,
         &pc.log_frag, &pc.type_real, &pc.type_root, &pc.profile_id, &pc.log_v, pc.log_kappa, pc.log_1m_kappa,
     )
@@ -610,7 +610,7 @@ pub fn mixdom_segment_posteriors_ordered_from_data(
     p: &MixDomParamsR,
     psi_rows: &[(Node, Node, Vec<u8>)],
     leaf_names: &[(Node, String)],
-) -> crate::mixdom::MixDomSegPost {
+) -> crate::models::mixdom::MixDomSegPost {
     let h = History::from_data(d);
     let psi: FxHashMap<BranchKey, Vec<u8>> =
         psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
@@ -632,9 +632,9 @@ pub(crate) fn mixdom_estep_core(
     psi: &FxHashMap<BranchKey, Vec<u8>>,
     leaf_names: &FxHashMap<Node, String>,
     table: &ObsTable,
-) -> (Vec<crate::holmes_rubin::HrResult>, Vec<f64>, f64, Vec<f64>) {
+) -> (Vec<crate::kernels::holmes_rubin::HrResult>, Vec<f64>, f64, Vec<f64>) {
     let a = p.a;
-    let domain_q: Vec<Vec<f64>> = p.domains.iter().map(|dom| crate::block_gibbs::build_gtr_q(&dom.exch, &dom.freq, false)).collect();
+    let domain_q: Vec<Vec<f64>> = p.domains.iter().map(|dom| crate::kernels::block_gibbs::build_gtr_q(&dom.exch, &dom.freq, false)).collect();
     let domain_pi: Vec<Vec<f64>> = p.domains.iter().map(|dom| dom.freq.clone()).collect();
     let root_c = canonical_root(&h.tree);
     let dir_c = directed_topology(&h.tree, root_c);
@@ -675,7 +675,7 @@ pub(crate) fn mixdom_estep_core(
         }
         res_offsets.push(res_nodes.len() as u32);
     }
-    let (per_domain, domain_mass) = crate::holmes_rubin::holmes_rubin_mixdom_estep(
+    let (per_domain, domain_mass) = crate::kernels::holmes_rubin::holmes_rubin_mixdom_estep(
         a, &domain_q, &domain_pi, &sp.gamma, cols.len(), n_nodes, &parent_of, &branch_len, &col_offsets,
         &col_nodes, &res_offsets, &res_nodes, &res_obs,
     );
@@ -701,15 +701,15 @@ pub(crate) fn mixdom_param_prior(md: &MixDomResident) -> f64 {
             return f64::NEG_INFINITY;
         }
         lp += md.h.dln() - md.h * lam + lam.dln() - 2.0 * mu.dln();
-        lp += crate::block_gibbs::log_dirichlet_density(&dom.freq, &freq_alpha);
+        lp += crate::kernels::block_gibbs::log_dirichlet_density(&dom.freq, &freq_alpha);
     }
     for dom in &p.domains {
         for &s in &dom.exch {
-            lp += crate::block_gibbs::log_gamma_pdf(s, md.a_s, md.b_s);
+            lp += crate::kernels::block_gibbs::log_gamma_pdf(s, md.a_s, md.b_s);
         }
     }
-    lp += crate::block_gibbs::log_dirichlet_density(&p.dom_dist, &nu_alpha);
-    lp += crate::block_gibbs::log_beta_pdf(p.kappa_main, md.a_kap, md.b_kap);
+    lp += crate::kernels::block_gibbs::log_dirichlet_density(&p.dom_dist, &nu_alpha);
+    lp += crate::kernels::block_gibbs::log_beta_pdf(p.kappa_main, md.a_kap, md.b_kap);
     lp
 }
 
@@ -726,7 +726,7 @@ pub fn mixdom_estep_ordered_from_data(
     p: &MixDomParamsR,
     psi_rows: &[(Node, Node, Vec<u8>)],
     leaf_names: &[(Node, String)],
-) -> (Vec<crate::holmes_rubin::HrResult>, Vec<f64>) {
+) -> (Vec<crate::kernels::holmes_rubin::HrResult>, Vec<f64>) {
     let h = History::from_data(d);
     let psi: FxHashMap<BranchKey, Vec<u8>> =
         psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();

@@ -4,7 +4,7 @@
  * Chains two kernels on the GPU:
  *   1. `triad_transfer_build.wgsl` — per-position 13×13 log triad transition
  *      matrices from (ellY_p, ellZ_p) + TKF92 params (the f32 port of
- *      rust/src/tkf92.rs / ts/tkf.ts TriadHMM).
+ *      rust/src/kernels/tkf92.rs / ts/tkf.ts TriadHMM).
  *   2. `triad_prefix_scan.wgsl` — inclusive log-semiring prefix product
  *      composed[p] = M_0 ⊗ … ⊗ M_p (Hillis-Steele, double-buffered).
  *

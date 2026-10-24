@@ -6,8 +6,8 @@
 //! probabilities un-divided makes the expected match-emission counts W
 //! convenient to read off.
 
-use crate::detm::DetMath;
-use crate::math::{Real, NEG_INF};
+use crate::numerics::detm::DetMath;
+use crate::numerics::math::{Real, NEG_INF};
 use crate::fsa::{S, M, I, D, E};
 use crate::fsa::derivatives::{chi_and_derivs, expm_q_tau};
 

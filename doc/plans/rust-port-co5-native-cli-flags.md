@@ -91,8 +91,8 @@ Per-family authoritative map: `doc/findings/rust-port-native-cli-config-assembly
 
 ### OMITTED FROM THE PORT (Ian, repeated) — do NOT port or wire
 - **S33 dynfield** (~26 flags): the cap>2 dynamic-latent-field column clustering (`--sample-dynfield`,
-  LF-*, `rust/src/dynfield.rs`) is **DROPPED from the port entirely** — not a gap, not deferred, not
-  engine-work-first. `rust/src/dynfield.rs`'s non-integration into engine.rs is INTENDED. [[port-omits-dynfield]].
+  LF-*, `rust/src/models/dynfield.rs`) is **DROPPED from the port entirely** — not a gap, not deferred, not
+  engine-work-first. `rust/src/models/dynfield.rs`'s non-integration into engine.rs is INTENDED. [[port-omits-dynfield]].
   (The cap-2 `--sample-tkfdp` Potts clustering IS ported — that is a different family.)
 
 ### Engine-work-FIRST (NOT pure wiring — flag the engine gap)

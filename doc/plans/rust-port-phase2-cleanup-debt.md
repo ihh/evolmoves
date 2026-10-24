@@ -115,7 +115,7 @@ did instead, why (which gate/golden it protects), and the files.
 ## 7–10. Minor / mechanism-level (lower cleanup value)
 
 - **7. MT19937 byte-compatible RNG + fresh 624-word per-move fork** — purely to match TS's rng stream
-  byte-for-byte; a native engine wants a cleaner RNG without per-move forking. `rust/src/rng.rs` + the ~8
+  byte-for-byte; a native engine wants a cleaner RNG without per-move forking. `rust/src/numerics/rng.rs` + the ~8
   per-move `MersenneTwister::new`/fork sites in `engine.rs`. Opt-plan item 26 (flag-day, changes-numerics).
 - **8. cmixture `getClassWeight` recomputed as `Σ_i w·π^(c)_i` (mult-first, i-order)** instead of raw
   `weights[c]` — ~1 ULP off otherwise; kept to match TS `BlockyRateMatrix.getClassWeight`. `engine.rs` `class_w` (~14803).

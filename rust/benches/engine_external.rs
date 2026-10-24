@@ -10,7 +10,7 @@
 //! (ExecMode::Audit), so it reflects the bit-identical engine.
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use evolmoves::engine::{run_mcmc_native, HistoryData, NativeRunConfig};
-use evolmoves::exec_mode::{set_mode, ExecMode};
+use evolmoves::numerics::exec_mode::{set_mode, ExecMode};
 use std::fs;
 use std::time::Duration;
 

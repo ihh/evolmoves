@@ -27,7 +27,7 @@ const S = 0, M = 1, I = 2, D = 3, E = 4;
 const NEG_INF = -Infinity;
 
 /** P(τ) = exp(Q·τ) via the SHARED scaling-&-squaring Padé-13 (`ts/timetree/expm.ts`
- *  `expmPade13` ⇄ `rust/src/matexp_pade.rs` `expm_pade13`, bit-identical across tiers — the
+ *  `expmPade13` ⇄ `rust/src/numerics/matexp_pade.rs` `expm_pade13`, bit-identical across tiers — the
  *  MASCO Inc-19 shared impl; was mathjs `math.expm`, a cross-tier reproducibility seam). */
 function expmQtau(Q: Real[][], tau: Real): Real[][] {
   return expmPade13(scaleMat(Q, tau));

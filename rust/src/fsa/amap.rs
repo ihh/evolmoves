@@ -8,7 +8,7 @@
 //!
 //! INVALID is a sentinel for "not joinable / same-sequence conflict".
 
-use crate::math::Real;
+use crate::numerics::math::Real;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;

@@ -470,7 +470,7 @@ impl MixtureCfg {
         let k = self.gamma_k.max(1);
         let inv_scale = if pv > 0.0 { 1.0 / (1.0 - pv) } else { 1.0 };
         let w = (1.0 - pv) / k as f64;
-        let rates = crate::gamma::yang_gamma_rates(k, self.gamma_alpha);
+        let rates = crate::numerics::gamma::yang_gamma_rates(k, self.gamma_alpha);
         let mut blocks: Vec<MixtureBlock> = Vec::with_capacity(k + 1);
         if pv > 0.0 {
             blocks.push(MixtureBlock { kind: RateBlockKind::Invariant, weight: pv });
@@ -521,7 +521,7 @@ pub(crate) fn choose_root_hr(t: &Tree) -> Node {
 /// `seqs`).  Returns the expected sufficient stats `{ti, root_occ, nij}` the GTR block conditionals read.
 pub(crate) fn engine_holmes_rubin_estep(
     h: &History, q: &[f64], pi: &[f64],
-) -> crate::holmes_rubin::HrResult {
+) -> crate::kernels::holmes_rubin::HrResult {
     let a = pi.len();
     let nodes = get_tree_nodes(&h.tree);
     let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
@@ -565,7 +565,7 @@ pub(crate) fn engine_holmes_rubin_estep(
         res_offsets.push(res_nodes.len() as u32);
     }
     let n_columns = msa.len();
-    crate::holmes_rubin::holmes_rubin_estep(
+    crate::kernels::holmes_rubin::holmes_rubin_estep(
         a, q, pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes, &res_offsets,
         &res_nodes, &res_obs, n_columns,
     )
@@ -593,7 +593,7 @@ pub(crate) fn equilibrium_rate(m: &[f64], pi: &[f64], a: usize) -> f64 {
 /// The GTR block-Gibbs E-step, mixture-gated: a trivial mixture uses the single-class
 /// [`engine_holmes_rubin_estep`] (byte-identical to the pre-mixture path); a +I/+Γ mixture uses the
 /// pooled [`engine_holmes_rubin_estep_gtrmix`] (`\secref{gtrmixgibbs}`).
-pub(crate) fn hr_estep_gated(h: &History, q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::holmes_rubin::HrResult {
+pub(crate) fn hr_estep_gated(h: &History, q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::kernels::holmes_rubin::HrResult {
     if mix.is_trivial() {
         engine_holmes_rubin_estep(h, q, pi)
     } else {
@@ -601,7 +601,7 @@ pub(crate) fn hr_estep_gated(h: &History, q: &[f64], pi: &[f64], mix: &MixtureCf
     }
 }
 
-pub(crate) fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::holmes_rubin::HrResult {
+pub(crate) fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::kernels::holmes_rubin::HrResult {
     let a = pi.len();
     let blocks = mix.blocks();
     let rate_base = equilibrium_rate(base_q, pi, a);
@@ -685,7 +685,7 @@ pub(crate) fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: 
     let n_columns = msa.len();
     // GTR × rate-mixture shares ONE π across rate classes ⇒ pass it per-class (bit-identical).
     let class_pi: Vec<Vec<f64>> = vec![pi.to_vec(); class_q.len()];
-    let (log_l, per_class, _class_mass) = crate::holmes_rubin::holmes_rubin_mixture_estep(
+    let (log_l, per_class, _class_mass) = crate::kernels::holmes_rubin::holmes_rubin_mixture_estep(
         a, &class_q, &class_w, &class_pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes,
         &res_offsets, &res_nodes, &res_obs, n_columns,
     );
@@ -703,7 +703,7 @@ pub(crate) fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: 
             }
         }
     }
-    crate::holmes_rubin::HrResult { log_l, ti, root_occ, nij }
+    crate::kernels::holmes_rubin::HrResult { log_l, ti, root_occ, nij }
 }
 
 /// WASM/test entry: the engine-side Holmes-Rubin E-step from a serialized History + generator, as

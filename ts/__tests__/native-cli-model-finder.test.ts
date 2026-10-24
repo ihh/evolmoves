@@ -63,7 +63,7 @@ const PROT = [
 // `math.expm` vs Rust nalgebra `.exp()` diverged ~1e-10 and could flip a BioNJ guide-tree
 // pair-selection near-tie (the model-finder guide reproducibility bug).  Both tiers now route the
 // distance matrix-exp through the SHARED Padé-13 (ts/timetree/expm.ts expmPade13 ⇄
-// rust/src/matexp_pade.rs expm_pade13) + a matched i-k-j emission matmul, so the subs-only guide
+// rust/src/numerics/matexp_pade.rs expm_pade13) + a matched i-k-j emission matmul, so the subs-only guide
 // distance is BIT-IDENTICAL on ANY input ⇒ the guide tree + table are byte-identical here too.
 const DNA_SAT = [
   '>A', 'ACGTACGTTTGGCCAATTCCGGATCGATCGATCGTACGTAGCATGCAT',

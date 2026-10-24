@@ -1,7 +1,7 @@
 /**
  * #171 — TS≡WASM parity for the Holmes-Rubin E-step.
  *
- * The Rust f64 port (`rust/src/holmes_rubin.rs`, exposed via
+ * The Rust f64 port (`rust/src/kernels/holmes_rubin.rs`, exposed via
  * `holmesRubinEStepAuto`) must reproduce the TS reference
  * (`holmesRubinEStep`) to f64 round-off on every output — logL, dwell times
  * `Ti`, root occupancy, and the expected-count matrix `Nij` — across both a

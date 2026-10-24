@@ -35,21 +35,21 @@
 //! Privacy: items are `pub(crate)` (or `pub` where they were already public); every submodule
 //! starts with `use crate::engine::*;` and this file glob re-exports them all.
 
-use crate::detm::DetMath;
-use crate::felsenstein::{column_log_profile_into, FelsensteinParams, FelsensteinScratch};
-use crate::felsenstein_probspace::{
+use crate::numerics::detm::DetMath;
+use crate::kernels::felsenstein::{column_log_profile_into, FelsensteinParams, FelsensteinScratch};
+use crate::kernels::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_prob_into,
     FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
-use crate::envelope::{make_alignment_banded_envelope, make_minimal_realign_band, Envelope, LocalAlignmentEnvelope, StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
-use crate::trace_diag::{mixed_adapt_scores, windowed_structure_ess, HistSig};
-use crate::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
-use crate::matexp::{ReversibleExp, reversible_exp_cached};
-use crate::rng::MersenneTwister;
-use crate::smide_probspace::{
+use crate::kernels::envelope::{make_alignment_banded_envelope, make_minimal_realign_band, Envelope, LocalAlignmentEnvelope, StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
+use crate::analysis::trace_diag::{mixed_adapt_scores, windowed_structure_ess, HistSig};
+use crate::numerics::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
+use crate::numerics::matexp::{ReversibleExp, reversible_exp_cached};
+use crate::numerics::rng::MersenneTwister;
+use crate::kernels::smide_probspace::{
     build_probspace_forward_matrix, build_probspace_forward_matrix_enveloped, ProbspaceForwardMatrix,
 };
-use crate::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob, tkf92_triad_log_transition};
+use crate::kernels::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob, tkf92_triad_log_transition};
 use crate::tree::{
     anc, canonical_root, degree, desc, directed_topology, get_tree_nodes, make_branch_key,
     parse_branch, postorder, BranchKey, Directed, Node, Tree,

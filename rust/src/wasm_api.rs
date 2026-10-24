@@ -12,23 +12,23 @@
 //! reusable Forward matrices) are added in a follow-on as the TS
 //! shim's caller API requires.
 
-use crate::detm::DetMath;
+use crate::numerics::detm::DetMath;
 use wasm_bindgen::prelude::*;
 
-use crate::envelope::{
+use crate::kernels::envelope::{
     make_alignment_banded_envelope, CoordEnvelope, Envelope, FullEnvelope, LocalAlignmentEnvelope,
     StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S,
 };
-use crate::felsenstein::FelsensteinParams;
+use crate::kernels::felsenstein::FelsensteinParams;
 // Rescaled probability-space column pruning — the production CPU kernel for ALL Felsenstein
 // batch/single column WASM exports (log→prob consolidation, doc/findings/probspace-conversion-2026-07-13.md).
 // Matches the log-space `column_log_prob` / `column_log_profile_into` to ~1e-12; the per-column
 // log-profile PSWM readout (`column_log_profile_probspace_into`) is now probability space too.
-use crate::felsenstein_probspace::{
+use crate::kernels::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_prob_into,
     FelsensteinProbspaceScratch, FelsensteinUpDownScratch, ProbspaceBranchMatrices,
 };
-use crate::felsenstein_paired::pair_column_log_prob;
+use crate::kernels::felsenstein_paired::pair_column_log_prob;
 use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior as FsaPairPost};
 use crate::fsa::bionj::bionj;
 use crate::fsa::distance::distances_from_msa;
@@ -40,17 +40,17 @@ use crate::fsa::pair_fb::{
 };
 use crate::fsa::pair_posteriors::pair_posteriors;
 use crate::fsa::viterbi::{pair_viterbi, pair_viterbi_linear_space};
-use crate::hmm::{LogProfile, LogTrans5};
-use crate::math::NEG_INF;
-use crate::matexp::ReversibleExp;
-use crate::smide::{
+use crate::kernels::hmm::{LogProfile, LogTrans5};
+use crate::numerics::math::NEG_INF;
+use crate::numerics::matexp::ReversibleExp;
+use crate::kernels::smide::{
     smide_forward_likelihood_linear_space, smide_forward_traceback_linear_space, SmideForwardMatrix,
 };
-use crate::smide_probspace::{
+use crate::kernels::smide_probspace::{
     build_probspace_forward_matrix, build_probspace_forward_matrix_enveloped,
     probspace_log_forward_linear, ProbspaceForwardMatrix,
 };
-use crate::smide_probspace_traceback::smide_probspace_forward_traceback_linear_space;
+use crate::kernels::smide_probspace_traceback::smide_probspace_forward_traceback_linear_space;
 use crate::tree::{parse_branch, Tree, make_branch_key};
 use rustc_hash::FxHashMap;
 
@@ -72,7 +72,7 @@ use rustc_hash::FxHashMap;
 // f64x4 is bit-identical native⇔wasm (the make-or-break for routing ReversibleExp through detgemm).
 #[wasm_bindgen]
 pub fn detgemm_fingerprint(n: usize) -> String {
-    crate::detgemm::fingerprint(n).to_string()
+    crate::numerics::detgemm::fingerprint(n).to_string()
 }
 
 #[wasm_bindgen]
@@ -258,7 +258,7 @@ impl SmideProbspaceForwardMatrixWasm {
 /// Deterministic reversible matrix exponential `exp(Q·t)` exposed across the
 /// WASM boundary — the keystone of the bit-identical-ledger program
 /// (`doc/plans/wasm-everywhere.md` M1).  Owns the ONE-time symmetric
-/// eigendecomposition of a reversible `Q` (via `crate::matexp::ReversibleExp`);
+/// eigendecomposition of a reversible `Q` (via `crate::numerics::matexp::ReversibleExp`);
 /// TS callers then request `exp_at(t)` for MANY branch lengths, each a cheap
 /// per-`t` recombination.  Follows the stateful `SmideForwardMatrixWasm`
 /// pattern: precomputed state, cheap per-call method.  Constructed via
@@ -1573,7 +1573,7 @@ pub fn engine_suppress_degree2_nodes(history_json: &str) -> String {
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
-/// §I7 forward TKF92 simulator (`crate::simulator::simulate_history`, port of `ts/simulator.ts`
+/// §I7 forward TKF92 simulator (`crate::analysis::simulator::simulate_history`, port of `ts/simulator.ts`
 /// `SimulateHistory`) — draws a random history under the TKF92 prior, bit-identical to TS on the SAME
 /// MT19937 seed.  `edges_json` = `[[lo,hi],…]` in the TS `tree` Set iteration order (so the BFS branch
 /// visit order — hence the rng draw order — matches TS); `bl_json` = `[[lo,hi,len],…]`; `q`/`pi` the
@@ -1604,8 +1604,8 @@ pub fn engine_simulate_history(
     for (a, b, l) in &bl_vec {
         bl.insert(crate::tree::make_branch_key(*a, *b), *l);
     }
-    let mut rng = crate::rng::MersenneTwister::new(seed);
-    let hd = crate::simulator::simulate_history(&mut rng, &edges, &bl, root as crate::tree::Node, lambda, mu, r, q, pi);
+    let mut rng = crate::numerics::rng::MersenneTwister::new(seed);
+    let hd = crate::analysis::simulator::simulate_history(&mut rng, &edges, &bl, root as crate::tree::Node, lambda, mu, r, q, pi);
     serde_json::to_string(&hd).unwrap_or_else(|e| format!("{{\"err\":\"serialize: {e}\"}}"))
 }
 
@@ -1811,7 +1811,7 @@ pub fn engine_derive_mode2_wire(
 /// `denseRateMatrixFromJSON` → `getMatrix()`/`getEqmProbs()`.  `{"err":...}` on an unknown / not-yet-ported model.
 #[wasm_bindgen]
 pub fn engine_builtin_protein_matrix(name: &str) -> String {
-    match crate::protein_matrices::built_in_matrix(name) {
+    match crate::models::protein_matrices::built_in_matrix(name) {
         Ok((q, pi)) => serde_json::to_string(&(q, pi)).unwrap_or_default(),
         Err(e) => format!("{{\"err\":\"{}\"}}", e.replace('"', "'")),
     }
@@ -1840,7 +1840,7 @@ pub fn engine_load_model_dense(json_text: &str) -> String {
 /// (which parses each posterior sample natively and must feed simulate the SAME branch order as TS).
 #[wasm_bindgen]
 pub fn engine_newick_ordered_edges(newick: &str) -> String {
-    let p = crate::newick::parse_newick(newick);
+    let p = crate::io::newick::parse_newick(newick);
     let pairs: Vec<[crate::tree::Node; 2]> =
         p.ordered_edges.iter().map(|&bk| { let (lo, hi) = crate::tree::parse_branch(bk); [lo, hi] }).collect();
     serde_json::to_string(&pairs).unwrap_or_default()
@@ -1894,10 +1894,10 @@ pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64],
 
 /// Native I/O layer (rust-port §I5 / #71): parse a Newick string and return the parsed tree as JSON
 /// `{"branches":[[lo,hi,len|null],...],"names":[...]}` (branches sorted by (lo,hi)) — for the
-/// parse-parity gate vs TS `parseNewick`.  Port in `crate::newick::parse_newick`.
+/// parse-parity gate vs TS `parseNewick`.  Port in `crate::io::newick::parse_newick`.
 #[wasm_bindgen]
 pub fn engine_parse_newick(newick: &str) -> String {
-    let p = crate::newick::parse_newick(newick);
+    let p = crate::io::newick::parse_newick(newick);
     let mut branches: Vec<(u32, u32, Option<f64>)> = p
         .tree
         .iter()
@@ -1921,19 +1921,19 @@ pub fn engine_parse_newick(newick: &str) -> String {
 /// `treeToNewick(parseNewick(nwk), maxNode)`.  Isolates the WRITER (the parser is separately gated).
 #[wasm_bindgen]
 pub fn engine_newick_roundtrip(newick: &str) -> String {
-    let p = crate::newick::parse_newick(newick);
+    let p = crate::io::newick::parse_newick(newick);
     if p.tree.is_empty() {
         return ";".to_string();
     }
     let root = crate::tree::canonical_root(&p.tree);
-    crate::newick::tree_to_newick(&p.tree, &p.branch_lengths, &p.node_names, root)
+    crate::io::newick::tree_to_newick(&p.tree, &p.branch_lengths, &p.node_names, root)
 }
 
 /// Native I/O layer (§I5 / #71): parse a tip-date field (`parse_sampling_date`) → JSON
 /// `{"value":n}` or `{"error":msg}`, for the parity gate vs TS `parseSamplingDate`.
 #[wasm_bindgen]
 pub fn engine_parse_sampling_date(raw: &str) -> String {
-    match crate::decimal_year::parse_sampling_date(raw) {
+    match crate::io::decimal_year::parse_sampling_date(raw) {
         Ok(v) => serde_json::json!({ "value": v }).to_string(),
         Err(e) => serde_json::json!({ "error": e }).to_string(),
     }
@@ -1945,7 +1945,7 @@ pub fn engine_parse_sampling_date(raw: &str) -> String {
 #[wasm_bindgen]
 pub fn engine_decode_stockholm_annotations(text: &str) -> String {
     use serde_json::{Map, Value};
-    let ann = crate::stockholm_annotations::decode_stockholm_annotations(text);
+    let ann = crate::io::stockholm_annotations::decode_stockholm_annotations(text);
     let flat = |m: &rustc_hash::FxHashMap<String, String>| -> Value {
         let mut o = Map::new();
         for (k, v) in m {
@@ -1992,7 +1992,7 @@ pub fn engine_felsenstein_params_dbg(history_json: &str, root: u32, q_row_major:
 pub fn expm_pade13_json(matrix_json: &str) -> String {
     match serde_json::from_str::<Vec<Vec<f64>>>(matrix_json) {
         Ok(m) => {
-            let e = crate::matexp_pade::expm_pade13(&m);
+            let e = crate::numerics::matexp_pade::expm_pade13(&m);
             serde_json::to_string(&e).unwrap_or_else(|_| "{\"error\":\"serialize\"}".to_string())
         }
         Err(_) => "{\"error\":\"parse\"}".to_string(),
@@ -2012,15 +2012,15 @@ pub fn engine_log_history_root_pswm_dbg(history_json: &str, root: u32, q_row_maj
 /// frequencies.  Parity target: TS `buildGtrRateMatrix(exch, freq, base, normalize).getMatrix()`.
 #[wasm_bindgen]
 pub fn engine_build_gtr_q(exch: &[f64], freq: &[f64], normalize: bool) -> Vec<f64> {
-    crate::block_gibbs::build_gtr_q(exch, freq, normalize)
+    crate::kernels::block_gibbs::build_gtr_q(exch, freq, normalize)
 }
 
 /// P2 (GTR) — ONE `Dirichlet(alpha)` draw from a fresh MT19937(seed) — the sampler the frequency
 /// block move draws through.  Parity target: TS `sampleDirichlet(alpha, mersenneTwisterRNG(seed))`.
 #[wasm_bindgen]
 pub fn engine_sample_dirichlet(alpha: &[f64], seed: u32) -> Vec<f64> {
-    let mut rng = crate::rng::MersenneTwister::new(seed);
-    crate::block_gibbs::sample_dirichlet(alpha, &mut rng)
+    let mut rng = crate::numerics::rng::MersenneTwister::new(seed);
+    crate::kernels::block_gibbs::sample_dirichlet(alpha, &mut rng)
 }
 
 /// P2 (GTR) — `n` consecutive `Gamma(shape, rate)` draws from a fresh MT19937(seed) via the UNCLAMPED
@@ -2028,8 +2028,8 @@ pub fn engine_sample_dirichlet(alpha: &[f64], seed: u32) -> Vec<f64> {
 /// `sampleGamma(shape, rate, mersenneTwisterRNG(seed))` (ts/substmodels/block-gibbs.ts), n times.
 #[wasm_bindgen]
 pub fn engine_sample_gamma_block(shape: f64, rate: f64, seed: u32, n: usize) -> Vec<f64> {
-    let mut rng = crate::rng::MersenneTwister::new(seed);
-    (0..n).map(|_| crate::block_gibbs::sample_gamma_block(shape, rate, &mut rng)).collect()
+    let mut rng = crate::numerics::rng::MersenneTwister::new(seed);
+    (0..n).map(|_| crate::kernels::block_gibbs::sample_gamma_block(shape, rate, &mut rng)).collect()
 }
 
 /// P2 (mixture×align debug) — the C·A augmented per-position PSWM at `root` under a +Γ/+I mixture.
@@ -2313,7 +2313,7 @@ pub fn engine_move_chain(
 /// transitively, but this pins it independently).
 #[wasm_bindgen]
 pub fn engine_build_gy94_q(omega: f64, kappa: f64, codon_freqs: &[f64], normalize: bool) -> String {
-    match crate::codon::build_gy94_rate_matrix(omega, kappa, codon_freqs, normalize) {
+    match crate::models::codon::build_gy94_rate_matrix(omega, kappa, codon_freqs, normalize) {
         Ok((q, pi)) => serde_json::to_string(&(q, pi)).unwrap_or_default(),
         Err(_) => String::new(),
     }
@@ -2325,19 +2325,19 @@ pub fn engine_build_gy94_q(omega: f64, kappa: f64, codon_freqs: &[f64], normaliz
 /// serializes `NaN`→`null`).  Pure f64 + IEEE sqrt ⇒ no DetMath seam.
 #[wasm_bindgen]
 pub fn engine_trace_stop_ess_logl(logl: &[f64]) -> String {
-    let (ess_ll, r_hat_ll, burn_in, post_burn_in) = crate::trace_diag::trace_stop_ess_logl(logl);
+    let (ess_ll, r_hat_ll, burn_in, post_burn_in) = crate::analysis::trace_diag::trace_stop_ess_logl(logl);
     serde_json::to_string(&(ess_ll, r_hat_ll, burn_in, post_burn_in)).unwrap_or_else(|_| "null".to_string())
 }
 
-/// F4.4 stepping-stone — the β ladder `betaLadder(K, α)` as a JSON array (`crate::stepping_stone::beta_ladder`),
+/// F4.4 stepping-stone — the β ladder `betaLadder(K, α)` as a JSON array (`crate::analysis::stepping_stone::beta_ladder`),
 /// for a bit-identity check vs TS `betaLadder`.
 #[wasm_bindgen]
 pub fn stepping_stone_ladder(k: usize, alpha: f64) -> String {
-    serde_json::to_string(&crate::stepping_stone::beta_ladder(k, alpha)).unwrap_or_default()
+    serde_json::to_string(&crate::analysis::stepping_stone::beta_ladder(k, alpha)).unwrap_or_default()
 }
 
 /// F4.4 stepping-stone — the pure estimator over per-rung UNTEMPERED logL samples
-/// (`crate::stepping_stone::stepping_stone_estimator` + `_bootstrap_se`).  `per_rung_flat` is the rungs
+/// (`crate::analysis::stepping_stone::stepping_stone_estimator` + `_bootstrap_se`).  `per_rung_flat` is the rungs
 /// concatenated; `rung_lens[k]` = rung k's sample count (Σ = per_rung_flat.len()); `betas` the ladder.
 /// `boot_reps < 2` ⇒ `log_se = NaN` (skip bootstrap).  Returns JSON `{logMarginalLikelihood, logSE,
 /// logIncrements}`, for a bit-identity check vs TS `steppingStoneEstimator`/`steppingStoneBootstrapSE`.
@@ -2350,9 +2350,9 @@ pub fn stepping_stone_estimate(per_rung_flat: &[f64], rung_lens: &[u32], betas: 
         per_rung.push(per_rung_flat[off..off + len].to_vec());
         off += len;
     }
-    let (log_ml, log_increments) = crate::stepping_stone::stepping_stone_estimator(&per_rung, betas);
+    let (log_ml, log_increments) = crate::analysis::stepping_stone::stepping_stone_estimator(&per_rung, betas);
     let log_se = if boot_reps >= 2 {
-        crate::stepping_stone::stepping_stone_bootstrap_se(&per_rung, betas, boot_reps, boot_seed)
+        crate::analysis::stepping_stone::stepping_stone_bootstrap_se(&per_rung, betas, boot_reps, boot_seed)
     } else {
         f64::NAN
     };
@@ -2667,7 +2667,7 @@ pub fn engine_cmixture_logsub(history_json: &str, cmixture_json: &str) -> f64 {
 /// — the same "WASM-everywhere" fix the reversible `exp(Q·t)` already applies to the likelihood.
 #[wasm_bindgen]
 pub fn engine_sym_eig_full(q: &[f64], pi: &[f64], a: usize) -> Vec<f64> {
-    let (lam, u, _sq) = crate::holmes_rubin::sym_eig(q, pi, a);
+    let (lam, u, _sq) = crate::kernels::holmes_rubin::sym_eig(q, pi, a);
     let mut out = Vec::with_capacity(a + a * a);
     out.extend_from_slice(&lam);
     out.extend_from_slice(&u);
@@ -3704,7 +3704,7 @@ pub fn fsa_amap_wasm(
     })
 }
 
-/// Holmes-Rubin expectation E-step (`crate::holmes_rubin`): posterior-expected
+/// Holmes-Rubin expectation E-step (`crate::kernels::holmes_rubin`): posterior-expected
 /// substitution counts / dwell times for the data-informed block-Gibbs GTR move
 /// (`\secref{subparamgibbs}`).  Rust f64 port of `ts/substmodels/holmes-rubin.ts`.
 ///
@@ -3734,7 +3734,7 @@ pub fn holmes_rubin_estep(
     n_nodes: usize,
     n_columns: usize,
 ) -> Vec<f64> {
-    let r = crate::holmes_rubin::holmes_rubin_estep(
+    let r = crate::kernels::holmes_rubin::holmes_rubin_estep(
         alphabet_size,
         q,
         pi,
@@ -3758,7 +3758,7 @@ pub fn holmes_rubin_estep(
 }
 
 /// MixDom generalised Phylo-HMM O(L^2) partition Forward (#239); thin wrapper over
-/// [`crate::mixdom::mixdom_forward_log_z`].  All multi-dim inputs are flat row-major (see that fn's
+/// [`crate::models::mixdom::mixdom_forward_log_z`].  All multi-dim inputs are flat row-major (see that fn's
 /// docs for the layouts); `f_frag` is the UNIFORM per-domain fragtype count (the TS wrapper asserts
 /// uniformity before calling).  Returns `log P(MSA | tree, params)` in nats.
 #[wasm_bindgen]
@@ -3781,17 +3781,17 @@ pub fn mixdom_forward_log_z_wasm(
     log_kappa: f64,
     log_1m_kappa: f64,
 ) -> f64 {
-    crate::mixdom::mixdom_forward_log_z(
+    crate::models::mixdom::mixdom_forward_log_z(
         l_cols, ndom, nb, f_frag, log_u, log_breal, log_broot, log_ext, log_notext, log_frag,
         type_real, type_root, profile_id, log_v, log_kappa, log_1m_kappa,
     )
 }
 
 /// Dynfield moment-matching field-pruning block log-likelihood (LF-6 perf tier;
-/// `\secref{tkfdp-dynfield}`); thin wrapper over [`crate::dynfield::dynfield_mm_kernel`].  The
+/// `\secref{tkfdp-dynfield}`); thin wrapper over [`crate::models::dynfield::dynfield_mm_kernel`].  The
 /// per-(class,field) matrix exponentials `branch_p` are precomputed host-side (TS mathjs `expm`);
 /// this kernel is pure arithmetic over the flat tables.  All multi-dim inputs are flat row-major (see
-/// `dynfield-kernel.ts:DynfieldKernelInputs` / `crate::dynfield::DynfieldInputs` for layouts).
+/// `dynfield-kernel.ts:DynfieldKernelInputs` / `crate::models::dynfield::DynfieldInputs` for layouts).
 /// Returns the block `log P(block)` in nats.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
@@ -3834,7 +3834,7 @@ pub fn dynfield_mm_block_log_lik_wasm(
     {
         return f64::NAN;
     }
-    let inp = crate::dynfield::DynfieldInputs {
+    let inp = crate::models::dynfield::DynfieldInputs {
         l,
         a,
         m,
@@ -3853,5 +3853,5 @@ pub fn dynfield_mm_block_log_lik_wasm(
         pi_field,
         classes,
     };
-    crate::dynfield::dynfield_mm_kernel(&inp)
+    crate::models::dynfield::dynfield_mm_kernel(&inp)
 }

@@ -5,7 +5,7 @@
 //! single f32 block log-likelihood upcast to f64.  The per-(class,field) matrix exponentials
 //! `branch_p` are precomputed host-side (TS mathjs `expm` / the Rust f64 precompute in tests); this
 //! kernel is pure arithmetic over the flat tables — the same `DynfieldInputs` layout the f64
-//! `crate::dynfield::dynfield_mm_kernel` consumes (see `crate::dynfield` / `dynfield-kernel.ts`).
+//! `crate::models::dynfield::dynfield_mm_kernel` consumes (see `crate::models::dynfield` / `dynfield-kernel.ts`).
 //!
 //! Single-invocation kernel (`@workgroup_size(1)`): the node loop is inherently sequential (children
 //! before parents) and the per-block work is tiny, so one thread does the whole prune.  The kernel's
@@ -13,13 +13,13 @@
 //! checks the job stays within them.
 //!
 //! f32 on the GPU, inputs downcast from the f64 precompute, result upcast back.  Validated against the
-//! f64 `crate::dynfield::dynfield_mm_kernel` reference by `tests/wgpu_dynfield_parity.rs` (atol 1e-3,
+//! f64 `crate::models::dynfield::dynfield_mm_kernel` reference by `tests/wgpu_dynfield_parity.rs` (atol 1e-3,
 //! the repo's f32 WGSL tolerance after the per-node Felsenstein log-rescale).
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::dynfield::DynfieldInputs;
+use crate::models::dynfield::DynfieldInputs;
 use crate::wgpu_host::WgpuHost;
 
 const SHADER: &str = include_str!("../../../webgpu/kernels/wgsl/dynfield_mm_prune.wgsl");

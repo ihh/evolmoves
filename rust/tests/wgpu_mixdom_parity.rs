@@ -11,8 +11,8 @@
 
 #![cfg(feature = "gpu")]
 
-use evolmoves::math::NEG_INF;
-use evolmoves::mixdom::{mixdom_block_dp, mixdom_inter_block_log_z};
+use evolmoves::numerics::math::NEG_INF;
+use evolmoves::models::mixdom::{mixdom_block_dp, mixdom_inter_block_log_z};
 use evolmoves::wgpu::mixdom::{mixdom_block_dp_gpu, MixdomBlockJob};
 use evolmoves::wgpu_host::wgpu_host;
 use serde::{Deserialize, Deserializer};

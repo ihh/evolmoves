@@ -95,7 +95,7 @@ reverse-cut-replay score — is a detailed-balance-exact MCMC proposal.
 | Tier | Where (command) | What it checks |
 |---|---|---|
 | **TS (f64)** | `ts/__tests__/smide.test.ts` (`npm test`) | Sampler draws π w.p. `exp(logProb)` (self-consistent) at budgets ∞/1; per-path `logProb` matches the full-matrix traceback to 9 dp + two-sample χ² distribution match; transpose orientation. DB-grade: `score(sample)==logProb` bit-identical, `Σ exp(score)==1` over the enumerated support, unreachable→−∞. |
-| **Rust (f64)** | `rust/src/smide.rs` tests (`cargo test`) | Self-consistent at budgets ∞/1 + transpose; budget-invariant `logProb`; `logProb` equals the analytic full-matrix posterior `pathprob/forward` to 1e-9 (`linspace_logprob_matches_analytic_posterior`). |
+| **Rust (f64)** | `rust/src/kernels/smide.rs` tests (`cargo test`) | Self-consistent at budgets ∞/1 + transpose; budget-invariant `logProb`; `logProb` equals the analytic full-matrix posterior `pathprob/forward` to 1e-9 (`linspace_logprob_matches_analytic_posterior`). |
 | **WGSL (f32)** | `ts/webgpu/scripts/run-smide-linspace-parity.ts` (`npm run test:gpu`) | `score(sample)==logProb` (f32, maxDiff 0); `Σ exp(score)==1` (8.9e-16); f32-GPU vs f64-CPU path distribution χ²/dof 0.57; 280×300 chunk-swept end-to-end. |
 
 All three pin the **same** analytic posterior, so the tiers agree with each

@@ -28,7 +28,7 @@ pub fn engine_rate4site(
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
     let msa = build_msa(&h, root, &dir, &post);
-    let grid = crate::gamma::yang_gamma_rates(gamma_k, gamma_alpha); // length K, mean 1 (bit-identical to TS)
+    let grid = crate::numerics::gamma::yang_gamma_rates(gamma_k, gamma_alpha); // length K, mean 1 (bit-identical to TS)
     let k = grid.len();
     let n_cols = msa.len();
     // f[col][k] = ColumnLogProb(col | baseQ, bl·r_k) — the per-category branch-scaled single-class peel.
@@ -63,7 +63,7 @@ pub fn engine_rate4site(
     let mut out: Vec<(f64, f64, f64)> = Vec::with_capacity(n_cols);
     for fc in f.iter().take(n_cols) {
         let lp: Vec<f64> = fc.iter().map(|&x| logw0 + x).collect();
-        let z = crate::math::log_sum_exp(&lp); // == TS mathutil.logSumExp (max-subtract, in-order reduce)
+        let z = crate::numerics::math::log_sum_exp(&lp); // == TS mathutil.logSumExp (max-subtract, in-order reduce)
         let p: Vec<f64> = lp.iter().map(|&l| (l - z).dexp()).collect();
         let mut mean = 0.0f64;
         for kk in 0..k {
@@ -136,7 +136,7 @@ pub fn engine_rate4site_report(
 // ============================================================================
 // Model-finder guide tree + per-column peel (F2.7) — engine-internal API.
 //
-// The model-finder sweep (`crate::model_finder`) fits a menu of substitution models × rate schemes on
+// The model-finder sweep (`crate::analysis::model_finder`) fits a menu of substitution models × rate schemes on
 // ONE shared BioNJ guide tree.  Building the guide + peeling per column needs the private `History` /
 // `build_msa` / `build_felsenstein_params` / `subtree_root` machinery, so the guide context + the
 // per-column log-sub readout live here; the pure orchestration (menu, golden-section, IC, render) is in
@@ -336,7 +336,7 @@ pub fn calib_bionj_history_data(
 
 /// calibrate-weights (I7) — the leaf-id bipartition (RF split) set of a sampled topology, from a
 /// [`HistoryRecord`]'s `edges`.  A pub wrapper over the private [`bipartitions_leaf_id`] so the
-/// `calibrate_weights` module can build the topo-only [`crate::trace_diag::HistSig`] for the
+/// `calibrate_weights` module can build the topo-only [`crate::analysis::trace_diag::HistSig`] for the
 /// topology trace-ESS / distinct-count / RF-ESJD metrics (the aln half is unused there).
 pub fn calib_topo_bipartitions(edges: &[[Node; 2]]) -> FxHashSet<String> {
     let mut tree: Tree = FxHashSet::default();

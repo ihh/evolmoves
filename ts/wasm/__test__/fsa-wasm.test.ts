@@ -237,7 +237,7 @@ maybeDescribe('FSA WASM parity', () => {
         // TS mathjs `math.expm` vs Rust nalgebra `.exp()` (two DIFFERENT Padé impls) diverged ~1e-10
         // and could flip a BioNJ guide-tree pair-selection near-tie (the model-finder guide-tree
         // reproducibility bug).  Both tiers now route the distance matrix-exp through the SHARED
-        // scaling-&-squaring Padé-13 (ts/timetree/expm.ts expmPade13 ⇄ rust/src/matexp_pade.rs
+        // scaling-&-squaring Padé-13 (ts/timetree/expm.ts expmPade13 ⇄ rust/src/numerics/matexp_pade.rs
         // expm_pade13, the MASCO Inc-19 shared impl — proven BIT-IDENTICAL by expm-pade-parity +
         // directly at these τ) + a matched i-k-j emission matmul.  The ~1e-10 expm divergence is
         // ELIMINATED; this JOINT (useIndels:true) distance now agrees to ≤1 ULP.  The residual

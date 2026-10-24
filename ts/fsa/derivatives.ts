@@ -200,7 +200,7 @@ function matmul(A: Real[][], B: Real[][]): Real[][] {
 }
 
 /** Matrix-exp of (Q·τ) via the SHARED scaling-&-squaring Padé-13 (`ts/timetree/expm.ts`
- *  `expmPade13` ⇄ `rust/src/matexp_pade.rs` `expm_pade13` — bit-identical across tiers by
+ *  `expmPade13` ⇄ `rust/src/numerics/matexp_pade.rs` `expm_pade13` — bit-identical across tiers by
  *  construction, the MASCO Inc-19 shared impl).  Previously mathjs `math.expm`, a DIFFERENT
  *  Padé implementation that diverged from the Rust tier at ~1e-10 and could flip a BioNJ
  *  guide-tree pair-selection near-tie on near-saturated input (the model-finder guide-tree

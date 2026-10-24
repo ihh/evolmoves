@@ -12,7 +12,7 @@
 
 #![cfg(feature = "gpu")]
 
-use evolmoves::dynfield::{dynfield_mm_kernel, DynfieldInputs};
+use evolmoves::models::dynfield::{dynfield_mm_kernel, DynfieldInputs};
 use evolmoves::wgpu::dynfield::dynfield_mm_block_log_lik_gpu;
 use evolmoves::wgpu_host::wgpu_host;
 use nalgebra::DMatrix;

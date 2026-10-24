@@ -20,7 +20,7 @@
 //! - the assembled `HistoryData` Vec orders are #12-irrelevant (all consumed into maps by
 //!   `History::from_data`; `history_to_stockholm` sorts nodes ascending).
 
-use crate::detm::DetMath;
+use crate::numerics::detm::DetMath;
 use crate::engine::{HistoryData, PairwiseData};
 use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior};
 use crate::fsa::bionj::bionj;
@@ -31,7 +31,7 @@ use crate::fsa::pair_fb::{build_pair_hmm_params, forward_backward, PairHMMParams
 use crate::fsa::pair_posteriors::pair_posteriors;
 use crate::fsa::pair_selection::{select_pairs, FsaRng, Pair, Strategy};
 use crate::fsa::viterbi::pair_viterbi;
-use crate::rng::MersenneTwister;
+use crate::numerics::rng::MersenneTwister;
 use crate::tree::{parse_branch, Node, Tree};
 use rustc_hash::{FxHashMap, FxHashSet};
 

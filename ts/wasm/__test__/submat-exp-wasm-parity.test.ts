@@ -5,7 +5,7 @@
  *
  * The TS `DenseRateMatrix.exp` uses a mathjs symmetric eigendecomposition
  * (`math.eigs`, cross-engine NON-deterministic iterative QR) + `Math.exp`
- * (nondeterministic libm).  The Rust kernel (`rust/src/matexp.rs`
+ * (nondeterministic libm).  The Rust kernel (`rust/src/numerics/matexp.rs`
  * `ReversibleExp`, via `dense_reversible_exp_wasm`) does the SAME reversible-eig
  * scheme in pure Rust, which IS deterministic across wasm runtimes.
  *

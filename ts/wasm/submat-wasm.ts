@@ -7,7 +7,7 @@
  * eigendecomposition (`math.eigs`, an iterative QR that is cross-engine
  * NON-deterministic — last-ULP V8 vs JSC) recombined with `Math.exp` (a
  * nondeterministic libm call).  That is the #1 nondeterminism source feeding the
- * whole likelihood.  The Rust kernel (`rust/src/matexp.rs` `ReversibleExp`, via
+ * whole likelihood.  The Rust kernel (`rust/src/numerics/matexp.rs` `ReversibleExp`, via
  * `wasm_api::dense_reversible_exp_wasm`) does the SAME reversible-eig scheme in
  * pure Rust (`nalgebra::symmetric_eigen` + Rust `exp`), which is DETERMINISTIC
  * across wasm runtimes.

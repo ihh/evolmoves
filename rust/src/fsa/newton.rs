@@ -4,8 +4,8 @@
 //! floor guard, step clip ±1 in log-τ space, output τ clipped to [TAU_MIN,
 //! TAU_MAX].  These constants matter for cross-tier parity.
 
-use crate::detm::DetMath;
-use crate::math::Real;
+use crate::numerics::detm::DetMath;
+use crate::numerics::math::Real;
 use crate::fsa::derivatives::tau_objective_derivs;
 
 pub const TAU_MIN: Real = 1e-4;

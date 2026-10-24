@@ -294,7 +294,7 @@ pub fn posterior_predictive(
     let observed_stats = pp_summary_stats(observed);
 
     // One rng for the whole run (TS `mersenneTwisterRNG(seed)`), consumed in sample order.
-    let mut rng = crate::rng::MersenneTwister::new(seed);
+    let mut rng = crate::numerics::rng::MersenneTwister::new(seed);
     let cap = if max_leaf_length > 0 { Some(max_leaf_length) } else { None };
 
     // simulated[stat][sampleIdx]
@@ -304,7 +304,7 @@ pub fn posterior_predictive(
         for &(a, b, l) in &sample.bl {
             bl.insert(make_branch_key(a, b), l);
         }
-        let sim = crate::simulator::simulate_history_capped(
+        let sim = crate::analysis::simulator::simulate_history_capped(
             &mut rng,
             &sample.ordered_edges,
             &bl,

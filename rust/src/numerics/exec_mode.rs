@@ -1,0 +1,98 @@
+//! INC-O0c (Phase-2 gate) — the engine's SEMANTIC execution mode.
+//!
+//! `ExecMode` is the 3-value semantic mode the Phase-2 optimization plan (`rust-port.md §6`,
+//! `rust-port-optimization-phase.md` INC-O0c) pins the parity gate to:
+//!   - [`ExecMode::Audit`] (the DEFAULT): every numeric path reproduces the TS expression tree
+//!     bit-for-bit — the reversible-exp matmul uses the deterministic `detgemm::matmul_abt_rowmajor`
+//!     (wide::f64x4, fixed combine, no FMA ⇒ native⇔wasm bit-identical, ledger-safe).  The
+//!     `engine-logsub-parity` suite + the INC-O0b cross-engine trajectory hash MUST stay exactly
+//!     0.00e+0 on this mode.
+//!   - [`ExecMode::Throughput`]: CPU-f64 but the audit-build's op order MAY be reassociated / SIMD-
+//!     horizontally-reduced for speed (INC-O3+).  A reordered CPU-f64 run is no more cross-engine
+//!     reproducible than a GPU run, so the ledger projects it to the STATISTICAL trust class.  Until
+//!     INC-O3 lands an `if mode==Throughput` numeric branch, Throughput ≡ Audit's non-reproducible
+//!     matmul (today's `--fast`).
+//!   - [`ExecMode::GpuF32`]: f32 on-device, throughput-only, NEVER the audit tier (reserved for INC-O6;
+//!     unreachable in the native CLI today — no native wgpu).
+//!
+//! **This module is the SINGLE SOURCE** of the reversible-exp matmul mode: `detgemm::is_reproducible()`
+//! derives `mode() == Audit`, so there is one authority (not two drifting booleans).  At the default
+//! `Audit` the sole mode-dependent path (`matexp::ReversibleExp::exp_at`) takes exactly today's
+//! reproducible branch ⇒ O0c is **bit-neutral by construction** (nothing NEW branches on the mode; the
+//! detgemm branch already existed and is unchanged).  The 2-value ledger-trust projection lives TS-side
+//! (`ts/ledger/exec-mode.ts` `execModeToLedgerTier`); `LedgerTier` stays binary (audit→wasm-f64,
+//! throughput/gpu-f32→gpu-f32) — this is a many-to-one map, NOT a widening of `LedgerTier`.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// The engine's semantic execution mode.  `Default` = [`ExecMode::Audit`] (bit-identical, ledger-safe).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ExecMode {
+    /// Bit-identical to the TS spec + native⇔wasm reproducible.  The parity gate pins here.
+    #[default]
+    Audit,
+    /// CPU-f64, speed over cross-engine bit-reproducibility (INC-O3+).  Today == Audit's fast matmul.
+    Throughput,
+    /// f32 on-device (INC-O6); throughput-only, never the audit tier.  Unreachable natively today.
+    GpuF32,
+}
+
+impl ExecMode {
+    #[inline]
+    fn as_u8(self) -> u8 {
+        match self {
+            ExecMode::Audit => 0,
+            ExecMode::Throughput => 1,
+            ExecMode::GpuF32 => 2,
+        }
+    }
+    #[inline]
+    fn from_u8(v: u8) -> ExecMode {
+        match v {
+            1 => ExecMode::Throughput,
+            2 => ExecMode::GpuF32,
+            _ => ExecMode::Audit,
+        }
+    }
+    /// Whether this mode keeps the bit-identical (native⇔wasm reproducible, ledger-safe) numeric
+    /// order.  Only `Audit` does; `Throughput`/`GpuF32` are the statistical/non-reproducible class.
+    #[inline]
+    pub fn is_audit(self) -> bool {
+        self == ExecMode::Audit
+    }
+}
+
+static MODE: AtomicU8 = AtomicU8::new(0); // ExecMode::Audit as u8
+
+/// Set the global execution mode.  Call once at startup (the native CLI does this from `--fast` /
+/// `--reproducible`).  Drives `detgemm::is_reproducible()` (= `mode().is_audit()`) as the single source.
+pub fn set_mode(m: ExecMode) {
+    MODE.store(m.as_u8(), Ordering::Relaxed);
+}
+
+/// The current global execution mode.  Defaults to [`ExecMode::Audit`].
+pub fn mode() -> ExecMode {
+    ExecMode::from_u8(MODE.load(Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_audit_and_bit_neutral() {
+        // The default mode is Audit ⇒ the reversible-exp matmul stays on the reproducible detgemm path
+        // (today's exact behaviour) ⇒ O0c is bit-neutral until INC-O3 wires a Throughput numeric branch.
+        assert_eq!(ExecMode::default(), ExecMode::Audit);
+        assert!(ExecMode::Audit.is_audit());
+        assert!(!ExecMode::Throughput.is_audit());
+        assert!(!ExecMode::GpuF32.is_audit());
+        // Round-trip through the atomic store (no reliance on test ordering: set then read then restore).
+        set_mode(ExecMode::Throughput);
+        assert_eq!(mode(), ExecMode::Throughput);
+        assert!(!crate::numerics::detgemm::is_reproducible()); // single-source: detgemm derives from the mode
+        set_mode(ExecMode::Audit);
+        assert_eq!(mode(), ExecMode::Audit);
+        assert!(crate::numerics::detgemm::is_reproducible());
+    }
+}

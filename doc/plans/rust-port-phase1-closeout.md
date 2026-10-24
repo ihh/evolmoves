@@ -242,11 +242,11 @@ mixture + maxSeqLength-arm deferred), **loadModel** dense-model-JSON loader (`c4
 4/4 toBe-exact) + **ordered_edges** (`e698f620`, `parse_newick().ordered_edges` == TS tree-Set order, 4/4),
 **I7 posterior-predictive** subcommand (`053f42c6`, 9/9 native==TS byte-for-byte incl. `-o` .tsv+.html + the
 missing-file/empty-trace error contract; `simulate_history_capped` ports the maxSeqLength arm), and
-**I7 consensus-tree / MCC** subcommand (`f844b9b1`, `rust/src/consensus.rs`, 5/5 native==TS byte-for-byte incl.
+**I7 consensus-tree / MCC** subcommand (`f844b9b1`, `rust/src/analysis/consensus.rs`, 5/5 native==TS byte-for-byte incl.
 `-o` .nex/.nwk/.clades.tsv + error contract; annotated-Newick floats via `js_number_to_string(round-to-N)`).
 Both reachable single-chain silent-wrong-answers CLOSED; 3 standalone trace-analytics now native
 (score-msa + posterior-predictive + consensus-tree).
-**★ LANDED 2026-10-17 (session 2):** **I7 model-finder** (`72dd842e`, `rust/src/model_finder.rs`,
+**★ LANDED 2026-10-17 (session 2):** **I7 model-finder** (`72dd842e`, `rust/src/analysis/model_finder.rs`,
 native==TS CLI byte-for-byte 8/8 — DNA/protein tables × AIC/AICc/BIC + --tsv + --emit-model +
 --partition; the subs-only Newton distance path `use_indels` + sparse-overlap fallback ported);
 **FSA distance expm → shared Padé** (`91000d2e`, Ian-directed — `ts/fsa/{derivatives,pair_fb}.ts`
@@ -255,7 +255,7 @@ a matched i-k-j emission matmul; Padé P bit-identical 0/16, model-finder near-s
 byte-identical, full fast suite 352/0 byte-neutral; named follow-up = a pre-existing ≤1-ULP in the
 JOINT warm-start distance, downstream of the now-bit-identical expm, always `<1e-12`-gated —
 [[fsa-distance-expm-shared-pade]]); **I7 consensus-alignment / MEA** (`c468fd27`,
-`rust/src/consensus_alignment.rs`, 6/6 byte-for-byte — tcs/sps/fsa column-DAG decode; #12 node-set +
+`rust/src/analysis/consensus_alignment.rs`, 6/6 byte-for-byte — tcs/sps/fsa column-DAG decode; #12 node-set +
 frontier-bucket insertion order via parallel-Vec); **I7 init warm-start** (`835dee84`,
 `rust/src/fsa/pipeline.rs`, 5/5 byte-for-byte — viterbi-sl [default] + fsa aligners, pre-aligned +
 --newick + error contract; det-math `null_ll` + viterbi double-reversal bugs chased to byte-identity;
@@ -264,20 +264,20 @@ Config-independent leaf subcommands are now DONE. **★ runner move-weight wirin
 NativeRunConfig +7 fields: w_nni/w_nni_align/subtree_expansion_prob/w_prune_graft_align/w_slice_branch/
 w_slide_node/w_slide_node_align + 7 clap flags; native `mcmc` can now run nni/nniAlign/SPRA/slice/slide +
 `--expansion-prob` — a core-faithfulness gap closed; gate native-cli-move-weights 3/3, parity byte-neutral).
-**★ calibrate-weights** (`6d452694`, `rust/src/calibrate_weights.rs`, native==TS CLI 4/4 — reference +
+**★ calibrate-weights** (`6d452694`, `rust/src/analysis/calibrate_weights.rs`, native==TS CLI 4/4 — reference +
 `--simulate` [RNG-order] ranked table + `--emit-weights` JSON; classWeights `w_i=m_i·C_class`; seed-paired
 grid; modelless `--alphabet` default deferred-by-name).
 **★ THE IMPORT/MANIFEST SUBSYSTEM IS COMPLETE (2026-10-17 session 3):** **N5 options-spec** (`81333cba`,
 parse_options == TS parseOptions, the config-assembly foundation), **launch** manifest-replay subcommand
 (`799bfc94`, native launch == native mcmc byte-for-byte), **import-A** BEAST parser + sidecars (`db6808ef`,
 input.sto/dates.tsv/trait.tsv byte-for-byte), **import-B1** the full 42-plugin descriptor registry (`8fecac35`,
-the N4 table), **import-B2** the manifest SERIALIZATION layer (`eda85861`, `rust/src/manifest_builder.rs` =
+the N4 table), **import-B2** the manifest SERIALIZATION layer (`eda85861`, `rust/src/cli/manifest_builder.rs` =
 validateComposition/buildManifestOptions/buildRunManifest; native `__build-manifest` == TS buildRunManifest
 byte-for-byte 6/6, with 3 byte-traps fixed: serde `number` integer-valued → integer Number [JS drops the
 `.0`], `preserve_order` Map::remove → shift_remove [order], leafAnnotations array-not-joined-string; +
 serde_json `preserve_order` crate-wide, verified output-neutral: 148 cargo + native-cli-parity 63/63), and
 **import-B3** the beastToEvolMoves/beastToBuilderConfig projection + wired `import` to write manifest.json
-(`rust/src/beast_import.rs` map_tree_prior/map_substitution_model/map_clock_model/map_calibrations + the
+(`rust/src/cli/beast_import.rs` map_tree_prior/map_substitution_model/map_clock_model/map_calibrations + the
 flag→plugin|option projection + validate → repoint sidecars → stamp version/gitSha/timestamp →
 build_run_manifest; gate native-cli-import-manifest == TS CLI across all 13 `doc/examples/beast/*.xml`,
 normalized byte-for-byte + the sidecar gate still 14/14). **Item 1 (config-assembly → launch → import) DONE.**
@@ -285,7 +285,7 @@ The remaining tail: the betaPower cluster (**KNOB 2a SHIPPED bit-identical 2026-
 42 term-op `(new_ll-*cur_ll)` deltas + fbd_sa + apply_score_accept×2 + ESJD×2 + the logL trace, β=1 no-op;
 gate `engine-logsub-parity` "P2 F4.4" β∈{0.3,0.7,0}×DNA-4/protein-6/-8 = mtMismatch=0/accMismatch=0/maxHRΔ=0/
 final[λ,μ,r] bit-identical; β=1 full backstop 926/926 0.00e+0. **★ 2b SHIPPED** (`e4f699c7`+`88f7b738`): the
-stepping-stone ESTIMATOR (`rust/src/stepping_stone.rs` betaLadder/estimator/bootstrap + engine
+stepping-stone ESTIMATOR (`rust/src/analysis/stepping_stone.rs` betaLadder/estimator/bootstrap + engine
 `log_likelihood_untempered_thinned`, gate "P2 F4.4 2b" vs TS runSteppingStone dML/dInc/dSE=0.00e+0) + the
 native `marginal-likelihood` SUBCOMMAND (gate "N-marginal-likelihood" native-vs-wasm byte-identical).
 [[rust-port-betapower]]. **2b REMAINING:** native `--beta-power` mcmc flag + `β≠1×temperature` reject (small);
@@ -368,7 +368,7 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
 
 **Execution order (dependency-first; each gate = native-CLI invocation output == TS-CLI output byte-for-byte):**
 - **Phase 0 — minimal reachable binary — ✅ SHIPPED (2026-10-15, M0 reached).** N1 `parse_tree_and_msa`
-  (`rust/src/io.rs`, Stockholm+tree → `HistoryData`; content-identical to TS, `engine-io-parity` N1 3/3,
+  (`rust/src/io/mod.rs`, Stockholm+tree → `HistoryData`; content-identical to TS, `engine-io-parity` N1 3/3,
   commit `03b07663`) → N2 `history_to_stockholm` (`rust/src/engine.rs`; byte-identical to TS, N2 3/3,
   `360b9fa7`) → N3 the native binary (`rust/src/main.rs` + `[[bin]] evolmoves` behind the `cli` feature +
   clap; `parse_stockholm_min` reader + `run_mcmc_minimal` [base-TKF92/Mode-1/JC69-DNA, the full base move
@@ -591,7 +591,7 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
     Gated engine-logsub §N7-MixDom ORDERED (treeScale+branchSlide+alignBranch+resampleOrdering == runMCMC
     {mixdomOrderedTarget}) + TRAIN (N=120, the 6 data-informed param moves == runMCMC {mixdomTrainTarget}, final
     MSA+ψ+BL + the 5 final_mixdom.* slots) — all **0.00e+0** on DNA-4/protein-6/8.  Sub-inc 2 (native binary): the
-    bundled d3f1 model embedded as `rust/src/mixdom_d3f1.rs` (GENERATED from ts/io/mixdom-d3f1.data.ts — no
+    bundled d3f1 model embedded as `rust/src/models/mixdom_d3f1.rs` (GENERATED from ts/io/mixdom-d3f1.data.ts — no
     hand-copy; `num.toString()` round-trips to the identical f64) + `mixdom_d3f1_term_wire(leaf_names, train)`
     (per-domain `exch` = the extractExchFlat round-trip `(sExch·pi)/pi` upper-tri — reproducing the TS CLI's
     Q-then-extract so the native wire is byte-for-byte with `--mixdom`), `main.rs --mixdom`/`--sample-mixdom`
@@ -965,7 +965,7 @@ over 4/6/8-taxon × DNA/protein. Reconciled from `rust-port.md` §5/§15, `rust-
   driven by the per-move engine, NOT engine-internal runner logic.
 
 Engine SubModel seam today = `{mix, moves}` + `GtrModel` + `Gy94Model` only. `grep run_move` confirms **zero**
-cat/raser/mutsel/cmixture/mixfrag/mixdom/dynfield/partition/branch-ω dispatch. NB `rust/src/mixdom.rs` +
+cat/raser/mutsel/cmixture/mixfrag/mixdom/dynfield/partition/branch-ω dispatch. NB `rust/src/models/mixdom.rs` +
 `dynfield.rs` exist but are **pre-P2 standalone WASM perf-kernels** (driven from TS), NOT engine term-ops.
 
 ---
@@ -1002,7 +1002,7 @@ Design: `doc/plans/rust-port-a0-engine-seams.md`.
 - **C-mixture / LG+C / CAT-GTR empirical profile mixture** — **L** (`ts/substmodels/cmixture.ts`). C different
   per-class generators/π — the explicitly-REJECTED "step 10" (see B5).
 - **TKF-DP cap>2 dynamic latent field (archetype-DP)** — ❌ **DROPPED FROM THE PORT (Ian, 2026-10-11).** No
-  dynfield. (`ts/cluster/column-dynfield.ts` + the ~12 `dynfield-*.ts` + `rust/src/dynfield.rs` stay TS/
+  dynfield. (`ts/cluster/column-dynfield.ts` + the ~12 `dynfield-*.ts` + `rust/src/models/dynfield.rs` stay TS/
   standalone-kernel-only; not an engine term-op, not ported.)
 - **TKF-DP cap-2 Potts column-clustering** (`--sample-tkfdp`) — ✅ **SHIPPED bit-identical (2026-10-11, #105,
   Inc 1-5 + #106).** `pair_column_log_prob_partial` (union-set partial-presence pair kernel) + `tkfdp_ppmarg`

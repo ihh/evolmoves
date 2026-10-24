@@ -28,7 +28,7 @@ pub(crate) fn partition_log_sub_h(h: &History, rs: &PartitionResident, table: &O
     let k_count = rs.k();
     let rates: Vec<f64> = (0..k_count).map(|k| rs.q[k] / rs.p[k]).collect();
     // One prefels per DISTINCT category (built lazily from the r_k-scaled branch lengths).
-    let mut prefels_by_cat: FxHashMap<usize, (crate::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
+    let mut prefels_by_cat: FxHashMap<usize, (crate::kernels::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
     // scratch sized from the base generator (n_nodes is topology-derived, class-independent).
     let seed = build_felsenstein_params(h, root, &rs.base_q, &rs.base_pi, table);
     let n_nodes = seed.0.n_nodes;
@@ -43,7 +43,7 @@ pub(crate) fn partition_log_sub_h(h: &History, rs: &PartitionResident, table: &O
                 *v *= rates[k];
             }
             let (q, pi): (Vec<f64>, Vec<f64>) = if rs.unlinked {
-                (crate::block_gibbs::build_gtr_q(&rs.exch[k], &rs.freqs[k], rs.normalize), rs.freqs[k].clone())
+                (crate::kernels::block_gibbs::build_gtr_q(&rs.exch[k], &rs.freqs[k], rs.normalize), rs.freqs[k].clone())
             } else {
                 (rs.base_q.clone(), rs.base_pi.clone())
             };
@@ -71,13 +71,13 @@ pub(crate) fn partition_log_sub_h(h: &History, rs: &PartitionResident, table: &O
 /// (p/labels are fixed) ⇒ takes only the resident.
 pub(crate) fn partition_log_prior(rs: &PartitionResident) -> f64 {
     let k = rs.k();
-    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.q, &vec![rs.delta; k]);
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.q, &vec![rs.delta; k]);
     if rs.unlinked {
         let a = rs.base_pi.len();
         let n_exch = a * (a - 1) / 2;
         for ki in 0..k {
-            lp += crate::block_gibbs::log_dirichlet_density(&rs.freqs[ki], &vec![rs.a_freq; a]);
-            lp += crate::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(&rs.exch[ki]), &vec![rs.a_exch; n_exch]);
+            lp += crate::kernels::block_gibbs::log_dirichlet_density(&rs.freqs[ki], &vec![rs.a_freq; a]);
+            lp += crate::kernels::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(&rs.exch[ki]), &vec![rs.a_exch; n_exch]);
         }
     }
     lp

@@ -1,5 +1,5 @@
 // Shared scaling-and-squaring Padé-13 matrix exponential (Higham 2005, Algorithm 10.20), authored ONCE
-// and transcribed byte-for-byte into the Rust engine (rust/src/matexp_pade.rs `expm_pade13`).  It replaces
+// and transcribed byte-for-byte into the Rust engine (rust/src/numerics/matexp_pade.rs `expm_pade13`).  It replaces
 // mathjs `math.expm` for the MASCO structured-coalescent density (ts/phylogeo/mascot.ts): mathjs's expm and
 // any Rust/nalgebra expm are DIFFERENT algorithms (different Padé-order selection / inverse / squaring), so
 // they agree only to ~1e-15 — which fails the Rust-port Phase-1 exact-0.00e+0 mandate.  A single shared

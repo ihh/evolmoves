@@ -4,8 +4,8 @@
 //! `g(x) = (e^x − 1)/x` Taylor branch (|x| < 1e-2) avoids the catastrophic
 //! cancellation that hits the closed form at the λ = μ regime.
 
-use crate::detm::DetMath;
-use crate::math::Real;
+use crate::numerics::detm::DetMath;
+use crate::numerics::math::Real;
 use crate::fsa::{S, M, I, D, E};
 use nalgebra::DMatrix;
 
@@ -187,16 +187,16 @@ fn copy_as_dmatrix(rows: &[Vec<Real>]) -> DMatrix<Real> {
 }
 
 /// matrix-exp of (Q · τ) via the SHARED scaling-&-squaring Padé-13
-/// (`crate::matexp_pade::expm_pade13` ⇄ `ts/timetree/expm.ts expmPade13`, bit-identical
+/// (`crate::numerics::matexp_pade::expm_pade13` ⇄ `ts/timetree/expm.ts expmPade13`, bit-identical
 /// across tiers by construction — the MASCO Inc-19 shared impl).  Previously nalgebra's
 /// `.exp()` (a DIFFERENT Padé), which diverged from the TS mathjs `math.expm` tier at ~1e-10
 /// and could flip a BioNJ guide-tree pair-selection near-tie on near-saturated input (the
 /// model-finder guide reproducibility bug; TS is now on the same shared Padé).  `Q·τ` is
 /// scaled element-wise (`q[i][j]·τ` == TS `scaleMat(Q, τ)`).
 pub fn expm_q_tau(q_rows: &[Vec<Real>], tau: Real) -> DMatrix<Real> {
-    let scaled: crate::matexp_pade::Mat =
+    let scaled: crate::numerics::matexp_pade::Mat =
         q_rows.iter().map(|row| row.iter().map(|&x| x * tau).collect()).collect();
-    let p = crate::matexp_pade::expm_pade13(&scaled);
+    let p = crate::numerics::matexp_pade::expm_pade13(&scaled);
     let n = p.len();
     let mut out = DMatrix::zeros(n, n);
     for i in 0..n {

@@ -5,7 +5,7 @@
 //! NR on log(τ) (analytic derivatives) to get τ_ij.  No FB needed — counts
 //! come directly from the alignment.
 
-use crate::math::Real;
+use crate::numerics::math::Real;
 use crate::fsa::{S, M, I, D, E};
 use crate::fsa::newton::newton_on_log_tau;
 use rustc_hash::FxHashMap;

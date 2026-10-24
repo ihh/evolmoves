@@ -65,8 +65,8 @@ pub(crate) fn trait_bssvs_log_prior(indicators: &[u8], d: usize, poisson_mean: f
     }
     let k = indicators.iter().filter(|&&x| x > 0).count() as f64;
     let max_k = (d * (d - 1) / 2) as f64;
-    let log_poisson = k * poisson_mean.dln() - poisson_mean - crate::gamma::log_gamma(k + 1.0);
-    let log_choose = crate::gamma::log_gamma(max_k + 1.0) - crate::gamma::log_gamma(k + 1.0) - crate::gamma::log_gamma(max_k - k + 1.0);
+    let log_poisson = k * poisson_mean.dln() - poisson_mean - crate::numerics::gamma::log_gamma(k + 1.0);
+    let log_choose = crate::numerics::gamma::log_gamma(max_k + 1.0) - crate::numerics::gamma::log_gamma(k + 1.0) - crate::numerics::gamma::log_gamma(max_k - k + 1.0);
     log_poisson - log_choose
 }
 
@@ -144,9 +144,9 @@ pub(crate) fn trait_prior(tm: &TraitModel) -> f64 {
     }
     let exch_alpha = vec![tm.exch_conc; tm.exch.len()];
     let freq_alpha = vec![tm.freq_conc; tm.d];
-    let mut prior = crate::block_gibbs::log_dirichlet_density(&tm.exch, &exch_alpha)
-        + crate::block_gibbs::log_dirichlet_density(&tm.freq, &freq_alpha)
-        + crate::block_gibbs::log_gamma_pdf(tm.rate, tm.rate_shape, tm.rate_rate);
+    let mut prior = crate::kernels::block_gibbs::log_dirichlet_density(&tm.exch, &exch_alpha)
+        + crate::kernels::block_gibbs::log_dirichlet_density(&tm.freq, &freq_alpha)
+        + crate::kernels::block_gibbs::log_gamma_pdf(tm.rate, tm.rate_shape, tm.rate_rate);
     if let Some(ind) = &tm.indicators {
         let bp = trait_bssvs_log_prior(ind, tm.d, tm.poisson_mean);
         if bp == f64::NEG_INFINITY {

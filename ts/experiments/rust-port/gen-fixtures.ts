@@ -256,7 +256,7 @@ felsensteinFixture('two_pairs', [0, 0, 2, 2]);
 import { TKF92Params, TriadHMM } from '../../tkf';
 // --- TKF92 triad transition matrix (#175) ----------------------------
 // The full 13×13 log-transition matrix of `new TriadHMM(params, ellY, ellZ)`,
-// the f64 reference for the Rust port (rust/src/tkf92.rs) + #162 WGSL kernel.
+// the f64 reference for the Rust port (rust/src/kernels/tkf92.rs) + #162 WGSL kernel.
 function triadTransitionFixture(
     caseName: string, lambda: number, mu: number, r: number,
     ellY: number, ellZ: number, tempIndel?: number,

@@ -12,7 +12,7 @@
  * The marshalling MUST reproduce the TS setup exactly — same `chooseRoot`, same
  * `parentOf` DFS, same per-column present-node / leaf-residue lists — so the two
  * tiers walk an identical numerical path.  The E-step is sign/order-invariant in
- * the eigenbasis (see `rust/src/holmes_rubin.rs`), so nalgebra-vs-math.js eig
+ * the eigenbasis (see `rust/src/kernels/holmes_rubin.rs`), so nalgebra-vs-math.js eig
  * differences do not perturb the result.  f64 throughout: parity ~1e-9.
  */
 import { getWasmModuleSync } from './wasm-loader';

@@ -113,7 +113,7 @@ pub fn history_to_stockholm(
         let names_full: Vec<String> = (0..=root).map(name_of).collect();
         lines.push(format!(
             "#=GF NH {}",
-            crate::newick::tree_to_newick(&h.tree, &h.branch_length, &names_full, root)
+            crate::io::newick::tree_to_newick(&h.tree, &h.branch_length, &names_full, root)
         ));
         for (k, v) in extra_gf {
             lines.push(format!("#=GF {k} {v}"));

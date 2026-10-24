@@ -264,7 +264,7 @@ pub(crate) fn midpoint_seqm_edge_peel(
         // Scratch is per-call so each parallel task owns it; the shared inputs (params/branch/contracted/
         // table) are read-only (Sync).  Byte-identical to the former sequential loop.
         let build = |col: &Vec<(Node, usize)>| -> PeelPair {
-            let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+            let mut ud = crate::kernels::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
             let mut down_prob = vec![0.0f64; n_nodes * a];
             let mut down_scale = vec![0.0f64; n_nodes];
             let mut restatp_prob = vec![0.0f64; n_nodes * a];
@@ -318,7 +318,7 @@ pub(crate) fn midpoint_seqm_edge_peel(
         // INC-O3c: pure per-column closure, mapped (rayon on native) by collect_peel — byte-identical to the
         // former sequential loop (own scratch per call; read-only shared params/branch/contracted/table).
         let build = |col: &Vec<(Node, usize)>| -> PeelPair {
-            let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+            let mut ud = crate::kernels::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
             let mut down_prob = vec![0.0f64; n_nodes * a];
             let mut down_scale = vec![0.0f64; n_nodes];
             let mut restatp_prob = vec![0.0f64; n_nodes * a];

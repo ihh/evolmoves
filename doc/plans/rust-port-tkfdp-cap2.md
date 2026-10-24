@@ -12,7 +12,7 @@
 
 # TKF-DP cap-2 (Potts column-clustering) — Bit-Identical Rust Engine Port Plan
 
-**Status going in:** The ONLY cap-2 Rust that exists is the standalone `rust/src/felsenstein_paired.rs` pair-CTMC kernel (same-presence only), exported as `pair_column_log_prob_wasm` and driven from TS — it is NOT wired into `engine.rs`. The entire TKF-DP term, its `SubFactor`, its resident, and its 3 term-ops are net-new. The **CAT engine port is the structural template** (it already shares `crp_log_density`, `draw_categorical_log`, `slice_sample`, `sample_normal`, and the canon/coord-key infra). The dominant NEW numeric port is `pairColumnLogProbPartial`.
+**Status going in:** The ONLY cap-2 Rust that exists is the standalone `rust/src/kernels/felsenstein_paired.rs` pair-CTMC kernel (same-presence only), exported as `pair_column_log_prob_wasm` and driven from TS — it is NOT wired into `engine.rs`. The entire TKF-DP term, its `SubFactor`, its resident, and its 3 term-ops are net-new. The **CAT engine port is the structural template** (it already shares `crp_log_density`, `draw_categorical_log`, `slice_sample`, `sample_normal`, and the canon/coord-key infra). The dominant NEW numeric port is `pairColumnLogProbPartial`.
 
 ---
 
@@ -155,4 +155,4 @@ Numerically self-contained (easier to gate than the partition-moving sweep).
 
 **Required core for the first 0.00e+0 chain gate (Inc 1→4):** `TkfDpResident` + `tkfdp_json` + `SubFactor::TkfDp` (p_smarg + pPmarg via the partial kernel) + crpCap2 prior (reuse `crp_log_density`) + the 3 term-ops (reassign→`draw_categorical_log`, pottsSlide→`sample_normal`, alphaZSlice→`slice_sample`), gated `treeScale+branchSlide+reassign+pottsSlide[+alphaZSlice]` vs `runMCMC` under a profile-mixture model at N>99 on 4/6/8-taxon protein, pairWasm disabled.
 
-**Key file references:** NEW kernel `ts/felsenstein-paired.ts:179-292`; override assembly `ts/cluster/cluster-likelihood.ts:185-236`; pPmarg `ts/cluster/pair-marginal.ts:128-169`; sweep `ts/cluster/reassign.ts:111-324`; slides `ts/cluster/cluster-moves.ts:21-133`; term `ts/cluster/column-crp.ts:128-330`; priors `ts/cluster/cap2-crp.ts:40-61`. Reuse `rust/src/felsenstein_paired.rs:57-325`, `rust/src/engine.rs` {`12275`,`12490`,`12653-12692`,`13687`, CatResident `1721-1809`+`12697-12864`, SubFactor `13290-13340`}, `wasm_api.rs:1100-1155`.
+**Key file references:** NEW kernel `ts/felsenstein-paired.ts:179-292`; override assembly `ts/cluster/cluster-likelihood.ts:185-236`; pPmarg `ts/cluster/pair-marginal.ts:128-169`; sweep `ts/cluster/reassign.ts:111-324`; slides `ts/cluster/cluster-moves.ts:21-133`; term `ts/cluster/column-crp.ts:128-330`; priors `ts/cluster/cap2-crp.ts:40-61`. Reuse `rust/src/kernels/felsenstein_paired.rs:57-325`, `rust/src/engine.rs` {`12275`,`12490`,`12653-12692`,`13687`, CatResident `1721-1809`+`12697-12864`, SubFactor `13290-13340`}, `wasm_api.rs:1100-1155`.

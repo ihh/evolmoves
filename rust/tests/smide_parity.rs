@@ -5,10 +5,10 @@
 //! Rust port produces the same `logForward` as the TS reference at
 //! `atol = 1e-9`.
 
-use evolmoves::envelope::FullEnvelope;
-use evolmoves::hmm::LogProfile;
-use evolmoves::math::NEG_INF;
-use evolmoves::smide::SmideForwardMatrix;
+use evolmoves::kernels::envelope::FullEnvelope;
+use evolmoves::kernels::hmm::LogProfile;
+use evolmoves::numerics::math::NEG_INF;
+use evolmoves::kernels::smide::SmideForwardMatrix;
 use serde::de::{self, Deserializer};
 use serde::Deserialize;
 use serde_json::Value;

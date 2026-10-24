@@ -21,9 +21,9 @@ pub(crate) fn build_cat_class_q(pi: &[f64], rho: Option<&[f64]>, normalize: bool
         None => {
             let a = pi.len();
             let exch = vec![1.0f64; a * (a - 1) / 2];
-            crate::block_gibbs::build_gtr_q(&exch, pi, normalize)
+            crate::kernels::block_gibbs::build_gtr_q(&exch, pi, normalize)
         }
-        Some(r) => crate::block_gibbs::build_gtr_q(r, pi, normalize),
+        Some(r) => crate::kernels::block_gibbs::build_gtr_q(r, pi, normalize),
     }
 }
 
@@ -35,15 +35,15 @@ pub(crate) fn cat_normalise_simplex(v: &[f64]) -> Vec<f64> {
 
 /// The Ewens/CRP density over class occupancies — port of `cap2-crp.ts crpLogDensity`:
 /// `logΓ(α) + K·ln(α) + Σ_c logΓ(s_c) − logΓ(α+M)`.  `block_sizes` is passed SORTED ascending (the TS
-/// canonical f64-summation order); `crate::gamma::log_gamma` is the +Γ-validated Lanczos logΓ (== TS logGamma).
+/// canonical f64-summation order); `crate::numerics::gamma::log_gamma` is the +Γ-validated Lanczos logΓ (== TS logGamma).
 pub(crate) fn crp_log_density(block_sizes: &[usize], alpha: f64) -> f64 {
     let mut m = 0usize;
     let mut block_term = 0.0f64;
     for &s in block_sizes {
         m += s;
-        block_term += crate::gamma::log_gamma(s as f64);
+        block_term += crate::numerics::gamma::log_gamma(s as f64);
     }
-    crate::gamma::log_gamma(alpha) + (block_sizes.len() as f64) * alpha.dln() + block_term - crate::gamma::log_gamma(alpha + m as f64)
+    crate::numerics::gamma::log_gamma(alpha) + (block_sizes.len() as f64) * alpha.dln() + block_term - crate::numerics::gamma::log_gamma(alpha + m as f64)
 }
 
 /// Per-column CAT profile-mixture log-sub — the DP sibling of `site_omega_log_sub_h`: `Σ_col
@@ -251,12 +251,12 @@ pub(crate) fn cat_log_prior(rs: &CatResident, h: &History) -> f64 {
     let a_vec = vec![rs.a_pi; a];
     for cid in cat_occupied_classes(rs, h) {
         let pi: &[f64] = rs.profiles.get(cid).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
-        lp += crate::block_gibbs::log_dirichlet_density(pi, &a_vec);
+        lp += crate::kernels::block_gibbs::log_dirichlet_density(pi, &a_vec);
     }
-    lp += crate::block_gibbs::log_gamma_pdf(rs.alpha_z, rs.alpha_shape, rs.alpha_rate);
+    lp += crate::kernels::block_gibbs::log_gamma_pdf(rs.alpha_z, rs.alpha_shape, rs.alpha_rate);
     if let Some(rho) = rs.rho.as_ref() {
         let n_exch = a * (a - 1) / 2;
-        lp += crate::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(rho), &vec![rs.a_rho; n_exch]);
+        lp += crate::kernels::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(rho), &vec![rs.a_rho; n_exch]);
     }
     lp
 }
@@ -383,8 +383,8 @@ pub(crate) fn cat_column_changing_repair(
             None => {
                 let id = next_id;
                 next_id += 1;
-                let pi_new = crate::block_gibbs::sample_dirichlet(&a_vec, child);
-                fwd_draws += crate::block_gibbs::log_dirichlet_density(&pi_new, &a_vec);
+                let pi_new = crate::kernels::block_gibbs::sample_dirichlet(&a_vec, child);
+                fwd_draws += crate::kernels::block_gibbs::log_dirichlet_density(&pi_new, &a_vec);
                 work_profiles.push(pi_new); // id == work_profiles.len()−1 (dense)
                 z_prime.insert(b.clone(), id);
                 occ_bump(&mut occ, id);
@@ -403,7 +403,7 @@ pub(crate) fn cat_column_changing_repair(
     for (c, n) in &occ_old {
         if *n > 0 && occ_get(&occ, *c) == 0 {
             let pi_old: &[f64] = rs.profiles.get(*c).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
-            rev_draws += crate::block_gibbs::log_dirichlet_density(pi_old, &a_vec);
+            rev_draws += crate::kernels::block_gibbs::log_dirichlet_density(pi_old, &a_vec);
         }
     }
 
@@ -492,7 +492,7 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
         *occ.entry(c).or_insert(0) += 1;
     }
     // A prefels cache (a class's π is static once created ⇒ built once); scratch sized from any prefels.
-    let mut prefels_cache: FxHashMap<usize, (crate::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
+    let mut prefels_cache: FxHashMap<usize, (crate::kernels::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
     let seed_q = build_cat_class_q(&rs.base_eqm, rho.as_deref(), rs.normalize);
     let seed_pf = build_felsenstein_params(h, root, &seed_q, &rs.base_eqm, obs_table);
     let n_nodes = seed_pf.0.n_nodes;
@@ -539,7 +539,7 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
             aux_pis.push(profiles[&ci].clone());
         }
         while aux_pis.len() < m {
-            aux_pis.push(crate::block_gibbs::sample_dirichlet(&a_vec, rng));
+            aux_pis.push(crate::kernels::block_gibbs::sample_dirichlet(&a_vec, rng));
         }
         for pi in &aux_pis {
             let q = build_cat_class_q(pi, rho.as_deref(), rs.normalize);

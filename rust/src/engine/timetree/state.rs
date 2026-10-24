@@ -1686,7 +1686,7 @@ pub fn derive_mode2_wire(
     scale_bound: f64,
     tree_prior_overlay: serde_json::Value,
 ) -> Result<String, String> {
-    use crate::detm::DetMath;
+    use crate::numerics::detm::DetMath;
     // (A) root: lowest-id degree-2 node if any, else lowest-id degree≥3 (canonical; matches the TS `.find`
     // for a unique degree-2 root + the sorted degree≥3 fallback).
     let nodes = get_tree_nodes(tree);

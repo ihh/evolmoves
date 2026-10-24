@@ -2065,7 +2065,7 @@ pub(crate) fn masco_log_density(
     let inv_ne_at = |age: f64| -> &Vec<f64> { &inv_ne_by_interval[bdsky_interval_of(age, change_times_asc)] };
 
     let g = bdmm_migration_generator(mig_offdiag, k);
-    let gt = crate::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
+    let gt = crate::numerics::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
 
     // Build events in ASCENDING node-id order (TS GetTreeNodes sorts ascending) — the stable sort below
     // then preserves this order at (age, sample-type) ties, which feeds the extant-Vec canary.
@@ -2117,7 +2117,7 @@ pub(crate) fn masco_log_density(
             let substep = extant.len() >= 2;
             let steps = if substep { nsub } else { 1 };
             let dt = w / steps as f64;
-            let pstep = crate::matexp_pade::expm_pade13(&crate::matexp_pade::scale_mat(&gt, dt));
+            let pstep = crate::numerics::matexp_pade::expm_pade13(&crate::numerics::matexp_pade::scale_mat(&gt, dt));
             let ext = extant.clone(); // insertion order snapshot
             for s in 0..steps {
                 if substep {
@@ -2137,7 +2137,7 @@ pub(crate) fn masco_log_density(
                     log_d -= rate * dt;
                 }
                 for n in &ext {
-                    let nv = crate::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
+                    let nv = crate::numerics::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
                     p.insert(*n, nv);
                 }
             }
@@ -2222,7 +2222,7 @@ pub(crate) fn seir_structured_coalescent_log_density(
         return f64::NEG_INFINITY;
     }
     let g = bdmm_migration_generator(mig_offdiag, k);
-    let gt = crate::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
+    let gt = crate::numerics::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
     // Events in ASCENDING node-id order (TS GetTreeNodes), then a STABLE sort by (age, sample-first) —
     // the extant-Vec canary depends on this exact build+sort order (same as masco_log_density).
     let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
@@ -2275,7 +2275,7 @@ pub(crate) fn seir_structured_coalescent_log_density(
             }
             let steps = if substep { nsub } else { 1 };
             let dt = w / steps as f64;
-            let pstep = crate::matexp_pade::expm_pade13(&crate::matexp_pade::scale_mat(&gt, dt));
+            let pstep = crate::numerics::matexp_pade::expm_pade13(&crate::numerics::matexp_pade::scale_mat(&gt, dt));
             let ext = extant.clone();
             for s in 0..steps {
                 if substep {
@@ -2298,7 +2298,7 @@ pub(crate) fn seir_structured_coalescent_log_density(
                     log_d -= rate * dt;
                 }
                 for n in &ext {
-                    let nv = crate::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
+                    let nv = crate::numerics::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
                     p.insert(*n, nv);
                 }
             }

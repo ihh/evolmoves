@@ -89,7 +89,7 @@ pub(crate) fn log_beta_density(x: f64, a: f64, b: f64) -> f64 {
     if !(x > 0.0) || !(x < 1.0) {
         return NEG_INF;
     }
-    let log_b = crate::gamma::log_gamma(a) + crate::gamma::log_gamma(b) - crate::gamma::log_gamma(a + b);
+    let log_b = crate::numerics::gamma::log_gamma(a) + crate::numerics::gamma::log_gamma(b) - crate::numerics::gamma::log_gamma(a + b);
     -log_b + (a - 1.0) * x.dln() + (b - 1.0) * (1.0 - x).dln()
 }
 
@@ -309,9 +309,9 @@ pub(crate) fn gtr_freq_prior_alpha(a: usize, a_pi: f64) -> Vec<f64> {
 pub(crate) fn gtr_full_prior(exch: &[f64], freq: &[f64], a_rho: f64, b_rho: f64, a_pi: f64) -> f64 {
     let mut lp = 0.0f64;
     for &x in exch {
-        lp += crate::block_gibbs::log_gamma_pdf(x, a_rho, b_rho);
+        lp += crate::kernels::block_gibbs::log_gamma_pdf(x, a_rho, b_rho);
     }
-    lp += crate::block_gibbs::log_dirichlet_density(freq, &gtr_freq_prior_alpha(freq.len(), a_pi));
+    lp += crate::kernels::block_gibbs::log_dirichlet_density(freq, &gtr_freq_prior_alpha(freq.len(), a_pi));
     lp
 }
 
@@ -372,7 +372,7 @@ pub fn parse_gtr_model_json(s: &str) -> Option<GtrModel> {
 // ---------------------------------------------------------------------------
 
 /// GY94 codon model state (`--sample-gy-omega`).  Owns ω (dN/dS) + κ (ts/tv) — the resident `q`/`pi`
-/// are DERIVED from them + the FIXED `codon_freqs` via [`crate::codon::build_gy94_rate_matrix`], `q`
+/// are DERIVED from them + the FIXED `codon_freqs` via [`crate::models::codon::build_gy94_rate_matrix`], `q`
 /// rebuilt on an accepted ω/κ slide (`pi` never changes — the codon freqs are not resampled, UNLIKE
 /// GTR).  The sibling of [`GtrModel`] but simpler: a multiplicative scalar slide (arm 12/13 pattern),
 /// no block-Gibbs / E-step, and σ is FIXED at `initialSigma` (`ScalarLogSlideOperator.adapt` guards
@@ -401,12 +401,12 @@ pub(crate) type Gy94PriorArgs = Option<(f64, f64, f64, f64, f64, f64, bool)>;
 
 /// The FULL GY94 term prior `logGammaPdf(ω; ω_shape,ω_rate) [+ logGammaPdf(κ; κ_shape,κ_rate) when
 /// sample_kappa]`, summed in ω-then-κ order EXACTLY as TS `goldmanYangKaKsPrior.logProb`.  Reuses
-/// [`crate::block_gibbs::log_gamma_pdf`], which is byte-identical to the TS `logGammaDensity` (same
+/// [`crate::kernels::block_gibbs::log_gamma_pdf`], which is byte-identical to the TS `logGammaDensity` (same
 /// Lanczos `logGamma`, same `sh·ln(rt) − logΓ(sh) + (sh−1)·ln(x) − rt·x` form).
 pub(crate) fn gy94_full_prior(omega: f64, kappa: f64, o_sh: f64, o_rt: f64, k_sh: f64, k_rt: f64, sample_kappa: bool) -> f64 {
-    let mut lp = crate::block_gibbs::log_gamma_pdf(omega, o_sh, o_rt);
+    let mut lp = crate::kernels::block_gibbs::log_gamma_pdf(omega, o_sh, o_rt);
     if sample_kappa {
-        lp += crate::block_gibbs::log_gamma_pdf(kappa, k_sh, k_rt);
+        lp += crate::kernels::block_gibbs::log_gamma_pdf(kappa, k_sh, k_rt);
     }
     lp
 }
@@ -457,7 +457,7 @@ pub fn parse_gy94_model_json(s: &str) -> Option<Gy94Model> {
 /// RASER-global-ν covarion/SSRV substitution sampler state (`--sample-raser`).  Owns ν (switching rate)
 /// + optionally α (the +Γ shape of the m rate classes) — the resident `q` is the DENSE m·A COMPOUND
 /// generator DERIVED from the FIXED base A×A `base_q`/`base_pi` + the current ν/α via
-/// [`crate::raser::build_raser_compound_q`] (rebuilt on an accepted ν/α slide; the compound STATIONARY
+/// [`crate::models::raser::build_raser_compound_q`] (rebuilt on an accepted ν/α slide; the compound STATIONARY
 /// `π(k,x)=w_k·base_pi(x)` is ν- AND α-independent ⇒ `pi` never changes).  Sibling of [`Gy94Model`]: a
 /// multiplicative scalar slide (arm 16/17 pattern), σ FIXED (`LogSlideOperator.adapt` guards
 /// `if(!isBurnIn) return` ⇒ never fires for the engine's `burnIn=0`).  Because the compound is a bigger
@@ -484,21 +484,21 @@ pub struct RaserModel {
 
 impl RaserModel {
     /// The dense m·A compound generator + stationary at the CURRENT (ν, α), via the shared
-    /// [`crate::raser::build_raser_compound_q`] (uniform switch weights 1/m).
+    /// [`crate::models::raser::build_raser_compound_q`] (uniform switch weights 1/m).
     pub(crate) fn compound(&self) -> (Vec<f64>, Vec<f64>) {
-        let rates = crate::gamma::yang_gamma_rates(self.m, self.alpha);
+        let rates = crate::numerics::gamma::yang_gamma_rates(self.m, self.alpha);
         let sw = vec![1.0 / self.m as f64; self.m];
-        crate::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, self.nu, &sw)
+        crate::models::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, self.nu, &sw)
     }
 }
 
 /// The FULL RASER term prior `logGammaPdf(ν; ν_shape,ν_rate) [+ logGammaPdf(α; α_shape,α_rate) when
 /// sample_alpha]`, in ν-then-α order EXACTLY as TS `raserPrior.logProb`.  Reuses
-/// [`crate::block_gibbs::log_gamma_pdf`] (byte-identical to the TS `logGammaDensity`).
+/// [`crate::kernels::block_gibbs::log_gamma_pdf`] (byte-identical to the TS `logGammaDensity`).
 pub(crate) fn raser_scalar_prior(nu: f64, alpha: f64, nu_sh: f64, nu_rt: f64, a_sh: f64, a_rt: f64, sample_alpha: bool) -> f64 {
-    let mut lp = crate::block_gibbs::log_gamma_pdf(nu, nu_sh, nu_rt);
+    let mut lp = crate::kernels::block_gibbs::log_gamma_pdf(nu, nu_sh, nu_rt);
     if sample_alpha {
-        lp += crate::block_gibbs::log_gamma_pdf(alpha, a_sh, a_rt);
+        lp += crate::kernels::block_gibbs::log_gamma_pdf(alpha, a_sh, a_rt);
     }
     lp
 }
@@ -541,7 +541,7 @@ pub fn parse_raser_model_json(s: &str) -> Option<RaserModel> {
 /// MutSel (mutation-selection) codon substitution sampler state (`--sample-mutsel`).  Owns a
 /// length-`dim` scaled-fitness vector (`dim`=20 AA [default] or 61 codon; one coordinate is the FIXED
 /// reference held at its initial value, the rest are the `free_indices`) + optionally κ (ts/tv) — the
-/// resident `q`/`pi` are DERIVED from them + the FIXED `nuc_freqs` via `crate::codon::build_mutsel_*`.
+/// resident `q`/`pi` are DERIVED from them + the FIXED `nuc_freqs` via `crate::models::codon::build_mutsel_*`.
 /// SAME 61-codon alphabet as GY94 (no compound alphabet ⇒ composes with align/topology, unlike RASER).
 /// Two DIVERGENCES from [`Gy94Model`]: (a) the fitness is a VECTOR ⇒ fitnessSlide picks a random free
 /// index (an rng draw) then an ADDITIVE Gaussian step (logHR=0); (b) `pi ∝ (∏φ)·e^{F}` CHANGES with F
@@ -569,10 +569,10 @@ impl MutSelModel {
     /// The 61-codon MutSel generator + stationary at the given fitness/κ (mode-appropriate builder).
     pub(crate) fn build_q(&self, fitness: &[f64], kappa: f64) -> (Vec<f64>, Vec<f64>) {
         if self.codon_mode {
-            crate::codon::build_mutsel_rate_matrix_codon(fitness, kappa, &self.nuc_freqs, self.normalize)
+            crate::models::codon::build_mutsel_rate_matrix_codon(fitness, kappa, &self.nuc_freqs, self.normalize)
                 .expect("engine: MutSel codon-level Q build")
         } else {
-            crate::codon::build_mutsel_rate_matrix(fitness, kappa, &self.nuc_freqs, self.normalize)
+            crate::models::codon::build_mutsel_rate_matrix(fitness, kappa, &self.nuc_freqs, self.normalize)
                 .expect("engine: MutSel AA-level Q build")
         }
     }
@@ -593,7 +593,7 @@ pub(crate) fn mutsel_scalar_prior(fitness: &[f64], free_indices: &[usize], sd: f
         lp += mutsel_log_normal_zero_mean(fitness[k], sd);
     }
     if sample_kappa {
-        lp += crate::block_gibbs::log_gamma_pdf(kappa, k_sh, k_rt);
+        lp += crate::kernels::block_gibbs::log_gamma_pdf(kappa, k_sh, k_rt);
     }
     lp
 }
@@ -709,7 +709,7 @@ pub fn parse_site_omega_json(s: &str) -> Option<SiteOmegaResident> {
 /// override: owns a coord-key→ν-grid-cell map (`z_map`, resampled by reassignGibbs) + the grid mixture
 /// weights (`weights`, resampled by weightGibbs); the substitution factor is `Σ_col ColumnLogProb(col |
 /// Q^(z_col))` over a FIXED ν-grid of m·A COMPOUND (rate-class × residue) generators
-/// ([`crate::raser::build_raser_compound_q`]; cell 0 = ν=0 = static-rate).  The structural TWIN of
+/// ([`crate::models::raser::build_raser_compound_q`]; cell 0 = ν=0 = static-rate).  The structural TWIN of
 /// [`SiteOmegaResident`] — the ONLY difference is the per-cell generator (compound vs GY94) + the m·A
 /// leaf-broadcast obs-table.  ν AND α are FIXED (NOT sampled) ⇒ the grid is static ⇒ only the two Gibbs
 /// ops (reassign + weight), NO slides (contrast the global `RaserModel`).  FIXED-alignment (z is
@@ -767,12 +767,12 @@ pub struct SiteNuWire {
 impl SiteNuWire {
     pub fn to_resident(self) -> SiteNuResident {
         let a = self.base_pi.len();
-        let rates = crate::gamma::yang_gamma_rates(self.m, self.alpha);
+        let rates = crate::numerics::gamma::yang_gamma_rates(self.m, self.alpha);
         let sw = vec![1.0 / self.m as f64; self.m];
         let grid_q: Vec<(Vec<f64>, Vec<f64>)> = self
             .nu_grid
             .iter()
-            .map(|&nu| crate::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, nu, &sw))
+            .map(|&nu| crate::models::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, nu, &sw))
             .collect();
         SiteNuResident {
             grid_q, a, m: self.m,
@@ -817,19 +817,19 @@ pub struct MixFragWire {
 }
 
 /// Parse the wasm `mixfrag_json` into the resident mixture + optional sampling cfg (`""`/malformed ⇒ None).
-pub fn parse_mixfrag_json(s: &str) -> Option<(crate::mixfrag::MixFragMixture, Option<MixFragSampleCfg>)> {
+pub fn parse_mixfrag_json(s: &str) -> Option<(crate::models::mixfrag::MixFragMixture, Option<MixFragSampleCfg>)> {
     if s.is_empty() {
         return None;
     }
     serde_json::from_str::<MixFragWire>(s).ok().map(|w| {
-        (crate::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }, w.sample)
+        (crate::models::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }, w.sample)
     })
 }
 
 /// MixFrag mixture param prior — port of `mixfragSamplingTarget.logProb`: `r_f~U(0,1)` support guard (density
 /// 0 within (0,1), −∞ outside) + `w~Dir(α0)` (`log_dirichlet_density(weights, [α0;F])`).  Folded into the
 /// resident prior (the #74 full-sumPrior rule) so it cancels across non-mixfrag moves + deltas across the slides.
-pub(crate) fn mixfrag_log_prior(mix: &crate::mixfrag::MixFragMixture, conc: f64) -> f64 {
+pub(crate) fn mixfrag_log_prior(mix: &crate::models::mixfrag::MixFragMixture, conc: f64) -> f64 {
     for &r in &mix.exts {
         if !(r > 0.0 && r < 1.0) {
             return f64::NEG_INFINITY;
@@ -841,7 +841,7 @@ pub(crate) fn mixfrag_log_prior(mix: &crate::mixfrag::MixFragMixture, conc: f64)
         }
     }
     let alpha = vec![conc; mix.weights.len()];
-    crate::block_gibbs::log_dirichlet_density(&mix.weights, &alpha)
+    crate::kernels::block_gibbs::log_dirichlet_density(&mix.weights, &alpha)
 }
 
 /// branch-ω (PAML two-ratio branch model) resident state (`--branch-omega`).  The per-BRANCH
@@ -1491,7 +1491,7 @@ impl CMixtureResident {
         }
         self.frequencies
             .iter()
-            .map(|pi_c| crate::block_gibbs::build_gtr_q(&self.exchangeabilities, pi_c, self.normalize))
+            .map(|pi_c| crate::kernels::block_gibbs::build_gtr_q(&self.exchangeabilities, pi_c, self.normalize))
             .collect()
     }
 }

@@ -1,7 +1,7 @@
 /**
  * §C INFRA (native-CLI foundation) — I/O parity gates.
  *
- * N1: the Rust `engine_parse_tree_and_msa` (rust/src/io.rs, port of `parseTreeAndMSA`) must build the
+ * N1: the Rust `engine_parse_tree_and_msa` (rust/src/io/mod.rs, port of `parseTreeAndMSA`) must build the
  * SAME engine `HistoryData` as the TS CLI feeds `engine_move_chain`.  The engine deserializes
  * `HistoryData` order-independently and canonicalizes, so correctness is CONTENT equality (same edges /
  * branch-lengths / seq-lengths / seqs / per-branch pairwise) — NOT byte-identical JSON (Rust emits

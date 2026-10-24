@@ -4,7 +4,7 @@
 //! atol = 1e-9, across several (λ, μ, r, ellY, ellZ, T_indel) fixtures
 //! (incl. r=0, high r, tempered, tiny-t Taylor-branch, asymmetric).
 
-use evolmoves::tkf92::{tkf92_triad_log_transition, NUM_TRIAD_STATES};
+use evolmoves::kernels::tkf92::{tkf92_triad_log_transition, NUM_TRIAD_STATES};
 use serde::de::{self, Deserializer};
 use serde::Deserialize;
 use serde_json::Value;

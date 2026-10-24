@@ -28,7 +28,7 @@ Dense tensor `Q = Q_switch⊗I_A + I_m⊗diag(r_k·Q_base)`:
 - `compound_pi[k·A+x] = switch_weights[k]·base_pi[x]`; `switch_weights = vec![1.0/m; m]`.
 Reversible w.r.t. compound_pi (DB to 1e-12 — ASSERT in the builder test; ReversibleExp force-symmetrises in
 release, so a non-reversible compound is silently mis-scored). exp via the crate's reversible symmetric
-eigendecomposition at dim m·A. **Rates: REUSE `rust/src/gamma.rs::yang_gamma_rates`** (already ported +
+eigendecomposition at dim m·A. **Rates: REUSE `rust/src/numerics/gamma.rs::yang_gamma_rates`** (already ported +
 byte-identical via +Γ; do NOT re-port — critique low#1); K=1 ⇒ [1.0]; mean-1. Transcendentals via
 `crate::detm` (libm) — native⇔wasm bit-identical.
 
@@ -107,7 +107,7 @@ degenerate-leaf into the compound CSR (v1 reproduces the TS −∞ limitation).
 
 **3a — numeric core: SHIPPED bit-identical (0.00e+0).**  Implemented as a `Folded{compound_q, compound_pi,
 trivial}` peel (the compound is a bigger dense reversible matrix — no new `SubFactor::Override` arm needed)
-+ the m·A leaf-broadcast CSR.  `rust/src/raser.rs` `build_raser_compound_q` + `raser_obs_expansion_csr` (cargo
++ the m·A leaf-broadcast CSR.  `rust/src/models/raser.rs` `build_raser_compound_q` + `raser_obs_expansion_csr` (cargo
 tests: m=1 byte-reproduce, reversibility, CSR) + `engine::raser_logsub_from_data` + wasm `engine_raser_logsub`.
 Gate `engine-logsub-parity §A0-Inc3a`: **12/12 = 0.00e+0** on SIMULATED multi-residue DNA-4/protein-6/8 ×
 {m=1, m=4 ν∈{0.3,3,1.5} α∈{0.5,1}}, with a **ν-sensitivity assertion** (ν=0.3 vs ν=3 differ; m=4≠base) — the

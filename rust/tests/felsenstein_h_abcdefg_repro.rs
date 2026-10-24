@@ -11,7 +11,7 @@
 //! `n_nodes = 11`, `postorder.len() = 7`) and asserts the column log
 //! prob matches the TS reference at 1e-9.
 
-use evolmoves::felsenstein::{column_log_prob, FelsensteinParams, FelsensteinScratch};
+use evolmoves::kernels::felsenstein::{column_log_prob, FelsensteinParams, FelsensteinScratch};
 
 #[test]
 fn h_abcdefg_col0_does_not_return_nan() {

@@ -549,7 +549,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     let cmixture = cfg.cmixture.map(|w| w.to_resident());
     // MixFrag: split the wire into the resident mixture + optional sampling cfg (== parse_mixfrag_json).
     let (mixfrag, mixfrag_sample) = match cfg.mixfrag {
-        Some(w) => (Some(crate::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }), w.sample),
+        Some(w) => (Some(crate::models::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }), w.sample),
         None => (None, None),
     };
     // MixDom: wire → resident via the shared conversion (ψ left empty; EngineState::new seeds it by SamplePaths).
@@ -756,7 +756,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if let Some(gs) = cfg.resume_gtr.as_ref() {
         if let Some(gm) = s.gtr.as_mut() {
             gs.apply_to(gm);
-            s.q = crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize);
+            s.q = crate::kernels::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize);
             s.pi = gm.freq.clone();
         }
         s.recompute_cur_ll_folded();
@@ -768,7 +768,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         if let Some(gy) = s.gy94.as_mut() {
             gy.omega = om;
             gy.kappa = ka;
-            let (q_new, pi_new) = crate::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
+            let (q_new, pi_new) = crate::models::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
                 .expect("gy94 resume codon matrix build");
             s.q = q_new;
             s.pi = pi_new;
@@ -1014,7 +1014,7 @@ pub fn engine_move_chain(
     w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, x5_json: &str, trait_json: &str, sub: SubModel, gtr: Option<GtrModel>,
     gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
     indel_off: bool,
-    mixfrag: Option<crate::mixfrag::MixFragMixture>,
+    mixfrag: Option<crate::models::mixfrag::MixFragMixture>,
     mixfrag_sample: Option<MixFragSampleCfg>,
     raser: Option<RaserModel>,
     mutsel: Option<MutSelModel>,
@@ -1080,7 +1080,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     // structure metrics are NaN (the logL-only path, byte-identical to R5a-2).  Run-constant gate ⇒ sigs stay
     // index-parallel to the thinned logL.
     let need_ess_sigs = s.target_ess.is_some() && record_sampled && (s.ess_metric != "logL" || s.ess_also_compute_alignment);
-    let mut sampled_sigs: Vec<crate::trace_diag::HistSig> = Vec::new();
+    let mut sampled_sigs: Vec<crate::analysis::trace_diag::HistSig> = Vec::new();
     LENGTH_CAP_REJ.with(|c| c.set(0));
     for iter in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -1131,7 +1131,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                 if let Some(target) = s.target_ess {
                     let nthin = log_likelihood_thinned.len();
                     if nthin >= s.ess_min_samples && nthin % s.ess_check_interval == 0 {
-                        let (ess_ll, r_hat_ll, ess_aln, ess_topo, ess_target, b_in, p_bin) = crate::trace_diag::trace_stop_ess(
+                        let (ess_ll, r_hat_ll, ess_aln, ess_topo, ess_target, b_in, p_bin) = crate::analysis::trace_diag::trace_stop_ess(
                             &log_likelihood_thinned, &sampled_sigs, &s.ess_metric, s.ess_also_compute_alignment, 200,
                         );
                         ess_checks.push((nthin, ess_ll, r_hat_ll, ess_aln, ess_topo, b_in, p_bin)); // TS onDiagnostic snapshot

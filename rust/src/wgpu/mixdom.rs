@@ -1,11 +1,11 @@
 //! MixDom block-likelihood sweep G[k][l][d] on the GPU (#239 WGSL tier).
 //!
 //! Dispatches `mixdom_block_forward.wgsl` (one thread per (domain, block-start) pair) and returns the
-//! block-DP `G` upcast to f64.  The cheap inter-block Forward (`crate::mixdom::mixdom_inter_block_log_z`)
+//! block-DP `G` upcast to f64.  The cheap inter-block Forward (`crate::models::mixdom::mixdom_inter_block_log_z`)
 //! runs on the host afterwards — same GPU-does-the-DP / host-finalizes split as the SMIDE dispatcher.
 //!
 //! f32 on the GPU; inputs are downcast from the f64 precompute and the result upcast back.  Validated
-//! against the f64 `crate::mixdom::mixdom_block_dp` reference by `tests/wgpu_mixdom_parity.rs` (1e-3,
+//! against the f64 `crate::models::mixdom::mixdom_block_dp` reference by `tests/wgpu_mixdom_parity.rs` (1e-3,
 //! the repo's f32 WGSL tolerance).
 
 use crate::wgpu_host::WgpuHost;
@@ -16,7 +16,7 @@ const WORKGROUP_SIZE: u32 = 64;
 /// Must match `MAX_F` in the shader (the function-local `fintra`/`nf` array size).
 const MAX_F: usize = 8;
 
-/// Per-call inputs (the f64 MixDom precompute; see `crate::mixdom` for the flat layouts).
+/// Per-call inputs (the f64 MixDom precompute; see `crate::models::mixdom` for the flat layouts).
 pub struct MixdomBlockJob<'a> {
     pub l: usize,
     pub ndom: usize,

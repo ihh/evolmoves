@@ -2,7 +2,7 @@
 
 #![cfg(feature = "gpu")]
 
-use evolmoves::math::{log_sum_exp, NEG_INF};
+use evolmoves::numerics::math::{log_sum_exp, NEG_INF};
 use evolmoves::wgpu::triad_prefix_scan::matrix_prefix_scan_log;
 use evolmoves::wgpu_host::wgpu_host;
 

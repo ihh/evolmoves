@@ -10,8 +10,8 @@
 //! D emits π_a), matching the TS reference, which is the definitive arbiter.
 //! State order (S, M, I, D, E) = (0, 1, 2, 3, 4).
 
-use crate::detm::DetMath;
-use crate::math::{Real, NEG_INF};
+use crate::numerics::detm::DetMath;
+use crate::numerics::math::{Real, NEG_INF};
 use crate::fsa::{S, M, I, D, E};
 use crate::fsa::pair_fb::PairHMMParams;
 

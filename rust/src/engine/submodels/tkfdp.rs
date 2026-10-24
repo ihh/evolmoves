@@ -18,8 +18,8 @@ use crate::engine::*;
 // ============================================================================
 
 /// Row-major flatten of a DenseRateMatrix's rate matrix (to feed build_felsenstein_params).
-pub(crate) fn dense_q_row_major(m: &crate::submat::DenseRateMatrix) -> Vec<f64> {
-    let n = crate::submat::RateMatrix::size(m);
+pub(crate) fn dense_q_row_major(m: &crate::models::submat::DenseRateMatrix) -> Vec<f64> {
+    let n = crate::models::submat::RateMatrix::size(m);
     let mat = m.matrix();
     let mut q = vec![0.0f64; n * n];
     for i in 0..n {
@@ -85,9 +85,9 @@ pub(crate) fn pair_column_log_prob_partial(
         return tkfdp_col_log_prob_one(&p1, &b1, col_i, h, root, dir)
             + tkfdp_col_log_prob_one(&p2, &b2, col_j, h, root, dir);
     }
-    let qpair = crate::felsenstein_paired::build_pair_rate_matrix(q1, pi1, q2, pi2, h_full, k);
+    let qpair = crate::kernels::felsenstein_paired::build_pair_rate_matrix(q1, pi1, q2, pi2, h_full, k);
     let qpair_q = dense_q_row_major(&qpair);
-    let qpair_pi = crate::submat::RateMatrix::eqm(&qpair);
+    let qpair_pi = crate::models::submat::RateMatrix::eqm(&qpair);
     let (pp, _bp) = build_felsenstein_params(h, root, &qpair_q, &qpair_pi, &empty);
     let log_pi1 = &p1.log_pi;
     let log_pi2 = &p2.log_pi;
@@ -135,7 +135,7 @@ pub(crate) fn pair_column_log_prob_partial(
                     for t in 0..k2 {
                         terms[t] = log_qp[s * k2 + t] + child_vec[t];
                     }
-                    contrib[s] = crate::math::log_sum_exp(&terms);
+                    contrib[s] = crate::numerics::math::log_sum_exp(&terms);
                 }
             } else {
                 let i_matched = bi && ci;
@@ -187,7 +187,7 @@ pub(crate) fn pair_column_log_prob_partial(
                             terms.push(birth + child_vec[ac * c_dim_j + bc]);
                         }
                     }
-                    contrib[s] = crate::math::log_sum_exp(&terms);
+                    contrib[s] = crate::numerics::math::log_sum_exp(&terms);
                 }
             }
             for s in 0..dim {
@@ -206,7 +206,7 @@ pub(crate) fn pair_column_log_prob_partial(
     } else {
         (0..k).map(|b| log_pi2[b] + root_vec[b]).collect()
     };
-    crate::math::log_sum_exp(&terms)
+    crate::numerics::math::log_sum_exp(&terms)
 }
 
 /// getClassWeight recompute (TS `BlockyRateMatrix.getClassWeight(c)` = Σ_i w_c·π_c[i], i-order mult-first).
@@ -285,7 +285,7 @@ pub(crate) fn tkfdp_ppmarg(
         let pair_root = subtree_root(&p_i, root, dir);
         for n1 in 0..c {
             for n2 in 0..c {
-                let p = crate::felsenstein_paired::pair_column_log_prob(
+                let p = crate::kernels::felsenstein_paired::pair_column_log_prob(
                     &class_q[n1], &rs.frequencies[n1], &class_q[n2], &rs.frequencies[n2], h_full, k,
                     n_nodes, &postorder, &children_of, &branch_lengths, &column_nodes, &leaf_joint_obs, pair_root,
                 );
@@ -302,7 +302,7 @@ pub(crate) fn tkfdp_ppmarg(
             }
         }
     }
-    crate::math::log_sum_exp(&terms)
+    crate::numerics::math::log_sum_exp(&terms)
 }
 
 /// Unpack the `cluster.pottsMatrix` slot (upper-tri incl diagonal, row-major, len k(k+1)/2) to a symmetric
@@ -496,7 +496,7 @@ pub(crate) fn tkfdp_log_prior(
         potts += -0.5 * ln_2pi - sigma_h.dln() - 0.5 * z * z;
     }
     let az = if alphaz_weight > 0.0 {
-        crate::block_gibbs::log_gamma_pdf(alpha_z, alphaz_shape, alphaz_rate)
+        crate::kernels::block_gibbs::log_gamma_pdf(alpha_z, alphaz_shape, alphaz_rate)
     } else {
         0.0
     };

@@ -3,8 +3,8 @@
 //! Mirrors `ts/fsa/pair_posteriors.ts`.  Per the FSA paper / porting notes,
 //! exactly two FB passes per pair — no third "verification" pass.
 
-use crate::detm::DetMath;
-use crate::math::Real;
+use crate::numerics::detm::DetMath;
+use crate::numerics::math::Real;
 use crate::fsa::pair_fb::{build_pair_hmm_params, forward_backward};
 use crate::fsa::newton::newton_on_log_tau;
 use rustc_hash::FxHashMap;

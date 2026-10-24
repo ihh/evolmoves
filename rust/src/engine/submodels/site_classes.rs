@@ -14,10 +14,10 @@ pub fn raser_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], 
     if !(nu > 0.0) || !(alpha > 0.0) {
         return f64::NEG_INFINITY;
     }
-    let rates = crate::gamma::yang_gamma_rates(m, alpha);
+    let rates = crate::numerics::gamma::yang_gamma_rates(m, alpha);
     let sw = vec![1.0 / m as f64; m];
-    let (cq, cpi) = crate::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw);
-    let (offsets, flat) = crate::raser::raser_obs_expansion_csr(m, base_pi.len());
+    let (cq, cpi) = crate::models::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw);
+    let (offsets, flat) = crate::models::raser::raser_obs_expansion_csr(m, base_pi.len());
     let obs = ObsTable { offsets, flat };
     log_sub_history_mix(&History::from_data(d), &cq, &cpi, MixtureCfg::trivial(), &obs)
 }
@@ -57,7 +57,7 @@ pub(crate) fn site_omega_log_sub_h(
     let mut grids = Vec::with_capacity(grid_omegas.len());
     let mut a = 0usize;
     for &om in grid_omegas {
-        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
+        let (q, pi) = match crate::models::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
             Ok(v) => v,
             Err(_) => return f64::NAN,
         };
@@ -120,7 +120,7 @@ pub(crate) fn branch_omega_log_sub_h(
     let mut per_class = Vec::with_capacity(grid_omegas.len());
     let mut a = 0usize;
     for &om in grid_omegas {
-        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
+        let (q, pi) = match crate::models::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
             Ok(v) => v,
             Err(_) => return f64::NAN,
         };
@@ -164,7 +164,7 @@ pub(crate) fn branch_omega_log_sub_h(
 pub(crate) fn branch_omega_log_prior(rs: &BranchOmegaResident) -> f64 {
     let mut lp = 0.0f64;
     for &w in &rs.grid_omegas {
-        lp += crate::block_gibbs::log_gamma_pdf(w, rs.omega_shape, rs.omega_rate);
+        lp += crate::kernels::block_gibbs::log_gamma_pdf(w, rs.omega_shape, rs.omega_rate);
     }
     lp
 }
@@ -192,7 +192,7 @@ pub(crate) fn branch_site_build_class_params(
     let mut gridq_params: Vec<FelsensteinParams> = Vec::with_capacity(3);
     let mut a = 0usize;
     for &om in &[omega0, 1.0, omega2] {
-        let (q, pi) = crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize).ok()?;
+        let (q, pi) = crate::models::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize).ok()?;
         a = pi.len();
         gridq_params.push(build_felsenstein_params(h, root, &q, &pi, table).0);
     }
@@ -309,14 +309,14 @@ pub(crate) fn branch_site_omega_log_prior(rs: &BranchSiteOmegaResident, h: &Hist
     }
     let n = branch_site_block_sizes(rs, h);
     let alpha = vec![rs.delta; 4];
-    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
     for k in 0..4 {
         if n[k] > 0 {
             lp += n[k] as f64 * rs.weights[k].dln();
         }
     }
-    lp += crate::block_gibbs::log_gamma_pdf(rs.omega0, rs.omega0_shape, rs.omega0_rate);
-    lp += crate::block_gibbs::log_gamma_pdf(rs.omega2, rs.omega2_shape, rs.omega2_rate);
+    lp += crate::kernels::block_gibbs::log_gamma_pdf(rs.omega0, rs.omega0_shape, rs.omega0_rate);
+    lp += crate::kernels::block_gibbs::log_gamma_pdf(rs.omega2, rs.omega2_shape, rs.omega2_rate);
     lp
 }
 
@@ -404,7 +404,7 @@ pub(crate) fn site_omega_log_prior(rs: &SiteOmegaResident, h: &History) -> f64 {
     let g = rs.grid_omegas.len();
     let n = omega_block_sizes(rs, h);
     let alpha = vec![rs.delta; g];
-    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
     for gi in 0..g {
         if n[gi] > 0 {
             lp += n[gi] as f64 * rs.weights[gi].dln();
@@ -439,7 +439,7 @@ pub(crate) fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident,
     let mut grids = Vec::with_capacity(rs.grid_omegas.len());
     let mut a = 0usize;
     for &om in &rs.grid_omegas {
-        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, rs.kappa, &rs.codon_freqs, rs.normalize) {
+        let (q, pi) = match crate::models::codon::build_gy94_rate_matrix(om, rs.kappa, &rs.codon_freqs, rs.normalize) {
             Ok(v) => v,
             Err(_) => return, // matches site_omega_log_sub_h's NaN guard path (unreachable at a valid grid)
         };
@@ -540,10 +540,10 @@ pub(crate) fn site_nu_log_sub_h(
 /// `m`/`alpha`/`nu_grid`, peel over the m·A leaf-broadcast CSR with a z-ARRAY (build_msa order) — for a
 /// bit-identity check vs the TS `raserPerSitePrior` `subOverride`.
 pub fn site_nu_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], m: usize, alpha: f64, nu_grid: &[f64], z_classes: &[usize]) -> f64 {
-    let rates = crate::gamma::yang_gamma_rates(m, alpha);
+    let rates = crate::numerics::gamma::yang_gamma_rates(m, alpha);
     let sw = vec![1.0 / m as f64; m];
-    let grid_q: Vec<(Vec<f64>, Vec<f64>)> = nu_grid.iter().map(|&nu| crate::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw)).collect();
-    let (offsets, flat) = crate::raser::raser_obs_expansion_csr(m, base_pi.len());
+    let grid_q: Vec<(Vec<f64>, Vec<f64>)> = nu_grid.iter().map(|&nu| crate::models::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw)).collect();
+    let (offsets, flat) = crate::models::raser::raser_obs_expansion_csr(m, base_pi.len());
     let obs = ObsTable { offsets, flat };
     site_nu_log_sub_h(&History::from_data(d), &grid_q, None, None, Some(z_classes), &obs)
 }
@@ -578,7 +578,7 @@ pub(crate) fn site_nu_log_prior(rs: &SiteNuResident, h: &History) -> f64 {
     let g = rs.grid_q.len();
     let n = nu_block_sizes(rs, h);
     let alpha = vec![rs.delta; g];
-    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
     for gi in 0..g {
         if n[gi] > 0 {
             lp += n[gi] as f64 * rs.weights[gi].dln();
@@ -651,7 +651,7 @@ pub(crate) fn site_nu_reassign_sweep(h: &History, rs: &mut SiteNuResident, rng: 
 /// do NOT reuse that), last-index fallback.  EXACTLY ONE rng draw (even at G=1: `u=rng(); u-=exp(0)=1<0`
 /// ⇒ returns 0, draw still consumed) so the per-column sweep stays in MT19937 lockstep with TS.
 pub(crate) fn draw_categorical_log(log_w: &[f64], rng: &mut MersenneTwister) -> usize {
-    let z = crate::math::log_sum_exp(log_w);
+    let z = crate::numerics::math::log_sum_exp(log_w);
     let mut u = rng.random();
     for (i, &lw) in log_w.iter().enumerate() {
         u -= (lw - z).dexp();
@@ -668,9 +668,9 @@ pub(crate) fn draw_categorical_log(log_w: &[f64], rng: &mut MersenneTwister) -> 
 /// Same 61-codon alphabet as GY94 (no compound alphabet ⇒ the default per-state broadcast obs table).
 pub fn mutsel_logsub_from_data(d: &HistoryData, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool, codon_mode: bool) -> f64 {
     let built = if codon_mode {
-        crate::codon::build_mutsel_rate_matrix_codon(fitness, kappa, nuc_freqs, normalize)
+        crate::models::codon::build_mutsel_rate_matrix_codon(fitness, kappa, nuc_freqs, normalize)
     } else {
-        crate::codon::build_mutsel_rate_matrix(fitness, kappa, nuc_freqs, normalize)
+        crate::models::codon::build_mutsel_rate_matrix(fitness, kappa, nuc_freqs, normalize)
     };
     match built {
         Ok((q, pi)) => log_sub_history_mix(&History::from_data(d), &q, &pi, MixtureCfg::trivial(), &ObsTable::default()),
@@ -707,7 +707,7 @@ pub(crate) fn mutsel_sites_log_sub_h(
     let mut grids = Vec::with_capacity(profiles.len());
     let mut a = 0usize;
     for prof in profiles {
-        let (q, pi) = match crate::codon::build_mutsel_rate_matrix(prof, kappa, nuc_freqs, normalize) {
+        let (q, pi) = match crate::models::codon::build_mutsel_rate_matrix(prof, kappa, nuc_freqs, normalize) {
             Ok(v) => v,
             Err(_) => return f64::NAN,
         };
@@ -771,7 +771,7 @@ pub(crate) fn mutsel_sites_log_prior(rs: &MutSelSitesResident, h: &History) -> f
     let k = rs.k();
     let n = mutsel_sites_block_sizes(rs, h);
     let alpha = vec![rs.delta; k];
-    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
     for ki in 0..k {
         if n[ki] > 0 {
             lp += n[ki] as f64 * rs.weights[ki].dln();
@@ -801,7 +801,7 @@ pub(crate) fn mutsel_sites_reassign_sweep(h: &History, rs: &mut MutSelSitesResid
     let mut grids = Vec::with_capacity(rs.profiles.len());
     let mut a = 0usize;
     for prof in &rs.profiles {
-        let (q, pi) = match crate::codon::build_mutsel_rate_matrix(prof, rs.kappa, &rs.nuc_freqs, rs.normalize) {
+        let (q, pi) = match crate::models::codon::build_mutsel_rate_matrix(prof, rs.kappa, &rs.nuc_freqs, rs.normalize) {
             Ok(v) => v,
             Err(_) => return,
         };

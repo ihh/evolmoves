@@ -421,7 +421,7 @@ impl CarriedClvScorer {
 
     /// LOG-space CLV at x over the pendant X subtree (`peelX`, ts/carried-clv.ts:416).
     /// The leaf case (`x_params == None`) needs no scratch (`log_scratch` may be `None`).
-    pub(crate) fn peel_x(&self, res: &FxHashMap<Node, u32>, col: &[(Node, usize)], log_scratch: Option<&mut crate::felsenstein::FelsensteinScratch>) -> Vec<f64> {
+    pub(crate) fn peel_x(&self, res: &FxHashMap<Node, u32>, col: &[(Node, usize)], log_scratch: Option<&mut crate::kernels::felsenstein::FelsensteinScratch>) -> Vec<f64> {
         match &self.x_params {
             None => {
                 // leaf: one-hot log over the observed symbol, BROADCAST to every rate class (the blocky
@@ -451,7 +451,7 @@ impl CarriedClvScorer {
                         xlr.push((nn, s as u8));
                     }
                 }
-                crate::felsenstein::column_log_profile_into(xp, &xnodes, &xlr, self.x, scratch);
+                crate::kernels::felsenstein::column_log_profile_into(xp, &xnodes, &xlr, self.x, scratch);
                 scratch.node_profile(self.x).to_vec()
             }
         }
@@ -473,7 +473,7 @@ impl CarriedClvScorer {
 
         let n_tp = self.tp_params.n_nodes;
         let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
-        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
+        let mut ud = crate::kernels::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
         // INC-O3b: rescaled prob (n·a) + per-node scale (n) for both directional messages.
         let mut down_prob = vec![0.0f64; n_tp * a];
         let mut down_scale = vec![0.0f64; n_tp];
@@ -482,7 +482,7 @@ impl CarriedClvScorer {
         let mut x_log = self
             .x_params
             .as_ref()
-            .map(|xp| crate::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
+            .map(|xp| crate::kernels::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
         let mut x_ps = self
             .x_params
             .as_ref()
@@ -602,7 +602,7 @@ impl CarriedClvScorer {
 
         let n_tp = self.tp_params.n_nodes;
         let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
-        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
+        let mut ud = crate::kernels::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
         // INC-O3b: rescaled prob (n·a) + per-node scale (n) for both directional messages.
         let mut down_prob = vec![0.0f64; n_tp * a];
         let mut down_scale = vec![0.0f64; n_tp];
@@ -611,7 +611,7 @@ impl CarriedClvScorer {
         let mut x_log = self
             .x_params
             .as_ref()
-            .map(|xp| crate::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
+            .map(|xp| crate::kernels::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
         let mut x_ps = self
             .x_params
             .as_ref()
@@ -717,7 +717,7 @@ impl CarriedClvScorer {
     pub(crate) fn get_x_col_prob(
         &self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>,
         x_ps: Option<&mut FelsensteinProbspaceScratch>,
-        x_log: Option<&mut crate::felsenstein::FelsensteinScratch>,
+        x_log: Option<&mut crate::kernels::felsenstein::FelsensteinScratch>,
     ) -> f64 {
         match &self.x_params {
             None => {

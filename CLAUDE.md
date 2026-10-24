@@ -166,7 +166,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   + `math::log_hypergeom_2f1` + `log_gap_prob`/`log_pair_align_gap_prob` + `engine_log_indel` (port of
   `computeLogIndel`). Tree nav (`canonical_root`/`directed_topology`/`postorder`/`anc`/`desc`) in `tree.rs`.
   Pairwise stored CANONICAL (lo,hi) as `PairwiseAlignmentMap`; `build_msa` re-orients per branch.
-- `rust/src/rng.rs`: MT19937 **byte-compatible** with the npm `mersennetwister` (`ts/rng.ts seededRNG`) —
+- `rust/src/numerics/rng.rs`: MT19937 **byte-compatible** with the npm `mersennetwister` (`ts/rng.ts seededRNG`) —
   `to_bits()`-identical f64 stream. `branch_slide`/`tree_scale` (ports of `BranchSliding`/`TreeScaling`) +
   `EngineState` (resident History+RNG+logL, `step()`) + `engine_move_chain` run a REAL multi-move chain
   (treeScale + branchSlide, WITH the runner's move-SELECTION draw) ENTIRELY in Rust, whole chain = one crossing.
@@ -315,7 +315,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   carried-CLV per-column memo. Repeatable: `ts/experiments/engine-vs-ts-bench.ts` (run CPU-isolated).
 - **★ +I / +Γ likelihood + moves SHIPPED (2026-09-25).** The rate-MIXTURE (+I invariant-sites, +Γ
   discretised-Γ, +I+G) substitution likelihood is byte-identical (`engine_log_sub_invariable` /
-  `engine_log_sub_gamma` vs TS `computeLogSub` = **0.00e+0** on 4/6/8-taxon × DNA/protein; `rust/src/gamma.rs`
+  `engine_log_sub_gamma` vs TS `computeLogSub` = **0.00e+0** on 4/6/8-taxon × DNA/protein; `rust/src/numerics/gamma.rs`
   ports the Yang rates + Lanczos logΓ + NR incomplete-Γ; the byte-identity hinged on `log_pi=ln(w·π)`,
   the product-then-ln, matching TS `eqmProbs.map(ln)`). The two moves — `pInvSlide` (logit-RW) +
   `alphaSlide` (log-RW) — are ported as TERM operators (a Copy `SubModel` threaded through every move +
@@ -419,7 +419,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   DEGENERATE multi-class hosts where TS `scoreAll` falls back to the EXACT carried logSub — fixed by
   porting `history_is_attach_degenerate` + the exact fallback into the selection + logAttach.
 - **★ GY94-M0 (Goldman-Yang codon) engine ω/κ sampling — SHIPPED bit-identical (2026-09-28, commit
-  40963eb0, rust-port.md §18.1).** `rust/src/codon.rs` (61 sense codons KGH07 + genetic code + single-nt
+  40963eb0, rust-port.md §18.1).** `rust/src/models/codon.rs` (61 sense codons KGH07 + genetic code + single-nt
   connectivity + `build_gy94_rate_matrix`, reversible/unit-rate; 3 cargo tests) + `engine.rs` `Gy94Model`
   (q derived from ω/κ rebuilt on accept, pi=codon_freqs fixed) + ω/κ multiplicative log-slides (TERM ops,
   σ round-tripped via detm ⇒ matches TS `ScalarLogSlideOperator`). Gates (`engine-logsub-parity`):
@@ -568,7 +568,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   seam-guard ENFORCING (`clippy -D clippy::disallowed_methods`, lib + cli); **O0b** the cross-engine
   trajectory-hash gate PROVES native==wasm PER MOVE (`engine::trajectory_fnv1a` + native `--trajectory-hash`
   + wasm `engine_run_mcmc_native_trajectory_hash` + `native-cli-trajectory-hash.test.ts` 5/5) — the foundation
-  INC-O3 rests on; **O0c** `rust/src/exec_mode.rs` `ExecMode{Audit,Throughput,GpuF32}` as the SINGLE SOURCE of
+  INC-O3 rests on; **O0c** `rust/src/numerics/exec_mode.rs` `ExecMode{Audit,Throughput,GpuF32}` as the SINGLE SOURCE of
   detgemm's reproducible flag (bit-neutral at default Audit — full engine-logsub-parity backstop 1012/1012 at
   **exactly 0.00e+0**) + TS `ExecModeKind`/`execModeToLedgerTier`; plus the **criterion `engine_chain` bench**
   (baseline `p2-pre`: dna4 54ms / protein8 840ms — the before-numbers INC-O2/O3 compare against) + a
@@ -665,7 +665,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   BOTH adapt at iter 99 clamp[1e-3,**10**]) + wire/state `mascot_*` + leaf-deme i64→usize from-wire. **The
   non-reversible-expm bit-match/perf tension (flagged to Ian) RESOLVED by his decision — "re-baseline TS to the
   analogous rust version of expm": authored ONE shared scaling-&-squaring Padé-13 (Higham 2005),
-  `ts/timetree/expm.ts` (expmPade13) ⇄ `rust/src/matexp_pade.rs` (expm_pade13), same f64 op ORDER ⇒
+  `ts/timetree/expm.ts` (expmPade13) ⇄ `rust/src/numerics/matexp_pade.rs` (expm_pade13), same f64 op ORDER ⇒
   bit-identical by construction (NO transcendental inside; hex-validated 0.00e+0, `expm-pade-parity.test.ts`);
   `ts/phylogeo/mascot.ts` re-baselined off mathjs `math.expm`/transpose/multiply → the shared array routines
   (Ian: keep the two impls — the density is dual-implemented anyway; TS stays the WASM-independent reference).**
@@ -2575,9 +2575,16 @@ See `ts/__tests__/STAT_TESTS.md` for what's in the statistical suite and why.
 ts/                   TypeScript source
   __tests__/          Jest test files (mirror source file names)
     __data__/         Test data (LG matrix, Stockholm alignments, Newick trees)
-rust/src/             Rust port (WASM + native CLI); leaf kernels are flat files
+rust/src/             Rust port (WASM + native CLI) — module map in lib.rs
+  numerics/           math, det-math libm seam, detgemm, exec_mode, rng, matexp(+Padé), gamma
+  kernels/            hmm, smide(+probspace/traceback), envelope, tkf92, felsenstein(+paired/probspace), holmes_rubin, block_gibbs
+  models/             submat, codon, protein_matrices, raser, mixfrag, mixdom(+d3f1 tables), dynfield
   engine/             the Rust ENGINE (was one 28k-line engine.rs): history, likelihood, indel, target,
                       submodels/, timetree/, align/, topology/, state (EngineState dispatch), run — map in engine/mod.rs
+  io/                 tree/MSA parsing (mod.rs), newick, stockholm_annotations, beast_xml, decimal_year
+  analysis/           trace_diag, stepping_stone, consensus(+_alignment), msa_score, model_finder, calibrate_weights, simulator
+  cli/                options_spec + plugin_descriptors (+ their generated .json), manifest_builder, launch, beast_import, validate_composition
+  tree.rs sequence.rs iupac.rs runner.rs fsa/ wasm_api.rs wgpu_host.rs wgpu/
   main.rs             native `evolmoves` CLI (needs --features cli)
 doc/tex/main.tex      LaTeX specification of all algorithms and math
 doc/mathematica/      Mathematica notebooks for analytical calculations

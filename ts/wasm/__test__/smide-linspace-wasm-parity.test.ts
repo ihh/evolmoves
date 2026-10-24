@@ -2,7 +2,7 @@
  * TS↔WASM parity for the LINEAR-SPACE (rolling-strip) SMIDE Forward.
  *
  * The Rust rolling-strip kernel (`smide_forward_likelihood_linear_space` +
- * `smide_forward_traceback_linear_space`) is unit-tested in rust/src/smide.rs;
+ * `smide_forward_traceback_linear_space`) is unit-tested in rust/src/kernels/smide.rs;
  * this suite pins its WASM binding against the TS reference the browser/Node
  * CPU linear-space path currently runs:
  *   - `forwardLikelihoodLinearSpace` (log-Z, both conventions), and

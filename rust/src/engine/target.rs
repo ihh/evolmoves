@@ -149,7 +149,7 @@ pub(crate) enum IndelFactor<'a> {
     /// rates; the mixture is resident (borrowed from `EngineState`).  Scored by [`mixfrag_indel_score`].
     /// `temp_indel`: as `Rates`, but a factorOverride (MixFrag) is tempered RESULT-LEVEL (`ts/mcmc.ts`
     /// line 1060 `invT_indel·indelOverride`), NOT per-transition — the EvolMoves override convention.
-    Override { lambda: f64, mu: f64, mixture: &'a crate::mixfrag::MixFragMixture, temp_indel: f64 },
+    Override { lambda: f64, mu: f64, mixture: &'a crate::models::mixfrag::MixFragMixture, temp_indel: f64 },
 }
 impl IndelFactor<'_> {
     #[inline]

@@ -100,7 +100,7 @@ export function auditTierClaim(run: TaggedRun<'wasm-f64', unknown>, body: ClaimB
 // --- INC-O0c: the 3-value SEMANTIC execution mode (Phase-2 plan) -------------------------------------------
 //
 // This is DISTINCT from the branded {@link ExecMode}`<T>` above (which is the 2-value compile-time
-// ledger-TRUST tag).  `ExecModeKind` is the RUST engine's `exec_mode::ExecMode` (`rust/src/exec_mode.rs`):
+// ledger-TRUST tag).  `ExecModeKind` is the RUST engine's `exec_mode::ExecMode` (`rust/src/numerics/exec_mode.rs`):
 // the 3-value SEMANTIC mode the Phase-2 parity gate pins to.  `LedgerTier` is its 2-value TRUST projection,
 // via the many-to-one {@link execModeToLedgerTier}.  `LedgerTier` stays binary — a reordered CPU-f64
 // ('throughput') run is no more cross-engine bit-reproducible than a GPU run, so both project to the

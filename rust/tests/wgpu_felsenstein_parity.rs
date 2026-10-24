@@ -11,7 +11,7 @@
 
 #![cfg(feature = "gpu")]
 
-use evolmoves::felsenstein::{column_log_prob, FelsensteinParams, FelsensteinScratch};
+use evolmoves::kernels::felsenstein::{column_log_prob, FelsensteinParams, FelsensteinScratch};
 use evolmoves::wgpu::felsenstein::{felsenstein_log_col_prob, FelsensteinJob};
 use evolmoves::wgpu_host::wgpu_host;
 

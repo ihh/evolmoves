@@ -163,7 +163,7 @@ pub(crate) fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64, temp_
 /// (identical canonical ascending BranchKey / node-id order — bit-critical), with the MixFrag mixture
 /// kernels (`mixfrag_pair_trans_log` + `log_mixfrag_pair_gap_prob` + `mixfrag_marginal_length_log_prob`)
 /// swapped in for the base TKF92 ones.  UNTEMPERED — the framework applies `1/T_indel` result-level.
-pub(crate) fn mixfrag_indel_score(h: &History, lambda: f64, mu: f64, mix: &crate::mixfrag::MixFragMixture) -> f64 {
+pub(crate) fn mixfrag_indel_score(h: &History, lambda: f64, mu: f64, mix: &crate::models::mixfrag::MixFragMixture) -> f64 {
     if h.tree.is_empty() {
         return 0.0;
     }
@@ -174,10 +174,10 @@ pub(crate) fn mixfrag_indel_score(h: &History, lambda: f64, mu: f64, mix: &crate
         let canon = &h.pairwise[&bk];
         let (lo, hi) = parse_branch(bk);
         let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
-        let mat = crate::mixfrag::mixfrag_pair_trans_log(lambda, mu, len, mix);
+        let mat = crate::models::mixfrag::mixfrag_pair_trans_log(lambda, mu, len, mix);
         let lx = *h.seq_len.get(&lo).unwrap_or(&0);
         let ly = *h.seq_len.get(&hi).unwrap_or(&0);
-        log_indel += crate::mixfrag::log_mixfrag_pair_gap_prob(&mat, canon, lx, ly);
+        log_indel += crate::models::mixfrag::log_mixfrag_pair_gap_prob(&mat, canon, lx, ly);
     }
     let mut nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
     nodes.sort_unstable();
@@ -187,7 +187,7 @@ pub(crate) fn mixfrag_indel_score(h: &History, lambda: f64, mu: f64, mix: &crate
             continue;
         }
         let ln = *h.seq_len.get(&n).unwrap_or(&0);
-        log_indel -= (deg as f64 - 1.0) * crate::mixfrag::mixfrag_marginal_length_log_prob(ln, lambda, mu, mix);
+        log_indel -= (deg as f64 - 1.0) * crate::models::mixfrag::mixfrag_marginal_length_log_prob(ln, lambda, mu, mix);
     }
     log_indel
 }
@@ -195,6 +195,6 @@ pub(crate) fn mixfrag_indel_score(h: &History, lambda: f64, mu: f64, mix: &crate
 /// Value-gate entry (§A0 Inc 2a): the MixFrag indel score from a serialized HistoryData + the mixture
 /// (exts/weights), for a direct bit-identity check vs TS `mixfragIndelScore`.
 pub fn mixfrag_indel_score_from_data(d: &HistoryData, lambda: f64, mu: f64, exts: &[f64], weights: &[f64]) -> f64 {
-    let mix = crate::mixfrag::MixFragMixture { exts: exts.to_vec(), weights: weights.to_vec() };
+    let mix = crate::models::mixfrag::MixFragMixture { exts: exts.to_vec(), weights: weights.to_vec() };
     mixfrag_indel_score(&History::from_data(d), lambda, mu, &mix)
 }

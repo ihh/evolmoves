@@ -251,7 +251,7 @@ fn slice_branch_refuses_factor_override() {
         }
     }
     let pi = vec![0.25; a];
-    let mixfrag = Some(crate::mixfrag::MixFragMixture { exts: vec![0.5], weights: vec![1.0] });
+    let mixfrag = Some(crate::models::mixfrag::MixFragMixture { exts: vec![0.5], weights: vec![1.0] });
     // x5_json enables sliceBranch (w_slice_branch=1); MixFrag is an indel override ⇒ the new() guard panics.
     let _ = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 1, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "{\"w_slice_branch\":1}", "", SubModel::none(), None, None, ObsTable::default(), None, false, mixfrag, None, None, None, None, None, None, None, None, None, None, None, None);
 }
@@ -624,7 +624,7 @@ fn calibration_log_gamma_is_calibration_ts_form() {
     let mut i = 51i64;
     while i < 3000 {
         let x = i as f64 * 0.01;
-        if calibration_log_gamma(x) != crate::gamma::log_gamma(x) {
+        if calibration_log_gamma(x) != crate::numerics::gamma::log_gamma(x) {
             diverges = true;
             break;
         }

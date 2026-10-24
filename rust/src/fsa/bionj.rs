@@ -12,7 +12,7 @@
 //! Leaves are nodes 0..n-1 (matching input order); internal nodes get
 //! fresh IDs n, n+1, ...
 
-use crate::math::Real;
+use crate::numerics::math::Real;
 use crate::tree::{Tree, BranchKey, Node, make_branch_key};
 use rustc_hash::FxHashMap;
 

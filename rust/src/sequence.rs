@@ -9,7 +9,7 @@
 //! observation lookup; for the kernel ports we only need the
 //! index-space form, so this module is minimal.
 
-use crate::math::Real;
+use crate::numerics::math::Real;
 
 /// Alphabet character.  Currently a `String` to allow multi-character
 /// stop codons etc. (matching TS `AlphSym = string`); kernels never

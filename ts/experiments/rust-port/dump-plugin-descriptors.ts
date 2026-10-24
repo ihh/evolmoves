@@ -7,7 +7,7 @@
  * impliesTimeTree / sampledFlagKey / conflictsWith / requiresGroup / requiredOptionKeys / requiresInput /
  * alphabetKinds / priority — is a plain value and round-trips.
  *
- * Usage: `npx tsx ts/experiments/rust-port/dump-plugin-descriptors.ts > rust/src/plugin_descriptors.json`
+ * Usage: `npx tsx ts/experiments/rust-port/dump-plugin-descriptors.ts > rust/src/cli/plugin_descriptors.json`
  * A drift-guard (`ts/__tests__/plugin-descriptors-dump-parity.test.ts`) asserts the committed JSON
  * deep-equals the live `allPlugins()` (through a JSON round-trip), so the dump can't silently drift.
  */

@@ -8,9 +8,9 @@
 //! build (and `wasm_api`/`wasm-bindgen`, themselves `wasm`-feature-gated) are untouched.
 
 use clap::{Parser, Subcommand};
-use evolmoves::block_gibbs::gtr_params_from_rate_matrix;
+use evolmoves::kernels::block_gibbs::gtr_params_from_rate_matrix;
 use evolmoves::engine::{branch_omega_foreground_set, derive_mode2_wire_from_data, history_to_stockholm, partition_labels, run_mcmc_native, tree_prior_overlay, BranchOmegaWire, BranchSiteOmegaWire, CatWire, CMixtureWire, GtrModelWire, Gy94ModelWire, MixFragSampleCfg, MixFragWire, MutSelModelWire, MutSelSitesWire, NativeRunConfig, PartitionWire, RaserModelWire, SiteNuWire, SiteOmegaWire, TreePriorCliParams};
-use evolmoves::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
+use evolmoves::models::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET};
 use evolmoves::engine::HistoryData;
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa, parse_tree_and_msa_fixed_gaps_as_missing, ParsedTreeMsa};
 use std::fs;
@@ -1568,9 +1568,9 @@ fn model_spec(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
             Ok((["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect(), q, pi))
         }
         "lg" | "wag" | "jtt" | "dayhoff" => {
-            let (q, pi) = evolmoves::protein_matrices::built_in_matrix(name)?;
+            let (q, pi) = evolmoves::models::protein_matrices::built_in_matrix(name)?;
             let alphabet: Vec<String> =
-                evolmoves::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
+                evolmoves::models::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
             Ok((alphabet, q, pi))
         }
         // A model FILE: either a C-mixture profile model (has a `mixture` array, e.g. lg-c10.json — for
@@ -1755,11 +1755,11 @@ fn build_modelless_params(alphabet_spec: &str) -> Result<(Vec<String>, Vec<f64>,
     let (q, pi) = match alphabet_kind(&alphabet) {
         AlphKind::Dna | AlphKind::Rna => build_nucleotide_q(2.0, &alphabet), // HKY85, κ=2 default, uniform π
         AlphKind::Protein => {
-            let paml: Vec<String> = evolmoves::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
+            let paml: Vec<String> = evolmoves::models::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
             if alphabet != paml {
                 return Err("--alphabet modelless protein init is ported only for the PAML-order 20-aa preset (`--alphabet protein`); a custom non-PAML 20-char alphabet is DEFERRED-BY-NAME".into());
             }
-            evolmoves::protein_matrices::built_in_matrix("lg")? // LG08, PAML order
+            evolmoves::models::protein_matrices::built_in_matrix("lg")? // LG08, PAML order
         }
         AlphKind::Codon =>
             return Err("--alphabet codon modelless init is not ported — use `-m <codon.json>` (DEFERRED-BY-NAME)".into()),
@@ -1914,7 +1914,7 @@ fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>)
     }
     let text = fs::read_to_string(path).map_err(|e| format!("read model {path}: {e}"))?;
     let m: CodonModelJson = serde_json::from_str(&text).map_err(|e| format!("parse model {path}: {e}"))?;
-    let std_order = evolmoves::codon::STANDARD_CODON_ORDER;
+    let std_order = evolmoves::models::codon::STANDARD_CODON_ORDER;
     if m.alphabet.len() != std_order.len() {
         return Err(format!("codon model {path}: expected {} codons, got {}", std_order.len(), m.alphabet.len()));
     }
@@ -1939,7 +1939,7 @@ fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>)
 /// the 4 nucleotide freqs (ACGT = NUC_INDEX {A:0,C:1,G:2,T:3}) by position-counting.  Pure `+,/` ⇒
 /// IEEE-identical to TS.  The MutSel default `nuc_freqs` when `--mutsel-nuc-freqs` is absent.
 fn nuc_freqs_from_codon_eqm(codon_eqm: &[f64]) -> Vec<f64> {
-    let order = evolmoves::codon::STANDARD_CODON_ORDER;
+    let order = evolmoves::models::codon::STANDARD_CODON_ORDER;
     let nuc_idx = |c: u8| -> usize {
         match c {
             b'A' => 0,
@@ -2122,7 +2122,7 @@ fn run_replica_native(
         // #133 TRAP 1: DetMath::dpowf (→ libm/fdlibm on BOTH targets), NOT bare f64::powf — native glibc pow
         // vs wasm fdlibm pow differ ~1 ULP, and a ladder-temperature ULP near a swap boundary flips which
         // history lands on the cold rung (the ledger-reproduced output).  Matches TS `Util.pow`→`det_powf`.
-        .map(|c| if k == 1 { 1.0 } else { evolmoves::detm::DetMath::dpowf(hot, c as f64 / (k as f64 - 1.0)) })
+        .map(|c| if k == 1 { 1.0 } else { evolmoves::numerics::detm::DetMath::dpowf(hot, c as f64 / (k as f64 - 1.0)) })
         .collect();
     let tind: Vec<f64> = tsub
         .iter()
@@ -2133,7 +2133,7 @@ fn run_replica_native(
     let mut carries: Vec<RungCarry> = vec![RungCarry::default(); k];
     let mut f_sub = vec![0.0f64; k];
     let mut f_ind = vec![0.0f64; k];
-    let mut swap_rng = evolmoves::rng::MersenneTwister::new(seed.wrapping_add(0x99999));
+    let mut swap_rng = evolmoves::numerics::rng::MersenneTwister::new(seed.wrapping_add(0x99999));
     let mut total = 0usize;
     while total < num_iterations {
         let block = swap_interval.min(num_iterations - total);
@@ -2181,7 +2181,7 @@ fn run_replica_native(
                 + (1.0 / tsub[c] - 1.0 / tsub[c + 1]) * (f_sub[c + 1] - f_sub[c]);
             // det-math `dln` (libm/fdlibm), NOT std `f64::ln` (native glibc) — TS `Util.log(swapRng())` binds to
             // the SAME fdlibm; a ULP difference flips a boundary swap (DNA-4 K=4 n=60 caught exactly this).
-            if evolmoves::detm::DetMath::dln(swap_rng.random()) < log_hr {
+            if evolmoves::numerics::detm::DetMath::dln(swap_rng.random()) < log_hr {
                 chains.swap(c, c + 1);
                 carries.swap(c, c + 1); // CO-7: the rung's FOLDED param state rides along on an accepted swap
                 f_sub.swap(c, c + 1);
@@ -2290,7 +2290,7 @@ fn dispatch(cli: Cli) {
         eprintln!("Error: --fast (now the default) and --reproducible/--ledger are contradictory.");
         exit(1);
     }
-    evolmoves::detgemm::set_reproducible(cli.reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
+    evolmoves::numerics::detgemm::set_reproducible(cli.reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
     match cli.cmd {
         Cmd::Launch { manifest } => {
             // Build the native mcmc flag set from clap, then reconstruct + replay the mcmc invocation.
@@ -2301,7 +2301,7 @@ fn dispatch(cli: Cli) {
                 .get_arguments()
                 .filter_map(|a| a.get_long().map(|s| s.to_string()))
                 .collect();
-            let argv = evolmoves::launch::build_mcmc_argv(&manifest, &native_flags)
+            let argv = evolmoves::cli::launch::build_mcmc_argv(&manifest, &native_flags)
                 .unwrap_or_else(|e| die(e));
             dispatch(Cli::parse_from(argv));
         }
@@ -2314,15 +2314,15 @@ fn dispatch(cli: Cli) {
                 die(format!("BEAST XML not found: {xml}"));
             }
             let text = fs::read_to_string(&xml).unwrap_or_else(|e| die(format!("read {xml}: {e}")));
-            let parsed = evolmoves::beast_xml::parse_beast_xml(&text);
+            let parsed = evolmoves::io::beast_xml::parse_beast_xml(&text);
             if parsed.root.is_none() {
                 die("failed to parse the BEAST XML: no root element".to_string());
             }
-            let conv = evolmoves::beast_import::beast_to_builder_config(&parsed);
-            let plugins = evolmoves::plugin_descriptors::all_plugins();
+            let conv = evolmoves::cli::beast_import::beast_to_builder_config(&parsed);
+            let plugins = evolmoves::cli::plugin_descriptors::all_plugins();
 
             // Refuse cleanly (no files written) if the imported config does not compose legally.
-            match evolmoves::manifest_builder::validate_composition(&conv.config, &plugins) {
+            match evolmoves::cli::manifest_builder::validate_composition(&conv.config, &plugins) {
                 Err(e) => die(e), // unknown plugin name etc.
                 Ok(violations) if !violations.is_empty() => {
                     eprintln!("Error: the imported BEAST analysis does not compose into a legal EvolMoves run:");
@@ -2384,7 +2384,7 @@ fn dispatch(cli: Cli) {
             config.evolmoves_version = Some(read_evolmoves_version());
             config.git_sha = Some(read_git_sha().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
             config.timestamp = Some(iso_timestamp());
-            let manifest = evolmoves::manifest_builder::build_run_manifest(&config, &plugins)
+            let manifest = evolmoves::cli::manifest_builder::build_run_manifest(&config, &plugins)
                 .unwrap_or_else(|e| die(format!("failed to build the run manifest: {e}")));
             let manifest_path = dir.join("manifest.json");
             let body = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
@@ -2477,7 +2477,7 @@ fn dispatch(cli: Cli) {
             seir_phydyn_mig_prior, seir_phydyn_substeps, weight_seir_phydyn_r0, weight_seir_phydyn_gamma,
             weight_seir_phydyn_origin, weight_seir_phydyn_mig, weight_seir_phydyn_n,
         } => {
-            use evolmoves::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
+            use evolmoves::numerics::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
             // S41 model front-door (TS model-selectors.ts applyModelSelectors + normalizeElectricMonkAlias):
             // --beast-mode aliases --electric-monk; --indel-model <name> sets the concrete indel flags, and an
             // EXPLICIT flag always wins (set only where the target is not already present), so shadow the
@@ -2704,7 +2704,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let bso_on = branch_site_omega.is_some();
             let partition_on = partition.is_some();
             // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
-            // (rust/src/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
+            // (rust/src/cli/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
             // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
             // electric-monk×sample-indel) + findDeclaredOptsConflict (owner × --gamma/--invariable) —
             // with BYTE-IDENTICAL message CONTENT (the Error:/evolmoves: prefix differs by tier).
@@ -2712,7 +2712,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // full manifest-builder validateComposition (alphabet-mismatch / requiresGroup clock-needs-
             // dated / requiresInput dates) is the launch/import path — DEFERRED-BY-NAME to that port.
             {
-                use evolmoves::validate_composition::ActiveComposition;
+                use evolmoves::cli::validate_composition::ActiveComposition;
                 let mut c = ActiveComposition::default();
                 if gtr { c.sub_owners.push("--gtr"); }
                 if sample_cmixture { c.sub_owners.push("--sample-cmixture"); }
@@ -3482,7 +3482,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                             let name = cols[0];
                             let node = parsed.node_names.iter().position(|n| n == name)
                                 .unwrap_or_else(|| die(format!("--dates {path}: taxon {name:?} is not a leaf of the input tree")));
-                            let date = evolmoves::decimal_year::parse_sampling_date(cols[1])
+                            let date = evolmoves::io::decimal_year::parse_sampling_date(cols[1])
                                 .unwrap_or_else(|e| die(format!("--dates {path} line {}: {e}", lineno + 1)));
                             out.push((node as evolmoves::tree::Node, date));
                         }
@@ -3560,7 +3560,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                             let point_age = date_origin - point_date;
                             let fam = f.get(1).copied().unwrap_or("").to_lowercase();
                             let p: Vec<f64> = f.get(2).copied().unwrap_or("").split(',')
-                                .map(|x| evolmoves::decimal_year::parse_date_or_number(x.trim())).collect();
+                                .map(|x| evolmoves::io::decimal_year::parse_date_or_number(x.trim())).collect();
                             let tw = match fam.as_str() {
                                 "uniform" => {
                                     if p.len() == 1 && p[0].is_finite() && p[0] > 0.0 {
@@ -3853,7 +3853,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     die(format!("--resume {resume_path}: run-identity fingerprint mismatch (the checkpoint was written for a different model/seed/weights; refusing to resume)"));
                 }
                 // Validate the MT hex is parseable before the engine (which would otherwise panic).
-                evolmoves::rng::MersenneTwister::from_hex(&snap.rng_hex).unwrap_or_else(|e| die(format!("--resume {resume_path}: {e}")));
+                evolmoves::numerics::rng::MersenneTwister::from_hex(&snap.rng_hex).unwrap_or_else(|e| die(format!("--resume {resume_path}: {e}")));
                 cfg.resume_rng_hex = Some(snap.rng_hex);
                 cfg.resume_iter = snap.iter;
                 // §I3b `--sample-indel` resume: the drifted λ/μ/r ride in cfg.lambda/mu/r (so EngineState::new
@@ -3994,7 +3994,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
             if let Some(cp_path) = &checkpoint {
                 let total_iter = resume_start_iter + iterations;
-                let rng_hex = evolmoves::rng::MersenneTwister::from_state(&out.final_rng_state.0, out.final_rng_state.1).save_state_hex();
+                let rng_hex = evolmoves::numerics::rng::MersenneTwister::from_state(&out.final_rng_state.0, out.final_rng_state.1).save_state_hex();
                 let snap = Snapshot {
                     iter: total_iter,
                     num_iterations: total_iter,
@@ -4071,8 +4071,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
             let test_text = fs::read_to_string(&test).unwrap_or_else(|_| { eprintln!("Error: Test alignment not found: {test}"); exit(1) });
             let ref_text = fs::read_to_string(&reference).unwrap_or_else(|_| { eprintln!("Error: Reference alignment not found: {reference}"); exit(1) });
-            let test_rows = evolmoves::msa_score::parse_gapped_msa(&test_text);
-            let ref_rows = evolmoves::msa_score::parse_gapped_msa(&ref_text);
+            let test_rows = evolmoves::analysis::msa_score::parse_gapped_msa(&test_text);
+            let ref_rows = evolmoves::analysis::msa_score::parse_gapped_msa(&ref_text);
             if test_rows.is_empty() {
                 eprintln!("Error: no sequences parsed from test alignment: {test}");
                 exit(1);
@@ -4081,7 +4081,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 eprintln!("Error: no sequences parsed from reference alignment: {reference}");
                 exit(1);
             }
-            let score = match evolmoves::msa_score::score_msa(&test_rows, &ref_rows, core_blocks) {
+            let score = match evolmoves::analysis::msa_score::score_msa(&test_rows, &ref_rows, core_blocks) {
                 Ok(s) => s,
                 Err(msg) => { eprintln!("Error: {msg}"); exit(1); }
             };
@@ -4126,7 +4126,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         Cmd::PosteriorPredictive { observed, posterior, model, output, num_samples, seed, max_leaf_length, quiet } => {
             use evolmoves::engine::{posterior_predictive, render_pp_html, render_pp_tsv, PpSample};
             use evolmoves::io::load_model_dense_json;
-            use evolmoves::newick::{parse_newick, strip_newick_metadata};
+            use evolmoves::io::newick::{parse_newick, strip_newick_metadata};
             use evolmoves::tree::parse_branch;
             // File-existence check (TS: `Error: <label> file not found: <p>` + exit 1).
             for (p, label) in [(&observed, "observed"), (&posterior, "posterior"), (&model, "model")] {
@@ -4200,7 +4200,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             input, model, mcmc_k, mcmc_alpha, iters_per_rung, burnin_per_rung, thinning, seed,
             bootstrap, bootstrap_seed, bl_prior_rate, weight_scale, weight_branch, sample_indel, gamma, invariable, quiet,
         } => {
-            use evolmoves::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
+            use evolmoves::analysis::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
             if !(bl_prior_rate > 0.0) { die("marginal-likelihood: --bl-prior-rate must be > 0 (a proper β=0 chain)".into()); }
             if mcmc_k < 1 { die("marginal-likelihood: --mcmc-k must be >= 1".into()); }
             let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
@@ -4284,9 +4284,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             })).unwrap_or_default());
         }
         Cmd::ConsensusTree { input, model, output, quiet } => {
-            use evolmoves::consensus::{max_clade_credibility, render_tree_annotator_nexus, MccSample};
+            use evolmoves::analysis::consensus::{max_clade_credibility, render_tree_annotator_nexus, MccSample};
             use evolmoves::io::load_model_dense_json;
-            use evolmoves::newick::{parse_newick, strip_newick_metadata};
+            use evolmoves::io::newick::{parse_newick, strip_newick_metadata};
             use evolmoves::tree::parse_branch;
             // Existence checks — input FIRST, then model (TS order + messages).
             if !std::path::Path::new(&input).exists() {
@@ -4362,7 +4362,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
         }
         Cmd::ConsensusAlignment { input, model, output, objective, method, gap_factor, match_prob_threshold, quiet } => {
-            use evolmoves::consensus_alignment::{decode_mea, fsa_consensus_from_trace, render_baliphy_map, Column};
+            use evolmoves::analysis::consensus_alignment::{decode_mea, fsa_consensus_from_trace, render_baliphy_map, Column};
             use evolmoves::engine::build_msa_columns;
             use evolmoves::io::{load_model_dense_json, parse_stockholm_min, parse_tree_and_msa};
             use evolmoves::tree::Node;
@@ -4505,7 +4505,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
         }
         Cmd::ModelFinder { input, ic, models, schemes, seq_type, gamma_categories, partition, emit_model, tsv, quiet } => {
-            use evolmoves::model_finder::{
+            use evolmoves::analysis::model_finder::{
                 model_finder, model_finder_partitioned, render_model_finder_table, render_model_finder_tsv,
                 render_partitioned, render_partitioned_tsv, winner_hint_json, partitioned_winner_hint_json,
                 Ic, ModelFinderOptions, SeqType,
@@ -4516,7 +4516,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
             let text = fs::read_to_string(&input)
                 .unwrap_or_else(|e| { eprintln!("Error: read {input}: {e}"); exit(1) });
-            let rows = evolmoves::msa_score::parse_gapped_msa(&text);
+            let rows = evolmoves::analysis::msa_score::parse_gapped_msa(&text);
             if rows.len() < 3 {
                 eprintln!("Error: need at least 3 sequences to fit a tree (got {}).", rows.len());
                 exit(1);
@@ -4595,7 +4595,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 FsaModelParams, PipelineInput, PresupTree,
             };
             use evolmoves::io::load_model_dense_json;
-            use evolmoves::newick::{parse_newick, strip_newick_metadata};
+            use evolmoves::io::newick::{parse_newick, strip_newick_metadata};
             // Existence checks — input, model, newick (TS order + messages).
             if !std::path::Path::new(&input).exists() {
                 eprintln!("Error: Input FASTA not found: {input}");
@@ -4738,11 +4738,11 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         Cmd::CalibrateWeights {
             model, input, simulate, sim_leaves, sim_fixtures, sim_branch_scale, grid, iterations, reps, seed, emit_weights, quiet,
         } => {
-            use evolmoves::calibrate_weights::{
+            use evolmoves::analysis::calibrate_weights::{
                 calibrate, reference_fixture, render_emit_weights, render_table, simulate_fixture, CalibFixture,
             };
             use evolmoves::io::load_model_dense_json;
-            use evolmoves::rng::MersenneTwister;
+            use evolmoves::numerics::rng::MersenneTwister;
             if !std::path::Path::new(&model).exists() {
                 eprintln!("Error: Model file not found: {model}");
                 exit(1);
@@ -4770,7 +4770,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     }
                     let text = fs::read_to_string(path)
                         .unwrap_or_else(|e| { eprintln!("Error: read {path}: {e}"); exit(1) });
-                    let rows = evolmoves::msa_score::parse_gapped_msa(&text);
+                    let rows = evolmoves::analysis::msa_score::parse_gapped_msa(&text);
                     if rows.len() < 3 {
                         eprintln!("Error: {path} has < 3 sequences.");
                         exit(1);
@@ -4837,7 +4837,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let text = fs::read_to_string(&raw).unwrap_or_else(|e| die(format!("read {raw}: {e}")));
             let raw_map: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&text).unwrap_or_else(|e| die(format!("parse {raw}: {e}")));
-            let out = evolmoves::options_spec::parse_options(&raw_map, &command);
+            let out = evolmoves::cli::options_spec::parse_options(&raw_map, &command);
             println!("{}", serde_json::to_string(&serde_json::Value::Object(out)).unwrap());
         }
         Cmd::BuildManifest { config } => {
@@ -4845,10 +4845,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // (key order via serde_json preserve_order; matches TS buildRunManifest with timestamp/gitSha
             // /evolmovesVersion passed in the config).
             let text = fs::read_to_string(&config).unwrap_or_else(|e| die(format!("read {config}: {e}")));
-            let cfg: evolmoves::manifest_builder::BuilderConfig =
+            let cfg: evolmoves::cli::manifest_builder::BuilderConfig =
                 serde_json::from_str(&text).unwrap_or_else(|e| die(format!("parse {config}: {e}")));
-            let plugins = evolmoves::plugin_descriptors::all_plugins();
-            match evolmoves::manifest_builder::build_run_manifest(&cfg, &plugins) {
+            let plugins = evolmoves::cli::plugin_descriptors::all_plugins();
+            match evolmoves::cli::manifest_builder::build_run_manifest(&cfg, &plugins) {
                 Ok(m) => println!("{}", serde_json::to_string(&m).unwrap()),
                 Err(e) => die(e),
             }

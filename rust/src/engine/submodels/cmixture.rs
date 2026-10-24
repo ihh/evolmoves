@@ -50,13 +50,13 @@ pub(crate) fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &Obs
 /// e-ascending).  The exch prior is on the RAW ρ values (Gamma, scale-free) — NOT a normalised simplex.
 pub(crate) fn cmixture_log_prior(rs: &CMixtureResident) -> f64 {
     let c = rs.c();
-    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &vec![rs.alpha_w; c]);
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &vec![rs.alpha_w; c]);
     let a_vec = vec![rs.a_pi; rs.a];
     for ci in 0..c {
-        lp += crate::block_gibbs::log_dirichlet_density(&rs.frequencies[ci], &a_vec);
+        lp += crate::kernels::block_gibbs::log_dirichlet_density(&rs.frequencies[ci], &a_vec);
     }
     for &x in &rs.exchangeabilities {
-        lp += crate::block_gibbs::log_gamma_pdf(x, rs.a_rho, rs.b_rho);
+        lp += crate::kernels::block_gibbs::log_gamma_pdf(x, rs.a_rho, rs.b_rho);
     }
     lp
 }
@@ -87,7 +87,7 @@ pub fn cmixture_estep_diag_from_data(d: &HistoryData, rs: &CMixtureResident) -> 
 pub(crate) fn cmixture_estep(
     rs: &CMixtureResident,
     h: &History,
-) -> (f64, Vec<crate::holmes_rubin::HrResult>, Vec<f64>) {
+) -> (f64, Vec<crate::kernels::holmes_rubin::HrResult>, Vec<f64>) {
     let a = rs.a;
     let class_q = rs.class_qs();
     let nodes = get_tree_nodes(&h.tree);
@@ -147,7 +147,7 @@ pub(crate) fn cmixture_estep(
             s
         })
         .collect();
-    crate::holmes_rubin::holmes_rubin_mixture_estep(
+    crate::kernels::holmes_rubin::holmes_rubin_mixture_estep(
         a, &class_q, &class_w, &rs.frequencies, n_nodes, &parent_of, &branch_len, &col_offsets,
         &col_nodes, &res_offsets, &res_nodes, &res_obs, n_columns,
     )

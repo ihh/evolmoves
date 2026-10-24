@@ -5107,7 +5107,7 @@ describe('§N7 native config-struct — engine_run_mcmc_native(--sample-mixfrag)
   }
 });
 
-// §A0 Seam-1b Inc 2a — VALUE gate for the MixFrag IndelOverride kernels (rust/src/mixfrag.rs): the Rust
+// §A0 Seam-1b Inc 2a — VALUE gate for the MixFrag IndelOverride kernels (rust/src/models/mixfrag.rs): the Rust
 // engine_mixfrag_indel_score scores any History bit-identically to the TS mixfragIndelScore (the --mixfrag
 // 'indel-pairhmm' override).  Validates the 3 ported kernels (mixfragPairTransLog / logMixFragPairGapProb's
 // 2D-forward DP / mixfragMarginalLengthLogProb's phase-type DP) + the per-branch/per-node assembly IN
@@ -5409,7 +5409,7 @@ describe('P2 §A0-MixFragSample — Rust engine MixFrag param-sampling chain == 
   });
 });
 
-// §A0 Seam-1b Inc 3a — VALUE gate for the RASER-global-ν substitution override (rust/src/raser.rs +
+// §A0 Seam-1b Inc 3a — VALUE gate for the RASER-global-ν substitution override (rust/src/models/raser.rs +
 // engine::raser_logsub_from_data): the engine's per-column Felsenstein over the dense m·A compound
 // generator scores any History BIT-IDENTICALLY to the TS `raser` subOverride (the --sample-raser
 // covarion/SSRV factorOverride) — both build the same compound Q (tensor + setNegativeDiagonal, shared
@@ -14008,7 +14008,7 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
 // §29 (Mode-2 × MASCO) — Inc 19.  The MASCOT structured coalescent: lineages carry a discrete DEME;
 // per-deme Ne (constant OR skyline) + BACKWARD migration; the first-order approximation propagates a
 // per-lineage deme-PROBABILITY vector p through exp(Gᵀ·dt) — the SHARED Padé-13 expm (ts/timetree/expm.ts
-// ⇄ rust/src/matexp_pade.rs, hex-validated bit-identical in expm-pade-parity.test.ts).  Non-reversible Gᵀ
+// ⇄ rust/src/numerics/matexp_pade.rs, hex-validated bit-identical in expm-pade-parity.test.ts).  Non-reversible Gᵀ
 // ⇒ this bypasses the reversible-eigensolve path entirely.  The density's ONE transcendental is ln(λ) at
 // each coalescence; the extant lineages are held in an ORDER-PRESERVING list feeding the pairwise
 // no-coalescence penalty (the #1 f64-accumulation canary).  Slides NeSlide(57)/migSlide(58) are

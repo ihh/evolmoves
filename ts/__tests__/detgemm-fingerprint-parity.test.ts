@@ -1,5 +1,5 @@
 /**
- * #132/#133 — the DURABLE native⇔wasm bit-identity backstop for the deterministic matmul (`rust/src/detgemm.rs`).
+ * #132/#133 — the DURABLE native⇔wasm bit-identity backstop for the deterministic matmul (`rust/src/numerics/detgemm.rs`).
  *
  * `ReversibleExp::exp_at` builds `exp(Q·t) = U·diag(e^{λt})·Uᵀ` via a matmul.  nalgebra's `*` dispatches the
  * `matrixmultiply` crate's AVX/blocked kernel on native x86-64 vs a scalar kernel on wasm32 — a DIFFERENT
@@ -25,7 +25,7 @@ interface DetGemmWasm {
   detgemm_fingerprint(n: number): string;
 }
 
-// The five validated fingerprints — IDENTICAL to the native cargo test (`rust/src/detgemm.rs`
+// The five validated fingerprints — IDENTICAL to the native cargo test (`rust/src/numerics/detgemm.rs`
 // `detgemm_fingerprint_matches_validated_wasm`).  n=4 (DNA), 20 (protein), 61 (codon), 200/400 (rate mixtures).
 const EXPECTED: ReadonlyArray<readonly [number, string]> = [
   [4, '18253881814759134975'],

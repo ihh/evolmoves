@@ -7,7 +7,7 @@
  * per-branch log-exponentials `log exp(Q·ℓ)` are exponentiated back to probabilities ONCE (reusing
  * the existing prefels precompute — no new matrix exponentials), so the per-node CLV combine is a
  * plain mul-add block reduction with ZERO per-cell transcendentals.  Numerical range is held by a
- * per-node RESCALE by the CLV max with a running `logScale` (the {@link rust/src/dynfield.rs}
+ * per-node RESCALE by the CLV max with a running `logScale` (the {@link rust/src/models/dynfield.rs}
  * `mm_rescale` pattern: factor the max into `logScale`, keep the axes normalised), and the log is
  * taken only ONCE at the root: `log(Σ π·clv_root) + logScaleRoot`.  Matches `ColumnLogProb` to ~1e-12.
  *
@@ -95,7 +95,7 @@ function columnProbspaceRootCLV(
       // (fully ambiguous, marginalised).  Skip it — do NOT multiply the node CLV by the child's
       // transition row-sum (which is 1 mathematically but ≈1±1 ULP numerically) and do NOT fold its
       // (zero) log-scale in.  Mirrors the engine's `if !in_col[child] { continue; }`
-      // (rust/src/felsenstein_probspace.rs `prune_column_probspace_into`) EXACTLY, so the two tiers are
+      // (rust/src/kernels/felsenstein_probspace.rs `prune_column_probspace_into`) EXACTLY, so the two tiers are
       // bit-identical on gapped alignments (was a spurious ×row-sum≈1 ULP-noise multiply here).
       if (!msaColumn.has(child)) continue;
       const branchKey = makeBranchKey(node, child);

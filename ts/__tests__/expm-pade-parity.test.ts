@@ -1,6 +1,6 @@
 /**
  * Inc 19 (MASCO) foundation: the shared Padé-13 matrix exponential (ts/timetree/expm.ts) is
- * BIT-IDENTICAL to the Rust twin (rust/src/matexp_pade.rs, wasm export `expm_pade13_json`).
+ * BIT-IDENTICAL to the Rust twin (rust/src/numerics/matexp_pade.rs, wasm export `expm_pade13_json`).
  *
  * This is the FIRST gate of the MASCO port — it catches the LU-pivot / accumulation-order / scaling
  * landmines EARLY (a dumped f64-hex cross-check), not only at full chain parity.  If this passes, the

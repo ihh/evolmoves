@@ -6,8 +6,8 @@
 //!     connectivity patch (every isolated node gets a random edge).
 //!   - `select_pairs(...)`           : auto-dispatcher.
 
-use crate::detm::DetMath;
-use crate::math::Real;
+use crate::numerics::detm::DetMath;
+use crate::numerics::math::Real;
 
 pub type Pair = (u32, u32);
 

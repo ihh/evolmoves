@@ -5,7 +5,7 @@
  * The TS reference builds a k²×k² `Q_pair` and exponentiates it with mathjs
  * (~3.4 s per 400×400 eigendecomposition at protein-C10), which makes the cap-2
  * reassign sweep — C² of these per cold sweep — impractical.  The Rust kernel
- * (`rust/src/felsenstein_paired.rs`) builds `Q_pair`, diagonalises it ONCE
+ * (`rust/src/kernels/felsenstein_paired.rs`) builds `Q_pair`, diagonalises it ONCE
  * (reversible symmetric eigendecomposition) and recombines per branch, then
  * prunes — all in compiled nalgebra.  TS stays the bit-identical reference; this
  * path is an OPT-IN accelerator validated to ~1e-9 against it (see

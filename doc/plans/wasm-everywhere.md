@@ -75,7 +75,7 @@ accept-critical path for a minimal config to first-green**, then widening.
 ## What is already deterministic, chain-affecting
 
 - SMIDE Forward (full / band / **linear-space**) + linspace stochastic traceback — the alignment
-  **likelihood** AND the alignment **proposal density** (`rust/src/smide.rs`). RNG stays TS-authoritative
+  **likelihood** AND the alignment **proposal density** (`rust/src/kernels/smide.rs`). RNG stays TS-authoritative
   via a `js_sys::Function` callback ⇒ bit-identical path stream (the pattern for RNG-across-boundary).
 - Felsenstein pruning-sum (`felsenstein.rs`); Felsenstein-paired (internal Rust eig-exp).
 - **`exp(Qt)` — DONE (M1).** `matexp.rs` `ReversibleExp` (nalgebra `symmetric_eigen`) exposed via
