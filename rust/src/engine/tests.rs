@@ -1002,3 +1002,87 @@ fn time_valid_edges_and_bfs() {
     assert_eq!(d[&4u32], 1.0);
     assert_eq!(d[&2u32], 2.0);
 }
+
+/// DIRECT-VALUE PROBE for the rate-mixture (+Γ/+I) port of `midpoint_seqm_edge_peel`.
+///
+/// On a minimal valid fixture — `contracted` = ONE gapless edge `(l=0, n=1)` of length `ℓ` (both
+/// observed, equal-length DNA seqs, identity pairwise), and `h_m` = that edge SPLIT at a new INTERNAL
+/// node `m=2` at fraction `u` (identity pairwise on both halves, built valid-by-construction via the
+/// engine's own `split_branch`) — the ported edge-peel MUST equal the VALIDATED exact reference
+/// `log_history_root_pswm(h_m, m, …, mix, …)` (the same gap-B mixture profile, lines ~22-81) PER column
+/// × PER augmented-alphabet (C·A) entry, to ~1e-12 (the peel-vs-re-peel summation-order residual).
+///
+/// Three cases: (c) `MixtureCfg::trivial()` single-class byte-identical control; (a) +Γ (p_inv=0,
+/// k=2, α=0.5); (b) +I+Γ (p_inv=0.3, k=2, α=0.5) — the invariant-class canary.
+#[test]
+fn midpoint_edge_peel_matches_root_pswm_under_mixture() {
+    use crate::kernels::block_gibbs::build_gtr_q;
+
+    // --- substitution model: a reversible GTR over DNA (A=4), non-uniform π + varied exchangeabilities.
+    let pi = vec![0.1_f64, 0.2, 0.3, 0.4];
+    let exch = vec![1.0_f64, 2.0, 0.5, 1.5, 0.8, 1.2]; // upper-tri (i<j) lex order
+    let q = build_gtr_q(&exch, &pi, true); // reversible, unit-rate-normalised
+
+    // --- contracted: one edge (0,1) length ℓ, gapless equal-length DNA seqs, identity pairwise.
+    let ell = 0.6_f64;
+    let seq0: Vec<u32> = vec![0, 1, 2, 3]; // A C G T
+    let seq1: Vec<u32> = vec![1, 2, 3, 0]; // C G T A — every column a DISTINCT content key
+    let big_l = seq0.len();
+    let ident: Vec<[usize; 2]> = (0..big_l).map(|i| [i, i]).collect();
+    let contracted = History::from_data(&HistoryData {
+        edges: vec![[0, 1]],
+        branch_length: vec![(0, 1, ell)],
+        seq_len: vec![(0, big_l), (1, big_l)],
+        seqs: vec![(0, seq0.clone()), (1, seq1.clone())],
+        pairwise: vec![PairwiseData { lo: 0, hi: 1, pairs: ident.clone() }],
+    });
+
+    // --- h_m: split (0,1) at a NEW INTERNAL node m=2 at fraction u (identity pairwise on both halves).
+    // `split_branch` deletes (l,n), re-attaches via (l,m) length u·ℓ + (m,n) length (1−u)·ℓ, so the two
+    // halves compose to the original identity alignment — valid-by-construction.
+    let u = 0.4_f64;
+    let h_m = split_branch(
+        0, 2, 1, &contracted, u * ell, (1.0 - u) * ell, big_l, ident.clone(), ident.clone(),
+    );
+    assert!(!h_m.seqs.contains_key(&2), "m must be INTERNAL (not in seqs)");
+    assert_eq!(h_m.tree.len(), 2, "h_m must have exactly the two half-edges");
+
+    let table = ObsTable::default();
+
+    // Max abs delta between the ported edge-peel and the exact reference, per column × per C·A entry;
+    // two −∞ treated as equal; any shape mismatch is a hard fail.
+    let probe = |mix: MixtureCfg| -> f64 {
+        let got = midpoint_seqm_edge_peel(&contracted, 0, 1, 2, &h_m, u, &q, &pi, &table, mix, &mut None)
+            .expect("edge-peel returned None on a valid frame");
+        let want = log_history_root_pswm(&h_m, 2, &q, &pi, mix, &table);
+        assert_eq!(got.len(), want.len(), "row (present-column) count mismatch: {} vs {}", got.len(), want.len());
+        assert!(!got.is_empty(), "no rows produced — fixture is degenerate");
+        let mut maxd = 0.0_f64;
+        for (gr, wr) in got.iter().zip(want.iter()) {
+            assert_eq!(gr.len(), wr.len(), "row length (C·A) mismatch: {} vs {}", gr.len(), wr.len());
+            for (&g, &w) in gr.iter().zip(wr.iter()) {
+                if g == f64::NEG_INFINITY && w == f64::NEG_INFINITY {
+                    continue; // two −∞ ⇒ equal
+                }
+                let d = (g - w).abs();
+                if d > maxd {
+                    maxd = d;
+                }
+            }
+        }
+        maxd
+    };
+
+    let d_trivial = probe(MixtureCfg::trivial());
+    let d_gamma = probe(MixtureCfg { p_inv: 0.0, gamma_alpha: 0.5, gamma_k: 2, t_sub: 1.0, t_indel: 1.0 });
+    let d_ig = probe(MixtureCfg { p_inv: 0.3, gamma_alpha: 0.5, gamma_k: 2, t_sub: 1.0, t_indel: 1.0 });
+
+    println!(
+        "midpoint_seqm_edge_peel vs log_history_root_pswm  max|Δ|:  trivial={:.3e}  +Γ={:.3e}  +I+Γ={:.3e}",
+        d_trivial, d_gamma, d_ig
+    );
+
+    assert!(d_trivial <= 1e-12, "trivial single-class control diverged: {:.3e}", d_trivial);
+    assert!(d_gamma <= 1e-12, "+Γ mixture edge-peel diverged: {:.3e}", d_gamma);
+    assert!(d_ig <= 1e-12, "+I+Γ mixture edge-peel diverged (INVARIANT-CLASS CANARY): {:.3e}", d_ig);
+}

@@ -3139,16 +3139,18 @@ export async function reattachMTMProposal(
     // `peelsFor` returns undefined ⇒ `forward` passes no `peels` ⇒ BIT-IDENTICAL re-peel.
     const kStar = (b: number): number => (b > 4 ? Math.ceil((2 * b) / (b - 2)) : Number.POSITIVE_INFINITY);
     // The peeled / up-down `logLHPrime` fast-paths (usePeel/usePeelBatch/useFastLogSub) are the
-    // incremental-CLV substitution optimisation for the reattach weight — and they are VALID ONLY for a
-    // single dense reversible class (the "PLAIN-Q" the comments below assume).  A +I/+Γ RATE MIXTURE is
-    // folded into `params.sub` as a BLOCKY (multi-component) matrix by `tkf92ParamsFromState` — NOT as a
-    // `factorOverride` — so the override gate below does NOT catch it, and the up-down peel mis-scores the
-    // INVARIANT class (a DB-breaking `logLHPrime` error under `--gtr --invariant` + reattachMtm with
-    // enough tries/branches; found by the Rust-port +I parity, `doc/findings/rust-port-reattachmtm-...`).
-    // Gate on a single connected component (one class) so any mixture falls back to the exact full peel
-    // (`computeLogSub`) — bit-identical for single-class/+Γ (fast==full there) and correct for +I.
+    // incremental-CLV substitution optimisation for the reattach weight + the realign-PROPOSAL emission.
+    // A +I/+Γ RATE MIXTURE is folded into `params.sub` as a BLOCKY (multi-component) matrix by
+    // `tkf92ParamsFromState` (NOT a `factorOverride`), so a correct fast path must peel the C·A AUGMENTED
+    // alphabet block-by-block.  The FORWARD proposal edge-peel does: `contentKeyedEdgePeel` threads
+    // `blockSize` and `midpointColumnPSWMForSplitFromPeel` uses `logExpMatrixBlocks` + block-confined
+    // `pullUpScaledVec`; the engine's ported block-diagonal twin is probe-validated bit-identical (~1e-15)
+    // to the exact mixture profile `logHistoryRootPSWM` INCL. the invariant class (INC-O2 forward-peel C·A,
+    // `midpoint_edge_peel_matches_root_pswm_under_mixture`).  So `usePeel` (the single-target FORWARD peel)
+    // is NO LONGER gated single-class.  `useFastLogSub` (the WEIGHT, :3224) was un-gated on mixtures earlier
+    // (O3a-perf Part 2).  `usePeelBatch` (the BMTR whole-tree peel) STAYS single-class pending its increment.
     const subIsSingleClass = params.sub.getConnectedComponents().length === 1;
-    const usePeel = subIsSingleClass && opts.realign && !opts.batch && !opts.dated && !deferPendant && buildMinimalEnv === undefined
+    const usePeel = opts.realign && !opts.batch && !opts.dated && !deferPendant && buildMinimalEnv === undefined
         && K >= kStar(history.tree.size);
     // BMTR batched amortization (\secref{batchreattach}): the N candidates sit on N DIFFERENT edges of
     // the SAME contracted tree, so ONE whole-tree inside+outside sweep (contentKeyedWholeTreePeel)

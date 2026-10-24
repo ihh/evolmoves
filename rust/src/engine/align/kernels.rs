@@ -213,17 +213,27 @@ where
 
 pub(crate) fn midpoint_seqm_edge_peel(
     contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
-    q_row_major: &[f64], pi: &[f64], table: &ObsTable,
+    q_row_major: &[f64], pi: &[f64], table: &ObsTable, mix: MixtureCfg,
     // INC-O2d reuse: `&mut None` ⇒ build the sweep here (byte-identical to the pre-cache path); the two
     // reattach K-loops pass ONE cell per direction so the (invariant) sweep is built once, not K times.
     peel_cache: &mut Option<EdgePeelByContent>,
 ) -> Option<Vec<Vec<f64>>> {
-    let a = pi.len();
+    // INC-O2 forward-peel C·A: under a rate mixture the edge-peel is over the C·A AUGMENTED (block-diagonal)
+    // alphabet, mirroring `log_history_root_pswm`.  `a` = augmented CLV dim (C·A, or A single-class);
+    // `block_a` = per-class residue alphabet.  Single-class (mix.is_trivial): a==block_a, revs==[Some(raw-q)],
+    // mixture_logexp_blockdiag == flatten_amat(rev.log_exp_at) ⇒ BYTE-IDENTICAL to the pre-port code.
+    let block_a = pi.len();
+    let (a, blocks): (usize, Option<Vec<MixtureBlock>>) = if mix.is_trivial() {
+        (block_a, None)
+    } else {
+        let b = mix.blocks();
+        (b.len() * block_a, Some(b))
+    };
     let ell = *contracted.branch_length.get(&make_branch_key(l, n))?;
-    // The two u-dependent half-edge log-transition matrices (l→m over u·ℓ, m→n over (1−u)·ℓ).
-    let rev = reversible_exp_cached(q_row_major, a, pi);
-    let half_l = flatten_amat(&rev.log_exp_at(u * ell), a); // l-side propagation
-    let half_n = flatten_amat(&rev.log_exp_at((1.0 - u) * ell), a); // n-side propagation
+    // The two u-dependent half-edge BLOCK-DIAGONAL log-transition matrices (l→m over u·ℓ, m→n over (1−u)·ℓ).
+    let revs = build_scorer_revs(q_row_major, pi, mix, block_a);
+    let half_l = mixture_logexp_blockdiag(&revs, u * ell, block_a, a); // l-side propagation
+    let half_n = mixture_logexp_blockdiag(&revs, (1.0 - u) * ell, block_a, a); // n-side propagation
 
     // INC-O2d: build the per-column `by_content` sweep ONCE into `peel_cache` (invariant across a reattach
     // direction's K tries — only `u` varies, feeding the half-matrices/combine below, NOT the sweep).
@@ -253,7 +263,10 @@ pub(crate) fn midpoint_seqm_edge_peel(
         // c_root (its column CONTENT is root-invariant); only the peel's rooting + orientation change here.
         let wt_root = whole_tree_peel_root(&contracted.tree);
         let wt_dir = directed_topology(&contracted.tree, wt_root);
-        let (params, branch) = build_felsenstein_params(contracted, wt_root, q_row_major, pi, table);
+        let (params, branch) = match &blocks {
+            None => build_felsenstein_params(contracted, wt_root, q_row_major, pi, table),
+            Some(b) => build_felsenstein_params_mixture(contracted, wt_root, q_row_major, pi, b, table),
+        };
         let n_nodes = params.n_nodes;
         // The parent/child of edge (l,n) under the wt_root rooting: p = anc(l,n) toward wt_root; c = the other.
         let (e_lo, e_hi) = parse_branch(make_branch_key(l, n));
@@ -295,7 +308,7 @@ pub(crate) fn midpoint_seqm_edge_peel(
             let parent_sc = restatp_scale[c_node as usize];
             if let Some(po) = p_obs {
                 let mut allowed = vec![false; a];
-                light_up(po, a, a, table, |k| allowed[k] = true); // IUPAC-expand p's observed symbol
+                light_up(po, a, block_a, table, |k| allowed[k] = true); // IUPAC-expand p's observed symbol, broadcast to each class block
                 for s in 0..a { if !allowed[s] { parent_prob[s] = 0.0; } } // fold p's emission (prob-mask: 0 ⇔ log −∞)
             }
             // lSide/nSide by orientation (forEdge :364-365): the child endpoint gets childMsg.
@@ -311,7 +324,10 @@ pub(crate) fn midpoint_seqm_edge_peel(
         }
     } else {
         // === l-rooted contentKeyedEdgePeel (reattachMtm / SPRA / nni / slideNodeAlign) ===
-        let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi, table);
+        let (params, branch) = match &blocks {
+            None => build_felsenstein_params(contracted, l, q_row_major, pi, table),
+            Some(b) => build_felsenstein_params_mixture(contracted, l, q_row_major, pi, b, table),
+        };
         let n_nodes = params.n_nodes;
         let l_observed = contracted.seqs.contains_key(&l);
         let nb = (n as usize) * a;
@@ -338,7 +354,7 @@ pub(crate) fn midpoint_seqm_edge_peel(
             // Root mask = l's one-hot observation, ONLY when l is an observed leaf present in this column.
             let mask_vec: Option<Vec<f64>> = if l_observed && l_obs.is_some() {
                 let mut mk = vec![0.0f64; a];
-                light_up(l_obs.unwrap(), a, a, table, |k| mk[k] = 1.0);
+                light_up(l_obs.unwrap(), a, block_a, table, |k| mk[k] = 1.0); // broadcast l's obs to each class block
                 Some(mk)
             } else {
                 None

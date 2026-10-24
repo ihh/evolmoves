@@ -514,8 +514,8 @@ pub(crate) fn split_and_align<R: FnMut() -> f64>(
     let h_m = split_branch(l, m, n, h_ln, l_lm, t_mn, seq_len_m, a_lm, a_mn);
     // usePeel fast path: m's seqm from the edge peel of (l,n) on the contracted `h_ln` at u=l_lm/ℓ_ln.
     // Degenerate frame (edge absent / t_ln=0) ⇒ None ⇒ align_nodes falls back to the exact peel.
-    let seqm_fast = if use_edge_peel && mix.is_trivial() && t_ln > 0.0 {
-        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi, table, peel_cache)
+    let seqm_fast = if use_edge_peel && t_ln > 0.0 {
+        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi, table, mix, peel_cache)
     } else {
         None
     };
@@ -663,11 +663,11 @@ pub(crate) fn log_split_and_align_prob(
     // usePeel: m's seqm from the edge peel of (l,n) on the contracted tree (m merged out of `hm`), at
     // u = t_lm/(t_lm+t_mn).  Applied to `hm` (the pendant-deleted history) exactly as TS applies
     // midpointColumnPSWMForSplitFromPeel to `history_m` (DeleteBranch(m,x,history)).
-    let seqm_fast = if use_edge_peel && mix.is_trivial() {
+    let seqm_fast = if use_edge_peel {
         let t_ln = t_lm + t_mn;
         if t_ln > 0.0 {
             let contracted = merge_branches(l, m, n, &hm); // merge m out ⇒ edge (l,n), length t_lm+t_mn
-            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi, table, peel_cache)
+            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi, table, mix, peel_cache)
         } else {
             None
         }

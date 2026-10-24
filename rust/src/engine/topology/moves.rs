@@ -180,13 +180,14 @@ pub(crate) fn reattach_mtm_move(
     // is active (buildMinimalEnv !== undefined, mcmc-runner.ts:3068) but KEEPS the WEIGHT carried-CLV shortcut
     // (`useFastLogSub`, :3141) ON — so they must NOT be derived from each other, else the weight logLHPrime
     // wrongly switches to the exact peel under minimal and diverges.
-    // O3a-perf Part 2: the WEIGHT carried-CLV shortcut (`use_fast_logsub`) runs on a MIXTURE too — gate
-    // only on the crossover `enough`, NOT `single_enough` — while the FORWARD edge peel (`use_edge_peel`,
-    // `midpoint_seqm_edge_peel`) stays single-class (`single_enough`).  Mirrors TS (useFastLogSub drops
-    // subIsSingleClass; usePeel keeps it).
+    // INC-O2 forward-peel C·A: the FORWARD edge peel (`use_edge_peel`, `midpoint_seqm_edge_peel`) now runs
+    // under a rate MIXTURE too — the peel is block-diagonal C·A, probe-gated bit-identical (~1e-15) to the
+    // exact `log_history_root_pswm` (`midpoint_edge_peel_matches_root_pswm_under_mixture`), so it is gated
+    // only on the crossover `enough`, NOT on single-class.  Mirrors TS `usePeel` (drops subIsSingleClass).
+    // (The BMTR BATCH forward peel — this file's whole-tree path / TS `usePeelBatch` — stays single-class
+    // pending its own increment; `use_fast_logsub` already ran on mixtures since O3a-perf Part 2.)
     let enough = k_tries >= k_star(history.tree.len());
-    let single_enough = sub.mix.is_trivial() && enough;
-    let use_edge_peel = single_enough && !minimal_realign_envelope;
+    let use_edge_peel = enough && !minimal_realign_envelope;
     // TS `useFastLogSub` (mcmc-runner.ts:3141) gates on `factorOverrides.size === 0` — ANY factor override
     // (sub via GY94, OR the indel-pairhmm override of MixFrag/Electric Monk) forces the exact peel.  So
     // disable the carried-CLV weight shortcut whenever the indel factor is an override, matching TS.  NOT
