@@ -1,0 +1,1285 @@
+//! Run drivers: `run_mcmc_native`, `run_mcmc_minimal*`, `engine_move_chain`, trajectory hash.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// §I1 runner R3 — a self-contained serialized snapshot of the resident History (+ Mode-2 state) at one
+/// thinned post-burn-in iteration: a DEEP copy BY CONSTRUCTION (every field a fresh Vec; L-clone — the
+/// engine mutates ONE resident History in place, so each retained record must be standalone, matching TS's
+/// fresh `sampledHistories` objects).  Fields canonical-sorted EXACTLY as the `final_*` read-outs
+/// (edges/(lo,hi)/node; branch lengths via `branch_lengths_sorted`) so the per-record gate reuses the
+/// final-history comparison path.  `None` Mode-2 fields ⇒ Mode-1.
+#[derive(serde::Serialize)]
+pub struct HistoryRecord {
+    pub edges: Vec<[Node; 2]>,
+    pub branch_length: Vec<(Node, Node, f64)>,
+    pub pairwise: Vec<(Node, Node, Vec<[usize; 2]>)>,
+    pub seq_len: Vec<(Node, usize)>,
+    pub seqs: Vec<(Node, Vec<u32>)>,
+    pub node_times: Option<Vec<(Node, f64)>>,
+    pub clock_rates: Option<Vec<(Node, Node, f64)>>,
+    pub ne: Option<f64>,
+    pub root: Option<Node>,
+}
+
+/// Serialize the resident History (+ Mode-2) of `s` into a standalone `HistoryRecord` — the per-thinned-record
+/// snapshot (R3).  Reuses `branch_lengths_sorted()` for BL (so a record's BL matches `final_branch_lengths`
+/// exactly, incl. the Mode-2 derived path).  Call AFTER `s.step()` has returned (immutable borrow of `s`).
+pub(crate) fn serialize_history_record(s: &EngineState) -> HistoryRecord {
+    let h = &s.history;
+    let mut edges: Vec<[Node; 2]> = h.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
+    edges.sort_unstable();
+    let branch_length = s.branch_lengths_sorted();
+    let mut pairwise: Vec<(Node, Node, Vec<[usize; 2]>)> = h.pairwise.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
+    pairwise.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    let mut seq_len: Vec<(Node, usize)> = h.seq_len.iter().map(|(&n, &l)| (n, l)).collect();
+    seq_len.sort_unstable_by_key(|&(n, _)| n);
+    let mut seqs: Vec<(Node, Vec<u32>)> = h.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
+    seqs.sort_unstable_by_key(|&(n, _)| n);
+    let (node_times, clock_rates, ne, root) = match &s.mode2 {
+        Some(m2) => {
+            let mut nt: Vec<(Node, f64)> = m2.node_times.iter().map(|(&n, &t)| (n, t)).collect();
+            nt.sort_unstable_by_key(|&(n, _)| n);
+            let mut cr: Vec<(Node, Node, f64)> = m2.clock_rates.iter().map(|(&bk, &rate)| { let (lo, hi) = parse_branch(bk); (lo, hi, rate) }).collect();
+            cr.sort_unstable_by_key(|&(a, b, _)| (a, b));
+            (Some(nt), Some(cr), Some(m2.ne), Some(m2.root))
+        }
+        None => (None, None, None, None),
+    };
+    HistoryRecord { edges, branch_length, pairwise, seq_len, seqs, node_times, clock_rates, ne, root }
+}
+
+impl HistoryRecord {
+    /// N3 (native-CLI): the Mode-1 [`HistoryData`] view of this record — the writer / a re-run input.
+    /// Drops the Mode-2 age/rate fields (the native binary's M0 path is Mode-1); the pairwise tuples
+    /// `(lo, hi, pairs)` become [`PairwiseData`].
+    pub fn to_history_data(&self) -> HistoryData {
+        HistoryData {
+            edges: self.edges.clone(),
+            branch_length: self.branch_length.clone(),
+            seq_len: self.seq_len.clone(),
+            seqs: self.seqs.clone(),
+            pairwise: self
+                .pairwise
+                .iter()
+                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                .collect(),
+        }
+    }
+}
+
+/// N3 (native-CLI, M0) — run a base-TKF92 / Mode-1 / single-class move chain entirely in the engine with
+/// the default scalars, returning the full [`MoveChainOut`] (incl. `final_history`).  A thin wrapper over
+/// [`engine_move_chain`] with every plugin / override / Mode-2 arg at its "absent" default — the minimal
+/// path a native `evolmoves mcmc` invocation needs before the full options-spec / `buildAnalysisConfig`
+/// port (N4–N7).  `w_*` are the per-move selection weights (0 ⇒ that move off).
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_minimal(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    // `--sample-indel` (TKF92 λ/μ/r resampling): the λ-prior rate `h` (`<= 0` ⇒ the indel move is OFF ⇒
+    // `None`, byte-identical to the pre-indel path) + the three per-axis selection weights.
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
+    // `--bl-prior-rate`: iid Exp(rate) per-branch length prior folded into the accept (`<= 0` ⇒ absent).
+    bl_prior_rate: f64,
+) -> MoveChainOut {
+    // Base (no mixture, no GTR) corner of the general native entry.  has_gamma/has_invariable=false ⇒
+    // run_mcmc_native uses SubModel::none() (== parse_sub_model_json("")) ⇒ bit-identical to the old body.
+    run_mcmc_native(d, q_row_major, pi, NativeRunConfig {
+        lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
+        w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
+        reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
+        target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
+        w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
+        summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
+        has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
+        gtr: None,
+        gy94: None,
+        raser: None,
+        mutsel: None,
+        site_omega: None,
+        mutsel_sites: None,
+        branch_omega: None,
+        branch_site_omega: None,
+        partition: None,
+        cat: None,
+        cmixture: None,
+        indel_off: false,
+        mixfrag: None,
+        mixdom_term: None,
+        trait_json: String::new(),
+        mode2_json: String::new(),
+        record_trace: false, // §I1-WIRE — legacy wrapper: no trace (byte-neutral)
+        thinning: 1,
+        burn_in: 0,
+        gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
+        alphabet: Vec::new(),
+        resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
+        resume_iter: 0,
+        resume_indel_sigma: None,
+        resume_indel_window: None,
+        resume_sub_mix: None,
+        resume_gtr: None,
+        resume_gy94: None,
+        resume_cat: None,
+        resume_raser: None,
+        resume_mutsel: None,
+        resume_site_omega: None,
+        resume_branch_omega: None,
+        resume_branch_site_omega: None,
+        resume_mutsel_sites: None,
+        resume_mixdom: None,
+        resume_mode2: None,
+        // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
+        // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
+        band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+        pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
+        w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        bmtr_realign: true, bmtr_beta: 0.1,
+        site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
+        tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
+    })
+}
+
+/// §N7 native-CLI config struct — the single `(opts → engine)` payload the native `evolmoves mcmc` path
+/// assembles, subsuming the `run_mcmc_minimal*` scaffold (Phase-2 cleanup #11).  [`run_mcmc_native`] is the
+/// one entry; `run_mcmc_minimal{,_mix,_gamma}` are thin shims that fill it (each bit-identical to its old
+/// body BY CONSTRUCTION — same SubModel per branch, same `gtr:None`).  `Deserialize` + `#[serde(default)]`
+/// so the wasm boundary (`engine_run_mcmc_native`) can send one JSON (missing field ⇒ Default; callers send
+/// the full config).  Carries only the FIXED-INIT families so far (base + folded +Γ/+I mixture + GTR — none
+/// of which draw rng beyond the +Γ/+I `sampleInitial`); future families (codon/plugins/Mode-2) add fields.
+/// serde default for `NativeRunConfig::subtree_expansion_prob` (the SampleSubtree expansion prob) — 0.5,
+/// the TS `--expansion-prob` default + the value `run_mcmc_native` hardcoded before this field existed.
+/// (The `#[derive(Default)]` f64 default would be 0.0; this keeps the DESERIALIZE path at 0.5.  No
+/// `..Default::default()` consumer exists, so the derive's 0.0 is never used — all literals set it.)
+pub(crate) fn nrc_half() -> f64 { 0.5 }
+pub(crate) fn nrc_one() -> f64 { 1.0 } // F4.4 betaPower default (no tempering)
+// reattachMtm attach-selection β.  The ENGINE default is `0.0 ⇒ None` (UNIFORM attach) — matching the
+// pre-port hardcode AND the engine-logsub `engine_run_mcmc_native` cfgs (which omit this field and compare
+// to `runMCMC {reattachAttach:'uniform'}`).  The LIKELIHOOD-attach β=0.1 that a DEFAULT CLI run uses
+// (run-analysis.ts:1591) is set EXPLICITLY by the native-binary mcmc handler (`--reattach-attach likelihood`
+// default) + the `run_mcmc_minimal*` shims (literal 0.1, the N3 native-binary default).  `≤0 ⇒ None`.
+// Serde default == derive-Default (both 0.0) ⇒ no footgun for `..Default::default()` consumers.
+pub(crate) fn nrc_attach_beta() -> f64 { 0.0 }
+// S30/S31 native-CLI config knobs: serde defaults = the TS options-spec defaults.  ⚠ Each is a FOOTGUN for the
+// three `..Default::default()` sites (derive-Default differs): band_width/max_seq_length/max_branch_length/
+// slide_reach derive to 0.0 (⇒ zero-width band / zero caps — must be INF), realign_only derive false (must be
+// true), max_internal_seq_len_ratio derive 0.0 (must be 2.0), scale_bound derive 0.0 (must be 0.1), pendant_tries
+// 0 (must be 4), slice_steps 0 (must be 10), slide_decay/slice_width 0.0 (must be 1.0).  The `..Default` sites set
+// them explicitly (like beta_power).  pendant_sigma IS derive-Default-safe (0.0 is the RAW --pendant-sigma default,
+// coerced 0.0⇒1.0 at use in run_mcmc_native, mirroring reattach_attach_beta).
+pub(crate) fn nrc_inf() -> f64 { f64::INFINITY }
+pub(crate) fn nrc_true() -> bool { true }
+pub(crate) fn nrc_scale_bound() -> f64 { 0.1 }
+pub(crate) fn nrc_two() -> f64 { 2.0 }
+pub(crate) fn nrc_four() -> usize { 4 }
+pub(crate) fn nrc_ten_usize() -> usize { 10 }
+// S37 adapt-weights (--adapt-weights): TS run-analysis defaults — objective 'esjd', interval 200, gain 0.4.
+pub(crate) fn nrc_adapt_objective() -> String { "esjd".to_string() }
+pub(crate) fn nrc_adapt_interval() -> usize { 200 }
+pub(crate) fn nrc_adapt_gain() -> f64 { 0.4 }
+
+#[derive(serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct NativeRunConfig {
+    pub lambda: f64,
+    pub mu: f64,
+    pub r: f64,
+    pub seed: u32,
+    pub n: usize,
+    pub w_tree_scale: f64,
+    pub w_branch_slide: f64,
+    pub w_align_branch: f64,
+    pub w_align_node: f64,
+    pub w_align_subtree: f64,
+    pub w_prune_graft: f64,
+    pub w_reattach_mtm: f64,
+    // reattachMtm attach-selection β (TS `--reattach-attach likelihood --reattach-attach-beta`).  `≤0 ⇒ None`
+    // (UNIFORM attach) — the serde+derive default (see `nrc_attach_beta`); the native-binary mcmc handler +
+    // the shims set 0.1 explicitly (the CLI default).
+    #[serde(default = "nrc_attach_beta")] pub reattach_attach_beta: f64,
+    // §X5 move weights + the SampleSubtree expansion prob — previously hardcoded (0.5 / 0.0,0.0 / "") in the
+    // `EngineState::new` call below (so native `mcmc` could not run nni/nniAlign/SPRA/sliceBranch/slideNode/
+    // slideNodeAlign nor set expansionProb ≠ 0.5).  Defaults (0.0 / 0.5) ⇒ byte-identical to the pre-wiring path.
+    // w_nni/w_nni_align are positional args; the SPRA/slice/slide weights ride inside the x5_json channel.
+    #[serde(default)] pub w_nni: f64,
+    #[serde(default)] pub w_nni_align: f64,
+    #[serde(default = "nrc_half")] pub subtree_expansion_prob: f64,
+    #[serde(default)] pub w_prune_graft_align: f64,
+    #[serde(default)] pub w_slice_branch: f64,
+    #[serde(default)] pub w_slide_node: f64,
+    #[serde(default)] pub w_slide_node_align: f64,
+    // S30 envelopes + S31 move-tuning scalars (native-CLI config knobs; engine §X1-X3 + the move caps already
+    // bit-identical-gated — these just thread the CLI flag → the EngineState::new positional args / x5_json that
+    // run_mcmc_native hardcoded).  serde defaults = the TS options-spec defaults ⇒ a JSON omitting them (incl.
+    // the engine-logsub shims' `..Default::default()`) runs the pre-wiring full-envelope path byte-identically.
+    #[serde(default = "nrc_inf")] pub band_width: f64,
+    #[serde(default)] pub local_envelope: bool,
+    #[serde(default)] pub minimal_realign_envelope: bool,
+    #[serde(default = "nrc_true")] pub realign_only_when_necessary: bool,
+    #[serde(default = "nrc_scale_bound")] pub scale_bound: f64,
+    #[serde(default = "nrc_two")] pub max_internal_seq_len_ratio: f64,
+    #[serde(default = "nrc_inf")] pub max_seq_length: f64,
+    #[serde(default = "nrc_inf")] pub max_branch_length: f64,
+    #[serde(default = "nrc_four")] pub pendant_tries: usize,
+    #[serde(default)] pub pendant_sigma: f64, // RAW --pendant-sigma default 0.0; coerced 0.0⇒1.0 at use (DEFAULT_PENDANT_SIGMA)
+    #[serde(default = "nrc_inf")] pub slide_reach: f64,
+    #[serde(default = "nrc_one")] pub slide_decay: f64,
+    #[serde(default = "nrc_one")] pub slice_width: f64,
+    #[serde(default = "nrc_ten_usize")] pub slice_steps: usize,
+    // S35 BMTR (batchReattachMTM, MT=116): the X5Cfg already carries these — these NRC fields just let the native
+    // mcmc handler set them (defaults reuse the engine-private x5_bmtr_* fns ⇒ the x5_json the engine reads).
+    #[serde(default)] pub w_batch_reattach: f64,
+    #[serde(default = "x5_bmtr_n")] pub bmtr_candidates: usize,
+    #[serde(default = "x5_bmtr_ext")] pub bmtr_external: String,
+    #[serde(default = "x5_inf")] pub bmtr_reach: f64,
+    #[serde(default = "x5_true")] pub bmtr_realign: bool,
+    #[serde(default = "x5_bmtr_beta")] pub bmtr_beta: f64,
+    pub indel_prior_h: f64,
+    pub w_indel_kappa: f64,
+    pub w_indel_rate: f64,
+    pub w_indel_r: f64,
+    pub bl_prior_rate: f64,
+    // F4.4 betaPower (stepping-stone / power-posterior): the likelihood exponent β∈[0,1].  The SERDE default
+    // (a JSON config omitting it) is `nrc_one` = 1.0 ⇒ `temper(1,·)` identity ⇒ byte-identical to the
+    // pre-betaPower native run.  ⚠ FOOTGUN: the `#[derive(Default)]` default is `f64::default()` = **0.0**
+    // (NOT 1.0) — and β=0 ZEROES the likelihood (prior-only chains).  So any `NativeRunConfig { … ..Default::
+    // default() }` construction MUST set `beta_power: 1.0` explicitly (or run a β=0 chain by accident).
+    #[serde(default = "nrc_one")] pub beta_power: f64,
+    // C2b replica MC³: this rung's two-axis temperatures.  `#[derive(Default)]` gives 0.0 ⇒ the run_mcmc_native
+    // fold treats `≤ 0.0` as 1.0 (untempered) so `..Default::default()` consumers + the non-replica mcmc path
+    // stay byte-identical; the replica driver sets them explicitly per rung (cold rung = 1.0/1.0).
+    #[serde(default = "nrc_one")] pub temperature_sub: f64,
+    #[serde(default = "nrc_one")] pub temperature_indel: f64,
+    // CO-5 S40 --summed-out-msa: the summed-out-MSA target (CO-3) rides the x5 channel. `summed_out_model`
+    // = 0 fixed-pairhmm / 1 tkf92-identity (None ⇒ absent ⇒ byte-identical); `w_resample_ancestral` = the
+    // resampleAncestral MH op weight (0 ⇒ off).  run_mcmc_native folds both into the x5_json.
+    #[serde(default)] pub summed_out_model: Option<u8>,
+    #[serde(default)] pub w_resample_ancestral: f64,
+    // CO-5 S37 --adapt-weights: the §X4a/b/c adaptive-move-weight controller config, as the `adapt_json`
+    // AdaptCfg ({objective, interval, gain0, count0, raw_weights:[(code,m_i)], class_weights:[(code,C)]}).
+    // Empty ⇒ absent ⇒ byte-identical.  run_mcmc_native passes it verbatim to EngineState::new.  ★ The native
+    // CLI DEFAULT is class_weight_topology=3, so main.rs emits the §X4c RAW-m_i/C-class split (not effective
+    // weights — the L6 non-associativity landmine: reweighting effective weights ULP-desyncs selection).
+    #[serde(default)] pub adapt_json: String,
+    // Folded rate mixture (+Γ / +I) — the two sampleInitial-drawing modifiers (α ~ Exp, p_inv ~ Beta).
+    pub has_gamma: bool,
+    pub gamma_k: usize,
+    pub w_gamma_alpha: f64,
+    pub gamma_alpha_sigma: f64,
+    pub gamma_alpha_prior_rate: f64,
+    pub has_invariable: bool,
+    pub w_pinv: f64,
+    pub p_inv_sigma: f64,
+    pub beta_a: f64,
+    pub beta_b: f64,
+    // GTR substitution owner (`--gtr`): the resident exch/freq (fixed init from gtr_params_from_rate_matrix)
+    // + block-Gibbs move config.  `None` ⇒ no GTR (the resident q/pi stay the input dense model).
+    pub gtr: Option<GtrModelWire>,
+    // GY94 codon substitution owner (`--sample-gy-omega`): ω/κ (fixed init, no rng draw) + the 61 codon
+    // freqs (STANDARD_CODON_ORDER) + the ω/κ slide config.  `None` ⇒ no GY94.  Mutually exclusive with gtr
+    // (the engine asserts n_sub_owners ≤ 1).
+    pub gy94: Option<Gy94ModelWire>,
+    // RASER covarion/heterotachy owner (`--sample-raser`): the base DNA/protein Q/π + m hidden rate classes
+    // + ν/α (fixed init, no rng draw) + the ν/α slides.  `None` ⇒ no RASER.  Global scalars ⇒ composes with
+    // align/topology; mutually exclusive with the other substitution owners.
+    pub raser: Option<RaserModelWire>,
+    // MutSel mechanistic codon owner (`--sample-mutsel`): per-AA (or per-codon) fitness (fixed init all-zero,
+    // no rng draw) + HKY κ + nucleotide freqs + the fitness/κ slides.  `None` ⇒ no MutSel.  Mutually exclusive
+    // with the other substitution owners; FIXED alignment.
+    pub mutsel: Option<MutSelModelWire>,
+    // codon-site-ω (FUBAR) owner (`--sample-site-omega`): a per-column ω-class over a FIXED GY94 ω-grid +
+    // conjugate Dirichlet weights + per-column z-map (empty init, no rng draw) + the two Gibbs ops
+    // (reassign + weight).  `None` ⇒ no site-ω.  CODON owner (mutually exclusive with the others); FIXED
+    // alignment (z is column-keyed).
+    pub site_omega: Option<SiteOmegaWire>,
+    // MutSel-sites / MutSel-CAT owner (`--sample-mutsel-sites K`): a per-column class over K SAMPLED
+    // amino-acid fitness profiles + conjugate Dirichlet weights + per-column z-map (empty init, no rng
+    // draw) + three ops (reassign + weight + per-class fitness slide).  `None` ⇒ no MutSel-sites.  CODON
+    // owner (mutually exclusive); FIXED alignment (z column-keyed).
+    pub mutsel_sites: Option<MutSelSitesWire>,
+    // branch-ω (PAML two-ratio branch model) owner (`--branch-omega`): per-BRANCH GY94 dispatch — foreground
+    // clade carries its own ω (class 1), background ω (class 0); C per-class ω's (fixed init, no rng draw) +
+    // per-class log-RW slides.  `fg_set` is the resolved foreground branch pairs.  `None` ⇒ no branch-ω.
+    // CODON owner (mutually exclusive); FIXED topology (z is topology-keyed via the fg clade).
+    pub branch_omega: Option<BranchOmegaWire>,
+    // branch-SITE ω (Yang-Nielsen model A) owner (`--branch-site-omega`): the site×branch 4-class mixture —
+    // a per-COLUMN class (z-map) × a per-BRANCH foreground dispatch (fg_set), three GY94 generators Q(ω0)/
+    // Q(1)/Q(ω2).  reassign + weight Gibbs + ω0/ω2 slides.  `None` ⇒ no branch-site-ω.  CODON owner (mutually
+    // exclusive); FIXED alignment (moving deferred) + FIXED topology (both z axes are keyed to the start state).
+    pub branch_site_omega: Option<BranchSiteOmegaWire>,
+    // partitioned-model owner (`--partition`): a GIVEN per-column category label (codon-position / ranges) →
+    // per-category relative rate (`linked-rate`, the shared base Q scaled) or own GTR (`unlinked-gtr`).  The
+    // `labels` are resolved NATIVELY (`partition_labels`, in build_msa column order).  `None` ⇒ no partition.
+    // Any-alphabet substitution OWNER (mutually exclusive); FIXED alignment (labels column-keyed).
+    pub partition: Option<PartitionWire>,
+    // CAT (PhyloBayes DP site-profile mixture) owner (`--sample-cat`): a per-column latent class over a
+    // GROWABLE set of F81/Poisson (CAT-Poisson) or shared-exchangeability (CAT-GTR) profiles; Neal Alg-8
+    // reassignment + α slice-sampler + profile/ρ Dirichlet-RW.  Starts from one seeded class (NO rng draw).
+    // `None` ⇒ no CAT.  Any-alphabet substitution OWNER (mutually exclusive).  (Moving-alignment co-sampling
+    // — the CLI default — is the separately-§A2-gated repair the move loop drives; not forced off here.)
+    pub cat: Option<CatWire>,
+    // C-mixture (LG+C-style IMMUTABLE site-class profile mixture) owner (`--sample-cmixture`): a FIXED-K
+    // profile mixture (weights + per-class π^(c) + shared exchangeabilities ρ) resampled by the data-informed
+    // Holmes-Rubin block-Gibbs (weights / profiles / exch).  Seeded from a BlockyRateMatrix `-m` model.
+    // `None` ⇒ no C-mixture.  Any-alphabet substitution OWNER (mutually exclusive); FIXED alignment.
+    pub cmixture: Option<CMixtureWire>,
+    // Electric Monk (`--electric-monk`): the indel factor is CONSTANT ZERO (IndelFactor::ConstantZero ⇒
+    // logIndel ≡ 0) — a fixed-alignment, pure-Felsenstein profile.  `false` ⇒ ordinary TKF92/MixFrag indel.
+    // Owns the INDEL factor (mutually exclusive with MixFrag).  Disables realigning moves (CLI-side).
+    #[serde(default)]
+    pub indel_off: bool,
+    // MixFrag fragment-mixture indel owner (`--mixfrag [file]` fixed / `--sample-mixfrag [file]` sampled): the
+    // indel TARGET factor becomes IndelFactor::Override (per-fragment geometric `r_f` + weight `w_f` mixture,
+    // the TKF92 λ/μ as birth/death rates) instead of base TKF92.  `sample` present ⇒ the two MH logit-slides
+    // mixfragExtSlide(114)/mixfragWeightSlide(115) over the now-MUTABLE mixture; absent ⇒ FIXED mixture.
+    // `None` ⇒ no MixFrag (base TKF92, unless indel_off).  Owns the INDEL factor (mutually exclusive with
+    // Electric Monk); KEEPS the realigning moves; composes with `--sample-indel` (λ/μ then feed the Override,
+    // r-slide auto-zeroed).  mixfrag Some takes priority over indel_off in EngineState::new.
+    pub mixfrag: Option<MixFragWire>,
+    // MixDom generalised Phylo-HMM owner (`--mixdom` ordered / `--sample-mixdom` train) — owns BOTH the
+    // substitution AND indel factors (the per-domain TKF92 × profile mixture, marginalised over per-column
+    // domain assignments by the ψ-ORDERED forward).  The within-gap ordering ψ is co-sampled (resampleOrdering);
+    // the 6 train move weights (w_freq/w_exch/w_indel_kappa/w_indel_rate/w_nu/w_kappa_main; absent ⇒ 0 ⇒ ordered,
+    // 1 ⇒ --sample-mixdom) drive the data-informed param moves.  `None` ⇒ no MixDom.  Mutually exclusive with
+    // EVERY other substitution AND indel owner; FIXED-topology (keeps the realigning + branch-length moves).  ψ
+    // is seeded by a sampleInitial whole-tree SamplePaths INSIDE EngineState::new (the native path just passes
+    // Some(resident) via MixDomTermWire::to_resident).
+    pub mixdom_term: Option<MixDomTermWire>,
+    // S34 RASER per-site ν (--sample-raser-persite, engine #110): a per-column ν-class over a FIXED grid of
+    // covarion compound generators (the FUBAR pattern, grid axis = ν) + conjugate Dirichlet weights + the two
+    // Gibbs ops.  `None` ⇒ no RASER-persite.  ANY alphabet; FIXED alignment (z is column-keyed).
+    pub site_nu: Option<SiteNuWire>,
+    // §A1 cap-2 TKF-DP (`--sample-tkfdp`): the pre-built `tkfdp` x5 sub-object JSON (cmixture_json / partition
+    // (empty = all singletons) / potts_slot / alpha_z / sigma_h / leaf_names / weights), assembled in main.rs.
+    // `None` ⇒ no TKF-DP (byte-identical).  Pushed verbatim into x5_parts in run_mcmc_native.
+    #[serde(default)]
+    pub tkfdp_json: Option<String>,
+    // §A5 trait-CTMC (Lemey discrete-trait phylogeography) — a THIRD additive likelihood factor
+    // (engine_likelihood = logSub + logIndel + traitLogLikelihood).  Carried as a TraitCfg-shaped JSON string
+    // (the engine's existing `trait_json: &str` seam; `parse_trait` handles it, "" ⇒ None ⇒ byte-identical).
+    // ADDITIVE: composes with any substitution/indel owner (NOT in n_sub_owners, no move-forcing); it only ADDS
+    // the 4 term-ops (exch 104 / freq 105 / rate 106 / indicatorFlip 107).  trait's sampleInitial draws no rng.
+    #[serde(default)]
+    pub trait_json: String,
+    // Mode-2 (dated time-tree) — the Mode2Wire JSON (node ages + per-edge clock rates + explicit root + the
+    // TreePriorKind + per-prior params + clock config + dated-move weights).  Carried as a string (the engine's
+    // existing `parse_mode2_json(&str) -> Option<Mode2State>` seam); "" ⇒ None ⇒ Mode-1 (byte-identical).  The
+    // dated moves + tree-prior param-ops ride INSIDE the wire; branch lengths are DERIVED (B_n=ρ_n·(t_p−t_n)).
+    #[serde(default)]
+    pub mode2_json: String,
+    // §I1-WIRE — native `--trace` recording config.  record_trace turns on the runner's sampled-history
+    // recording (+ the per-thinned-sample trace diagnostics: iter/treeHeight/totalTreeLength/alignmentLength);
+    // thinning/burn_in match TS `config.thinning ?? 1` / `config.burnIn ?? 0` (iterations).  ALL default
+    // (false, 1, 0) ⇒ no recording ⇒ byte-identical to the pre-trace native path.
+    #[serde(default)]
+    pub record_trace: bool,
+    #[serde(default = "x5_one_usize")]
+    pub thinning: usize,
+    #[serde(default)]
+    pub burn_in: usize,
+    // A2 — the hands-free `--target-ess` single-chain stop (TS runMCMC auto-stop).  When `target_ess` is Some,
+    // the chain BREAKS early once the post-burn-in trace ESS (metric: alignment|topology|mixed|logL) reaches
+    // the target (bounded by `n`), via the §I1 R5a-2/R5b machinery in `engine_move_chain_inner` (reached by
+    // folding these into the x5 JSON below).  Defaults: None (⇒ runs the full `n`, byte-identical), metric
+    // 'alignment', cadence/min 50 (TS `essCheckIntervalSamples ?? 50` / `essMinSamples ?? 50`).
+    #[serde(default)] pub target_ess: Option<f64>,
+    #[serde(default = "x5_alignment")] pub ess_metric: String,
+    #[serde(default = "x5_fifty")] pub ess_check_interval: usize,
+    #[serde(default = "x5_fifty")] pub ess_min_samples: usize,
+    // §A2 Electric-Monk GAPS-AS-MISSING: the leaf observations carry the extended-alphabet WILDCARD index
+    // (= A = pi.len()) at gap positions (a fully-ambiguous / missing-data residue).  `run_mcmc_native` builds
+    // the matching CSR `ObsTable` (idx A → {0..A-1}; idx o<A → {o}) so the Felsenstein peel lights all base
+    // states for a gap.  Single-class only (aug_dim=A); a rate mixture (+Γ/+I) is refused upstream (main.rs).
+    // Default false ⇒ empty ObsTable ⇒ byte-identical to the pre-EM native path.
+    #[serde(default)]
+    pub gaps_as_missing: bool,
+    // The BASE alphabet tokens (single-char DNA/protein or codon strings) — needed by `gaps_as_missing` to
+    // build the IUPAC `obs_expansion_table_csr` (the full extended-alphabet expansion).  Empty by default
+    // (only consulted when `gaps_as_missing`); so a non-EM native/wasm run is byte-identical.
+    #[serde(default)]
+    pub alphabet: Vec<String>,
+    // §I3 checkpoint/resume (base-TKF92 native→native).  `resume_rng_hex` = the MT state hex from a snapshot
+    // (`MersenneTwister::save_state_hex`); when present the engine SEEDS the rng from it (not `new(seed)`) and
+    // starts the iteration counter at `resume_iter`, continuing the exact stream/phase.  The resumed History
+    // comes from the snapshot (main.rs feeds it as `d`).  Both default None/0 ⇒ a fresh run is byte-identical.
+    // v1 scope = chains with NO resident sampled slots + NO adapting ops (the `sampleInitial` draw phase is a
+    // no-op), so seeding the rng post-construction fully restores the state; sampled-param resume (restore the
+    // resident slots + per-op moveState) is I3b, DEFERRED-BY-NAME (main.rs refuses it).
+    #[serde(default)]
+    pub resume_rng_hex: Option<String>,
+    #[serde(default)]
+    pub resume_iter: usize,
+    /// §I3b — `--sample-indel` resume: the per-axis indel-slide adaptation state restored from a snapshot
+    /// (step σ + the (proposed, accepted) window-since-last-adapt).  `None` ⇒ not restoring (fresh run / a
+    /// non-indel resume).  The resumed λ/μ/r ride in `cfg.lambda`/`mu`/`r` (so `EngineState::new` rebuilds
+    /// `cur_ll` at the drifted rates); these two restore the adaptation counters the move loop reads.
+    #[serde(default)]
+    pub resume_indel_sigma: Option<[f64; 3]>,
+    #[serde(default)]
+    pub resume_indel_window: Option<[(u32, u32); 3]>,
+    /// §I3b — `--gamma`/`--invariable` resume: the drifted folded rate-mixture state `[p_inv, gamma_alpha]`.
+    /// `None` ⇒ not a +Γ/+I resume.  The +Γ α-slide / +I p_inv-slide are NON-adapting (fixed σ ⇒ no window
+    /// to restore), so the ONLY state is these two scalars; they are applied AFTER the (rng-drawing, then
+    /// discarded) `sampleInitial` phase + a `recompute_cur_ll_folded()` re-score.
+    #[serde(default)]
+    pub resume_sub_mix: Option<[f64; 2]>,
+    /// §I3b — `--gtr` resume: the drifted exch/freq + the K/S adaptation state.  `None` ⇒ not a GTR resume.
+    /// Applied AFTER construction — restore into the resident `GtrModel`, rebuild `q=build_gtr_q(exch,freq)`
+    /// + `pi=freq`, then re-score `cur_ll`.
+    #[serde(default)]
+    pub resume_gtr: Option<GtrResumeState>,
+    /// §I3b — `--sample-gy-omega` resume: the drifted codon `(ω, κ)`.  `None` ⇒ not a GY94 resume.  The ω/κ
+    /// slides are NON-adapting (fixed σ ⇒ no window), so ω/κ are the ONLY drifted state; applied AFTER
+    /// construction — set them on the resident `Gy94Model`, rebuild `q=build_gy94_rate_matrix(ω,κ,…)` /
+    /// `pi=normalized codon_freqs`, then re-score `cur_ll`.
+    #[serde(default)]
+    pub resume_gy94: Option<(f64, f64)>,
+    /// §I3b — `--sample-cat` resume: the drifted DP state (growable profiles + z_map + α [+ ρ]).  `None` ⇒
+    /// not a CAT resume.  No derived q/pi (the profiles ARE the generator); applied AFTER construction —
+    /// `apply_to` the resident `CatResident`, then re-score `cur_ll` through `SubFactor::Cat` (NOT the folded
+    /// path).
+    #[serde(default)]
+    pub resume_cat: Option<CatResumeState>,
+    /// §I3b — `--sample-raser` resume: the drifted `(ν, α)` (folded derived-q owner, like GTR; pi is
+    /// ν/α-independent).  `None` ⇒ not a RASER resume.
+    #[serde(default)]
+    pub resume_raser: Option<(f64, f64)>,
+    /// §I3b — `--sample-mutsel` resume: the drifted `(fitness, κ)` (folded derived-q+pi owner; pi depends on
+    /// fitness).  `None` ⇒ not a MutSel resume.
+    #[serde(default)]
+    pub resume_mutsel: Option<(Vec<f64>, f64)>,
+    /// §I3b — per-column OWNER resumes (each `None` ⇒ not that owner).  Restored into the resident + re-scored
+    /// via `recompute_cur_ll_owner` (NOT the folded path).  Bare tuples mirroring the `final_*` read-outs:
+    /// site-ω `(z_map, weights)`; branch-ω `grid_omegas`; branch-site-ω `(z_map, weights, [ω0, ω2])`;
+    /// mutsel-sites `(z_map, weights, FLATTENED K×A profiles)` (re-chunked by A on restore).
+    #[serde(default)]
+    pub resume_site_omega: Option<(Vec<(String, usize)>, Vec<f64>)>,
+    #[serde(default)]
+    pub resume_branch_omega: Option<Vec<f64>>,
+    #[serde(default)]
+    pub resume_branch_site_omega: Option<(Vec<(String, usize)>, Vec<f64>, [f64; 2])>,
+    #[serde(default)]
+    pub resume_mutsel_sites: Option<(Vec<(String, usize)>, Vec<f64>, Vec<f64>)>,
+    /// §I3b — `--mixdom` / `--sample-mixdom` resume: the drifted per-domain params + ψ + K/S adaptation.
+    /// `None` ⇒ not a MixDom resume.  Applied AFTER construction (which rng-seeds ψ — discarded by the
+    /// snapshot rng overwrite): restore into the resident + re-score via the ORDERED forward (`q`/`pi` are the
+    /// FIXED decoupled base — never rebuilt).
+    #[serde(default)]
+    pub resume_mixdom: Option<MixDomResumeState>,
+    /// §I3b — `--time-tree` resume: the FULL drifted Mode-2 dated-tree state (node ages + clock rates + root +
+    /// every tree-prior's sampled params + the structured-prior K/S adaptation).  `None` ⇒ not a dated resume.
+    /// Applied AFTER construction (which rng-seeds any sampled-prior params — discarded by the snapshot rng
+    /// overwrite): `*s.mode2 = restored`, re-derive branch lengths from the restored ages/rates, then re-score.
+    #[serde(default)]
+    pub resume_mode2: Option<Mode2ResumeState>,
+}
+// NB: `#[derive(Default)]` ignores the `#[serde(default = …)]` attrs and gives the raw TYPE default
+// (0.0/false/""), which is WRONG for band_width/caps/realign_only/beta_power/BMTR etc.  A manual Default that
+// deserialized "{}" would INFINITE-RECURSE (the container `#[serde(default)]` calls `Struct::default()`), so
+// the `..Default::default()` consumers (calibrate-weights + the run_mcmc_minimal* shims) set these footgun
+// fields EXPLICITLY (the long-standing `beta_power: 1.0` pattern).  A NEW NRC field whose serde default differs
+// from its type default MUST be added to those sites.
+
+/// INC-O0b cross-engine trajectory digest (Phase-2 gate-opener).  Fold the per-move trajectory of a
+/// [`MoveChainOut`] into a deterministic, dependency-free 64-bit FNV-1a hex: for each move,
+/// `move_type` (1 byte) ‖ `log_hr.to_bits()` (8 LE bytes, so ±∞/NaN fold as fixed patterns — no float
+/// FORMATTING, unlike serde_json which maps non-finite → null) ‖ `accepted` (1 byte); then the 624-word
+/// MT state (4 LE bytes each) ‖ the MT index (`usize` as u64 LE).  Pure integer ops ⇒ NO libm, NO float
+/// arithmetic ⇒ bit-identical between the native binary and the wasm export BY CONSTRUCTION (both compile
+/// this one fn).  Diffing the two digests over a MATCHED config proves native == wasm per-move (the audit
+/// tier rests on this; today native == wasm is same-libm by construction but never tested).
+pub fn trajectory_fnv1a(out: &MoveChainOut) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a 64-bit offset basis
+    #[inline]
+    fn fold(h: &mut u64, b: u8) {
+        *h ^= b as u64;
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3); // FNV-1a 64-bit prime
+    }
+    for rec in &out.trace {
+        fold(&mut h, rec.move_type);
+        for b in rec.log_hr.to_bits().to_le_bytes() { fold(&mut h, b); }
+        fold(&mut h, rec.accepted as u8);
+    }
+    for w in &out.final_rng_state.0 {
+        for b in w.to_le_bytes() { fold(&mut h, b); }
+    }
+    for b in (out.final_rng_state.1 as u64).to_le_bytes() { fold(&mut h, b); }
+    format!("{h:016x}")
+}
+
+/// §N7 native-CLI runner — the ONE entry the native `evolmoves mcmc` path dispatches to (config-struct form
+/// of `run_mcmc_minimal*`).  Builds the SubModel (base `SubModel::none()` ⇔ no mixture, else the +Γ/+I wire),
+/// the GTR resident (if `cfg.gtr`), constructs `EngineState`, replays the `sampleInitial` rng-draw phase in
+/// CLI registration order (gamma BEFORE invariable; GTR draws nothing), and runs `engine_move_chain_inner`.
+/// Bit-identical to a REAL `runMCMC` (no resumeExtra) for the carried families.
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: NativeRunConfig) -> MoveChainOut {
+    // SubModel: SubModel::none() for the base (== parse_sub_model_json("")); the +Γ/+I wire for a mixture.
+    let sub = if cfg.has_gamma || cfg.has_invariable {
+        SubModelWire {
+            p_inv: 0.0, gamma_alpha: 1.0, gamma_k: if cfg.has_gamma { cfg.gamma_k } else { 1 },
+            has_invariable: cfg.has_invariable, w_pinv: cfg.w_pinv, p_inv_sigma: cfg.p_inv_sigma,
+            beta_a: cfg.beta_a, beta_b: cfg.beta_b,
+            has_gamma: cfg.has_gamma, w_alpha: cfg.w_gamma_alpha, alpha_sigma: cfg.gamma_alpha_sigma,
+            alpha_prior_rate: cfg.gamma_alpha_prior_rate,
+        }.to_sub_model()
+    } else {
+        SubModel::none()
+    };
+    let gtr = cfg.gtr.map(|w| w.to_gtr_model());
+    let gy94 = cfg.gy94.map(|w| w.to_gy94_model());
+    let raser = cfg.raser.map(|w| w.to_raser_model());
+    let mutsel = cfg.mutsel.map(|w| w.to_mutsel_model());
+    let site_omega = cfg.site_omega.map(|w| w.to_resident());
+    let mutsel_sites = cfg.mutsel_sites.map(|w| w.to_resident());
+    let branch_omega = cfg.branch_omega.map(|w| w.to_resident());
+    let branch_site_omega = cfg.branch_site_omega.map(|w| w.to_resident());
+    let partition = cfg.partition.map(|w| w.to_resident());
+    let cat = cfg.cat.map(|w| w.to_resident());
+    let cmixture = cfg.cmixture.map(|w| w.to_resident());
+    // MixFrag: split the wire into the resident mixture + optional sampling cfg (== parse_mixfrag_json).
+    let (mixfrag, mixfrag_sample) = match cfg.mixfrag {
+        Some(w) => (Some(crate::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }), w.sample),
+        None => (None, None),
+    };
+    // MixDom: wire → resident via the shared conversion (ψ left empty; EngineState::new seeds it by SamplePaths).
+    let mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
+    let site_nu = cfg.site_nu.map(|w| w.to_resident()); // S34 RASER per-site
+    // Mode-2 (dated time-tree): parse the Mode2Wire JSON → Mode2State ("" ⇒ None ⇒ Mode-1 byte-identical).
+    let mode2 = parse_mode2_json(&cfg.mode2_json);
+    // §A2 Electric-Monk gaps-as-missing: the FULL IUPAC CSR obs-table (the §27b `obs_expansion_table_csr`,
+    // byte-identical to TS `obsExpansionTableCSR`): each extended observed index (base symbol / IUPAC
+    // degenerate code / the full-wildcard 'N'/'X') lights its base-state set, so a gap-as-missing leaf
+    // residue (= ext.wildcard_index, e.g. DNA 'N' = 14) lights ALL base states (missing data = flat CLV).
+    // Built from the BASE alphabet (threaded in `cfg.alphabet`).  Off ⇒ empty ⇒ the legacy identity fallback
+    // (byte-identical to the pre-EM native path).
+    let obs_table = if cfg.gaps_as_missing {
+        let (offsets, flat) = crate::iupac::obs_expansion_table_csr(&cfg.alphabet);
+        ObsTable { offsets, flat }
+    } else {
+        ObsTable { offsets: Vec::new(), flat: Vec::new() }
+    };
+    let indel = if cfg.indel_prior_h > 0.0 {
+        Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
+    } else {
+        None
+    };
+    let blp = if cfg.bl_prior_rate > 0.0 { Some(cfg.bl_prior_rate) } else { None };
+    // §X5 move weights (SPRA/sliceBranch/slideNode/slideNodeAlign) ride the x5_json channel.  All-zero ⇒
+    // empty string ⇒ byte-identical to the pre-wiring path.  SPRA's realignOnly/minimalEnv flags are OMITTED
+    // so X5Cfg's `?? true` defaults hold (the CLI-default SPRA).  thinning/burn_in/record stay on the
+    // post-construction struct-field path below (unchanged — X5Cfg's thinning/burn_in are overridden there).
+    // A2: the `--target-ess` stop fields ALSO ride the x5 JSON (the §I1 R5a-2/R5b X5Cfg the inner runner reads).
+    // For a non-logL metric the stop needs the sampled-history sigs ⇒ record_sampled + ess_also_compute_alignment.
+    let mut x5_parts: Vec<String> = Vec::new();
+    // C2b replica MC³: fold this rung's two-axis temperatures into the x5 JSON (EngineState::new reads
+    // `temperature_sub`/`temperature_indel` → stamps sub.mix.t_* + the base IndelFactor.temp_indel + a tempered
+    // cur_ll).  `≤ 0.0` (the `#[derive(Default)]` 0.0) ⇒ untempered 1.0 ⇒ byte-identical to the pre-C2b path.
+    {
+        let tsub = if cfg.temperature_sub > 0.0 { cfg.temperature_sub } else { 1.0 };
+        let tind = if cfg.temperature_indel > 0.0 { cfg.temperature_indel } else { 1.0 };
+        if tsub != 1.0 || tind != 1.0 {
+            x5_parts.push(format!(r#""temperature_sub":{tsub},"temperature_indel":{tind}"#));
+        }
+    }
+    if cfg.w_prune_graft_align != 0.0 || cfg.w_slice_branch != 0.0 || cfg.w_slide_node != 0.0 || cfg.w_slide_node_align != 0.0 {
+        // spra_realign_only / spra_minimal_env: the SPRA dispatch (core-moves.ts:186-187) resolves
+        // `config.realignOnlyWhenNecessary ?? true` / `config.minimalRealignEnvelope ?? true`, but run-analysis
+        // ALWAYS passes them DEFINED (realignOnly default true via the --no- negation flag; minimalRealign
+        // default FALSE, opt-in), so `?? true` never fires and SPRA reads the cfg values directly.  The engine's
+        // x5_true default (true/true) is WRONG for the default-minimal_env case ⇒ push both explicitly from cfg
+        // (S30: the same CLI flags that drive the global NNIA positional).
+        x5_parts.push(format!(
+            r#""w_prune_graft_align":{},"w_slice_branch":{},"w_slide_node":{},"w_slide_node_align":{},"spra_realign_only":{},"spra_minimal_env":{}"#,
+            cfg.w_prune_graft_align, cfg.w_slice_branch, cfg.w_slide_node, cfg.w_slide_node_align,
+            cfg.realign_only_when_necessary, cfg.minimal_realign_envelope
+        ));
+    }
+    // S31 slide/slice move PARAMS (consumed by slideNode / sliceBranch / alphaZSlice).  Each pushed ONLY when it
+    // differs from the X5Cfg serde default (x5_inf/x5_one/x5_ten) ⇒ a default run omits it ⇒ byte-identical; and
+    // f64::INFINITY is NOT valid JSON (`format!` emits "inf", unparseable), so slide_reach is pushed only when
+    // FINITE (default INF ⇒ omit ⇒ X5Cfg's x5_inf).
+    if cfg.slide_reach.is_finite() { x5_parts.push(format!(r#""slide_reach":{}"#, cfg.slide_reach)); }
+    if cfg.slide_decay != 1.0 { x5_parts.push(format!(r#""slide_decay":{}"#, cfg.slide_decay)); }
+    if cfg.slice_width != 1.0 { x5_parts.push(format!(r#""slice_width":{}"#, cfg.slice_width)); }
+    if cfg.slice_steps != 10 { x5_parts.push(format!(r#""slice_steps":{}"#, cfg.slice_steps)); }
+    // §A1 cap-2 TKF-DP (`--sample-tkfdp`): the pre-built `tkfdp` sub-object JSON (built in main.rs, valid JSON
+    // incl. the nested cmixture_json string + potts_slot/leaf_names arrays) rides the x5 channel verbatim —
+    // EngineState::new does `x5.tkfdp.take().and_then(build_tkfdp_resident)`.  `None` ⇒ byte-identical.
+    if let Some(j) = cfg.tkfdp_json.as_ref() { x5_parts.push(format!(r#""tkfdp":{j}"#)); }
+    // S35 BMTR (batchReattachMTM, MT=116): the X5Cfg fields.  w_batch_reattach==0 ⇒ absent ⇒ byte-identical.
+    // bmtr_reach default INF (x5_inf) ⇒ pushed only when FINITE (same JSON-INF rule as slide_reach).
+    if cfg.w_batch_reattach != 0.0 {
+        let reach = if cfg.bmtr_reach.is_finite() { format!(r#","bmtr_reach":{}"#, cfg.bmtr_reach) } else { String::new() };
+        x5_parts.push(format!(
+            r#""w_batch_reattach":{},"bmtr_candidates":{},"bmtr_external":"{}","bmtr_realign":{},"bmtr_beta":{}{}"#,
+            cfg.w_batch_reattach, cfg.bmtr_candidates, cfg.bmtr_external, cfg.bmtr_realign, cfg.bmtr_beta, reach
+        ));
+    }
+    // CO-5 S40 --summed-out-msa: fold the summed-out model code + the resampleAncestral op weight into x5
+    // (EngineState::new does `x5.summed_out_model.map(|m| SummedOutResident{model:m,…})` + reads
+    // w_resample_ancestral for the op-108 MH).  None ⇒ omitted ⇒ byte-identical.
+    if let Some(m) = cfg.summed_out_model {
+        x5_parts.push(format!(r#""summed_out_model":{},"w_resample_ancestral":{}"#, m, cfg.w_resample_ancestral));
+    }
+    let ess_needs_sigs = cfg.target_ess.is_some() && cfg.ess_metric != "logL";
+    if let Some(te) = cfg.target_ess {
+        x5_parts.push(format!(
+            r#""target_ess":{},"ess_metric":"{}","ess_check_interval":{},"ess_min_samples":{}"#,
+            te, cfg.ess_metric, cfg.ess_check_interval, cfg.ess_min_samples
+        ));
+        if ess_needs_sigs {
+            x5_parts.push(r#""record_sampled":true,"ess_also_compute_alignment":true"#.to_string());
+        }
+    }
+    let x5 = if x5_parts.is_empty() { String::new() } else { format!("{{{}}}", x5_parts.join(",")) };
+    let mut s = EngineState::new(
+        d, q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, cfg.seed, cfg.scale_bound, cfg.w_tree_scale, cfg.w_branch_slide, blp, indel,
+        cfg.w_align_branch, cfg.w_align_node, cfg.w_align_subtree, cfg.subtree_expansion_prob, cfg.w_prune_graft,
+        cfg.max_internal_seq_len_ratio, cfg.max_seq_length, cfg.max_branch_length, cfg.w_reattach_mtm, cfg.pendant_tries,
+        if cfg.pendant_sigma > 0.0 { cfg.pendant_sigma } else { 1.0 }, // S31: TS mcmc-runner.ts:4138 `pendantSigma>0 ? v : DEFAULT_PENDANT_SIGMA(1.0)`
+        Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0),
+        cfg.w_nni, cfg.w_nni_align, cfg.realign_only_when_necessary, cfg.band_width, cfg.minimal_realign_envelope, 0, cfg.local_envelope, &cfg.adapt_json, &x5, &cfg.trait_json,
+        sub, gtr, gy94, obs_table, mode2, cfg.indel_off,
+        // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
+        // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
+        mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
+    );
+    // F4.4 betaPower (native path): set the resident exponent (default 1.0 ⇒ byte-identical).
+    s.beta_power = cfg.beta_power;
+    // §I1-WIRE — native --trace recording config (default false/1/0 ⇒ byte-identical to the pre-trace path).
+    s.thinning = cfg.thinning.max(1);
+    s.burn_in_iters = cfg.burn_in;
+    // A2: a non-logL `--target-ess` stop needs the sampled-history sigs even without `--trace` (the x5
+    // record_sampled must survive this override).
+    s.record_sampled = cfg.record_trace || ess_needs_sigs;
+    // sampleInitial in CLI registration order: gammaIidRateMixture(595) BEFORE invariableSitesPrior(600).
+    // (GTR/GY94/RASER sampleInitial draw no rng — fixed inits — so no phase here.)
+    // CO-7: SKIP the (rng-DRAWING) α/p_inv sampleInitial when the folded mixture is being RESUMED
+    // (resume_sub_mix present) — the resumed [p_inv, gamma_alpha] replaces the draw.  This matches TS
+    // runMCMC, which skips a term's sampleInitial when its slot is already present in resumeExtra (so a
+    // resume consumes NO rng for it).  Single-chain resume stays byte-identical: resume_rng_hex sets the
+    // ABSOLUTE stream position in the later restore block regardless of whether the draw happened.  Replica
+    // block 1+ (resume_sub_mix present, resume_rng_hex NONE) now consumes NO sampleInitial rng ⇒ its fresh
+    // per-block seed stream matches TS buildRungSubConfig's (which also skips via chainExtras[c]).
+    if cfg.has_gamma && cfg.resume_sub_mix.is_none() {
+        s.sample_initial_gamma_alpha(cfg.gamma_alpha_prior_rate);
+    }
+    if cfg.has_invariable && cfg.resume_sub_mix.is_none() {
+        s.sample_initial_pinv(cfg.beta_a, cfg.beta_b);
+    }
+    // Mode-2 tree-prior sampleInitial (registration order: the tree prior at 1334, AFTER gamma/invariable).
+    // The Yule λ is DRAWN (λ ~ Exp) — yuleTerm.sampleInitial — since run-analysis seeds only the tree.*
+    // warm-start slots, not yule.lambda; the wire carries sample_yule_lambda + a placeholder λ.  The default
+    // constant-coalescent (fixed Ne) draws nothing here (⇒ byte-identical to the pre-Yule native path).
+    let draw_yule = s.mode2.as_ref().map(|m| m.sample_yule_lambda).unwrap_or(false);
+    if draw_yule {
+        s.sample_initial_yule_lambda();
+    }
+    let draw_bd = s.mode2.as_ref().map(|m| m.sample_bd).unwrap_or(false);
+    if draw_bd {
+        s.sample_initial_bd();
+    }
+    // Growth coalescent: both exp + logistic set sample_growth; dispatch on the TreePriorKind (their
+    // sampleInitial draw a DIFFERENT param set — exp: Ne0,g / logistic: N0,K,g).
+    let growth_kind = s.mode2.as_ref().filter(|m| m.sample_growth).map(|m| m.tree_prior_kind);
+    match growth_kind {
+        Some(TreePriorKind::GrowthExp) => s.sample_initial_growth_exp(),
+        Some(TreePriorKind::GrowthLogistic) => s.sample_initial_growth_logistic(),
+        _ => {}
+    }
+    // FBD draws d,ε,ψ (sample_fbd; FBD keeps sample_bd=false so the draw_bd guard above does NOT fire).
+    let draw_fbd = s.mode2.as_ref().map(|m| m.sample_fbd).unwrap_or(false);
+    if draw_fbd {
+        s.sample_initial_fbd();
+    }
+    let draw_bdsky = s.mode2.as_ref().map(|m| m.sample_bdsky).unwrap_or(false);
+    if draw_bdsky {
+        s.sample_initial_bdsky();
+    }
+    let draw_bdsir = s.mode2.as_ref().map(|m| m.sample_bdsir).unwrap_or(false);
+    if draw_bdsir {
+        s.sample_initial_bdsir();
+    }
+    let draw_phydyn = s.mode2.as_ref().map(|m| m.sample_phydyn).unwrap_or(false);
+    if draw_phydyn {
+        s.sample_initial_phydyn();
+    }
+    let draw_epiinf = s.mode2.as_ref().map(|m| m.sample_epiinf).unwrap_or(false);
+    if draw_epiinf {
+        s.sample_initial_epiinf();
+    }
+    let draw_bdmm = s.mode2.as_ref().map(|m| m.sample_bdmm).unwrap_or(false);
+    if draw_bdmm {
+        s.sample_initial_bdmm();
+    }
+    let draw_seir = s.mode2.as_ref().map(|m| m.sample_seir).unwrap_or(false);
+    if draw_seir {
+        s.sample_initial_seir();
+    }
+    // §I3 resume — SEED the rng from the snapshot's MT state (continuing the exact f64 stream) + set the
+    // absolute iteration counter.  Applied AFTER construction (the `sampleInitial` draw phase is a no-op for
+    // the base-TKF92 resume scope ⇒ this fully restores the chain state).  Same module ⇒ direct field set.
+    if let Some(hex) = &cfg.resume_rng_hex {
+        s.rng = MersenneTwister::from_hex(hex).unwrap_or_else(|e| panic!("resume_rng_hex: {e}"));
+        s.iter = cfg.resume_iter;
+    }
+    // §I3b `--sample-indel` resume: restore the per-axis slide adaptation state (σ + window counts).  λ/μ/r
+    // were already rebuilt into `s` via `cfg.lambda`/`mu`/`r` (so `cur_ll` is correct at the drifted rates);
+    // these finish the restore so the iter-99 σ-adapt sees the full 0..iter window.
+    if let Some(sig) = cfg.resume_indel_sigma {
+        s.indel_sigma = sig;
+    }
+    if let Some(win) = cfg.resume_indel_window {
+        s.indel_window = win;
+    }
+    // §I3b `--gamma`/`--invariable` resume: restore the drifted [p_inv, gamma_alpha] + re-score cur_ll (the
+    // sampleInitial phase above drew a FRESH α/p_inv — discarded here, like its rng draw [rng was overwritten]).
+    if let Some([pinv, alpha]) = cfg.resume_sub_mix {
+        s.sub.mix.p_inv = pinv;
+        s.sub.mix.gamma_alpha = alpha;
+        s.recompute_cur_ll_folded();
+    }
+    // §I3b `--gtr` resume: restore the drifted exch/freq + K/S adaptation into the resident GtrModel, rebuild
+    // the resident generator q=build_gtr_q(exch,freq)/pi=freq (what an accepted freq/exch move does), then
+    // re-score cur_ll (recompute_cur_ll_folded reads the rebuilt q/pi; single-class GTR ⇒ trivial mix).
+    if let Some(gs) = cfg.resume_gtr.as_ref() {
+        if let Some(gm) = s.gtr.as_mut() {
+            gs.apply_to(gm);
+            s.q = crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize);
+            s.pi = gm.freq.clone();
+        }
+        s.recompute_cur_ll_folded();
+    }
+    // §I3b `--sample-gy-omega` resume: restore the drifted ω/κ into the resident Gy94Model, rebuild the
+    // derived codon generator (pi = normalized codon_freqs, FIXED), then re-score cur_ll.  ω/κ slides are
+    // NON-adapting ⇒ (ω,κ) are the only drifted state (no window to carry).
+    if let Some((om, ka)) = cfg.resume_gy94 {
+        if let Some(gy) = s.gy94.as_mut() {
+            gy.omega = om;
+            gy.kappa = ka;
+            let (q_new, pi_new) = crate::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
+                .expect("gy94 resume codon matrix build");
+            s.q = q_new;
+            s.pi = pi_new;
+        }
+        s.recompute_cur_ll_folded();
+    }
+    // §I3b `--sample-cat` resume: restore the drifted DP state (growable K profiles + column→class z_map + α
+    // [+ ρ]).  No derived q/pi to rebuild (the profiles ARE the generator — rebuilt per-eval inside the CAT
+    // peel).  Re-score cur_ll through the CAT OWNER factor (SubFactor::Cat), NOT recompute_cur_ll_folded
+    // (which would score the base folded path + silently corrupt cur_ll).
+    if let Some(cs) = cfg.resume_cat.as_ref() {
+        if let Some(cr) = s.cat.as_mut() {
+            cs.apply_to(cr);
+        }
+        let new_ll = {
+            let cr = s.cat.as_ref().expect("resume_cat without a cat resident");
+            engine_likelihood(
+                &s.history,
+                &SubFactor::Cat(cr),
+                &IndelFactor::Rates { lambda: s.lambda, mu: s.mu, r: s.r, temp_indel: s.t_indel },
+                &s.obs_table,
+                s.trait_model.as_ref(),
+            )
+        };
+        s.cur_ll = new_ll;
+    }
+    // §I3b `--sample-raser` resume: restore the drifted (ν, α); RASER rebuilds the m·A COMPOUND q only (pi is
+    // ν/α-independent, so the resident pi from new() already matches).  Folded owner ⇒ recompute_cur_ll_folded.
+    if let Some((nu, alpha)) = cfg.resume_raser {
+        if let Some(rs) = s.raser.as_mut() {
+            rs.nu = nu;
+            rs.alpha = alpha;
+            s.q = rs.compound().0;
+        }
+        s.recompute_cur_ll_folded();
+    }
+    // §I3b `--sample-mutsel` resume: restore the drifted (fitness, κ); MutSel rebuilds BOTH q and pi (pi ∝
+    // π^mut·e^F depends on fitness).  Folded owner ⇒ recompute_cur_ll_folded.
+    if let Some((fitness, kappa)) = cfg.resume_mutsel.as_ref() {
+        if let Some(ms) = s.mutsel.as_mut() {
+            ms.fitness = fitness.clone();
+            ms.kappa = *kappa;
+            let (q_new, pi_new) = ms.build_q(&ms.fitness, ms.kappa);
+            s.q = q_new;
+            s.pi = pi_new;
+        }
+        s.recompute_cur_ll_folded();
+    }
+    // §I3b per-column OWNER resumes (site-ω / branch-ω / branch-site-ω / mutsel-sites): restore the drifted
+    // z_map/weights/ω's (NO derived q/pi — the per-column generator is recomputed inside each owner's peel),
+    // then re-score via recompute_cur_ll_owner (the sub_factor_core path, NOT folded).
+    if let Some((zm, w)) = cfg.resume_site_omega.as_ref() {
+        if let Some(rs) = s.site_omega.as_mut() {
+            rs.z_map = zm.iter().cloned().collect();
+            rs.weights = w.clone();
+        }
+        s.recompute_cur_ll_owner();
+    }
+    if let Some(grid) = cfg.resume_branch_omega.as_ref() {
+        if let Some(bo) = s.branch_omega.as_mut() {
+            bo.grid_omegas = grid.clone();
+        }
+        s.recompute_cur_ll_owner();
+    }
+    if let Some((zm, w, o02)) = cfg.resume_branch_site_omega.as_ref() {
+        if let Some(bs) = s.branch_site_omega.as_mut() {
+            bs.z_map = zm.iter().cloned().collect();
+            bs.weights = w.clone();
+            bs.omega0 = o02[0];
+            bs.omega2 = o02[1];
+        }
+        s.recompute_cur_ll_owner();
+    }
+    if let Some((zm, w, flat)) = cfg.resume_mutsel_sites.as_ref() {
+        if let Some(ms) = s.mutsel_sites.as_mut() {
+            ms.z_map = zm.iter().cloned().collect();
+            ms.weights = w.clone();
+            // profiles are K×A FLATTENED in the snapshot; re-chunk by A (= the resident profile length, fixed).
+            let a = ms.profiles.first().map(|p| p.len()).unwrap_or(0);
+            if a > 0 {
+                ms.profiles = flat.chunks(a).map(|c| c.to_vec()).collect();
+            }
+        }
+        s.recompute_cur_ll_owner();
+    }
+    // §I3b `--mixdom`/`--sample-mixdom` resume: restore the drifted per-domain params + ψ (OVERWRITING the
+    // rng-seeded ψ; those seed draws are discarded by the snapshot rng overwrite) + K/S adaptation.  MixDom
+    // owns BOTH factors + q/pi are the FIXED decoupled base (never rebuilt); re-score via the ORDERED forward
+    // (NOT recompute_cur_ll_folded, which would score base-TKF92 on the decoupled q/pi).
+    if let Some(ms) = cfg.resume_mixdom.as_ref() {
+        if let Some(md) = s.mixdom_term.as_mut() {
+            ms.apply_to(md);
+        }
+        let ll = {
+            let md = s.mixdom_term.as_ref().expect("resume_mixdom without a mixdom resident");
+            mixdom_forward_logz_ordered(&s.history, &md.params, &md.psi, &md.leaf_names, &s.obs_table)
+        };
+        s.cur_ll = ll;
+    }
+    // §I3b `--time-tree` resume: replace the WHOLE resident Mode2State with the snapshot's drifted state (node
+    // ages + clock rates + root + sampled-prior params + adaptation; the sampleInitial prior draws from new()
+    // are discarded by the snapshot rng overwrite).  Then RE-DERIVE branch lengths from the restored ages/rates
+    // (history.branch_length is a Mode-2 derived quantity) + re-score via the general owner path.
+    if let Some(m2r) = cfg.resume_mode2.as_ref() {
+        if let Some(m2) = s.mode2.as_mut() {
+            m2r.apply_to(m2);
+        }
+        // Re-derive branch lengths from the restored (ages, rates) — split the borrow via clones (the maps are
+        // small; this runs once at resume).
+        let (nt, cr, root) = {
+            let m2 = s.mode2.as_ref().expect("resume_mode2 without a mode2 resident");
+            (m2.node_times.clone(), m2.clock_rates.clone(), m2.root)
+        };
+        derive_branch_lengths_into(&nt, &cr, &s.history.tree, root, &mut s.history.branch_length);
+        s.recompute_cur_ll_owner();
+    }
+    engine_move_chain_inner(s, cfg.n)
+}
+
+/// §N7 native-CLI `--gamma K`: a base-TKF92 Mode-1 chain with a discretised-Γ rate mixture whose shape α is
+/// drawn in a `sampleInitial` phase (reproducing TS `runMCMC`'s single `gammaIidRateMixture.sampleInitial`
+/// α draw on the chain rng) BEFORE the move loop — so this is bit-identical to a REAL `runMCMC
+/// {priorTerms:[gammaIidRateMixture({K})]}` with NO `resumeExtra`.  Mirrors [`run_mcmc_minimal`]'s M0
+/// defaults, but builds a +Γ `SubModel` (`has_gamma`, `gamma_k=K`, the alphaSlide `w_alpha`/σ/prior-rate)
+/// and inserts `sample_initial_gamma_alpha` between `EngineState::new` and `engine_move_chain_inner`.  The
+/// initial `gamma_alpha` in the wire is a placeholder — `sample_initial_gamma_alpha` overwrites it with the
+/// drawn α and re-scores `cur_ll`.  (`run_mcmc_minimal*` are the temporary native-CLI scaffold; the full
+/// `buildAnalysisConfig` port, N7, folds them into one config-struct entry.)
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_minimal_gamma(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
+    bl_prior_rate: f64,
+    // +Γ config: category count K (≥2), the alphaSlide selection weight + σ (TS default 0.3), and the
+    // Exp(rate) α-prior rate (TS default 1.0 ⇒ α ~ Exp(1)).
+    gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
+) -> MoveChainOut {
+    // +Γ-only: the general folded-mixture entry with +I disabled (the committed §N7 gate + wasm binding
+    // keep this exact signature; the body is the mixture entry's has_gamma-only corner).
+    run_mcmc_minimal_mix(
+        d, q_row_major, pi, lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        true, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
+        false, 0.0, 0.5, 1.0, 1.0,
+    )
+}
+
+/// §N7 native-CLI folded rate-MIXTURE (`--gamma` and/or `--invariable`): a base-TKF92 Mode-1 chain whose
+/// +Γ shape α and/or +I invariant fraction p_inv are DRAWN in a `sampleInitial` phase, in CLI registration
+/// order (gamma(595) BEFORE invariable(600)), reproducing a REAL `runMCMC {priorTerms:[gammaIidRateMixture,
+/// invariableSitesPrior]}` with NO `resumeExtra`.  `has_gamma`/`has_invariable` gate each term; the drawn
+/// values overwrite the wire placeholders (`gamma_alpha`/`p_inv`).  Subsumes [`run_mcmc_minimal_gamma`]
+/// (its has_gamma-only corner).  The `p_inv` placeholder is 0.0 so a +Γ-only chain has NO invariable class.
+#[allow(clippy::too_many_arguments)]
+pub fn run_mcmc_minimal_mix(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, seed: u32, n: usize,
+    w_tree_scale: f64, w_branch_slide: f64, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, w_prune_graft: f64, w_reattach_mtm: f64,
+    indel_prior_h: f64, w_indel_kappa: f64, w_indel_rate: f64, w_indel_r: f64,
+    bl_prior_rate: f64,
+    has_gamma: bool, gamma_k: usize, w_gamma_alpha: f64, gamma_alpha_sigma: f64, gamma_alpha_prior_rate: f64,
+    has_invariable: bool, w_pinv: f64, p_inv_sigma: f64, beta_a: f64, beta_b: f64,
+) -> MoveChainOut {
+    // Folded-mixture corner (no GTR) of the general native entry — bit-identical to the old body: for any
+    // real call (has_gamma||has_invariable) run_mcmc_native builds the identical SubModelWire.
+    run_mcmc_native(d, q_row_major, pi, NativeRunConfig {
+        lambda, mu, r, seed, n,
+        w_tree_scale, w_branch_slide, w_align_branch, w_align_node, w_align_subtree, w_prune_graft, w_reattach_mtm,
+        // §X5 move weights + expansion-prob: these shims preserve the pre-wiring hardcodes (0.5 / all-0).
+        w_nni: 0.0, w_nni_align: 0.0, subtree_expansion_prob: 0.5,
+        reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
+        target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
+        w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
+        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
+        summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
+        has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
+        gtr: None,
+        gy94: None,
+        raser: None,
+        mutsel: None,
+        site_omega: None,
+        mutsel_sites: None,
+        branch_omega: None,
+        branch_site_omega: None,
+        partition: None,
+        cat: None,
+        cmixture: None,
+        indel_off: false,
+        mixfrag: None,
+        mixdom_term: None,
+        trait_json: String::new(),
+        mode2_json: String::new(),
+        record_trace: false, // §I1-WIRE — legacy wrapper: no trace (byte-neutral)
+        thinning: 1,
+        burn_in: 0,
+        gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
+        alphabet: Vec::new(),
+        resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
+        resume_iter: 0,
+        resume_indel_sigma: None,
+        resume_indel_window: None,
+        resume_sub_mix: None,
+        resume_gtr: None,
+        resume_gy94: None,
+        resume_cat: None,
+        resume_raser: None,
+        resume_mutsel: None,
+        resume_site_omega: None,
+        resume_branch_omega: None,
+        resume_branch_site_omega: None,
+        resume_mutsel_sites: None,
+        resume_mixdom: None,
+        resume_mode2: None,
+        // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
+        // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
+        band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+        pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
+        w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        bmtr_realign: true, bmtr_beta: 0.1,
+        site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
+        tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
+    })
+}
+
+/// A REAL multi-move chain (treeScale + branchSlide) run entirely in the Rust engine
+/// (one boundary crossing for the whole chain) — a thin `n`-step loop over
+/// [`EngineState::step`], so it is trajectory-identical to the resident handle.
+/// Returns the per-move `(move_type, logHR, accepted)` trace + final branch lengths.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_move_chain(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    seed: u32, n: usize, w_tree_scale: f64, w_branch_slide: f64, log_scale_bound: f64,
+    bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
+    max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
+    w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
+    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, band_width: f64, minimal_realign_envelope: bool, minimal_env_flank_erode: usize, local_envelope: bool, adapt_json: &str, x5_json: &str, trait_json: &str, sub: SubModel, gtr: Option<GtrModel>,
+    gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
+    indel_off: bool,
+    mixfrag: Option<crate::mixfrag::MixFragMixture>,
+    mixfrag_sample: Option<MixFragSampleCfg>,
+    raser: Option<RaserModel>,
+    mutsel: Option<MutSelModel>,
+    site_omega: Option<SiteOmegaResident>,
+    branch_omega: Option<BranchOmegaResident>,
+    branch_site_omega: Option<BranchSiteOmegaResident>,
+    mutsel_sites: Option<MutSelSitesResident>,
+    cat: Option<CatResident>,
+    partition: Option<PartitionResident>,
+    cmixture: Option<CMixtureResident>,
+    mixdom_term: Option<MixDomResident>,
+    site_nu: Option<SiteNuResident>,
+) -> MoveChainOut {
+    let s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu);
+    engine_move_chain_inner(s, n)
+}
+
+/// The post-construction chain loop + readout of [`engine_move_chain`], split out so a caller can insert a
+/// `sampleInitial` rng-draw phase (the native runner's `sample_initial_*` — reproducing TS `runMCMC`'s
+/// per-term `sampleInitial` on the SAME chain rng) BETWEEN `EngineState::new` and the move loop.  Every
+/// existing caller goes through `engine_move_chain`, which draws no sampleInitial rng ⇒ byte-identical; the
+/// native-CLI `run_mcmc_minimal_with_init` path calls `new` → `s.sample_initial_gamma_alpha(..)` → here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChainOut {
+    let mut trace = Vec::with_capacity(n);
+    let mut log_likelihoods = Vec::with_capacity(n);
+    let mut log_priors = Vec::with_capacity(n);
+    // §I1 runner R2 — thinning + burn-in (TS runMCMC: emit a thinned record at `(iter+1)%thinning==0`,
+    // discarding the first `burnIn` ITERATIONS' thinned records).  A pure SELECTION of the already-
+    // bit-identical per-iter series (L1 store-don't-recompute — push the cached ll/lp, never re-eval).
+    // thinning/burn_in come via x5_json (default 1/0 ⇒ thinned == per-iter ⇒ byte-identical).
+    let (thinning, burn_in) = (s.thinning.max(1), s.burn_in_iters);
+    let record_sampled = s.record_sampled; // §I1 R3
+    let record_per_iter = s.record_per_iter; // §I1 R4
+    let mut log_likelihood_thinned: Vec<f64> = Vec::new();
+    let mut log_likelihood_untempered_thinned: Vec<f64> = Vec::new(); // F4.4 — raw cur_ll (β=0 stepping-stone rung)
+    let mut log_prior_thinned: Vec<f64> = Vec::new();
+    let mut burn_in_records: usize = 0;
+    let mut sampled_histories: Vec<HistoryRecord> = Vec::new(); // §I1 R3 (empty unless record_sampled)
+    // §I1-WIRE — per-thinned-post-burn-in-sample trace diagnostics for the native `--trace` TSV: the 0-based
+    // iteration index + treeHeight/totalTreeLength/alignmentLength (TS onThinnedSample → writeTraceRow).
+    // Populated under the SAME `record_sampled` gate ⇒ empty by default ⇒ byte-neutral.
+    let mut thinned_iters: Vec<usize> = Vec::new();
+    let mut thinned_tree_height: Vec<f64> = Vec::new();
+    let mut thinned_total_tree_length: Vec<f64> = Vec::new();
+    let mut thinned_alignment_length: Vec<usize> = Vec::new();
+    // §I1 R8 — per-sampled-history seqLen Σ/max (parallel to sampled_histories; TS trace.totalSeqLength/maxSeqLength).
+    let mut total_seq_length: Vec<usize> = Vec::new();
+    let mut max_seq_length: Vec<usize> = Vec::new();
+    // §I1 R4 — per-iter move-type/accept (empty unless record_per_iter) + the lengthCapRejections counter
+    // (reset to 0; respects_length_cap increments it on each cap-caused rejection during the chain below).
+    let mut per_iter_move_type: Vec<u8> = Vec::new();
+    let mut per_iter_accepted: Vec<bool> = Vec::new();
+    // §I1 R5a-2/R5b/R7 — hands-free --target-ess stop + the per-cadence ESS snapshot series (full snapshot:
+    // samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn).  R7: `stopped_reason` defaults
+    // to "iterations" (TS `result.stoppedReason` init, mcmc-runner.ts:4023 — the chain ran its full N), set
+    // to "targetESS" iff the ESS stop fires.  ('cancelled'/'asdsf' are DEFER-BY-NAME — not single-chain.)
+    let mut stopped_reason: Option<String> = Some("iterations".to_string());
+    let mut ess_checks: Vec<(usize, f64, f64, f64, f64, usize, usize)> = Vec::new();
+    // §I1 R5b — the per-thinned-sample structure signatures (parallel to log_likelihood_thinned), accumulated
+    // ONLY when the ESS stop needs structure info (a structure metric, or TS alsoComputeAlignment) AND records
+    // are kept — mirroring TS `recordSampled ? sampledHistories : undefined`.  Empty ⇒ histPost empty ⇒ the
+    // structure metrics are NaN (the logL-only path, byte-identical to R5a-2).  Run-constant gate ⇒ sigs stay
+    // index-parallel to the thinned logL.
+    let need_ess_sigs = s.target_ess.is_some() && record_sampled && (s.ess_metric != "logL" || s.ess_also_compute_alignment);
+    let mut sampled_sigs: Vec<crate::trace_diag::HistSig> = Vec::new();
+    LENGTH_CAP_REJ.with(|c| c.set(0));
+    for iter in 0..n {
+        let (move_type, log_hr, accepted) = s.step();
+        trace.push(MoveTraceRecord { move_type, log_hr, accepted });
+        if record_per_iter {
+            per_iter_move_type.push(move_type);
+            per_iter_accepted.push(accepted);
+        }
+        // §P3 inc2 — per-iteration series (TS pushes currentLL/currentPrior EVERY iter, post-move).
+        // F4.4: TS's resident `currentLL` IS β-scaled (evalLL = β·LL), so the recorded logL series is β·LL
+        // (the stepping-stone estimator divides β back out).  `temper(1,·)` ⇒ byte-identical.
+        let ll = temper(s.beta_power, s.cur_ll);
+        let lp = s.log_prior_full();
+        log_likelihoods.push(ll);
+        log_priors.push(lp);
+        let mut ess_stop = false;
+        if (iter + 1) % thinning == 0 {
+            if iter < burn_in {
+                burn_in_records += 1;
+            } else {
+                log_likelihood_thinned.push(ll);
+                log_likelihood_untempered_thinned.push(s.cur_ll); // F4.4 — raw untempered cur_ll (β=0 rung)
+                log_prior_thinned.push(lp);
+                // §I1 R3 — snapshot the resident History at THIS thinned post-burn-in iter (same order/condition
+                // as the thinned scalar series; a standalone deep copy via serialize_history_record — L-clone).
+                if record_sampled {
+                    sampled_histories.push(serialize_history_record(&s));
+                    // §I1 R8 — per-sampled-history seqLen Σ/max over ALL nodes (integer ⇒ order-independent).
+                    total_seq_length.push(s.history.seq_len.values().map(|&v| v as usize).sum());
+                    max_seq_length.push(s.history.seq_len.values().map(|&v| v as usize).max().unwrap_or(0));
+                    // §I1-WIRE — the native --trace row diagnostics (TS onThinnedSample passes `iter`; the row
+                    // uses `iter+1`).  treeHeight/totalTreeLength/alignmentLength of THIS thinned post-burn-in history.
+                    thinned_iters.push(iter);
+                    thinned_tree_height.push(trace_tree_height(&s.history));
+                    thinned_total_tree_length.push(trace_total_tree_length(&s.history));
+                    thinned_alignment_length.push(trace_alignment_length(&s.history));
+                }
+                // §I1 R5b — the parallel structure signature (TS sampledHistories feeding the structure ESS),
+                // pushed BEFORE the ESS check so it includes the current thinned sample (TS pushes
+                // sampledHistories at mcmc-runner.ts:4714, before the check at :4725).
+                if need_ess_sigs {
+                    sampled_sigs.push(history_signature(&s.history));
+                }
+                // §I1 R5a-2/R5b — hands-free ESS check (TS mcmc-runner.ts:4725-4755, INSIDE the post-burn-in
+                // else, AFTER pushing the thinned sample).  Fires at `n >= ess_min_samples && n %
+                // ess_check_interval == 0` over the (bit-identical) thinned logL + sigs.  All four metrics
+                // (logL/alignment/topology/mixed) via trace_stop_ess; essTarget per metric drives the stop.
+                if let Some(target) = s.target_ess {
+                    let nthin = log_likelihood_thinned.len();
+                    if nthin >= s.ess_min_samples && nthin % s.ess_check_interval == 0 {
+                        let (ess_ll, r_hat_ll, ess_aln, ess_topo, ess_target, b_in, p_bin) = crate::trace_diag::trace_stop_ess(
+                            &log_likelihood_thinned, &sampled_sigs, &s.ess_metric, s.ess_also_compute_alignment, 200,
+                        );
+                        ess_checks.push((nthin, ess_ll, r_hat_ll, ess_aln, ess_topo, b_in, p_bin)); // TS onDiagnostic snapshot
+                        // Stop when essTarget finite && >= target (TS: Number.isFinite(essTarget) && >=).
+                        if ess_target.is_finite() && ess_target >= target {
+                            stopped_reason = Some("targetESS".to_string());
+                            ess_stop = true;
+                        }
+                    }
+                }
+            }
+        }
+        if ess_stop {
+            break; // TS mcmc-runner.ts:4760 `if (essStop) break;` — after the thinned block, before onProposal
+        }
+    }
+    let length_cap_rejections = LENGTH_CAP_REJ.with(|c| c.get()); // §I1 R4 — cap-caused rejections over the chain
+    let mut final_pairwise: Vec<(Node, Node, Vec<[usize; 2]>)> = s
+        .history
+        .pairwise
+        .iter()
+        .map(|(&bk, p)| {
+            let (lo, hi) = parse_branch(bk);
+            (lo, hi, p.clone())
+        })
+        .collect();
+    final_pairwise.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    let final_gtr = s.gtr.as_ref().map(|gm| (gm.exch.clone(), gm.freq.clone()));
+    let final_gy94 = s.gy94.as_ref().map(|gy| (gy.omega, gy.kappa));
+    let final_raser = s.raser.as_ref().map(|rs| (rs.nu, rs.alpha));
+    let final_trait = s.trait_model.as_ref().map(|tm| (tm.exch.clone(), tm.freq.clone(), tm.rate, tm.indicators.clone()));
+    let final_ancestral = s.ancestral_resident.as_ref().map(|anc| {
+        let mut v: Vec<(Node, Vec<u32>)> = anc.iter().map(|(&n, seq)| (n, seq.clone())).collect();
+        v.sort_by_key(|&(n, _)| n); // ascending node order (deterministic read-out from the FxHashMap)
+        v
+    });
+    let final_mutsel = s.mutsel.as_ref().map(|ms| (ms.fitness.clone(), ms.kappa));
+    let final_site_omega = s.site_omega.as_ref().map(|so| {
+        let mut zm: Vec<(String, usize)> = so.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        zm.sort_unstable();
+        (zm, so.weights.clone())
+    });
+    let final_site_nu = s.site_nu.as_ref().map(|sn| {
+        let mut zm: Vec<(String, usize)> = sn.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        zm.sort_unstable();
+        (zm, sn.weights.clone())
+    });
+    let final_mixfrag = if s.mixfrag_sample.is_some() {
+        s.mixfrag.as_ref().map(|m| (m.exts.clone(), m.weights.clone()))
+    } else {
+        None
+    };
+    let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.grid_omegas.clone());
+    let final_branch_site_omega = s.branch_site_omega.as_ref().map(|bs| {
+        let mut zm: Vec<(String, usize)> = bs.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        zm.sort_unstable();
+        (zm, bs.weights.clone(), [bs.omega0, bs.omega2])
+    });
+    let final_mutsel_sites = s.mutsel_sites.as_ref().map(|ms| {
+        let mut zm: Vec<(String, usize)> = ms.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        zm.sort_unstable();
+        let flat: Vec<f64> = ms.profiles.iter().flatten().copied().collect();
+        (zm, ms.weights.clone(), flat)
+    });
+    let final_cat = s.cat.as_ref().map(|cr| {
+        let mut zm: Vec<(String, usize)> = cr.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        zm.sort_unstable();
+        let flat: Vec<f64> = cr.profiles.iter().flatten().copied().collect();
+        (zm, cr.profiles.len(), flat, cr.alpha_z, cr.rho.clone().unwrap_or_default())
+    });
+    let final_tkfdp_potts = s.tkfdp.as_ref().map(|rs| rs.potts_slot.clone());
+    let final_tkfdp_partition = s.tkfdp.as_ref().map(|rs| {
+        let mut v: Vec<(String, String)> = rs.partition.iter().map(|(k, c)| (k.clone(), c.clone())).collect();
+        v.sort(); // deterministic read-out from the FxHashMap
+        v
+    });
+    let final_tkfdp_alphaz = s.tkfdp.as_ref().map(|rs| rs.alpha_z);
+    let final_partition = s.partition.as_ref().map(|pr| {
+        let freqs_flat: Vec<f64> = pr.freqs.iter().flatten().copied().collect();
+        let exch_flat: Vec<f64> = pr.exch.iter().flatten().copied().collect();
+        (pr.q.clone(), freqs_flat, exch_flat)
+    });
+    let final_cmixture = s.cmixture.as_ref().map(|cm| {
+        let freqs_flat: Vec<f64> = cm.frequencies.iter().flatten().copied().collect();
+        (cm.weights.clone(), freqs_flat, cm.exchangeabilities.clone())
+    });
+    let mut final_seqs: Vec<(Node, Vec<u32>)> = s.history.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
+    final_seqs.sort_unstable_by_key(|&(n, _)| n);
+    let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
+    final_edges.sort_unstable();
+    let (final_node_times, final_clock_rates, final_ne, final_tree_prior_params) = match &s.mode2 {
+        Some(m2) => {
+            let mut nt: Vec<(Node, f64)> = m2.node_times.iter().map(|(&n, &t)| (n, t)).collect();
+            nt.sort_unstable_by_key(|&(n, _)| n);
+            let mut cr: Vec<(Node, Node, f64)> = m2.clock_rates.iter().map(|(&bk, &rate)| { let (lo, hi) = parse_branch(bk); (lo, hi, rate) }).collect();
+            cr.sort_unstable_by_key(|&(a, b, _)| (a, b));
+            (Some(nt), Some(cr), Some(m2.ne), tree_prior_sampled_params(m2))
+        }
+        None => (None, None, None, Vec::new()),
+    };
+    let final_sampled_ancestors = match &s.mode2 {
+        Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
+        None => Vec::new(),
+    };
+    let final_psi = s.mixdom_term.as_ref().map(|md| {
+        let mut rows: Vec<(Node, Node, Vec<u8>)> = md.psi.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
+        rows.sort_unstable_by_key(|&(a, b, _)| (a, b));
+        rows
+    });
+    let final_mixdom = s.mixdom_term.as_ref().map(|md| {
+        let freq: Vec<f64> = md.params.domains.iter().flat_map(|dm| dm.freq.iter().copied()).collect();
+        let exch: Vec<f64> = md.params.domains.iter().flat_map(|dm| dm.exch.iter().copied()).collect();
+        let indel: Vec<f64> = md.params.domains.iter().flat_map(|dm| [dm.ins_rate, dm.del_rate]).collect();
+        (freq, exch, indel, md.params.dom_dist.clone(), md.params.kappa_main)
+    });
+    let acceptance = crate::runner::summarize_acceptance(&trace);
+    let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());
+    let move_weight_adapt_count = s.adapt.as_ref().map(|a| a.count);
+    // CO-4 Tier B: snapshot the final adapted guarded logσ (sorted by code for determinism).
+    let final_guarded_log_sigma = {
+        let mut v: Vec<(usize, f64)> = s.guarded_log_sigma.iter().map(|(&c, &ls)| (c, ls)).collect();
+        v.sort_by_key(|&(c, _)| c);
+        v
+    };
+    let iterations = trace.len(); // §I1 R7 — actual committed-iteration count (= N, or the stop iter if early)
+    let wall_clock_ms = vec![0.0f64; log_likelihood_thinned.len()]; // §I1 R8 — TS logLikelihoodThinned.map(()=>0)
+    let final_rng_state = s.rng.save_state(); // §I1 R8 — exact MT stream position (== TS result.finalRngState)
+    // C2b: the UNTEMPERED (T=1) swap components of the final history.  `log_sub_history_mix` is untempered by
+    // construction (only SubFactor::Folded::log_sub applies `temper_logsub`); `log_indel_history(…, 1.0)` is
+    // the base-TKF92 indel at T=1.  (Owner/override × replica is deferred-by-name; base/folded is the scope.)
+    // C2b replica swap criterion needs the UNTEMPERED (T=1) current logSub.  Dispatch through the SAME
+    // SubFactor the move loop uses (`sub_factor_core`) so per-column / compound owners score through their
+    // resident — the old hardcoded `log_sub_history_mix(&s.history, &s.q, &s.pi, …)` passed the BASE q/pi/
+    // obs_table and PANICKED (`unreachable`) on the compound-alphabet owners (SiteNu m·A, TkfDp), and would
+    // mis-score the other per-column owners (Cat/site-ω/…).  `mix.t_sub` forced to 1.0 so the Folded arm
+    // (base / +Γ / +I / GTR / GY94 / MutSel / RASER — q folded into `s.q`) is UNtempered; this is
+    // BYTE-IDENTICAL to the old line for every case that did not panic (the Folded arm is
+    // `temper_logsub(log_sub_history_mix(…), 1.0)` = `log_sub_history_mix(…)`, which ignores `t_sub`), and
+    // the field is consumed only by the base-TKF92-only replica swap, so no non-replica gate compares it.
+    let final_log_sub_untempered = {
+        let mut mix_ut = s.sub.mix;
+        mix_ut.t_sub = 1.0;
+        sub_factor_core(
+            s.site_omega.as_ref(), s.branch_omega.as_ref(), s.branch_site_omega.as_ref(),
+            s.mutsel_sites.as_ref(), s.cat.as_ref(), s.partition.as_ref(), s.cmixture.as_ref(),
+            s.tkfdp.as_ref(), s.site_nu.as_ref(), &s.q, &s.pi, mix_ut,
+        ).log_sub(&s.history, &s.obs_table)
+    };
+    let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
+}

@@ -3,7 +3,7 @@
 //! `ts/mcmc-runner.ts` `mixedAdaptScores` combiner.  EVERYTHING here is pure f64/integer arithmetic +
 //! `floor`/`min`/`max` + IEEE `Inf` semantics (`1/Inf = 0`) — there are NO transcendentals, so JS and Rust
 //! agree bit-for-bit with no `DetMath` seam.  The ONLY bit-identity obligations are the ACCUMULATION ORDERS
-//! (ascending-index / ascending-lag / the Geyer k-pair loop) — flagged inline.  The engine (engine.rs)
+//! (ascending-index / ascending-lag / the Geyer k-pair loop) — flagged inline.  The engine (engine/)
 //! supplies the per-history signatures (`HistSig`), computed from `build_msa` + leaf-id bipartitions; the
 //! downstream only reads set membership / cardinalities, so the integer/string key format is
 //! equivalence-invariant to the TS name-keyed sets.

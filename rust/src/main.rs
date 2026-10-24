@@ -3657,7 +3657,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite || sample_tkfdp;
             // S38 (--branch-site-omega-moving): co-sample the alignment via alignBranch + alignNode (the born-only
             // column repair) — matches TS `bsKeepAlign = {alignBranch, alignNode}` (run-analysis.ts:394).  alignSubtree
-            // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard engine.rs:21261-21267
+            // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard in engine/state.rs `EngineState` setup,
             // admits moving ⇒ alignBranch+alignNode only).  Topology stays fixed (fixed_topology includes bso_on).
             let bs_moving = bso_on && branch_site_omega_moving;
             let (eff_align_branch, eff_align_node, eff_align_subtree) = if bs_moving {
@@ -3684,7 +3684,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
             // CO-7 faithfulness: RASER (global ν/α) × TOPOLOGY is DEFERRED-BY-NAME in the engine
             // (prune_graft_align_forward's internal base-A-proposal vs m·A-weight dual obs-table is unwired;
-            // engine.rs asserts).  TS supports raser×topology, so this is a native engine GAP — surface it as a
+            // engine/topology/regraft.rs asserts).  TS supports raser×topology, so this is a native engine GAP — surface it as a
             // graceful die() (not the raw engine panic) when any topology mover is active.  RASER + align +
             // treeScale/branchSlide/ν/α slides IS supported (zero the topology movers to run raser).
             if sample_raser && (eff_reattach_mtm > 0.0 || eff_prune_graft > 0.0 || eff_nni > 0.0 || eff_nnia > 0.0

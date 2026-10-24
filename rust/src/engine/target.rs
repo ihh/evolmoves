@@ -1,0 +1,510 @@
+//! Target assembly: priors, `SubFactor`/`IndelFactor`, `engine_likelihood`/`engine_prior`, normal draws, score-accept helpers.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// Port of `ts/priors.ts exponentialBranchLengthPrior`: the iid `Exp(rate)` per-branch
+/// length prior `Σ_b [ln(rate) − rate·ℓ_b]` (−∞ if any branch length is non-positive or
+/// non-finite).  `rate = None` ⇒ the prior is absent (contributes 0), so a run without
+/// `--bl-prior-rate` is byte-identical to the no-prior chain.
+pub(crate) fn log_bl_prior(h: &History, rate: Option<f64>) -> f64 {
+    let rate = match rate {
+        Some(x) => x,
+        None => return 0.0,
+    };
+    let log_rate = rate.dln();
+    let mut s = 0.0;
+    // Sum in CANONICAL sorted-BranchKey order (NOT FxHashMap iteration order) so the sum is
+    // content-determined + bit-identical to the TS `exponentialBranchLengthPrior` (canonicalized to
+    // match) — the same non-canonical-order fix as `log_indel_history` (a840f559).  Rust `BranchKey`
+    // (min<<32|max) and TS (min·2²⁶+max) both sort min-major/max-minor, so the ordering agrees.
+    let mut keys: Vec<BranchKey> = h.branch_length.keys().copied().collect();
+    keys.sort_unstable();
+    for bk in keys {
+        let ell = h.branch_length[&bk];
+        if !(ell > 0.0) || !ell.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        s += log_rate - rate * ell;
+    }
+    s
+}
+
+/// Port of `ts/substmodels/indel-rates.ts indelRatesPrior` log-density in stored (λ,μ,r)
+/// coords, with the DEFAULT `kappaRange = [0,1]` (⇒ `logKNorm = 0`): `ln(h) − h·λ + ln(λ)
+/// − 2·ln(μ)` (the λ/μ² Jacobian from (λ,λ/μ,r)→(λ,μ,r)), `−∞` out of support
+/// (λ>0, μ>0, 0<κ=λ/μ<1, 0<r<1).  `h = None` ⇒ the term is absent (contributes 0).
+pub(crate) fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
+    let h = match h {
+        Some(x) => x,
+        None => return 0.0,
+    };
+    let kappa = if mu > 0.0 { lam / mu } else { -1.0 };
+    if !(lam > 0.0 && mu > 0.0 && kappa > 0.0 && kappa < 1.0 && r > 0.0 && r < 1.0) {
+        return f64::NEG_INFINITY;
+    }
+    h.dln() - h * lam + lam.dln() - 2.0 * mu.dln()
+}
+
+/// §A0 Seam 1 — the SUBSTITUTION half of the likelihood target.  `Folded` is the ordinary mixture
+/// generator (`q/π/mix`), scored by `log_sub_history_mix` (bit-identical to the pre-seam call).  A
+/// substitution-override plugin (CAT, RASER, codon-site-ω, branch-ω, MutSel — the TS
+/// `factorOverride('substitution-felsenstein')`) adds an `Override(&dyn SubOverride)` arm here; the
+/// moves keep their raw `q/π` for the PROPOSAL HMM / carried-CLV scorer (the base/scorer generator,
+/// [[align-proposal-base-vs-current-sub]]) while THIS factor scores the TARGET re-score.  Borrows the
+/// caller's slices — no clone, no per-eval alloc.
+pub(crate) enum SubFactor<'a> {
+    Folded { q: &'a [f64], pi: &'a [f64], mix: MixtureCfg },
+    /// codon-site-ω (`--sample-site-omega`): the per-COLUMN ω-mixture override — `Σ_col ColumnLogProb(col |
+    /// Q^(z_col))` reading the resident's coord-key→cell z-map (the TS `codonSiteOmegaPrior` subOverride).
+    /// Distinct from Folded (no single q; per-column grid dispatch); the `table` arg is unused (codon default).
+    SiteOmega(&'a SiteOmegaResident),
+    /// branch-ω (`--branch-omega`): the per-BRANCH ω-model override — the masked Felsenstein peel where each
+    /// branch uses its class's GY94 generator (the TS `branchOmegaPrior` subOverride / `computeLogSubBranchwise`).
+    BranchOmega(&'a BranchOmegaResident),
+    /// branch-site-ω (`--branch-site-omega`): the per-COLUMN 4-class × per-BRANCH masked override — the assigned
+    /// site-class's masked Felsenstein peel per column (the TS `branchSiteOmegaPrior` subOverride).
+    BranchSiteOmega(&'a BranchSiteOmegaResident),
+    /// MutSel-sites (`--sample-mutsel-sites`): the per-COLUMN K-class profile mixture — `Σ_col ColumnLogProb(col |
+    /// Q(F^{(z_col)}))` over the K SAMPLED AA fitness profiles (the TS `mutSelSitesPrior` subOverride).
+    MutSelSites(&'a MutSelSitesResident),
+    /// CAT (`--sample-cat`): the per-COLUMN growable-K DP profile mixture — `Σ_col ColumnLogProb(col |
+    /// Q^(z_col))` over the occupied class profiles (the TS `catPoissonPrior` subOverride).
+    Cat(&'a CatResident),
+    /// Partitions (`--partition`): the GIVEN-label per-column category selector — each column peeled under its
+    /// category's generator (base Q [linked] or Q_k [unlinked]) with r_k-scaled branch lengths (TS `partitionRatePrior`).
+    Partition(&'a PartitionResident),
+    /// C-mixture (`--sample-cmixture`): the immutable site-class PROFILE mixture (LG+C) — the C-block
+    /// augmented peel `Σ_col log Σ_c w_c·f_c` over per-class Q_c=ρ·π^c (the TS folded BlockyRateMatrix).
+    CMixture(&'a CMixtureResident),
+    /// TKF-DP cap-2 (`--sample-tkfdp`): the Potts column-clustering cluster-aware sub likelihood — per cluster
+    /// `fSub` (profile-mixture singleton peel) + `fCoupExcess` (pair pPmarg − Σ singletons) under the FIXED
+    /// partition (the TS `clusterAwareSubstitutionLogL`; §A1 Inc 2).
+    TkfDp(&'a TkfDpResident),
+    /// RASER per-site ν (`--sample-raser-persite`): the per-COLUMN ν-mixture override — `Σ_col ColumnLogProb(col |
+    /// Q^(z_col))` over the FIXED ν-grid of m·A COMPOUND generators, reading the resident's coord-key→cell z-map
+    /// (the TS `raserPerSitePrior` subOverride).  Twin of SiteOmega; `table` is the m·A leaf-broadcast CSR.
+    SiteNu(&'a SiteNuResident),
+}
+impl SubFactor<'_> {
+    #[inline]
+    pub(crate) fn log_sub(&self, h: &History, table: &ObsTable) -> f64 {
+        match self {
+            // C2a: RESULT-LEVEL substitution tempering `logSub·(1/T_sub)` (`ts/mcmc.ts` `invT_sub·felsenstein`,
+            // line 1147) for the common replica substitution models (base / +Γ / +I / GTR — all Folded).
+            // `mix.t_sub == 1` ⇒ byte-identical.  The per-column OWNER variants below carry their own residents
+            // (not `mix`), so their result-level T_sub tempering is DEFERRED-BY-NAME (replica × per-column-owner
+            // — an exotic combination; the Folded path covers every default replica model).
+            SubFactor::Folded { q, pi, mix } => temper_logsub(log_sub_history_mix(h, q, pi, *mix, table), mix.t_sub),
+            SubFactor::SiteOmega(rs) => rs.log_sub(h, table),
+            SubFactor::BranchOmega(rs) => rs.log_sub(h, table),
+            SubFactor::BranchSiteOmega(rs) => rs.log_sub(h, table),
+            SubFactor::MutSelSites(rs) => rs.log_sub(h, table),
+            SubFactor::Cat(rs) => rs.log_sub(h, table),
+            SubFactor::Partition(rs) => rs.log_sub(h, table),
+            SubFactor::CMixture(rs) => rs.log_sub(h, table),
+            SubFactor::TkfDp(rs) => rs.log_sub(h), // cap-2 cluster-aware sub (table unused — profile mixture, canonical residues)
+            SubFactor::SiteNu(rs) => rs.log_sub(h, table),
+        }
+    }
+}
+
+/// Build the core-move substitution factor: one of the per-column/per-branch ω overrides when its resident
+/// is active (mutually exclusive — all own the substitution factor), else the ordinary `Folded` generator.
+/// Used at the treeScale/branchSlide (+ param) cur_ll sites so those moves re-score through the override.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, cmix: Option<&'a CMixtureResident>, tkfdp: Option<&'a TkfDpResident>, sn: Option<&'a SiteNuResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
+    match (so, bo, bso, mss, cat, part, cmix, tkfdp, sn) {
+        (Some(rs), _, _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
+        (_, Some(rs), _, _, _, _, _, _, _) => SubFactor::BranchOmega(rs),
+        (_, _, Some(rs), _, _, _, _, _, _) => SubFactor::BranchSiteOmega(rs),
+        (_, _, _, Some(rs), _, _, _, _, _) => SubFactor::MutSelSites(rs),
+        (_, _, _, _, Some(rs), _, _, _, _) => SubFactor::Cat(rs),
+        (_, _, _, _, _, Some(rs), _, _, _) => SubFactor::Partition(rs),
+        (_, _, _, _, _, _, Some(rs), _, _) => SubFactor::CMixture(rs),
+        (_, _, _, _, _, _, _, Some(rs), _) => SubFactor::TkfDp(rs),
+        (_, _, _, _, _, _, _, _, Some(rs)) => SubFactor::SiteNu(rs),
+        (None, None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
+    }
+}
+
+/// §A0 Seam 1 — the INDEL half of the likelihood target.  `Rates` is the ordinary TKF92 per-branch
+/// indel score (bit-identical to the pre-seam call).  An indel-override plugin (Electric Monk ⇒ a
+/// `ConstantZero` arm, MixFrag ⇒ a per-branch pair-HMM — the TS `factorOverride('indel-pairhmm')`)
+/// adds its arm here.
+pub(crate) enum IndelFactor<'a> {
+    /// `temp_indel` = C2a MC³ indel-axis temperature `T_indel` (1.0 ⇒ untempered); PER-TRANSITION scaling
+    /// of the base-TKF92 pair-HMM (woven into `log_indel_history`).
+    Rates { lambda: f64, mu: f64, r: f64, temp_indel: f64 },
+    /// Electric Monk (`--electric-monk`): the indel model is OFF ⇒ `logIndel ≡ 0` everywhere (the TS
+    /// `factorOverride('indel-pairhmm')` returning a constant 0).  Carries no state — a proper variant,
+    /// not a flag.  The TKF92 joint pair-HMM + the `(deg−1)` root-length correction never even build.
+    ConstantZero,
+    /// MixFrag (`--mixfrag`): a finite fragment-type mixture replaces TKF92's single fragment-extension
+    /// `r` (the TS `factorOverride('indel-pairhmm')` = `mixfragIndelScore`).  λ/μ are the CURRENT chain
+    /// rates; the mixture is resident (borrowed from `EngineState`).  Scored by [`mixfrag_indel_score`].
+    /// `temp_indel`: as `Rates`, but a factorOverride (MixFrag) is tempered RESULT-LEVEL (`ts/mcmc.ts`
+    /// line 1060 `invT_indel·indelOverride`), NOT per-transition — the EvolMoves override convention.
+    Override { lambda: f64, mu: f64, mixture: &'a crate::mixfrag::MixFragMixture, temp_indel: f64 },
+}
+impl IndelFactor<'_> {
+    #[inline]
+    pub(crate) fn log_indel(&self, h: &History) -> f64 {
+        match self {
+            IndelFactor::Rates { lambda, mu, r, temp_indel } => log_indel_history(h, *lambda, *mu, *r, *temp_indel),
+            IndelFactor::ConstantZero => 0.0,
+            IndelFactor::Override { lambda, mu, mixture, temp_indel } => {
+                let v = mixfrag_indel_score(h, *lambda, *mu, mixture);
+                if *temp_indel == 1.0 { v } else { v / *temp_indel }
+            }
+        }
+    }
+    /// True iff this is the ordinary base-TKF92 indel (no `indel-pairhmm` factorOverride).  An override
+    /// (Electric Monk / MixFrag) makes TS's `factorOverrides.size > 0`, which DISABLES the reattach-weight
+    /// carried-CLV fast path (`useFastLogSub`, mcmc-runner.ts:3141) — so the engine must gate on this too,
+    /// else it scores the reattach weight's logSub via the fast peel where TS uses the exact peel (a ~1e-14
+    /// fast-vs-exact divergence surfaced by the MixFrag chain).
+    #[inline]
+    pub(crate) fn is_rates(&self) -> bool {
+        matches!(self, IndelFactor::Rates { .. })
+    }
+}
+
+/// The LIKELIHOOD only (`logSub + logIndel`) — the quantity the runner CARRIES as `currentLL`
+/// (`ts/mcmc-runner.ts:3967` `evalLL`), SEPARATE from the prior.  This separation is load-bearing
+/// for bit-identity: the runner computes `logHR = op + (newLL − currentLL) + (newPrior − currentPrior)`
+/// so the prior terms cancel to EXACTLY 0 when unchanged (align/topology) and the sampled prior enters
+/// as its own clean delta (param moves).  Folding the prior into the likelihood target — as the old
+/// `engine_full_target` did — loses ~1e-14 in the `(L+P)−(L+P)` catastrophic cancellation.
+///
+// ── §A5 Lemey discrete-trait phylogeography CTMC (ts/phylogeo/trait-ctmc.ts) — NUMERIC CORE ──────────
+// An ADDITIVE third likelihood factor: a reversible D-state trait CTMC Felsenstein on ONE trait "column"
+// (leaf traits from leafAnnotations; internals marginalised), unit-rate-normalised with the absolute scale
+// in `trait.rate` × branch lengths.  The term's logProb carries the PARAM PRIORS (Dir exch + Dir freq +
+// Gamma rate + BSSVS); the trait DATA likelihood is a `likelihoodFactorOverride` the runner ADDS to the
+// (tempered) target.  This block is the self-contained, cargo-verifiable core + term-op math (bit-faithful
+// to the TS by construction, reusing the engine's reversible-Felsenstein primitives); it is
+// `#[allow(dead_code)]` until the parent threads it (the invasive part — `engine_likelihood`'s 41 call
+// sites gain a trait factor, + the 4 term-op dispatch arms — lands via the build→gate loop, spec in the
+// fork report).
+
+
+/// §A5 diagnostic VALUE export: the trait-CTMC Felsenstein log-likelihood of a history under a trait
+/// config — for the direct parity gate vs TS `traitLogLikelihood` on EVOLVED (spliced-topology) histories
+/// (the term-op/§A5 gates only exercise the h0 topology). `NaN` on an empty/invalid trait config.
+pub fn engine_trait_loglik_impl(d: &HistoryData, trait_json: &str) -> f64 {
+    match parse_trait(trait_json) {
+        Some(tm) => trait_log_likelihood(&History::from_data(d), &tm),
+        None => f64::NAN,
+    }
+}
+
+/// §A2 INC-3 diagnostic VALUE export: run the branch-site-ω born-only column repair (the
+/// `onHistoryProposed` hook) on a GIVEN (old,new) history pair + branch-site wire + base generator q/pi
+/// + seed, returning a JSON `{"log_hr": <f64>, "z_patch": [[coordKey, "class"], ...]}` where `log_hr` is
+/// the FULL repair Hastings correction INCLUDING the `ℓ_base` subtraction (= TS
+/// `branchSiteColumnChangingRepair.logHR`) and `z_patch` is the serialized repaired class map (coord-key →
+/// class, sorted by key).  The direct value gate vs TS — the non-vacuous proof of record, independent of
+/// the crashing gapped-codon realign kernel (the §A5c-style bisection).  `base_q`/`base_pi` = GY94(ω=1).
+pub fn engine_branch_site_repair_probe_impl(
+    old: &HistoryData, newd: &HistoryData, bs_wire_json: &str, base_q: &[f64], base_pi: &[f64], seed: u32,
+) -> String {
+    let rs = match parse_branch_site_omega_json(bs_wire_json) {
+        Some(r) => r,
+        None => return "{\"err\":\"bad bs wire\"}".to_string(),
+    };
+    let h = History::from_data(old);
+    let h_prime = History::from_data(newd);
+    let table = ObsTable::default();
+    let mut child = MersenneTwister::new(seed);
+    let rep = branch_site_column_changing_repair(&h, &rs, &h_prime, &mut child, &table);
+    let l_base_new = log_sub_history(&h_prime, base_q, base_pi, &table);
+    let l_base_old = log_sub_history(&h, base_q, base_pi, &table);
+    let hook = (rep.l_bs_new - l_base_new) - (rep.l_bs_old - l_base_old) + (rep.rev_seat - rep.fwd_seat);
+    let mut pairs: Vec<(&String, usize)> = rep.new_z_map.iter().map(|(k, v)| (k, *v)).collect();
+    pairs.sort_by(|a, b| a.0.cmp(b.0)); // deterministic (sorted by coord key)
+    let mut z_items = String::new();
+    for (i, (k, v)) in pairs.iter().enumerate() {
+        if i > 0 {
+            z_items.push(',');
+        }
+        // serde_json::to_string(k) quotes the key (handles escaping); the class as a JSON string.
+        z_items.push_str(&format!("[{},\"{}\"]", serde_json::to_string(k).unwrap(), v));
+    }
+    let hr_json = if hook.is_finite() { format!("{}", hook) } else { "null".to_string() };
+    format!("{{\"log_hr\":{},\"z_patch\":[{}]}}", hr_json, z_items)
+}
+
+/// §A0 Seam 1: dispatches through [`SubFactor`]/[`IndelFactor`] so a plugin can override either half.
+/// The `sub + indel` association (sub first) is the bit-identity contract; preserve it.
+pub(crate) fn engine_likelihood(h: &History, sub: &SubFactor, indel: &IndelFactor, table: &ObsTable, trait_model: Option<&TraitModel>) -> f64 {
+    // The trait-CTMC DATA likelihood (ts traitCTMCTerm's `'trait-ctmc'` LikelihoodFactorOverride) is an
+    // ADDITIVE third factor on the tempered chain target — it enters `cur_ll`/`new_ll` at EVERY call site
+    // (all 40 are chain-target computations), so a tree/bl/align move's accept tracks its tree/bl
+    // dependence.  `None` (no trait model) ⇒ +0 exactly ⇒ byte-identical to the pre-trait engine.
+    sub.log_sub(h, table) + indel.log_indel(h) + trait_model.map_or(0.0, |tm| trait_log_likelihood(h, tm))
+}
+
+/// GTR prior arguments `(exch, freq, a_rho, b_rho, a_pi)` for [`engine_prior`]; `None` ⇒ no GTR term
+/// (contributes +0 exactly).  A borrowed view so a GTR arm can pass the PROPOSED exch/freq for `newPrior`
+/// and the resident ones for `curPrior` without a clone of the model.
+pub(crate) type GtrPriorArgs<'a> = Option<(&'a [f64], &'a [f64], f64, f64, f64)>;
+
+/// The substitution/indel/branch-length prior subtotal (the runner's `sumPrior` restricted to the
+/// engine_prior families) in the EXACT CLI `priorTerms` REGISTRATION order (`ts/run-analysis.ts`):
+/// gtr → gamma(α) → invariable(β) → indel-rates → gy94 → branch-length.  f64 addition is non-associative,
+/// so a 3+-substitution-family model (notably GTR+I+G) needs THIS grouping — `(gtr+α)+β`, NOT the earlier
+/// `(β+α)+gtr` — to be bit-identical to runMCMC's flat `sumPrior` left-fold (task #83).  Each absent term
+/// is +0 (exact).  Callers add any active substitution-OWNER term + the MixDom param prior AFTER this, and
+/// fold the Mode-2 dated terms on last (CLI order; see `mode2_log_prior_onto` / `param_prior_resident`).
+/// Does NOT depend on the generator q/π (the prior is over the raw params), only on the history (bl) + the params.
+pub(crate) fn engine_prior(
+    h: &History, lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs,
+) -> f64 {
+    let gtr_prior = match gtr {
+        None => 0.0,
+        Some((e, f, ar, br, ap)) => gtr_full_prior(e, f, ar, br, ap),
+    };
+    // The +Γ (gamma shape α) and +I (invariable p_inv β) priors, kept SEPARATE so the full sum below
+    // folds them in the exact CLI `priorTerms` registration order.  run-analysis.ts registers the
+    // substitution priors as: gtr → gamma(α) → invariable(β) → indel → [one substitution-owner / gy94]
+    // → bl.  f64 addition is non-associative, so a model with 3+ simultaneously-active substitution
+    // families — notably GTR+I+G, the commonest empirical nucleotide model — needs THIS grouping to be
+    // bit-identical to runMCMC's `sumPrior` left-fold.  (An earlier (β+α)+gtr grouping diverged ~1e-15
+    // from the CLI's (gtr+α)+β; see task #83.)  Two-family reorderings stay bit-identical by IEEE
+    // addition commutativity, so this is byte-neutral for every ≤2-substitution-family config.
+    let (alpha_prior, beta_prior) = match sub.moves {
+        Some(sm) => (
+            if sm.has_gamma { log_alpha_prior_exp(sub.mix.gamma_alpha, sm.alpha_prior_rate) } else { 0.0 },
+            if sm.has_invariable { log_beta_density(sub.mix.p_inv, sm.beta_a, sm.beta_b) } else { 0.0 },
+        ),
+        None => (0.0, 0.0),
+    };
+    // GY94 sits in the substitution-owner slot (registered AFTER indel in the CLI order); mutually
+    // exclusive with GTR (both own the substitution generator) ⇒ at most one of gtr_prior/gy94_prior
+    // is non-zero, so GTR's leading position and GY94's post-indel position never both bind at once.
+    let gy94_prior = match gy94 {
+        None => 0.0,
+        Some((om, ka, osh, ort, ksh, krt, sk)) => gy94_full_prior(om, ka, osh, ort, ksh, krt, sk),
+    };
+    gtr_prior + alpha_prior + beta_prior + log_indel_rates_prior(lambda, mu, r, indel_prior_h) + gy94_prior + log_bl_prior(h, bl_prior_rate)
+}
+
+/// Standard-normal variate by Box-Muller, byte-identical to `ts/substmodels/indel-rates.ts
+/// sampleNormal`: `u1 = max(1e-300, rng())`, `u2 = rng()`, `√(−2 ln u1)·cos(2π u2)` (the
+/// `ln`/`cos` are the same wasm `libm` `detmath` binds to ⇒ bit-identical under WASM).
+pub(crate) fn sample_normal(rng: &mut MersenneTwister) -> f64 {
+    let u1 = rng.random().max(1e-300);
+    let u2 = rng.random();
+    (-2.0 * u1.dln()).sqrt() * (2.0 * std::f64::consts::PI * u2).dcos()
+}
+
+/// Standard-normal by Box-Muller, byte-identical to `ts/mcmc-runner.ts standardNormal` — the
+/// reattachMTM/pendant generator, DISTINCT from `sample_normal` (indel): it RESAMPLES `u` until
+/// `u > 0` (a `while` loop consuming extra rng draws on the u=0 case MT19937 can produce, ~1/2³²)
+/// rather than clamping to 1e-300, so its rng budget differs from `sample_normal` on that draw.
+/// Never conflate the two — the pendant multiplier MUST use this.
+pub(crate) fn standard_normal<R: FnMut() -> f64>(rng: &mut R) -> f64 {
+    let mut u = rng();
+    while u <= 0.0 {
+        u = rng();
+    }
+    (-2.0 * u.dln()).sqrt() * (2.0 * std::f64::consts::PI * rng()).dcos()
+}
+
+/// Port of `ts/mcmc-runner.ts logNormalMultiplierSample`: `source·exp(σ·standard_normal())` — the
+/// reattachMTM resampled-pendant proposal (`ℓ_mx = ℓ_jx·exp(σ·N)`).  1 pendant draw (via standard_normal).
+pub(crate) fn log_normal_multiplier_sample<R: FnMut() -> f64>(rng: &mut R, source: f64, sigma: f64) -> f64 {
+    source * (sigma * standard_normal(rng)).dexp()
+}
+
+/// Port of `ts/mcmc-runner.ts logNormalMultiplierLogDensity`: `log q(target | source)` for
+/// `target = source·exp(σ·N)` (⇒ `log target ∼ N(log source, σ)`, carrying the `−log target`
+/// Jacobian).  `−∞` on a non-positive length (out of support).
+pub(crate) fn log_normal_multiplier_log_density(target: f64, source: f64, sigma: f64) -> f64 {
+    if !(target > 0.0) || !(source > 0.0) {
+        return NEG_INF;
+    }
+    let z = (target.dln() - source.dln()) / sigma;
+    -target.dln() - sigma.dln() - 0.5 * (2.0 * std::f64::consts::PI).dln() - 0.5 * z * z
+}
+
+/// Validation entry: the logNormal-multiplier pendant sample (fresh MT19937 `seed`) + its reverse
+/// log-density, for a bit-check vs TS `logNormalMultiplierSample`/`logNormalMultiplierLogDensity`.
+pub fn engine_log_normal_multiplier(source: f64, sigma: f64, target: f64, seed: u32) -> String {
+    let mut rng = MersenneTwister::new(seed);
+    let sampled = log_normal_multiplier_sample(&mut || rng.random(), source, sigma);
+    let density = log_normal_multiplier_log_density(target, source, sigma);
+    format!("{{\"sampled\":{sampled:?},\"density\":{density:?}}}")
+}
+
+/// The INITIAL log-space slide width for every indel axis (`ts/substmodels/indel-rates.ts`
+/// `kappaSigma`/`rateSigma`/`rSigma` default 0.3).  σ is ADAPTED per axis by [`EngineState::step`]
+/// (the iter-99 finalise, even at burnIn=0 — see that method); `EngineState.indel_sigma` holds the
+/// live per-axis widths.  `burnIn>0`'s multiple adaptations are DEFERRED (no burnIn param).
+pub(crate) const SIGMA_INDEL: f64 = 0.3;
+
+/// One decorrelated indel-parameter slide (axis 2 = κ=λ/μ holding μ; 3 = scale λ,μ by
+/// `s=e^{σz}`; 4 = r), a port of the three `IndelSlideOperator` `step` strategies.  Returns
+/// the proposed `[λ,μ,r]` and the proposal Hastings ratio (the transform Jacobian).
+pub(crate) fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> ([f64; 3], f64) {
+    let lg = |x: f64| (x / (1.0 - x)).dln();
+    let expit = |y: f64| 1.0 / (1.0 + (-y).dexp());
+    match axis {
+        2 => {
+            let kappa = lam / mu;
+            let kn = expit(lg(kappa) + sigma * z);
+            ([kn * mu, mu, r], ((kn * (1.0 - kn)) / (kappa * (1.0 - kappa))).dln())
+        }
+        3 => {
+            let s = (sigma * z).dexp();
+            ([lam * s, mu * s, r], 2.0 * s.dln())
+        }
+        _ => {
+            let rn = expit(lg(r) + sigma * z);
+            ([lam, mu, rn], ((rn * (1.0 - rn)) / (r * (1.0 - r))).dln())
+        }
+    }
+}
+
+/// Apply a branch-length change set to `h`, score the LIKELIHOOD (+ the prior DELTA), draw the
+/// accept `ln(rng())`, accept iff `ln(u) < hr + (newLL − curLL) + (newPrior − curPrior)`, and
+/// REVERT on reject.  Returns `(new_curLL [likelihood], logAccept, accepted)`.  `cur_ll` is the
+/// CARRIED likelihood.  Mirrors the runner's `execute` accept exactly (the accept draw comes AFTER
+/// the move's own proposal draws).  For treeScale/branchSlide only the branch-length prior differs
+/// (others cancel), so `newPrior − curPrior = 0` when `--bl-prior-rate` is absent.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_score_accept(
+    h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
+    rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
+    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, tkfdp: Option<&TkfDpResident>, site_nu: Option<&SiteNuResident>, owner_prior: f64,
+    trait_ref: Option<&TraitModel>, beta_power: f64) -> (f64, f64, bool) {
+    let bp = beta_power; // F4.4 betaPower (treeScale/branchSlide accept delta is β-scaled, like TS evalLL)
+    let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
+    // branch-ω / mutsel / raser; GY94 & GTR ride in engine_prior via their args; 0 when none active).  A
+    // branch-length move leaves it CONSTANT, but it must still be INCLUDED in both cur/new prior so the runner's
+    // `sumPrior(proposed) − currentPrior = (E_new + O) − (E_cur + O)` cancels it BIT-EXACTLY — dropping it makes
+    // `(E_new+O)−(E_cur+O)` (TS) vs `E_new−E_cur` (engine) diverge by ~1e-15 when a bl/indel prior E is also
+    // active (adversarial-review Finding 1).  Zero ⇒ byte-identical to the pre-fix path.
+    // curPrior BEFORE applying the change (reads the resident branch lengths).
+    let cur_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
+    for &(bk, nl) in changes {
+        h.branch_length.insert(bk, nl);
+    }
+    // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
+    // ColumnLLCache); else the ordinary folded generator.
+    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, cmix, tkfdp, site_nu, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
+    let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
+    let accept_draw = rng.random().dln();
+    // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
+    // branch-length cap (seqLen unchanged); applied post-accept exactly as the runner does.
+    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let new_cur = if accepted {
+        new_ll
+    } else {
+        for &(bk, ol) in &old {
+            h.branch_length.insert(bk, ol);
+        }
+        cur_ll
+    };
+    (new_cur, log_accept, accepted)
+}
+
+/// The MixDom (slice 2b) branch-length accept for treeScale/branchSlide: identical to
+/// [`apply_score_accept`] except the TARGET `new_ll` is the ordered forward
+/// `mixdom_forward_logz_ordered(H, ψ)` (ψ unchanged — a branch-length change does not touch homology/
+/// ordering), not base TKF92.  `hr` is the proposal Jacobian/Q-ratio; the prior delta is `engine_prior`
+/// (bl-prior only — MixDom's sub is trivial, no indel-rate prior) matching the runner's `priorLogProb`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_score_accept_mixdom(
+    h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
+    rng: &mut MersenneTwister, md: &MixDomResident, sub: SubModel, lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable, beta_power: f64,
+) -> (f64, f64, bool) {
+    let bp = beta_power; // F4.4 betaPower (treeScale/branchSlide accept delta is β-scaled, like TS evalLL)
+    let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    // CLI order: mixdomTrain (owns the sub factor, registered ~975) BEFORE exponentialBranchLength (bl, 1159).
+    // engine_prior(bl=None) is 0 here (MixDom's sub is trivial — no gtr/α/β/indel/gy94), then the OWNER prior
+    // (mixdom_param_prior) seeds the fold, then bl is appended LAST — matching TS's flat sumPrior
+    // (0 + paramPrior) + bl.  Omitting paramPrior left the bl delta seeded by 0, diverging ~1e-13 from TS's
+    // paramPrior-seeded fold on every accepted bl move (#88 — same prior-sum class as #83).
+    let cur_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
+    for &(bk, nl) in changes {
+        h.branch_length.insert(bk, nl);
+    }
+    let new_ll = mixdom_forward_logz_ordered(h, &md.params, &md.psi, &md.leaf_names, table);
+    let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
+    let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
+    let accept_draw = rng.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let new_cur = if accepted {
+        new_ll
+    } else {
+        for &(bk, ol) in &old {
+            h.branch_length.insert(bk, ol);
+        }
+        cur_ll
+    };
+    (new_cur, log_accept, accepted)
+}
+
+/// CO-3 summed-out-MSA branch-length accept for treeScale/branchSlide: identical to `apply_score_accept_mixdom`
+/// except the TARGET `new_ll` is `ell(h, anc)` (the summed-out sequence target; anc UNCHANGED — a bl move does
+/// not touch homology) and there is NO owner param prior (the summed-out term's `logProb ≡ 0`).  `engine_prior`
+/// with a trivial `sub` + no gtr/gy94/indel is 0 here; only the bl-prior moves (appended LAST, CLI order).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_score_accept_summed_out(
+    h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
+    rng: &mut MersenneTwister, so: &SummedOutResident, sub: SubModel, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, caps: CapCfg, beta_power: f64,
+) -> (f64, f64, bool) {
+    let bp = beta_power;
+    let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    let cur_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
+    for &(bk, nl) in changes {
+        h.branch_length.insert(bk, nl);
+    }
+    let new_ll = summed_out_ell(h, &so.anc, so.model, q, pi, lambda, mu, r);
+    let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
+    let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
+    let accept_draw = rng.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let new_cur = if accepted {
+        new_ll
+    } else {
+        for &(bk, ol) in &old {
+            h.branch_length.insert(bk, ol);
+        }
+        cur_ll
+    };
+    (new_cur, log_accept, accepted)
+}
+
+#[derive(Serialize)]
+pub struct MoveTraceRecord {
+    /// 0 = treeScale, 1 = branchSlide, 2 = indelKappaSlide, 3 = indelRateScale, 4 = indelRSlide.
+    pub move_type: u8,
+    pub log_hr: f64,
+    pub accepted: bool,
+}
+
+/// The indel-rate move config (`ts/substmodels/indel-rates.ts indelRatesPrior`): the λ-prior
+/// rate `h` (the term is scored + its 3 slides join the selection pool iff present) + the
+/// per-axis selection weights.  Slide widths START at [`SIGMA_INDEL`] and ADAPT per axis (the
+/// iter-99 finalise in [`EngineState::step`], even at burnIn=0).  `kappaRange` fixed to the
+/// default `[0,1]` in v1.
+#[derive(Clone, Copy)]
+pub struct IndelMoveCfg {
+    pub h: f64,
+    pub w_kappa: f64,
+    pub w_rate: f64,
+    pub w_r: f64,
+}

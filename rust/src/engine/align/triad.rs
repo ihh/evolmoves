@@ -1,0 +1,690 @@
+//! The 13-state triad kernel + SampleMidpoint, SampleSubtree, SplitAndAlign (the node-realign core).
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+// ===========================================================================
+// Triad (13-state) kernel — the node-realign core (ts/tkf.ts).  States (indices
+// load-bearing): SS=0 sI=1 MM=2 mI=3 MD=4 IM=5 iI=6 ID=7 Ds=8 Dm=9 Di=10 Dd=11
+// EE=12.  ID=7 is the sole null state (TriadElim removes it).  SMIDE codes for the
+// (Y,Z) projection: S=0 M=1 I=2 D=3 E=4.  The 13×13 transition matrix is built by the
+// already-validated `tkf92::tkf92_triad_log_transition`.
+// ===========================================================================
+
+pub(crate) const TRIAD_ID: usize = 7;
+pub(crate) const TRIAD_EE_S: usize = 12;
+
+/// Triad state → (Y, Z) SMIDE projection (mirrors `tkf92.rs TRIAD_YZ`); used by
+/// `triad_index` (the ComposeTriadPath reverse lookup).
+pub(crate) const ENGINE_TRIAD_YZ: [(u8, u8); 13] = [
+    (0, 0), (0, 2), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 0), (3, 1), (3, 2), (3, 3), (4, 4),
+];
+/// f_y projection (Y / joint): SMIDE code, or 255 = None (dropped).  ts/tkf.ts SplitTriadPath f_y.
+pub(crate) const TRIAD_FY: [u8; 13] = [0, 255, 1, 255, 1, 2, 255, 2, 3, 3, 3, 3, 4];
+/// f_z projection (Z / conditional): SMIDE code, or 255 = None.  ts/tkf.ts SplitTriadPath f_z.
+pub(crate) const TRIAD_FZ: [u8; 13] = [0, 2, 1, 2, 3, 1, 2, 3, 255, 255, 255, 255, 4];
+/// The 10 emitting states (ascending): MM/sI/mI/MD/IM/iI/Ds/Dm/Di/Dd (SS, ID, EE never emit).
+pub(crate) const TRIAD_EMIT_STATES: [usize; 10] = [1, 2, 3, 4, 5, 6, 8, 9, 10, 11];
+
+/// Does triad `state` emit mid-symbol `sym` (SMIDE code M=1/I=2/D=3)?  M←MM(2);
+/// I←{sI,mI,IM,iI}; D←{MD,Ds,Dm,Di,Dd}.
+pub(crate) fn triad_emits(state: usize, sym: u8) -> bool {
+    match sym {
+        1 => state == 2,
+        2 => matches!(state, 1 | 3 | 5 | 6),
+        3 => matches!(state, 4 | 8 | 9 | 10 | 11),
+        _ => false,
+    }
+}
+
+/// The unique triad state with SMIDE projection `(y, z)` (ComposeTriadPath's `triadIndex`).
+pub(crate) fn triad_index(y: u8, z: u8) -> u8 {
+    for (i, &(yy, zz)) in ENGINE_TRIAD_YZ.iter().enumerate() {
+        if yy == y && zz == z {
+            return i as u8;
+        }
+    }
+    panic!("triad_index: no state for ({y},{z})");
+}
+
+/// `ts/hmm.ts StripPath`: drop the S and E sentinels → the interior states (= mid-symbols).
+pub(crate) fn strip_path(path: &[u8]) -> &[u8] {
+    // TS StripPath slices gracefully; a too-short path is an unreachable invariant (valid paths carry
+    // S+E).  debug_assert (not release assert!) so a malformed path can't ABORT wasm — consistent with
+    // the other name-deferred fail-fast invariants (rust-port.md §15).
+    debug_assert!(path.len() >= 2, "strip_path: path must have S and E");
+    if path.len() < 2 {
+        return &[];
+    }
+    &path[1..path.len() - 1]
+}
+
+/// `ts/tkf.ts SplitTriadPath`: a triad path → the two SMIDE paths `(phi_lm=Y, phi_mn=Z)` via
+/// the f_y / f_z projection tables (None dropped).  NOT `TRIAD_YZ`.
+pub(crate) fn split_triad_path(path: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let mut y = Vec::with_capacity(path.len());
+    let mut z = Vec::with_capacity(path.len());
+    for &s in path {
+        let fy = TRIAD_FY[s as usize];
+        if fy != 255 {
+            y.push(fy);
+        }
+        let fz = TRIAD_FZ[s as usize];
+        if fz != 255 {
+            z.push(fz);
+        }
+    }
+    (y, z)
+}
+
+/// `Σ` over path transitions of the 13×13 `logT` (early −∞); the triad analog of
+/// `log_path_trans_prob`.
+pub(crate) fn log_path_trans_prob_triad(t: &[[f64; 13]; 13], path: &[u8]) -> f64 {
+    let mut s = 0.0f64;
+    for w in path.windows(2) {
+        let v = t[w[0] as usize][w[1] as usize];
+        if v == NEG_INF {
+            return NEG_INF;
+        }
+        s += v;
+    }
+    s
+}
+
+/// `ts/tkf.ts TriadElim`: eliminate the null state ID=7 by a scalar Schur complement.
+/// `t'[i][j] = logAddExp(t[i][j], t[i][ID] + logQSum + t[ID][j])` for `i,j ≠ ID` (reading the
+/// ORIGINAL ID row/col), then void the ID row+col to −∞.  `logQSum = ln(1/(1−q))`,
+/// `q = exp(t[ID][ID])`: `−∞ ⇒ 0`, `≥0 ⇒ −∞`, else `−log1mexp(−logQ)`.
+pub(crate) fn triad_elim(mut t: [[f64; 13]; 13]) -> [[f64; 13]; 13] {
+    let log_q = t[TRIAD_ID][TRIAD_ID];
+    let log_qsum = if log_q == NEG_INF {
+        0.0
+    } else if log_q >= 0.0 {
+        NEG_INF
+    } else {
+        -log_1m_exp(-log_q)
+    };
+    let orig = t; // read the pre-void ID row/col from this copy
+    if log_qsum != NEG_INF {
+        for i in 0..13 {
+            if i == TRIAD_ID {
+                continue;
+            }
+            let a = orig[i][TRIAD_ID];
+            if a == NEG_INF {
+                continue;
+            }
+            for j in 0..13 {
+                if j == TRIAD_ID {
+                    continue;
+                }
+                let b = orig[TRIAD_ID][j];
+                if b == NEG_INF {
+                    continue;
+                }
+                let log_via = (a + log_qsum) + b;
+                t[i][j] = log_add_exp(t[i][j], log_via);
+            }
+        }
+    }
+    for i in 0..13 {
+        t[i][TRIAD_ID] = NEG_INF;
+        t[TRIAD_ID][i] = NEG_INF;
+    }
+    t
+}
+
+/// `ts/tkf.ts TriadForwardMatrix` (constructor): the 1D Forward DP `log_f[pos][state]` over the
+/// mid-symbol `output` (= `strip_path(phi_ln)`), on the ELIMINATED transition `t`.  Seed
+/// `log_f[0][SS]=0`; per position fill each emitting state `j` (ascending) with `logSumExp_i(t[i][j]
+/// + prev[i])` over all 13 `i`; the final `log_f[len][EE] = logSumExp_{i≠EE}(last[i] + t[i][EE])`.
+pub(crate) fn triad_forward(t: &[[f64; 13]; 13], output: &[u8]) -> Vec<[f64; 13]> {
+    let path_len = output.len();
+    let mut log_f = vec![[NEG_INF; 13]; path_len + 1];
+    log_f[0][0] = 0.0; // SS
+    for pos in 1..=path_len {
+        let sym = output[pos - 1];
+        for &j in TRIAD_EMIT_STATES.iter() {
+            if !triad_emits(j, sym) {
+                continue;
+            }
+            let mut incoming = [NEG_INF; 13];
+            for i in 0..13 {
+                incoming[i] = t[i][j] + log_f[pos - 1][i];
+            }
+            log_f[pos][j] = log_sum_exp(&incoming);
+        }
+    }
+    let mut incoming_ee = [NEG_INF; 12];
+    for i in 0..12 {
+        incoming_ee[i] = log_f[path_len][i] + t[i][TRIAD_EE_S];
+    }
+    log_f[path_len][TRIAD_EE_S] = log_sum_exp(&incoming_ee);
+    log_f
+}
+
+/// `ts/tkf.ts TriadForwardMatrix.traceback(rng)`: stochastic backward sampling of the reduced
+/// triad path.  Its OWN rng rule (distinct from smide_traceback): all-13 index-order enumeration,
+/// max-shift + logSumExp of the SHIFTED array, then the SUBTRACT-FROM-r loop with STRICT `<`
+/// (`while prev<13 && p[prev]<r { r−=p[prev]; prev+=1 }`), `logProb += p[prev].dln()` (log of the
+/// exp'd probability).  ONE rng draw per step; `path_len + 1` draws total.
+pub(crate) fn triad_traceback<R: FnMut() -> f64>(
+    log_f: &[[f64; 13]], t: &[[f64; 13]; 13], path_len: usize, rng: &mut R,
+) -> (Vec<u8>, f64) {
+    let mut path: Vec<u8> = vec![TRIAD_EE_S as u8];
+    let mut pos = path_len;
+    let mut state = TRIAD_EE_S;
+    let mut log_prob = 0.0f64;
+    while pos > 0 || state != 0 {
+        let prev_pos = if state == TRIAD_EE_S { pos } else { pos - 1 };
+        let mut log_incoming = [NEG_INF; 13];
+        for i in 0..13 {
+            log_incoming[i] = log_f[prev_pos][i] + t[i][state];
+        }
+        let max = log_incoming.iter().cloned().fold(NEG_INF, f64::max);
+        let mut shifted = [0.0f64; 13];
+        for i in 0..13 {
+            shifted[i] = log_incoming[i] - max;
+        }
+        let norm = log_sum_exp(&shifted);
+        let mut p_incoming = [0.0f64; 13];
+        for i in 0..13 {
+            p_incoming[i] = (shifted[i] - norm).dexp();
+        }
+        let mut r = rng();
+        let mut prev = 0usize;
+        while prev < 13 && p_incoming[prev] < r {
+            r -= p_incoming[prev];
+            prev += 1;
+        }
+        log_prob += p_incoming[prev].dln();
+        path.insert(0, prev as u8);
+        state = prev;
+        pos = prev_pos;
+    }
+    (path, log_prob)
+}
+
+/// `ts/tkf.ts TriadRestoreNullState`: stochastically re-insert ID null-state self-loops into a
+/// reduced path, on the FULL (un-eliminated) transition `t`.  Binary `rng()<pK0?direct:viaID`,
+/// STRICT `<`; `log_qsum = −log1mexp(−logQ)` (`logQ=t[ID][ID]`) computed once; outer p high→low,
+/// inner while until the direct step is taken; prepend each chosen predecessor.
+pub(crate) fn triad_restore_null_state<R: FnMut() -> f64>(
+    t: &[[f64; 13]; 13], path: &[u8], rng: &mut R,
+) -> (Vec<u8>, f64) {
+    let log_q = t[TRIAD_ID][TRIAD_ID];
+    let log_qsum = if log_q == NEG_INF { 0.0 } else { -log_1m_exp(-log_q) };
+    let n = path.len();
+    assert!(n >= 2, "triad_restore_null_state: path too short");
+    let mut restored: Vec<u8> = vec![path[n - 1]];
+    let mut log_prob = 0.0f64;
+    for p in (1..n).rev() {
+        let i = path[p - 1] as usize;
+        let mut k = path[p] as usize;
+        loop {
+            let log_p_direct = t[i][k];
+            let log_p_indirect = if t[i][TRIAD_ID] == NEG_INF || t[TRIAD_ID][k] == NEG_INF {
+                NEG_INF
+            } else {
+                t[i][TRIAD_ID] + log_qsum + t[TRIAD_ID][k]
+            };
+            let log_norm = log_add_exp(log_p_direct, log_p_indirect);
+            let log_pk0 = if log_p_direct == NEG_INF { NEG_INF } else { log_p_direct - log_norm };
+            let log_pk1 = if log_p_indirect == NEG_INF { NEG_INF } else { log_p_indirect - log_norm };
+            let pk0 = log_pk0.dexp();
+            let idx = if rng() < pk0 { 0 } else { 1 };
+            k = if idx == 0 { i } else { TRIAD_ID };
+            log_prob += if idx == 0 { log_pk0 } else { log_pk1 };
+            restored.insert(0, k as u8);
+            if k == i {
+                break;
+            }
+        }
+    }
+    (restored, log_prob)
+}
+
+/// Validation entry: the ELIMINATED 13×13 triad log-transition (flat row-major, `−∞` intact)
+/// at `(ell_y, ell_z)` — vs TS `TriadElim(new TriadHMM(...)).tLog`.
+pub fn engine_triad_elim(lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64) -> Vec<f64> {
+    let t = tkf92_triad_log_transition(lambda, mu, r, ell_y, ell_z, 1.0);
+    let e = triad_elim(t);
+    let mut out = vec![0.0f64; 169];
+    for i in 0..13 {
+        for j in 0..13 {
+            out[i * 13 + j] = e[i][j];
+        }
+    }
+    out
+}
+
+/// Validation entry: `triad_forward` + `triad_traceback` over a mid-symbol `output` with a fresh
+/// MT19937 — vs TS `new TriadForwardMatrix(TriadElim(...), output).traceback(rng)`.  Returns the
+/// sampled reduced path + its logProb.
+pub fn engine_triad_forward_traceback(
+    lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64, output: &[u8], seed: u32,
+) -> (Vec<u8>, f64) {
+    let e = triad_elim(tkf92_triad_log_transition(lambda, mu, r, ell_y, ell_z, 1.0));
+    let fwd = triad_forward(&e, output);
+    let mut rng = MersenneTwister::new(seed);
+    triad_traceback(&fwd, &e, output.len(), &mut || rng.random())
+}
+
+/// Validation entry: `triad_restore_null_state` over a reduced path with a fresh MT19937 (on the
+/// FULL, un-eliminated transition) — vs TS `TriadRestoreNullState(new TriadHMM(...), reduced, rng)`.
+pub fn engine_triad_restore(
+    lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64, reduced: &[u8], seed: u32,
+) -> (Vec<u8>, f64) {
+    let t = tkf92_triad_log_transition(lambda, mu, r, ell_y, ell_z, 1.0);
+    let mut rng = MersenneTwister::new(seed);
+    triad_restore_null_state(&t, reduced, &mut || rng.random())
+}
+
+/// Port of `ts/mcmc.ts SampleMidpoint` (the stochastic core): insert a midpoint `m` on the `(l,n)`
+/// branch — given `phi_ln` (the current `(l,n)` SMIDE path), the branch lengths, and the model,
+/// sample the split `(phi_lm, phi_mn)` via the triad HMM so `phi_lm ∘ phi_mn` is σ-consistent with
+/// `phi_ln`.  `t_mn = t_ln − t_lm` (Mode-1).  EXACT rng order: ALL `triad_traceback` draws first,
+/// THEN all `triad_restore_null_state` draws.  Returns `(phi_lm, phi_mn, seqLen_m, logProb =
+/// logReduced + logRestored)`.  (The History `SplitBranch` step is deferred to the rebuild.)
+pub(crate) fn sample_midpoint_core<R: FnMut() -> f64>(
+    lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8],
+    // DATED (mode-2): the (m,n) sub-branch length is supplied DIRECTLY (`clockRate_mn·(t_m−t_n)`), NOT
+    // derived as `t_ln − t_lm` (port of TS `SampleMidpoint`'s `t_mnOverride`).  Using it directly — rather
+    // than reconstructing `(l_lm+l_mn)−l_lm` — is BIT-CRITICAL: the round-trip loses ~1 ULP, and a ULP
+    // shift in `t_mn` can flip a triad-traceback decision ⇒ a different sampled path ⇒ rng desync.
+    t_mn_override: Option<f64>,
+    temp_indel: f64, // C2a: per-transition triad tempering (1.0 ⇒ untempered); fed `mix.t_indel` by split_and_align
+    rng: &mut R,
+) -> (Vec<u8>, Vec<u8>, usize, f64) {
+    let t_mn = t_mn_override.unwrap_or(t_ln - t_lm);
+    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, temp_indel);
+    let t_elim = triad_elim(t_full);
+    let stripped = strip_path(phi_ln);
+    let fwd = triad_forward(&t_elim, stripped);
+    let (reduced, log_reduced) = triad_traceback(&fwd, &t_elim, stripped.len(), rng);
+    let (restored, log_restored) = triad_restore_null_state(&t_full, &reduced, rng);
+    let (phi_lm, phi_mn) = split_triad_path(&restored);
+    let seq_len_m = phi_lm.iter().filter(|&&s| s == ST_M || s == ST_I).count();
+    (phi_lm, phi_mn, seq_len_m, log_reduced + log_restored)
+}
+
+/// Validation entry: `sample_midpoint_core` with a fresh MT19937 — vs TS `SampleMidpoint`.
+pub fn engine_sample_midpoint(
+    lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8], seed: u32,
+) -> (Vec<u8>, Vec<u8>, usize, f64) {
+    let mut rng = MersenneTwister::new(seed);
+    sample_midpoint_core(lambda, mu, r_frag, t_ln, t_lm, phi_ln, None, 1.0, &mut || rng.random())
+}
+
+/// The mid-symbol a triad `state` emits (SMIDE code M=1/I=2/D=3), or None for SS/EE/ID.
+pub(crate) fn triad_mid_symbol(state: u8) -> Option<u8> {
+    match state {
+        2 => Some(1),                  // MM → M
+        1 | 3 | 5 | 6 => Some(2),      // sI/mI/IM/iI → I
+        4 | 8 | 9 | 10 | 11 => Some(3), // MD/Ds/Dm/Di/Dd → D
+        _ => None,                     // SS, ID, EE
+    }
+}
+
+/// `ts/tkf.ts ComposeTriadPath`: two SMIDE paths `(phi_lm, phi_mn)` → the composed triad path
+/// (via `triad_index`).  Consumes Z-inserts (path2 I) while Y stays put; Y-delete keeps Z; Y M/I
+/// advances Z (must be M/D).  Bookends `(S,S)→SS` / `(E,E)→EE`.
+pub(crate) fn compose_triad_path(path1: &[u8], path2: &[u8]) -> Vec<u8> {
+    let n2 = path2.len();
+    let mut result: Vec<u8> = Vec::new();
+    result.push(triad_index(path1[0], path2[0]));
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while path1[i] != 4 {
+        // 4 = E
+        if path1[i] != 3 {
+            // 3 = D
+            while j + 1 < n2 && path2[j + 1] == 2 {
+                // 2 = I
+                j += 1;
+                result.push(triad_index(path1[i], path2[j]));
+            }
+        }
+        i += 1;
+        if path1[i] == 3 {
+            result.push(triad_index(path1[i], path2[j]));
+        } else if path1[i] == 1 || path1[i] == 2 {
+            j += 1;
+            if path2[j] == 1 || path2[j] == 3 {
+                result.push(triad_index(path1[i], path2[j]));
+            } else {
+                panic!("compose_triad_path: unaccepted token in path2");
+            }
+        }
+    }
+    result.push(triad_index(path1[i], path2[j + 1]));
+    result
+}
+
+/// `ts/mcmc.ts logSampledMidpointPathProb`: the reverse density of `sample_midpoint` — the log
+/// density that the midpoint split produces `(phi_lm, phi_mn)`.  Compose → σ (mid-symbols) →
+/// `triad_forward` on the ELIMINATED matrix (`logForward = logF[len][EE]`); `logPath1 =
+/// log_path_trans_prob_triad(FULL, phi_1)`; `result = safeLogSub(logPath1, logForward)`.
+pub(crate) fn log_sampled_midpoint_path_prob(
+    lambda: f64, mu: f64, r_frag: f64, t_lm: f64, t_mn: f64, phi_lm: &[u8], phi_mn: &[u8],
+    temp_indel: f64, // C2a: per-transition triad tempering (1.0 ⇒ untempered)
+) -> f64 {
+    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, temp_indel);
+    let t_elim = triad_elim(t_full);
+    let phi_1 = compose_triad_path(phi_lm, phi_mn);
+    let mut sigma: Vec<u8> = Vec::with_capacity(phi_1.len());
+    for &s in &phi_1 {
+        if let Some(sym) = triad_mid_symbol(s) {
+            sigma.push(sym);
+        }
+    }
+    let fwd = triad_forward(&t_elim, &sigma);
+    let log_forward = fwd[sigma.len()][TRIAD_EE_S];
+    let log_path_1 = log_path_trans_prob_triad(&t_full, &phi_1);
+    safe_log_sub(log_path_1, log_forward)
+}
+
+/// Validation entry for `log_sampled_midpoint_path_prob` (deterministic).
+pub fn engine_log_sampled_midpoint_path_prob(
+    lambda: f64, mu: f64, r_frag: f64, t_lm: f64, t_mn: f64, phi_lm: &[u8], phi_mn: &[u8],
+) -> f64 {
+    log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, phi_lm, phi_mn, 1.0)
+}
+
+/// Port of `ts/mathutil.ts fisherYatesShuffle`: in-place Fisher-Yates over `arr` — `i` from
+/// `len-1` down to 1, `j = floor(rng()*(i+1))`, swap `i`/`j`.  One rng draw per `i`.
+pub(crate) fn fisher_yates_shuffle<T: Copy>(rng: &mut MersenneTwister, arr: &mut [T]) {
+    let mut i = arr.len();
+    while i > 1 {
+        i -= 1;
+        let j = (rng.random() * (i as f64 + 1.0)).floor() as usize;
+        arr.swap(i, j);
+    }
+}
+
+/// Port of `ts/mcmc.ts SampleSubtree`: grow a random connected subtree — pick a uniform branch
+/// (canonical order), then expand each unvisited node's neighbours with prob `p` (canonical order),
+/// then Fisher-Yates the peripheral node set for the root + ordered leaves.  Returns
+/// `(subtree_branches, root, leaves)`.  rng: 1 (branch) + per growth-iter [1 pick + 1 expand] +
+/// the shuffle draws.
+pub(crate) fn sample_subtree(rng: &mut MersenneTwister, tree: &Tree, p: f64) -> (Vec<BranchKey>, Node, Vec<Node>) {
+    let mut branches: Vec<BranchKey> = tree.iter().copied().collect();
+    branches.sort_unstable();
+    let rb = branches[((rng.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1)];
+    let (i0, j0) = parse_branch(rb);
+    let mut sampled: FxHashSet<Node> = FxHashSet::default();
+    let mut peripheral: FxHashSet<Node> = FxHashSet::default();
+    let mut unvisited: FxHashSet<Node> = FxHashSet::default();
+    for &n in &[i0, j0] {
+        sampled.insert(n);
+        peripheral.insert(n);
+        unvisited.insert(n);
+    }
+    while !unvisited.is_empty() {
+        let mut uv: Vec<Node> = unvisited.iter().copied().collect();
+        uv.sort_unstable();
+        let current = uv[((rng.random() * uv.len() as f64).floor() as usize).min(uv.len() - 1)];
+        if rng.random() < p {
+            let mut neighbors: Vec<Node> = Vec::new();
+            for &bk in tree.iter() {
+                let (u, v) = parse_branch(bk);
+                if u == current && !sampled.contains(&v) {
+                    neighbors.push(v);
+                } else if v == current && !sampled.contains(&u) {
+                    neighbors.push(u);
+                }
+            }
+            neighbors.sort_unstable();
+            for &nb in &neighbors {
+                sampled.insert(nb);
+                unvisited.insert(nb);
+                peripheral.insert(nb);
+            }
+            if !neighbors.is_empty() {
+                peripheral.remove(&current);
+            }
+        }
+        unvisited.remove(&current);
+    }
+    let mut subtree: Vec<BranchKey> = Vec::new();
+    for &bk in tree.iter() {
+        let (u, v) = parse_branch(bk);
+        if sampled.contains(&u) && sampled.contains(&v) {
+            subtree.push(bk);
+        }
+    }
+    let mut periph: Vec<Node> = peripheral.iter().copied().collect();
+    periph.sort_unstable();
+    fisher_yates_shuffle(rng, &mut periph);
+    let root = periph[0];
+    let leaves = periph[1..].to_vec();
+    (subtree, root, leaves)
+}
+
+/// Port of `ts/mcmc.ts SplitAndAlign` (full envelope): insert a midpoint `m` on `(l,n)` via
+/// `sample_midpoint_core`, then attach the pendant `x` to `m` via `align_nodes`.  Returns
+/// `(phi_lm, phi_mn, phi_mx, h_mx, logProb, logMid, logAlign)`.  rng: SampleMidpoint draws first
+/// (triad-then-restore), then AlignNodes (one SMIDE traceback).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn split_and_align<R: FnMut() -> f64>(
+    rng: &mut R, l: Node, m: Node, n: Node, x: Node, h_ln: &History, h_x: &History, phi_ln: &[u8],
+    l_lm: f64, l_mx: f64, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path (ts/mcmc-runner.ts `peelsFor` → SplitAndAlign `edgePeel`/`uFwd`):
+    // when true (single-class + K≥kStar), m's `seqm` is read from the edge peel of `(l,n)` on `h_ln`
+    // (the contracted tree) at split `u = l_lm/ℓ_ln`, instead of the exact `log_history_root_pswm`.
+    // false (align_node / align_subtree / small trees) ⇒ exact peel ⇒ byte-identical.
+    use_edge_peel: bool,
+    // DATED (mode-2) override: when `Some(l_mn)`, the (m,n) branch is the INDEPENDENTLY-drawn `l_mn`
+    // (from the dated wrapper's ρ_mn), NOT the Mode-1 `t_ln − l_lm`.  Effected by setting the midpoint
+    // total `t_ln = l_lm + l_mn` (⇒ `t_mn = t_ln − l_lm = l_mn`).  `None` ⇒ Mode-1 (byte-identical).
+    // Dated always uses `use_edge_peel=false`, so the `l_lm/t_ln` edge-peel branch never reads this t_ln.
+    l_mn_override: Option<f64>,
+    table: &ObsTable,
+    // §X1 band (port of MakePairGuide): relay endpoint `k` (None ⇒ the legacy `bl(l,m)<bl(m,n)?l:n` pick),
+    // the guide MSA (BuildMSA of the realign history, for GetPair(k,x)), and band_width (Infinity ⇒ full
+    // ⇒ byte-identical; the guide is only built/used when finite, so callers may pass an empty guide_msa).
+    relay_k: Option<Node>,
+    guide_msa: &[Vec<(Node, usize)>],
+    band_width: f64,
+    // §X2 minimal-pins (the F2.10 cross-topology-persistent anchor COLUMNS, pre-filtered to {i,j,k,e,x}).
+    // Empty ⇒ byte-identical.  Resolved PER FRAME below into (m,x) cells via the relay proxy.
+    pin_cols: &[Vec<(Node, usize)>],
+    // §X3 local-envelope 2-anchor COLUMNS (the F2.10 --local-envelope draw).  `Some` ⇒ resolved PER FRAME
+    // below into a `[x1,y1,x2,y2]` box via the SAME relay proxy as pins (port of ts/history.ts MakePairGuide
+    // L1051-1064; the +1 is added HERE, unlike pins).  `None` ⇒ no box (§X2/§X1).
+    box_cols: Option<&[Vec<(Node, usize)>; 2]>,
+    // INC-O2d: the forward edge-peel sweep cache (invariant across the reattach K tries).  `&mut None` ⇒
+    // build-each-call (byte-identical).  The reattach forward loop passes ONE cell for all K tries.
+    peel_cache: &mut Option<EdgePeelByContent>,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>, History, f64, f64, f64) {
+    // Mode-1: `t_ln` = the ORIGINAL (l,n) length; `t_mn = t_ln − l_lm`.  DATED (mode-2): `t_mn = l_mn`
+    // DIRECTLY (the independently clock-rated (m,n) half) — NOT `(l_lm+l_mn)−l_lm` (a ULP-lossy round-trip
+    // that flips triad tracebacks → rng desync).  `t_ln` in the dated case is only the edge-peel fraction's
+    // denominator, which is disabled for dated (`use_edge_peel=false`).
+    let t_ln = match l_mn_override {
+        Some(l_mn) => l_lm + l_mn,
+        None => *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0),
+    };
+    let t_mn = l_mn_override.unwrap_or(t_ln - l_lm);
+    let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, l_mn_override, mix.t_indel, rng);
+    let a_lm = state_path_to_pair_align(&phi_lm); // l→m
+    let a_mn = state_path_to_pair_align(&phi_mn); // m→n
+    let h_m = split_branch(l, m, n, h_ln, l_lm, t_mn, seq_len_m, a_lm, a_mn);
+    // usePeel fast path: m's seqm from the edge peel of (l,n) on the contracted `h_ln` at u=l_lm/ℓ_ln.
+    // Degenerate frame (edge absent / t_ln=0) ⇒ None ⇒ align_nodes falls back to the exact peel.
+    let seqm_fast = if use_edge_peel && mix.is_trivial() && t_ln > 0.0 {
+        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi, table, peel_cache)
+    } else {
+        None
+    };
+    // §X1/§X2 relay k = relay_k ?? (bl(l,m)<bl(m,n)?l:n) — shared by the band-centre guide AND the pin
+    // resolution (MakePairGuide uses the SAME k for both, ts/history.ts:1025).
+    let k_relay = relay_k.unwrap_or(if l_lm < t_mn { l } else { n });
+    // §X1 band centre = (m→k pairwise in h_m) ∘ GetPair(guide_msa, k, x).  Built when banding OR when the
+    // §X3 local-envelope box is present (its inner AlignmentBandedEnvelope + outer MPSP both need this guide,
+    // even at band_width=Infinity ⇒ the default --local-envelope combo).
+    let guide = if band_width.is_finite() || box_cols.is_some() {
+        Some(compose_pairwise(&oriented_pairs(&h_m, make_branch_key(m, k_relay), m), &get_pair(guide_msa, k_relay, x)))
+    } else {
+        None
+    };
+    // §X2 per-frame pin resolution (fwd frame = h_m): each anchor column → (mPos,xPos) via the relay proxy
+    // (port of ts/history.ts:1044-1049; RAW cells — make_minimal_realign_band adds the +1).  Drop a column
+    // that fails to resolve in THIS frame.
+    // §X2/§X3 share the frame MSA (fwd frame = h_m) for the relay-proxy resolution of pins AND the box.
+    let frame_msa: Option<Vec<Vec<(Node, usize)>>> = if !pin_cols.is_empty() || box_cols.is_some() {
+        let f_root = canonical_root(&h_m.tree);
+        Some(build_msa(&h_m, f_root, &directed_topology(&h_m.tree, f_root), &postorder(&h_m.tree, f_root)))
+    } else {
+        None
+    };
+    let pins_resolved: Option<Vec<[usize; 2]>> = if pin_cols.is_empty() {
+        None
+    } else {
+        let fm = frame_msa.as_ref().unwrap();
+        let mut pins = Vec::new();
+        for a in pin_cols {
+            let (kp, xp) = (col_get(a, k_relay), col_get(a, x));
+            let (kp, xp) = match (kp, xp) {
+                (Some(kp), Some(xp)) => (kp, xp),
+                _ => continue,
+            };
+            if let Some(mp) = aligned_pos(fm, k_relay, m, kp) {
+                pins.push([mp, xp]);
+            }
+        }
+        Some(pins)
+    };
+    // §X3 per-frame box resolution (fwd frame = h_m), port of ts/history.ts MakePairGuide L1062-1063: each
+    // anchor column → `[AlignedPos(msa,k,m,a.get(k))+1, a.get(x)+1]`; the +1 bridges 0-based seqpos → the
+    // 1-based DP MATCH cell (added HERE, unlike pins).  k,x ∈ nodesToRealign ⇒ both col_get resolve (the TS
+    // `!`); a failing AlignedPos ⇒ None (fall through to §X2/§X1), matching GetPairwiseEnvelopeCoordinates.
+    let box_coords: Option<[usize; 4]> = box_cols.and_then(|[a1, a2]| {
+        let fm = frame_msa.as_ref().unwrap();
+        let resolve = |a: &Vec<(Node, usize)>| -> Option<[usize; 2]> {
+            let kp = col_get(a, k_relay)?;
+            let xp = col_get(a, x)?;
+            let mp = aligned_pos(fm, k_relay, m, kp)?;
+            Some([mp + 1, xp + 1])
+        };
+        match (resolve(a1), resolve(a2)) {
+            (Some(c1), Some(c2)) => Some([c1[0], c1[1], c2[0], c2[1]]),
+            _ => None,
+        }
+    });
+    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, guide.as_deref(), band_width, pins_resolved.as_deref(), box_coords, rng);
+    let a_mx = state_path_to_pair_align(&phi_mx); // m→x
+    let h_mx = add_branch(m, x, &h_m, h_x, l_mx, a_mx);
+    (phi_lm, phi_mn, phi_mx, h_mx, log_mid + log_align, log_mid, log_align)
+}
+
+/// Port of `ts/mcmc.ts logSplitAndAlignProbDecomposed` (full envelope): the reverse density of
+/// `split_and_align` — `logMid = log_sampled_midpoint_path_prob` (from `history_0`'s `(l,m)`/`(m,n)`
+/// lengths) + `logAlign = log_align_nodes_prob` (DeleteBranch `(m,x)` from `history_0`).  Returns
+/// `(total, logMid, logAlign)`.
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn log_split_and_align_prob(
+    l: Node, m: Node, n: Node, x: Node, history_0: &History, psi_lm: &[u8], psi_mn: &[u8],
+    psi_mx: &[u8], q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path (reverse direction): when true, m's `seqm` for the reverse
+    // density is read from the edge peel of the RE-SPLIT edge (l,n) on the contracted tree
+    // (m merged out of `history_m`) at `u = t_lm/(t_lm+t_mn)` — matching TS
+    // `logSplitAndAlignProbDecomposed(...,revPeel,uRev)`.  false ⇒ exact peel ⇒ byte-identical.
+    use_edge_peel: bool,
+    table: &ObsTable,
+    // §X1 band: SAME MakePairGuide relay recipe as the forward, on this (reverse) frame — see split_and_align.
+    relay_k: Option<Node>,
+    guide_msa: &[Vec<(Node, usize)>],
+    band_width: f64,
+    // §X2 minimal-pins (SAME anchor COLUMN set as the forward; resolved per-frame on THIS reverse frame).
+    pin_cols: &[Vec<(Node, usize)>],
+    // §X3 local-envelope 2-anchor COLUMNS (SAME draw as the forward; resolved per-frame on THIS reverse
+    // frame = history_0 — a DIFFERENT box than the forward frame, the per-frame-symmetry DB firewall).
+    box_cols: Option<&[Vec<(Node, usize)>; 2]>,
+    // INC-O2d: the reverse edge-peel sweep cache (the reverse density is base-invariant across the K tries
+    // at full envelope).  `&mut None` ⇒ build-each-call (byte-identical).
+    peel_cache: &mut Option<EdgePeelByContent>,
+) -> (f64, f64, f64) {
+    let t_lm = *history_0.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
+    let t_mn = *history_0.branch_length.get(&make_branch_key(m, n)).unwrap_or(&0.0);
+    let log_mid = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, psi_lm, psi_mn, mix.t_indel);
+    let (hm, hx, l_mx) = delete_branch(history_0, m, x);
+    // §X1/§X2 reverse relay k (shared by the band-centre guide + the pin resolution).
+    let k_relay = relay_k.unwrap_or(if t_lm < t_mn { l } else { n });
+    // §X1 reverse band center = (m→k pairwise in history_0) ∘ GetPair(guide_msa, k, x).  Banding OR §X3 box.
+    let guide = if band_width.is_finite() || box_cols.is_some() {
+        Some(compose_pairwise(&oriented_pairs(history_0, make_branch_key(m, k_relay), m), &get_pair(guide_msa, k_relay, x)))
+    } else {
+        None
+    };
+    // §X2 reverse per-frame pin resolution (frame = history_0, where m is present — port of ts/history.ts:
+    // 1044-1049 on the reverse frame).  SAME column set as the forward, resolved to DIFFERENT (m,x) cells.
+    // §X2/§X3 share the frame MSA (reverse frame = history_0) for the relay-proxy resolution.
+    let frame_msa: Option<Vec<Vec<(Node, usize)>>> = if !pin_cols.is_empty() || box_cols.is_some() {
+        let f_root = canonical_root(&history_0.tree);
+        Some(build_msa(history_0, f_root, &directed_topology(&history_0.tree, f_root), &postorder(&history_0.tree, f_root)))
+    } else {
+        None
+    };
+    let pins_resolved: Option<Vec<[usize; 2]>> = if pin_cols.is_empty() {
+        None
+    } else {
+        let fm = frame_msa.as_ref().unwrap();
+        let mut pins = Vec::new();
+        for a in pin_cols {
+            let (kp, xp) = (col_get(a, k_relay), col_get(a, x));
+            let (kp, xp) = match (kp, xp) {
+                (Some(kp), Some(xp)) => (kp, xp),
+                _ => continue,
+            };
+            if let Some(mp) = aligned_pos(fm, k_relay, m, kp) {
+                pins.push([mp, xp]);
+            }
+        }
+        Some(pins)
+    };
+    // §X3 reverse per-frame box resolution (frame = history_0 — SAME column set, DIFFERENT (m,x) cells).
+    let box_coords: Option<[usize; 4]> = box_cols.and_then(|[a1, a2]| {
+        let fm = frame_msa.as_ref().unwrap();
+        let resolve = |a: &Vec<(Node, usize)>| -> Option<[usize; 2]> {
+            let kp = col_get(a, k_relay)?;
+            let xp = col_get(a, x)?;
+            let mp = aligned_pos(fm, k_relay, m, kp)?;
+            Some([mp + 1, xp + 1])
+        };
+        match (resolve(a1), resolve(a2)) {
+            (Some(c1), Some(c2)) => Some([c1[0], c1[1], c2[0], c2[1]]),
+            _ => None,
+        }
+    });
+    // usePeel: m's seqm from the edge peel of (l,n) on the contracted tree (m merged out of `hm`), at
+    // u = t_lm/(t_lm+t_mn).  Applied to `hm` (the pendant-deleted history) exactly as TS applies
+    // midpointColumnPSWMForSplitFromPeel to `history_m` (DeleteBranch(m,x,history)).
+    let seqm_fast = if use_edge_peel && mix.is_trivial() {
+        let t_ln = t_lm + t_mn;
+        if t_ln > 0.0 {
+            let contracted = merge_branches(l, m, n, &hm); // merge m out ⇒ edge (l,n), length t_lm+t_mn
+            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi, table, peel_cache)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, guide.as_deref(), band_width, pins_resolved.as_deref(), box_coords);
+    (log_mid + log_align, log_mid, log_align)
+}
+
+/// Validation entry: `sample_subtree` with a fresh MT19937 — vs TS `SampleSubtree`.  Returns
+/// `(subtree branch (lo,hi) pairs, root, leaves)`.
+pub fn engine_sample_subtree(d: &HistoryData, p: f64, seed: u32) -> (Vec<(Node, Node)>, Node, Vec<Node>) {
+    let h = History::from_data(d);
+    let mut rng = MersenneTwister::new(seed);
+    let (subtree, root, leaves) = sample_subtree(&mut rng, &h.tree, p);
+    let mut pairs: Vec<(Node, Node)> = subtree.iter().map(|&bk| parse_branch(bk)).collect();
+    pairs.sort_unstable();
+    (pairs, root, leaves)
+}

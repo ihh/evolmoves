@@ -1,0 +1,785 @@
+//! D3 likelihood-guided attachment: the carried-CLV edge scorer.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+// ============================================================================
+// D3 — likelihood-guided attachment: the carried-CLV edge scorer.
+// Port of `ts/carried-clv.ts` `makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`
+// (the batch path `likelihoodWeightedAttachmentProposal.scoreAll` uses; the per-edge
+// `pruneGraftCarriedLogSub` fallback agrees to ~1e-9).  The β-LESS carried-homology
+// SUBSTITUTION log-likelihood of the pruneGraft-no-realign regraft of x onto (l,n),
+// m at the geometric midpoint of (l,n), x carried through the NEAR endpoint.
+//
+// MIXED numeric space (each matched to the TS primitive `scoreEdge` calls, so the
+// assembly is byte-identical, not merely machine-precision):
+//   • x-absent / x-subtree columns → `column_log_prob_probspace` (TS `ColumnLogProb`
+//     = `columnLogProbRescaled`, PROBSPACE).
+//   • the both-present combine at m → the T′ up-down `updown_column_probspace_into`
+//     (TS `insideProbspace`+`outsideProbspaceRestAtP`, PROBSPACE, byte-identical per
+//     the P1 up-down parity gate) + `pull_up_log_via_prob` for the two half-edge
+//     messages (TS `pullUpLogViaProb`) + the pendant `pull_up_log(peel_x)` (TS
+//     `pullUp`∘`computeFelsensteinMatrix`, LOG-space) + a LOG `logSumExp` combine.
+//   • the leaf-x pure-insertion column → `combinePi(peel_x)` (LOG).
+// `half`/`logP_pendant` = `ReversibleExp::log_exp_at` (= TS `logExpMatrixBlocks`,
+// bit-identical exp bytes per P0.3).
+//
+// RESIDUAL bit-identity risk (rust-port.md §15 D3): TS `computeDirectedTopology`
+// orders children in tree-Set-INSERTION order; Rust `directed_topology` uses
+// canonical ascending.  For a node with ≤2 children the CLV product is
+// IEEE-commutative ⇒ byte-identical (every Mode-1 binary node except a
+// self-rooted degree-3 root).  T′ is rooted at `tp_root` (first degree≥2 node ⇒
+// 3 children), so the 3-way root product CAN differ by ~1e-15 — measured per the
+// parity gate; a 1e-15 score difference could in principle flip `pickProportionalLog`
+// (measure-zero on real data).
+
+/// Port of `nearFarEndpoints` (ts/mcmc.ts): DFS from `x` over the tree WITHOUT crossing
+/// `(l,n)`; whichever of `{l,n}` is reachable is NEAR.  Deterministic (the (l,n) edge is
+/// the unique path between the two sides ⇒ exactly one endpoint is reachable), so the
+/// FxHashSet iteration order is irrelevant.
+pub(crate) fn near_far_endpoints(tree: &Tree, x: Node, l: Node, n: Node) -> (Node, Node) {
+    let blocked = make_branch_key(l, n);
+    let mut seen: FxHashSet<Node> = FxHashSet::default();
+    seen.insert(x);
+    let mut stack = vec![x];
+    while let Some(v) = stack.pop() {
+        for &bk in tree.iter() {
+            if bk == blocked {
+                continue;
+            }
+            let (a, b) = parse_branch(bk);
+            let w = if a == v {
+                b
+            } else if b == v {
+                a
+            } else {
+                continue;
+            };
+            if w == l {
+                return (l, n);
+            }
+            if w == n {
+                return (n, l);
+            }
+            if seen.insert(w) {
+                stack.push(w);
+            }
+        }
+    }
+    (l, n)
+}
+
+/// Port of `buildCarriedHPrime` (ts/mcmc.ts): the DETERMINISTIC carried regraft of `x`
+/// onto edge `(l,n)` — `m=j` re-inserted at the geometric midpoint (offset `l_em` from
+/// the near endpoint `e`), x carried through `e`.  No rng.  `None` if `k` (j's non-{i,x}
+/// neighbour) or `l_ln` is missing.
+pub(crate) fn build_carried_hprime(
+    i: Node, j: Node, x: Node, l: Node, n: Node, history: &History, l_em: f64, l_mx: f64,
+) -> Option<History> {
+    let k = neighbours_of(j, &history.tree).into_iter().find(|&c| c != i && c != x)?;
+    let l_ef = *history.branch_length.get(&make_branch_key(l, n))?;
+    let m = j;
+    let (e, f) = near_far_endpoints(&history.tree, x, l, n);
+    let root = canonical_root(&history.tree);
+    let dir = directed_topology(&history.tree, root);
+    let post = postorder(&history.tree, root);
+    let msa = build_msa(history, root, &dir, &post);
+    let a_ex = get_pair(&msa, e, x); // m→x (m duplicates e)
+    let a_ef = get_pair(&msa, e, f); // m→f (m's positions = e's positions)
+    let seq_len_e = *history.seq_len.get(&e).unwrap_or(&0);
+    let a_em: Vec<[usize; 2]> = (0..seq_len_e).map(|p| [p, p]).collect(); // e→m all-match
+    let (history_j, history_x, _l_jx) = delete_branch(history, j, x);
+    let history_ik = merge_branches(i, j, k, &history_j);
+    let h_m = split_branch(e, m, f, &history_ik, l_em, l_ef - l_em, seq_len_e, a_em, a_ef);
+    Some(add_branch(m, x, &h_m, &history_x, l_mx, a_ex))
+}
+
+/// Port of `pullUp` (ts/carried-clv.ts:79): LOG-space child→parent message,
+/// `out[s] = logSumExp_t (log_mat[s][t] + vec[t])`.  Single-class (bs=A), `log_mat`
+/// flat row-major (`log_mat[s*a+t] = ln P(s→t)`).
+pub(crate) fn pull_up_log(log_mat: &[f64], vec: &[f64], a: usize) -> Vec<f64> {
+    let mut out = vec![0.0f64; a];
+    let mut terms = vec![0.0f64; a];
+    for s in 0..a {
+        for t in 0..a {
+            terms[t] = log_mat[s * a + t] + vec[t];
+        }
+        out[s] = log_sum_exp(&terms);
+    }
+    out
+}
+
+/// Port of `pullUpLogViaProb` (ts/reattach-peel-probspace.ts:226): propagate a LOG-space
+/// message over a branch via the prob-space transition, with a max-shift for range.
+/// `vecProb[t]=exp(log_vec[t]−vmax)` (0 at −∞); `msg[s]=Σ_t exp(log_mat[s][t])·vecProb[t]`;
+/// `out[s]=ln(msg[s])+vmax` (−∞ if msg≤0).  The exp of `log_mat` matches TS `flatProbExp`.
+pub(crate) fn pull_up_log_via_prob(log_mat: &[f64], log_vec: &[f64], a: usize) -> Vec<f64> {
+    let mut vmax = f64::NEG_INFINITY;
+    for &v in log_vec.iter() {
+        if v > vmax {
+            vmax = v;
+        }
+    }
+    if vmax == f64::NEG_INFINITY {
+        return vec![f64::NEG_INFINITY; a];
+    }
+    let mut vec_prob = vec![0.0f64; a];
+    for t in 0..a {
+        vec_prob[t] = if log_vec[t] == f64::NEG_INFINITY {
+            0.0
+        } else {
+            (log_vec[t] - vmax).dexp()
+        };
+    }
+    let mut out = vec![0.0f64; a];
+    for s in 0..a {
+        let mut msg = 0.0f64;
+        for t in 0..a {
+            msg += log_mat[s * a + t].dexp() * vec_prob[t];
+        }
+        out[s] = if msg > 0.0 { msg.dln() + vmax } else { f64::NEG_INFINITY };
+    }
+    out
+}
+
+/// INC-O3b: the probspace-handoff image of [`pull_up_log_via_prob`].  Takes the sweep message as a
+/// RESCALED PROB vector `prob_vec` (max entry 1, from `updown_column_probspace_prob_into`) + its scalar
+/// `scale`, instead of the log vector `ln(prob)+scale`.  Because the log consumer's `vmax` equals `scale`
+/// and its `vec_prob` equals `prob_vec` exactly (the sweep already rescaled max→1), this uses `prob_vec`
+/// as `vecProb` and `scale` as `vmax` DIRECTLY — removing the sweep read-out `.dln()` and the consumer
+/// re-`.dexp()` round-trip.  The mul-add loop + final `ln(msg)+scale` are byte-for-byte as the log
+/// consumer, so the same substitution on the TS side (`pullUpScaledVec`) keeps the two tiers bit-identical.
+/// Degenerate cases need no guard: an all-zero `prob_vec` ⇒ `msg=0` ⇒ `−∞`; a `scale=−∞` ⇒ `ln(msg)+(−∞)=−∞`
+/// (matching the log consumer's `vmax==−∞` short-circuit).  Numerically equal (not byte-identical) to the
+/// log path — the intended O3b ~1-ULP shift that re-baselines the absolute goldens.
+pub(crate) fn pull_up_prob(log_mat: &[f64], prob_vec: &[f64], scale: f64, a: usize) -> Vec<f64> {
+    let mut out = vec![0.0f64; a];
+    for s in 0..a {
+        let mut msg = 0.0f64;
+        for t in 0..a {
+            msg += log_mat[s * a + t].dexp() * prob_vec[t];
+        }
+        out[s] = if msg > 0.0 { msg.dln() + scale } else { f64::NEG_INFINITY };
+    }
+    out
+}
+
+/// Flatten a `DMatrix` (from `ReversibleExp`) to a row-major `a·a` Vec.
+pub(crate) fn flatten_amat(m: &nalgebra::DMatrix<f64>, a: usize) -> Vec<f64> {
+    let mut f = vec![0.0f64; a * a];
+    for i in 0..a {
+        for jj in 0..a {
+            f[i * a + jj] = m[(i, jj)];
+        }
+    }
+    f
+}
+
+/// `ReversibleExp` on the SCALED generator `s·Q` (off-diagonals ×s, `diag_i = −Σ_{j≠i} s·Q_ij`
+/// with j ascending — byte-identical to TS `scaleDenseRateMatrix`/`setNegativeDiagonal`, the P0.3
+/// scale-then-exp discipline).  Shared by `build_felsenstein_params_mixture` and the carried-CLV
+/// scorer's per-class pendant/half matrices.
+pub(crate) fn scaled_rev(q_row_major: &[f64], pi: &[f64], s: f64, a: usize) -> ReversibleExp {
+    let mut scaled = vec![0.0f64; a * a];
+    for i in 0..a {
+        let mut diag = 0.0f64;
+        for jj in 0..a {
+            if i != jj {
+                let v = q_row_major[i * a + jj] * s;
+                scaled[i * a + jj] = v;
+                diag -= v;
+            }
+        }
+        scaled[i * a + i] = diag;
+    }
+    reversible_exp_cached(&scaled, a, pi)
+}
+
+/// The per-class pendant/half branch matrix as a BLOCK-DIAGONAL `aug×aug` (row-major) LOG matrix:
+/// block `c` = `log exp(scaled_c·Q·len)` on `[c·A, c·A+A)`, off-block = −∞.  The block-diagonal −∞
+/// makes the flat `pull_up_log`/`pull_up_log_via_prob` (which logSumExp over the from-index) confine
+/// each pull-up WITHIN its rate class — i.e. the mixture never mixes classes across the pendant edge
+/// (matching TS `logExpMatrixBlocks` + per-block `pullUp`).  For a single block this is EXACTLY
+/// `flatten_amat(rev.log_exp_at(len), A)` (aug=A, no off-block) ⇒ the single-class path is byte-identical.
+pub(crate) fn mixture_logexp_blockdiag(revs: &[Option<ReversibleExp>], len: f64, block_a: usize, aug: usize) -> Vec<f64> {
+    let mut out = vec![NEG_INF; aug * aug];
+    for (bi, rev) in revs.iter().enumerate() {
+        let base_r = bi * block_a;
+        match rev {
+            Some(r) => {
+                let le = r.log_exp_at(len);
+                for i in 0..block_a {
+                    for jj in 0..block_a {
+                        out[(base_r + i) * aug + (base_r + jj)] = le[(i, jj)];
+                    }
+                }
+            }
+            None => {
+                // invariant class: exp(0·t) = I ⇒ 0 on the (block) diagonal, −∞ off (already set).
+                for i in 0..block_a {
+                    out[(base_r + i) * aug + (base_r + i)] = 0.0;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Per-class `ReversibleExp` for the carried-CLV pendant/half matrices.  Gated so the SINGLE-CLASS
+/// (trivial-mix) path is byte-identical: it uses the RAW `q` (the exact matrix `build_felsenstein_params`
+/// / the former `self.rev` used), NOT the `scaled_rev(…, 1.0)` rebuild (whose recomputed diagonal could
+/// drift by a ULP).  The mixture path builds one `scaled_rev` per `Scaled` block (Invariant ⇒ None).
+pub(crate) fn build_scorer_revs(q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, a: usize) -> Vec<Option<ReversibleExp>> {
+    if mix.is_trivial() {
+        vec![Some(reversible_exp_cached(q_row_major, a, pi))]
+    } else {
+        mix.blocks()
+            .iter()
+            .map(|b| match b.kind {
+                RateBlockKind::Invariant => None,
+                RateBlockKind::Scaled(s) => Some(scaled_rev(q_row_major, pi, s, a)),
+            })
+            .collect()
+    }
+}
+
+/// The reusable carried-CLV scorer for pruning `x` off `j` in `base` — shared setup
+/// (contracted T′ + pendant X + `logP_pendant`) computed once; `score_edge(l,n)` scores
+/// each candidate.  Mirrors `makeCarriedCLVScorer` (ts/carried-clv.ts:109).  `None` if `j`
+/// is not degree-3 after removing `x` (the batch-path precondition; TS falls back per-edge).
+pub(crate) struct CarriedClvScorer {
+    pub(crate) base: History,
+    pub(crate) j: Node,
+    pub(crate) x: Node,
+    pub(crate) i_anchor: Node,
+    pub(crate) l_jx: f64,
+    pub(crate) a: usize,        // CLV dimension = aug = n_blocks·block_a (= block_a for the trivial single class)
+    pub(crate) block_a: usize,  // per-class alphabet size (A)
+    pub(crate) n_blocks: usize, // rate-mixture class count (C); 1 for single-class
+    pub(crate) revs: Vec<Option<ReversibleExp>>, // per-class scaled generators (pendant/half exp); [Some(raw-q)] when trivial
+    pub(crate) tp_root: Node,
+    pub(crate) tp_params: FelsensteinParams,
+    pub(crate) tp_branch: ProbspaceBranchMatrices,
+    pub(crate) tp_dir: Directed,
+    pub(crate) tp_node_set: FxHashSet<Node>,
+    pub(crate) tp_parent: FxHashMap<Node, Node>,
+    pub(crate) log_pi: Vec<f64>,
+    pub(crate) x_nodes: FxHashSet<Node>,
+    pub(crate) x_params: Option<FelsensteinParams>,
+    pub(crate) x_branch: Option<ProbspaceBranchMatrices>,
+    pub(crate) x_dir: Option<Directed>,
+    pub(crate) x_postorder_set: Option<FxHashSet<Node>>,
+    pub(crate) logp_pendant: Vec<f64>, // flat a·a = log_exp_at(l_jx)
+    pub(crate) obs_table: ObsTable,    // §27 IUPAC: CSR observed→augmented expansion for the x-leaf peel (peel_x)
+    // Candidate-invariant CONTENT caches (the amortization TS's makeCarriedCLVScorer has via
+    // upDownCache / colProbCache / clvXCache / xColProbCache): T′ is FIXED across candidate edges, so the
+    // per-column T′ up-down sweep + x-subtree peel are a pure function of the column's CONTENT — memoise by
+    // content ⇒ the per-column O(A²) DP is paid ONCE across all N candidates, not per candidate (was
+    // O(N²·C·A²), an asymptotic regression vs TS's O(N·C·A²); §18 fix 2).  Pure memoization ⇒ bit-neutral
+    // (a hit returns the value a recompute would); a canonical sorted key hits at least as often as TS's
+    // order-dependent string key.  RefCell ⇒ score_edge stays &self.
+    // INC-O3b: (down_prob, down_scale, restatp_prob, restatp_scale) — rescaled prob (n·a) + per-node scale (n)
+    // for both directional messages, so the pull-up consumer takes prob+scale directly (no log round-trip).
+    pub(crate) up_down_cache: RefCell<FxHashMap<Vec<(Node, i32)>, (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)>>,
+    pub(crate) col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
+    pub(crate) clv_x_cache: RefCell<FxHashMap<Vec<(Node, i32)>, Vec<f64>>>,
+    pub(crate) x_col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
+}
+
+/// INC-O3c: minimum per-column WORK PROXY (`c_msa.len() × a`) before `midpoint_seqm_edge_peel` builds its
+/// per-column up-down sweeps in PARALLEL (rayon); below it, sequentially (identical result, no thread-pool
+/// overhead).  Measured crossover is ≈500 (protein-6/8 len20–24); set well above it so TOY sizes stay
+/// single-threaded (no regression — the win scales with alignment length, e.g. 1.46× on a len-400 protein
+/// reattach-only chain vs ≈flat at len24) while real alignments (protein ≳len100, DNA ≳len512) parallelise.
+/// Uses `×a` not `×a²` deliberately — a linear proxy that still separates protein (a=20) from DNA (a=4).
+/// (Native-only; wasm ignores it.)
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EDGE_PEEL_PAR_MIN_WORK: usize = 2048;
+
+/// Edge-peel parallel-scheduling override: 0 = auto (threshold on column count), 1 = force parallel (rayon),
+/// 2 = force sequential.  Default 0.  The force modes let `edge_peel_parallel_bit_identical_to_sequential`
+/// exercise BOTH paths on one fixture regardless of size and assert the trajectory is identical; production
+/// stays 0 (one Relaxed load per edge-peel build, negligible beside the sweep).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) static EDGE_PEEL_PAR_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Bench/test knob (native-only): override the edge-peel parallel scheduler — 0 auto, 1 force parallel,
+/// 2 force sequential.  Production never calls it (stays 0 ⇒ the threshold decides); used by the bit-identity
+/// test and the `reattach_profile` perf example (both paths are bit-identical, only speed differs).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_edge_peel_par_mode(m: u8) {
+    EDGE_PEEL_PAR_MODE.store(m, std::sync::atomic::Ordering::Relaxed);
+}
+
+impl CarriedClvScorer {
+    /// Canonical content key for the T′-restricted column: sorted `(node, residue|−1)` over the column's
+    /// nodes that are in T′ (−1 = present-without-residue = internal, TS's `'I'`).  Fully determines the
+    /// `(nodes, leaf_residues)` the sweep/col-prob depend on, so it is a sound memo key.
+    pub(crate) fn tp_content_key(&self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>) -> Vec<(Node, i32)> {
+        let mut k: Vec<(Node, i32)> = col
+            .iter()
+            .filter(|&&(nn, _)| self.tp_node_set.contains(&nn))
+            .map(|&(nn, _)| (nn, res.get(&nn).map(|&s| s as i32).unwrap_or(-1)))
+            .collect();
+        k.sort_unstable();
+        k
+    }
+    /// Canonical content key for the x-subtree-restricted column (same shape, over `x_nodes`).
+    pub(crate) fn x_content_key(&self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>) -> Vec<(Node, i32)> {
+        let mut k: Vec<(Node, i32)> = col
+            .iter()
+            .filter(|&&(nn, _)| self.x_nodes.contains(&nn))
+            .map(|&(nn, _)| (nn, res.get(&nn).map(|&s| s as i32).unwrap_or(-1)))
+            .collect();
+        k.sort_unstable();
+        k
+    }
+    pub(crate) fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Option<CarriedClvScorer> {
+        let block_a = pi.len();
+        let n_blocks = mix.block_count();
+        let a = n_blocks * block_a; // CLV dimension (augmented under a mixture)
+        let blocks = mix.blocks();
+        // Per-class scaled generators for the pendant/half block-diagonal exp matrices (raw-q when trivial).
+        let revs = build_scorer_revs(q, pi, mix, block_a);
+        let (history_j, history_x, l_jx) = delete_branch(base, j, x);
+        let nbrs: Vec<Node> =
+            neighbours_of(j, &base.tree).into_iter().filter(|&v| v != x).collect();
+        if nbrs.len() != 2 {
+            return None; // scorer valid only for degree-3 j (batch-path precondition)
+        }
+        let (i_anchor, k_anchor) = (nbrs[0], nbrs[1]);
+        let contracted = merge_branches(i_anchor, j, k_anchor, &history_j);
+        let tp = &contracted.tree;
+        let mut tp_nodes: Vec<Node> = get_tree_nodes(tp).into_iter().collect();
+        tp_nodes.sort_unstable();
+        let tp_node_set: FxHashSet<Node> = tp_nodes.iter().copied().collect();
+        // rootTp = first ascending degree≥2 node, else canonical (max) — matches TS :129.
+        let tp_root = tp_nodes
+            .iter()
+            .copied()
+            .find(|&v| degree(v, tp) >= 2)
+            .unwrap_or_else(|| canonical_root(tp));
+        // Params: single-class build for the trivial mix (UNTOUCHED ⇒ byte-identical); the C-block
+        // augmented build otherwise (block_size stays A, alphabet C·A, block-diagonal transitions).
+        let (tp_params, tp_branch) = if mix.is_trivial() {
+            build_felsenstein_params(&contracted, tp_root, q, pi, table)
+        } else {
+            build_felsenstein_params_mixture(&contracted, tp_root, q, pi, &blocks, table)
+        };
+        let tp_dir = directed_topology(tp, tp_root);
+        let tp_parent = tp_dir.parent.clone();
+        let log_pi = tp_params.log_pi.clone();
+        let mut x_nodes: FxHashSet<Node> = get_tree_nodes(&history_x.tree);
+        if history_x.tree.is_empty() {
+            x_nodes.insert(x);
+        }
+        let (x_params, x_branch, x_dir, x_postorder_set) = if history_x.tree.is_empty() {
+            (None, None, None, None)
+        } else {
+            let (xp, xb) = if mix.is_trivial() {
+                build_felsenstein_params(&history_x, x, q, pi, table)
+            } else {
+                build_felsenstein_params_mixture(&history_x, x, q, pi, &blocks, table)
+            };
+            let xd = directed_topology(&history_x.tree, x);
+            let xset: FxHashSet<Node> = xp.postorder.iter().copied().collect();
+            (Some(xp), Some(xb), Some(xd), Some(xset))
+        };
+        let logp_pendant = mixture_logexp_blockdiag(&revs, l_jx, block_a, a);
+        Some(CarriedClvScorer {
+            base: base.clone(),
+            j,
+            x,
+            i_anchor,
+            l_jx,
+            a,
+            block_a,
+            n_blocks,
+            revs,
+            tp_root,
+            tp_params,
+            tp_branch,
+            tp_dir,
+            tp_node_set,
+            tp_parent,
+            log_pi,
+            x_nodes,
+            x_params,
+            x_branch,
+            x_dir,
+            x_postorder_set,
+            logp_pendant,
+            obs_table: table.clone(),
+            up_down_cache: RefCell::new(FxHashMap::default()),
+            col_prob_cache: RefCell::new(FxHashMap::default()),
+            clv_x_cache: RefCell::new(FxHashMap::default()),
+            x_col_prob_cache: RefCell::new(FxHashMap::default()),
+        })
+    }
+
+    /// LOG-space CLV at x over the pendant X subtree (`peelX`, ts/carried-clv.ts:416).
+    /// The leaf case (`x_params == None`) needs no scratch (`log_scratch` may be `None`).
+    pub(crate) fn peel_x(&self, res: &FxHashMap<Node, u32>, col: &[(Node, usize)], log_scratch: Option<&mut crate::felsenstein::FelsensteinScratch>) -> Vec<f64> {
+        match &self.x_params {
+            None => {
+                // leaf: one-hot log over the observed symbol, BROADCAST to every rate class (the blocky
+                // invMap = {c·A+obs : c} — the leaf residue appears in each class block); gap → all zeros.
+                let mut vv = vec![f64::NEG_INFINITY; self.a];
+                match res.get(&self.x) {
+                    // §27 IUPAC: light_up expands the observed symbol via the CSR table (degenerate →
+                    // its constituent bases, broadcast to every class block); empty table ⇒ legacy
+                    // `c·block_a + obs`.
+                    Some(&obs) => light_up(obs as u8, self.a, self.block_a, &self.obs_table, |k| vv[k] = 0.0),
+                    None => vv.iter_mut().for_each(|e| *e = 0.0),
+                }
+                vv
+            }
+            Some(xp) => {
+                let scratch = log_scratch.expect("subtree peelX requires a log-space scratch");
+                let xset = self.x_postorder_set.as_ref().unwrap();
+                let mut xnodes = Vec::new();
+                for &(nn, _) in col {
+                    if xset.contains(&nn) {
+                        xnodes.push(nn);
+                    }
+                }
+                let mut xlr = Vec::new();
+                for (&nn, &s) in res {
+                    if xset.contains(&nn) {
+                        xlr.push((nn, s as u8));
+                    }
+                }
+                crate::felsenstein::column_log_profile_into(xp, &xnodes, &xlr, self.x, scratch);
+                scratch.node_profile(self.x).to_vec()
+            }
+        }
+    }
+
+    pub(crate) fn score_edge(&self, l: Node, n: Node) -> f64 {
+        let a = self.a;
+        let l_ln = match self.base.branch_length.get(&make_branch_key(l, n)) {
+            Some(&v) => v,
+            None => return NEG_INF,
+        };
+        let hp = match build_carried_hprime(self.i_anchor, self.j, self.x, l, n, &self.base, 0.5 * l_ln, self.l_jx) {
+            Some(h) => h,
+            None => return NEG_INF,
+        };
+        let half = mixture_logexp_blockdiag(&self.revs, 0.5 * l_ln, self.block_a, a);
+        // v = child (deeper) endpoint of (l,n) in T′ rooting: parentOf[l]==n ? l : n.
+        let v = if self.tp_parent.get(&l) == Some(&n) { l } else { n };
+
+        let n_tp = self.tp_params.n_nodes;
+        let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
+        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
+        // INC-O3b: rescaled prob (n·a) + per-node scale (n) for both directional messages.
+        let mut down_prob = vec![0.0f64; n_tp * a];
+        let mut down_scale = vec![0.0f64; n_tp];
+        let mut restatp_prob = vec![0.0f64; n_tp * a];
+        let mut restatp_scale = vec![0.0f64; n_tp];
+        let mut x_log = self
+            .x_params
+            .as_ref()
+            .map(|xp| crate::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
+        let mut x_ps = self
+            .x_params
+            .as_ref()
+            .map(|xp| FelsensteinProbspaceScratch::new(xp.n_nodes, a));
+
+        let root = canonical_root(&hp.tree);
+        let dir = directed_topology(&hp.tree, root);
+        let post = postorder(&hp.tree, root);
+        let msa = build_msa(&hp, root, &dir, &post);
+        let mut total = 0.0f64;
+        for col in &msa {
+            let present: FxHashSet<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut res: FxHashMap<Node, u32> = FxHashMap::default();
+            for &(nn, pos) in col {
+                if let Some(seq) = hp.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        res.insert(nn, seq[pos]);
+                    }
+                }
+            }
+            let has_tp = present.iter().any(|nn| self.tp_node_set.contains(nn));
+            let has_x = present.iter().any(|nn| self.x_nodes.contains(nn));
+            if !has_x {
+                // x-absent: T′ column prob (m marginalises exactly by CK).  Cached by T′-content
+                // (candidate-invariant): the col-prob is a pure function of the T′-restricted content.
+                if has_tp {
+                    let key = self.tp_content_key(col, &res);
+                    let cached = self.col_prob_cache.borrow().get(&key).copied();
+                    let v = cached.unwrap_or_else(|| {
+                        let (nodes, lr) = self.tp_restrict(col, &res);
+                        let present_tp: FxHashSet<Node> = nodes.iter().copied().collect();
+                        let sroot = subtree_root(&present_tp, self.tp_root, &self.tp_dir);
+                        let v = column_log_prob_probspace(&self.tp_params, &self.tp_branch, &nodes, &lr, sroot, &mut tp_ps);
+                        self.col_prob_cache.borrow_mut().insert(key, v);
+                        v
+                    });
+                    total += v;
+                }
+            } else if !has_tp {
+                // pure x-insertion column.  Cached by x-content (candidate-invariant).
+                let key = self.x_content_key(col, &res);
+                let cached = self.x_col_prob_cache.borrow().get(&key).copied();
+                let v = cached.unwrap_or_else(|| {
+                    let v = self.get_x_col_prob(col, &res, x_ps.as_mut(), x_log.as_mut());
+                    self.x_col_prob_cache.borrow_mut().insert(key, v);
+                    v
+                });
+                total += v;
+            } else {
+                // both present: combine at m.  The x-subtree peel (clv_x) is cached by x-content, and the
+                // T′ up-down sweep by T′-content — both candidate-invariant, so each is paid ONCE across
+                // all N candidate edges instead of per edge (§18 fix 2).  Only the edge-specific v-slice
+                // read + the half-exp pull differ per candidate.
+                let xkey = self.x_content_key(col, &res);
+                let cached_clv = self.clv_x_cache.borrow().get(&xkey).cloned();
+                let clv_x = cached_clv.unwrap_or_else(|| {
+                    let v = self.peel_x(&res, col, x_log.as_mut());
+                    self.clv_x_cache.borrow_mut().insert(xkey, v.clone());
+                    v
+                });
+                let x_msg = pull_up_log(&self.logp_pendant, &clv_x, a);
+                let tkey = self.tp_content_key(col, &res);
+                if !self.up_down_cache.borrow().contains_key(&tkey) {
+                    let (nodes, lr) = self.tp_restrict(col, &res);
+                    updown_column_probspace_prob_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale, None);
+                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_prob.clone(), down_scale.clone(), restatp_prob.clone(), restatp_scale.clone()));
+                }
+                let vb = (v as usize) * a;
+                let (down_msg, rest_msg) = {
+                    let cache = self.up_down_cache.borrow();
+                    let (down_arr, down_sc, restatp_arr, restatp_sc) = cache.get(&tkey).unwrap();
+                    (
+                        pull_up_prob(&half, &down_arr[vb..vb + a], down_sc[v as usize], a),
+                        pull_up_prob(&half, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
+                    )
+                };
+                let mut terms = vec![0.0f64; a];
+                for s in 0..a {
+                    terms[s] = self.log_pi[s] + down_msg[s] + rest_msg[s] + x_msg[s];
+                }
+                total += log_sum_exp(&terms);
+            }
+        }
+        if total.is_finite() {
+            total
+        } else {
+            NEG_INF
+        }
+    }
+
+    /// Port of TS `makeCarriedCLVScorer.scoreExternalHPrime` (ts/carried-clv.ts:232-260): the reattach
+    /// WEIGHT substitution term `logSub(hp)` for an EXTERNALLY-supplied realigned history `hp` (x grafted
+    /// at split node `m` on edge (l,n)), scored via the SHARED T′ up-down peel at hp's OWN geometry.  This
+    /// is the runner's `substLogSubFast` (useFastLogSub) — the engine mirrors it (instead of the exact
+    /// full peel `log_sub_history_mix`) so the reattachMtm/pruneGraft weight `logLHPrime` is BIT-IDENTICAL
+    /// to runMCMC.  Reuses the same candidate-invariant caches as [`score_edge`]; DIFFERS from it in: the
+    /// split lengths are READ FROM `hp` (the (l,m)/(m,n)/(m,x) branches, NOT the midpoint ½ℓ / l_jx), so the
+    /// down/rest/pendant pulls use three SEPARATE exp matrices; and — matching TS — ALL THREE pulls use
+    /// `pull_up_log_via_prob` (the probspace pull), including x (score_edge used `pull_up_log` + the fixed
+    /// `logp_pendant`).
+    pub(crate) fn score_external_hprime(&self, hp: &History, m: Node, l: Node, n: Node) -> f64 {
+        let a = self.a;
+        let l_lm = hp.branch_length.get(&make_branch_key(l, m)).copied();
+        let l_mn = hp.branch_length.get(&make_branch_key(m, n)).copied();
+        let l_mx = hp.branch_length.get(&make_branch_key(m, self.x)).copied();
+        let (l_lm, l_mn, l_mx) = match (l_lm, l_mn, l_mx) {
+            (Some(a), Some(b), Some(c)) => (a, b, c),
+            _ => return NEG_INF,
+        };
+        // v = the T′-child (deeper) endpoint of edge (l,n) in T′ rooting: parentOf[l]==n ? l : n.
+        let v = if self.tp_parent.get(&l) == Some(&n) { l } else { n };
+        let down_len = if v == l { l_lm } else { l_mn }; // m-to-v distance (down.get(v) is v's inside)
+        let rest_len = if v == l { l_mn } else { l_lm }; // m-to-other distance (restAtP.get(v))
+        let half_down = mixture_logexp_blockdiag(&self.revs, down_len, self.block_a, a);
+        let half_rest = mixture_logexp_blockdiag(&self.revs, rest_len, self.block_a, a);
+        let x_pend = mixture_logexp_blockdiag(&self.revs, l_mx, self.block_a, a);
+
+        let n_tp = self.tp_params.n_nodes;
+        let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
+        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
+        // INC-O3b: rescaled prob (n·a) + per-node scale (n) for both directional messages.
+        let mut down_prob = vec![0.0f64; n_tp * a];
+        let mut down_scale = vec![0.0f64; n_tp];
+        let mut restatp_prob = vec![0.0f64; n_tp * a];
+        let mut restatp_scale = vec![0.0f64; n_tp];
+        let mut x_log = self
+            .x_params
+            .as_ref()
+            .map(|xp| crate::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
+        let mut x_ps = self
+            .x_params
+            .as_ref()
+            .map(|xp| FelsensteinProbspaceScratch::new(xp.n_nodes, a));
+
+        let root = canonical_root(&hp.tree);
+        let dir = directed_topology(&hp.tree, root);
+        let post = postorder(&hp.tree, root);
+        let msa = build_msa(hp, root, &dir, &post);
+        let mut total = 0.0f64;
+        for col in &msa {
+            let present: FxHashSet<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut res: FxHashMap<Node, u32> = FxHashMap::default();
+            for &(nn, pos) in col {
+                if let Some(seq) = hp.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        res.insert(nn, seq[pos]);
+                    }
+                }
+            }
+            let has_tp = present.iter().any(|nn| self.tp_node_set.contains(nn));
+            let has_x = present.iter().any(|nn| self.x_nodes.contains(nn));
+            if !has_x {
+                if has_tp {
+                    let key = self.tp_content_key(col, &res);
+                    let cached = self.col_prob_cache.borrow().get(&key).copied();
+                    let vv = cached.unwrap_or_else(|| {
+                        let (nodes, lr) = self.tp_restrict(col, &res);
+                        let present_tp: FxHashSet<Node> = nodes.iter().copied().collect();
+                        let sroot = subtree_root(&present_tp, self.tp_root, &self.tp_dir);
+                        let vv = column_log_prob_probspace(&self.tp_params, &self.tp_branch, &nodes, &lr, sroot, &mut tp_ps);
+                        self.col_prob_cache.borrow_mut().insert(key, vv);
+                        vv
+                    });
+                    total += vv;
+                }
+            } else if !has_tp {
+                let key = self.x_content_key(col, &res);
+                let cached = self.x_col_prob_cache.borrow().get(&key).copied();
+                let vv = cached.unwrap_or_else(|| {
+                    let vv = self.get_x_col_prob(col, &res, x_ps.as_mut(), x_log.as_mut());
+                    self.x_col_prob_cache.borrow_mut().insert(key, vv);
+                    vv
+                });
+                total += vv;
+            } else {
+                // both present: combine at m.  x-msg, down-msg, rest-msg ALL via the probspace pull
+                // (`pullUpLogViaProb`), matching TS scoreExternalHPrime (NOT score_edge's `pull_up_log` for x).
+                let xkey = self.x_content_key(col, &res);
+                let cached_clv = self.clv_x_cache.borrow().get(&xkey).cloned();
+                let clv_x = cached_clv.unwrap_or_else(|| {
+                    let vv = self.peel_x(&res, col, x_log.as_mut());
+                    self.clv_x_cache.borrow_mut().insert(xkey, vv.clone());
+                    vv
+                });
+                let x_msg = pull_up_log_via_prob(&x_pend, &clv_x, a);
+                let tkey = self.tp_content_key(col, &res);
+                if !self.up_down_cache.borrow().contains_key(&tkey) {
+                    let (nodes, lr) = self.tp_restrict(col, &res);
+                    updown_column_probspace_prob_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale, None);
+                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_prob.clone(), down_scale.clone(), restatp_prob.clone(), restatp_scale.clone()));
+                }
+                let vb = (v as usize) * a;
+                let (down_msg, rest_msg) = {
+                    let cache = self.up_down_cache.borrow();
+                    let (down_arr, down_sc, restatp_arr, restatp_sc) = cache.get(&tkey).unwrap();
+                    (
+                        pull_up_prob(&half_down, &down_arr[vb..vb + a], down_sc[v as usize], a),
+                        pull_up_prob(&half_rest, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
+                    )
+                };
+                let mut terms = vec![0.0f64; a];
+                for s in 0..a {
+                    terms[s] = self.log_pi[s] + down_msg[s] + rest_msg[s] + x_msg[s];
+                }
+                total += log_sum_exp(&terms);
+            }
+        }
+        if total.is_finite() {
+            total
+        } else {
+            NEG_INF
+        }
+    }
+
+    /// Restrict a column to the T′ node set: `(column_nodes, leaf_residues)`.
+    pub(crate) fn tp_restrict(&self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>) -> (Vec<Node>, Vec<(Node, u8)>) {
+        let mut nodes = Vec::new();
+        for &(nn, _) in col {
+            if self.tp_node_set.contains(&nn) {
+                nodes.push(nn);
+            }
+        }
+        let mut lr = Vec::new();
+        for (&nn, &s) in res {
+            if self.tp_node_set.contains(&nn) {
+                lr.push((nn, s as u8));
+            }
+        }
+        (nodes, lr)
+    }
+
+    pub(crate) fn get_x_col_prob(
+        &self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>,
+        x_ps: Option<&mut FelsensteinProbspaceScratch>,
+        x_log: Option<&mut crate::felsenstein::FelsensteinScratch>,
+    ) -> f64 {
+        match &self.x_params {
+            None => {
+                // leaf: combinePi(peelX) = logSumExp_s(logPi[s] + oneHot) = log π(obs).
+                let _ = x_ps; // unused on the leaf path
+                let clv = self.peel_x(res, col, x_log); // leaf peelX ignores the scratch
+                let mut terms = vec![0.0f64; self.a];
+                for s in 0..self.a {
+                    terms[s] = self.log_pi[s] + clv[s];
+                }
+                log_sum_exp(&terms)
+            }
+            Some(xp) => {
+                let xb = self.x_branch.as_ref().unwrap();
+                let xd = self.x_dir.as_ref().unwrap();
+                let xset = self.x_postorder_set.as_ref().unwrap();
+                let mut xnodes = Vec::new();
+                for &(nn, _) in col {
+                    if xset.contains(&nn) {
+                        xnodes.push(nn);
+                    }
+                }
+                let mut xlr = Vec::new();
+                for (&nn, &s) in res {
+                    if xset.contains(&nn) {
+                        xlr.push((nn, s as u8));
+                    }
+                }
+                let present_x: FxHashSet<Node> = xnodes.iter().copied().collect();
+                let sroot = subtree_root(&present_x, self.x, xd);
+                column_log_prob_probspace(xp, xb, &xnodes, &xlr, sroot, x_ps.expect("subtree x needs a probspace scratch"))
+            }
+        }
+    }
+}
+
+/// WASM/test entry: build the carried-CLV scorer for pruning `(j,x)` in the serialized
+/// history and return `scoreEdge(l,n)` (β-less carried substitution logSub).  Parity
+/// target: TS `makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`.
+pub fn engine_carried_clv_score_edge(
+    d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
+) -> f64 {
+    let base = History::from_data(d);
+    match CarriedClvScorer::new(&base, j, x, q, pi, MixtureCfg::trivial(), &ObsTable::default()) {
+        Some(scorer) => scorer.score_edge(l, n),
+        None => NEG_INF,
+    }
+}
+
+/// MIXTURE variant of the carried-CLV score_edge validation entry: score under a +Γ/+I rate mixture
+/// (`gamma_alpha`/`gamma_k`/`p_inv`).  Parity target: TS `makeCarriedCLVScorer(base,j,x,params)` with
+/// `params.sub` a BlockyRateMatrix (the +Γ/+I fold in `tkf92ParamsFromState`).  `p_inv≤0 ∧ gamma_k≤1`
+/// ⇒ trivial mix ⇒ byte-identical to `engine_carried_clv_score_edge`.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_carried_clv_score_edge_mix(
+    d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
+    p_inv: f64, gamma_alpha: f64, gamma_k: usize,
+) -> f64 {
+    let base = History::from_data(d);
+    let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k, t_sub: 1.0, t_indel: 1.0 };
+    match CarriedClvScorer::new(&base, j, x, q, pi, mix, &ObsTable::default()) {
+        Some(scorer) => scorer.score_edge(l, n),
+        None => NEG_INF,
+    }
+}

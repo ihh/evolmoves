@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-10-22)
+## Current state (last updated 2026-10-24)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 345 suites, ~5 min; the native-CLI closeout added ~6 `native-cli-*.test.ts` suites on top of the origin/main merge; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -92,6 +92,13 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust engine split into `rust/src/engine/` (2026-10-24)
+- The 28k-line `rust/src/engine.rs` is now a module directory (37 files, largest `state.rs` ≈5.2k =
+  `impl EngineState`). PURE code motion: private items widened to `pub(crate)`, every submodule does
+  `use crate::engine::*;`, `engine/mod.rs` glob re-exports ⇒ all `crate::engine::X` paths unchanged.
+  Verified: identical compiler warnings (cli/test/wasm features), clippy CI gate clean, 191 cargo tests green.
+  Older plans/findings citing `engine.rs:<line>` refer to the pre-split file — find items by name.
 
 ### Rust-port native-CLI closeout (CO-1..CO-9) — the native binary is a REAL, bit-identical CLI (2026-10-21)
 - A working native binary `rust/src/main.rs` (clap, 13 subcommands; build with **`cargo build --release
@@ -2565,6 +2572,10 @@ See `ts/__tests__/STAT_TESTS.md` for what's in the statistical suite and why.
 ts/                   TypeScript source
   __tests__/          Jest test files (mirror source file names)
     __data__/         Test data (LG matrix, Stockholm alignments, Newick trees)
+rust/src/             Rust port (WASM + native CLI); leaf kernels are flat files
+  engine/             the Rust ENGINE (was one 28k-line engine.rs): history, likelihood, indel, target,
+                      submodels/, timetree/, align/, topology/, state (EngineState dispatch), run — map in engine/mod.rs
+  main.rs             native `evolmoves` CLI (needs --features cli)
 doc/tex/main.tex      LaTeX specification of all algorithms and math
 doc/mathematica/      Mathematica notebooks for analytical calculations
 ```

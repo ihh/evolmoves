@@ -1,0 +1,2422 @@
+//! Mode-2 tree-prior densities: coalescent, Yule, growth, crBD, FBD (+SA toggle), BDSKY, BDSIR, PhyDyn, BDMM, EpiInf, MASCO, SEIR-PhyDyn.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// Convenience wrapper: [`derive_mode2_wire`] from a `HistoryData` (builds the Tree + branch-length map from
+/// `d.edges`/`d.branch_length`).  Shared by the native CLI (`main.rs`) and the wasm `engine_derive_mode2_wire`
+/// gate entry so both produce byte-identical Mode2Wire JSON.
+#[allow(clippy::too_many_arguments)]
+pub fn derive_mode2_wire_from_data(
+    d: &HistoryData,
+    leaf_dates: &[(Node, f64)],
+    strict: bool,
+    clock_mean: Option<f64>,
+    clock_sd: Option<f64>,
+    coalescent_ne: Option<f64>,
+    scale_bound: f64,
+    tree_prior_overlay: serde_json::Value,
+) -> Result<String, String> {
+    let tree: Tree = d.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+    let mut bl: FxHashMap<BranchKey, f64> = FxHashMap::default();
+    for &(a, b, l) in &d.branch_length {
+        bl.insert(make_branch_key(a, b), l);
+    }
+    derive_mode2_wire(&tree, &bl, leaf_dates, strict, clock_mean, clock_sd, coalescent_ne, scale_bound, tree_prior_overlay)
+}
+
+/// Port of `ts/tree-state.ts deriveBranchLengths`: `B_n = clockRate_n·(t_parent − t_n)`
+/// for every non-root node, keyed by the canonical parent-edge `BranchKey`. The parent
+/// orientation comes from the EXPLICIT `root` (NOT `canonical_root`).
+pub(crate) fn derive_branch_lengths_into(
+    node_times: &FxHashMap<Node, f64>,
+    clock_rates: &FxHashMap<BranchKey, f64>,
+    tree: &Tree,
+    root: Node,
+    out: &mut FxHashMap<BranchKey, f64>,
+) {
+    let dir = directed_topology(tree, root);
+    out.clear();
+    for &n in get_tree_nodes(tree).iter() {
+        if n == root {
+            continue;
+        }
+        let p = *dir.parent.get(&n).expect("deriveBranchLengths: non-root node has no parent");
+        let bk = make_branch_key(n, p);
+        let rate = *clock_rates.get(&bk).unwrap_or(&0.0);
+        let tp = *node_times.get(&p).unwrap_or(&0.0);
+        let tn = *node_times.get(&n).unwrap_or(&0.0);
+        out.insert(bk, rate * (tp - tn));
+    }
+}
+
+/// One merged-coalescent interval: `k` lineages coexist over `[a, b]`, width `w = b − a ≥ 0`.
+pub(crate) struct CoalIv {
+    pub(crate) k: i64,
+    pub(crate) a: f64,
+    pub(crate) b: f64,
+    pub(crate) w: f64,
+}
+
+/// Port of `ts/timetree/coalescent.ts coalescentIntervalList` — the heterochronous merged
+/// sampling+coalescence timeline as a per-interval list, in EXACT event order (bit-identity-
+/// critical). Leaf (degree ≤ 1) = sampling(+1), internal = coalescence(−1); sort by (age asc,
+/// then delta desc); `prev = events[0].age`; push `{k,a=prev,b=age,w}` only when `age > prev`;
+/// then `k += delta`, `prev = age`. Returns `(N leaves, internal ages ASCENDING, intervals)`.
+/// The SHARED backbone of the constant-Ne coalescent (`S = Σ C(k,2)·w`) AND the growth coalescent
+/// (`Σ C(k,2)·∫dt/Ne`) — both walk the SAME intervals in the SAME order, so the growth `g → 0`
+/// reduction is bit-identical to constant-Ne.
+pub(crate) fn coalescent_interval_list(
+    tree: &Tree,
+    node_times: &FxHashMap<Node, f64>,
+) -> (usize, Vec<f64>, Vec<CoalIv>) {
+    let mut n_leaves = 0usize;
+    let mut internal_ages: Vec<f64> = Vec::new();
+    let mut events: Vec<(f64, i32)> = Vec::new();
+    for &node in get_tree_nodes(tree).iter() {
+        let t = *node_times.get(&node).expect("coalescent: missing age for node");
+        if degree(node, tree) <= 1 {
+            n_leaves += 1;
+            events.push((t, 1)); // leaf = sampling
+        } else {
+            internal_ages.push(t);
+            events.push((t, -1)); // internal = coalescence
+        }
+    }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    // Stable sort (JS Array.sort is stable) by age asc, then delta desc (+1 before −1 at ties).
+    events.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1))
+    });
+    let mut intervals: Vec<CoalIv> = Vec::new();
+    let mut k: i64 = 0;
+    let mut prev = if events.is_empty() { 0.0 } else { events[0].0 };
+    for &(age, delta) in &events {
+        if age > prev {
+            intervals.push(CoalIv { k, a: prev, b: age, w: age - prev });
+        }
+        k += delta as i64;
+        prev = age;
+    }
+    (n_leaves, internal_ages, intervals)
+}
+
+/// Port of `coalescentIntervals`: `(N leaves, S = Σ_i C(k_i,2)·w_i)`. Delegates to
+/// `coalescent_interval_list` and sums `S` over the returned intervals in event order — the SAME
+/// `+= C(k,2)·w` sequence as the prior inline walk, so `S` is bit-identical (matching TS's own
+/// delegation refactor, which kept `S` Object.is-identical).
+pub(crate) fn coalescent_intervals(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, f64) {
+    let (n_leaves, _internal, intervals) = coalescent_interval_list(tree, node_times);
+    let mut s = 0.0f64;
+    for iv in &intervals {
+        let kk = iv.k as f64;
+        s += kk * (kk - 1.0) / 2.0 * iv.w; // C(k,2)·w
+    }
+    (n_leaves, s)
+}
+
+/// Port of `coalescentLogDensityFromS`: `−(N−1)·ln(Ne) − S/Ne`, `−∞` guards on Ne≤0 / S<0.
+pub(crate) fn coalescent_log_density(n: usize, ne: f64, s: f64) -> f64 {
+    if !(ne > 0.0) || !ne.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(s >= 0.0) || !s.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    -(n as f64 - 1.0) * ne.dln() - s / ne
+}
+
+/// Port of `neHyperLogPrior`: `1/Ne ~ Exp(rate)` (Jacobian 1/Ne²): `ln(rate) − rate/Ne − 2·ln(Ne)`.
+pub(crate) fn ne_hyper_log_prior(ne: f64, rate: f64) -> f64 {
+    if !(ne > 0.0) || !ne.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    rate.dln() - rate / ne - 2.0 * ne.dln()
+}
+
+/// Port of `ts/timetree/yule.ts yuleTreeStats`: N = #leaves (degree ≤ 1), treeLen = Σ_branches
+/// |t_i − t_j| summed in ASCENDING BranchKey order (ledger reproducibility — the f64 sum is
+/// order-dependent), rootAge = max node time.  A negative branch duration surfaces via the abs()
+/// (still ≥ 0); TS's NaN-guard is subsumed by `yule_log_density`'s finiteness checks.
+pub(crate) fn yule_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, f64, f64) {
+    let mut n = 0usize;
+    let mut root_age = 0.0f64;
+    // Leaf count + root age: membership/max only ⇒ enumeration order irrelevant.
+    for &node in get_tree_nodes(tree).iter() {
+        if degree(node, tree) <= 1 {
+            n += 1;
+        }
+        let t = *node_times.get(&node).expect("yule: missing age for node");
+        if t > root_age {
+            root_age = t;
+        }
+    }
+    // treeLen: ascending-BranchKey sum, matching TS `[...tree].sort((a,b)=>a−b)`.
+    let mut keys: Vec<BranchKey> = tree.iter().copied().collect();
+    keys.sort_unstable();
+    let mut tree_len = 0.0f64;
+    for bk in keys {
+        let (i, j) = parse_branch(bk);
+        let ti = *node_times.get(&i).expect("yule: missing age for node");
+        let tj = *node_times.get(&j).expect("yule: missing age for node");
+        tree_len += (ti - tj).abs();
+    }
+    (n, tree_len, root_age)
+}
+
+/// Port of `yuleLogDensity`: `(N−2)·ln(λ) − λ·treeLen` (data part, no hyperpriors).
+pub(crate) fn yule_log_density(n: usize, tree_len: f64, lambda: f64) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(tree_len >= 0.0) || !tree_len.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    (n as f64 - 2.0) * lambda.dln() - lambda * tree_len
+}
+
+/// Port of `rootAgeLogPrior`: `t_root ~ Exp(rate)` = `ln(rate) − rate·rootAge`.
+pub(crate) fn root_age_log_prior(root_age: f64, rate: f64) -> f64 {
+    if !(root_age >= 0.0) || !root_age.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    rate.dln() - rate * root_age
+}
+
+/// Port of `lambdaLogPrior`: `λ ~ Exp(rate)` = `ln(rate) − rate·λ`.
+pub(crate) fn yule_lambda_log_prior(lambda: f64, rate: f64) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    rate.dln() - rate * lambda
+}
+
+/// `|g|` below this uses the exact `g → 0` limit — port of `ts/timetree/growth-coalescent.ts G_EPS`.
+pub(crate) const GROWTH_G_EPS: f64 = 1e-8;
+
+/// Port of `expGrowthB`: `B(g) = Σ_i C(k_i,2)·(e^{g·b_i} − e^{g·a_i})/g` over the merged-coalescent
+/// intervals (the `1/Ne0` factor pulled out).  At `g = 0` (⇒ term = w_i), `B(0) = Σ C(k_i,2)·w_i = S`
+/// walked in the SAME order as `coalescent_intervals`'s S ⇒ the `g → 0` density is bit-identical.
+pub(crate) fn exp_growth_b(intervals: &[CoalIv], g: f64) -> f64 {
+    let mut b = 0.0f64;
+    let small_g = g.abs() < GROWTH_G_EPS;
+    for iv in intervals {
+        let kk = iv.k as f64;
+        let c_choose_2 = kk * (kk - 1.0) / 2.0;
+        let term = if small_g { iv.w } else { ((g * iv.b).dexp() - (g * iv.a).dexp()) / g };
+        b += c_choose_2 * term;
+    }
+    b
+}
+
+/// Port of `growthCoalescentExpLogDensity` (data part, no hyperpriors): `−B(g)/Ne0 − (N−1)·ln(Ne0)
+/// + g·Σ_j internalAge_j` (internal ages ASCENDING).  Terminal non-finite → −∞ clamp.
+pub(crate) fn growth_coalescent_exp_log_density(
+    intervals: &[CoalIv],
+    internal_ages_asc: &[f64],
+    n: usize,
+    ne0: f64,
+    g: f64,
+) -> f64 {
+    if !(ne0 > 0.0) || !ne0.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !g.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let b = exp_growth_b(intervals, g);
+    let mut sum_internal_ages = 0.0f64;
+    for &t in internal_ages_asc {
+        sum_internal_ages += t;
+    }
+    let lp = -b / ne0 - (n as f64 - 1.0) * ne0.dln() + g * sum_internal_ages;
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+/// Port of `growthRateLogPrior`: `g ~ Normal(0, σ_g)` = `−0.5·ln(2π·σ_g²) − g²/(2σ_g²)`.
+pub(crate) fn growth_rate_log_prior(g: f64, sigma_g: f64) -> f64 {
+    if !g.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    -0.5 * (2.0 * std::f64::consts::PI * sigma_g * sigma_g).dln() - (g * g) / (2.0 * sigma_g * sigma_g)
+}
+
+/// Port of `logisticIntervalIntegral` (`∫_a^b dt/Ne`, `Ne(t) = K/(1 + q·e^{−g·t})`, `q = (K−N0)/N0`)
+/// in the numerically-STABLE `expm1` form: `|g| < G_EPS → (b−a)/N0`; else
+/// `(1/K)·[dTau − q·e^{−g·a}·expm1(−g·dTau)/g]`, `dTau = b − a`.  det-math throughout.
+pub(crate) fn logistic_interval_integral(a: f64, b: f64, n0: f64, k: f64, g: f64) -> f64 {
+    if g.abs() < GROWTH_G_EPS {
+        return (b - a) / n0;
+    }
+    let q = (k - n0) / n0;
+    let d_tau = b - a;
+    (1.0 / k) * (d_tau - q * (-g * a).dexp() * (-g * d_tau).dexp_m1() / g)
+}
+
+/// Port of `growthCoalescentLogisticLogDensity` (data part, no hyperpriors):
+/// `−Σ_i C(k_i,2)·logisticIntervalIntegral(a_i,b_i,N0,K,g) − Σ_j ln Ne(age_j)`, `Ne(age) =
+/// K/(1 + q·e^{−g·age})`, `q = (K−N0)/N0`.  Guards N0>0, K>0, finite g, denom>0, NeAge>0; terminal −∞ clamp.
+pub(crate) fn growth_coalescent_logistic_log_density(
+    intervals: &[CoalIv],
+    internal_ages_asc: &[f64],
+    n0: f64,
+    k: f64,
+    g: f64,
+) -> f64 {
+    if !(n0 > 0.0) || !n0.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(k > 0.0) || !k.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !g.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let q = (k - n0) / n0;
+    let mut lp = 0.0f64;
+    for iv in intervals {
+        let kk = iv.k as f64;
+        lp -= kk * (kk - 1.0) / 2.0 * logistic_interval_integral(iv.a, iv.b, n0, k, g);
+    }
+    for &age in internal_ages_asc {
+        let denom = 1.0 + q * (-g * age).dexp();
+        if !(denom > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        let ne_age = k / denom;
+        if !(ne_age > 0.0) || !ne_age.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= ne_age.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+/// Port of `bdDenominator`: `D(t) = ρλ − ((1−ρ)λ + μ)·e^{−r·t}`, `r = λ − μ` (= `λ − μ e^{−rt}` at ρ=1).
+pub(crate) fn bd_denominator(age: f64, lambda: f64, mu: f64, rho: f64) -> f64 {
+    let r = lambda - mu;
+    let lam_d = rho * lambda;
+    let mu_d = (1.0 - rho) * lambda + mu;
+    lam_d - mu_d * (-r * age).dexp()
+}
+
+/// Port of `bdP0`: `p_0(t) = μ·(1 − e^{−r·t}) / D(t)` (extinction/non-sampling by the present).
+pub(crate) fn bd_p0(age: f64, lambda: f64, mu: f64, rho: f64) -> f64 {
+    let r = lambda - mu;
+    (mu * (1.0 - (-r * age).dexp())) / bd_denominator(age, lambda, mu, rho)
+}
+
+/// Port of `bdLogP1`: `2·ln(r) − r·t − 2·ln(D(t))`; −∞ on r≤0 or a non-positive/non-finite denominator.
+pub(crate) fn bd_log_p1(age: f64, lambda: f64, mu: f64, rho: f64) -> f64 {
+    let r = lambda - mu;
+    if !(r > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let den = bd_denominator(age, lambda, mu, rho);
+    if !(den > 0.0) || !den.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    2.0 * r.dln() - r * age - 2.0 * den.dln()
+}
+
+/// Port of `birthDeathLogDensity` (`\eqref{eq:bddensity}`, no hyperpriors): `N·ln ρ + (N−1)·ln λ +
+/// Σ_j bdLogP1(t_j) + bdLogP1(rootAge) [− 2·ln(1 − p_0(rootAge)) if conditioning on survival]`.
+pub(crate) fn birth_death_log_density(
+    internal_ages_asc: &[f64],
+    n: usize,
+    lambda: f64,
+    mu: f64,
+    rho: f64,
+    condition_on_survival: bool,
+) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(mu >= 0.0) || !(mu < lambda) || !mu.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho > 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    let mut lp = (n as f64) * rho.dln() + (n as f64 - 1.0) * lambda.dln();
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp += bd_log_p1(t, lambda, mu, rho);
+    }
+    lp += bd_log_p1(root_age, lambda, mu, rho); // the root's extra factor (the "2·" on t_1)
+    if condition_on_survival {
+        let one_minus_p0 = 1.0 - bd_p0(root_age, lambda, mu, rho);
+        if !(one_minus_p0 > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp -= 2.0 * one_minus_p0.dln();
+    }
+    lp
+}
+
+/// Port of `lambdaMuFromDiversificationTurnover`: `(d, ε) → (λ = d/(1−ε), μ = εd/(1−ε))`.
+pub(crate) fn lambda_mu_from_diversification_turnover(d: f64, eps: f64) -> (f64, f64) {
+    (d / (1.0 - eps), (eps * d) / (1.0 - eps))
+}
+
+/// A tip with age ≤ this is EXTANT (age 0, ρ-sampled); above it is SERIAL (dated) — port of
+/// `ts/timetree/fbd.ts EXTANT_AGE_TOL`.
+pub(crate) const FBD_EXTANT_AGE_TOL: f64 = 1e-9;
+
+/// Port of `fbdC1C2`: `c1 = √((λ−μ−ψ)² + 4λψ)`, `c2 = −(λ−μ−2λρ−ψ)/c1`.
+pub(crate) fn fbd_c1_c2(lambda: f64, mu: f64, psi: f64, rho: f64) -> (f64, f64) {
+    let c1 = ((lambda - mu - psi) * (lambda - mu - psi) + 4.0 * lambda * psi).sqrt();
+    let c2 = -(lambda - mu - 2.0 * lambda * rho - psi) / c1;
+    (c1, c2)
+}
+
+/// Port of `fbdE`: `E(τ)` = no-sampled-descendant probability (`E(0)=1−ρ`).
+pub(crate) fn fbd_e(age: f64, lambda: f64, mu: f64, psi: f64, rho: f64) -> f64 {
+    let (c1, c2) = fbd_c1_c2(lambda, mu, psi, rho);
+    let e = (-c1 * age).dexp();
+    let num = e * (1.0 - c2) - (1.0 + c2);
+    let den = e * (1.0 - c2) + (1.0 + c2);
+    ((lambda + mu + psi) + c1 * (num / den)) / (2.0 * lambda)
+}
+
+/// Port of `fbdLogQ`: `ln 4 − c1·τ − 2·ln D(τ)`, `D(τ) = e^{−c1τ}(1−c2)+(1+c2)`; −∞ on c1≤0 or D≤0.
+pub(crate) fn fbd_log_q(age: f64, lambda: f64, mu: f64, psi: f64, rho: f64) -> f64 {
+    let (c1, c2) = fbd_c1_c2(lambda, mu, psi, rho);
+    if !(c1 > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let den = (-c1 * age).dexp() * (1.0 - c2) + (1.0 + c2);
+    if !(den > 0.0) || !den.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    (4.0f64).dln() - c1 * age - 2.0 * den.dln()
+}
+
+/// Port of `fbdLogDensity` (`\eqref{eq:fbddensity}`, removal r=1, no hyperpriors): `[nExtant·lnρ] +
+/// (N−1)·lnλ + [nSerial·lnψ] + Σ_j fbdLogQ(t_j) + fbdLogQ(rootAge) − Σ_k fbdLogQ(y_k) [− ln(1−E(rootAge))]`.
+pub(crate) fn fbd_log_density(
+    internal_ages_asc: &[f64],
+    serial_tip_ages: &[f64],
+    n_extant: usize,
+    lambda: f64,
+    mu: f64,
+    psi: f64,
+    rho: f64,
+    condition_on_sampling: bool,
+) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(mu >= 0.0) || !mu.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(psi >= 0.0) || !psi.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho > 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n = n_extant + n_serial;
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    let mut lp = (if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 })
+        + (n as f64 - 1.0) * lambda.dln()
+        + (if n_serial > 0 { n_serial as f64 * psi.dln() } else { 0.0 });
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(t, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        lp += lq;
+    }
+    lp += fbd_log_q(root_age, lambda, mu, psi, rho); // the origin's extra q(t_root)
+    for &y in serial_tip_ages {
+        if !(y > 0.0) || !y.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(y, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        lp -= lq;
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - fbd_e(root_age, lambda, mu, psi, rho);
+        if !(one_minus_e > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    lp
+}
+
+/// Port of `fbdTreeStats`: tips (degree ≤ 1) split EXTANT (age ≤ tol) / SERIAL (age > tol);
+/// internal ages ascending; rootAge = last.  Returns (nExtant, serialTipAges, internalAgesAsc).
+pub(crate) fn fbd_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, Vec<f64>, Vec<f64>) {
+    let mut internal_ages: Vec<f64> = Vec::new();
+    let mut serial_tip_ages: Vec<f64> = Vec::new();
+    let mut n_extant = 0usize;
+    // serial_tip_ages is summed UNSORTED in fbd_log_density, so it must be built in the SAME node
+    // order TS uses — ASCENDING node-id (TS GetTreeNodes sorts), NOT get_tree_nodes hash order
+    // (else the Σ log q(y) sum diverges by f64 association).  n_extant + the age-sorted internal_ages
+    // are order-independent, but the node iteration is canonicalised once for the serial tips.
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    for &node in &nodes {
+        let t = *node_times.get(&node).expect("fbd: missing age for node");
+        if degree(node, tree) <= 1 {
+            if t <= FBD_EXTANT_AGE_TOL {
+                n_extant += 1;
+            } else {
+                serial_tip_ages.push(t);
+            }
+        } else {
+            internal_ages.push(t);
+        }
+    }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    (n_extant, serial_tip_ages, internal_ages)
+}
+
+/// Inc 18: port of `fbdLogDensitySA` (Gavryushkina 2014 removal-prob r<1, \secref{fbdsa}).  A serial sample
+/// is removed on sampling with prob `r`, else continues as a DEGREE-2 sampled ancestor.  Differences from
+/// `fbd_log_density`: (i) NO `n_serial·ln(ψ)` prefactor — ψ folds into each per-fossil weight; (ii) a serial
+/// tip at age z weights `ψ(r + (1−r)·E(z))`; (iii) a sampled ancestor at age a weights `ψ(1−r)` (a per-SA
+/// LOOP add of `ln(saWeight)`, NOT `n_sa·ln(saWeight)` — f64-association-matched to TS).  SAs are NOT tips:
+/// `N = n_extant + n_serial`.  At r=1 with zero SAs this equals `fbd_log_density` only to ~1e-14 (the ψ
+/// association differs) — so the DISPATCH must route r≥1 through `fbd_log_density`, NOT here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fbd_log_density_sa(
+    internal_ages_asc: &[f64],
+    serial_tip_ages: &[f64],
+    sampled_ancestor_ages: &[f64],
+    n_extant: usize,
+    lambda: f64,
+    mu: f64,
+    psi: f64,
+    rho: f64,
+    removal_prob: f64,
+    condition_on_sampling: bool,
+) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(mu >= 0.0) || !mu.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(psi >= 0.0) || !psi.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho > 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(removal_prob >= 0.0) || !(removal_prob <= 1.0) || !removal_prob.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n_sa = sampled_ancestor_ages.len();
+    let n = n_extant + n_serial; // SAs are NOT tips
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    // NO n_serial·ln(ψ) prefactor — ψ moves into the per-fossil weights below.
+    let mut lp = (if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 }) + (n as f64 - 1.0) * lambda.dln();
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(t, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        lp += lq;
+    }
+    lp += fbd_log_q(root_age, lambda, mu, psi, rho);
+    for &z in serial_tip_ages {
+        if !(z > 0.0) || !z.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(z, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        // weight = ψ·(r + (1−r)·E(z)) — removal OR non-removal-then-no-sampled-descendant.
+        let weight = psi * (removal_prob + (1.0 - removal_prob) * fbd_e(z, lambda, mu, psi, rho));
+        if !(weight > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp += weight.dln() - lq;
+    }
+    if n_sa > 0 {
+        let sa_weight = psi * (1.0 - removal_prob); // r=1 ⇒ 0 ⇒ any SA gives −∞
+        if !(sa_weight > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        for &a in sampled_ancestor_ages {
+            if !(a > 0.0) || !a.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            lp += sa_weight.dln(); // per-SA add (NOT n_sa·ln — f64 association)
+        }
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - fbd_e(root_age, lambda, mu, psi, rho);
+        if !(one_minus_e > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    lp
+}
+
+/// Inc 18: port of `fbdTreeStatsSA` — classify by SA-MEMBERSHIP first (the `fbd.sampledAncestors` node-set),
+/// then degree.  A degree-2 node in `sa_set` is a sampled ancestor; a degree-2 node NOT in `sa_set` (the
+/// degree-2 root) stays a branching node.  Ascending node-id iteration (serial_tip_ages + sampled_ancestor_ages
+/// are summed UNSORTED in fbd_log_density_sa ⇒ order-sensitive).  Returns (nExtant, serialTipAges,
+/// sampledAncestorAges, internalAgesAsc); N counts tips only (extant+serial), SAs excluded.
+pub(crate) fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, sa_set: &FxHashSet<Node>) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut internal_ages: Vec<f64> = Vec::new();
+    let mut serial_tip_ages: Vec<f64> = Vec::new();
+    let mut sampled_ancestor_ages: Vec<f64> = Vec::new();
+    let mut n_extant = 0usize;
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    for &node in &nodes {
+        let t = *node_times.get(&node).expect("fbd-sa: missing age for node");
+        if sa_set.contains(&node) {
+            sampled_ancestor_ages.push(t);
+        } else if degree(node, tree) <= 1 {
+            if t <= FBD_EXTANT_AGE_TOL {
+                n_extant += 1;
+            } else {
+                serial_tip_ages.push(t);
+            }
+        } else {
+            internal_ages.push(t);
+        }
+    }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    (n_extant, serial_tip_ages, sampled_ancestor_ages, internal_ages)
+}
+
+/// Inc 18: the reversible-jump FBD sampled-ancestor toggle (MT=56; port of `SampledAncestorToggleOperator`).
+/// Flips ONE serial sample between a degree-1 terminal fossil and a degree-2 sampled ancestor.  RNG order
+/// (matching TS + the runner): [fossil-pick (1, ONLY if fossils nonempty)] → [t_p (1, sa→leaf ONLY, after
+/// all guards)] → [accept (1, ALWAYS)].  op_log_hr: leaf→SA = −ln(tg−tf); sa→leaf = +ln(tg−tf).  Accept =
+/// op_log_hr + (newLL − curLL) + (newPrior − curPrior); newLL is the FULL likelihood (the toggle changes
+/// topology + branch lengths + adds/removes a degree-2 observed node).  On accept swaps in the proposed
+/// history + m2 (node_times ±p, clock_rates ±edges@1.0, sampled_ancestors ±f); on reject restores BL.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
+    q: &[f64], pi: &[f64], _lambda: f64, _mu: f64, _r_frag: f64, sub: SubModel,
+    site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, partition: Option<&PartitionResident>, cmixture: Option<&CMixtureResident>, indel_factor: &IndelFactor,
+    caps: CapCfg, table: &ObsTable, param_prior_const: f64, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>, beta_power: f64) -> (u8, f64, bool) {
+    const MT: u8 = 56;
+    let bp = beta_power; // F4.4 betaPower exponent (FBD-SA toggle is a term-op ⇒ TS β-scales its accept delta)
+    let root = m2.root;
+    // Enumerate fossils = SAs ∪ serial-tips (degree≤1, age>tol), ASCENDING node-id (the pick is rng-indexed).
+    let mut nodes: Vec<Node> = get_tree_nodes(&history.tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut fossils: Vec<Node> = Vec::new();
+    for &n in &nodes {
+        if m2.sampled_ancestors.contains(&n) {
+            fossils.push(n);
+        } else if degree(n, &history.tree) <= 1 && *m2.node_times.get(&n).unwrap() > FBD_EXTANT_AGE_TOL {
+            fossils.push(n);
+        }
+    }
+    if fossils.is_empty() {
+        let _ = rng.random(); // accept draw ALWAYS consumed (self-reject, 0 propose draws)
+        return (MT, NEG_INF, false);
+    }
+    // DRAW 1: fossil pick (randInt = min(len-1, floor(rng·len))).
+    let f = fossils[((rng.random() * fossils.len() as f64).floor() as usize).min(fossils.len() - 1)];
+    let dir = directed_topology(&history.tree, root);
+    let is_sa = m2.sampled_ancestors.contains(&f);
+
+    // Build the proposal (tree + pairwise + seq_len surgery) + m2_new + op_log_hr.  None ⇒ a guard rejected.
+    let built: Option<(History, Mode2State, f64)> = if !is_sa {
+        // leaf→SA: delete the parent branching node p; f becomes a degree-2 SA.  0 further draws.
+        let p = match dir.parent.get(&f) { Some(&p) => p, None => { return reject_sa(MT, rng); } };
+        let g = match dir.parent.get(&p) { Some(&g) => g, None => { return reject_sa(MT, rng); } };
+        let neigh = neighbours_of(p, &history.tree);
+        let others: Vec<Node> = neigh.into_iter().filter(|&n| n != g && n != f).collect();
+        if others.len() != 1 { return reject_sa(MT, rng); }
+        let c = others[0];
+        let tf = *m2.node_times.get(&f).unwrap();
+        let tg = *m2.node_times.get(&g).unwrap();
+        let tc = *m2.node_times.get(&c).unwrap();
+        if !(tf > tc) || !(tg > tf) { return reject_sa(MT, rng); }
+        let mut hp = history.clone();
+        hp.tree.remove(&make_branch_key(g, p));
+        hp.tree.remove(&make_branch_key(p, f));
+        hp.tree.remove(&make_branch_key(p, c));
+        hp.tree.insert(make_branch_key(g, f));
+        hp.tree.insert(make_branch_key(f, c));
+        // Alignment surgery (compose through p, then drop p): a_gf = a_gp∘a_pf; a_fc = (a_pf)^T∘a_pc.
+        if history.pairwise.contains_key(&make_branch_key(g, p)) {
+            let a_gp = oriented_pairs(history, make_branch_key(g, p), g);
+            let a_pf = oriented_pairs(history, make_branch_key(p, f), p);
+            let a_pc = oriented_pairs(history, make_branch_key(p, c), p);
+            let a_gf = compose_pairwise(&a_gp, &a_pf);
+            let a_fc = compose_pairwise(&transpose_pairs(&a_pf), &a_pc);
+            hp.pairwise.remove(&make_branch_key(g, p));
+            hp.pairwise.remove(&make_branch_key(p, f));
+            hp.pairwise.remove(&make_branch_key(p, c));
+            hp.pairwise.insert(make_branch_key(g, f), canon_pairs(g, f, a_gf));
+            hp.pairwise.insert(make_branch_key(f, c), canon_pairs(f, c, a_fc));
+            hp.seq_len.remove(&p);
+        }
+        let mut m2n = m2.clone();
+        m2n.node_times.remove(&p);
+        m2n.sampled_ancestors.insert(f);
+        m2n.clock_rates.remove(&make_branch_key(g, p));
+        m2n.clock_rates.remove(&make_branch_key(p, f));
+        m2n.clock_rates.remove(&make_branch_key(p, c));
+        m2n.clock_rates.entry(make_branch_key(g, f)).or_insert(1.0);
+        m2n.clock_rates.entry(make_branch_key(f, c)).or_insert(1.0);
+        Some((hp, m2n, -(tg - tf).dln()))
+    } else {
+        // sa→leaf: reinsert a fresh branching node p on the g→c edge; f becomes a degree-1 leaf.  1 draw (t_p).
+        let g = match dir.parent.get(&f) { Some(&g) => g, None => { return reject_sa(MT, rng); } };
+        let neigh = neighbours_of(f, &history.tree);
+        let others: Vec<Node> = neigh.into_iter().filter(|&n| n != g).collect();
+        if others.len() != 1 { return reject_sa(MT, rng); }
+        let c = others[0];
+        let tf = *m2.node_times.get(&f).unwrap();
+        let tg = *m2.node_times.get(&g).unwrap();
+        if !(tg > tf) { return reject_sa(MT, rng); }
+        let width = tg - tf;
+        let tp = tf + rng.random() * width; // DRAW 2 (t_p ~ Uniform(tf, tg)) — ONLY here, after all guards
+        // fresh id = max endpoint over ALL branch keys + 1.
+        let mut max_node = 0u32;
+        for &bk in &history.tree {
+            let (lo, hi) = parse_branch(bk);
+            max_node = max_node.max(lo).max(hi);
+        }
+        let p = max_node + 1;
+        let mut hp = history.clone();
+        hp.tree.remove(&make_branch_key(g, f));
+        hp.tree.remove(&make_branch_key(f, c));
+        hp.tree.insert(make_branch_key(g, p));
+        hp.tree.insert(make_branch_key(p, f));
+        hp.tree.insert(make_branch_key(p, c));
+        // Alignment: reinsert p as a COPY of f — a_gp=a_gf, a_pf=identity(L_f), a_pc=a_fc.
+        if history.pairwise.contains_key(&make_branch_key(g, f)) {
+            let a_gf = oriented_pairs(history, make_branch_key(g, f), g);
+            let a_fc = oriented_pairs(history, make_branch_key(f, c), f);
+            let l_f = *history.seq_len.get(&f).unwrap();
+            let ident: Vec<[usize; 2]> = (0..l_f).map(|i| [i, i]).collect();
+            hp.pairwise.remove(&make_branch_key(g, f));
+            hp.pairwise.remove(&make_branch_key(f, c));
+            hp.pairwise.insert(make_branch_key(g, p), canon_pairs(g, p, a_gf));
+            hp.pairwise.insert(make_branch_key(p, f), canon_pairs(p, f, ident));
+            hp.pairwise.insert(make_branch_key(p, c), canon_pairs(p, c, a_fc));
+            hp.seq_len.insert(p, l_f);
+        }
+        let mut m2n = m2.clone();
+        m2n.node_times.insert(p, tp);
+        m2n.sampled_ancestors.remove(&f);
+        m2n.clock_rates.remove(&make_branch_key(g, f));
+        m2n.clock_rates.remove(&make_branch_key(f, c));
+        m2n.clock_rates.entry(make_branch_key(g, p)).or_insert(1.0);
+        m2n.clock_rates.entry(make_branch_key(p, f)).or_insert(1.0);
+        m2n.clock_rates.entry(make_branch_key(p, c)).or_insert(1.0);
+        Some((hp, m2n, width.dln()))
+    };
+
+    let (mut hp, m2n, op_log_hr) = built.unwrap();
+    derive_branch_lengths_into(&m2n.node_times, &m2n.clock_rates, &hp.tree, root, &mut hp.branch_length);
+    // bl-prior FRESH: cur on the base `history` (pre-toggle bl), new on the proposed `hp` (derived bl) —
+    // the SA toggle changes derived lengths, so a baked pre-move bl-prior would be stale (task #83).
+    let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), m2, &history.tree);
+    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(&hp, bl_rate), &m2n, &hp.tree);
+    // new_ll of the proposed (toggled) history: the ACTIVE substitution factor (sub_factor_core — an OVERRIDE
+    // owner's SubFactor:: variant, NOT Folded{base q}; #86/#89A) + the resident indel_factor (ConstantZero for
+    // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner
+    // (gy94/gtr/raser/mutsel, q folded) + base TKF92 indel this is byte-identical to the old Folded{q}+Rates.
+    let new_ll = engine_likelihood(&hp, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, None, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+    let accept_draw = rng.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
+    if accepted {
+        *history = hp;
+        *m2 = m2n;
+        *cur_ll = new_ll;
+    }
+    (MT, log_accept, accepted)
+}
+
+/// SA-toggle guard-reject: the fossil-pick draw was already consumed; consume the accept draw + reject.
+pub(crate) fn reject_sa(mt: u8, rng: &mut MersenneTwister) -> (u8, f64, bool) {
+    let _ = rng.random(); // accept draw ALWAYS consumed
+    (mt, NEG_INF, false)
+}
+
+/// Store an `anc→desc` pairwise alignment under the CANONICAL branch key (lo→hi): transpose iff `anc > desc`.
+pub(crate) fn canon_pairs(anc: Node, desc: Node, pairs: Vec<[usize; 2]>) -> Vec<[usize; 2]> {
+    if anc < desc { pairs } else { transpose_pairs(&pairs) }
+}
+
+// ── BDSKY (birth-death skyline, ts/timetree/bdsky.ts, \secref{bdsky}) — piecewise-constant per-interval
+//    R_e; the FBD is the L=1 corner but the density is a SEPARATE port (ρ≥0 default 0; interleaved sum
+//    association ⇒ only ~1e-10 to fbd_log_density, NOT bit-identical). ──
+
+/// Port of `lambdaMuPsiFromReDeltaS`: λ=Re·δ, ψ=s·δ, μ=δ(1−s).  Exact TS op order.
+pub(crate) fn lambda_mu_psi_from_re_delta_s(re: f64, delta: f64, s: f64) -> (f64, f64, f64) {
+    let lambda = re * delta;
+    let psi = s * delta;
+    let mu = delta * (1.0 - s);
+    (lambda, mu, psi)
+}
+
+/// Port of `intervalOf`: LOW-CLOSED — an age AT a boundary belongs to the UPPER (older) interval.
+/// Returns i ∈ [0, change_times_asc.len()] = [0, L−1].
+pub(crate) fn bdsky_interval_of(age: f64, change_times_asc: &[f64]) -> usize {
+    let mut i = 0usize;
+    while i < change_times_asc.len() && age >= change_times_asc[i] {
+        i += 1;
+    }
+    i
+}
+
+/// Port of `equidistantChangeTimes`: `[j·rootAge/L for j in 1..L]`, length L−1, ascending.  MULTIPLY
+/// then DIVIDE (`(j*rootAge)/L`, NOT `j*(rootAge/L)`).
+pub(crate) fn equidistant_change_times(root_age: f64, l: usize) -> Vec<f64> {
+    let mut ct = Vec::with_capacity(l.saturating_sub(1));
+    for j in 1..l {
+        ct.push((j as f64 * root_age) / l as f64);
+    }
+    ct
+}
+
+/// Precomputed per-interval BDSKY cache: c1/c2 (c2 fixed by CONTINUITY of E across boundaries, NOT the
+/// FBD closed form) + cumLogQ at the young edge.  `alpha[i]` = young-edge age (alpha[0]=0).
+pub(crate) struct BdskyCache {
+    pub(crate) alpha: Vec<f64>,
+    pub(crate) c1: Vec<f64>,
+    pub(crate) c2: Vec<f64>,
+    pub(crate) cum_log_q: Vec<f64>,
+    pub(crate) lambda: Vec<f64>,
+    pub(crate) mu: Vec<f64>,
+    pub(crate) psi: Vec<f64>,
+    pub(crate) change_times_asc: Vec<f64>,
+}
+
+/// Port of `buildBdskyCache`: present→past E-flow, c2 by continuity, cumLogQ accumulated young→old.
+/// None on any degenerate/critical interval (⇒ caller returns −∞).  c1 uses PLAIN sqrt (NOT det-math).
+pub(crate) fn build_bdsky_cache(change_times_asc: &[f64], lambda: &[f64], mu: &[f64], psi: &[f64], rho: f64) -> Option<BdskyCache> {
+    let l = lambda.len();
+    if l == 0 || change_times_asc.len() != l - 1 {
+        return None; // change_times must have length L−1
+    }
+    let mut alpha = vec![0.0f64; l];
+    for i in 1..l {
+        alpha[i] = change_times_asc[i - 1];
+    }
+    let mut c1 = vec![0.0f64; l];
+    let mut c2 = vec![0.0f64; l];
+    let mut cum_log_q = vec![0.0f64; l];
+    cum_log_q[0] = 0.0;
+    let mut e_young = 1.0 - rho; // E(α_0=0) = 1−ρ
+    for i in 0..l {
+        let lam = lambda[i];
+        let m = mu[i];
+        let ps = psi[i];
+        let sum = lam + m + ps;
+        let cc1 = ((lam - m - ps) * (lam - m - ps) + 4.0 * lam * ps).sqrt();
+        if !(cc1 > 0.0) || !cc1.is_finite() {
+            return None;
+        }
+        let cc2 = (sum - 2.0 * lam * e_young) / cc1;
+        if !cc2.is_finite() {
+            return None;
+        }
+        c1[i] = cc1;
+        c2[i] = cc2;
+        if i < l - 1 {
+            let w = alpha[i + 1] - alpha[i];
+            if !(w >= 0.0) || !w.is_finite() {
+                return None;
+            }
+            let e = (-cc1 * w).dexp();
+            let dw = e * (1.0 - cc2) + (1.0 + cc2);
+            if !(dw > 0.0) || !dw.is_finite() {
+                return None;
+            }
+            let e_old = (sum + cc1 * ((e * (1.0 - cc2) - (1.0 + cc2)) / dw)) / (2.0 * lam);
+            cum_log_q[i + 1] = cum_log_q[i] + ((4.0f64).dln() - cc1 * w - 2.0 * dw.dln());
+            e_young = e_old; // boundary match E(α_{i+1}) = E_i(α_{i+1})
+        }
+    }
+    Some(BdskyCache {
+        alpha,
+        c1,
+        c2,
+        cum_log_q,
+        lambda: lambda.to_vec(),
+        mu: mu.to_vec(),
+        psi: psi.to_vec(),
+        change_times_asc: change_times_asc.to_vec(),
+    })
+}
+
+/// Port of `bdskyEfromCache`: E(age).  Returns NaN on a non-positive denominator (caller maps to −∞).
+pub(crate) fn bdsky_e_from_cache(cache: &BdskyCache, age: f64) -> f64 {
+    let i = bdsky_interval_of(age, &cache.change_times_asc);
+    let c1 = cache.c1[i];
+    let c2 = cache.c2[i];
+    let sum = cache.lambda[i] + cache.mu[i] + cache.psi[i];
+    let tau = age - cache.alpha[i];
+    let e = (-c1 * tau).dexp();
+    let d = e * (1.0 - c2) + (1.0 + c2);
+    if !(d > 0.0) || !d.is_finite() {
+        return f64::NAN;
+    }
+    (sum + c1 * ((e * (1.0 - c2) - (1.0 + c2)) / d)) / (2.0 * cache.lambda[i])
+}
+
+/// Port of `bdskyLogQfromCache`: logQ(age).  Returns NaN on a non-positive denominator (⇒ −∞).
+pub(crate) fn bdsky_log_q_from_cache(cache: &BdskyCache, age: f64) -> f64 {
+    let i = bdsky_interval_of(age, &cache.change_times_asc);
+    let c1 = cache.c1[i];
+    let c2 = cache.c2[i];
+    let tau = age - cache.alpha[i];
+    let d = (-c1 * tau).dexp() * (1.0 - c2) + (1.0 + c2);
+    if !(d > 0.0) || !d.is_finite() {
+        return f64::NAN;
+    }
+    cache.cum_log_q[i] + ((4.0f64).dln() - c1 * tau - 2.0 * d.dln())
+}
+
+/// Port of `bdskyLogDensity` (`\eqref{eq:bdskydensity}`).  INTERLEAVED rate/logQ sums (per-event
+/// intervalOf lookup) — do NOT refactor into product terms (would break 0.00e+0 vs TS).  ρ default 0.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bdsky_log_density(
+    change_times_asc: &[f64],
+    lambda: &[f64],
+    mu: &[f64],
+    psi: &[f64],
+    rho: f64,
+    internal_ages_asc: &[f64],
+    serial_tip_ages: &[f64],
+    n_extant: usize,
+    condition_on_sampling: bool,
+) -> f64 {
+    let l = lambda.len();
+    if !(rho >= 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if mu.len() != l || psi.len() != l {
+        return f64::NEG_INFINITY;
+    }
+    if l == 0 || change_times_asc.len() != l - 1 {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n = n_extant + n_serial;
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    if rho == 0.0 && n_extant > 0 {
+        return f64::NEG_INFINITY;
+    }
+    for i in 0..l {
+        if !(lambda[i] > 0.0) || !lambda[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if !(mu[i] >= 0.0) || !mu[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if !(psi[i] >= 0.0) || !psi[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    let cache = match build_bdsky_cache(change_times_asc, lambda, mu, psi, rho) {
+        Some(c) => c,
+        None => return f64::NEG_INFINITY,
+    };
+    let root_age = internal_ages_asc[n_internal - 1];
+    let mut lp = if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 };
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp += lambda[bdsky_interval_of(t, change_times_asc)].dln(); // logλ FIRST
+        let lq = bdsky_log_q_from_cache(&cache, t);
+        if !lq.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp += lq; // then logQ
+    }
+    let lq_root = bdsky_log_q_from_cache(&cache, root_age); // origin doubling of the root
+    if !lq_root.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp += lq_root;
+    for &y in serial_tip_ages {
+        if !(y >= 0.0) || !y.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let iy = bdsky_interval_of(y, change_times_asc);
+        if !(psi[iy] > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp += psi[iy].dln(); // logψ FIRST
+        let lq = bdsky_log_q_from_cache(&cache, y);
+        if !lq.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= lq; // then −logQ
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - bdsky_e_from_cache(&cache, root_age);
+        if !(one_minus_e > 0.0) || !one_minus_e.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+/// Port of bdsky.ts `logNormalLogPdf` (R_e prior) — DISTINCT float association from clocks
+/// `lognormal_log_density`: `−ln x − ln σ − ½ln(2π) − (ln x − M)²/(2σ²)`.  Do NOT reuse the clock fn.
+pub(crate) fn bdsky_log_normal_log_pdf(x: f64, log_mean: f64, log_sd: f64) -> f64 {
+    if !(x > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let lx = x.dln();
+    -x.dln() - log_sd.dln() - 0.5 * (2.0 * std::f64::consts::PI).dln()
+        - ((lx - log_mean) * (lx - log_mean)) / (2.0 * log_sd * log_sd)
+}
+
+/// Port of `bdskyTreeStats(tree, nodeTimes, rho)`: tips split EXTANT (ρ>0 AND age≤tol) / SERIAL, in
+/// ASCENDING node-id order (matches TS GetTreeNodes sort ⇒ the unsorted serial Σ is reproducible).
+pub(crate) fn bdsky_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>, rho: f64) -> (usize, Vec<f64>, Vec<f64>) {
+    let mut internal_ages: Vec<f64> = Vec::new();
+    let mut serial_tip_ages: Vec<f64> = Vec::new();
+    let mut n_extant = 0usize;
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    for &node in &nodes {
+        let t = *node_times.get(&node).expect("bdsky: missing age for node");
+        if degree(node, tree) <= 1 {
+            if rho > 0.0 && t <= FBD_EXTANT_AGE_TOL {
+                n_extant += 1;
+            } else {
+                serial_tip_ages.push(t);
+            }
+        } else {
+            internal_ages.push(t);
+        }
+    }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    (n_extant, serial_tip_ages, internal_ages)
+}
+
+// ── BDSIR (birth-death SIR, ts/timetree/bdsir.ts, \secref{bdsir}) — the skyline with per-interval R_e
+//    PINNED by a deterministic SIR RK4 solve; then calls the SAME bdsky_log_density. ──
+
+/// Strict susceptible floor (relative to N) for the SIR readout — port of bdsir.ts `EPS_S`.
+pub(crate) const BDSIR_EPS_S: f64 = 1e-12;
+
+/// Port of `sirSusceptibleVector` (bdsir.ts): RK4 forward-time SIR solve S(t_fwd), then young-edge
+/// collocation onto the per-interval young edges (t_fwd = origin − age).  NO det-math (TS uses plain
+/// Math.* / no Util.* here) ⇒ plain f64 + f64::floor + std::cmp::max.  None on any blowup / S≤floor.
+/// M = max(200, subSteps ?? 20·L) (a plain max, NO ceil); h = origin/M.
+pub(crate) fn sir_susceptible_vector(r0: f64, delta: f64, n: f64, i0: f64, origin: f64, change_times_asc: &[f64], sub_steps: Option<usize>) -> Option<Vec<f64>> {
+    let l = change_times_asc.len() + 1;
+    let beta = r0 * delta;
+    if !(r0 > 0.0) || !(delta > 0.0) || !(n > 0.0) || !(i0 >= 0.0) || !(n - i0 > 0.0) || !(origin > 0.0) {
+        return None;
+    }
+    if !beta.is_finite() {
+        return None;
+    }
+    let m = std::cmp::max(200usize, sub_steps.unwrap_or(20 * l));
+    let h = origin / (m as f64);
+    let mut s_grid = vec![0.0f64; m + 1];
+    let mut s = n - i0;
+    let mut i = i0;
+    s_grid[0] = s;
+    let d_s = |s: f64, i: f64| -beta * s * i / n;
+    let d_i = |s: f64, i: f64| beta * s * i / n - delta * i;
+    for k in 0..m {
+        let k1s = d_s(s, i);
+        let k1i = d_i(s, i);
+        let k2s = d_s(s + h / 2.0 * k1s, i + h / 2.0 * k1i);
+        let k2i = d_i(s + h / 2.0 * k1s, i + h / 2.0 * k1i);
+        let k3s = d_s(s + h / 2.0 * k2s, i + h / 2.0 * k2i);
+        let k3i = d_i(s + h / 2.0 * k2s, i + h / 2.0 * k2i);
+        let k4s = d_s(s + h * k3s, i + h * k3i);
+        let k4i = d_i(s + h * k3s, i + h * k3i);
+        s += h / 6.0 * (k1s + 2.0 * k2s + 2.0 * k3s + k4s);
+        i += h / 6.0 * (k1i + 2.0 * k2i + 2.0 * k3i + k4i);
+        if !(s >= 0.0) || !(s <= n) || !(i >= 0.0) || !s.is_finite() || !i.is_finite() {
+            return None;
+        }
+        s_grid[k + 1] = s;
+    }
+    let mut out = vec![0.0f64; l];
+    for idx in 0..l {
+        let alpha = if idx == 0 { 0.0 } else { change_times_asc[idx - 1] };
+        let f = origin - alpha; // young-edge forward time
+        let x = f / h;
+        let kk = x.floor();
+        let si: f64 = if kk >= m as f64 {
+            s_grid[m]
+        } else if kk < 0.0 {
+            s_grid[0]
+        } else {
+            let frac = x - kk;
+            let kku = kk as usize;
+            // two-product interpolation (NOT the Horner form — algebraically equal, ULP-different).
+            s_grid[kku] * (1.0 - frac) + s_grid[kku + 1] * frac
+        };
+        if !(si > BDSIR_EPS_S * n) || !si.is_finite() {
+            return None; // strict readout floor Sᵢ > 1e-12·N (no λ=0)
+        }
+        out[idx] = si;
+    }
+    Some(out)
+}
+
+/// Port of the BDSIR rate-pinning: `λᵢ = β·Sᵢ/N` (β=R0·δ), `μ = δ(1−s)`, `ψ = s·δ` per interval.
+pub(crate) fn bdsir_rates(r0: f64, delta: f64, s_prop: f64, n: f64, i0: f64, origin: f64, change_times_asc: &[f64], sub_steps: Option<usize>) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let s_vec = sir_susceptible_vector(r0, delta, n, i0, origin, change_times_asc, sub_steps)?;
+    let beta = r0 * delta;
+    let l = s_vec.len();
+    let mut lambda = Vec::with_capacity(l);
+    let mut mu = Vec::with_capacity(l);
+    let mut psi = Vec::with_capacity(l);
+    for &sv in &s_vec {
+        lambda.push(beta * sv / n);
+        mu.push(delta * (1.0 - s_prop));
+        psi.push(s_prop * delta);
+    }
+    Some((lambda, mu, psi))
+}
+
+/// Port of `bdsirLogDensity`: origin = ROOT AGE (oldest internal — NOT sampled); pin the rates via the
+/// SIR solve, then the SAME bdsky_log_density.  I0 is fixed at 1 by the term (exposed here for the
+/// I0=0 reduction test).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bdsir_log_density(r0: f64, delta: f64, s_prop: f64, n: f64, i0: f64, change_times_asc: &[f64], internal_ages_asc: &[f64], serial_tip_ages: &[f64], n_extant: usize, rho: f64, condition_on_sampling: bool, sub_steps: Option<usize>) -> f64 {
+    let n_internal = internal_ages_asc.len();
+    if n_internal < 1 {
+        return f64::NEG_INFINITY;
+    }
+    let origin = internal_ages_asc[n_internal - 1];
+    if !(origin > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    match bdsir_rates(r0, delta, s_prop, n, i0, origin, change_times_asc, sub_steps) {
+        Some((lambda, mu, psi)) => bdsky_log_density(change_times_asc, &lambda, &mu, &psi, rho, internal_ages_asc, serial_tip_ages, n_extant, condition_on_sampling),
+        None => f64::NEG_INFINITY,
+    }
+}
+
+// --- PhyDyn (SIR COALESCENT, Volz; `ts/timetree/phydyn.ts`, `\secref{phydyn}`) --------------------
+// The coalescent analog of BDSIR: a deterministic SIR pins Ne(age)=N·I(origin−age)/(2β·S(origin−age));
+// δ≡γ is PURE RECOVERY (no ψ, no sampling proportion s), origin is a SAMPLED scalar strictly above the
+// root, and the tree density is the variable-Ne coalescent evaluated via a route-A hazard accumulator A.
+// The whole RK4/interp/substep path is pure f64 arithmetic — the ONLY transcendental is `ln(Ne(age))`.
+
+pub(crate) const PHYDYN_EPS_S: f64 = 1e-12; // phydyn.ts:72 EPS_S — the strict I>EPS·N floor (d_a NaN below it)
+
+/// The SIR trajectory (S, I) plus the route-A hazard accumulator A(t)=∫₀ᵗ 2βS/(N·I) dτ, all on ONE
+/// shared RK4 grid (port of `ts/timetree/phydyn.ts sirTrajectory`, lines 87-117).  Zero det-math (pure
+/// `+ − × ÷`, `floor`, `max`).  Returns None (⇒ density −∞) on any invalid trajectory.
+#[derive(Debug)]
+pub(crate) struct PhydynTraj {
+    pub(crate) s_grid: Vec<f64>,
+    pub(crate) i_grid: Vec<f64>,
+    pub(crate) a_grid: Vec<f64>,
+    pub(crate) h: f64,
+    pub(crate) m: usize,
+}
+
+pub(crate) fn sir_phydyn_trajectory(r0: f64, gamma: f64, n: f64, i0: f64, origin: f64, sub_steps: usize) -> Option<PhydynTraj> {
+    if !(r0 > 0.0) || !(gamma > 0.0) || !(n > 0.0) || !(i0 >= 0.0) || !(n - i0 > 0.0) || !(origin > 0.0) {
+        return None;
+    }
+    let beta = r0 * gamma;
+    if !beta.is_finite() {
+        return None;
+    }
+    let m = std::cmp::max(2usize, (sub_steps as f64).floor() as usize); // NOTE max(2, floor), NOT BDSIR's max(200,·)
+    let h = origin / (m as f64);
+    let mut s_grid = vec![0.0f64; m + 1];
+    let mut i_grid = vec![0.0f64; m + 1];
+    let mut a_grid = vec![0.0f64; m + 1];
+    let mut s = n - i0;
+    let mut i = i0;
+    let mut a = 0.0f64;
+    s_grid[0] = s;
+    i_grid[0] = i;
+    a_grid[0] = 0.0;
+    let d_s = |s: f64, i: f64| -beta * s * i / n;
+    let d_i = |s: f64, i: f64| beta * s * i / n - gamma * i;
+    // d_a: the coalescent hazard integrand 2βS/(N·I); NaN below the strict I floor (load-bearing — a
+    // NaN A propagates to !a.is_finite() ⇒ None, matching TS's `I > EPS_S*N ? … : NaN`).
+    let d_a = |s: f64, i: f64| if i > PHYDYN_EPS_S * n { 2.0 * beta * s / (n * i) } else { f64::NAN };
+    for k in 0..m {
+        let k1s = d_s(s, i);
+        let k1i = d_i(s, i);
+        let k1a = d_a(s, i);
+        let s2 = s + h / 2.0 * k1s;
+        let i2 = i + h / 2.0 * k1i;
+        let k2s = d_s(s2, i2);
+        let k2i = d_i(s2, i2);
+        let k2a = d_a(s2, i2);
+        let s3 = s + h / 2.0 * k2s;
+        let i3 = i + h / 2.0 * k2i;
+        let k3s = d_s(s3, i3);
+        let k3i = d_i(s3, i3);
+        let k3a = d_a(s3, i3);
+        let s4 = s + h * k3s;
+        let i4 = i + h * k3i;
+        let k4s = d_s(s4, i4);
+        let k4i = d_i(s4, i4);
+        let k4a = d_a(s4, i4);
+        s += h / 6.0 * (k1s + 2.0 * k2s + 2.0 * k3s + k4s);
+        i += h / 6.0 * (k1i + 2.0 * k2i + 2.0 * k3i + k4i);
+        a += h / 6.0 * (k1a + 2.0 * k2a + 2.0 * k3a + k4a);
+        // STRICTER than BDSIR: strict I>EPS·N in the loop + !finite(A). All six clauses, this order.
+        if !(s >= 0.0) || !(s <= n) || !(i > PHYDYN_EPS_S * n) || !s.is_finite() || !i.is_finite() || !a.is_finite() {
+            return None;
+        }
+        s_grid[k + 1] = s;
+        i_grid[k + 1] = i;
+        a_grid[k + 1] = a;
+    }
+    Some(PhydynTraj { s_grid, i_grid, a_grid, h, m })
+}
+
+/// Two-product linear interpolation of a grid value at forward-time `f` (port of `phydyn.ts interpGrid`,
+/// byte-identical to the BDSIR readout interp).  `grid[kk]*(1−frac)+grid[kk+1]*frac`, NOT the Horner form.
+pub(crate) fn interp_grid(grid: &[f64], f: f64, h: f64, m: usize) -> f64 {
+    let x = f / h;
+    let kk = x.floor();
+    if kk >= m as f64 {
+        return grid[m];
+    }
+    if kk < 0.0 {
+        return grid[0];
+    }
+    let frac = x - kk;
+    let kku = kk as usize;
+    grid[kku] * (1.0 - frac) + grid[kku + 1] * frac
+}
+
+/// Port of `phydyn.ts subStepsFor`: `max(400, ceil(200·max(1, |g|·origin)))`, `|g|·origin = |(R0−1)γ|·origin`
+/// e-foldings.  DIFFERENT from BDSIR's `max(200, 20·L)` (keyed on the trajectory, not intervals).
+pub(crate) fn phydyn_substeps_for(r0: f64, gamma: f64, origin: f64) -> usize {
+    let efoldings = ((r0 - 1.0) * gamma * origin).abs();
+    std::cmp::max(400usize, (200.0 * efoldings.max(1.0)).ceil() as usize)
+}
+
+/// The PhyDyn SIR-coalescent log-density (port of `phydyn.ts phydynLogDensity`, lines 157-198): the
+/// variable-Ne coalescent with Ne(age)=N·I/(2β·S), evaluated via the route-A accumulator over intervals
+/// then −Σ ln Ne(age_j) over coalescences.  origin = a SAMPLED scalar (passed in, NOT the root age).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn phydyn_log_density(r0: f64, gamma: f64, n: f64, i0: f64, origin: f64, intervals: &[CoalIv], internal_ages_asc: &[f64], _n_leaves: usize, sub_steps: usize) -> f64 {
+    if !(origin > 0.0) || !origin.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc.last().copied().unwrap_or(0.0);
+    if !(origin > root_age) {
+        return f64::NEG_INFINITY;
+    }
+    let traj = match sir_phydyn_trajectory(r0, gamma, n, i0, origin, sub_steps) {
+        Some(t) => t,
+        None => return f64::NEG_INFINITY,
+    };
+    let beta = r0 * gamma;
+    let mut lp = 0.0f64;
+    // (1) interval loop FIRST (f64 sum bit-order): −C(k,2)·[A(origin−a) − A(origin−b)].
+    for iv in intervals {
+        if iv.k <= 1 {
+            continue; // C(k,2)=0 (integer test == TS `cChoose2 === 0`)
+        }
+        let kk = iv.k as f64;
+        let c_choose2 = kk * (kk - 1.0) / 2.0;
+        let i_old = interp_grid(&traj.i_grid, origin - iv.b, traj.h, traj.m); // older edge b
+        if !(i_old >= kk) {
+            return f64::NEG_INFINITY; // I≥k modeling guard
+        }
+        let a_new = interp_grid(&traj.a_grid, origin - iv.a, traj.h, traj.m); // younger edge a
+        let a_old = interp_grid(&traj.a_grid, origin - iv.b, traj.h, traj.m);
+        let integral = a_new - a_old;
+        if !(integral >= 0.0) || !integral.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= c_choose2 * integral;
+    }
+    // (2) coalescence loop SECOND: −Σ ln Ne(age_j), Ne(age)=N·I/(2β·S).
+    for &age in internal_ages_asc {
+        let f = origin - age;
+        let s = interp_grid(&traj.s_grid, f, traj.h, traj.m);
+        let i = interp_grid(&traj.i_grid, f, traj.h, traj.m);
+        if !(s > 0.0) || !(i > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        let ne_age = n * i / (2.0 * beta * s);
+        if !(ne_age > 0.0) || !ne_age.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= ne_age.dln(); // the ONLY transcendental
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+// --- BDMM (multi-type / structured birth-death-migration; `ts/timetree/bdmm.ts`, `\secref{bdmm}`) -
+// The coupled E-system + per-lineage g-propagator (both RK4 over K-vectors), FORWARD migration (no
+// transpose: m_ij=G[i][j]), a CUBIC Catmull-Rom interp of the E-grid, and a per-step log-rescale on the
+// g-vectors. The E/g RK4 + interp + rescale-division are pure f64; the density's only transcendentals are
+// the per-flow/merge rescale ln(m), the root-readout ln(π)+ln(g), log_sum_exp, and the conditioning ln(1−ΣπE).
+
+pub(crate) struct BdmmEGrid {
+    pub(crate) e: Vec<Vec<f64>>, // e[step][type]
+    pub(crate) h: f64,
+}
+
+/// Port of `mascot.ts migrationGenerator` (lines 44-49): the K×K FORWARD migration generator from the
+/// K(K−1) off-diagonal rates (row-major, k-outer/l-inner skipping l==k, ascending l). G[k][k]=−Σ_{l≠k}.
+pub(crate) fn bdmm_migration_generator(mig_offdiag: &[f64], k: usize) -> Vec<Vec<f64>> {
+    let mut g = vec![vec![0.0f64; k]; k];
+    let mut idx = 0usize;
+    for kk in 0..k {
+        let mut row = 0.0f64;
+        for l in 0..k {
+            if l != kk {
+                let rr = mig_offdiag[idx];
+                idx += 1;
+                g[kk][l] = rr;
+                row += rr;
+            }
+        }
+        g[kk][kk] = -row;
+    }
+    g
+}
+
+/// E-system RHS (bdmm.ts eRHS): dE_i/dτ = −(λ+μ+ψ+migOut)E_i + λE_i² + μ + Σ_{j≠i} G[i][j]E_j (FORWARD).
+pub(crate) fn bdmm_e_rhs(e: &[f64], out: &mut [f64], k: usize, lambda: &[f64], mu: &[f64], psi: &[f64], mig_out: &[f64], g: &[Vec<f64>]) {
+    for i in 0..k {
+        let mut mig_in = 0.0f64;
+        for j in 0..k {
+            if j != i {
+                mig_in += g[i][j] * e[j];
+            }
+        }
+        out[i] = -(lambda[i] + mu[i] + psi[i] + mig_out[i]) * e[i] + lambda[i] * e[i] * e[i] + mu[i] + mig_in;
+    }
+}
+
+/// Port of `bdmmEsystemSkyline` (bdmm.ts:152-208): RK4 over the K-vector E on a uniform grid, per-step
+/// interval resolved at the STEP-START age `k·h`, strict E∈[0,1] reject. Pure f64 (NO det-math).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bdmm_esystem_skyline(k: usize, change_times_asc: &[f64], lambda_sky: &[Vec<f64>], mu_sky: &[Vec<f64>], psi_sky: &[Vec<f64>], rho: &[f64], max_age: f64, n_events: usize, sub_steps: Option<usize>, g_sky: &[Vec<Vec<f64>>], mig_out_sky: &[Vec<f64>]) -> Option<BdmmEGrid> {
+    let l = lambda_sky.len();
+    if l < 1 || mu_sky.len() != l || psi_sky.len() != l {
+        return None;
+    }
+    if change_times_asc.len() != l - 1 {
+        return None;
+    }
+    if !(max_age > 0.0) || !max_age.is_finite() {
+        return None;
+    }
+    let m0 = sub_steps.unwrap_or_else(|| std::cmp::max(400usize, 250 * std::cmp::max(1, n_events)));
+    let m = if l > 1 { m0.div_ceil(l) * l } else { m0 };
+    let h = max_age / m as f64;
+    let mut e_grid = vec![vec![0.0f64; k]; m + 1];
+    let mut cur = vec![0.0f64; k];
+    for i in 0..k {
+        let r = rho[i];
+        if !(r >= 0.0) || !(r <= 1.0) || !r.is_finite() {
+            return None;
+        }
+        cur[i] = 1.0 - r;
+    }
+    e_grid[0].copy_from_slice(&cur);
+    let (mut k1, mut k2, mut k3, mut k4, mut tmp) = (vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k]);
+    for step in 0..m {
+        let ell = bdsky_interval_of(step as f64 * h, change_times_asc);
+        let (la, mmu, pp, gg, mo) = (&lambda_sky[ell], &mu_sky[ell], &psi_sky[ell], &g_sky[ell], &mig_out_sky[ell]);
+        bdmm_e_rhs(&cur, &mut k1, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k1[i];
+        }
+        bdmm_e_rhs(&tmp, &mut k2, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k2[i];
+        }
+        bdmm_e_rhs(&tmp, &mut k3, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            tmp[i] = cur[i] + h * k3[i];
+        }
+        bdmm_e_rhs(&tmp, &mut k4, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            let v = cur[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+            if !(v >= 0.0) || !(v <= 1.0) || !v.is_finite() {
+                return None;
+            }
+            cur[i] = v;
+        }
+        e_grid[step + 1].copy_from_slice(&cur);
+    }
+    Some(BdmmEGrid { e: e_grid, h })
+}
+
+/// Port of `eAt` (bdmm.ts:213-230): CUBIC Catmull-Rom interp of E at an arbitrary age. `t*t`/`t*t*t`
+/// as repeated products (NOT powi); endpoint index clamps max(0,kk−1)/min(M,kk+1)/min(M,kk+2).
+pub(crate) fn bdmm_e_at(grid: &BdmmEGrid, age: f64) -> Vec<f64> {
+    let k = grid.e[0].len();
+    if age <= 0.0 {
+        return grid.e[0].clone();
+    }
+    let m = grid.e.len() - 1;
+    let x = age / grid.h;
+    let kkf = x.floor();
+    if kkf >= m as f64 {
+        return grid.e[m].clone();
+    }
+    let kk = if kkf < 0.0 { 0usize } else { kkf as usize };
+    let t = x - kk as f64;
+    let p0 = &grid.e[kk.saturating_sub(1)];
+    let p1 = &grid.e[kk];
+    let p2 = &grid.e[(kk + 1).min(m)];
+    let p3 = &grid.e[(kk + 2).min(m)];
+    let mut out = vec![0.0f64; k];
+    for i in 0..k {
+        out[i] = 0.5 * ((2.0 * p1[i]) + (-p0[i] + p2[i]) * t + (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t * t + (-p0[i] + 3.0 * p1[i] - 3.0 * p2[i] + p3[i]) * t * t * t);
+    }
+    out
+}
+
+/// g-propagator RHS (bdmm.ts g-RHS): dg_i/dτ = g_i·[2λ_iE_i −(λ+μ+ψ+migOut)] + Σ_{j≠i} G[i][j]g_j (+ FORWARD).
+pub(crate) fn bdmm_g_rhs(g: &[f64], out: &mut [f64], e_age: &[f64], k: usize, lambda: &[f64], mu: &[f64], psi: &[f64], mig_out: &[f64], gmat: &[Vec<f64>]) {
+    for i in 0..k {
+        let mut mig_in = 0.0f64;
+        for j in 0..k {
+            if j != i {
+                mig_in += gmat[i][j] * g[j];
+            }
+        }
+        let diag = 2.0 * lambda[i] * e_age[i] - (lambda[i] + mu[i] + psi[i] + mig_out[i]);
+        out[i] = g[i] * diag + mig_in;
+    }
+}
+
+/// Port of `flowBranch` (bdmm.ts:271-303): RK4-flow the g-vector from age_lo to age_hi; steps=max(1,
+/// ceil(w/grid.h)); k2/k3 read E at the midpoint, k4 at the end. None on any non-finite.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bdmm_flow_branch(g: &[f64], age_lo: f64, age_hi: f64, grid: &BdmmEGrid, k: usize, lambda: &[f64], mu: &[f64], psi: &[f64], mig_out: &[f64], gmat: &[Vec<f64>]) -> Option<Vec<f64>> {
+    let w = age_hi - age_lo;
+    if w <= 0.0 {
+        return Some(g.to_vec());
+    }
+    let steps = std::cmp::max(1usize, (w / grid.h).ceil() as usize);
+    let h = w / steps as f64;
+    let mut cur = g.to_vec();
+    let (mut k1, mut k2, mut k3, mut k4, mut tmp) = (vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k]);
+    for s in 0..steps {
+        let a0 = age_lo + s as f64 * h;
+        let e0 = bdmm_e_at(grid, a0);
+        let ehalf = bdmm_e_at(grid, a0 + h / 2.0);
+        let e1 = bdmm_e_at(grid, a0 + h);
+        bdmm_g_rhs(&cur, &mut k1, &e0, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k1[i];
+        }
+        bdmm_g_rhs(&tmp, &mut k2, &ehalf, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k2[i];
+        }
+        bdmm_g_rhs(&tmp, &mut k3, &ehalf, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            tmp[i] = cur[i] + h * k3[i];
+        }
+        bdmm_g_rhs(&tmp, &mut k4, &e1, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            let v = cur[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+            if !v.is_finite() {
+                return None;
+            }
+            cur[i] = v;
+        }
+    }
+    Some(cur)
+}
+
+/// Port of `flowBranchSky` (bdmm.ts:313-331): split the branch at interior change-times in (lo,hi);
+/// each segment uses the interval of its MIDPOINT.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bdmm_flow_branch_sky(g: &[f64], age_lo: f64, age_hi: f64, grid: &BdmmEGrid, k: usize, lambda_sky: &[Vec<f64>], mu_sky: &[Vec<f64>], psi_sky: &[Vec<f64>], mig_out_sky: &[Vec<f64>], g_sky: &[Vec<Vec<f64>>], change_times_asc: &[f64]) -> Option<Vec<f64>> {
+    if age_hi <= age_lo {
+        return Some(g.to_vec());
+    }
+    let mut bounds = vec![age_lo];
+    for &ct in change_times_asc {
+        if ct > age_lo && ct < age_hi {
+            bounds.push(ct);
+        }
+    }
+    bounds.push(age_hi);
+    let mut cur = g.to_vec();
+    for seg in 0..bounds.len() - 1 {
+        let (lo, hi) = (bounds[seg], bounds[seg + 1]);
+        let ell = bdsky_interval_of((lo + hi) / 2.0, change_times_asc);
+        cur = bdmm_flow_branch(&cur, lo, hi, grid, k, &lambda_sky[ell], &mu_sky[ell], &psi_sky[ell], &mig_out_sky[ell], &g_sky[ell])?;
+    }
+    Some(cur)
+}
+
+/// Port of `rescale` (bdmm.ts:335-341): divide the g-vector by its max abs value; return ln(max) (the
+/// only det-math in the flow). max≤0/non-finite ⇒ leave unscaled, return 0.
+pub(crate) fn bdmm_rescale(g: &mut [f64]) -> f64 {
+    let mut m = 0.0f64;
+    for &x in g.iter() {
+        let a = x.abs();
+        if a > m {
+            m = a;
+        }
+    }
+    if !(m > 0.0) || !m.is_finite() {
+        return 0.0;
+    }
+    for x in g.iter_mut() {
+        *x /= m;
+    }
+    m.dln()
+}
+
+/// Max internal-node (degree>1) age — the origin/root age (bdmmEventCount.rootAge). 0 if no internal node.
+pub(crate) fn bdmm_root_age(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> f64 {
+    let mut root_age = f64::NEG_INFINITY;
+    for &n in get_tree_nodes(tree).iter() {
+        if degree(n, tree) > 1 {
+            let t = *node_times.get(&n).expect("bdmm: missing node age");
+            if t > root_age {
+                root_age = t;
+            }
+        }
+    }
+    if root_age.is_finite() {
+        root_age
+    } else {
+        0.0
+    }
+}
+
+// --- dated-topology moves (timeValidSlide / timeValidSlideMtm; `ts/timetree/topology.ts`) ---------
+// The dated branch of the reattach machinery: regraft a subtree to a TIME-VALID attachment edge (age
+// windows respect node ages) under a UCLN clock. Reuses the ported reattach weight + realign forward.
+
+#[derive(Clone, Debug)]
+pub(crate) struct TimeValidEdge {
+    pub(crate) edge: BranchKey,
+    pub(crate) parent: Node,
+    pub(crate) child: Node,
+    pub(crate) window_lo: f64,
+    pub(crate) window_hi: f64,
+    #[allow(dead_code)]
+    pub(crate) width: f64,
+}
+
+/// Port of `ts/timetree/topology.ts timeValidEdges` (lines 57-81): every edge (p,n) whose parent age
+/// `t_p` exceeds `max(x_age, t_n)` — a time-valid attachment window `[max(x_age,t_n), t_p]`. Sorted by
+/// canonical BranchKey (LOAD-BEARING: the move rng-indexes this list ⇒ content-order, not hash-order).
+pub(crate) fn time_valid_edges(tree: &Tree, node_times: &FxHashMap<Node, f64>, root: Node, x_age: f64) -> Vec<TimeValidEdge> {
+    let dir = directed_topology(tree, root);
+    let mut out: Vec<TimeValidEdge> = Vec::new();
+    for &n in get_tree_nodes(tree).iter() {
+        if n == root {
+            continue;
+        }
+        let p = match dir.parent.get(&n) {
+            Some(&p) => p,
+            None => continue,
+        };
+        let t_p = *node_times.get(&p).expect("timeValidEdges: missing parent age");
+        let t_n = *node_times.get(&n).expect("timeValidEdges: missing child age");
+        let lo = x_age.max(t_n);
+        if t_p > lo {
+            out.push(TimeValidEdge { edge: make_branch_key(p, n), parent: p, child: n, window_lo: lo, window_hi: t_p, width: t_p - lo });
+        }
+    }
+    out.sort_unstable_by_key(|e| e.edge); // canonical BranchKey order
+    out
+}
+
+/// BFS hop-distances from `source` over the (undirected) tree adjacency — the reach filter's node
+/// depths (port of the `topology.ts` reach BFS). Only used when `slide_reach` is finite (default ∞ ⇒
+/// never called). Nodes unreachable (disconnected) are absent ⇒ treated as ∞ by the caller.
+pub(crate) fn bfs_node_depths(tree: &Tree, source: Node) -> FxHashMap<Node, f64> {
+    let mut adj: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+    for &bk in tree.iter() {
+        let (a, b) = parse_branch(bk);
+        adj.entry(a).or_default().push(b);
+        adj.entry(b).or_default().push(a);
+    }
+    let mut depth: FxHashMap<Node, f64> = FxHashMap::default();
+    depth.insert(source, 0.0);
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(source);
+    while let Some(u) = queue.pop_front() {
+        let du = depth[&u];
+        if let Some(nbrs) = adj.get(&u) {
+            for &v in nbrs {
+                if !depth.contains_key(&v) {
+                    depth.insert(v, du + 1.0);
+                    queue.push_back(v);
+                }
+            }
+        }
+    }
+    depth
+}
+
+pub(crate) struct BdmmEvent {
+    pub(crate) node: Node,
+    pub(crate) age: f64,
+    pub(crate) sample: bool,
+}
+
+/// Port of `bdmmLogDensitySkyline` (bdmm.ts:390-520): the assembled multi-type BD-migration tree density.
+/// Builds the sampling/coalescence event timeline, integrates the E-system once over [0,rootAge], then
+/// walks young→old carrying a per-lineage g-vector (leaf = one-hot ψ; coalescence = flow both children up
+/// + λ-merge, log-rescaling each), reads out logSumExp_i(ln π_i + ln g_root,i)+logD, and conditions on
+/// sampling. `type_of` is TOTAL over leaves (a missing/invalid leaf type PANICS — matches the TS throw).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bdmm_log_density_skyline(tree: &Tree, node_times: &FxHashMap<Node, f64>, type_of: &FxHashMap<Node, usize>, k: usize, change_times_asc: &[f64], lambda_sky: &[Vec<f64>], mu_sky: &[Vec<f64>], psi_sky: &[Vec<f64>], mig_offdiag: &[f64], rho: &[f64], condition_on_sampling: bool, origin_prior: Option<&[f64]>, sub_steps: Option<usize>, mig_offdiag_sky: Option<&[Vec<f64>]>) -> f64 {
+    if k < 1 {
+        return f64::NEG_INFINITY;
+    }
+    let l = lambda_sky.len();
+    if l < 1 || mu_sky.len() != l || psi_sky.len() != l {
+        return f64::NEG_INFINITY;
+    }
+    if change_times_asc.len() != l - 1 {
+        return f64::NEG_INFINITY;
+    }
+    for ell in 0..l {
+        for i in 0..k {
+            if !(lambda_sky[ell][i] > 0.0) || !lambda_sky[ell][i].is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            if !(mu_sky[ell][i] >= 0.0) || !mu_sky[ell][i].is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            if !(psi_sky[ell][i] >= 0.0) || !psi_sky[ell][i].is_finite() {
+                return f64::NEG_INFINITY;
+            }
+        }
+    }
+    for &mm in mig_offdiag {
+        if !(mm >= 0.0) || !mm.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    if let Some(ms) = mig_offdiag_sky {
+        if ms.len() != l {
+            return f64::NEG_INFINITY;
+        }
+        for row in ms {
+            for &mm in row {
+                if !(mm >= 0.0) || !mm.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+            }
+        }
+    }
+    // Build events; find root (argmax internal age).
+    let mut events: Vec<BdmmEvent> = Vec::new();
+    let mut root: Option<Node> = None;
+    let mut root_age = f64::NEG_INFINITY;
+    let (mut n_leaf, mut n_internal) = (0usize, 0usize);
+    for &n in get_tree_nodes(tree).iter() {
+        let t = *node_times.get(&n).expect("bdmm: missing node age");
+        if degree(n, tree) <= 1 {
+            n_leaf += 1;
+            let ty = *type_of.get(&n).unwrap_or_else(|| panic!("bdmm: leaf {n} has no type"));
+            if ty >= k {
+                panic!("bdmm: leaf {n} type {ty} out of range (K={k})");
+            }
+            events.push(BdmmEvent { node: n, age: t, sample: true });
+        } else {
+            n_internal += 1;
+            events.push(BdmmEvent { node: n, age: t, sample: false });
+            if t > root_age {
+                root_age = t;
+                root = Some(n);
+            }
+        }
+    }
+    let root = match root {
+        Some(r) => r,
+        None => return f64::NEG_INFINITY,
+    };
+    if n_internal != n_leaf - 1 {
+        return f64::NEG_INFINITY;
+    }
+    if !(root_age > 0.0) || !root_age.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    // Per-interval migration generators (shared G unless skyline overrides).
+    let g_sky: Vec<Vec<Vec<f64>>> = match mig_offdiag_sky {
+        Some(ms) => ms.iter().map(|m| bdmm_migration_generator(m, k)).collect(),
+        None => {
+            let g0 = bdmm_migration_generator(mig_offdiag, k);
+            vec![g0; l]
+        }
+    };
+    let mig_out_sky: Vec<Vec<f64>> = g_sky.iter().map(|g| (0..k).map(|i| -g[i][i]).collect()).collect();
+    let grid = match bdmm_esystem_skyline(k, change_times_asc, lambda_sky, mu_sky, psi_sky, rho, root_age, events.len(), sub_steps, &g_sky, &mig_out_sky) {
+        Some(gr) => gr,
+        None => return f64::NEG_INFINITY,
+    };
+    // Sort events young→old; at ties a sampling precedes a coalescence (stable; ages distinct in practice).
+    events.sort_by(|a, b| {
+        a.age.partial_cmp(&b.age).unwrap_or(std::cmp::Ordering::Equal).then_with(|| match (a.sample, b.sample) {
+            (x, y) if x == y => std::cmp::Ordering::Equal,
+            (true, _) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        })
+    });
+    let dir = directed_topology(tree, root);
+    let mut g_map: FxHashMap<Node, Vec<f64>> = FxHashMap::default();
+    let mut g_age: FxHashMap<Node, f64> = FxHashMap::default();
+    let mut extant: FxHashSet<Node> = FxHashSet::default();
+    let mut log_d = 0.0f64;
+    for ev in &events {
+        if ev.sample {
+            let ty = *type_of.get(&ev.node).unwrap();
+            let psi = &psi_sky[bdsky_interval_of(ev.age, change_times_asc)];
+            let mut v = vec![0.0f64; k];
+            v[ty] = psi[ty];
+            g_map.insert(ev.node, v);
+            g_age.insert(ev.node, ev.age);
+            extant.insert(ev.node);
+        } else {
+            let kids = dir.children.get(&ev.node).cloned().unwrap_or_default();
+            if kids.len() != 2 {
+                return f64::NEG_INFINITY;
+            }
+            let mut flowed: Vec<Vec<f64>> = Vec::with_capacity(2);
+            for &c in &kids {
+                let gc = g_map.get(&c).expect("bdmm: child not yet extant").clone();
+                let ac = *g_age.get(&c).expect("bdmm: child age missing");
+                let mut fl = match bdmm_flow_branch_sky(&gc, ac, ev.age, &grid, k, lambda_sky, mu_sky, psi_sky, &mig_out_sky, &g_sky, change_times_asc) {
+                    Some(f) => f,
+                    None => return f64::NEG_INFINITY,
+                };
+                log_d += bdmm_rescale(&mut fl);
+                flowed.push(fl);
+                extant.remove(&c);
+            }
+            let lambda = &lambda_sky[bdsky_interval_of(ev.age, change_times_asc)];
+            let mut merged = vec![0.0f64; k];
+            for i in 0..k {
+                merged[i] = lambda[i] * flowed[0][i] * flowed[1][i];
+            }
+            log_d += bdmm_rescale(&mut merged);
+            g_map.insert(ev.node, merged);
+            g_age.insert(ev.node, ev.age);
+            extant.insert(ev.node);
+        }
+    }
+    if extant.len() != 1 {
+        return f64::NEG_INFINITY;
+    }
+    let root_g = g_map.get(&root).unwrap();
+    let uniform = vec![1.0 / k as f64; k];
+    let pi: &[f64] = origin_prior.unwrap_or(&uniform);
+    if pi.len() != k {
+        return f64::NEG_INFINITY;
+    }
+    let mut terms: Vec<f64> = Vec::new();
+    for i in 0..k {
+        if !(pi[i] >= 0.0) || !pi[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if root_g[i] > 0.0 && pi[i] > 0.0 {
+            terms.push(pi[i].dln() + root_g[i].dln());
+        }
+    }
+    if terms.is_empty() {
+        return f64::NEG_INFINITY;
+    }
+    let mut lp = log_d + log_sum_exp(&terms);
+    if condition_on_sampling {
+        let e_origin = bdmm_e_at(&grid, root_age);
+        let mut sum_pi_e = 0.0f64;
+        for i in 0..k {
+            sum_pi_e += pi[i] * e_origin[i];
+        }
+        let one_minus = 1.0 - sum_pi_e;
+        if !(one_minus > 0.0) || !one_minus.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+// --- EpiInf (exact stochastic-epidemic tree density, Vaughan et al. 2019; `ts/timetree/epiinf.ts`,
+// `\secref{epiinf}`) ------------------------------------------------------------------------------
+// v1 scope = the analytically tractable LINEAR birth-death-sampling limit = the serially-sampled BD
+// density, assembled from a NUMERICAL RK4 integration of the master-equation ODEs (E, logQ) instead
+// of the FBD closed form. Reparam R_e/δ/s; ρ default 0 (serial epidemic); origin = root age. The
+// whole ODE/RK4 path is pure f64 (NO det-math); the density's only transcendentals are ln(ρ/λ/ψ/1−E).
+
+pub(crate) const EPIINF_E_TOL: f64 = 1e-9; // epiinf.ts:54 — allowed E overshoot beyond [0,1] before rejecting
+
+/// serde default for `epiinf_substeps`: −1 ⇒ None ⇒ 100 (TS `subSteps ?? 100`).
+pub(crate) fn epiinf_substeps_default() -> i64 {
+    -1
+}
+
+/// Port of `ts/timetree/epiinf.ts integrateEpiinfEQ` (lines 81-121): integrate E(τ), logQ(τ) by RK4
+/// SEGMENT-BY-SEGMENT between the sorted required ages, `sub` steps PER SEGMENT (default 100), reading
+/// (E, logQ) at each required age. dE/dτ=μ−(λ+μ+ψ)E+λE²; d(logQ)/dτ=2λE−(λ+μ+ψ). Pure f64 — NO det-math.
+/// `required_ages_asc` must be ascending, distinct, >0. Returns (E_out, logQ_out) parallel to it, or None.
+pub(crate) fn integrate_epiinf_eq(lambda: f64, mu: f64, psi: f64, rho: f64, required_ages_asc: &[f64], sub_steps: Option<usize>) -> Option<(Vec<f64>, Vec<f64>)> {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return None;
+    }
+    if !(mu >= 0.0) || !mu.is_finite() {
+        return None;
+    }
+    if !(psi >= 0.0) || !psi.is_finite() {
+        return None;
+    }
+    if !(rho >= 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return None;
+    }
+    let tot = lambda + mu + psi;
+    let d_e = |e: f64| mu - tot * e + lambda * e * e;
+    let d_l = |e: f64| 2.0 * lambda * e - tot;
+    let sub = std::cmp::max(1usize, sub_steps.unwrap_or(100));
+    let mut tau = 0.0f64;
+    let mut e = 1.0 - rho; // E(0) = 1 − ρ
+    let mut l = 0.0f64; // logQ(0) = 0
+    let mut e_out: Vec<f64> = Vec::with_capacity(required_ages_asc.len());
+    let mut l_out: Vec<f64> = Vec::with_capacity(required_ages_asc.len());
+    for &target in required_ages_asc {
+        if !(target >= tau) || !target.is_finite() {
+            return None;
+        }
+        let h = (target - tau) / sub as f64;
+        for _ in 0..sub {
+            // RK4 on the coupled (E, logQ); logQ's slope depends on E only (arg = E advanced by the E-slope).
+            let k1e = d_e(e);
+            let k1l = d_l(e);
+            let k2e = d_e(e + h / 2.0 * k1e);
+            let k2l = d_l(e + h / 2.0 * k1e);
+            let k3e = d_e(e + h / 2.0 * k2e);
+            let k3l = d_l(e + h / 2.0 * k2e);
+            let k4e = d_e(e + h * k3e);
+            let k4l = d_l(e + h * k3e);
+            e += h / 6.0 * (k1e + 2.0 * k2e + 2.0 * k3e + k4e);
+            l += h / 6.0 * (k1l + 2.0 * k2l + 2.0 * k3l + k4l);
+            if !e.is_finite() || !l.is_finite() {
+                return None;
+            }
+            if e < -EPIINF_E_TOL || e > 1.0 + EPIINF_E_TOL {
+                return None;
+            }
+        }
+        tau = target;
+        e_out.push(e);
+        l_out.push(l);
+    }
+    Some((e_out, l_out))
+}
+
+/// Port of `ts/timetree/epiinf.ts epiinfLogDensity` (lines 137-194): the serial-BD density assembled
+/// from the numerically-integrated (E, logQ). origin = root age. The AGE-0-SERIAL-TIP LANDMINE: only
+/// ages > 0 enter the required-age set (rootAge always); logQ(0)=0 ⇒ an age-0 serial tip contributes 0.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn epiinf_log_density(re: f64, delta: f64, s: f64, rho: f64, internal_ages_asc: &[f64], serial_tip_ages: &[f64], n_extant: usize, condition_on_sampling: bool, sub_steps: Option<usize>) -> f64 {
+    if !(re > 0.0) || !re.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(delta > 0.0) || !delta.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(s > 0.0) || !(s < 1.0) {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho >= 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let (lambda, mu, psi) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+    if !(psi > 0.0) {
+        return f64::NEG_INFINITY; // a serial-sampling model needs ψ>0
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n = n_extant + n_serial;
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    if rho == 0.0 && n_extant > 0 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    if !(root_age > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    // Collect the distinct ages > 0 where E/logQ are needed (all branching + serial-tip ages + root),
+    // sorted ascending (== TS Set-then-sort). Age 0 is EXCLUDED (logQ(0)=0 handled below).
+    let mut ages: Vec<f64> = Vec::new();
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if t > 0.0 {
+            ages.push(t);
+        }
+    }
+    for &y in serial_tip_ages {
+        if !(y >= 0.0) || !y.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if y > 0.0 {
+            ages.push(y);
+        }
+    }
+    ages.push(root_age);
+    ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    ages.dedup(); // sorted ⇒ removes all duplicates (== TS Set)
+    let (e_vec, log_q_vec) = match integrate_epiinf_eq(lambda, mu, psi, rho, &ages, sub_steps) {
+        Some(v) => v,
+        None => return f64::NEG_INFINITY,
+    };
+    // ages is sorted+distinct ⇒ binary_search returns the exact index (the TS idxOf Map).
+    let idx_of = |age: f64| ages.binary_search_by(|a| a.partial_cmp(&age).unwrap_or(std::cmp::Ordering::Equal)).expect("required age present in the integrated set");
+    let log_q_at = |age: f64| if age == 0.0 { 0.0 } else { log_q_vec[idx_of(age)] };
+    // Assembly (order matters): grouped prefactors, then Σ logQ(internal), + logQ(root), − Σ logQ(serial).
+    let mut lp = (if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 }) + (n - 1) as f64 * lambda.dln() + (if n_serial > 0 { n_serial as f64 * psi.dln() } else { 0.0 });
+    for &t in internal_ages_asc {
+        lp += log_q_at(t);
+    }
+    lp += log_q_at(root_age);
+    for &y in serial_tip_ages {
+        lp -= log_q_at(y);
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - e_vec[idx_of(root_age)];
+        if !(one_minus_e > 0.0) || !one_minus_e.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+/// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
+/// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
+pub(crate) fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
+    if !(x > 0.0) || !(sigma > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let log_sqrt_2pi = 0.5 * (2.0 * std::f64::consts::PI).dln();
+    let z = (x.dln() - m) / sigma;
+    -x.dln() - sigma.dln() - log_sqrt_2pi - 0.5 * z * z
+}
+
+/// Port of `ts/timetree/clocks.ts commonClockRate`: the single shared strict rate, reading
+/// the FIRST entry (the runner asserts all-equal; the engine's strict moves keep them equal
+/// by construction, so reading the first is sufficient and avoids a spurious ULP tie-check).
+pub(crate) fn common_clock_rate(clock_rates: &FxHashMap<BranchKey, f64>) -> f64 {
+    *clock_rates.values().next().expect("strictClock: tree.clockRates is empty")
+}
+
+/// Port of `ts/timetree/moves.ts timeOrderValid`: every non-root node strictly younger
+/// than its parent (`t_parent > t_n`). Used by the scale-about-origin moves' `−∞` guard.
+pub(crate) fn time_order_valid(node_times: &FxHashMap<Node, f64>, dir: &Directed, root: Node, tree: &Tree) -> bool {
+    for &n in get_tree_nodes(tree).iter() {
+        if n == root {
+            continue;
+        }
+        let p = *dir.parent.get(&n).unwrap();
+        let tp = *node_times.get(&p).unwrap();
+        let tn = *node_times.get(&n).unwrap();
+        if !(tp > tn) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Non-root internal nodes (degree > 1, ≠ root), canonical ascending id order — the
+/// nodeHeightSlide candidate list (`ts/timetree/moves.ts nonRootInternalNodes`).
+pub(crate) fn non_root_internal_nodes(tree: &Tree, root: Node) -> Vec<Node> {
+    let mut out: Vec<Node> = get_tree_nodes(tree)
+        .into_iter()
+        .filter(|&n| n != root && degree(n, tree) > 1)
+        .collect();
+    // CANONICAL ascending order — this is rng-INDEXED (`candidates[floor(rng·len)]`), so it MUST match
+    // TS `nonRootInternalNodes` (which iterates the ascending-sorted `GetTreeNodes`).  `get_tree_nodes`
+    // returns FxHashSet iteration (hash) order, so an explicit sort is required (canonical-enumeration
+    // discipline — [[canonical-enumeration-ledger-reproducibility]]).
+    out.sort_unstable();
+    out
+}
+
+pub(crate) struct MascoEvent {
+    pub(crate) node: Node,
+    pub(crate) age: f64,
+    pub(crate) sample: bool,
+}
+
+/// Port of `mascotLogDensity` (ts/phylogeo/mascot.ts) — the MASCOT structured-coalescent log-density
+/// (the DATA part; the Ne / migration priors are folded in by the `Masco` arm of `tree_prior_log_density`).
+///
+/// PURE (no rng).  BIT-IDENTICAL to the TS reference by construction: same shared Padé expm
+/// (`matexp_pade::expm_pade13`), same ASCENDING node-id event build + STABLE sort, same order-preserving
+/// `extant` Vec feeding the pairwise no-coalescence penalty (the #1 f64-accumulation canary), same
+/// LEFT-point interval `1/Ne`, and `DetMath::dln` as the ONLY transcendental (the coalescence-rate log —
+/// the expm interior is pure `+,−,*,/`).  `skyline = Some((change_times_asc, ne_by_interval))` gives a
+/// piecewise-constant `Ne_i(t)`; `None` ⇒ ONE interval reusing `ne` (bit-identical to the pre-skyline path).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn masco_log_density(
+    tree: &Tree,
+    node_times: &FxHashMap<Node, f64>,
+    deme_of: &FxHashMap<Node, usize>,
+    ne: &[f64],
+    mig_offdiag: &[f64],
+    nsub: usize,
+    skyline: Option<(&[f64], &[Vec<f64>])>,
+) -> f64 {
+    let k = ne.len();
+    // Per-interval per-deme sizes: no skyline ⇒ ONE interval reusing `ne`.
+    let empty_ct: Vec<f64> = Vec::new();
+    let default_ne_by_interval: Vec<Vec<f64>> = vec![ne.to_vec()];
+    let (change_times_asc, ne_by_interval): (&[f64], &[Vec<f64>]) = match skyline {
+        Some((ct, nbi)) => (ct, nbi),
+        None => (&empty_ct, &default_ne_by_interval),
+    };
+    for row in ne_by_interval.iter() {
+        if row.len() != k {
+            return f64::NEG_INFINITY;
+        }
+        for &nev in row.iter() {
+            if !(nev > 0.0) || !nev.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+        }
+    }
+    let inv_ne_by_interval: Vec<Vec<f64>> =
+        ne_by_interval.iter().map(|row| row.iter().map(|&x| 1.0 / x).collect()).collect();
+    let inv_ne_at = |age: f64| -> &Vec<f64> { &inv_ne_by_interval[bdsky_interval_of(age, change_times_asc)] };
+
+    let g = bdmm_migration_generator(mig_offdiag, k);
+    let gt = crate::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
+
+    // Build events in ASCENDING node-id order (TS GetTreeNodes sorts ascending) — the stable sort below
+    // then preserves this order at (age, sample-type) ties, which feeds the extant-Vec canary.
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut events: Vec<MascoEvent> = Vec::with_capacity(nodes.len());
+    let mut root: Option<Node> = None;
+    let mut root_age = f64::NEG_INFINITY;
+    for &n in &nodes {
+        let t = *node_times.get(&n).expect("mascotLogDensity: missing age for node");
+        if degree(n, tree) <= 1 {
+            let d = *deme_of.get(&n).unwrap_or_else(|| panic!("mascotLogDensity: leaf {n} has no valid deme"));
+            if d >= k {
+                panic!("mascotLogDensity: leaf {n} deme {d} out of range (K={k})");
+            }
+            events.push(MascoEvent { node: n, age: t, sample: true });
+        } else {
+            events.push(MascoEvent { node: n, age: t, sample: false });
+            if t > root_age {
+                root_age = t;
+                root = Some(n);
+            }
+        }
+    }
+    let root = match root {
+        Some(r) => r,
+        None => return 0.0, // a single leaf (no coalescences)
+    };
+    // Sort by age; at ties a sampling precedes a coalescence (STABLE ⇒ ascending-id build order kept).
+    events.sort_by(|a, b| {
+        a.age.partial_cmp(&b.age).unwrap_or(std::cmp::Ordering::Equal).then_with(|| match (a.sample, b.sample) {
+            (x, y) if x == y => std::cmp::Ordering::Equal,
+            (true, _) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        })
+    });
+    let dir = directed_topology(tree, root);
+
+    let mut p: FxHashMap<Node, Vec<f64>> = FxHashMap::default();
+    let mut extant: Vec<Node> = Vec::new(); // ORDER-PRESERVING (the #1 canary) — never a HashSet
+    let mut log_d = 0.0f64;
+    let mut prev_age = events[0].age;
+    for ev in &events {
+        let w = ev.age - prev_age;
+        if w < 0.0 {
+            return f64::NEG_INFINITY; // time-order violation
+        }
+        if w > 0.0 && !extant.is_empty() {
+            let substep = extant.len() >= 2;
+            let steps = if substep { nsub } else { 1 };
+            let dt = w / steps as f64;
+            let pstep = crate::matexp_pade::expm_pade13(&crate::matexp_pade::scale_mat(&gt, dt));
+            let ext = extant.clone(); // insertion order snapshot
+            for s in 0..steps {
+                if substep {
+                    let inv_ne = inv_ne_at(prev_age + s as f64 * dt); // LEFT-point interval Ne(t)
+                    let mut rate = 0.0f64;
+                    for i in 0..ext.len() {
+                        for j in (i + 1)..ext.len() {
+                            let pa = p.get(&ext[i]).unwrap();
+                            let pb = p.get(&ext[j]).unwrap();
+                            let mut r = 0.0f64;
+                            for kk in 0..k {
+                                r += inv_ne[kk] * pa[kk] * pb[kk];
+                            }
+                            rate += r;
+                        }
+                    }
+                    log_d -= rate * dt;
+                }
+                for n in &ext {
+                    let nv = crate::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
+                    p.insert(*n, nv);
+                }
+            }
+        }
+        if ev.sample {
+            let d = *deme_of.get(&ev.node).unwrap();
+            let mut v = vec![0.0f64; k];
+            v[d] = 1.0;
+            p.insert(ev.node, v);
+            extant.push(ev.node);
+        } else {
+            let kids = dir.children.get(&ev.node).cloned().unwrap_or_default();
+            if kids.len() != 2 {
+                return f64::NEG_INFINITY;
+            }
+            let (c1, c2) = (kids[0], kids[1]);
+            let pa = p.get(&c1).unwrap().clone();
+            let pb = p.get(&c2).unwrap().clone();
+            let inv_ne = inv_ne_at(ev.age); // interval Ne(t) at the coalescence age
+            let mut lambda = 0.0f64;
+            let mut merged = vec![0.0f64; k];
+            for kk in 0..k {
+                let m = inv_ne[kk] * pa[kk] * pb[kk];
+                merged[kk] = m;
+                lambda += m;
+            }
+            if !(lambda > 0.0) {
+                return f64::NEG_INFINITY; // the two lineages share no deme support
+            }
+            log_d += lambda.dln();
+            for kk in 0..k {
+                merged[kk] /= lambda;
+            }
+            extant.retain(|&x| x != c1 && x != c2); // order-preserving removal
+            p.insert(ev.node, merged);
+            extant.push(ev.node);
+        }
+        prev_age = ev.age;
+    }
+    log_d
+}
+
+// ── SEIR-PhyDyn structured-coalescent (multi-deme SIR; ts/timetree/seir-phydyn.ts, §A5) ──────────────
+// The structured-coalescent CORE is MASCO's (events / ORDER-PRESERVING extant Vec / nSub substeps /
+// left-point Ne / expm-Padé deme-prob propagation / coalescence λ=Σ invNe·pa·pb) with FOUR differences
+// vs `masco_log_density`: (1) `inv_ne_at(age)` is CONTINUOUS per-deme (1/Ne_k(age) from the per-deme SIR
+// trajectory), not a per-interval constant; (2) a total-prevalence feasibility guard fires on a substep
+// interval (TS L143); (3) the substep rate must be finite (TS L159 — invNe can be +∞ when S/I degenerate);
+// (4) the coalescence λ must be finite (TS L179, stricter than masco's `!(λ>0)`).  The event/extant/substep
+// machinery is CLONED from the proven masco body so it stays bit-identical by construction.
+
+/// Max SIR sub-steps (ts seir-phydyn.ts MAX_SIR_SUBSTEPS) so a huge-origin seed can't request an
+/// unallocatable grid.
+pub(crate) const MAX_SIR_SUBSTEPS: usize = 200000;
+
+/// Port of `seirSirSubSteps` (ts:243): `min(MAX, max_k phydyn_substeps_for(R0_k, γ, origin))`.
+pub(crate) fn seir_sir_substeps(r0: &[f64], gamma: f64, origin: f64) -> usize {
+    let mut mx = 0usize;
+    for &r in r0 {
+        let s = phydyn_substeps_for(r, gamma, origin);
+        if s > mx {
+            mx = s;
+        }
+    }
+    std::cmp::min(MAX_SIR_SUBSTEPS, mx)
+}
+
+/// Port of `structuredCoalescentLogDensity` (ts seir-phydyn.ts:108-189).  `inv_ne_at(age)` returns the
+/// per-deme `1/Ne_k(age)` K-vector; `feasible_at(age, extant_count)` is the prevalence guard (true ⇒ OK).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn seir_structured_coalescent_log_density(
+    tree: &Tree,
+    node_times: &FxHashMap<Node, f64>,
+    deme_of: &FxHashMap<Node, usize>,
+    k: usize,
+    inv_ne_at: impl Fn(f64) -> Vec<f64>,
+    mig_offdiag: &[f64],
+    feasible_at: impl Fn(f64, usize) -> bool,
+    nsub: usize,
+) -> f64 {
+    if k < 1 {
+        return f64::NEG_INFINITY;
+    }
+    let g = bdmm_migration_generator(mig_offdiag, k);
+    let gt = crate::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
+    // Events in ASCENDING node-id order (TS GetTreeNodes), then a STABLE sort by (age, sample-first) —
+    // the extant-Vec canary depends on this exact build+sort order (same as masco_log_density).
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut events: Vec<MascoEvent> = Vec::with_capacity(nodes.len());
+    let mut root: Option<Node> = None;
+    let mut root_age = f64::NEG_INFINITY;
+    for &n in &nodes {
+        let t = *node_times.get(&n).expect("seirPhydyn: missing age for node");
+        if degree(n, tree) <= 1 {
+            let d = *deme_of.get(&n).unwrap_or_else(|| panic!("seirPhydyn: leaf {n} has no valid deme"));
+            if d >= k {
+                panic!("seirPhydyn: leaf {n} deme {d} out of range (K={k})");
+            }
+            events.push(MascoEvent { node: n, age: t, sample: true });
+        } else {
+            events.push(MascoEvent { node: n, age: t, sample: false });
+            if t > root_age {
+                root_age = t;
+                root = Some(n);
+            }
+        }
+    }
+    let root = match root {
+        Some(r) => r,
+        None => return 0.0, // single leaf (no coalescences)
+    };
+    events.sort_by(|a, b| {
+        a.age.partial_cmp(&b.age).unwrap_or(std::cmp::Ordering::Equal).then_with(|| match (a.sample, b.sample) {
+            (x, y) if x == y => std::cmp::Ordering::Equal,
+            (true, _) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        })
+    });
+    let dir = directed_topology(tree, root);
+    let mut p: FxHashMap<Node, Vec<f64>> = FxHashMap::default();
+    let mut extant: Vec<Node> = Vec::new(); // ORDER-PRESERVING (the #1 canary)
+    let mut log_d = 0.0f64;
+    let mut prev_age = events[0].age;
+    for ev in &events {
+        let w = ev.age - prev_age;
+        if w < 0.0 {
+            return f64::NEG_INFINITY; // time-order violation
+        }
+        if w > 0.0 && !extant.is_empty() {
+            let substep = extant.len() >= 2;
+            // Prevalence feasibility (older edge) — only on substep intervals (TS L143).
+            if substep && !feasible_at(ev.age, extant.len()) {
+                return f64::NEG_INFINITY;
+            }
+            let steps = if substep { nsub } else { 1 };
+            let dt = w / steps as f64;
+            let pstep = crate::matexp_pade::expm_pade13(&crate::matexp_pade::scale_mat(&gt, dt));
+            let ext = extant.clone();
+            for s in 0..steps {
+                if substep {
+                    let inv_ne = inv_ne_at(prev_age + s as f64 * dt); // LEFT-point age
+                    let mut rate = 0.0f64;
+                    for i in 0..ext.len() {
+                        for j in (i + 1)..ext.len() {
+                            let pa = p.get(&ext[i]).unwrap();
+                            let pb = p.get(&ext[j]).unwrap();
+                            let mut r = 0.0f64;
+                            for kk in 0..k {
+                                r += inv_ne[kk] * pa[kk] * pb[kk];
+                            }
+                            rate += r;
+                        }
+                    }
+                    if !(rate >= 0.0) || !rate.is_finite() {
+                        return f64::NEG_INFINITY; // invNe can be +∞ (degenerate S/I) — TS L159
+                    }
+                    log_d -= rate * dt;
+                }
+                for n in &ext {
+                    let nv = crate::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
+                    p.insert(*n, nv);
+                }
+            }
+        }
+        if ev.sample {
+            let d = *deme_of.get(&ev.node).unwrap();
+            let mut v = vec![0.0f64; k];
+            v[d] = 1.0;
+            p.insert(ev.node, v);
+            extant.push(ev.node);
+        } else {
+            let kids = dir.children.get(&ev.node).cloned().unwrap_or_default();
+            if kids.len() != 2 {
+                return f64::NEG_INFINITY;
+            }
+            let (c1, c2) = (kids[0], kids[1]);
+            let pa = p.get(&c1).unwrap().clone();
+            let pb = p.get(&c2).unwrap().clone();
+            let inv_ne = inv_ne_at(ev.age);
+            let mut lambda = 0.0f64;
+            let mut merged = vec![0.0f64; k];
+            for kk in 0..k {
+                let m = inv_ne[kk] * pa[kk] * pb[kk];
+                merged[kk] = m;
+                lambda += m;
+            }
+            if !(lambda > 0.0) || !lambda.is_finite() {
+                return f64::NEG_INFINITY; // no shared-deme support / degenerate Ne — TS L179
+            }
+            log_d += lambda.dln();
+            for kk in 0..k {
+                merged[kk] /= lambda;
+            }
+            extant.retain(|&x| x != c1 && x != c2);
+            p.insert(ev.node, merged);
+            extant.push(ev.node);
+        }
+        prev_age = ev.age;
+    }
+    if !log_d.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    log_d
+}
+
+/// Port of `seirPhydynLogDensity` (ts:201-238): K per-deme SIR solves → the structured coalescent with
+/// `Ne_k(age)=N_k·I_k(origin−age)/(2·β_k·S_k(origin−age))` (β_k=R0_k·γ) + a total-prevalence guard.  WITHOUT
+/// the parameter hyperpriors (the dispatch arm adds those).  `i0`=1.  Reuses `sir_phydyn_trajectory`
+/// (PhyDyn, bit-identical) per deme on the SHARED `sub_steps` grid.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn seir_phydyn_log_density(
+    tree: &Tree, node_times: &FxHashMap<Node, f64>, deme_of: &FxHashMap<Node, usize>, k: usize,
+    r0: &[f64], gamma: f64, n: &[f64], i0: f64, origin: f64, mig_offdiag: &[f64], sub_steps: usize, nsub: usize,
+) -> f64 {
+    if !(origin > 0.0) || !origin.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(gamma > 0.0) || !gamma.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    for i in 0..k {
+        if !(r0[i] > 0.0) || !r0[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if !(n[i] > 0.0) || !n[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    for &m in mig_offdiag {
+        if !(m >= 0.0) || !m.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    // origin strictly above the oldest coalescence (root).
+    let mut root_age = 0.0f64;
+    for &nd in &get_tree_nodes(tree) {
+        if degree(nd, tree) > 1 {
+            let t = *node_times.get(&nd).unwrap();
+            if t > root_age {
+                root_age = t;
+            }
+        }
+    }
+    if !(origin > root_age) {
+        return f64::NEG_INFINITY;
+    }
+    // K per-deme SIR trajectories on the shared grid (same sub_steps for all demes, as TS sirDemeTrajectories).
+    let mut trajs: Vec<PhydynTraj> = Vec::with_capacity(k);
+    for i in 0..k {
+        match sir_phydyn_trajectory(r0[i], gamma, n[i], i0, origin, sub_steps) {
+            Some(t) => trajs.push(t),
+            None => return f64::NEG_INFINITY,
+        }
+    }
+    let inv_ne_at = |age: f64| -> Vec<f64> {
+        let f = origin - age;
+        (0..k)
+            .map(|kk| {
+                let tr = &trajs[kk];
+                let s = interp_grid(&tr.s_grid, f, tr.h, tr.m);
+                let i = interp_grid(&tr.i_grid, f, tr.h, tr.m);
+                let beta = r0[kk] * gamma;
+                let ne = n[kk] * i / (2.0 * beta * s);
+                if ne > 0.0 && ne.is_finite() {
+                    1.0 / ne
+                } else {
+                    f64::INFINITY // ⇒ the core's rate/λ finite-guards reject
+                }
+            })
+            .collect()
+    };
+    let feasible_at = |age: f64, extant_count: usize| -> bool {
+        let f = origin - age;
+        let mut total_i = 0.0f64;
+        for tr in &trajs {
+            total_i += interp_grid(&tr.i_grid, f, tr.h, tr.m);
+        }
+        total_i >= extant_count as f64
+    };
+    seir_structured_coalescent_log_density(tree, node_times, deme_of, k, inv_ne_at, mig_offdiag, feasible_at, nsub)
+}

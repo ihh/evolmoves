@@ -1,0 +1,587 @@
+//! CAT (PhyloBayes DP site-profile mixture): likelihood, prior, reassignment, moving-alignment repair.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+// ============================================================================
+// CAT (PhyloBayes DP site-profile mixture) — likelihood + prior + moves.  Port of
+// ts/cluster/cat.ts + cat-moves.ts.  The class generator is the F81/Poisson Q (CAT-Poisson)
+// or the shared-ρ GTR Q (CAT-GTR), both via block_gibbs::build_gtr_q.
+// ============================================================================
+
+/// A CAT class's generator from its profile π^(c) and (optional) shared exchangeabilities ρ — port of
+/// `buildCatClassQ`: CAT-Poisson (ρ=None) uses uniform exchangeabilities (all 1) ⇒ F81 `Q_ij=π_j`; CAT-GTR
+/// uses `Q_ij=ρ_ij·π_j`.  Both are `block_gibbs::build_gtr_q(exch, π, normalize)` (unit-rate normalised),
+/// the SAME call TS makes, so CAT-Poisson is bit-identical to `buildF81PoissonQ`.  Returns the row-major q
+/// (the stationary is π itself).
+pub(crate) fn build_cat_class_q(pi: &[f64], rho: Option<&[f64]>, normalize: bool) -> Vec<f64> {
+    match rho {
+        None => {
+            let a = pi.len();
+            let exch = vec![1.0f64; a * (a - 1) / 2];
+            crate::block_gibbs::build_gtr_q(&exch, pi, normalize)
+        }
+        Some(r) => crate::block_gibbs::build_gtr_q(r, pi, normalize),
+    }
+}
+
+/// ρ/Σρ — the scale-free normalisation of the shared CAT-GTR exchangeabilities (port of `normaliseSimplex`).
+pub(crate) fn cat_normalise_simplex(v: &[f64]) -> Vec<f64> {
+    let s: f64 = v.iter().sum();
+    v.iter().map(|&x| x / s).collect()
+}
+
+/// The Ewens/CRP density over class occupancies — port of `cap2-crp.ts crpLogDensity`:
+/// `logΓ(α) + K·ln(α) + Σ_c logΓ(s_c) − logΓ(α+M)`.  `block_sizes` is passed SORTED ascending (the TS
+/// canonical f64-summation order); `crate::gamma::log_gamma` is the +Γ-validated Lanczos logΓ (== TS logGamma).
+pub(crate) fn crp_log_density(block_sizes: &[usize], alpha: f64) -> f64 {
+    let mut m = 0usize;
+    let mut block_term = 0.0f64;
+    for &s in block_sizes {
+        m += s;
+        block_term += crate::gamma::log_gamma(s as f64);
+    }
+    crate::gamma::log_gamma(alpha) + (block_sizes.len() as f64) * alpha.dln() + block_term - crate::gamma::log_gamma(alpha + m as f64)
+}
+
+/// Per-column CAT profile-mixture log-sub — the DP sibling of `site_omega_log_sub_h`: `Σ_col
+/// ColumnLogProb(col | Q^(z_col))` over the K class profiles (`Q^(c)=build_cat_class_q(profiles[c],ρ)`).
+/// An empty profile list (or a z beyond K) falls back to `base_eqm` (class 0 = base π — the sampleInitial
+/// no-op state).  z per column resolved via the coord-key z-map (+canon) or a z-array.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cat_log_sub_h(
+    h: &History, profiles: &[Vec<f64>], base_eqm: &[f64], rho: Option<&[f64]>, normalize: bool,
+    leaf_names: Option<&FxHashMap<Node, String>>, z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>,
+    table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
+    // One Felsenstein-params set per class in 0..K (stored states have contiguous occupied classes 0..K-1;
+    // class 0 falls back to base_eqm when profiles is empty — the sampleInitial no-op).
+    let k = profiles.len().max(1);
+    let mut grids = Vec::with_capacity(k);
+    let mut a = 0usize;
+    for c in 0..k {
+        let pi: &[f64] = profiles.get(c).map(|p| p.as_slice()).unwrap_or(base_eqm);
+        let q = build_cat_class_q(pi, rho, normalize);
+        a = pi.len();
+        grids.push(build_felsenstein_params(h, root, &q, pi, table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let g = z_classes.get(i).copied().unwrap_or(0).min(grids.len() - 1);
+        let (params, branch) = &grids[g];
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// Value-gate entry (CAT): the per-column profile-mixture log-sub reading a per-column z-array, for a
+/// bit-identity reduction check (K=1 base-π == base computeLogSub; genuine mix).  Absent columns ⇒ 0.
+pub fn cat_logsub_from_data(d: &HistoryData, profiles: &[Vec<f64>], base_eqm: &[f64], rho: Option<&[f64]>, normalize: bool, z_classes: &[usize]) -> f64 {
+    cat_log_sub_h(&History::from_data(d), profiles, base_eqm, rho, normalize, None, None, Some(z_classes), &ObsTable::default())
+}
+
+/// The per-class occupancy over the current MSA columns — the counts of class-ids that APPEAR (TS
+/// `catBlockSizes` = the Map value multiset), collected in ascending class-id order.  Returns the raw
+/// counts (the caller sorts ascending for the CRP's canonical summation order).
+pub(crate) fn cat_block_sizes(rs: &CatResident, h: &History) -> Vec<usize> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let mut counts: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for col in &msa {
+        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        *counts.entry(cid).or_insert(0) += 1;
+    }
+    counts.into_values().collect()
+}
+
+/// The set of occupied class-ids (appearing over the current MSA columns), ascending.
+pub(crate) fn cat_occupied_classes(rs: &CatResident, h: &History) -> Vec<usize> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let mut set: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    for col in &msa {
+        set.insert(*rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0));
+    }
+    set.into_iter().collect()
+}
+
+/// Occupied class-ids in FIRST-APPEARANCE order over the build_msa columns — the TS `[...new Set(ctx.msa.map(
+/// classOf))]` Set-insertion order the profileSlide class-pick `rng`-indexes (NOT ascending; content-derived
+/// + deterministic given the state, since build_msa order is canonical).  The pick must match this order
+/// bit-for-bit or the Dirichlet-RW lands on a different class.
+pub(crate) fn cat_occupied_first_appearance(rs: &CatResident, h: &History) -> Vec<usize> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let mut seen: FxHashSet<usize> = FxHashSet::default();
+    let mut out: Vec<usize> = Vec::new();
+    for col in &msa {
+        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if seen.insert(cid) {
+            out.push(cid);
+        }
+    }
+    out
+}
+
+/// The per-class occupancy counts in FIRST-APPEARANCE class-id order over build_msa — the EXACT
+/// `catBlockSizes` = `[...counts.values()]` order the α-slice's internal Ewens density sums over (TS does
+/// NOT sort here, UNLIKE `cat_log_prior` which sorts).  The order changes the crp's f64 summation ⇒ it must
+/// match TS bit-for-bit or the slice-sampler's `g(x) >= logy` comparisons can flip.
+pub(crate) fn cat_block_sizes_first_appearance(rs: &CatResident, h: &History) -> Vec<usize> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // Insertion-ordered map: first-appearance class-id → count (TS `new Map()` value order).
+    let mut idx: FxHashMap<usize, usize> = FxHashMap::default();
+    let mut counts: Vec<usize> = Vec::new();
+    for col in &msa {
+        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        match idx.get(&cid) {
+            Some(&i) => counts[i] += 1,
+            None => { idx.insert(cid, counts.len()); counts.push(1); }
+        }
+    }
+    counts
+}
+
+/// Exp(1) draw as `−ln(U)` with U pinned off 0 by `Number.MIN_VALUE` (the smallest positive SUBNORMAL,
+/// `f64::from_bits(1)` = 5e-324, NOT `f64::MIN_POSITIVE`) — byte-identical to TS `slice.ts exponential1`.
+pub(crate) fn slice_exponential1(rng: &mut MersenneTwister) -> f64 {
+    let u = rng.random();
+    -(if u > 0.0 { u } else { f64::from_bits(1) }).dln()
+}
+
+/// Neal stepping-out (port of `slice.ts stepOut`), for the UNBOUNDED CAT α-slice sheet (`lower=-∞`,
+/// `upper=+∞`, so the clamps never fire — kept for fidelity).  `m>1` ⇒ the J/K split-budget form; the
+/// expansions consume `g` evals but NO rng, so the rng cost is exactly 2 draws (the L offset + the J split).
+pub(crate) fn slice_step_out<F: Fn(f64) -> f64>(g: &F, x0: f64, logy: f64, w: f64, m: i64, lower: f64, upper: f64, rng: &mut MersenneTwister) -> (f64, f64) {
+    let mut l = x0 - rng.random() * w;
+    let mut r = l + w;
+    if l < lower { l = lower; }
+    if r > upper { r = upper; }
+    if m > 1 {
+        let mut j = (rng.random() * (m as f64 + 1.0)).floor() as i64; // uniform_int(0, m)
+        let mut k = m - j;
+        while j > 0 && l > lower && g(l) > logy { l -= w; if l < lower { l = lower; } j -= 1; }
+        while k > 0 && r < upper && g(r) > logy { r += w; if r > upper { r = upper; } k -= 1; }
+    } else {
+        while l > lower && g(l) > logy { l -= w; if l < lower { l = lower; } }
+        while r < upper && g(r) > logy { r += w; if r > upper { r = upper; } }
+    }
+    (l, r)
+}
+
+/// Univariate slice sample (port of `slice.ts sliceSample`) on the UNBOUNDED sheet (`-∞,∞`): level
+/// `y=g(x0)−Exp(1)`, step out, then sample-and-shrink toward `x0` until inside the slice.  Gibbs (the caller
+/// adopts with no Hastings ratio).  rng: 1 (level) + 2 (stepOut) + 1 per shrink iteration (until accept).
+pub(crate) fn slice_sample<F: Fn(f64) -> f64>(g: &F, x0: f64, w: f64, m: i64, rng: &mut MersenneTwister) -> f64 {
+    let logy = g(x0) - slice_exponential1(rng);
+    let (mut l, mut r) = slice_step_out(g, x0, logy, w, m, f64::NEG_INFINITY, f64::INFINITY, rng);
+    for _ in 0..200 {
+        let x1 = l + rng.random() * (r - l);
+        if g(x1) >= logy {
+            return x1;
+        }
+        if x1 < x0 { l = x1; } else { r = x1; }
+    }
+    x0
+}
+
+/// CAT prior — port of `catPoissonPrior.logProb`: `crpLogDensity(sorted block sizes, α) + Σ_{occupied c
+/// ascending} logDirichlet(π^(c); a_π·1) + logGamma(α; shape, rate) [+ (CAT-GTR) logDirichlet(ρ/Σρ; a_ρ·1)]`,
+/// in EXACTLY that accumulation order (the FP order is bit-critical).
+pub(crate) fn cat_log_prior(rs: &CatResident, h: &History) -> f64 {
+    let a = rs.base_eqm.len();
+    let mut block_sizes = cat_block_sizes(rs, h);
+    block_sizes.sort_unstable();
+    let mut lp = crp_log_density(&block_sizes, rs.alpha_z);
+    let a_vec = vec![rs.a_pi; a];
+    for cid in cat_occupied_classes(rs, h) {
+        let pi: &[f64] = rs.profiles.get(cid).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
+        lp += crate::block_gibbs::log_dirichlet_density(pi, &a_vec);
+    }
+    lp += crate::block_gibbs::log_gamma_pdf(rs.alpha_z, rs.alpha_shape, rs.alpha_rate);
+    if let Some(rho) = rs.rho.as_ref() {
+        let n_exch = a * (a - 1) / 2;
+        lp += crate::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(rho), &vec![rs.a_rho; n_exch]);
+    }
+    lp
+}
+
+/// Draw an index `i ∝ (linear) weight w[i]` by subtractive cumulation — port of cat-repair.ts:86
+/// `drawByWeights` (DISTINCT from `draw_categorical_log`: this is LINEAR, not log-space): `Z=Σw`,
+/// `u=rng()*Z`, subtract each `w[i]`, return the FIRST `i` with `u<=0` (INCLUSIVE), fallback the last.
+pub(crate) fn draw_by_weights(w: &[f64], rng: &mut MersenneTwister) -> usize {
+    let mut z = 0.0;
+    for &x in w {
+        z += x;
+    }
+    let mut u = rng.random() * z;
+    for (i, &wi) in w.iter().enumerate() {
+        u -= wi;
+        if u <= 0.0 {
+            return i;
+        }
+    }
+    w.len() - 1
+}
+
+/// The coord-keys of every build_msa column of `h`, in build_msa column order — the lossless/injective
+/// born/destroyed identity (`column_coords_key`), used by [`cat_column_changing_repair`] to diff the
+/// old/new histories' columns.  (Mirrors TS `buildClusterContext(h)`'s `ctx.msa.map(colHash)`.)
+pub(crate) fn cat_coord_keys(h: &History, leaf_names: Option<&FxHashMap<Node, String>>) -> Vec<String> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    msa.iter().map(|col| column_coords_key(col, &canon)).collect()
+}
+
+pub(crate) struct CatRepairOut {
+    pub(crate) new_z_map: FxHashMap<String, usize>, // coord-key → RELABELLED class-id (contiguous 0..K'-1)
+    pub(crate) new_profiles: Vec<Vec<f64>>,         // class c = new_profiles[c], in occ-insertion (= relabel) order
+    pub(crate) l_cat_new: f64,                      // CAT substitution logL of h' under z' (working ids; label-invariant)
+    pub(crate) l_cat_old: f64,                      // CAT substitution logL of the OLD history under z
+    pub(crate) repair_ratio: f64,                   // crp(z over old) − crp(z' over new) (cancels the Ewens priorDelta)
+    pub(crate) fwd_draws: f64,                      // Σ born-open G₀ Dirichlet densities (forward profile draws)
+    pub(crate) rev_draws: f64,                      // Σ closed-class G₀ densities (reverse un-birth profile draws)
+}
+
+/// CAT (F2.5) moving-alignment born-only column repair — the engine port of `catColumnChangingRepair`
+/// (cat-repair.ts:110, `\secref{cat-moving-align}`), fired mid-move on the forked `child` rng AFTER the
+/// decoupled realign draws + BEFORE the accept draw (the `onHistoryProposed` slot).  Diffs the old/new
+/// histories by lossless coord key, carries persisting columns' classes, seats BORN columns from the CRP
+/// PRIOR predictive (`∝ n_c` join / `∝ α_z` open — NOT the Neal-Alg-8 likelihood-informed conditional, so
+/// the sequential density telescopes to the closed-form Ewens ratio), draws an open class's profile from
+/// `G₀=Dir(a_π·1)`, and returns the relabelled z'/profiles patch + the pieces of the Hastings correction
+/// `\eqref{eq:catrepairhr}`.  BIT-CRITICAL rng order per born key (ASCENDING string): one `draw_by_weights`
+/// THEN (if opening) one `sample_dirichlet`; join/closed/reverse draw NO rng.  The caller assembles
+/// `hook_log_hr = (lCatNew−lBaseNew) − (lCatOld−lBaseOld) + repairRatio + (rev−fwd)` and the full fold.
+pub(crate) fn cat_column_changing_repair(
+    history: &History, rs: &CatResident, h_prime: &History, child: &mut MersenneTwister, table: &ObsTable,
+) -> CatRepairOut {
+    fn occ_bump(occ: &mut Vec<(usize, usize)>, c: usize) {
+        if let Some(e) = occ.iter_mut().find(|(k, _)| *k == c) {
+            e.1 += 1;
+        } else {
+            occ.push((c, 1));
+        }
+    }
+    fn occ_get(occ: &[(usize, usize)], c: usize) -> usize {
+        occ.iter().find(|(k, _)| *k == c).map(|(_, n)| *n).unwrap_or(0)
+    }
+    let a = rs.base_eqm.len();
+    let a_vec = vec![rs.a_pi; a];
+    let alpha_z = rs.alpha_z;
+    let z = &rs.z_map;
+
+    let old_keys_vec = cat_coord_keys(history, rs.leaf_names.as_ref());
+    let new_keys_vec = cat_coord_keys(h_prime, rs.leaf_names.as_ref());
+    let old_set: FxHashSet<&String> = old_keys_vec.iter().collect();
+
+    // Column diff by the injective coord key, in build_msa order of h' (= TS newKeys insertion order).
+    let mut persisting: Vec<&String> = Vec::new();
+    let mut born: Vec<String> = Vec::new();
+    for h in &new_keys_vec {
+        if old_set.contains(h) {
+            persisting.push(h);
+        } else {
+            born.push(h.clone());
+        }
+    }
+    born.sort(); // String lexicographic (= JS born.sort() byte order for the ASCII coord keys)
+
+    // Working assignment over the NEW columns; occ is INSERTION-ordered (TS `occ` Map value order — fixes
+    // both the serialized profiles order AND the ascending-relabelled cat_log_prior summation order).
+    let mut z_prime: FxHashMap<String, usize> = FxHashMap::default();
+    let mut work_profiles: Vec<Vec<f64>> = rs.profiles.clone();
+    if work_profiles.is_empty() {
+        work_profiles.push(rs.base_eqm.clone());
+    }
+    let mut occ: Vec<(usize, usize)> = Vec::new();
+    for h in &persisting {
+        let c = *z.get(*h).unwrap_or(&0);
+        z_prime.insert((*h).clone(), c);
+        occ_bump(&mut occ, c);
+    }
+    let mut next_id = work_profiles.len(); // dense ids 0..len-1 ⇒ max+1 = len (= TS Math.max(keys)+1)
+    let mut fwd_draws = 0.0f64;
+    for b in &born {
+        // CRP prior predictive: occupied classes (n>0) ASCENDING class-id, then null (open) @ α_z LAST.
+        let mut occ_sorted: Vec<(usize, usize)> = occ.iter().filter(|(_, n)| *n > 0).cloned().collect();
+        occ_sorted.sort_by_key(|(c, _)| *c);
+        let mut cand: Vec<Option<usize>> = Vec::new();
+        let mut w: Vec<f64> = Vec::new();
+        for (c, n) in &occ_sorted {
+            cand.push(Some(*c));
+            w.push(*n as f64);
+        }
+        cand.push(None);
+        w.push(alpha_z);
+        match cand[draw_by_weights(&w, child)] {
+            Some(c) => {
+                z_prime.insert(b.clone(), c);
+                occ_bump(&mut occ, c);
+            }
+            None => {
+                let id = next_id;
+                next_id += 1;
+                let pi_new = crate::block_gibbs::sample_dirichlet(&a_vec, child);
+                fwd_draws += crate::block_gibbs::log_dirichlet_density(&pi_new, &a_vec);
+                work_profiles.push(pi_new); // id == work_profiles.len()−1 (dense)
+                z_prime.insert(b.clone(), id);
+                occ_bump(&mut occ, id);
+            }
+        }
+    }
+
+    // occOld: counts over the OLD columns, in FIRST-APPEARANCE order (TS occOld Map insertion order).
+    let mut occ_old: Vec<(usize, usize)> = Vec::new();
+    for h in &old_keys_vec {
+        occ_bump(&mut occ_old, *z.get(h).unwrap_or(&0));
+    }
+    // Closed classes (occupied over old, not over new): reverse born-seat re-opens them with their
+    // ORIGINAL profile ⇒ its G₀ density (summed in occOld first-appearance order).
+    let mut rev_draws = 0.0f64;
+    for (c, n) in &occ_old {
+        if *n > 0 && occ_get(&occ, *c) == 0 {
+            let pi_old: &[f64] = rs.profiles.get(*c).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
+            rev_draws += crate::block_gibbs::log_dirichlet_density(pi_old, &a_vec);
+        }
+    }
+
+    // Class-aware CAT substitution logL (working ids; label-invariant in value) — new under z'/work_profiles,
+    // old = the resident's own log_sub.
+    let l_cat_new = cat_log_sub_h(h_prime, &work_profiles, &rs.base_eqm, rs.rho.as_deref(), rs.normalize, rs.leaf_names.as_ref(), Some(&z_prime), None, table);
+    let l_cat_old = cat_log_sub_h(history, &rs.profiles, &rs.base_eqm, rs.rho.as_deref(), rs.normalize, rs.leaf_names.as_ref(), Some(&rs.z_map), None, table);
+
+    // CRP projectivity ratio: crp(z over old) − crp(z' over new), each over ASCENDING-sorted counts >0.
+    let mut co: Vec<usize> = occ_old.iter().filter(|(_, n)| *n > 0).map(|(_, n)| *n).collect();
+    co.sort_unstable();
+    let mut cn: Vec<usize> = occ.iter().filter(|(_, n)| *n > 0).map(|(_, n)| *n).collect();
+    cn.sort_unstable();
+    let repair_ratio = crp_log_density(&co, alpha_z) - crp_log_density(&cn, alpha_z);
+
+    // Relabel occupied classes to contiguous 0..K'−1 in occ-INSERTION order (label-invariant).
+    let occupied: Vec<usize> = occ.iter().filter(|(_, n)| *n > 0).map(|(c, _)| *c).collect();
+    let mut relabel: FxHashMap<usize, usize> = FxHashMap::default();
+    for (i, c) in occupied.iter().enumerate() {
+        relabel.insert(*c, i);
+    }
+    let mut new_z_map: FxHashMap<String, usize> = FxHashMap::default();
+    for h in &new_keys_vec {
+        let c = *z_prime.get(h).unwrap_or(&0);
+        new_z_map.insert(h.clone(), *relabel.get(&c).unwrap_or(&0));
+    }
+    let new_profiles: Vec<Vec<f64>> = occupied.iter().map(|c| work_profiles[*c].clone()).collect();
+
+    CatRepairOut { new_z_map, new_profiles, l_cat_new, l_cat_old, repair_ratio, fwd_draws, rev_draws }
+}
+
+/// The CAT site-reassignment Gibbs sweep (Neal Algorithm 8) — port of `CatReassignGibbsOperator.propose`.
+/// GROWABLE-K DP reassignment: remove each swept column from its class, weight the occupied classes (n_c·
+/// f_c) + `m` auxiliary profiles (`α/m`·f_aux) drawn from `G_0=Dir(a_π)` — a singleton's vacated π is REUSED
+/// as auxiliary 1 (the Neal-8 exact-Gibbs trick) — draw a class, then renumber the occupied classes to a
+/// contiguous 0..K-1.  Mutates `rs.z_map` + `rs.profiles`.  BIT-CRITICAL rng order per swept column: (m or
+/// m-1) `sample_dirichlet` (each A gamma draws; the reused-singleton aux consumes NONE) THEN one
+/// `draw_categorical_log`.  Candidate list order = occupied classes ASCENDING class-id then the auxiliaries
+/// (reused-singleton first if any, then fresh) — the drawCategoricalLog index maps by that order.  PHASE-1
+/// subsample filter (subsample≥1 ⇒ all columns, NO rng; else 1 rng/col over ALL columns) precedes the sweep.
+pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let a = rs.base_eqm.len();
+    let alpha_z = rs.alpha_z;
+    let m = rs.aux_classes;
+    let rho = rs.rho.clone();
+    // Working assignment (coord-key → class-id, growable) + profiles (class-id → π).
+    let mut assign: FxHashMap<String, usize> = rs.z_map.clone();
+    let mut profiles: FxHashMap<usize, Vec<f64>> = FxHashMap::default();
+    for (c, p) in rs.profiles.iter().enumerate() {
+        profiles.insert(c, p.clone());
+    }
+    if profiles.is_empty() {
+        profiles.insert(0, rs.base_eqm.clone());
+    }
+    // Per-column coord keys + peel data (build_msa order); the columns are static across the sweep.
+    let col_keys: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
+    let col_data: Vec<(Vec<Node>, Vec<(Node, u8)>, Node)> = msa
+        .iter()
+        .map(|col| {
+            let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+            let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+            let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+            for &(n, pos) in col {
+                if let Some(seq) = h.seqs.get(&n) {
+                    if pos < seq.len() {
+                        leaf_residues.push((n, seq[pos] as u8));
+                    }
+                }
+            }
+            let sroot = subtree_root(&present, root, &dir);
+            (column_nodes, leaf_residues, sroot)
+        })
+        .collect();
+    // Occupancy over columns (BTreeMap ⇒ ascending class-id iteration = the canonical candidate order).
+    let mut occ: std::collections::BTreeMap<usize, i64> = std::collections::BTreeMap::new();
+    for key in &col_keys {
+        let c = assign.get(key).copied().unwrap_or(0);
+        *occ.entry(c).or_insert(0) += 1;
+    }
+    // A prefels cache (a class's π is static once created ⇒ built once); scratch sized from any prefels.
+    let mut prefels_cache: FxHashMap<usize, (crate::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
+    let seed_q = build_cat_class_q(&rs.base_eqm, rho.as_deref(), rs.normalize);
+    let seed_pf = build_felsenstein_params(h, root, &seed_q, &rs.base_eqm, obs_table);
+    let n_nodes = seed_pf.0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut next_id = profiles.keys().copied().max().unwrap_or(0) + 1;
+    // PHASE 1 — the subsample filter over ALL columns FIRST (build_msa order), exactly as TS `ctx.msa.filter`.
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()]
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect()
+    };
+    for i in 0..msa.len() {
+        if !swept[i] {
+            continue;
+        }
+        let key = &col_keys[i];
+        let ci = assign.get(key).copied().unwrap_or(0);
+        let remaining = occ.get(&ci).copied().unwrap_or(1) - 1;
+        occ.insert(ci, remaining);
+        let was_singleton = remaining == 0;
+        let (nodes, residues, sroot) = &col_data[i];
+        // Candidate weights: occupied classes (n_c·f_c) in ASCENDING class-id order.
+        let mut log_w: Vec<f64> = Vec::new();
+        let mut cand_id: Vec<Option<usize>> = Vec::new();
+        let mut cand_pi: Vec<Vec<f64>> = Vec::new();
+        let occ_asc: Vec<(usize, i64)> = occ.iter().map(|(&c, &n)| (c, n)).collect();
+        for (c, n) in occ_asc {
+            if n <= 0 {
+                continue;
+            }
+            let pf = prefels_cache.entry(c).or_insert_with(|| {
+                let q = build_cat_class_q(&profiles[&c], rho.as_deref(), rs.normalize);
+                build_felsenstein_params(h, root, &q, &profiles[&c], obs_table)
+            });
+            let ll = column_log_prob_probspace(&pf.0, &pf.1, nodes, residues, *sroot, &mut scratch);
+            log_w.push((n as f64).dln() + ll);
+            cand_id.push(Some(c));
+            cand_pi.push(profiles[&c].clone());
+        }
+        // Auxiliaries: reuse the vacated singleton's π as aux 1 (Neal-8), else all m fresh from G_0.
+        let a_vec = vec![rs.a_pi; a];
+        let mut aux_pis: Vec<Vec<f64>> = Vec::new();
+        if was_singleton {
+            aux_pis.push(profiles[&ci].clone());
+        }
+        while aux_pis.len() < m {
+            aux_pis.push(crate::block_gibbs::sample_dirichlet(&a_vec, rng));
+        }
+        for pi in &aux_pis {
+            let q = build_cat_class_q(pi, rho.as_deref(), rs.normalize);
+            let pf = build_felsenstein_params(h, root, &q, pi, obs_table);
+            let ll = column_log_prob_probspace(&pf.0, &pf.1, nodes, residues, *sroot, &mut scratch);
+            log_w.push((alpha_z / m as f64).dln() + ll);
+            cand_id.push(None);
+            cand_pi.push(pi.clone());
+        }
+        // Draw + commit.
+        let k = draw_categorical_log(&log_w, rng);
+        if was_singleton {
+            occ.remove(&ci);
+            profiles.remove(&ci);
+            prefels_cache.remove(&ci);
+        }
+        match cand_id[k] {
+            Some(c) => {
+                assign.insert(key.clone(), c);
+                *occ.entry(c).or_insert(0) += 1;
+            }
+            None => {
+                let new_id = next_id;
+                next_id += 1;
+                profiles.insert(new_id, cand_pi[k].clone());
+                occ.insert(new_id, 1);
+                assign.insert(key.clone(), new_id);
+            }
+        }
+    }
+    // Renumber occupied classes to contiguous 0..K-1, ASCENDING old-id (content-derived ⇒ reproducible).
+    let occupied: Vec<usize> = occ.iter().filter(|(_, &n)| n > 0).map(|(&c, _)| c).collect(); // BTreeMap ⇒ ascending
+    let mut relabel: FxHashMap<usize, usize> = FxHashMap::default();
+    for (idx, &c) in occupied.iter().enumerate() {
+        relabel.insert(c, idx);
+    }
+    let mut new_z: FxHashMap<String, usize> = FxHashMap::default();
+    for key in &col_keys {
+        let c = assign.get(key).copied().unwrap_or(0);
+        new_z.insert(key.clone(), *relabel.get(&c).unwrap());
+    }
+    let new_profiles: Vec<Vec<f64>> = occupied.iter().map(|c| profiles[c].clone()).collect();
+    rs.z_map = new_z;
+    rs.profiles = new_profiles;
+}

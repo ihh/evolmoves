@@ -8243,7 +8243,7 @@ describe('§27 (codon-blocky) — engine_log_sub_gamma/_invariable == TS compute
 // §27 (IUPAC single-class) — the observed→augmented CSR expansion table wired across the wasm
 // boundary.  A leaf residue that is an IUPAC ambiguity code (N/R/Y/…) lights up the SET of its
 // constituent bases in the Felsenstein peel (a soft/summed observation), NOT a single state.  The
-// engine's `light_up` (felsenstein.rs / engine.rs) consumes the SAME CSR that TS `computeLogSub`
+// engine's `light_up` (felsenstein.rs / engine/likelihood.rs) consumes the SAME CSR that TS `computeLogSub`
 // derives internally via `buildObservationMap` — here built by the shared `obsExpansionTableCSR`
 // (the single source of truth).  EMPTY CSR ⇒ the legacy per-block broadcast (canonical residues);
 // a real CSR is required whenever a leaf carries a degenerate symbol.  Single-class (A=block_size)

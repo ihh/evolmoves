@@ -1,5 +1,5 @@
 //! Native MCMC runner — the orchestration/recording SHELL on top of the already-ported engine
-//! (rust-port §P3 / task #82). The engine (engine.rs engine_move_chain) already runs the entire
+//! (rust-port §P3 / task #82). The engine (engine/run.rs engine_move_chain) already runs the entire
 //! RNG-consuming inner loop bit-identically to TS runMCMC; this module assembles the TS
 //! `MCMCResult`/`MCMCTrace` shape from the engine's per-move output (recording, thinning, aggregation,
 //! …). Increment 1: acceptance-count aggregation.
@@ -11,7 +11,7 @@
 //! `termOperator` key, per-op breakdown deferred to termOpAcceptanceCounts). The per-move `log_hr` is
 //! already §A0-proven bit-identical, so this validates the move-code→name MAPPING, not numerics.
 //!
-//! The authoritative builtin move-code→name table (from engine.rs run_move / the MT_ constants). Every
+//! The authoritative builtin move-code→name table (from engine/state.rs run_move / the MT_ constants). Every
 //! other code the engine emits is a TERM-OP (indel 2/3/4, +I/+Γ 12/13, GTR 14/15, Mode-2 tree-prior/clock
 //! 18-34, dated-SA toggle 56, mascot 57/58, codon/subst plugins 59-94) → the lumped `termOperator` bucket.
 //! The dated TOPOLOGY moves timeValidSlideMtm(54)/timeValidSlide(55) ARE builtins (moveWeights, not a

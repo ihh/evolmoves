@@ -1,0 +1,434 @@
+//! Move-weight adaptation + the X5 extended-move config.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// §X4a port of `ts/mcmc-runner.ts reweightMovesByESJD` (L1094-1145), operating on a class's `members`
+/// (indices into the parallel `raw`/`esjd`/`prop` arrays).  Renormalises the within-class RAW weights `m_i`
+/// back to the class's FIXED `active_total` (so `C_class` — hence the user's cross-class balance — is
+/// untouched).  Constants `floor_frac=0.1, clamp_lo=0.7, clamp_hi=1.4`; the det-math `exp`/`ln` match TS
+/// `Util.exp`/`Util.log`.  Returns `true` iff it retuned (⇒ `mwAdaptCount` increments) — INCLUDING the
+/// single-member class (which trivially renorms to its own total but STILL returns true).  All sums iterate
+/// `members` in FIXED order (a bit-identity canary).  Verbatim float formula: do NOT shortcut single-member.
+pub(crate) fn reweight_moves_by_esjd_members(members: &[usize], raw: &mut [f64], esjd: &[f64], prop: &[f64], active_total: f64, gain: f64) -> bool {
+    const FLOOR_FRAC: f64 = 0.1;
+    const CLAMP_LO: f64 = 0.7;
+    const CLAMP_HI: f64 = 1.4;
+    if members.is_empty() || !(active_total > 0.0) {
+        return false;
+    }
+    let mut total_esjd = 0.0f64;
+    for &m in members {
+        total_esjd += esjd[m];
+    }
+    if !(total_esjd > 0.0) {
+        return false;
+    }
+    // Mean ESJD per member actually proposed this window; `None` ⇒ not proposed ⇒ keep weight.
+    let mut means: Vec<Option<f64>> = vec![None; members.len()];
+    let mut mean_sum = 0.0f64;
+    let mut mean_count = 0usize;
+    for (k, &m) in members.iter().enumerate() {
+        let p = prop[m];
+        if p > 0.0 {
+            let mean = esjd[m] / p;
+            means[k] = Some(mean);
+            mean_sum += mean;
+            mean_count += 1;
+        }
+    }
+    let mean_of_means = if mean_count > 0 { mean_sum / mean_count as f64 } else { 0.0 };
+    if !(mean_of_means > 0.0) {
+        return false;
+    }
+    for (k, &m) in members.iter().enumerate() {
+        let mean = match means[k] {
+            Some(v) => v,
+            None => continue,
+        };
+        let ratio = mean / mean_of_means;
+        let mut factor = (gain * ratio.max(1e-12).dln()).dexp(); // Util.exp(gain·Util.log(max(ratio,1e-12)))
+        factor = CLAMP_HI.min(CLAMP_LO.max(factor));
+        raw[m] *= factor;
+    }
+    // Ergodicity floor that survives renormalisation (ts/mcmc-runner.ts:1137-1143).
+    let floor = FLOOR_FRAC * active_total / members.len() as f64;
+    let reserve = active_total - members.len() as f64 * floor;
+    let mut adj_sum = 0.0f64;
+    for &m in members {
+        adj_sum += raw[m];
+    }
+    for &m in members {
+        let share = if adj_sum > 0.0 { raw[m] / adj_sum } else { 1.0 / members.len() as f64 };
+        raw[m] = floor + reserve * share;
+    }
+    true
+}
+
+/// §X4a (`--adapt-weights`, `objective:'esjd'`): the diminishing-adaptation controller over the WITHIN-class
+/// move-weight mix (port of the `adaptMoveWeights` machinery in `ts/mcmc-runner.ts`).  `None` on EngineState
+/// ⇒ no tracking, no reweight ⇒ byte-identical to the fixed-weight engine.  v1 scope: Mode-1 builtin moves
+/// (codes 0/1/5/6/7/8/9/10/11) at `C_class=1` (the CLI default — no `--class-weight-*`), `objective:'esjd'`.
+/// The `'mixed'` objective (§X4b: RF/MSA-signature trace diagnostics) + Mode-2 dated-move adaptation +
+/// `classWeights≠1` (§X4c) are DEFERRED-BY-NAME.
+pub(crate) struct AdaptState {
+    pub(crate) objective: u8,                // 0 = esjd (§X4a), 1 = mixed (§X4b)
+    pub(crate) interval: usize,
+    pub(crate) gain0: f64,
+    pub(crate) count: usize,                 // = mwAdaptCount (seedable via count0)
+    pub(crate) active: Vec<u8>,              // move codes in mwInitial-filtered order
+    pub(crate) raw: Vec<f64>,                // = mwCur (within-class RAW m_i; reweighted to the RAW class_total), parallel to active
+    pub(crate) c_class: Vec<f64>,            // §X4c per-move C_class, parallel to active; SELECTION weight = raw[i]·c_class[i]
+    pub(crate) esjd: Vec<f64>,               // windowed Σ(Δlog-target)² (= alignment-ESJD), parallel to active
+    pub(crate) prop: Vec<f64>,               // windowed proposal counts, parallel to active
+    // §X4b (mixed): per-move Σ RF² over ACCEPTED topology proposals (the topology-ESJD), parallel to active;
+    // `is_topo[i]` flags whether active[i] is a TOPOLOGY_MOVES member; `hist_window` is the bounded
+    // (cap `MW_HIST_WINDOW`=200) ring of recent chain-state SIGNATURES feeding the windowed trace-ESS.
+    pub(crate) rf2: Vec<f64>,
+    pub(crate) is_topo: Vec<bool>,
+    pub(crate) hist_window: VecDeque<HistSig>,
+    pub(crate) by_class: Vec<Vec<usize>>,    // member indices into `active`, per class, in class-insertion order
+    pub(crate) class_total: Vec<f64>,        // the FIXED raw per-class total, parallel to by_class
+    pub(crate) idx_of: [i32; 96],            // move-code → index into `active` (-1 if not active)
+}
+
+impl AdaptState {
+    /// Accumulate the chosen builtin move's windowed ESJD (`dt = Δ(logL+logPrior)`): `esjd += dt²`,
+    /// `prop += 1`.  Untracked codes (term-ops, inactive, out-of-scope) are no-ops — matching TS's
+    /// `adaptMoveWeights && sel.kind==='builtin' && mwCur.has(moveType)` gate.
+    pub(crate) fn accumulate(&mut self, code: u8, dt: f64) {
+        if (code as usize) < self.idx_of.len() {
+            let i = self.idx_of[code as usize];
+            if i >= 0 {
+                let i = i as usize;
+                self.esjd[i] += dt * dt;
+                self.prop[i] += 1.0;
+            }
+        }
+    }
+
+    /// §X4b: accumulate `rf²` (topology-ESJD) for an ACCEPTED topology move; no-op for untracked codes.
+    pub(crate) fn accumulate_rf2(&mut self, code: u8, r2: f64) {
+        if (code as usize) < self.idx_of.len() {
+            let i = self.idx_of[code as usize];
+            if i >= 0 {
+                self.rf2[i as usize] += r2;
+            }
+        }
+    }
+
+    /// §X4b: push the current chain-state SIGNATURE onto the bounded (cap `MW_HIST_WINDOW`=200) FIFO ring.
+    pub(crate) fn push_sig(&mut self, sig: HistSig) {
+        self.hist_window.push_back(sig);
+        if self.hist_window.len() > 200 {
+            self.hist_window.pop_front();
+        }
+    }
+
+    /// Is `code` a TOPOLOGY_MOVES member among the active moves?
+    pub(crate) fn is_topo_code(&self, code: u8) -> bool {
+        if (code as usize) < self.idx_of.len() {
+            let i = self.idx_of[code as usize];
+            if i >= 0 {
+                return self.is_topo[i as usize];
+            }
+        }
+        false
+    }
+
+    /// Boundary re-tune (`gain = gain0/(1+0.1·count)`, per-class `reweight_moves_by_esjd_members` against the
+    /// caller-supplied `scores` — `esjd` for objective:'esjd', the share-combined `mixedAdaptScores` for
+    /// 'mixed').  Returns `Some((code, new SELECTION weight))` for every active move iff ANY class retuned
+    /// (⇒ `count++`), else `None`.  objective:'esjd' resets the esjd/prop/rf2 window every interval;
+    /// 'mixed' keeps it CUMULATIVE (ts/mcmc-runner.ts:4892-4894).  The reweight runs on RAW `m_i` (to the RAW
+    /// `class_total`); the SELECTION weight is then `raw[i]·c_class[i]` — the `·C_class` AFTER the
+    /// floor+reserve·share (TS `mwCur[X]·classWeightOf(X)`, mcmc-runner.ts:4862; the L6 op order).  `raw`
+    /// itself (reported as `final_move_weights`) stays the RAW `m_i`.
+    pub(crate) fn reweight_boundary(&mut self, scores: &[f64]) -> Option<Vec<(u8, f64)>> {
+        let gain = self.gain0 / (1.0 + 0.1 * self.count as f64);
+        let mut changed = false;
+        for ci in 0..self.by_class.len() {
+            // Split the borrow: clone the small member-index list so `raw` can be &mut while we read it.
+            let members = self.by_class[ci].clone();
+            let total = self.class_total[ci];
+            let c = reweight_moves_by_esjd_members(&members, &mut self.raw, scores, &self.prop, total, gain);
+            changed = changed || c;
+        }
+        let out = if changed {
+            self.count += 1;
+            Some((0..self.active.len()).map(|i| (self.active[i], self.raw[i] * self.c_class[i])).collect())
+        } else {
+            None
+        };
+        if self.objective == 0 {
+            for v in self.esjd.iter_mut() {
+                *v = 0.0;
+            }
+            for v in self.prop.iter_mut() {
+                *v = 0.0;
+            }
+            for v in self.rf2.iter_mut() {
+                *v = 0.0;
+            }
+        }
+        out
+    }
+}
+
+/// §X4a move-code → move-class (0=alignment, 1=topology, 2=branchLength), for the engine's Mode-1 builtin
+/// moves — the `classOfMove` taxonomy (`ts/moves/move-registry.ts`).  `None` for out-of-scope codes.
+pub(crate) fn adapt_move_class(code: u8) -> Option<u8> {
+    match code {
+        7 | 5 | 6 => Some(0),             // alignSubtree, alignBranch, alignNode
+        8 | 11 | 10 | 9 => Some(1),       // pruneGraft, nniAlign, nni, reattachMtm
+        0 | 1 => Some(2),                 // treeScale, branchSlide
+        _ => None,
+    }
+}
+
+/// §X4a wasm-boundary config for `--adapt-weights` (empty `adapt_json` ⇒ absent ⇒ byte-identical).
+#[derive(serde::Deserialize)]
+pub(crate) struct AdaptCfg {
+    pub(crate) objective: String, // 'esjd' (ported) | 'mixed' (§X4b, deferred — rejected here)
+    pub(crate) interval: usize,
+    pub(crate) gain0: f64,
+    pub(crate) count0: usize,
+    // §X4c (R6) classWeights≠1 raw/effective split.  TS keeps `mwCur` = RAW `m_i` (reweighted to the RAW
+    // per-class total) and forms the SELECTION weight as `mwCur[X]·classWeightOf(X)` — the `·C_class` applied
+    // AFTER the floor+reserve·share.  Seeding `raw` with EFFECTIVE weights and reweighting those (the §X4a/b
+    // path) agrees in exact arithmetic (positive homogeneity) but is a DIFFERENT f64 op sequence ⇒ ULP ⇒
+    // eventual selection desync (landmine L6).  So pass the RAW `m_i` (code→m, NOT derived by effective/C —
+    // that division is itself lossy) + per-move C_class (code→C) HERE; empty ⇒ fall back to the `weights`
+    // arg as raw with C=1 (the CLI-default §X4a/b path ⇒ byte-identical).
+    #[serde(default)] pub(crate) raw_weights: Vec<(u8, f64)>,
+    #[serde(default)] pub(crate) class_weights: Vec<(u8, f64)>,
+}
+
+/// Build the `AdaptState` from the JSON cfg + the EFFECTIVE move weights (in mwInitial order, Mode-1 subset).
+/// §X4c: the RAW `m_i` + per-move C_class come from `adapt_json` (`raw_weights`/`class_weights` code-keyed
+/// maps); the `weights` arg supplies the mwInitial ITERATION ORDER (and the effective fallback when the maps
+/// are empty ⇒ raw = effective, C = 1 ⇒ the §X4a/b path, byte-identical).  Empty JSON ⇒ `None` (byte-identical).
+/// `objective:'mixed'` is REJECTED (§X4b not yet ported — a faithful refuse, not a silent downgrade to esjd).
+pub(crate) fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<AdaptState> {
+    if adapt_json.is_empty() {
+        return None;
+    }
+    let cfg: AdaptCfg = serde_json::from_str(adapt_json).expect("invalid adapt_json");
+    let objective: u8 = match cfg.objective.as_str() {
+        "esjd" => 0,
+        "mixed" => 1,
+        o => panic!("unknown moveWeightAdaptObjective '{o}' (expected 'esjd' or 'mixed')"),
+    };
+    assert!(cfg.interval >= 1, "moveWeightAdaptInterval must be >= 1; got {}", cfg.interval);
+    // §X4c: RAW m_i (code→m) + per-move C_class (code→C) from adapt_json; empty ⇒ fall back to the effective
+    // `weights` as raw with C=1.  Looked up (NOT derived by effective/C — that division is lossy).
+    let raw_map: std::collections::HashMap<u8, f64> = cfg.raw_weights.iter().copied().collect();
+    let c_map: std::collections::HashMap<u8, f64> = cfg.class_weights.iter().copied().collect();
+    let mut active: Vec<u8> = Vec::new();
+    let mut raw: Vec<f64> = Vec::new();
+    let mut c_class: Vec<f64> = Vec::new();
+    let mut is_topo: Vec<bool> = Vec::new();
+    let mut idx_of = [-1i32; 96];
+    for &(code, w) in weights {
+        // Iterate in the `weights` (mwInitial) order; take RAW m_i + C from the maps (fallback: eff / C=1).
+        let raw_m = *raw_map.get(&code).unwrap_or(&w);
+        let c = *c_map.get(&code).unwrap_or(&1.0);
+        if raw_m > 0.0 {
+            idx_of[code as usize] = active.len() as i32;
+            active.push(code);
+            raw.push(raw_m);
+            c_class.push(c);
+            is_topo.push(adapt_move_class(code) == Some(1)); // class 1 = TOPOLOGY_MOVES (pruneGraft/nniAlign/nni/reattachMtm)
+        }
+    }
+    let n = active.len();
+    // Per-class grouping in class-insertion (first-seen in `active`) order = TS mwByClass insertion order.
+    let mut class_order: Vec<u8> = Vec::new();
+    let mut by_class: Vec<Vec<usize>> = Vec::new();
+    for (i, &code) in active.iter().enumerate() {
+        let cls = adapt_move_class(code).expect("adapt-tracked builtin has a move class");
+        match class_order.iter().position(|&c| c == cls) {
+            Some(ci) => by_class[ci].push(i),
+            None => {
+                class_order.push(cls);
+                by_class.push(vec![i]);
+            }
+        }
+    }
+    let class_total: Vec<f64> = by_class.iter().map(|mem| mem.iter().map(|&i| raw[i]).sum()).collect();
+    Some(AdaptState {
+        objective,
+        interval: cfg.interval,
+        gain0: cfg.gain0,
+        count: cfg.count0,
+        active,
+        raw,
+        c_class,
+        esjd: vec![0.0; n],
+        prop: vec![0.0; n],
+        rf2: vec![0.0; n],
+        is_topo,
+        hist_window: VecDeque::new(),
+        by_class,
+        class_total,
+        idx_of,
+    })
+}
+
+// ── §X5 (the four CLI-flag moves reattachMTMProposal/sliceBranchMoveProposal reach) ──────────────────
+// SPRA (pruneGraftAlign), slideNode, slideNodeAlign, sliceBranch arrive as ONE trailing JSON arg
+// `x5_json` (empty ⇒ all weights 0 ⇒ byte-identical; the single-string channel mirrors `adapt_json`,
+// avoiding a five-scalar fan-out across the ~96 harness call sites).  SPRA carries its OWN resolved
+// realignOnlyWhenNecessary / minimalRealignEnvelope (TS `config.X ?? true`, decoupled from reattachMtm's
+// `?? false`); the harness resolves them.  slideNodeAlign threads NEITHER in TS (⇒ both false) so the
+// slide mover hardcodes them off.  slide_reach/slide_decay drive the distance-weighted attach; slice_*
+// drive the §X5b branch-length slice sampler (threaded now so §X5b needs no re-threading).
+pub(crate) fn x5_inf() -> f64 { f64::INFINITY }
+pub(crate) fn x5_one() -> f64 { 1.0 }
+pub(crate) fn x5_ten() -> usize { 10 }
+pub(crate) fn x5_true() -> bool { true } // SPRA's F2.10 flags default TRUE (TS `config.X ?? true`, core-moves.ts:186-187)
+
+/// F4.4 `betaPower` linear tempering (`π_β ∝ p(D|θ)^β · p(θ)`): scale a LIKELIHOOD value by `β∈[0,1]`.
+/// Mirrors TS `mcmc-runner.ts:3818` `evalLL = β===1 ? evalLLCore : β===0 ? (_=>0) : h=>β·evalLLCore(h)`.
+/// `β==1` ⇒ identity (byte-identical no-op ⇒ the whole pre-betaPower chain is untouched); `β==0` ⇒ the
+/// literal `0.0` (avoids `0·(−∞)=NaN` on an impossible history); else `β·ll` (TS multiplies EACH operand
+/// first — `(β·new)−(β·cur)`, NOT `β·(new−cur)` — so the port does `temper(β,new) − temper(β,cur)`).
+#[inline]
+pub(crate) fn temper(beta: f64, ll: f64) -> f64 {
+    if beta == 1.0 { ll } else if beta == 0.0 { 0.0 } else { beta * ll }
+}
+/// C2a result-level substitution tempering `invT_sub · logSub` — EXACTLY `ts/mcmc.ts` line 1147
+/// (`invT_sub = 1/T_sub` precomputed, then MULTIPLY — NOT `logSub / T_sub`, which rounds differently by a
+/// ULP; the divide form is a canary).  `T_sub == 1` ⇒ identity (byte-identical no-op).  Applied to EVERY
+/// substitution-likelihood READOUT that TS tempers: the Felsenstein `logSub` (SubFactor::Folded) + the
+/// reattach/SPR/NNI WEIGHT's `logLHPrime`/`logLHistory` substitution term.
+#[inline]
+pub(crate) fn temper_logsub(logsub: f64, t_sub: f64) -> f64 { if t_sub == 1.0 { logsub } else { (1.0 / t_sub) * logsub } }
+#[derive(serde::Deserialize)]
+pub(crate) struct X5Cfg {
+    #[serde(default)] pub(crate) w_prune_graft_align: f64,
+    #[serde(default)] pub(crate) w_slide_node: f64,
+    #[serde(default)] pub(crate) w_slide_node_align: f64,
+    #[serde(default = "x5_inf")] pub(crate) slide_reach: f64,
+    #[serde(default = "x5_one")] pub(crate) slide_decay: f64,
+    // SPRA's realignOnlyWhenNecessary / minimalRealignEnvelope default to TRUE — the TS SPRA dispatch resolves
+    // `config.X ?? true` (NOT reattachMtm's `?? false`).  So an x5_json that sets `w_prune_graft_align` but
+    // OMITS these runs the CLI-default SPRA (both F2.10 features ON), matching a default runMCMC SPRA
+    // (adversarial-review Finding-2: a serde-false default would silently disable both).
+    #[serde(default = "x5_true")] pub(crate) spra_realign_only: bool,
+    #[serde(default = "x5_true")] pub(crate) spra_minimal_env: bool,
+    #[serde(default)] pub(crate) w_slice_branch: f64,
+    #[serde(default = "x5_one")] pub(crate) slice_width: f64,
+    #[serde(default = "x5_ten")] pub(crate) slice_steps: usize,
+    // §A7 ancestral-sequence Gibbs term (`ancestralSequencesTerm`): the `resampleAncestral` op weight
+    // (0 ⇒ term absent ⇒ byte-identical to the current chain).  Folded into x5_json to avoid a new
+    // positional wasm arg.
+    #[serde(default)] pub(crate) w_resample_ancestral: f64,
+    // §A2 INC-4 — activate the ancestral term's `onHistoryProposed` plain-hook on reattachMtm (the ONLY
+    // move TS fires it on for the standalone `ancestralSequencesTerm`: `reattachMTMProposal` fires
+    // `applyHistoryProposedHooks(terms,…)` on the selected candidate; align moves are repair-gated ⇒ no fire).
+    // Default false ⇒ the hook never fires ⇒ byte-identical.  (The op-108 standalone redraw is separate,
+    // gated by `w_resample_ancestral`.)
+    #[serde(default)] pub(crate) ancestral_onhp: bool,
+    // CO-3 summed-out-MSA (`--summed-out-msa`): the P_seq model selector (0 = fixed-pairhmm, 1 = tkf92-identity).
+    // Carried via the x5 channel (NOT a new positional wasm arg — that would break every engine_move_chain call
+    // site); `None` ⇒ no summed-out resident ⇒ byte-identical.  `EngineState::new` builds the resident from it.
+    #[serde(default)] pub(crate) summed_out_model: Option<u8>,
+    // §A1 Inc 2 cap-2 TKF-DP sub-object (partition + Potts + α_z + C-mixture base); absent ⇒ no TkfDp resident.
+    #[serde(default)] pub(crate) tkfdp: Option<X5TkfDp>,
+    // §I1 runner R2 — thinning + burn-in (TS `config.thinning ?? 1` / `config.burnIn ?? 0`, in ITERATIONS).
+    // Folded into x5_json to avoid a new positional wasm arg; default (1, 0) ⇒ thinned == per-iter, 0 burn-in
+    // ⇒ byte-identical.  The engine_move_chain loop reads these to emit log_likelihood_thinned/_prior_thinned
+    // + burn_in_records (the runner's recording layer; a pure selection of the already-bit-identical per-iter
+    // series — L1 store-don't-recompute).
+    #[serde(default = "x5_one_usize")] pub(crate) thinning: usize,
+    #[serde(default)] pub(crate) burn_in: usize,
+    // §I1 R3 — snapshot the resident History into sampled_histories at each thinned post-burn-in iter (TS
+    // `recordSampledHistories ?? !skipSampledHistoriesStorage`).  Default FALSE ⇒ no snapshots ⇒ byte-identical
+    // to the pre-R3 engine (existing callers never read sampled_histories).
+    #[serde(default)] pub(crate) record_sampled: bool,
+    // §I1 R4 — record per-iteration move-type + accept flag (TS `config.recordPerIter`, default false ⇒
+    // the arrays stay empty ⇒ byte-identical).  lengthCapRejections is ALWAYS counted (free; via the
+    // respects_length_cap thread-local) and needs no flag.
+    #[serde(default)] pub(crate) record_per_iter: bool,
+    // §I1 R5a-2 — the hands-free `--target-ess` loop-stop (TS runMCMC auto-stop, mcmc-runner.ts:4725-4760).
+    // When `target_ess` is Some, at each thinned post-burn-in sample where `n >= ess_min_samples &&
+    // n % ess_check_interval == 0` the runner computes `traceStopESS` and BREAKS when `essTarget >= target`,
+    // recording `stopped_reason = "targetESS"`.  R5a-2 handles `ess_metric == "logL"` (essTarget = essLL via
+    // trace_stop_ess_logl); the alignment/topology/mixed metrics are R5b.  `target_ess = None` ⇒ no stop ⇒
+    // byte-identical (TS runs the full N iterations).  Defaults match TS: metric 'alignment', cadence/min 50.
+    #[serde(default)] pub(crate) target_ess: Option<f64>,
+    #[serde(default = "x5_alignment")] pub(crate) ess_metric: String,
+    #[serde(default = "x5_fifty")] pub(crate) ess_check_interval: usize,
+    #[serde(default = "x5_fifty")] pub(crate) ess_min_samples: usize,
+    // §I1 R5b — TS `alsoComputeAlignment: !!config.onDiagnostic`: force essAlignment into the ESS snapshot
+    // (for the onDiagnostic display) even when the stop tracks logL/topology.  Default false ⇒ essAlignment
+    // only computed when the METRIC needs it.
+    #[serde(default)] pub(crate) ess_also_compute_alignment: bool,
+    // BMTR (batchReattachMTM, MT=116): the branch-axis MTM.  `w_batch_reattach` 0 ⇒ absent ⇒ byte-identical.
+    // `bmtr_candidates` = N (TS `batch.N`, default 32); `bmtr_external` = "carried"|"uniform" (default
+    // "carried"); `bmtr_reach` = BFS hop-reach (∞ ⇒ whole reduced tree); `bmtr_realign` = realign:true
+    // (false ⇒ --bmtr-no-realign); `bmtr_beta` = carried-surrogate β (TS `batch.beta ?? 0.1`).
+    #[serde(default)] pub(crate) w_batch_reattach: f64,
+    #[serde(default = "x5_bmtr_n")] pub(crate) bmtr_candidates: usize,
+    #[serde(default = "x5_bmtr_ext")] pub(crate) bmtr_external: String,
+    #[serde(default = "x5_inf")] pub(crate) bmtr_reach: f64,
+    #[serde(default = "x5_true")] pub(crate) bmtr_realign: bool,
+    #[serde(default = "x5_bmtr_beta")] pub(crate) bmtr_beta: f64,
+    // F4.4 betaPower (stepping-stone / power-posterior tempering): the likelihood exponent β∈[0,1].
+    // Folded into x5_json (like thinning/BMTR) to avoid a new positional wasm arg.  Default 1.0 ⇒
+    // `temper(1,·)` identity ⇒ byte-identical to the pre-betaPower chain.
+    #[serde(default = "x5_one")] pub(crate) beta_power: f64,
+    // C2a replica MC³ two-axis tempering (a rung's `(T_sub, T_indel)`).  Folded into x5_json (like
+    // beta_power) ⇒ no new positional wasm arg.  Default 1.0/1.0 ⇒ untempered ⇒ byte-identical to the
+    // pre-tempering chain.  T_sub scales the substitution emissions + Felsenstein logSub RESULT-LEVEL;
+    // T_indel scales every TKF92 pair-HMM transition PER-TRANSITION + the marginal-length prob.
+    #[serde(default = "x5_one")] pub(crate) temperature_sub: f64,
+    #[serde(default = "x5_one")] pub(crate) temperature_indel: f64,
+}
+pub(crate) fn x5_bmtr_n() -> usize { 32 } // BMTR candidate count N (TS BmtrOpts default)
+pub(crate) fn x5_bmtr_ext() -> String { "carried".to_string() } // BMTR external surrogate (TS batch.external default)
+pub(crate) fn x5_bmtr_beta() -> f64 { 0.1 } // BMTR carried β (TS batch.beta ?? 0.1)
+pub(crate) fn x5_one_usize() -> usize { 1 } // runner thinning default 1 (no thinning)
+pub(crate) fn x5_fifty() -> usize { 50 } // §I1 R5a-2 essCheckIntervalSamples / essMinSamples default (TS ?? 50)
+pub(crate) fn x5_alignment() -> String { "alignment".to_string() } // §I1 R5a-2 essMetric default (TS ?? 'alignment')
+impl Default for X5Cfg {
+    fn default() -> Self {
+        X5Cfg {
+            w_prune_graft_align: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
+            slide_reach: f64::INFINITY, slide_decay: 1.0,
+            spra_realign_only: true, spra_minimal_env: true,
+            w_slice_branch: 0.0, slice_width: 1.0, slice_steps: 10,
+            w_resample_ancestral: 0.0,
+            ancestral_onhp: false,
+            summed_out_model: None,
+            tkfdp: None,
+            thinning: 1,
+            burn_in: 0,
+            record_sampled: false,
+            record_per_iter: false,
+            target_ess: None,
+            ess_metric: "alignment".to_string(),
+            ess_check_interval: 50,
+            ess_min_samples: 50,
+            ess_also_compute_alignment: false,
+            w_batch_reattach: 0.0,
+            bmtr_candidates: 32,
+            bmtr_external: "carried".to_string(),
+            bmtr_reach: f64::INFINITY,
+            bmtr_realign: true,
+            bmtr_beta: 0.1,
+            beta_power: 1.0,
+            temperature_sub: 1.0,
+            temperature_indel: 1.0,
+        }
+    }
+}
+pub(crate) fn parse_x5(x5_json: &str) -> X5Cfg {
+    if x5_json.is_empty() {
+        return X5Cfg::default();
+    }
+    serde_json::from_str(x5_json).expect("invalid x5_json")
+}

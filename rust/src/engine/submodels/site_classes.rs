@@ -1,0 +1,835 @@
+//! Per-column / per-branch class-mixture likelihoods + Gibbs sweeps: RASER, site-ω, branch-ω, branch-site-ω, site-ν, MutSel(-sites).
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// Value-gate entry (§A0 Inc 3a): the RASER-global-ν substitution-factor override score = the ordinary
+/// per-column Felsenstein over the DENSE m·A compound generator (single-class-over-mA, `trivial` mix +
+/// the m·A leaf-broadcast ObsTable), for a bit-identity check vs the TS `raser` `subOverride`.  `ν/α ≤ 0`
+/// ⇒ −∞ (the TS guard).  Builds a fresh compound + CSR each call (the value gate; the 3b chain path caches
+/// the compound in a resident RaserModel).  `base_q` = base A² generator, `base_pi` = base π (A).
+pub fn raser_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], m: usize, nu: f64, alpha: f64) -> f64 {
+    if !(nu > 0.0) || !(alpha > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let rates = crate::gamma::yang_gamma_rates(m, alpha);
+    let sw = vec![1.0 / m as f64; m];
+    let (cq, cpi) = crate::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw);
+    let (offsets, flat) = crate::raser::raser_obs_expansion_csr(m, base_pi.len());
+    let obs = ObsTable { offsets, flat };
+    log_sub_history_mix(&History::from_data(d), &cq, &cpi, MixtureCfg::trivial(), &obs)
+}
+
+
+/// Value-gate entry (codon-site-ω Inc-A step 2): the per-column ω-mixture substitution score = EXPLICIT-z
+/// `Σ_col ColumnLogProb(col | Q^(z_col))` over a fixed GY94 ω-grid — the port target of the TS
+/// `codonSiteOmegaPrior` subOverride (`Σ_col table[coordKey][z_col]`).  `grid_omegas` = the ω-grid;
+/// `z_classes` = the per-column class in build_msa ORDER (defaults absent to 0, clamped in range).  Each
+/// grid cell shares κ + codon_freqs (ω/κ don't change π); NaN on a bad GY94 build.
+/// The codon-site-ω per-column ω-mixture log-sub over a resident History.  `z` resolves each column's grid
+/// cell from EITHER a coord-key→cell MAP (the resident chain path — canonicalized with `leaf_names`) or a
+/// per-column ARRAY in build_msa order (the value-gate path); absent ⇒ cell 0.  One `build_msa`; the two z
+/// sources are byte-equivalent when they encode the same assignment (the coord-key lookup == the array).
+pub(crate) fn site_omega_log_sub_h(
+    h: &History, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool,
+    leaf_names: Option<&FxHashMap<Node, String>>, z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>,
+    table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() || grid_omegas.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    // Resolve the per-column grid cell (build_msa order).
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
+    // One Felsenstein-params set per grid cell (the ColumnLLCache columns; all cells share n_nodes + A).
+    let mut grids = Vec::with_capacity(grid_omegas.len());
+    let mut a = 0usize;
+    for &om in grid_omegas {
+        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
+            Ok(v) => v,
+            Err(_) => return f64::NAN,
+        };
+        a = pi.len();
+        let bt = build_felsenstein_params(h, root, &q, &pi, table);
+        grids.push(bt);
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let g = z_classes.get(i).copied().unwrap_or(0).min(grids.len() - 1);
+        let (params, branch) = &grids[g];
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_classes: &[usize]) -> f64 {
+    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, None, None, Some(z_classes), &ObsTable::default())
+}
+
+/// Value-gate entry (codon-site-ω Inc-B): the ω-mixture log-sub reading a coord-key→cell z-MAP (the RESIDENT
+/// chain path, canonicalized with `leaf_names`), for a bit-identity check that the map path == the z-array
+/// path == TS subOverride.  Absent columns ⇒ cell 0.
+pub fn site_omega_logsub_map_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_map: &FxHashMap<String, usize>, leaf_names: Option<&FxHashMap<Node, String>>) -> f64 {
+    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, leaf_names, Some(z_map), None, &ObsTable::default())
+}
+
+/// branch-ω per-branch masked ω-model log-sub — port of `branch-omega.ts computeLogSubBranchwise` (via
+/// `branchMaskedPrefels`).  Build one GY94 Felsenstein params set per ω-class, then a MERGED params whose
+/// per-branch matrix comes from the branch's assigned class (fg ⇒ 1, else 0) and whose class-independent
+/// fields (log_pi/block_size/postorder/children_of/obs) come from class 0 — EXACT because every GY94 `Q`
+/// is a single-component dense 61-codon generator reversible w.r.t. the SAME π (ω changes only off-diagonal
+/// RATES).  ROOT-INDEPENDENT (pulley principle branch-by-branch under the shared π).  Peel per column in
+/// build_msa order.
+pub(crate) fn branch_omega_log_sub_h(
+    h: &History, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool,
+    fg_set: &FxHashSet<BranchKey>, table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() || grid_omegas.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    // One Felsenstein-params set per ω-class (each its OWN length-keyed exp — no cross-class collision).
+    let mut per_class = Vec::with_capacity(grid_omegas.len());
+    let mut a = 0usize;
+    for &om in grid_omegas {
+        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
+            Ok(v) => v,
+            Err(_) => return f64::NAN,
+        };
+        a = pi.len();
+        per_class.push(build_felsenstein_params(h, root, &q, &pi, table).0);
+    }
+    // Route-A merge: class 0 for every branch, override each foreground child with its class's matrix.  The
+    // merge is order-INDEPENDENT (each child set independently), so iterating `dir.parent` (a map) is fine.
+    let mut merged = per_class[0].clone();
+    for (&child, &parent) in &dir.parent {
+        let cls = if fg_set.contains(&make_branch_key(parent, child)) { 1 } else { 0 };
+        if cls != 0 && cls < per_class.len() {
+            merged.log_branch_matrix_per_child[child as usize] = per_class[cls].log_branch_matrix_per_child[child as usize].clone();
+        }
+    }
+    let branch = ProbspaceBranchMatrices::from_params(&merged);
+    let mut scratch = FelsensteinProbspaceScratch::new(merged.n_nodes, a);
+    let mut total = 0.0f64;
+    for col in &msa {
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(&merged, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// branch-ω prior — port of `branchOmegaPrior` `logProb`: `Σ_c logGammaDensity(ω_c; shape, rate)` (c
+/// ASCENDING).  MUST be computed as the FULL sum (not a single-class Δ): the runner's reported logHR is
+/// `sumPrior(proposed) − currentPrior` = a difference of two full Σ_c sums, so a single-class `gd(ω'_c)−gd(ω_c)`
+/// leaves the other classes' `gd` un-cancelled in FP (a ~2e-16 trace residual) — a full-sum difference cancels
+/// it bit-exactly.  `log_gamma_pdf` is the GTR-validated `block_gibbs` routine (== TS `logGammaDensity`).
+pub(crate) fn branch_omega_log_prior(rs: &BranchOmegaResident) -> f64 {
+    let mut lp = 0.0f64;
+    for &w in &rs.grid_omegas {
+        lp += crate::block_gibbs::log_gamma_pdf(w, rs.omega_shape, rs.omega_rate);
+    }
+    lp
+}
+
+/// Value-gate entry (branch-ω): the per-branch masked ω-model log-sub for a hand ω vector + foreground
+/// branch set (as `[lo,hi]` pairs), for a bit-identity check vs the TS `computeLogSubBranchwise`.  The M0
+/// anchor (C=1) + the degenerate 2-class (ω_bg==ω_fg) both reduce to single-Q GY94 `computeLogSub`.
+pub fn branch_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, fg_pairs: &[(Node, Node)]) -> f64 {
+    let fg_set: FxHashSet<BranchKey> = fg_pairs.iter().map(|&(lo, hi)| make_branch_key(lo, hi)).collect();
+    branch_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, &fg_set, &ObsTable::default())
+}
+
+/// branch-site-ω: build the 4 per-site-class masked Felsenstein params — port of `BranchSiteColumnLLCache`'s
+/// `SITE_CLASS_OF.map(build => branchMaskedPrefels(gridQ, …, build(fg)))`.  Build 3 GY94 generator params
+/// `[Q(ω0), Q(1), Q(ω2)]`, then for each site-class k splice per-branch matrices: bg default `gridQ[bg_idx]`,
+/// override foreground children with `gridQ[fg_idx]` (`site_class_gridq`).  Returns the 4 `(params, branch)`;
+/// `None` on a bad GY94 build (matches the TS throw).  Shared by the override (assigned class) + the reassign
+/// table (all 4 classes).
+#[allow(clippy::type_complexity)]
+pub(crate) fn branch_site_build_class_params(
+    h: &History, root: Node, dir: &crate::tree::Directed, kappa: f64, codon_freqs: &[f64], normalize: bool,
+    fg_set: &FxHashSet<BranchKey>, omega0: f64, omega2: f64, table: &ObsTable,
+) -> Option<(Vec<(FelsensteinParams, ProbspaceBranchMatrices)>, usize)> {
+    // The 3 distinct generators in [Q(ω0), Q(1), Q(ω2)] order.
+    let mut gridq_params: Vec<FelsensteinParams> = Vec::with_capacity(3);
+    let mut a = 0usize;
+    for &om in &[omega0, 1.0, omega2] {
+        let (q, pi) = crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize).ok()?;
+        a = pi.len();
+        gridq_params.push(build_felsenstein_params(h, root, &q, &pi, table).0);
+    }
+    // One masked params per site-class (0/1/2a/2b).
+    let mut class_params: Vec<(FelsensteinParams, ProbspaceBranchMatrices)> = Vec::with_capacity(4);
+    for k in 0..4usize {
+        let bg_idx = site_class_gridq(k, false);
+        let fg_idx = site_class_gridq(k, true);
+        let mut merged = gridq_params[bg_idx].clone();
+        if fg_idx != bg_idx {
+            for (&child, &parent) in &dir.parent {
+                if fg_set.contains(&make_branch_key(parent, child)) {
+                    merged.log_branch_matrix_per_child[child as usize] = gridq_params[fg_idx].log_branch_matrix_per_child[child as usize].clone();
+                }
+            }
+        }
+        let branch = ProbspaceBranchMatrices::from_params(&merged);
+        class_params.push((merged, branch));
+    }
+    Some((class_params, a))
+}
+
+/// branch-site-ω per-column masked ω-mixture log-sub — port of the `branchSiteOmegaPrior` subOverride
+/// (`Σ_col f_c(z_c)`, the ASSIGNED site-class per column; the mixture is recovered by integrating z out via
+/// reassignGibbs).  Resolves z from the coord-key map (resident chain) or a z-array (value gate); absent ⇒ 0.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn branch_site_omega_log_sub_h(
+    h: &History, kappa: f64, codon_freqs: &[f64], normalize: bool, fg_set: &FxHashSet<BranchKey>,
+    omega0: f64, omega2: f64, leaf_names: Option<&FxHashMap<Node, String>>,
+    z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>, table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    if !(omega0 > 0.0) || !(omega2 > 0.0) {
+        return f64::NEG_INFINITY; // matches the TS subOverride ω>0 guard
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
+    let (class_params, a) = match branch_site_build_class_params(h, root, &dir, kappa, codon_freqs, normalize, fg_set, omega0, omega2, table) {
+        Some(v) => v,
+        None => return f64::NAN,
+    };
+    let n_nodes = class_params[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let k = z_classes.get(i).copied().unwrap_or(0).min(3);
+        let (params, branch) = &class_params[k];
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// Value-gate entry (branch-site-ω): the assigned-class masked log-sub for a serialized codon HistoryData +
+/// a hand per-column site-class array + fg pairs, vs the TS `branchSiteOmegaPrior` subOverride.  M0-style
+/// reductions: all-class-0 == GY94(ω0); all-class-1 == GY94(1).
+pub fn branch_site_omega_logsub_from_data(d: &HistoryData, kappa: f64, codon_freqs: &[f64], normalize: bool, fg_pairs: &[(Node, Node)], omega0: f64, omega2: f64, z_classes: &[usize]) -> f64 {
+    let fg_set: FxHashSet<BranchKey> = fg_pairs.iter().map(|&(lo, hi)| make_branch_key(lo, hi)).collect();
+    branch_site_omega_log_sub_h(&History::from_data(d), kappa, codon_freqs, normalize, &fg_set, omega0, omega2, None, None, Some(z_classes), &ObsTable::default())
+}
+
+/// branch-site-ω full-length-4 site-class occupancy counts — port of `siteClassBlockSizes` (build_msa order,
+/// coord-key → class, absent ⇒ 0, out-of-range dropped).
+pub(crate) fn branch_site_block_sizes(rs: &BranchSiteOmegaResident, h: &History) -> [usize; 4] {
+    let mut n = [0usize; 4];
+    if h.tree.is_empty() {
+        return n;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    for col in &msa {
+        let k = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if k < 4 {
+            n[k] += 1;
+        }
+    }
+    n
+}
+
+/// branch-site-ω prior — port of `branchSiteOmegaPrior` `logProb`: `logDirichletDensity(w;δ) + Σ_k n_k·ln w_k
+/// + logGammaDensity(ω0) + logGammaDensity(ω2)`, with the ω0>0 and ω2≥1 (branch-site test) `−∞` rejects.
+/// Order matches TS exactly (Dirichlet, then Σ, then ω0 Gamma, then ω2 Gamma).  `dln`==TS `Util.log`.
+pub(crate) fn branch_site_omega_log_prior(rs: &BranchSiteOmegaResident, h: &History) -> f64 {
+    if !(rs.omega0 > 0.0) || !rs.omega0.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rs.omega2 >= 1.0) || !rs.omega2.is_finite() {
+        return f64::NEG_INFINITY; // ω2 ≥ 1 (positive-selection semantics of the branch-site test)
+    }
+    let n = branch_site_block_sizes(rs, h);
+    let alpha = vec![rs.delta; 4];
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    for k in 0..4 {
+        if n[k] > 0 {
+            lp += n[k] as f64 * rs.weights[k].dln();
+        }
+    }
+    lp += crate::block_gibbs::log_gamma_pdf(rs.omega0, rs.omega0_shape, rs.omega0_rate);
+    lp += crate::block_gibbs::log_gamma_pdf(rs.omega2, rs.omega2_shape, rs.omega2_rate);
+    lp
+}
+
+/// branch-site-ω per-site reassignment sweep — port of `BranchSiteReassignGibbsOperator.propose`.  Mutates
+/// `rs.z_map`.  TWO-PHASE rng (filter over ALL columns first — no rng at subsample≥1 — then one
+/// `draw_categorical_log` per swept col over the 4-class `logW_k = ln w_k + f_c(k)`).  `f_c(k)` = the
+/// assigned-class masked column log-prob for site-class k (from `branch_site_build_class_params`).
+pub(crate) fn branch_site_reassign_sweep(h: &History, rs: &mut BranchSiteOmegaResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST (TS `ctx.msa.filter`).
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()]
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect()
+    };
+    let (class_params, a) = match branch_site_build_class_params(h, root, &dir, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2, obs_table) {
+        Some(v) => v,
+        None => return,
+    };
+    let n_nodes = class_params[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let log_w0: Vec<f64> = rs.weights.iter().map(|&w| w.dln()).collect();
+    // PHASE 2 — one categorical draw per swept column.
+    for (i, col) in msa.iter().enumerate() {
+        if !swept[i] {
+            continue;
+        }
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let mut log_w = [0.0f64; 4];
+        for (k, kp) in class_params.iter().enumerate() {
+            let (params, branch) = kp;
+            log_w[k] = log_w0[k] + column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        let cell = draw_categorical_log(&log_w, rng);
+        rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}
+
+/// codon-site-ω full-length-G occupancy counts `n_g` — port of `codon-site-omega.ts omegaBlockSizes`.
+/// Iterates the columns in build_msa order (== TS `ctx.msa`), resolving each column's grid cell via the
+/// resident z-map (coord-key → cell, absent ⇒ 0).  INCLUDES zero-count cells (required for the Dirichlet
+/// posterior + the `Σ n_g·ln w_g` prior).  Out-of-range cells (`cell >= G`) are dropped (the TS guard).
+pub(crate) fn omega_block_sizes(rs: &SiteOmegaResident, h: &History) -> Vec<usize> {
+    let g = rs.grid_omegas.len();
+    let mut n = vec![0usize; g];
+    if h.tree.is_empty() || g == 0 {
+        return n;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    for col in &msa {
+        let cell = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if cell < g {
+            n[cell] += 1;
+        }
+    }
+    n
+}
+
+/// codon-site-ω prior — port of the `codonSiteOmegaPrior` `logProb`: the Dirichlet(δ) density on the grid
+/// weights + the multinomial allocation `Σ_g n_g·ln w_g` (skip `n_g==0`, matching TS).  Uses `dln` (the
+/// det-math ln) so it is bit-identical to the TS runner's `Util.log` (det-math-bound).  `log_dirichlet_density`
+/// is the GTR-validated `block_gibbs` routine (== TS `logDirichletDensity` bit-for-bit).
+pub(crate) fn site_omega_log_prior(rs: &SiteOmegaResident, h: &History) -> f64 {
+    let g = rs.grid_omegas.len();
+    let n = omega_block_sizes(rs, h);
+    let alpha = vec![rs.delta; g];
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    for gi in 0..g {
+        if n[gi] > 0 {
+            lp += n[gi] as f64 * rs.weights[gi].dln();
+        }
+    }
+    lp
+}
+
+/// codon-site-ω per-column reassignment sweep — port of `SiteOmegaReassignGibbsOperator.propose`.  Mutates
+/// `rs.z_map` in place (== TS `assign = readOmegaClass(extra)` then `.set` swept columns; unswept columns
+/// keep their current cell).  Two-PHASE rng order (bit-critical): PHASE 1 the subsample filter draws over
+/// ALL columns in build_msa order FIRST (NO rng at `subsample >= 1` — TS `||` short-circuits), PHASE 2 one
+/// categorical `draw_categorical_log` per SWEPT column (`logW_g = ln w_g + f_c(g)`, the exact full conditional
+/// `p(z_c=g) ∝ w_g·f_c(g)`).  `f_c(g)` = per-column per-cell Felsenstein log-prob over the GY94 ω-grid.
+pub(crate) fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() || rs.grid_omegas.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST, exactly as TS `ctx.msa.filter`.
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()] // subsample≥1 ⇒ TS `||` short-circuits ⇒ NO filter rng, sweep = all columns
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect() // 1 rng/col over ALL columns
+    };
+    // One Felsenstein-params set per grid cell (== site_omega_log_sub_h / the TS ColumnLLCache).  Threads the
+    // RESIDENT obs-table (IUPAC/ambiguity CSR) so the per-cell leaf CLVs match the SubFactor::SiteOmega peel.
+    let mut grids = Vec::with_capacity(rs.grid_omegas.len());
+    let mut a = 0usize;
+    for &om in &rs.grid_omegas {
+        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, rs.kappa, &rs.codon_freqs, rs.normalize) {
+            Ok(v) => v,
+            Err(_) => return, // matches site_omega_log_sub_h's NaN guard path (unreachable at a valid grid)
+        };
+        a = pi.len();
+        grids.push(build_felsenstein_params(h, root, &q, &pi, obs_table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let log_w0: Vec<f64> = rs.weights.iter().map(|&w| w.dln()).collect();
+    let g_count = rs.grid_omegas.len();
+    // PHASE 2 — one categorical draw per swept column (build_msa order).
+    for (i, col) in msa.iter().enumerate() {
+        if !swept[i] {
+            continue;
+        }
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let mut log_w = vec![0.0f64; g_count];
+        for (g, gp) in grids.iter().enumerate() {
+            let (params, branch) = gp;
+            log_w[g] = log_w0[g] + column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        let cell = draw_categorical_log(&log_w, rng);
+        rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}
+
+// ============================ RASER per-site ν (`--sample-raser-persite`) ============================
+// Structural TWIN of codon-site-ω: the per-column ν-grid mixture + reassign/weight Gibbs, overriding the
+// substitution factor.  ONLY difference vs SiteOmega: the per-cell generator is the m·A COMPOUND
+// (rate-class × residue) `build_raser_compound_q(...)` (precomputed in the resident) instead of a GY94 Q,
+// and the peel uses the m·A leaf-broadcast obs-table.  ν/α are FIXED ⇒ only the two Gibbs ops.
+
+/// Per-column ν-mixture log-sub — the SiteNu analogue of `site_omega_log_sub_h`.  Reads the precomputed
+/// COMPOUND `grid_q` (`(q [m·A² row-major], pi [m·A])` per ν-cell); the `table` MUST be the m·A
+/// leaf-broadcast CSR so each leaf residue x lights `{k·A+x}` for all m rate classes (the compound peel).
+pub(crate) fn site_nu_log_sub_h(
+    h: &History, grid_q: &[(Vec<f64>, Vec<f64>)],
+    leaf_names: Option<&FxHashMap<Node, String>>, z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>,
+    table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() || grid_q.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    // Resolve the per-column grid cell (build_msa order).
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
+    // One Felsenstein-params set per grid cell from the precomputed COMPOUND (q, pi); all cells share
+    // n_nodes + the m·A compound size.
+    let mut grids = Vec::with_capacity(grid_q.len());
+    let mut a = 0usize;
+    for (q, pi) in grid_q {
+        a = pi.len(); // compound size m·A
+        grids.push(build_felsenstein_params(h, root, q, pi, table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let g = z_classes.get(i).copied().unwrap_or(0).min(grids.len() - 1);
+        let (params, branch) = &grids[g];
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// Value-gate entry (RASER-per-site): build the G compound generators from the BASE `base_q`/`base_pi` +
+/// `m`/`alpha`/`nu_grid`, peel over the m·A leaf-broadcast CSR with a z-ARRAY (build_msa order) — for a
+/// bit-identity check vs the TS `raserPerSitePrior` `subOverride`.
+pub fn site_nu_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], m: usize, alpha: f64, nu_grid: &[f64], z_classes: &[usize]) -> f64 {
+    let rates = crate::gamma::yang_gamma_rates(m, alpha);
+    let sw = vec![1.0 / m as f64; m];
+    let grid_q: Vec<(Vec<f64>, Vec<f64>)> = nu_grid.iter().map(|&nu| crate::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw)).collect();
+    let (offsets, flat) = crate::raser::raser_obs_expansion_csr(m, base_pi.len());
+    let obs = ObsTable { offsets, flat };
+    site_nu_log_sub_h(&History::from_data(d), &grid_q, None, None, Some(z_classes), &obs)
+}
+
+/// RASER-per-site full-length-G occupancy counts `n_g` — port of `raser-persite.ts nuBlockSizes` (== the
+/// `omega_block_sizes` shape: build_msa order, coord-key → cell absent⇒0, INCLUDES zero-count cells for the
+/// Dirichlet posterior + the `Σ n_g·ln w_g` prior, drops `cell >= G`).
+pub(crate) fn nu_block_sizes(rs: &SiteNuResident, h: &History) -> Vec<usize> {
+    let g = rs.grid_q.len();
+    let mut n = vec![0usize; g];
+    if h.tree.is_empty() || g == 0 {
+        return n;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    for col in &msa {
+        let cell = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if cell < g {
+            n[cell] += 1;
+        }
+    }
+    n
+}
+
+/// RASER-per-site prior — port of `raserPerSitePrior` `logProb`: the Dirichlet(δ) density on the grid
+/// weights + the multinomial allocation `Σ_g n_g·ln w_g` (skip `n_g==0`).  Identical to `site_omega_log_prior`.
+/// Computed as the FULL sum (the #74 full-sumPrior rule) so a co-registered constant term cancels bit-exactly.
+pub(crate) fn site_nu_log_prior(rs: &SiteNuResident, h: &History) -> f64 {
+    let g = rs.grid_q.len();
+    let n = nu_block_sizes(rs, h);
+    let alpha = vec![rs.delta; g];
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    for gi in 0..g {
+        if n[gi] > 0 {
+            lp += n[gi] as f64 * rs.weights[gi].dln();
+        }
+    }
+    lp
+}
+
+/// RASER-per-site per-column reassignment sweep — port of `SiteNuReassignGibbsOperator.propose` (== the
+/// `site_omega_reassign_sweep` two-PHASE rng structure).  PHASE 1 subsample filter over ALL columns
+/// (build_msa order) FIRST (NO rng at `subsample >= 1`), PHASE 2 one `draw_categorical_log` per swept column
+/// (`logW_g = ln w_g + f_c(g)`); `f_c(g)` is the per-column per-cell Felsenstein log-prob over the COMPOUND
+/// ν-grid (precomputed grid_q + the m·A leaf-broadcast obs_table — MUST match the SubFactor::SiteNu peel).
+pub(crate) fn site_nu_reassign_sweep(h: &History, rs: &mut SiteNuResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() || rs.grid_q.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST, exactly as TS `ctx.msa.filter`.
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()] // subsample≥1 ⇒ TS `||` short-circuits ⇒ NO filter rng, sweep = all columns
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect() // 1 rng/col over ALL columns
+    };
+    // One Felsenstein-params set per grid cell from the precomputed COMPOUND pairs + the m·A obs_table.
+    let mut grids = Vec::with_capacity(rs.grid_q.len());
+    let mut a = 0usize;
+    for (q, pi) in &rs.grid_q {
+        a = pi.len();
+        grids.push(build_felsenstein_params(h, root, q, pi, obs_table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let log_w0: Vec<f64> = rs.weights.iter().map(|&w| w.dln()).collect();
+    let g_count = rs.grid_q.len();
+    // PHASE 2 — one categorical draw per swept column (build_msa order).
+    for (i, col) in msa.iter().enumerate() {
+        if !swept[i] {
+            continue;
+        }
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let mut log_w = vec![0.0f64; g_count];
+        for (g, gp) in grids.iter().enumerate() {
+            let (params, branch) = gp;
+            log_w[g] = log_w0[g] + column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        let cell = draw_categorical_log(&log_w, rng);
+        rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}
+
+/// Categorical draw from LOG-weights — port of `codon-site-omega.ts drawCategoricalLog` (the
+/// reassign-Gibbs full-conditional sampler; the #1 rng-desync risk for codon-site-ω).  Normalise via
+/// `log_sum_exp`, then subtract each probability from ONE uniform draw, returning the first index whose
+/// running remainder is `<= 0` (NON-STRICT — DISTINCT from `triad_traceback`'s subtract-from-`r` STRICT-`<`;
+/// do NOT reuse that), last-index fallback.  EXACTLY ONE rng draw (even at G=1: `u=rng(); u-=exp(0)=1<0`
+/// ⇒ returns 0, draw still consumed) so the per-column sweep stays in MT19937 lockstep with TS.
+pub(crate) fn draw_categorical_log(log_w: &[f64], rng: &mut MersenneTwister) -> usize {
+    let z = crate::math::log_sum_exp(log_w);
+    let mut u = rng.random();
+    for (i, &lw) in log_w.iter().enumerate() {
+        u -= (lw - z).dexp();
+        if u <= 0.0 {
+            return i;
+        }
+    }
+    log_w.len() - 1
+}
+
+/// Value-gate entry (MutSel Inc-a): the MutSel substitution-factor override score = the ordinary
+/// per-column Felsenstein over the 61-codon MutSel generator (built from the length-20 AA `fitness` +
+/// κ + `nuc_freqs`), for a bit-identity check vs the TS `mutSelPrior` `subOverride` (`computeLogSub`).
+/// Same 61-codon alphabet as GY94 (no compound alphabet ⇒ the default per-state broadcast obs table).
+pub fn mutsel_logsub_from_data(d: &HistoryData, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool, codon_mode: bool) -> f64 {
+    let built = if codon_mode {
+        crate::codon::build_mutsel_rate_matrix_codon(fitness, kappa, nuc_freqs, normalize)
+    } else {
+        crate::codon::build_mutsel_rate_matrix(fitness, kappa, nuc_freqs, normalize)
+    };
+    match built {
+        Ok((q, pi)) => log_sub_history_mix(&History::from_data(d), &q, &pi, MixtureCfg::trivial(), &ObsTable::default()),
+        Err(_) => f64::NAN,
+    }
+}
+
+/// MutSel-sites per-column profile-mixture log-sub — the mutation-selection sibling of
+/// `site_omega_log_sub_h`: `Σ_col ColumnLogProb(col | Q(F^{(z_col)}))` over the K SAMPLED AA fitness profiles
+/// (each `Q(F^{(k)}) = build_mutsel_rate_matrix(profiles[k], κ, φ, normalize)`, one 61-codon generator per
+/// class).  z per column resolved via the coord-key z-map (canonicalized with `leaf_names`) or a z-array.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mutsel_sites_log_sub_h(
+    h: &History, profiles: &[Vec<f64>], kappa: f64, nuc_freqs: &[f64], normalize: bool,
+    leaf_names: Option<&FxHashMap<Node, String>>, z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>,
+    table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() || profiles.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
+    // One Felsenstein-params set per profile (the TS ColumnLLCache; all classes share n_nodes + A).
+    let mut grids = Vec::with_capacity(profiles.len());
+    let mut a = 0usize;
+    for prof in profiles {
+        let (q, pi) = match crate::codon::build_mutsel_rate_matrix(prof, kappa, nuc_freqs, normalize) {
+            Ok(v) => v,
+            Err(_) => return f64::NAN,
+        };
+        a = pi.len();
+        grids.push(build_felsenstein_params(h, root, &q, &pi, table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let g = z_classes.get(i).copied().unwrap_or(0).min(grids.len() - 1);
+        let (params, branch) = &grids[g];
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// Value-gate entry (MutSel-sites): the profile-mixture log-sub reading a per-column z-array (the z-array path
+/// == the resident z-map path == TS subOverride), for a bit-identity reduction check.  Absent columns ⇒ 0.
+pub fn mutsel_sites_logsub_from_data(d: &HistoryData, profiles: &[Vec<f64>], kappa: f64, nuc_freqs: &[f64], normalize: bool, z_classes: &[usize]) -> f64 {
+    mutsel_sites_log_sub_h(&History::from_data(d), profiles, kappa, nuc_freqs, normalize, None, None, Some(z_classes), &ObsTable::default())
+}
+
+/// FULL-length-K occupancy counts (INCLUDING zero-count classes — for the conjugate Dirichlet posterior + the
+/// multinomial allocation prior).  Port of `mutselBlockSizes` (build_msa order, z-map + canon).
+pub(crate) fn mutsel_sites_block_sizes(rs: &MutSelSitesResident, h: &History) -> Vec<usize> {
+    let k = rs.k();
+    let mut n = vec![0usize; k];
+    if h.tree.is_empty() || k == 0 {
+        return n;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    for col in &msa {
+        let cell = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if cell < k {
+            n[cell] += 1;
+        }
+    }
+    n
+}
+
+/// MutSel-sites prior — port of `mutSelSitesPrior.logProb`: `logDirichlet(w;δ) + Σ_k n_k·ln w_k (skip 0) +
+/// Σ_k Σ_{free a} logN(F_k[a];0,sd)` in EXACTLY that order (Dirichlet, then allocation over k, then fitness
+/// over k then free-index order — the FP order is bit-critical).
+pub(crate) fn mutsel_sites_log_prior(rs: &MutSelSitesResident, h: &History) -> f64 {
+    let k = rs.k();
+    let n = mutsel_sites_block_sizes(rs, h);
+    let alpha = vec![rs.delta; k];
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    for ki in 0..k {
+        if n[ki] > 0 {
+            lp += n[ki] as f64 * rs.weights[ki].dln();
+        }
+    }
+    for ki in 0..k {
+        for &a in &rs.free_indices {
+            lp += mutsel_log_normal_zero_mean(rs.profiles[ki][a], rs.fitness_prior_sd);
+        }
+    }
+    lp
+}
+
+/// MutSel-sites per-column reassignment sweep — port of `MutSelSitesReassignGibbsOperator.propose`.  Sweeps
+/// EVERY column (NO subsample — unlike codon-site-ω), one `draw_categorical_log` per column in build_msa
+/// order (`logW_k = ln w_k + f_c(k)`, the exact full conditional `p(z_c=k) ∝ w_k·f_c(k)`).  `f_c(k)` = the
+/// per-column per-class Felsenstein log-prob over the K MutSel generators.  Mutates `rs.z_map` in place.
+pub(crate) fn mutsel_sites_reassign_sweep(h: &History, rs: &mut MutSelSitesResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() || rs.profiles.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let mut grids = Vec::with_capacity(rs.profiles.len());
+    let mut a = 0usize;
+    for prof in &rs.profiles {
+        let (q, pi) = match crate::codon::build_mutsel_rate_matrix(prof, rs.kappa, &rs.nuc_freqs, rs.normalize) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        a = pi.len();
+        grids.push(build_felsenstein_params(h, root, &q, &pi, obs_table));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let log_w0: Vec<f64> = rs.weights.iter().map(|&w| w.dln()).collect();
+    let k_count = rs.profiles.len();
+    for col in msa.iter() {
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let mut log_w = vec![0.0f64; k_count];
+        for (ki, gp) in grids.iter().enumerate() {
+            let (params, branch) = gp;
+            log_w[ki] = log_w0[ki] + column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        let cell = draw_categorical_log(&log_w, rng);
+        rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}

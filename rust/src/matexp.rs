@@ -70,7 +70,7 @@ impl ReversibleExp {
         // the two, so this is INERT for every supported generator (JC/GTR/protein/GY94/ECM/MutSel +
         // their +Γ/+I/+I+Γ rate-scaled block copies — all reversible w.r.t. π by construction) yet
         // catches a mis-wire.  Non-reversible generators (mascot / Lemey trait CTMC) are routed to the
-        // TS fallback BEFORE the engine peel (engine.rs), so they never reach here in a correct run;
+        // TS fallback BEFORE the engine peel (engine/), so they never reach here in a correct run;
         // this assert is the backstop for that invariant (bit-identity to TS `math.expm` on a
         // non-reversible Q is infeasible + no production model triggers it — a GATE, not a port).
         {

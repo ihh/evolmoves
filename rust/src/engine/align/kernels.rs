@@ -1,0 +1,1177 @@
+//! Alignment kernels: root PSWM, edge peel, SMIDE emission tables + traceback, AlignNodes, SamplePaths, gap traceback, indel-ordering reconcile.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// Port of `ts/felsenstein.ts logHistoryRootPSWM` (via `logRootProfile` /
+/// `felsensteinMSALogProfile`): the "profile of a sequence in an MSA" — the un-priored
+/// per-symbol log-profile (PSWM) at `root`, one row per position of `root`'s sequence.
+/// The emission profile `AlignNodes`/`SplitAndAlign` feed to the SMIDE Forward.
+///
+/// Two cases, mirroring the TS:
+///  - **Single-node** (empty tree, `root` in `seqs`; e.g. a leaf after `DeleteBranch`):
+///    a one-hot per residue (single class ⇒ `row[sym]=0`, else `−∞`).
+///  - **General**: `build_msa` at the CANONICAL root (= TS `BuildMSA`'s `max` node, so the
+///    columns + order match), Felsenstein params ROOTED AT `root`, then for each column
+///    where `root` is present (in MSA order ⇒ `root`'s sequence order) the probspace column
+///    profile at `root` — the SAME `column_log_profile_probspace_into` the WASM
+///    `felsenstein_batch_columns_log_profile` calls, with the SAME per-column inputs
+///    (all column nodes, all present residues incl. `root`, subtree_root = `root`).
+pub(crate) fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Vec<Vec<f64>> {
+    let a = pi.len();
+    // Mixture (+I/+Γ): the profile is over the C·A AUGMENTED alphabet (matching TS `logHistoryRootPSWM`
+    // on a BlockyRateMatrix — `ColumnLogProfile` returns the C·A CLV).  Reduces to the single-class path
+    // below when trivial (byte-identical — that path is validated by the gap-B gate).
+    let (aug, blocks): (usize, Option<Vec<MixtureBlock>>) = if mix.is_trivial() {
+        (a, None)
+    } else {
+        let b = mix.blocks();
+        (b.len() * a, Some(b))
+    };
+    if h.tree.is_empty() {
+        // Single-node history: the leaf CLV = one-hot per observed residue, expanded to the augmented
+        // states via the CSR observation table (IUPAC/gaps-as-missing) and BROADCAST to every class block
+        // (matching TS ColumnLogProfile on a single-node Blocky).  Empty table ⇒ legacy `row[c·A+s]=0`.
+        return match h.seqs.get(&root) {
+            Some(seq) => seq
+                .iter()
+                .map(|&s| {
+                    let mut row = vec![f64::NEG_INFINITY; aug];
+                    light_up(s as u8, aug, a, table, |k| row[k] = 0.0); // log(1)
+                    row
+                })
+                .collect(),
+            None => vec![],
+        };
+    }
+    // MSA at the canonical (max-node) root — matches TS BuildMSA columns + order.
+    let msa_root = canonical_root(&h.tree);
+    let dir_msa = directed_topology(&h.tree, msa_root);
+    let post_msa = postorder(&h.tree, msa_root);
+    let msa = build_msa(h, msa_root, &dir_msa, &post_msa);
+    // Felsenstein params rooted at the PROFILE node `root` — single-class or the C-block augmented peel
+    // (the SAME `build_felsenstein_params_mixture` the mixture likelihood uses; the leaf-broadcast kernel
+    // handles the observed→augmented mapping).
+    let (params, _branch) = match &blocks {
+        None => build_felsenstein_params(h, root, q_row_major, pi, table),
+        Some(b) => build_felsenstein_params_mixture(h, root, q_row_major, pi, b, table),
+    };
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, aug);
+    let mut out: Vec<Vec<f64>> = Vec::new();
+    for col in &msa {
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        if !column_nodes.contains(&root) {
+            continue; // profile only over columns where `root` is present (its seq order)
+        }
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8)); // OBSERVED symbol; the kernel broadcasts to all blocks
+                }
+            }
+        }
+        let mut row = vec![0.0f64; aug];
+        column_log_profile_probspace_into(&params, &_branch, &column_nodes, &leaf_residues, root, &mut scratch, &mut row);
+        out.push(row);
+    }
+    out
+}
+
+/// WASM/native entry: the per-position log-profile (PSWM) at `root` for a serialized
+/// History, as a `Vec<Vec<f64>>` (row per `root` position, `A` symbols each).
+pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> Vec<Vec<f64>> {
+    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default())
+}
+
+/// WASM/test entry: the C·A AUGMENTED per-position log-profile (PSWM) at `root` under a +Γ/+I mixture —
+/// isolates `log_history_root_pswm` at an arbitrary (incl. internal/midpoint) node vs TS
+/// `logHistoryRootPSWM(h, node, blockySub)`.
+pub fn engine_log_history_root_pswm_mix(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<Vec<f64>> {
+    let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
+    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, mix, &ObsTable::default())
+}
+
+/// The observed-residue content key of a column, over the OBSERVED (`h.seqs`) nodes only — the
+/// engine analogue of ts/reattach-marginal.ts `leafKey` (internal/midpoint nodes auto-excluded,
+/// since they are not in `seqs`).  Two columns with the same present-leaf residues share the key,
+/// so an m-column of `h_m` (m internal ⇒ absent from the key) indexes the SAME edge-peel messages
+/// as its mapped contracted column.  Sorted ⇒ canonical / order-independent.
+pub(crate) fn column_content_key(col: &[(Node, usize)], h: &History) -> Vec<(Node, u8)> {
+    // OBSERVED-LEAF-ONLY key (Class D fix, rust-port-residual-elimination-2026-09-27.md): the edge-peel
+    // maps an h_m column to a CONTRACTED column, and h_m ≠ contracted are DIFFERENT trees (m spliced on
+    // (l,n)), so their INTERNAL-node sets differ — a key that includes present-no-residue internal nodes
+    // cannot map between them (the internal-node annotation is a per-tree build artifact).  The edge-peel
+    // MESSAGE is a pure function of the column's OBSERVED-LEAF residues (the tree + branch lengths are
+    // fixed; internal nodes are always in the tree and summed out identically), so keying on the observed
+    // leaves is the CORRECT, tree-independent grouping — matching the documented TS `leafKey` intent.
+    // (The Class-A lossless key is for the felsenstein ColumnLogProb dedup, a DIFFERENT, single-tree use.)
+    let mut key: Vec<(Node, u8)> = Vec::new();
+    for &(nn, pos) in col {
+        if let Some(seq) = h.seqs.get(&nn) {
+            if pos < seq.len() {
+                key.push((nn, seq[pos] as u8)); // observed leaf residue only; internals / gaps dropped
+            }
+        }
+    }
+    key.sort_unstable();
+    key
+}
+
+/// Port of ts/reattach-marginal.ts `{contentKeyedEdgePeel, midpointColumnPSWMForSplitFromPeel}` —
+/// the reattach `usePeel` fast path.  m's per-column PSWM `seqm` computed by PEELING edge `(l,n)` of
+/// the CONTRACTED history `contracted` ROOTED AT `l` (l's own observation folded via the outside
+/// root mask) — giving per-content `(lSide = restAtP@n, nSide = down@n)` in log space — then, per
+/// m-column of `h_m`:
+///   `seqm[col][s] = pull_up_log_via_prob(logExp(u·ℓ), lSide)[s] + pull_up_log_via_prob(logExp((1−u)·ℓ), nSide)[s]`
+/// WITHOUT the root prior `logπ` (exactly as `log_history_root_pswm`), where `u = l_lm/ℓ_ln`.
+///
+/// BIT-IDENTICAL to TS's `SplitAndAlign(...,edgePeel,u)` midpoint (the ~1e-12 difference from the
+/// exact `log_history_root_pswm(h_m, m)` is the peel-vs-repeel summation-ORDER residual — precisely
+/// the residual this closes vs runMCMC).  SINGLE-CLASS ONLY (the `use_fast`/usePeel gate requires
+/// `mix.is_trivial()`); a mixture never reaches here.  Returns `None` on a degenerate frame (edge
+/// absent) ⇒ the caller falls back to the exact `log_history_root_pswm` (matching TS's re-peel).
+/// #115: the whole-tree outside-sweep root for BMTR's `forEdge` peel — the MAX-id degree≥2 node (an
+/// internal, UNOBSERVED node where the `aOut[root] = all-ones` seed is correct).  The max-id node itself
+/// can be an observed LEAF (a BMTR contracted tree where a leaf is the highest id), and the all-ones seed
+/// would then DROP that leaf's observation from every non-incident edge's outside message (the forEdge
+/// root-invariance bug: `seqm` ≠ `logHistoryRootPSWM`).  MAX-id (not min-id) degree≥2 ⇒ bit-identical where
+/// the max-id node is already internal (the common case: max-id-degree≥2 == max-id ⇒ root unchanged).
+/// Mirrors TS `contentKeyedWholeTreePeel` (doc/plans/rust-port-phase2-cleanup-debt.md #1).  Falls back to
+/// `canonical_root` for a degenerate ≤2-node tree with no degree≥2 node.
+pub(crate) fn whole_tree_peel_root(t: &Tree) -> Node {
+    let mut deg: FxHashMap<Node, u32> = FxHashMap::default();
+    for &b in t {
+        let (lo, hi) = parse_branch(b);
+        *deg.entry(lo).or_insert(0) += 1;
+        *deg.entry(hi).or_insert(0) += 1;
+    }
+    let mut best: Option<Node> = None;
+    for (&node, &d) in &deg {
+        if d >= 2 {
+            best = Some(best.map_or(node, |r| r.max(node)));
+        }
+    }
+    best.unwrap_or_else(|| canonical_root(t))
+}
+
+/// The per-column up-down edge-peel map (content key → (lSide, nSide) directional messages) — the
+/// INC-O2c-measured ~80% of a reattach move.  Memoised across a reattach direction's K tries via the
+/// caller's `peel_cache` (invariant: the sweep depends only on (contracted, l, n, q, pi), not the split u).
+// INC-O3b-2: (l_prob, l_scale, n_prob, n_scale) — the l-side and n-side messages as rescaled prob + scale,
+// so the per-m-column pull-up (`pull_up_prob`) takes them directly (no `ln` read-out / re-`exp`).
+pub(crate) type EdgePeelByContent = FxHashMap<Vec<(Node, u8)>, (Vec<f64>, f64, Vec<f64>, f64)>;
+
+/// One built `by_content` entry: (content key, (lSide prob, lSide scale, nSide prob, nSide scale)).
+pub(crate) type PeelPair = (Vec<(Node, u8)>, (Vec<f64>, f64, Vec<f64>, f64));
+
+/// INC-O3c: whether to build `midpoint_seqm_edge_peel`'s per-column up-down sweeps in PARALLEL.  The sweep
+/// (`updown_column_probspace_prob_into`) over the contracted tree is the dominant single-class reattach cost
+/// (callgrind inclusive ≈483M Ir in this peel vs ≈112M for the whole selection scorer), each column is an
+/// INDEPENDENT pure function keyed by content, and the per-direction `by_content` is built ONCE (O2d reuse)
+/// — so parallelising across columns is BIT-NEUTRAL (native-parallel == sequential == wasm == 0.00e+0; no
+/// ExecMode gate).  NATIVE-ONLY (rayon); wasm always sequential.  Mode override (test/bench via
+/// `set_prefill_par_mode`): 1 force-par, 2 force-seq, else a threshold on the contracted-column count.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn edge_peel_use_par(ncols: usize, a: usize) -> bool {
+    match EDGE_PEEL_PAR_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => ncols.saturating_mul(a) >= EDGE_PEEL_PAR_MIN_WORK,
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn edge_peel_use_par(_ncols: usize, _a: usize) -> bool {
+    false
+}
+
+/// Map each contracted column through `build` — in parallel (rayon) when `par`, else sequentially.  The
+/// result (hence the de-duplicated map built from it in c_msa order) is identical regardless of `par`: each
+/// `build(col)` is a pure function of the column, and duplicate content keys carry the same value.
+/// NATIVE-ONLY parallel arm; wasm always sequential.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn collect_peel<F>(cols: &[Vec<(Node, usize)>], par: bool, build: F) -> Vec<PeelPair>
+where
+    F: Fn(&Vec<(Node, usize)>) -> PeelPair + Sync + Send,
+{
+    use rayon::prelude::*;
+    if par {
+        cols.par_iter().map(|c| build(c)).collect()
+    } else {
+        cols.iter().map(|c| build(c)).collect()
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn collect_peel<F>(cols: &[Vec<(Node, usize)>], _par: bool, build: F) -> Vec<PeelPair>
+where
+    F: Fn(&Vec<(Node, usize)>) -> PeelPair,
+{
+    cols.iter().map(|c| build(c)).collect()
+}
+
+pub(crate) fn midpoint_seqm_edge_peel(
+    contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
+    q_row_major: &[f64], pi: &[f64], table: &ObsTable,
+    // INC-O2d reuse: `&mut None` ⇒ build the sweep here (byte-identical to the pre-cache path); the two
+    // reattach K-loops pass ONE cell per direction so the (invariant) sweep is built once, not K times.
+    peel_cache: &mut Option<EdgePeelByContent>,
+) -> Option<Vec<Vec<f64>>> {
+    let a = pi.len();
+    let ell = *contracted.branch_length.get(&make_branch_key(l, n))?;
+    // The two u-dependent half-edge log-transition matrices (l→m over u·ℓ, m→n over (1−u)·ℓ).
+    let rev = reversible_exp_cached(q_row_major, a, pi);
+    let half_l = flatten_amat(&rev.log_exp_at(u * ell), a); // l-side propagation
+    let half_n = flatten_amat(&rev.log_exp_at((1.0 - u) * ell), a); // n-side propagation
+
+    // INC-O2d: build the per-column `by_content` sweep ONCE into `peel_cache` (invariant across a reattach
+    // direction's K tries — only `u` varies, feeding the half-matrices/combine below, NOT the sweep).
+    if peel_cache.is_none() {
+    // Build content → (lSide, nSide) over EVERY contracted column (as TS iterates BuildMSA(contracted)).
+    // The MSA is built at the canonical (max) root in both branches below.
+    let c_root = canonical_root(&contracted.tree);
+    let c_dir = directed_topology(&contracted.tree, c_root);
+    let c_post = postorder(&contracted.tree, c_root);
+    let c_msa = build_msa(contracted, c_root, &c_dir, &c_post);
+    let mut by_content: EdgePeelByContent = FxHashMap::default();
+    // INC-O3c: parallelise the per-column up-down sweeps (the dominant reattach cost) on native when the
+    // alignment is large enough to amortise the thread-pool handoff; bit-neutral (see `collect_peel`/
+    // `edge_peel_use_par`).
+    let use_par = edge_peel_use_par(c_msa.len(), a);
+    // ★ #114: BMTR's exhaustive usePeelBatch uses the MAX-rooted whole-tree `forEdge` peel; reattachMtm /
+    // SPRA / nni / slideNodeAlign use the l-rooted per-edge `contentKeyedEdgePeel`.  The two are
+    // root-INVARIANT (~1e-12) when the column's present-node set CONTAINS the root (every reattachMtm /
+    // subsampled-BMTR case) but DIVERGE by ~5.8e-4 on a GAPPED column whose induced subtree EXCLUDES the
+    // max-node root (only BMTR's EXHAUSTIVE evaluation of such a candidate reaches it — the #114 canary).
+    // The `WHOLE_TREE_PEEL` thread-local (RAII-set by `batch_reattach_move` only) selects the branch.
+    if WHOLE_TREE_PEEL.with(|c| c.get()) {
+        // === Internal-rooted forEdge (BMTR, = TS contentKeyedWholeTreePeel, reattach-marginal.ts:265/344-366) ===
+        // #115: root at the MAX-id degree≥2 (internal, UNOBSERVED) node, NOT the max-id node — the max-id
+        // node can be an observed leaf whose `all-ones` seed would drop its emission (see
+        // `whole_tree_peel_root`).  Bit-identical where max-id is already internal.  c_msa above stays at
+        // c_root (its column CONTENT is root-invariant); only the peel's rooting + orientation change here.
+        let wt_root = whole_tree_peel_root(&contracted.tree);
+        let wt_dir = directed_topology(&contracted.tree, wt_root);
+        let (params, branch) = build_felsenstein_params(contracted, wt_root, q_row_major, pi, table);
+        let n_nodes = params.n_nodes;
+        // The parent/child of edge (l,n) under the wt_root rooting: p = anc(l,n) toward wt_root; c = the other.
+        let (e_lo, e_hi) = parse_branch(make_branch_key(l, n));
+        let p_node = anc(e_lo, e_hi, &wt_dir);
+        let c_node = if p_node == l { n } else { l };
+        let cb = (c_node as usize) * a;
+        // INC-O3c: per-column sweep + combine as a PURE closure, mapped (rayon on native) by collect_peel.
+        // Scratch is per-call so each parallel task owns it; the shared inputs (params/branch/contracted/
+        // table) are read-only (Sync).  Byte-identical to the former sequential loop.
+        let build = |col: &Vec<(Node, usize)>| -> PeelPair {
+            let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+            let mut down_prob = vec![0.0f64; n_nodes * a];
+            let mut down_scale = vec![0.0f64; n_nodes];
+            let mut restatp_prob = vec![0.0f64; n_nodes * a];
+            let mut restatp_scale = vec![0.0f64; n_nodes];
+            let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut leaf_res: Vec<(Node, u8)> = Vec::new();
+            let mut p_obs: Option<u8> = None;
+            for &(nn, pos) in col {
+                if let Some(seq) = contracted.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        let s = seq[pos] as u8;
+                        leaf_res.push((nn, s));
+                        if nn == p_node { p_obs = Some(s); }
+                    }
+                }
+            }
+            // All-ones root mask (None) — contentKeyedWholeTreePeel convention; CORRECT because wt_root is
+            // unobserved (no emission to fold).  The per-edge parent emission is folded below (forEdge pMask).
+            // INC-O3b-2: probspace read-out (prob + scale); the TS twin's `felsenstein_batch_updown` wasm
+            // export now emits prob+scale too, and both consume via pull_up_prob / pullUpScaledVec.
+            updown_column_probspace_prob_into(
+                &params, &branch, &col_nodes, &leaf_res, wt_root, &mut ud,
+                &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale, None,
+            );
+            let child_prob = down_prob[cb..cb + a].to_vec(); // down(c): inside at the max-child (incl c's emission)
+            let child_sc = down_scale[c_node as usize];
+            let mut parent_prob = restatp_prob[cb..cb + a].to_vec(); // restAtP(c): outside at p (EXCL p's emission)
+            let parent_sc = restatp_scale[c_node as usize];
+            if let Some(po) = p_obs {
+                let mut allowed = vec![false; a];
+                light_up(po, a, a, table, |k| allowed[k] = true); // IUPAC-expand p's observed symbol
+                for s in 0..a { if !allowed[s] { parent_prob[s] = 0.0; } } // fold p's emission (prob-mask: 0 ⇔ log −∞)
+            }
+            // lSide/nSide by orientation (forEdge :364-365): the child endpoint gets childMsg.
+            let ((l_prob, l_sc), (n_prob, n_sc)) = if l == c_node {
+                ((child_prob, child_sc), (parent_prob, parent_sc))
+            } else {
+                ((parent_prob, parent_sc), (child_prob, child_sc))
+            };
+            (column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc))
+        };
+        for (k, v) in collect_peel(&c_msa, use_par, build) {
+            by_content.insert(k, v);
+        }
+    } else {
+        // === l-rooted contentKeyedEdgePeel (reattachMtm / SPRA / nni / slideNodeAlign) ===
+        let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi, table);
+        let n_nodes = params.n_nodes;
+        let l_observed = contracted.seqs.contains_key(&l);
+        let nb = (n as usize) * a;
+        // INC-O3c: pure per-column closure, mapped (rayon on native) by collect_peel — byte-identical to the
+        // former sequential loop (own scratch per call; read-only shared params/branch/contracted/table).
+        let build = |col: &Vec<(Node, usize)>| -> PeelPair {
+            let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+            let mut down_prob = vec![0.0f64; n_nodes * a];
+            let mut down_scale = vec![0.0f64; n_nodes];
+            let mut restatp_prob = vec![0.0f64; n_nodes * a];
+            let mut restatp_scale = vec![0.0f64; n_nodes];
+            let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut leaf_res: Vec<(Node, u8)> = Vec::new();
+            let mut l_obs: Option<u8> = None;
+            for &(nn, pos) in col {
+                if let Some(seq) = contracted.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        let s = seq[pos] as u8;
+                        leaf_res.push((nn, s));
+                        if nn == l { l_obs = Some(s); }
+                    }
+                }
+            }
+            // Root mask = l's one-hot observation, ONLY when l is an observed leaf present in this column.
+            let mask_vec: Option<Vec<f64>> = if l_observed && l_obs.is_some() {
+                let mut mk = vec![0.0f64; a];
+                light_up(l_obs.unwrap(), a, a, table, |k| mk[k] = 1.0);
+                Some(mk)
+            } else {
+                None
+            };
+            updown_column_probspace_prob_into(
+                &params, &branch, &col_nodes, &leaf_res, l, &mut ud,
+                &mut down_prob, &mut down_scale, &mut restatp_prob, &mut restatp_scale,
+                mask_vec.as_deref(),
+            );
+            let l_prob = restatp_prob[nb..nb + a].to_vec(); // l-side message at n (incl. l's obs via mask)
+            let l_sc = restatp_scale[n as usize];
+            let n_prob = down_prob[nb..nb + a].to_vec(); // n-side inside CLV at n
+            let n_sc = down_scale[n as usize];
+            (column_content_key(col, contracted), (l_prob, l_sc, n_prob, n_sc))
+        };
+        for (k, v) in collect_peel(&c_msa, use_par, build) {
+            by_content.insert(k, v);
+        }
+    }
+        *peel_cache = Some(by_content);
+    }
+    let by_content = peel_cache.as_ref().unwrap();
+
+    // Apply per m-column of h_m (m present) — the mapped contracted column shares the content key.
+    let m_root = canonical_root(&h_m.tree);
+    let m_dir = directed_topology(&h_m.tree, m_root);
+    let m_post = postorder(&h_m.tree, m_root);
+    let m_msa = build_msa(h_m, m_root, &m_dir, &m_post);
+    let ones_prob = vec![1.0f64; a]; // prob-space neutral: all-ones (⇔ log all-zeros) with scale 0
+    let mut out: Vec<Vec<f64>> = Vec::new();
+    for col in &m_msa {
+        if !col.iter().any(|&(nn, _)| nn == m) {
+            continue; // logRootProfile skips columns without the root (=m)
+        }
+        let key = column_content_key(col, h_m);
+        let (l_prob, l_sc, n_prob, n_sc) = match by_content.get(&key) {
+            Some((lp, ls, np, ns)) => (lp.as_slice(), *ls, np.as_slice(), *ns),
+            None => (ones_prob.as_slice(), 0.0, ones_prob.as_slice(), 0.0), // pure m-insertion (both absent) ⇒ neutral
+        };
+        let l_at_m = pull_up_prob(&half_l, l_prob, l_sc, a);
+        let n_at_m = pull_up_prob(&half_n, n_prob, n_sc, a);
+        let mut prof = vec![0.0f64; a];
+        for s in 0..a {
+            prof[s] = l_at_m[s] + n_at_m[s]; // WITHOUT the root prior logπ (as log_history_root_pswm)
+        }
+        out.push(prof);
+    }
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------
+// AlignNodes — the SMIDE Forward + stochastic traceback atom of every pairwise
+// realign move (ts/mcmc.ts AlignNodes).  Reuses the existing Rust SMIDE Forward
+// (`SmideForwardMatrix`) + tkf92 joint transition + the gap-B profile assembler.
+// ---------------------------------------------------------------------------
+
+/// Build the SMIDE Forward emission tables for a branch of length `ell`, matching the
+/// TKF92 joint pair HMM (`ts/tkf.ts` TKF92JointPairHMM, `T_sub=T_ind=1`):
+///  - M-emission `log_sub[i][j] = logπ_i + ln(exp(Q·ell)_ij)` (the ancestor equilibrium
+///    times the substitution transition — the odds-emission convention's M block);
+///  - `log_ins[i] = log_del[i] = logπ_i` (insert/delete emit the equilibrium).
+/// `log_sub` is row-major `A×A` (single class ⇒ one block).
+pub(crate) fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64, mix: MixtureCfg) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let a = pi.len();
+    let (mut log_sub, mut log_ins, mut log_del) = if mix.is_trivial() {
+        let rev = reversible_exp_cached(q_row_major, a, pi);
+        let le = rev.log_exp_at(ell); // ln(max(exp(Q·ell), 0)), A×A
+        let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
+        let mut log_sub = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                let v = le[(i, j)];
+                log_sub[i * a + j] = if log_pi[i] == NEG_INF || v == NEG_INF { NEG_INF } else { log_pi[i] + v };
+            }
+        }
+        (log_sub, log_pi.clone(), log_pi)
+    } else {
+        // Mixture: block-packed `log_sub` (C blocks of A×A ⇒ len = aug·A, the `new_blocky` layout) with the
+        // AUGMENTED ancestor eqm `ln(w_c·π_i)`; `log_ins = log_del =` the augmented `log_pi` (len aug).  The
+        // per-block exp uses the SAME scaled-generator + ReversibleExp / identity-log-transition construction
+        // as `build_felsenstein_params_mixture` (⇒ byte-identical to the validated mixture likelihood's blocks).
+        let blocks = mix.blocks();
+        let aug = blocks.len() * a;
+        let mut log_sub = vec![NEG_INF; aug * a];
+        let mut log_ins = vec![NEG_INF; aug];
+        for (bi, blk) in blocks.iter().enumerate() {
+            let le = block_log_exp_at(blk, q_row_major, pi, a, ell); // a×a row-major
+            for i in 0..a {
+                let lpi = (blk.weight * pi[i]).dln();
+                log_ins[bi * a + i] = lpi;
+                for j in 0..a {
+                    let v = le[i * a + j];
+                    log_sub[bi * a * a + i * a + j] = if lpi == NEG_INF || v == NEG_INF { NEG_INF } else { lpi + v };
+                }
+            }
+        }
+        (log_sub, log_ins.clone(), log_ins)
+    };
+    // Substitution-side tempering on emissions: logE → logE / T_sub (NEG_INF-safe) — EXACTLY `ts/tkf.ts`
+    // TKF92JointPairHMM lines 1111-1124 (M-emission logMatch + the I/D emission logPi).  The align PROPOSAL
+    // Forward DPs read these tempered tables under MC³; `mix.t_sub == 1` ⇒ byte-identical no-op.
+    if mix.t_sub != 1.0 {
+        // TS `ts/tkf.ts` line 1113 tempers emissions by DIVISION (`x / T_sub`), NOT multiply-by-reciprocal
+        // (the joint transition at line 1095 multiplies by a precomputed `invT`; the asymmetry is load-bearing
+        // for bit-identity — divide vs multiply-recip differ by a ULP).
+        let t = mix.t_sub;
+        for v in log_sub.iter_mut() { if *v != NEG_INF { *v /= t; } }
+        for v in log_ins.iter_mut() { if *v != NEG_INF { *v /= t; } }
+        for v in log_del.iter_mut() { if *v != NEG_INF { *v /= t; } }
+    }
+    (log_sub, log_ins, log_del)
+}
+
+/// The `a×a` row-major log-transition for ONE mixture block at branch length `ell` — the SAME block
+/// construction `build_felsenstein_params_mixture` uses (a `Scaled(s)` block builds `ReversibleExp` on
+/// the scaled generator `off-diag×s + diag=−Σ`, then `log_exp_at(ell)`; an `Invariant` block is the
+/// identity log-transition, 0 on the diagonal / −∞ off) — so the align emission tables are byte-identical
+/// to the mixture likelihood's per-branch matrices.
+pub(crate) fn block_log_exp_at(blk: &MixtureBlock, q_row_major: &[f64], pi: &[f64], a: usize, ell: f64) -> Vec<f64> {
+    match blk.kind {
+        RateBlockKind::Invariant => {
+            let mut m = vec![NEG_INF; a * a];
+            for i in 0..a {
+                m[i * a + i] = 0.0;
+            }
+            m
+        }
+        RateBlockKind::Scaled(s) => {
+            let mut scaled = vec![0.0f64; a * a];
+            for i in 0..a {
+                let mut diag = 0.0f64;
+                for jj in 0..a {
+                    if i != jj {
+                        let v = q_row_major[i * a + jj] * s;
+                        scaled[i * a + jj] = v;
+                        diag -= v;
+                    }
+                }
+                scaled[i * a + i] = diag;
+            }
+            let rev = reversible_exp_cached(&scaled, a, pi);
+            let le = rev.log_exp_at(ell);
+            let mut out = vec![0.0f64; a * a];
+            for i in 0..a {
+                for j in 0..a {
+                    out[i * a + j] = le[(i, j)];
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Stochastic Forward traceback over a full SMIDE matrix — the Rust port of
+/// `ts/smide.ts smideTraceback` (the walk `SmideForwardMatrix.traceback(rng)` runs at the
+/// default `forwardMemoryBudget = Infinity`, i.e. the production CPU/WASM AlignNodes path).
+/// Matrix-agnostic via a `get_log_f(i,j,state)` closure: production passes the PROBSPACE
+/// matrix's `get_log_f` (matching TS's `smideProbspaceForwardFull` walk to the bit); a
+/// log-space `SmideForwardMatrix::get_log_f` closure would sample the same path to ~1e-13.
+/// Bit-parity rules reproduced EXACTLY: predecessor order `[M, I, D, S]`; `S` only at the
+/// origin `(0,0)`; the feasibility filter drops candidates with `logF = −∞` or `logTrans =
+/// −∞` (shifting indices); one `rng()` draw per step; selection `r <= acc` (INCLUSIVE),
+/// first match wins, `acc` accumulated via `exp` in candidate order; `chosen` defaults to 0.
+/// Returns `(path, logProb)`; an empty candidate set (no traceback path) ⇒ `logProb = −∞`.
+pub(crate) fn smide_traceback<R: FnMut() -> f64, F: Fn(usize, usize, u8) -> f64>(
+    get_log_f: F, lx: usize, ly: usize, log_trans: &[[f64; 5]; 5], rng: &mut R,
+) -> (Vec<u8>, f64) {
+    // (prev, di, dj) predecessors of a state, in the canonical order [M, I, D, S].
+    let prev_states = |state: u8| -> [(u8, isize, isize); 4] {
+        match state {
+            s if s == STATE_M => [(STATE_M, -1, -1), (STATE_I, -1, -1), (STATE_D, -1, -1), (STATE_S, -1, -1)],
+            s if s == STATE_I => [(STATE_M, 0, -1), (STATE_I, 0, -1), (STATE_D, 0, -1), (STATE_S, 0, -1)],
+            s if s == STATE_D => [(STATE_M, -1, 0), (STATE_I, -1, 0), (STATE_D, -1, 0), (STATE_S, -1, 0)],
+            s if s == STATE_E => [(STATE_M, 0, 0), (STATE_I, 0, 0), (STATE_D, 0, 0), (STATE_S, 0, 0)],
+            _ => [(0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0)],
+        }
+    };
+    let mut path: Vec<u8> = vec![STATE_E];
+    let mut i = lx as isize;
+    let mut j = ly as isize;
+    let mut k = STATE_E;
+    let mut log_path_prob = 0.0f64;
+    while k != STATE_S {
+        // (prev, di, dj, logF, logTrans)
+        let mut cand: Vec<(u8, isize, isize, f64, f64)> = Vec::with_capacity(4);
+        for &(prev, di, dj) in prev_states(k).iter() {
+            let ni = i + di;
+            let nj = j + dj;
+            if ni < 0 || nj < 0 {
+                continue;
+            }
+            let log_f = if prev == STATE_S {
+                if ni != 0 || nj != 0 {
+                    continue;
+                }
+                0.0
+            } else {
+                get_log_f(ni as usize, nj as usize, prev)
+            };
+            let lt = log_trans[prev as usize][k as usize];
+            if log_f > NEG_INF && lt > NEG_INF {
+                cand.push((prev, di, dj, log_f, lt));
+            }
+        }
+        if cand.is_empty() {
+            return (path, f64::NEG_INFINITY); // NoTracebackPathError ⇒ caller rejects
+        }
+        let log_probs: Vec<f64> = cand.iter().map(|c| c.3 + c.4).collect();
+        let log_sum = log_sum_exp(&log_probs);
+        let r = rng();
+        let mut acc = 0.0f64;
+        let mut chosen = 0usize;
+        for (idx, &lp) in log_probs.iter().enumerate() {
+            acc += (lp - log_sum).dexp();
+            if r <= acc {
+                chosen = idx;
+                break;
+            }
+        }
+        log_path_prob += log_probs[chosen] - log_sum;
+        i += cand[chosen].1;
+        j += cand[chosen].2;
+        k = cand[chosen].0;
+        path.insert(0, k);
+    }
+    (path, log_path_prob)
+}
+
+/// Port of `ts/mcmc.ts AlignNodes` (the forward sampler; CPU/WASM full-matrix tier): given
+/// the ancestor sub-history `hm` rooted at `m` and the pendant sub-history `hx` rooted at
+/// `x`, a new branch length `ell`, and the model, build the m-side + x-side emission profiles
+/// (gap-B `log_history_root_pswm`), the TKF92 joint transition + emission tables at `ell`, run
+/// the SMIDE Forward (FULL envelope) and stochastically traceback a new m–x state path.
+/// Returns `(state_path, logProb = sampler density, logFwdMarginal = Forward total)`.
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+/// §X1 banded envelope: `Some(CoordEnvelope)` when `band_width` is finite (the AlignmentBandedEnvelope
+/// centered on the `guide_pairs` m→x alignment), `None` at `Infinity` (⇒ the FULL forward, byte-identical
+/// to the pre-§X1 engine).  Mirrors `ts/history.ts MakeEnvelope`'s `K !== Infinity` branch.  The guide
+/// pairs are `[mPos, xPos]` with m on the x-axis (Lx = seqm.len) and x on the y-axis (Ly = seqx.len), so
+/// `pair_xs = m-positions`, `pair_ys = x-positions` (the axis-orientation landmine).
+pub(crate) fn band_env(seqm_len: usize, seqx_len: usize, guide_pairs: Option<&[[usize; 2]]>, band_width: f64, pins: Option<&[[usize; 2]]>, box_coords: Option<[usize; 4]>) -> Option<Box<dyn Envelope>> {
+    // §X3 local envelope (the F2.10 --local-envelope 2-anchor box): a LocalAlignmentEnvelope — an INNER
+    // AlignmentBandedEnvelope on the sub-box `[x1,x2) × [y1,y2)` + an OUTER StatePathEnvelope over the
+    // guide's most-probable state path (ts/history.ts MakeEnvelope's `[c1,c2]` branch → ts/envelope.ts
+    // LocalAlignmentEnvelope).  Built EVEN at band_width=Infinity (the default --local-envelope combo: the
+    // inner band is then free, confinement is the OUTER MPSP), so this arm PRECEDES the `Infinity ⇒ None`
+    // guard.  Box axis = `[x1 = m-cell, y1 = x-cell, x2, y2]` (the §X1 axis orientation, +1-bridged by the
+    // caller's per-frame resolution).
+    if let Some([x1, y1, x2, y2]) = box_coords {
+        let guide = guide_pairs.expect("local-envelope realign forward requires a guide pair (band center)");
+        let pair_xs: Vec<u32> = guide.iter().map(|p| p[0] as u32).collect();
+        let pair_ys: Vec<u32> = guide.iter().map(|p| p[1] as u32).collect();
+        // Inner band on the SUB-dims `(x2−x1, y2−y1)` with the SAME full guide pairs (ts/envelope.ts:223).
+        // Infinity ⇒ u32::MAX ⇒ a full inner band (begin=0, end=sub+1), matching TS ceil(−∞)/floor(+∞)→clamp.
+        // `saturating_sub` keeps a degenerate box (x1≥x2 / y1≥y2) panic-free — its inner band is then never
+        // queried (LocalAlignmentEnvelope.visits delegates everything to the MPSP), exactly as TS.
+        let bw_u32 = if band_width.is_finite() { band_width.round() as u32 } else { u32::MAX };
+        let inner = make_alignment_banded_envelope(
+            x2.saturating_sub(x1) as u32, y2.saturating_sub(y1) as u32, 5, STATE_D, &pair_xs, &pair_ys, bw_u32,
+        );
+        // Outer MPSP state-path envelope over the FULL (seqm_len, seqx_len) guide (ts/envelope.ts:224).  The
+        // SMIDE per-state masks: M = index 1, I = index 2, D = index 3 (ts/smide.ts state ids).
+        let sp = most_probable_state_path(guide, seqm_len, seqx_len);
+        let outer = StatePathEnvelope::new(
+            seqm_len as u32, seqx_len as u32, 5, &sp,
+            &[false, true, false, false, false],
+            &[false, false, true, false, false],
+            &[false, false, false, true, false],
+        );
+        return Some(Box::new(LocalAlignmentEnvelope::new(
+            seqm_len as u32, seqx_len as u32, 5,
+            x1 as u32, y1 as u32, x2 as u32, y2 as u32, inner, outer,
+        )));
+    }
+    // §X2 minimal-pins (the F2.10 minimalRealignEnvelope): when present they REPLACE the band — and confine
+    // EVEN at band_width=Infinity (the default F2.10 combo).  make_minimal_realign_band falls back to the
+    // §X1 banded/full envelope when the pin set is empty/invalid ⇒ byte-identical.
+    if let Some(p) = pins {
+        if !p.is_empty() {
+            let guide_u32: Option<Vec<[u32; 2]>> =
+                guide_pairs.map(|g| g.iter().map(|q| [q[0] as u32, q[1] as u32]).collect());
+            let pins_u32: Vec<[u32; 2]> = p.iter().map(|q| [q[0] as u32, q[1] as u32]).collect();
+            return make_minimal_realign_band(
+                seqm_len as u32, seqx_len as u32, 5, STATE_D, guide_u32.as_deref(), band_width, &pins_u32,
+            ).map(|c| Box::new(c) as Box<dyn Envelope>);
+        }
+    }
+    // §X1 banded (finite) / full (Infinity ⇒ None).
+    if !band_width.is_finite() {
+        return None;
+    }
+    let guide = guide_pairs.expect("banded realign forward requires a guide pair (band center)");
+    let pair_xs: Vec<u32> = guide.iter().map(|p| p[0] as u32).collect();
+    let pair_ys: Vec<u32> = guide.iter().map(|p| p[1] as u32).collect();
+    Some(Box::new(make_alignment_banded_envelope(
+        seqm_len as u32, seqx_len as u32, 5, STATE_D, &pair_xs, &pair_ys, band_width.round() as u32,
+    )))
+}
+
+/// Build the SMIDE probspace Forward matrix, banded when `band_env` is `Some` (§X1) else full.  One place
+/// so the `_enveloped` vs full dispatch (and the arg order) can't drift between the sampler and the
+/// reverse-density scorer.
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::ptr_arg)]
+pub(crate) fn build_fwd_matrix(
+    log_trans: &[[f64; 5]; 5], log_sub: &[f64], log_ins: &[f64], log_del: &[f64],
+    seqm: &Vec<Vec<f64>>, seqx: &Vec<Vec<f64>>, aug: usize, a: usize, env: Option<&dyn Envelope>,
+) -> ProbspaceForwardMatrix {
+    match env {
+        Some(e) => build_probspace_forward_matrix_enveloped(log_trans, log_sub, log_ins, log_del, seqm, seqx, aug, a, e),
+        None => build_probspace_forward_matrix(log_trans, log_sub, log_ins, log_del, seqm, seqx, aug, a),
+    }
+}
+
+/// §X1 reverse-path membership guard (port of `ts/mcmc.ts logAlignNodesProb` L704-714): when a confining
+/// band is active, a matched-reverse path `phi_mx` that EXITS the band must score density 0 (`−∞`) or
+/// detailed balance breaks.  Walk the path advancing (gx,gy) per state (M⇒both, I⇒gy, D⇒gx; S/E skip) and
+/// check `env.visits` AFTER each increment.  Returns `true` iff every visited cell is in-band.  No-op (true)
+/// when `env` is `None` (`band_width = Infinity`) — which is why the full-envelope engine needs no guard.
+pub(crate) fn reverse_path_in_band(env: Option<&dyn Envelope>, phi_mx: &[u8]) -> bool {
+    let e = match env {
+        Some(e) => e,
+        None => return true,
+    };
+    let (mut gx, mut gy): (u32, u32) = (0, 0);
+    for &st in phi_mx {
+        match st {
+            ST_M => { gx += 1; gy += 1; }
+            ST_I => { gy += 1; }
+            ST_D => { gx += 1; }
+            _ => continue, // S / E carry no cell
+        }
+        if !e.visits(gx, gy, st) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn align_nodes<R: FnMut() -> f64>(
+    hm: &History, m: Node, hx: &History, x: Node, ell: f64,
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path: m's precomputed edge-peel `seqm` (SINGLE-CLASS only).  `Some`
+    // ⇒ use it instead of the exact `log_history_root_pswm(hm, m)` — bit-identical to TS
+    // `AlignNodes(...,edgePeel,u)`.  `None` ⇒ the exact peel (every non-reattach caller ⇒ byte-identical).
+    seqm_override: Option<&[Vec<f64>]>,
+    table: &ObsTable,
+    // §X1: the band center (m→x guide alignment, `[mPos,xPos]`) + `band_width` (Infinity ⇒ full envelope ⇒
+    // byte-identical to pre-§X1).  `guide_pairs` must be `Some` whenever `band_width` is finite.
+    guide_pairs: Option<&[[usize; 2]]>,
+    band_width: f64,
+    // §X2: the F2.10 minimal-realign pin cells (`[mPos,xPos]`, already per-frame-resolved); `Some(non-empty)`
+    // ⇒ the minimal-pins envelope (confines even at band_width=Infinity).  `None`/empty ⇒ §X1 banded/full.
+    pins: Option<&[[usize; 2]]>,
+    // §X3: the F2.10 local-envelope 2-anchor box `[x1,y1,x2,y2]` (already per-frame-resolved + 1-bridged);
+    // `Some` ⇒ a LocalAlignmentEnvelope (confines even at band_width=Infinity).  `None` ⇒ §X2/§X1.
+    box_coords: Option<[usize; 4]>,
+    rng: &mut R,
+) -> (Vec<u8>, f64, f64) {
+    let a = pi.len();
+    // Under a +I/+Γ mixture the profiles + emission tables are over the C·A AUGMENTED alphabet, run
+    // through the block-diagonal `new_blocky` Forward (block_size=A); trivial ⇒ aug=A ⇒ `new_blocky`
+    // == `new` (single block) ⇒ byte-identical to the pre-mixture align path.
+    let aug = if mix.is_trivial() { a } else { mix.block_count() * a };
+    let seqm = match seqm_override {
+        Some(s) => s.to_vec(),
+        None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table), // Lm × aug
+    };
+    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table); // Lx × aug
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell, mix.t_indel);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
+    let lm = seqm.len();
+    let lxx = seqx.len();
+    // PROBSPACE Forward (rescaled, no per-cell logSumExp) — the production TS default
+    // (`smideProbspaceForwardFull`).  The traceback walks it via `get_log_f`, so the sampled
+    // path AND its conditional density are bit-identical to TS (was the log-space `new_blocky`,
+    // ~1.8e-15 off).  FULL envelope (no `env` needed).  bs=A (single) / bs=A per class (mix).
+    let env = band_env(lm, lxx, guide_pairs, band_width, pins, box_coords);
+    let matrix = build_fwd_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, a, env.as_deref());
+    let (path, log_prob) = smide_traceback(|i, j, s| matrix.get_log_f(i, j, s), lm, lxx, &log_trans, rng);
+    let log_fwd = matrix.get_log_forward();
+    (path, log_prob, log_fwd)
+}
+
+/// `logPathTransProb` — Σ over path transitions `logT[path[i]][path[i+1]]`, `−∞` if any is
+/// `−∞` (early return).  Port of `ts/hmm.ts logPathTransProb`.
+pub(crate) fn log_path_trans_prob(log_trans: &[[f64; 5]; 5], path: &[u8]) -> f64 {
+    let mut s = 0.0f64;
+    for w in path.windows(2) {
+        let t = log_trans[w[0] as usize][w[1] as usize];
+        if t == NEG_INF {
+            return NEG_INF;
+        }
+        s += t;
+    }
+    s
+}
+
+/// `safeLogSub(a,b)` — `a − b`, but `−∞` when BOTH are `−∞` (avoids `(−∞)−(−∞)=NaN`);
+/// a genuine NaN still surfaces.  Port of `ts/mathutil.ts safeLogSub`.
+pub(crate) fn safe_log_sub(a: f64, b: f64) -> f64 {
+    if a == NEG_INF && b == NEG_INF {
+        NEG_INF
+    } else {
+        a - b
+    }
+}
+
+/// Port of `ts/mcmc.ts logAlignNodesProb` (the reverse-density scorer for `align_nodes`; the
+/// FULL-envelope path ⇒ no membership guard).  Rebuilds the SAME profiles + emission tables +
+/// SMIDE Forward as `align_nodes` (the DB firewall: proposal density == sampler density to the
+/// last bit), then scores a GIVEN path `phi_mx` as `safeLogSub(logTransProb + logOddsEmit,
+/// internalLogForward)`, where `internalLogForward = getLogF(Lm,Lx,E)` (the odds-convention
+/// internal cell, NOT `getLogForward`) and `logOddsEmit` is the profile-level odds
+/// decomposition per M state (`logSumExp_k(xOdds[ix][k]+seqx[iy][k]) − logExD[ix] − logEyI[iy]`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn log_align_nodes_prob(
+    hm: &History, m: Node, hx: &History, x: Node, ell: f64, phi_mx: &[u8],
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path (reverse direction): m's precomputed edge-peel `seqm`
+    // (SINGLE-CLASS only); `Some` ⇒ use it instead of the exact peel (bit-identical to TS
+    // `logAlignNodesProb(...,edgePeel,u)`); `None` ⇒ exact peel (byte-identical).
+    seqm_override: Option<&[Vec<f64>]>,
+    table: &ObsTable,
+    // §X1: SAME band center + band_width as the `align_nodes` sampler (the DB firewall) — Infinity ⇒ full.
+    guide_pairs: Option<&[[usize; 2]]>,
+    band_width: f64,
+    // §X2: SAME per-frame-resolved minimal-pins as the sampler (the DB firewall).
+    pins: Option<&[[usize; 2]]>,
+    // §X3: SAME per-frame-resolved local-envelope box as the sampler (the DB firewall).
+    box_coords: Option<[usize; 4]>,
+) -> f64 {
+    let a = pi.len();
+    // Aug alphabet + block size (trivial ⇒ aug=A, bs=A ⇒ the dense single-class path).  The x_odds
+    // decomposition below is the BLOCK-CONFINED form of `SmideForwardMatrix::new_blocky` (smide.rs) —
+    // the DB firewall: this reverse-density scorer's per-M emission must equal the sampler's to the bit.
+    let aug = if mix.is_trivial() { a } else { mix.block_count() * a };
+    let bs = a;
+    let seqm = match seqm_override {
+        Some(s) => s.to_vec(),
+        None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table),
+    };
+    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table);
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell, mix.t_indel);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
+    let lm = seqm.len();
+    let lxx = seqx.len();
+    let env = band_env(lm, lxx, guide_pairs, band_width, pins, box_coords);
+    // §X1 reverse membership guard (ts/mcmc.ts logAlignNodesProb L704-714): a matched-reverse path that
+    // EXITS a confining band scores density 0 (`−∞`) or DB breaks.  No-op at Infinity (env None).  Also
+    // fires for the §X3 local envelope (a path exiting the MPSP outer / banded inner).
+    if !reverse_path_in_band(env.as_deref(), phi_mx) {
+        return NEG_INF;
+    }
+    // PROBSPACE internal Forward (`get_log_f(Lm,Lx,E)` = log_forward_internal) — matches TS's
+    // probspace `getLogF(Lm,Lx,E)` bit-for-bit, keeping this reverse-density scorer == the
+    // `align_nodes` sampler (the DB firewall) now that BOTH read the probspace matrix.
+    let matrix = build_fwd_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, bs, env.as_deref());
+    let internal_log_fwd = matrix.get_log_f(lm, lxx, STATE_E);
+
+    let log_trans_prob = log_path_trans_prob(&log_trans, phi_mx);
+    // xOdds[i][j] = log Σ_{κ in j's block} (seqm[i][anc_off+κ] + log_sub[block-packed κ→j]); logExD[i] =
+    // logSumExp over aug of (seqm[i][k]+log_del[k]); logEyI[j] = logSumExp over aug of (seqx[j][k]+log_ins[k]).
+    // Block-confined (matches new_blocky exactly); at bs==aug this reduces to the dense single-class sum.
+    let mut x_odds = vec![vec![NEG_INF; aug]; lm];
+    let mut log_exd = vec![0.0f64; lm];
+    let mut tmp = vec![0.0f64; aug];
+    let mut row = vec![NEG_INF; bs];
+    for i in 0..lm {
+        for j in 0..aug {
+            let c = j / bs;
+            let bbase = c * bs * bs + (j - c * bs);
+            let anc_off = c * bs;
+            for kk in 0..bs {
+                row[kk] = seqm[i][anc_off + kk] + log_sub[bbase + kk * bs];
+            }
+            x_odds[i][j] = log_sum_exp(&row);
+        }
+        for k in 0..aug {
+            tmp[k] = seqm[i][k] + log_del[k];
+        }
+        log_exd[i] = log_sum_exp(&tmp);
+    }
+    let mut log_eyi = vec![0.0f64; lxx];
+    for (j, le) in log_eyi.iter_mut().enumerate() {
+        for k in 0..aug {
+            tmp[k] = seqx[j][k] + log_ins[k];
+        }
+        *le = log_sum_exp(&tmp);
+    }
+    let mut log_odds_emit = 0.0f64;
+    let (mut ix, mut iy) = (0usize, 0usize);
+    for &st in phi_mx {
+        if st == STATE_M {
+            for k in 0..aug {
+                tmp[k] = x_odds[ix][k] + seqx[iy][k];
+            }
+            log_odds_emit += log_sum_exp(&tmp) - log_exd[ix] - log_eyi[iy];
+            ix += 1;
+            iy += 1;
+        } else if st == STATE_I {
+            iy += 1;
+        } else if st == STATE_D {
+            ix += 1;
+        }
+    }
+    safe_log_sub(log_trans_prob + log_odds_emit, internal_log_fwd)
+}
+
+// ---------------------------------------------------------------------------
+// SamplePaths — the peel-time path sampler (ts/mcmc.ts SamplePaths / hmm.ts
+// AlignTraceback / GapTraceback): re-sample the I/D interleaving of each branch's
+// FIXED pairwise alignment (the match columns are fixed).  Its OWN rng convention.
+// ---------------------------------------------------------------------------
+
+/// Orient the canonical `(lo,hi)` pairwise pairs to `(ancestor → descendant)` for the
+/// branch — the same transpose+re-sort `build_msa` inlines (ts PairwiseAlignment.get(anc,desc)).
+pub(crate) fn oriented_pairs(h: &History, bk: BranchKey, anc_node: Node) -> Vec<[usize; 2]> {
+    let (lo, _hi) = parse_branch(bk);
+    let canon: &[[usize; 2]] = h.pairwise.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]);
+    if anc_node == lo {
+        canon.to_vec()
+    } else {
+        let mut t: Vec<[usize; 2]> = canon.iter().map(|p| [p[1], p[0]]).collect();
+        t.sort_unstable_by_key(|p| p[0]);
+        t
+    }
+}
+
+/// Backward-sample the I/D interleaving of ONE gap block — port of `ts/hmm.ts GapTraceback`
+/// + `initGapTracebackState`.  `x_st`/`i_st`/`d_st` are SMIDE state indices; `i` deletes, `j`
+/// inserts remain; `current` starts at `y_st`.  ONE `rng()` draw per while-iteration (even on
+/// the deterministic `i==0`/`j==0` legs); STRICT `rng() < pDelete ? D : I`.  The transition
+/// factor is the exp-THEN-ln round-trip `ln(exp(logT[·][current]))` the TS uses (bit-parity).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gap_traceback<R: FnMut() -> f64>(
+    rng: &mut R, logt: &[[f64; 5]; 5], x_st: u8, i_st: u8, d_st: u8, mut i: usize, mut j: usize,
+) -> Vec<u8> {
+    let mut current = x_st; // y_st == x_st (== M) for every AlignTraceback gap block
+    let mut path: Vec<u8> = Vec::new();
+    while !(i == 0 && j == 0) {
+        let p_delete = if i == 0 {
+            0.0
+        } else if j == 0 {
+            1.0
+        } else {
+            // Fall back to the log matrix when the linear transition underflowed (issue #48 / PR #61):
+            // ln(exp(logT)) round-trips a normal value but gives −∞ if exp(logT) underflowed to 0.
+            let ln_or_logt = |st: usize| -> f64 {
+                let lin = logt[st][current as usize].dexp();
+                if lin > 0.0 { lin.dln() } else { logt[st][current as usize] }
+            };
+            let lqd = log_gap_prob(logt, x_st as usize, d_st as usize, i_st as usize, d_st as usize, i - 1, j)
+                + ln_or_logt(d_st as usize);
+            let lqi = log_gap_prob(logt, x_st as usize, i_st as usize, i_st as usize, d_st as usize, i, j - 1)
+                + ln_or_logt(i_st as usize);
+            (lqd - log_sum_exp(&[lqd, lqi])).dexp()
+        };
+        let prev = if rng() < p_delete { d_st } else { i_st };
+        if prev == d_st {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+        current = prev;
+        path.insert(0, prev);
+    }
+    path
+}
+
+/// Port of `ts/hmm.ts AlignTraceback`: walk the stored (oriented) pairs, sampling each gap
+/// block's I/D interleaving via `gap_traceback` and pushing an M per matched pair, then the
+/// trailing gap block + E.  `S M … E`.
+pub(crate) fn align_traceback<R: FnMut() -> f64>(
+    rng: &mut R, logt: &[[f64; 5]; 5], len_x: usize, len_y: usize, pairs: &[[usize; 2]],
+) -> Vec<u8> {
+    let mut path: Vec<u8> = vec![ST_S];
+    let mut prev_x: isize = -1;
+    let mut prev_y: isize = -1;
+    for &[x, y] in pairs {
+        let gap_x = (x as isize - (prev_x + 1)) as usize;
+        let gap_y = (y as isize - (prev_y + 1)) as usize;
+        path.extend(gap_traceback(rng, logt, ST_M, ST_I, ST_D, gap_x, gap_y));
+        path.push(ST_M);
+        prev_x = x as isize;
+        prev_y = y as isize;
+    }
+    let fgx = (len_x as isize - (prev_x + 1)) as usize;
+    let fgy = (len_y as isize - (prev_y + 1)) as usize;
+    path.extend(gap_traceback(rng, logt, ST_M, ST_I, ST_D, fgx, fgy));
+    path.push(ST_E);
+    path
+}
+
+/// Port of `ts/mcmc.ts SamplePaths`: for each branch in `subtree` (iterated in the given
+/// order — CANONICAL sorted for rng-stream parity), orient (anc,desc), sample a state path
+/// on the branch's FIXED alignment, and accumulate the density `safeLogSub(logPathTransProb,
+/// logPairAlignGapProb)`.  Returns `[(branchKey, path)]` + the total log-density.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sample_paths<R: FnMut() -> f64>(
+    rng: &mut R, subtree: &[BranchKey], root: Node, h: &History, lambda: f64, mu: f64, r_frag: f64,
+    temp_indel: f64, // C2a: per-transition indel tempering (1.0 ⇒ untempered); no mix here ⇒ explicit param
+) -> (Vec<(BranchKey, Vec<u8>)>, f64) {
+    let dir = directed_topology(&h.tree, root);
+    let mut paths = Vec::with_capacity(subtree.len());
+    let mut log_prob = 0.0f64;
+    for &bk in subtree {
+        let (lo, hi) = parse_branch(bk);
+        let anc_node = anc(lo, hi, &dir);
+        let desc_node = desc(lo, hi, &dir);
+        let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell, temp_indel);
+        let pairs = oriented_pairs(h, bk, anc_node);
+        let len_anc = *h.seq_len.get(&anc_node).unwrap_or(&0);
+        let len_desc = *h.seq_len.get(&desc_node).unwrap_or(&0);
+        let path = align_traceback(rng, &logt, len_anc, len_desc, &pairs);
+        let density = safe_log_sub(
+            log_path_trans_prob(&logt, &path),
+            log_pair_align_gap_prob(&logt, &pairs, len_anc, len_desc),
+        );
+        paths.push((bk, path));
+        log_prob += density;
+    }
+    (paths, log_prob)
+}
+
+/// Port of `ts/mcmc.ts logSampledPathsProb`: the reverse density of a given path set (no rng).
+pub(crate) fn log_sampled_paths_prob(
+    subtree: &[BranchKey], root: Node, h: &History, paths: &[(BranchKey, Vec<u8>)],
+    lambda: f64, mu: f64, r_frag: f64,
+    temp_indel: f64, // C2a: per-transition indel tempering (1.0 ⇒ untempered)
+) -> f64 {
+    let dir = directed_topology(&h.tree, root);
+    // Index the paths by branch ONCE (O(|paths|)) — the old `paths.iter().find` per subtree branch
+    // was O(|subtree|²) (asymptotic regression vs TS's `statePaths.get` Map O(1); §18 fix 5).
+    let path_map: FxHashMap<BranchKey, &Vec<u8>> = paths.iter().map(|(b, p)| (*b, p)).collect();
+    let mut log_prob = 0.0f64;
+    for &bk in subtree {
+        let (lo, hi) = parse_branch(bk);
+        let anc_node = anc(lo, hi, &dir);
+        let desc_node = desc(lo, hi, &dir);
+        let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell, temp_indel);
+        // A missing branch path is a malformed-input invariant violation (TS `logSampledPathsProb`
+        // hits `statePaths.get(...)!` and throws → runner catches → reject).  Return NaN gracefully
+        // (propagates to the move's logHR ⇒ error-reject; NO wasm abort) rather than panicking.
+        let path = match path_map.get(&bk) {
+            Some(p) => *p,
+            None => return f64::NAN,
+        };
+        let pairs = oriented_pairs(h, bk, anc_node);
+        let len_anc = *h.seq_len.get(&anc_node).unwrap_or(&0);
+        let len_desc = *h.seq_len.get(&desc_node).unwrap_or(&0);
+        log_prob += safe_log_sub(
+            log_path_trans_prob(&logt, path),
+            log_pair_align_gap_prob(&logt, &pairs, len_anc, len_desc),
+        );
+    }
+    log_prob
+}
+
+/// The tree's branch keys in CANONICAL sorted order (ascending u64 = (lo,hi) lexicographic =
+/// TS `[...tree].sort((a,b)=>a-b)`), the rng-stream-stable subtree iteration order.
+pub(crate) fn canonical_sorted_branches(h: &History) -> Vec<BranchKey> {
+    let mut bks: Vec<BranchKey> = h.tree.iter().copied().collect();
+    bks.sort_unstable();
+    bks
+}
+
+/// Re-orient a SMIDE state path between CANONICAL (lo→hi) storage and the anc→desc orientation a given
+/// `anc_node` implies — the engine analogue of TS `BranchPaths.get/set` (transpose when `anc_node != lo`,
+/// i.e. the ancestor is `hi`).  `transpose_smide_state_path` is its own inverse, so one fn serves both
+/// directions (canonical→anc-desc AND anc-desc→canonical).  `(lo,hi)` = `parse_branch(bk)`, `lo < hi`.
+pub(crate) fn orient_psi_path(path: &[u8], lo: Node, anc_node: Node) -> Vec<u8> {
+    if anc_node == lo {
+        path.to_vec()
+    } else {
+        transpose_smide_state_path(path)
+    }
+}
+
+/// Port of TS `ts/indel-ordering.ts sameBranchAlignment`: true iff branch `(lo,hi)` has the SAME endpoint
+/// sequence lengths AND the SAME canonical (lo→hi) pairwise alignment in both histories — i.e. its ordering
+/// ψ can be carried unchanged.  (The alignBranch MixDom arm used the shortcut `old == &new_pairs`, valid only
+/// because a single-branch realign cannot change any seqLen; this general predicate — seqLen on BOTH
+/// endpoints + identical pairs — is required for the multi-branch alignNode/alignSubtree reconcile, where a
+/// midpoint node's sequence length CAN change.)
+pub(crate) fn same_branch_alignment(old_h: &History, new_h: &History, lo: Node, hi: Node) -> bool {
+    if old_h.seq_len.get(&lo) != new_h.seq_len.get(&lo) {
+        return false;
+    }
+    if old_h.seq_len.get(&hi) != new_h.seq_len.get(&hi) {
+        return false;
+    }
+    let bk = make_branch_key(lo, hi);
+    match (old_h.pairwise.get(&bk), new_h.pairwise.get(&bk)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// §A2 INC-2: reconcile the within-gap ordering ψ when a realign move proposes `h_prime` (the
+/// `withIndelOrdering` `onHistoryProposed` carry/resample/drop + rjMCMC dimension-matching; port of TS
+/// `reconcileOrdering`).  For EACH branch of `h_prime` (CANONICAL sorted-BranchKey order — the forward loop
+/// CONSUMES `child` rng, so the order must be content-derived, not FxHashSet order; cf. the TS fix in
+/// `ts/indel-ordering.ts`): CARRY ψ_b if the branch survives with an unchanged alignment+endpoint-lengths
+/// (`same_branch_alignment`; no rng, no logHR), else FRESH-sample ψ'_b via `SamplePaths` (subtract its
+/// forward density).  For each OLD branch not carried: add the REVERSE density of its old ordering (no rng).
+/// ψ is stored CANONICAL lo→hi (`md.psi` convention, consumed by `mixdom_forward_logz_ordered`); the fresh
+/// draw (anc→desc per the new root) is oriented to canonical, and the reverse density re-orients the stored
+/// canonical ψ to anc→desc per the old root.  Returns `(new_psi, logHR)` with
+///   `logHR = Σ_{old not carried} log q(ψ_b | H) − Σ_{proposed not carried} log q(ψ'_b | H')`.
+/// (alignBranch realigns ONE branch ⇒ exactly one non-carried proposed + one non-carried old ⇒ this
+/// reduces to the former inline reconcile bit-for-bit — the sort is a no-op on a singleton.)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reconcile_ordering(
+    old_history: &History, old_psi: &FxHashMap<BranchKey, Vec<u8>>, h_prime: &History,
+    child: &mut MersenneTwister, lambda: f64, mu: f64, r_frag: f64,
+    temp_indel: f64, // C2a: per-transition indel tempering for the ψ-reconcile SamplePaths draws (1.0 ⇒ untempered)
+) -> (FxHashMap<BranchKey, Vec<u8>>, f64) {
+    let old_root = canonical_root(&old_history.tree);
+    let new_root = canonical_root(&h_prime.tree);
+    let old_dir = directed_topology(&old_history.tree, old_root);
+    let new_dir = directed_topology(&h_prime.tree, new_root);
+    let carried = |bk: BranchKey| -> bool {
+        if !old_history.tree.contains(&bk) {
+            return false;
+        }
+        let (lo, hi) = parse_branch(bk);
+        same_branch_alignment(old_history, h_prime, lo, hi)
+    };
+    let mut new_psi: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
+    let mut log_hr = 0.0f64;
+    // Proposed branches: carry (free) or fresh-sample (subtract forward density).  CANONICAL order.
+    for bk in canonical_sorted_branches(h_prime) {
+        let (lo, hi) = parse_branch(bk);
+        if carried(bk) {
+            new_psi.insert(bk, old_psi.get(&bk).cloned().unwrap_or_default());
+        } else {
+            let (drawn, log_q_new) = sample_paths(&mut || child.random(), &[bk], new_root, h_prime, lambda, mu, r_frag, temp_indel);
+            let new_canon = orient_psi_path(&drawn[0].1, lo, anc(lo, hi, &new_dir));
+            new_psi.insert(bk, new_canon);
+            log_hr -= log_q_new;
+        }
+    }
+    // Old branches not carried (destroyed / realigned survivors): add reverse density.  CANONICAL order.
+    for bk in canonical_sorted_branches(old_history) {
+        if !carried(bk) {
+            let (lo, hi) = parse_branch(bk);
+            let old_anc_desc =
+                orient_psi_path(old_psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc(lo, hi, &old_dir));
+            log_hr += log_sampled_paths_prob(&[bk], old_root, old_history, &[(bk, old_anc_desc)], lambda, mu, r_frag, temp_indel);
+        }
+    }
+    (new_psi, log_hr)
+}
+
+// ── Attachment machinery (\secref{prunegraftalign}) — the uniform prune/graft attachment
+//    proposal shared by pruneGraft / pruneGraftAlign / reattachMtm.  Ports of
+//    `ts/mcmc-runner.ts` neighboursOf / reachableFromExcludingEdge / orientGibbsTarget /
+//    enumerateAttachmentCandidates / proposeAttachmentPoint (the `nniOnly` branch was removed
+//    upstream — NNI uses nnAttachmentProposal — so it is absent here too).
+
+
+/// WASM/native entry: `logSampledPathsProb` over the WHOLE tree for a given path set, JSON
+/// `[{lo,hi,path:[u8]}]`.  Scores the paths (no rng); returns the total log-density (NaN on a
+/// malformed payload).
+pub fn engine_log_sampled_paths_prob(d: &HistoryData, root: Node, paths_json: &str, lambda: f64, mu: f64, r_frag: f64) -> f64 {
+    #[derive(serde::Deserialize)]
+    struct P {
+        lo: Node,
+        hi: Node,
+        path: Vec<u8>,
+    }
+    let raw: Vec<P> = match serde_json::from_str(paths_json) {
+        Ok(v) => v,
+        Err(_) => return f64::NAN,
+    };
+    let h = History::from_data(d);
+    let paths: Vec<(BranchKey, Vec<u8>)> = raw.into_iter().map(|p| (make_branch_key(p.lo, p.hi), p.path)).collect();
+    let subtree = canonical_sorted_branches(&h);
+    log_sampled_paths_prob(&subtree, root, &h, &paths, lambda, mu, r_frag, 1.0)
+}
+
+/// WASM/native entry: score a given m–x path under `log_align_nodes_prob`.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_log_align_nodes_prob(
+    hm_json: &str, m: Node, hx_json: &str, x: Node, ell: f64, phi_mx: &[u8],
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+) -> f64 {
+    let hm = match serde_json::from_str::<HistoryData>(hm_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return f64::NAN,
+    };
+    let hx = match serde_json::from_str::<HistoryData>(hx_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return f64::NAN,
+    };
+    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), None, f64::INFINITY, None, None)
+}
+
+/// WASM/native entry: run `align_nodes` on two serialized sub-histories with a fresh
+/// MT19937 seeded by `seed`.  Returns JSON `{path:[u8], logProb, logFwdMarginal}` (empty
+/// string on a malformed payload).
+#[allow(clippy::too_many_arguments)]
+pub fn engine_align_nodes(
+    hm_json: &str, m: Node, hx_json: &str, x: Node, ell: f64,
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
+) -> String {
+    let hm = match serde_json::from_str::<HistoryData>(hm_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return String::new(),
+    };
+    let hx = match serde_json::from_str::<HistoryData>(hx_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return String::new(),
+    };
+    let mut rng = MersenneTwister::new(seed);
+    let (path, log_prob, log_fwd) =
+        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), None, f64::INFINITY, None, None, &mut || rng.random());
+    #[derive(Serialize)]
+    struct Out {
+        path: Vec<u8>,
+        #[serde(rename = "logProb")]
+        log_prob: f64,
+        #[serde(rename = "logFwdMarginal")]
+        log_fwd_marginal: f64,
+    }
+    serde_json::to_string(&Out { path, log_prob, log_fwd_marginal: log_fwd }).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Indel likelihood — port of ts/hmm.ts logGapProb/logPairAlignGapProb +
+// ts/mcmc.ts computeLogIndel (base TKF92, T_indel = 1).
+// ---------------------------------------------------------------------------

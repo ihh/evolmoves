@@ -1,0 +1,768 @@
+//! The substitution likelihood: Felsenstein params (single-class + rate/profile mixtures), `engine_log_sub`, the Holmes-Rubin E-step, `log_sub_history`.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// Port of `ts/tree.ts` `SubtreeRoot`: BFS down from `root`, the FIRST column-present
+/// node reached — the read-out node for the column's induced subtree (reversible-Q
+/// root-independence holds within it).  `present` is the column's node set.
+pub(crate) fn subtree_root(present: &FxHashSet<Node>, root: Node, dir: &Directed) -> Node {
+    let mut q = VecDeque::new();
+    q.push_back(root);
+    let mut visited: FxHashSet<Node> = FxHashSet::default();
+    visited.insert(root);
+    while let Some(n) = q.pop_front() {
+        if present.contains(&n) {
+            return n;
+        }
+        if let Some(kids) = dir.children.get(&n) {
+            for &c in kids {
+                if visited.insert(c) {
+                    q.push_back(c);
+                }
+            }
+        }
+    }
+    root // unreachable for a valid (connected) column; matches "no node reachable" guard shape
+}
+
+/// The substitution half of the target log-likelihood — the Rust port of
+/// `ts/mcmc.ts` `computeLogSub` for a single-class REVERSIBLE `Q` (row-major
+/// `q_row_major`, equilibrium `pi`).  `BuildMSA`, then per column the rescaled
+/// probability-space Felsenstein at the column's subtree root, summed.  Matches
+/// `computeLogSub` to ~1e-9 (probspace machine precision + summation-order ULP).
+pub fn engine_log_sub(d: &HistoryData, q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
+    log_sub_history(&History::from_data(d), q_row_major, pi, table)
+}
+
+/// The CSR observed→augmented expansion table (§27 IUPAC): `flat[offsets[o]..offsets[o+1]]` is the set
+/// of augmented (C·A) states an observed symbol `o` lights up.  Built HOST-side by TS `buildObservationMap`
+/// (`ts/wasm/felsenstein-wasm.ts obsExpansionTableCSR`) — the SINGLE source of truth shared by all tiers —
+/// and threaded in verbatim; the engine NEVER reconstructs it (that would need alphabet info + risk
+/// divergence).  EMPTY ⇒ the legacy `obs + c·bs` block-replication fallback (bit-identical for canonical
+/// residues, where table == legacy).  NOT `Copy` (held separately from `SubModel`).
+#[derive(Clone, Default)]
+pub struct ObsTable {
+    pub offsets: Vec<u32>,
+    pub flat: Vec<u32>,
+}
+
+/// Light up the augmented CLV states an observed symbol maps to — matching the kernel's `use_table`
+/// branch (`felsenstein.rs` / `felsenstein_probspace.rs`) EXACTLY.  `aug_dim` = full CLV dim (C·A),
+/// `bs` = per-class block size (A).  With a non-empty table + in-range `obs`, iterates the CSR set;
+/// else the legacy `c·bs + obs` replication over the `aug_dim/bs` blocks.  `set1(aug)` marks state `aug`.
+#[inline]
+pub(crate) fn light_up(obs: u8, aug_dim: usize, bs: usize, table: &ObsTable, mut set1: impl FnMut(usize)) {
+    let o = obs as usize;
+    if !table.offsets.is_empty() && o + 1 < table.offsets.len() {
+        let (s, e) = (table.offsets[o] as usize, table.offsets[o + 1] as usize);
+        for &aug in &table.flat[s..e] {
+            set1(aug as usize);
+        }
+    } else {
+        let n_blocks = if bs == 0 { 1 } else { aug_dim / bs };
+        for c in 0..n_blocks {
+            set1(c * bs + o);
+        }
+    }
+}
+
+/// Build the single-class `FelsensteinParams` (block_size = A) + its exp'd `ProbspaceBranchMatrices`,
+/// for the tree ROOTED
+/// AT `root` (directed topology + postorder + per-child `ln(max(exp(Q·t),0))`).  Shared by
+/// `log_sub_history` (rooted at the canonical root) and `log_history_root_pswm` (rooted at
+/// the profile node), mirroring the TS `precomputeFelsensteinParams(rateMatrix, bl, tree, root)`.
+pub(crate) fn build_felsenstein_params(
+    h: &History, root: Node, q_row_major: &[f64], pi: &[f64], table: &ObsTable,
+) -> (FelsensteinParams, ProbspaceBranchMatrices) {
+    let a = pi.len();
+    // SUBSTITUTION-SCOPE contract (P2): THIS builder handles a single-class dense REVERSIBLE generator
+    // (`ReversibleExp` symmetrises `Q` via `pi` and assumes detailed balance `π_i Q_ij = π_j Q_ji`).
+    // Rate MIXTURES (+Γ / +I / +I+Γ) — INCLUDING at the codon alphabet (A=61, "codon-blocky") — are
+    // handled by [`build_felsenstein_params_mixture`] (a BlockyRateMatrix of rate-scaled copies of one
+    // reversible base Q); IUPAC / gaps-as-missing leaf observations are handled by the CSR observation
+    // table threaded into `FelsensteinParams` (`ObsTable`/`light_up`).  A BlockyRateMatrix whose C blocks
+    // are DIFFERENT generators (`mix.*` C-mixture / CAT-GTR, per-class π_c) IS shipped — but each block is a
+    // per-class REVERSIBLE GTR `build_gtr_q(ρ, π_c)` (detailed-balance to ~1e-14), so the whole block-diagonal
+    // is reversible w.r.t. the concatenated per-class stationary and passes the assert below unchanged.  The
+    // only thing still OUT of scope is a GENUINELY non-reversible `Q` (bit-identity to TS `math.expm` is
+    // infeasible + NO reachable production model triggers it ⇒ GATED, not ported — §27).  A non-reversible
+    // `Q` here would give SILENTLY WRONG results (ReversibleExp force-symmetrises), so the assert is an inert
+    // CORRECT backstop (never fires on any reachable model).  (rust-port.md §15/§27 substitution-scope; the
+    // closeout's "B5 non-reversible-Q correctness gap" was a FALSE alarm — retired 2026-10-17.)
+    debug_assert!(
+        {
+            let mut ok = true;
+            for i in 0..a {
+                for j in 0..a {
+                    let lhs = pi[i] * q_row_major[i * a + j];
+                    let rhs = pi[j] * q_row_major[j * a + i];
+                    if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs() + rhs.abs()) {
+                        ok = false;
+                    }
+                }
+            }
+            ok
+        },
+        "engine substitution factor requires a REVERSIBLE single-class Q (π_i Q_ij = π_j Q_ji); \
+         mixtures/IUPAC/non-reversible models are out of P2 scope — route them to the TS fallback."
+    );
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    let rev = reversible_exp_cached(q_row_major, a, pi);
+    let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
+    for (&p, kids) in &dir.children {
+        children_of[p as usize] = kids.clone();
+    }
+    let mut log_branch: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    for c in 0..n_nodes {
+        if let Some(&p) = dir.parent.get(&(c as Node)) {
+            let bk = make_branch_key(p, c as Node);
+            let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+            let le = rev.log_exp_at(len); // ln(max(exp(Q·t), 0)), dense A×A
+            let mut flat = vec![0.0f64; a * a];
+            for i in 0..a {
+                for jj in 0..a {
+                    flat[i * a + jj] = le[(i, jj)];
+                }
+            }
+            log_branch[c] = flat;
+        }
+    }
+    let log_pi: Vec<f64> = pi.iter().map(|&p| p.dln()).collect();
+    let params = FelsensteinParams {
+        alphabet_size: a,
+        block_size: a,
+        postorder: post,
+        children_of,
+        log_branch_matrix_per_child: log_branch,
+        log_pi,
+        n_nodes,
+        obs_to_aug_offsets: table.offsets.clone(),
+        obs_to_aug_flat: table.flat.clone(),
+    };
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    (params, branch)
+}
+
+/// A rate-mixture block for the augmented-alphabet Felsenstein (+Γ / +I).  One rate class:
+/// `Invariant` (a zero generator ⇒ identity transition ⇒ the invariable-sites class) or `Scaled(s)`
+/// (the base Q with off-diagonals ×s ⇒ rate s), with mixing weight `weight`.  The augmented alphabet
+/// is `C·A` with `log_pi[c·A+i] = ln(weight_c · π_i)` and block-diagonal transitions — the layout
+/// `column_log_prob_probspace` already consumes.  Block ORDER is load-bearing for byte-identity (TS
+/// tkf92ParamsFromState: invariant FIRST, then the gamma/base blocks).
+#[derive(Clone, Copy)]
+pub(crate) enum RateBlockKind {
+    Invariant,
+    Scaled(f64),
+}
+#[derive(Clone, Copy)]
+pub(crate) struct MixtureBlock {
+    pub(crate) kind: RateBlockKind,
+    pub(crate) weight: f64,
+}
+
+/// Mixture variant of [`build_felsenstein_params`]: the C-block augmented (C·A) params from `blocks`
+/// (in order).  A `Scaled(s)` block builds `ReversibleExp` on the scaled generator constructed the
+/// SAME way as TS `scaleDenseRateMatrix` (off-diagonals ×s, then `setNegativeDiagonal` = `diag_i =
+/// −Σ_{j≠i} s·Q_ij`, j ascending — byte-identical to TS, and −(Σ)≡Σ(−) in IEEE), then `log_exp_at(t)`
+/// — the P0.3 scale-then-exp discipline (NOT base-Q at length s·t, which forms the eigen-product in a
+/// different order ⇒ last-ULP drift).  The `Invariant` block is the identity log-transition (0 on the
+/// diagonal, −∞ off) — NOT fed through `ReversibleExp` (the zero-matrix eigensolve is degenerate).
+/// `log_pi[c·A+i] = ln(weight_c · π_i)` (the PRODUCT then ln, per TS — see the body).  A single
+/// `Scaled(1.0)` block at weight 1 is byte-identical to [`build_felsenstein_params`] (Q·1 ≡ Q, ln(1·π) = ln π).
+pub(crate) fn build_felsenstein_params_mixture(
+    h: &History, root: Node, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable,
+) -> (FelsensteinParams, ProbspaceBranchMatrices) {
+    let a = pi.len();
+    // The BASE `Q` must be REVERSIBLE w.r.t. `pi` — each `Scaled` block reuses `ReversibleExp` on a
+    // ×s-scaled copy (which inherits reversibility), so a non-reversible base would be silently
+    // force-symmetrised and mis-scored.  Dev backstop (release-gated at the boundary); GY94/GTR/+Γ pass.
+    debug_assert!(
+        {
+            let mut ok = true;
+            for i in 0..a {
+                for j in 0..a {
+                    let (lhs, rhs) = (pi[i] * q_row_major[i * a + j], pi[j] * q_row_major[j * a + i]);
+                    if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs() + rhs.abs()) { ok = false; }
+                }
+            }
+            ok
+        },
+        "build_felsenstein_params_mixture requires a REVERSIBLE base Q (π_i Q_ij = π_j Q_ji); mix.* \
+         per-class-different-generator blocky + non-reversible Q are out of scope (§27)."
+    );
+    let c = blocks.len();
+    let aug = c * a;
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    // One ReversibleExp per non-invariant block, on the scaled generator (scaleDenseRateMatrix-exact).
+    let revs: Vec<Option<ReversibleExp>> = blocks
+        .iter()
+        .map(|b| match b.kind {
+            RateBlockKind::Invariant => None,
+            RateBlockKind::Scaled(s) => {
+                let mut scaled = vec![0.0f64; a * a];
+                for i in 0..a {
+                    let mut diag = 0.0f64;
+                    for jj in 0..a {
+                        if i != jj {
+                            let v = q_row_major[i * a + jj] * s;
+                            scaled[i * a + jj] = v;
+                            diag -= v; // −Σ_{j≠i} s·Q_ij, j ascending (== TS setNegativeDiagonal)
+                        }
+                    }
+                    scaled[i * a + i] = diag;
+                }
+                Some(reversible_exp_cached(&scaled, a, pi))
+            }
+        })
+        .collect();
+    let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
+    for (&p, kids) in &dir.children {
+        children_of[p as usize] = kids.clone();
+    }
+    let mut log_branch: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    for cn in 0..n_nodes {
+        if let Some(&p) = dir.parent.get(&(cn as Node)) {
+            let bk = make_branch_key(p, cn as Node);
+            let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+            let mut flat = vec![0.0f64; c * a * a]; // C contiguous a×a blocks (block-packed)
+            for (bi, blk) in blocks.iter().enumerate() {
+                let base = bi * a * a;
+                match &revs[bi] {
+                    None => {
+                        // invariant: exp(0·t) = I ⇒ log-transition is 0 on the diagonal, −∞ off.
+                        for i in 0..a {
+                            for jj in 0..a {
+                                flat[base + i * a + jj] = if i == jj { 0.0 } else { NEG_INF };
+                            }
+                        }
+                        let _ = blk;
+                    }
+                    Some(rev) => {
+                        let le = rev.log_exp_at(len);
+                        for i in 0..a {
+                            for jj in 0..a {
+                                flat[base + i * a + jj] = le[(i, jj)];
+                            }
+                        }
+                    }
+                }
+            }
+            log_branch[cn] = flat;
+        }
+    }
+    // log_pi[c·A+i] = ln(w_c · π_i) — the PRODUCT then ln, matching TS BlockyRateMatrix
+    // `eqmProbs[c·A+i] = weights[c]·blockEqm_c[i]` then `logPi = eqmProbs.map(ln)` (submat.ts:558 +
+    // felsenstein.ts:214).  NOT ln(w_c)+ln(π_i) — that differs by a ULP (the +Γ DNA-4 divergence).
+    let mut log_pi = vec![0.0f64; aug];
+    for (bi, blk) in blocks.iter().enumerate() {
+        for i in 0..a {
+            log_pi[bi * a + i] = (blk.weight * pi[i]).dln();
+        }
+    }
+    let params = FelsensteinParams {
+        alphabet_size: aug,
+        block_size: a,
+        postorder: post,
+        children_of,
+        log_branch_matrix_per_child: log_branch,
+        log_pi,
+        n_nodes,
+        obs_to_aug_offsets: table.offsets.clone(),
+        obs_to_aug_flat: table.flat.clone(),
+    };
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    (params, branch)
+}
+
+/// The C-block augmented Felsenstein params for a PROFILE mixture (C-mixture / LG+C) — the per-class-
+/// GENERATOR sibling of [`build_felsenstein_params_mixture`] (which rate-SCALES one shared base Q).  Each
+/// block `c` is its OWN reversible generator `Q_c` (reversible w.r.t. its OWN stationary `π^(c)`), and the
+/// root prior is per-class `log_pi[c·A+i] = ln(w_c·π^(c)_i)` — the PRODUCT then ln, matching TS
+/// `BlockyRateMatrix.eqmProbs[c·A+i]=weights[c]·blockEqm_c[i]` then `logPi=eqmProbs.map(ln)`.  The blocks are
+/// block-diagonal (no cross-class transitions), so `column_log_prob_probspace` gives `Σ_col log Σ_c
+/// w_c·f_c(col)` — the marginalised profile mixture — == TS `computeLogSub(BlockyRateMatrix)`.
+pub(crate) fn build_felsenstein_params_profile_mixture(
+    h: &History, root: Node, class_q: &[Vec<f64>], class_pi: &[Vec<f64>], weights: &[f64], table: &ObsTable,
+) -> (FelsensteinParams, ProbspaceBranchMatrices) {
+    let a = class_pi[0].len();
+    let c = class_q.len();
+    let aug = c * a;
+    // Each class Q_c must be reversible w.r.t. its own π^(c) (build_gtr_q guarantees it); dev backstop.
+    debug_assert!(
+        {
+            let mut ok = true;
+            for k in 0..c {
+                for i in 0..a {
+                    for j in 0..a {
+                        let (lhs, rhs) = (class_pi[k][i] * class_q[k][i * a + j], class_pi[k][j] * class_q[k][j * a + i]);
+                        if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs() + rhs.abs()) { ok = false; }
+                    }
+                }
+            }
+            ok
+        },
+        "build_felsenstein_params_profile_mixture requires each class Q_c reversible w.r.t. its own π^(c)"
+    );
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    let revs: Vec<ReversibleExp> = (0..c)
+        .map(|k| reversible_exp_cached(&class_q[k], a, &class_pi[k]))
+        .collect();
+    let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
+    for (&p, kids) in &dir.children {
+        children_of[p as usize] = kids.clone();
+    }
+    let mut log_branch: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    for cn in 0..n_nodes {
+        if let Some(&p) = dir.parent.get(&(cn as Node)) {
+            let bk = make_branch_key(p, cn as Node);
+            let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+            let mut flat = vec![0.0f64; c * a * a];
+            for (bi, rev) in revs.iter().enumerate() {
+                let base = bi * a * a;
+                let le = rev.log_exp_at(len);
+                for i in 0..a {
+                    for jj in 0..a {
+                        flat[base + i * a + jj] = le[(i, jj)];
+                    }
+                }
+            }
+            log_branch[cn] = flat;
+        }
+    }
+    let mut log_pi = vec![0.0f64; aug];
+    for (bi, w) in weights.iter().enumerate() {
+        for i in 0..a {
+            log_pi[bi * a + i] = (w * class_pi[bi][i]).dln();
+        }
+    }
+    let params = FelsensteinParams {
+        alphabet_size: aug,
+        block_size: a,
+        postorder: post,
+        children_of,
+        log_branch_matrix_per_child: log_branch,
+        log_pi,
+        n_nodes,
+        obs_to_aug_offsets: table.offsets.clone(),
+        obs_to_aug_flat: table.flat.clone(),
+    };
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    (params, branch)
+}
+
+/// `logSub` for a rate-MIXTURE (+Γ / +I) history: the C-block augmented Felsenstein.  Reuses the
+/// (already block-aware) `column_log_prob_probspace` per column — the per-class marginalisation is
+/// implicit in the block-diagonal peel + the root `Σ_s (w_c·π_i)·clv[s]`.  A single `Scaled(1.0)`
+/// block reduces to `log_sub_history`.
+pub(crate) fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable) -> f64 {
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    let a = pi.len();
+    let aug = blocks.len() * a;
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let (params, branch) = build_felsenstein_params_mixture(h, root, q_row_major, pi, blocks, table);
+    let n_nodes = params.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, aug);
+    let mut total = 0.0f64;
+    for col in &msa {
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8)); // OBSERVED symbol; the kernel broadcasts to all C blocks
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// WASM/test entry: `logSub` under the +I (invariable-sites) mixture at a FIXED `p_inv` — the 2-class
+/// mixture `[Invariant(w=p_inv), Scaled(1/(1−p_inv), w=1−p_inv)]` (invariant-first, MrBayes rescale
+/// so the mixture-mean rate stays 1).  Parity target: TS `computeLogSub` on the `tkf92ParamsFromState`
+/// blocky matrix with `rates.invariantFraction = p_inv`.  `p_inv=0` ⇒ single-class (== engine_log_sub).
+pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64], p_inv: f64, table: &ObsTable) -> f64 {
+    let h = History::from_data(d);
+    // +I alone == the k=1 gamma case: MixtureCfg::blocks gives [Invariant(p_inv), Scaled(1/(1−p_inv), 1−p_inv)].
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1, t_sub: 1.0, t_indel: 1.0 }, table)
+}
+
+/// WASM/test entry: `logSub` under the discretised-Γ (+Γ) rate mixture — K classes with Yang-median
+/// rates `r_k = yang_gamma_rates(K, α)` (mean 1), optionally with a +I invariant class (`p_inv>0`).
+/// Blocks (invariant-FIRST if present): `Scaled(r_k · invScale)` at weight `(1−p_inv)/K`, `invScale =
+/// 1/(1−p_inv)` (the MrBayes rescale ⇒ mixture-mean rate 1).  `K==1 && p_inv≤0` ⇒ single-class (== the
+/// TS `tkf92ParamsFromState` K==1-&&-!pInv bail).  Parity target: TS `computeLogSub` on the +Γ (/+I+G)
+/// BlockyRateMatrix from `tkf92ParamsFromState` with `rates.gammaAlpha`/`rates.gammaK`
+/// (/`rates.invariantFraction`).
+pub fn engine_log_sub_gamma(d: &HistoryData, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64, table: &ObsTable) -> f64 {
+    let h = History::from_data(d);
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 }, table)
+}
+
+// ============================================================================
+// Rate-mixture STATE + substitution-parameter MOVE config (P2 1b/2b: +I pInvSlide, +Γ alphaSlide).
+// ============================================================================
+
+/// The MUTABLE rate-mixture state read by every move's `logSub`.  `p_inv` (+I invariant fraction; ≤0
+/// ⇒ no +I) + `gamma_alpha`/`gamma_k` (discretised-Γ shape + category count; `gamma_k ≤ 1` ⇒ no +Γ).
+/// `pInvSlide` mutates `p_inv`, `alphaSlide` mutates `gamma_alpha`; `gamma_k` is fixed for the run.
+#[derive(Clone, Copy)]
+pub struct MixtureCfg {
+    pub p_inv: f64,
+    pub gamma_alpha: f64,
+    pub gamma_k: usize,
+    /// C2a replica MC³ substitution-axis temperature `T_sub`.  `1.0` ⇒ untempered (the single-chain
+    /// default; every non-`--replica` run leaves it 1.0 ⇒ byte-identical).  A rung at `T_sub ≠ 1` scales
+    /// the substitution emissions (`build_smide_emission_tables`, the proposal Forward) AND the Felsenstein
+    /// `logSub` (`SubFactor::Folded`) RESULT-LEVEL by `1/T_sub` — `ts/tkf.ts` TKF92JointPairHMM lines
+    /// 1111-1124 + `ts/mcmc.ts` `invT_sub·felsenstein`.  Carried on `MixtureCfg` because `mix` is already
+    /// threaded to every substitution build site; NOT part of `is_trivial` (it is orthogonal to the
+    /// rate-mixture STRUCTURE — a tempered single-class mix stays "trivial").
+    pub t_sub: f64,
+    /// C2a replica MC³ indel-axis temperature `T_indel`.  `1.0` ⇒ untempered.  A rung at `T_indel ≠ 1`
+    /// scales every TKF92 joint/triad pair-HMM transition log-prob by `1/T_indel` (PER-TRANSITION, the
+    /// EvolMoves-bespoke base-TKF92 scheme — `ts/tkf.ts` lines 1090-1097) and the marginal-length prob
+    /// RESULT-LEVEL (`tkf92RootLengthLogProb` line 1313).  Read as `mix.t_indel` at the sites that have a
+    /// mix; the pure-indel primitives (`sample_paths`/`log_sampled_paths_prob`/`log_indel_history`) take an
+    /// explicit `temp_indel` param instead (they carry no mix).
+    pub t_indel: f64,
+}
+impl MixtureCfg {
+    /// No mixture (single-class Q) — the DEFAULT; `log_sub_history_mix` routes it to `log_sub_history`.
+    pub fn trivial() -> Self {
+        MixtureCfg { p_inv: 0.0, gamma_alpha: 0.0, gamma_k: 0, t_sub: 1.0, t_indel: 1.0 }
+    }
+    pub(crate) fn is_trivial(&self) -> bool {
+        self.p_inv <= 0.0 && self.gamma_k <= 1
+    }
+    /// The number of mixture blocks (== `blocks().len()`) without recomputing the Yang rates — the
+    /// invariant block (if `p_inv>0`) plus `max(1, gamma_k)` scaled blocks.
+    pub(crate) fn block_count(&self) -> usize {
+        let k = self.gamma_k.max(1);
+        if self.p_inv > 0.0 {
+            k + 1
+        } else {
+            k
+        }
+    }
+    /// The ordered mixture blocks — invariant FIRST (if `p_inv>0`), then `K = max(1, gamma_k)` scaled
+    /// blocks `Scaled(r_k · invScale)` at weight `(1−p_inv)/K`.  EXACTLY the `engine_log_sub_gamma`
+    /// assembly (so the +Γ/+I byte-identity gate validates the runtime path); the +I-alone case is `K=1`.
+    pub(crate) fn blocks(&self) -> Vec<MixtureBlock> {
+        let pv = if self.p_inv > 0.0 { self.p_inv } else { 0.0 };
+        let k = self.gamma_k.max(1);
+        let inv_scale = if pv > 0.0 { 1.0 / (1.0 - pv) } else { 1.0 };
+        let w = (1.0 - pv) / k as f64;
+        let rates = crate::gamma::yang_gamma_rates(k, self.gamma_alpha);
+        let mut blocks: Vec<MixtureBlock> = Vec::with_capacity(k + 1);
+        if pv > 0.0 {
+            blocks.push(MixtureBlock { kind: RateBlockKind::Invariant, weight: pv });
+        }
+        for &rk in &rates {
+            blocks.push(MixtureBlock { kind: RateBlockKind::Scaled(rk * inv_scale), weight: w });
+        }
+        blocks
+    }
+}
+
+/// `logSub` under the current mixture STATE: single-Q when trivial (byte-identical to the default
+/// chain), else the C-block augmented Felsenstein.
+pub(crate) fn log_sub_history_mix(h: &History, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> f64 {
+    if mix.is_trivial() {
+        log_sub_history(h, q_row_major, pi, table)
+    } else {
+        log_sub_history_mixture(h, q_row_major, pi, &mix.blocks(), table)
+    }
+}
+
+/// The Holmes-Rubin E-step root — port of `ts/substmodels/holmes-rubin.ts chooseRoot`: the
+/// HIGHEST-degree node (degree ≥ 2), ties broken by SMALLEST node id.  DISTINCT from
+/// [`canonical_root`] (max id); the E-step's `rootOcc` + its numerical scaling path key off it, so
+/// it must match TS for byte-identity.  (No degree-≥2 node — a lone edge — is not a real fixture;
+/// falls back to the smallest id, deterministically.)
+pub(crate) fn choose_root_hr(t: &Tree) -> Node {
+    let mut nodes: Vec<Node> = get_tree_nodes(t).into_iter().collect();
+    nodes.sort_unstable();
+    let mut best = nodes[0];
+    let mut best_deg: i64 = -1;
+    for &n in &nodes {
+        let d = degree(n, t) as i64;
+        if d >= 2 && d > best_deg {
+            best = n;
+            best_deg = d;
+        }
+        // ties: nodes ascending ⇒ the first (smallest id) at the max degree already wins (no `<` needed).
+    }
+    best
+}
+
+/// Engine-side Holmes-Rubin E-step from a resident `History` + the current generator — the adapter
+/// that packs the CSR inputs EXACTLY as `ts/wasm/holmes-rubin-wasm.ts holmesRubinEStepAuto` does (so
+/// the shared `holmes_rubin_estep` returns byte-identical stats): the tree orientation from
+/// [`choose_root_hr`] (parentOf + branchLen), the columns from [`build_msa`] (canonical root —
+/// byte-matched to TS `BuildMSA`/`computeLogSub`), present nodes per column + leaf residues (nodes in
+/// `seqs`).  Returns the expected sufficient stats `{ti, root_occ, nij}` the GTR block conditionals read.
+pub(crate) fn engine_holmes_rubin_estep(
+    h: &History, q: &[f64], pi: &[f64],
+) -> crate::holmes_rubin::HrResult {
+    let a = pi.len();
+    let nodes = get_tree_nodes(&h.tree);
+    let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
+    // Tree orientation: the chooseRoot DFS (parentOf/branchLen).
+    let root_hr = choose_root_hr(&h.tree);
+    let dir_hr = directed_topology(&h.tree, root_hr);
+    let mut parent_of = vec![-1i32; n_nodes];
+    for (&c, &p) in &dir_hr.parent {
+        parent_of[c as usize] = p as i32;
+    }
+    let mut branch_len = vec![0.0f64; n_nodes];
+    for c in 0..n_nodes {
+        if parent_of[c] >= 0 {
+            let bk = make_branch_key(parent_of[c] as Node, c as Node);
+            branch_len[c] = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        }
+    }
+    // Columns via BuildMSA (canonical root — the construction byte-matched to TS BuildMSA in log_sub).
+    let root_c = canonical_root(&h.tree);
+    let dir_c = directed_topology(&h.tree, root_c);
+    let post_c = postorder(&h.tree, root_c);
+    let msa = build_msa(h, root_c, &dir_c, &post_c);
+    let mut col_offsets = vec![0u32];
+    let mut col_nodes: Vec<u32> = Vec::new();
+    let mut res_offsets = vec![0u32];
+    let mut res_nodes: Vec<u32> = Vec::new();
+    let mut res_obs: Vec<i32> = Vec::new();
+    for col in &msa {
+        for &(n, _pos) in col {
+            col_nodes.push(n as u32);
+        }
+        col_offsets.push(col_nodes.len() as u32);
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    res_nodes.push(n as u32);
+                    res_obs.push(seq[pos] as i32);
+                }
+            }
+        }
+        res_offsets.push(res_nodes.len() as u32);
+    }
+    let n_columns = msa.len();
+    crate::holmes_rubin::holmes_rubin_estep(
+        a, q, pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes, &res_offsets,
+        &res_nodes, &res_obs, n_columns,
+    )
+}
+
+/// Expected substitution rate of a generator at equilibrium: `Σ_i π_i·(−M_ii)` (i ascending — the
+/// summation order matched to TS `equilibriumRate` in `holmes-rubin.ts` for bit-identity).
+pub(crate) fn equilibrium_rate(m: &[f64], pi: &[f64], a: usize) -> f64 {
+    let mut s = 0.0;
+    for i in 0..a {
+        s += pi[i] * (-m[i * a + i]);
+    }
+    s
+}
+
+/// Mixture-aware GTR Holmes–Rubin E-step: the SHARED-ρ/π pooled statistics of `\secref{gtrmixgibbs}`
+/// (`\eqref{eq:gtrmixpool}`).  Base generator `base_q` + equilibrium `pi`; the rate mixture `mix`
+/// supplies per-class weights + scales.  Builds each class generator `s_c·Q_base` the SAME way as
+/// [`build_felsenstein_params_mixture`] (off-diagonals ×s, `setNegativeDiagonal`; invariant ⇒ zero),
+/// recovers `s_c` as the equilibrium-flux ratio (matching TS `holmesRubinGtrMixtureEStep` bit-for-bit,
+/// 0 for the invariant class), runs [`holmes_rubin_mixture_estep`], and pools: `N_ij=Σ_c N^(c)_ij`,
+/// `T̃_i=Σ_c s_c·T^(c)_i`, `r_x=Σ_c r^(c)_x`.  Returns the base-alphabet `HrResult` the GTR conditionals
+/// consume with the BASE Q/π.  Only reached when the mixture is non-trivial (`sub.mix.is_trivial()`
+/// ⇒ the single-class [`engine_holmes_rubin_estep`] path, byte-identical to the pre-mixture code).
+/// The GTR block-Gibbs E-step, mixture-gated: a trivial mixture uses the single-class
+/// [`engine_holmes_rubin_estep`] (byte-identical to the pre-mixture path); a +I/+Γ mixture uses the
+/// pooled [`engine_holmes_rubin_estep_gtrmix`] (`\secref{gtrmixgibbs}`).
+pub(crate) fn hr_estep_gated(h: &History, q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::holmes_rubin::HrResult {
+    if mix.is_trivial() {
+        engine_holmes_rubin_estep(h, q, pi)
+    } else {
+        engine_holmes_rubin_estep_gtrmix(h, q, pi, mix)
+    }
+}
+
+pub(crate) fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::holmes_rubin::HrResult {
+    let a = pi.len();
+    let blocks = mix.blocks();
+    let rate_base = equilibrium_rate(base_q, pi, a);
+    let mut class_q: Vec<Vec<f64>> = Vec::with_capacity(blocks.len());
+    let mut class_w: Vec<f64> = Vec::with_capacity(blocks.len());
+    let mut scale: Vec<f64> = Vec::with_capacity(blocks.len());
+    for b in &blocks {
+        // Class weight = TS `BlockyRateMatrix.getClassWeight(c)` = Σ_i (w_c·π_i) — the block's total
+        // weighted-equilibrium mass (block eqm = the shared base π for a rate mixture), NOT the raw w_c.
+        // For π summing to ~1 they match to the bit (why the GTR×mixture gate was already 0.00e+0 with the
+        // raw weight), but computing the sum makes this consistent with the C-mixture `cmixture_estep` fix
+        // and robust if π ever departs from unit sum.  Accumulated i-order/mult-first (== getClassWeight).
+        let mut w = 0.0f64;
+        for &p in pi {
+            w += b.weight * p;
+        }
+        class_w.push(w);
+        match b.kind {
+            RateBlockKind::Invariant => {
+                class_q.push(vec![0.0f64; a * a]); // exp(0·t)=I ⇒ no substitutions; rate 0 ⇒ drops out
+                scale.push(0.0);
+            }
+            RateBlockKind::Scaled(s) => {
+                let mut sq = vec![0.0f64; a * a];
+                for i in 0..a {
+                    let mut diag = 0.0f64;
+                    for jj in 0..a {
+                        if i != jj {
+                            let v = base_q[i * a + jj] * s;
+                            sq[i * a + jj] = v;
+                            diag -= v;
+                        }
+                    }
+                    sq[i * a + i] = diag;
+                }
+                scale.push(equilibrium_rate(&sq, pi, a) / rate_base); // == s (recovered identically to TS)
+                class_q.push(sq);
+            }
+        }
+    }
+    // CSR pack (identical to `engine_holmes_rubin_estep`): tree orientation + BuildMSA columns/residues.
+    let nodes = get_tree_nodes(&h.tree);
+    let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
+    let root_hr = choose_root_hr(&h.tree);
+    let dir_hr = directed_topology(&h.tree, root_hr);
+    let mut parent_of = vec![-1i32; n_nodes];
+    for (&c, &p) in &dir_hr.parent {
+        parent_of[c as usize] = p as i32;
+    }
+    let mut branch_len = vec![0.0f64; n_nodes];
+    for c in 0..n_nodes {
+        if parent_of[c] >= 0 {
+            let bk = make_branch_key(parent_of[c] as Node, c as Node);
+            branch_len[c] = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        }
+    }
+    let root_c = canonical_root(&h.tree);
+    let dir_c = directed_topology(&h.tree, root_c);
+    let post_c = postorder(&h.tree, root_c);
+    let msa = build_msa(h, root_c, &dir_c, &post_c);
+    let mut col_offsets = vec![0u32];
+    let mut col_nodes: Vec<u32> = Vec::new();
+    let mut res_offsets = vec![0u32];
+    let mut res_nodes: Vec<u32> = Vec::new();
+    let mut res_obs: Vec<i32> = Vec::new();
+    for col in &msa {
+        for &(n, _pos) in col {
+            col_nodes.push(n as u32);
+        }
+        col_offsets.push(col_nodes.len() as u32);
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    res_nodes.push(n as u32);
+                    res_obs.push(seq[pos] as i32);
+                }
+            }
+        }
+        res_offsets.push(res_nodes.len() as u32);
+    }
+    let n_columns = msa.len();
+    // GTR × rate-mixture shares ONE π across rate classes ⇒ pass it per-class (bit-identical).
+    let class_pi: Vec<Vec<f64>> = vec![pi.to_vec(); class_q.len()];
+    let (log_l, per_class, _class_mass) = crate::holmes_rubin::holmes_rubin_mixture_estep(
+        a, &class_q, &class_w, &class_pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes,
+        &res_offsets, &res_nodes, &res_obs, n_columns,
+    );
+    // Pool: N_ij summed, T̃_i RATE-weighted, r_x summed (`\eqref{eq:gtrmixpool}`).
+    let mut ti = vec![0.0f64; a];
+    let mut root_occ = vec![0.0f64; a];
+    let mut nij = vec![0.0f64; a * a];
+    for (c, pc) in per_class.iter().enumerate() {
+        let sc = scale[c];
+        for i in 0..a {
+            ti[i] += sc * pc.ti[i];
+            root_occ[i] += pc.root_occ[i];
+            for jj in 0..a {
+                nij[i * a + jj] += pc.nij[i * a + jj];
+            }
+        }
+    }
+    crate::holmes_rubin::HrResult { log_l, ti, root_occ, nij }
+}
+
+/// WASM/test entry: the engine-side Holmes-Rubin E-step from a serialized History + generator, as
+/// `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]` (length `A·(A+2)`).  Parity target: TS
+/// `holmesRubinEStepAuto(h, buildGtrRateMatrix(...))`.  Empty on a malformed payload.
+pub fn engine_holmes_rubin_estep_flat(d: &HistoryData, q: &[f64], pi: &[f64]) -> Vec<f64> {
+    let h = History::from_data(d);
+    let r = engine_holmes_rubin_estep(&h, q, pi);
+    let mut out = Vec::with_capacity(pi.len() * (pi.len() + 2));
+    out.extend_from_slice(&r.ti);
+    out.extend_from_slice(&r.root_occ);
+    out.extend_from_slice(&r.nij);
+    out
+}
+
+/// The POOLED mixture Holmes-Rubin E-step as flat `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]` — the
+/// production entry TS `foldedStats` routes the mixture E-step to (so it is bit-identical to the engine's
+/// own move-time E-step).  Mirrors [`engine_holmes_rubin_estep_flat`] for the mixture.
+pub fn engine_holmes_rubin_estep_gtrmix_flat(d: &HistoryData, q: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<f64> {
+    let h = History::from_data(d);
+    let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
+    let r = engine_holmes_rubin_estep_gtrmix(&h, q, pi, &mix);
+    let mut out = Vec::with_capacity(pi.len() * (pi.len() + 2));
+    out.extend_from_slice(&r.ti);
+    out.extend_from_slice(&r.root_occ);
+    out.extend_from_slice(&r.nij);
+    out
+}
+
+
+/// `logSub` on an already-built `History` (the chain reuses this without
+/// re-deserializing each iteration).
+pub(crate) fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    let a = pi.len();
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi, table);
+    let n_nodes = params.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for col in &msa {
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    // matches ts ColumnResidues' `col.get(n) < s.length` guard
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}

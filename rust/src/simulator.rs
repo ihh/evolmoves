@@ -26,7 +26,7 @@ use nalgebra::DMatrix;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const NEG_INF: f64 = f64::NEG_INFINITY;
-// SMIDE state bytes (match `engine.rs` ST_* + TS SmideStateIndex: S=0,M=1,I=2,D=3,E=4).
+// SMIDE state bytes (match `engine/history.rs` ST_* + TS SmideStateIndex: S=0,M=1,I=2,D=3,E=4).
 const S: u8 = 0;
 const M: u8 = 1;
 const I: u8 = 2;

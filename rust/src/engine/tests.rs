@@ -1,0 +1,1004 @@
+use super::*;
+
+/// INC-O3c: the rayon-parallel per-column up-down sweeps in `midpoint_seqm_edge_peel` must be
+/// BIT-IDENTICAL to the sequential build.  Runs the same reattach-only chain twice — force-parallel then
+/// force-sequential — on a ≥8-column fixture (TAXA=5, L=24, likelihood-attach reattachMtm K=4), so the
+/// parallel path genuinely fires, and asserts the whole-run trajectory hash is identical.  Direct proof
+/// the edge-peel parallelisation is bit-neutral (each column's sweep is an independent pure function; the
+/// de-duplicated `by_content` map is order-independent).  Native-only — wasm always runs sequentially.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn edge_peel_parallel_bit_identical_to_sequential() {
+    let d: HistoryData =
+        serde_json::from_str(include_str!("../../tests/data/o3c-prefill/history.json")).unwrap();
+    let q: Vec<f64> = serde_json::from_str(include_str!("../../tests/data/o3c-prefill/q.json")).unwrap();
+    let pi: Vec<f64> = serde_json::from_str(include_str!("../../tests/data/o3c-prefill/pi.json")).unwrap();
+    let cfg_par: NativeRunConfig =
+        serde_json::from_str(include_str!("../../tests/data/o3c-prefill/config.json")).unwrap();
+    let cfg_seq: NativeRunConfig =
+        serde_json::from_str(include_str!("../../tests/data/o3c-prefill/config.json")).unwrap();
+    set_edge_peel_par_mode(1); // force parallel (rayon) regardless of fixture size
+    let out_par = run_mcmc_native(&d, &q, &pi, cfg_par);
+    set_edge_peel_par_mode(2); // force sequential
+    let out_seq = run_mcmc_native(&d, &q, &pi, cfg_seq);
+    set_edge_peel_par_mode(0); // restore auto
+    assert_eq!(
+        trajectory_fnv1a(&out_par),
+        trajectory_fnv1a(&out_seq),
+        "INC-O3c: parallel edge-peel diverged from sequential — NOT bit-neutral"
+    );
+}
+
+#[test]
+fn trace_diagnostics_tree_height_and_total_length() {
+    use crate::tree::make_branch_key;
+    // Tree ((A=0,B=1)P=2,C=3)R=4; branch lengths A-P=1, B-P=2, P-R=0.5, C-R=1.5.
+    let mut tree = Tree::default();
+    for (a, b) in [(0u32, 2u32), (1, 2), (2, 4), (3, 4)] {
+        tree.insert(make_branch_key(a, b));
+    }
+    let mut bl: FxHashMap<BranchKey, f64> = FxHashMap::default();
+    bl.insert(make_branch_key(0, 2), 1.0);
+    bl.insert(make_branch_key(1, 2), 2.0);
+    bl.insert(make_branch_key(2, 4), 0.5);
+    bl.insert(make_branch_key(3, 4), 1.5);
+    let h = History {
+        tree,
+        branch_length: bl,
+        seq_len: FxHashMap::default(),
+        seqs: FxHashMap::default(),
+        pairwise: FxHashMap::default(),
+    };
+    // totalTreeLength = 1 + 2 + 0.5 + 1.5 = 5.0 (exact; canonical sorted-key sum).
+    assert_eq!(trace_total_tree_length(&h), 5.0);
+    // treeHeight: root = max id = 4 (R); longest weighted path R→P→B = 0.5 + 2.0 = 2.5.
+    assert_eq!(trace_tree_height(&h), 2.5);
+    // Empty tree ⇒ 0 (TS guard).
+    let empty = History { tree: Tree::default(), branch_length: FxHashMap::default(), seq_len: FxHashMap::default(), seqs: FxHashMap::default(), pairwise: FxHashMap::default() };
+    assert_eq!(trace_tree_height(&empty), 0.0);
+    assert_eq!(trace_total_tree_length(&empty), 0.0);
+    assert_eq!(trace_alignment_length(&empty), 0);
+}
+
+#[test]
+fn draw_categorical_log_convention() {
+    // Single cell: always index 0, EXACTLY one rng draw consumed (the G=1 lockstep invariant).
+    let mut r = MersenneTwister::new(7);
+    assert_eq!(draw_categorical_log(&[0.0], &mut r), 0);
+    let mut r2 = MersenneTwister::new(7);
+    let _ = r2.random(); // one draw
+    // r and r2 must now be at the same stream position (draw_categorical_log consumed exactly one).
+    assert_eq!(r.random().to_bits(), r2.random().to_bits());
+    // Boundary: subtract-from-u is NON-strict (u<=0). log_w=[ln0.5,ln0.5]; a draw u picks 0 iff u<=0.5.
+    // Extreme skew ⇒ (almost) always the heavy cell; check the empirical split matches the weights.
+    let lw = [(0.25_f64).ln(), (0.75_f64).ln()];
+    let mut rng = MersenneTwister::new(123);
+    let mut c0 = 0;
+    let n = 20000;
+    for _ in 0..n {
+        if draw_categorical_log(&lw, &mut rng) == 0 { c0 += 1; }
+    }
+    let f0 = c0 as f64 / n as f64;
+    assert!((f0 - 0.25).abs() < 0.02, "empirical P(cell0)={f0}, expected ~0.25");
+}
+
+// --- issue #48 / PR #61: logGapProb underflow (port of ts/__tests__/gap-prob-underflow.test.ts) ---
+
+/// Independent log-space DP over (deletions, insertions, last state) — no 2F1 closed form.
+fn log_gap_dp(logt: &[[f64; 5]; 5], i: usize, j: usize) -> f64 {
+    let (x, y, ist, dst) = (ST_M as usize, ST_M as usize, ST_I as usize, ST_D as usize);
+    let mut mx = vec![vec![[NEG_INF; 5]; j + 1]; i + 1];
+    mx[0][0][x] = 0.0;
+    for m in 0..=i {
+        for n in 0..=j {
+            if m > 0 {
+                mx[m][n][dst] = log_sum_exp(&[x, ist, dst].map(|s| mx[m - 1][n][s] + logt[s][dst]));
+            }
+            if n > 0 {
+                mx[m][n][ist] = log_sum_exp(&[x, ist, dst].map(|s| mx[m][n - 1][s] + logt[s][ist]));
+            }
+        }
+    }
+    log_sum_exp(&[x, ist, dst].map(|s| mx[i][j][s] + logt[s][y]))
+}
+
+/// Transitions whose linear products underflow: each ~e^-250, so a 3-factor product is ~e^-750 <
+/// f64::MIN_POSITIVE (≈ e^-708), while the gap probability itself is finite.
+fn extreme_logt() -> [[f64; 5]; 5] {
+    let mut t = [[NEG_INF; 5]; 5];
+    for u in [ST_M as usize, ST_I as usize, ST_D as usize] {
+        for v in [ST_M as usize, ST_I as usize, ST_D as usize] {
+            t[u][v] = -250.0 - 3.0 * u as f64 - v as f64;
+        }
+    }
+    t[ST_I as usize][ST_I as usize] = -0.01;
+    t[ST_D as usize][ST_D as usize] = -0.02;
+    t
+}
+
+fn moderate_logt() -> [[f64; 5]; 5] {
+    let lin: [[f64; 5]; 5] = [
+        [0.0; 5],
+        [0.0, 0.8, 0.1, 0.1, 0.0],
+        [0.0, 0.3, 0.5, 0.2, 0.0],
+        [0.0, 0.35, 0.15, 0.5, 0.0],
+        [0.0; 5],
+    ];
+    let mut t = [[NEG_INF; 5]; 5];
+    for u in [ST_M as usize, ST_I as usize, ST_D as usize] {
+        for v in [ST_M as usize, ST_I as usize, ST_D as usize] {
+            t[u][v] = lin[u][v].dln();
+        }
+    }
+    t
+}
+
+#[test]
+fn log_gap_prob_underflow_stays_finite_and_matches_dp() {
+    let logt = extreme_logt();
+    for (i, j) in [(0usize, 3usize), (3, 0), (1, 1), (2, 5), (5, 2), (4, 4)] {
+        let got = log_gap_prob(&logt, ST_M as usize, ST_M as usize, ST_I as usize, ST_D as usize, i, j);
+        let want = log_gap_dp(&logt, i, j);
+        assert!(want.is_finite(), "DP not finite at ({i},{j})");
+        assert!(got.is_finite(), "log_gap_prob not finite at ({i},{j}): {got}");
+        assert!((got - want).abs() < 1e-8, "({i},{j}): got {got} want {want}");
+    }
+}
+
+#[test]
+fn log_gap_prob_moderate_matches_dp() {
+    let logt = moderate_logt();
+    for (i, j) in [(0usize, 0usize), (0, 2), (2, 0), (1, 1), (3, 4)] {
+        let got = log_gap_prob(&logt, ST_M as usize, ST_M as usize, ST_I as usize, ST_D as usize, i, j);
+        let want = log_gap_dp(&logt, i, j);
+        assert!((got - want).abs() < 1e-10, "({i},{j}): got {got} want {want}");
+    }
+}
+
+#[test]
+fn gap_traceback_pdelete_finite_in_underflow() {
+    // Mirror initGapTracebackState.pDelete() at (i=3,j=3,current=M) — the underflow regime.
+    let logt = extreme_logt();
+    let (i, j, current) = (3usize, 3usize, ST_M as usize);
+    let ln_or_logt = |st: usize| {
+        let lin = logt[st][current].dexp();
+        if lin > 0.0 { lin.dln() } else { logt[st][current] }
+    };
+    let lqd = log_gap_prob(&logt, ST_M as usize, ST_D as usize, ST_I as usize, ST_D as usize, i - 1, j)
+        + ln_or_logt(ST_D as usize);
+    let lqi = log_gap_prob(&logt, ST_M as usize, ST_I as usize, ST_I as usize, ST_D as usize, i, j - 1)
+        + ln_or_logt(ST_I as usize);
+    let p = (lqd - log_sum_exp(&[lqd, lqi])).dexp();
+    assert!(p.is_finite() && p > 0.0 && p < 1.0, "pDelete not in (0,1): {p}");
+}
+
+#[test]
+fn most_probable_state_path_ungapped_match() {
+    // 3 matched pairs, no gaps: S M M M E.
+    let p = most_probable_state_path(&[[0, 0], [1, 1], [2, 2]], 3, 3);
+    assert_eq!(p, vec![ST_S, ST_M, ST_M, ST_M, ST_E]);
+}
+
+#[test]
+fn most_probable_state_path_with_indels() {
+    // anc = A - C (len 2 matched at x=0,1 with a descendant insertion between),
+    // desc has an insertion (y ahead) then a deletion (x ahead) then a match.
+    // pairs [[0,0],[1,2]]: x0<->y0 (M), then y advances to 2 (one I), x to 1 (M).
+    // lenX=2, lenY=3.
+    let p = most_probable_state_path(&[[0, 0], [1, 2]], 2, 3);
+    // S, M(0,0), I(y:1), M(1,2), E
+    assert_eq!(p, vec![ST_S, ST_M, ST_I, ST_M, ST_E]);
+}
+
+#[test]
+fn most_probable_state_path_trailing_del_and_ins() {
+    // one match then a trailing deletion (x) and insertion (y).
+    let p = most_probable_state_path(&[[0, 0]], 2, 2);
+    // S, M, then trailing: y<2 → I, x<2 → D, E
+    assert_eq!(p, vec![ST_S, ST_M, ST_I, ST_D, ST_E]);
+}
+
+/// A tiny two-leaf history under a JC-like reversible Q with identical leaf
+/// residues: logSub must be finite and, at short branch lengths, dominated by
+/// the matched-column mass.  (The bit-parity gate vs TS is the TS test
+/// `engine-logsub-parity`; this is an in-crate smoke.)
+#[test]
+fn engine_log_sub_two_leaf_smoke() {
+    // Tree: (A:0.1, B:0.1) R;  nodes A=0, B=1, R=2.  One column, both leaves = 'A' (0).
+    let d = HistoryData {
+        edges: vec![[0, 2], [1, 2]],
+        branch_length: vec![(0, 2, 0.1), (1, 2, 0.1)],
+        seq_len: vec![(0, 1), (1, 1), (2, 1)],
+        seqs: vec![(0, vec![0]), (1, vec![0])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0]] },
+            PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0]] },
+        ],
+    };
+    // JC69 4-state, uniform pi.
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    let pi = vec![0.25; a];
+    let v = engine_log_sub(&d, &q, &pi, &ObsTable::default());
+    assert!(v.is_finite(), "logSub not finite: {v}");
+    assert!(v < 0.0, "logSub should be negative: {v}");
+}
+
+/// §X5b guard (adversarial-review Findings 1-2): sliceBranch is SINGLE-CLASS + FOLDED-generator v1, so it
+/// must REFUSE LOUDLY under a factor-override (here a MixFrag indel override) that TS peels/scores at the
+/// BASE while the engine folds it into `q`/`indel_factor` — converting a SILENT branch-length divergence
+/// into a clear panic.  `w_slice_branch>0` + `mixfrag=Some` ⇒ the `EngineState::new` guard fires.
+#[test]
+#[should_panic(expected = "sliceBranch")]
+fn slice_branch_refuses_factor_override() {
+    let d = HistoryData {
+        edges: vec![[0, 1]],
+        branch_length: vec![(0, 1, 0.3)],
+        seq_len: vec![(0, 1), (1, 1)],
+        seqs: vec![(0, vec![0]), (1, vec![0])],
+        pairwise: vec![PairwiseData { lo: 0, hi: 1, pairs: vec![[0, 0]] }],
+    };
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    let pi = vec![0.25; a];
+    let mixfrag = Some(crate::mixfrag::MixFragMixture { exts: vec![0.5], weights: vec![1.0] });
+    // x5_json enables sliceBranch (w_slice_branch=1); MixFrag is an indel override ⇒ the new() guard panics.
+    let _ = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 1, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "{\"w_slice_branch\":1}", "", SubModel::none(), None, None, ObsTable::default(), None, false, mixfrag, None, None, None, None, None, None, None, None, None, None, None, None);
+}
+
+/// The whole engine runs a real multi-move MCMC chain NATIVELY — no WASM, no
+/// JS↔WASM boundary at all — the endgame the port is toward.  A 4-leaf ungapped
+/// history under a JC-like Q; `engine_move_chain` (treeScale + branchSlide) for
+/// 200 iterations; assert a genuine trajectory (some accepts AND rejects, both
+/// move types, finite logHR, positive-finite branch lengths).
+#[test]
+fn engine_move_chain_runs_natively() {
+    let ung = vec![[0usize, 0], [1, 1], [2, 2]]; // ungapped all-matched, both length 3
+    let d = HistoryData {
+        edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+        branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+        seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+        seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+            PairwiseData { lo: 5, hi: 6, pairs: ung },
+        ],
+    };
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    let pi = vec![0.25; a];
+    let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
+    assert_eq!(out.trace.len(), 200);
+    let n_acc = out.trace.iter().filter(|t| t.accepted).count();
+    assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
+    assert!(out.trace.iter().any(|t| t.move_type == 0), "treeScale never fired");
+    assert!(out.trace.iter().any(|t| t.move_type == 1), "branchSlide never fired");
+    for &(_, _, l) in &out.final_branch_lengths {
+        assert!(l > 0.0 && l.is_finite(), "branch length not positive-finite: {l}");
+    }
+    println!("native engine chain: 200 moves, {n_acc} accepted");
+
+    // With an Exp(rate) per-branch length prior the chain still runs a valid native
+    // trajectory (the prior shortens branches ⇒ a different accept path), and the
+    // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
+    let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
+    let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
+    assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
+    for &(_, _, l) in &out_bl.final_branch_lengths {
+        assert!(l > 0.0 && l.is_finite());
+    }
+    assert!(out_bl.trace.iter().map(|t| t.accepted).ne(out.trace.iter().map(|t| t.accepted)),
+        "bl-prior should change the accept trajectory");
+
+    // INC-O0b: trajectory_fnv1a is a deterministic 16-hex digest of the WHOLE per-move trajectory +
+    // final MT state — reproducible across identical runs, and SENSITIVE to any trajectory change
+    // (the bl-prior run must digest differently).  The TS gate diffs the native-binary digest against
+    // the wasm engine_run_mcmc_native_trajectory_hash digest to prove native == wasm per-move.
+    let h1 = trajectory_fnv1a(&out);
+    let out2 = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
+    let h2 = trajectory_fnv1a(&out2);
+    assert_eq!(h1, h2, "trajectory digest must be reproducible across identical native runs");
+    assert_eq!(h1.len(), 16, "FNV-1a 64-bit digest is 16 hex chars");
+    assert_ne!(h1, trajectory_fnv1a(&out_bl), "digest must be sensitive to a trajectory change (bl-prior)");
+}
+
+/// The engine also SAMPLES the TKF92 indel parameters natively (`--sample-indel`): three
+/// scalar slides on `[λ,μ,r]` join the selection, `[λ,μ,r]` evolves, and the run stays a
+/// valid trajectory that respects the prior support (λ<μ, r∈(0,1)) at every step.
+#[test]
+fn engine_indel_move_runs_natively() {
+    let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+    let d = HistoryData {
+        edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+        branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+        seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+        seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+            PairwiseData { lo: 5, hi: 6, pairs: ung },
+        ],
+    };
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    let pi = vec![0.25; a];
+    let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
+    // λ<μ start (κ=0.8), so the prior support is satisfied at init.
+    let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
+    assert_eq!(out.trace.len(), 300);
+    // all five move types are reachable; the three indel axes actually fired.
+    for mt in [2u8, 3, 4] {
+        assert!(out.trace.iter().any(|t| t.move_type == mt), "indel axis {mt} never fired");
+    }
+    let n_acc = out.trace.iter().filter(|t| t.accepted).count();
+    assert!(n_acc > 0 && n_acc < 300);
+    // final [λ,μ,r] respects the prior support (λ<μ i.e. κ∈(0,1); r∈(0,1)); all finite.
+    let [lam, mu, r] = out.final_indel_rates;
+    assert!(lam > 0.0 && mu > 0.0 && lam < mu, "λ<μ violated: λ={lam} μ={mu}");
+    assert!(r > 0.0 && r < 1.0, "r out of (0,1): {r}");
+    assert!(log_indel_rates_prior(lam, mu, r, Some(1.0)).is_finite());
+    // the params actually moved off the start.
+    assert!((lam - 0.08).abs() + (mu - 0.10).abs() + (r - 0.4).abs() > 1e-6, "indel params never moved");
+    println!("native indel chain: 300 moves, {n_acc} accepted, final [λ,μ,r]=[{lam:.4},{mu:.4},{r:.4}]");
+}
+
+/// The alignBranch realign move runs a chain NATIVELY (no WASM): a 4-leaf history,
+/// `w_align_branch=1` only, 150 iterations — all move_type 5, valid trajectory, and each
+/// sampled (u,v) pairwise stays a valid monotone alignment of the fixed sequence lengths.
+#[test]
+fn align_branch_runs_natively() {
+    let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+    let d = HistoryData {
+        edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+        branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+        seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+        seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+            PairwiseData { lo: 5, hi: 6, pairs: ung },
+        ],
+    };
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    let pi = vec![0.25; a];
+    // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
+    let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
+    assert_eq!(out.trace.len(), 150);
+    assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
+    let n_acc = out.trace.iter().filter(|t| t.accepted).count();
+    assert!(n_acc > 0, "no alignBranch accepted");
+    assert!(out.trace.iter().all(|t| t.log_hr.is_finite() || t.log_hr == f64::NEG_INFINITY));
+    println!("native alignBranch chain: 150 moves, {n_acc} accepted");
+}
+
+/// `state_path_to_pair_align` maps a SMIDE path → (anc,desc) pairs (M pushes + advances
+/// both, I advances desc, D advances anc); the round-trip vs `most_probable_state_path`
+/// recovers the path for a canonical (I-before-D) alignment.
+#[test]
+fn state_path_to_pair_align_roundtrips() {
+    // S M I M D M E  (anc: M,_,M,D,M = positions 0,1(desc-only skip),... ) → pairs.
+    let path = vec![ST_S, ST_M, ST_I, ST_M, ST_D, ST_M, ST_E];
+    let pairs = state_path_to_pair_align(&path);
+    // M@(0,0); I@desc1; M@(1,2); D@anc2; M@(3,3): anc positions 0,1,3 ; desc 0,2,3.
+    assert_eq!(pairs, vec![[0, 0], [1, 2], [3, 3]]);
+}
+
+/// `log_history_root_pswm` single-node case (empty tree, root in seqs) is a one-hot
+/// per residue: `row[sym]=0`, else `−∞` — the leaf-after-DeleteBranch profile.
+#[test]
+fn log_history_root_pswm_single_node_one_hot() {
+    let d = HistoryData {
+        edges: vec![],
+        branch_length: vec![],
+        seq_len: vec![(5, 3)],
+        seqs: vec![(5, vec![2, 0, 3])], // residues D, A, E-ish (indices into A=4)
+        pairwise: vec![],
+    };
+    let pi = vec![0.25; 4];
+    let q = vec![0.0; 16];
+    let prof = engine_log_history_root_pswm(&d, 5, &q, &pi);
+    assert_eq!(prof.len(), 3);
+    for (pos, &sym) in [2usize, 0, 3].iter().enumerate() {
+        for a in 0..4 {
+            if a == sym {
+                assert_eq!(prof[pos][a], 0.0);
+            } else {
+                assert_eq!(prof[pos][a], f64::NEG_INFINITY);
+            }
+        }
+    }
+    // A node absent from `seqs` in an empty tree ⇒ empty profile.
+    assert!(engine_log_history_root_pswm(&d, 9, &q, &pi).is_empty());
+}
+
+/// `log_indel_rates_prior` matches the closed form `ln(h) − h·λ + ln(λ) − 2·ln(μ)` in
+/// support and is `−∞` outside it (κ=λ/μ ∉ (0,1) or r ∉ (0,1)); `None` ⇒ 0.
+#[test]
+fn log_indel_rates_prior_matches_closed_form() {
+    let (lam, mu, r, h): (f64, f64, f64, f64) = (0.08, 0.10, 0.4, 1.5);
+    let expect = h.dln() - h * lam + lam.dln() - 2.0 * mu.dln();
+    assert!((log_indel_rates_prior(lam, mu, r, Some(h)) - expect).abs() < 1e-13);
+    assert_eq!(log_indel_rates_prior(lam, mu, r, None), 0.0);
+    assert_eq!(log_indel_rates_prior(0.12, 0.10, r, Some(h)), f64::NEG_INFINITY); // κ>1
+    assert_eq!(log_indel_rates_prior(lam, mu, 1.5, Some(h)), f64::NEG_INFINITY);  // r>1
+}
+
+/// `log_bl_prior` matches the closed form `Σ_b [ln(rate) − rate·ℓ_b]` and rejects
+/// non-positive branch lengths with −∞; `None` contributes exactly 0.
+#[test]
+fn log_bl_prior_matches_closed_form() {
+    let d = HistoryData {
+        edges: vec![[0, 2], [1, 2]],
+        branch_length: vec![(0, 2, 0.3), (1, 2, 0.7)],
+        seq_len: vec![(0, 1), (1, 1), (2, 1)],
+        seqs: vec![(0, vec![0]), (1, vec![0])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0]] },
+            PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0]] },
+        ],
+    };
+    let h = History::from_data(&d);
+    let rate: f64 = 2.5;
+    let expect = (rate.dln() - rate * 0.3) + (rate.dln() - rate * 0.7);
+    assert!((log_bl_prior(&h, Some(rate)) - expect).abs() < 1e-13);
+    assert_eq!(log_bl_prior(&h, None), 0.0);
+    // A non-positive branch length ⇒ −∞.
+    let mut h2 = h;
+    let bk = crate::tree::make_branch_key(0, 2);
+    h2.branch_length.insert(bk, 0.0);
+    assert_eq!(log_bl_prior(&h2, Some(rate)), f64::NEG_INFINITY);
+}
+
+// ── Heled-Drummond calibration marginals (Inc 10): the coalescent TMRCA/clade-age marginals vs
+//    their analytic closed forms (the comprehension-workflow pins).  These validate the intricate
+//    DP arithmetic against known densities (independent of TS); the chain gate proves bit-identity
+//    to runMCMC. ──
+#[test]
+fn hd_root_marginal_matches_closed_form() {
+    // N=2 ⇒ Exp(1/Ne): log(1/Ne) − t/Ne  (d=12).
+    let ne: f64 = 1.3;
+    for &t in &[0.1f64, 0.7, 2.0, 5.0] {
+        let expect = (1.0f64 / ne).ln() - t / ne;
+        assert!((coalescent_root_age_marginal_log_density(2, ne, t) - expect).abs() < 0.5e-12, "root N=2 t={t}");
+    }
+    // N=3 ⇒ log( (3/(2Ne))·(e^{−t/Ne} − e^{−3t/Ne}) )  (d=10).
+    let ne3: f64 = 0.8;
+    for &t in &[0.05f64, 0.3, 1.0, 2.5, 6.0] {
+        let expect = ((3.0 / (2.0 * ne3)) * ((-t / ne3).exp() - (-3.0 * t / ne3).exp())).ln();
+        assert!((coalescent_root_age_marginal_log_density(3, ne3, t) - expect).abs() < 0.5e-10, "root N=3 t={t}");
+    }
+    // N=4: lam=[1,3,6]/Ne, log Σ_k C_k λ_k e^{−λ_k t}  (d=9).
+    let ne4: f64 = 1.1;
+    for &t in &[0.1f64, 0.5, 1.5, 4.0] {
+        let lam = [1.0 / ne4, 3.0 / ne4, 6.0 / ne4];
+        let mut s = 0.0;
+        for k in 0..3 {
+            let mut ck = 1.0;
+            for j in 0..3 {
+                if j != k {
+                    ck *= lam[j] / (lam[j] - lam[k]);
+                }
+            }
+            s += ck * lam[k] * (-lam[k] * t).exp();
+        }
+        let expect = s.ln();
+        assert!((coalescent_root_age_marginal_log_density(4, ne4, t) - expect).abs() < 0.5e-9, "root N=4 t={t}");
+    }
+    // root delegates to the internal core bit-for-bit at cladeSize=N.
+    for &n in &[2u32, 3, 4, 6] {
+        for &t in &[0.1f64, 0.7, 2.0] {
+            assert_eq!(
+                coalescent_root_age_marginal_log_density(n, 0.8, t),
+                coalescent_internal_age_marginal_log_density(n, 0.8, t)
+            );
+        }
+    }
+}
+
+#[test]
+fn hd_clade_dp_marginal_matches_closed_form() {
+    // n=2,m=2 ⇒ Exp(1/Ne).
+    let ne: f64 = 1.3;
+    for &t in &[0.1f64, 0.7, 2.0, 5.0] {
+        let expect = (1.0f64 / ne).ln() - t / ne;
+        assert!((coalescent_monophyletic_clade_age_marginal_log_density(2, 2, ne, t) - expect).abs() < 0.5e-12, "dp n=2 m=2 t={t}");
+    }
+    // n=3,m=2 ⇒ Exp(3/Ne): log(3/Ne) − 3t/Ne  (d=12); genuinely ≠ Exp(1/Ne).
+    let ne3: f64 = 0.8;
+    for &t in &[0.05f64, 0.3, 1.0, 2.5, 6.0] {
+        let expect = (3.0 / ne3).ln() - 3.0 * t / ne3;
+        assert!((coalescent_monophyletic_clade_age_marginal_log_density(3, 2, ne3, t) - expect).abs() < 0.5e-12, "dp n=3 m=2 t={t}");
+    }
+    assert!((coalescent_monophyletic_clade_age_marginal_log_density(3, 2, ne3, 1.0)
+        - coalescent_internal_age_marginal_log_density(2, ne3, 1.0)).abs() > 1e-3);
+    // n=4,m=2 ⇒ f_t = (3/Ne)e^{−6t/Ne} + (3/(2Ne))e^{−3t/Ne}  (d=11).
+    let ne42: f64 = 1.1;
+    for &t in &[0.1f64, 0.5, 1.5, 4.0] {
+        let expect = ((3.0 / ne42) * (-6.0 * t / ne42).exp() + (3.0 / (2.0 * ne42)) * (-3.0 * t / ne42).exp()).ln();
+        assert!((coalescent_monophyletic_clade_age_marginal_log_density(4, 2, ne42, t) - expect).abs() < 0.5e-11, "dp n=4 m=2 t={t}");
+    }
+    // n=4,m=3 ⇒ f_t = (6/Ne)(e^{−3t/Ne} − e^{−6t/Ne})  (d=11).
+    let ne43: f64 = 0.7;
+    for &t in &[0.1f64, 0.5, 1.5, 3.0] {
+        let expect = ((6.0 / ne43) * ((-3.0 * t / ne43).exp() - (-6.0 * t / ne43).exp())).ln();
+        assert!((coalescent_monophyletic_clade_age_marginal_log_density(4, 3, ne43, t) - expect).abs() < 0.5e-11, "dp n=4 m=3 t={t}");
+    }
+    // m=n ⇒ reduces to the root marginal (different arithmetic ⇒ only ~d=9, NOT bit-identical).
+    for &n in &[2u32, 3, 4, 5, 6] {
+        for &t in &[0.1f64, 0.6, 1.8, 4.0] {
+            assert!((coalescent_monophyletic_clade_age_marginal_log_density(n, n, 0.9, t)
+                - coalescent_root_age_marginal_log_density(n, 0.9, t)).abs() < 0.5e-9, "dp m=n n={n} t={t}");
+        }
+    }
+}
+
+/// Integrate-to-1: the marginals are proper densities.  A closed-form-FREE check that also covers
+/// DEEP clades (n=6/m=4, n=7/m=3) the closed-form pins + the cherry chain-gate never reach — the
+/// (a,b) DP recursion + the alternating-sign summation must still yield a density integrating to 1.
+#[test]
+fn hd_marginals_integrate_to_one() {
+    let ne: f64 = 0.9;
+    let dt: f64 = 0.002;
+    let t_max: f64 = 60.0;
+    let steps = (t_max / dt) as usize;
+    let riemann = |f: &dyn Fn(f64) -> f64| -> f64 {
+        let mut s = 0.0;
+        for i in 0..steps {
+            let t = (i as f64 + 0.5) * dt;
+            let lp = f(t);
+            if lp.is_finite() {
+                s += lp.exp() * dt;
+            }
+        }
+        s
+    };
+    for &n in &[2u32, 3, 4, 6] {
+        let z = riemann(&|t| coalescent_root_age_marginal_log_density(n, ne, t));
+        assert!((z - 1.0).abs() < 0.005, "root integrate N={n}: {z}");
+    }
+    for &(n, m) in &[(3u32, 2u32), (4, 2), (5, 2), (4, 3), (5, 3), (6, 4), (7, 3)] {
+        let z = riemann(&|t| coalescent_monophyletic_clade_age_marginal_log_density(n, m, ne, t));
+        assert!((z - 1.0).abs() < 0.005, "dp integrate n={n} m={m}: {z}");
+    }
+}
+
+/// The calibration gamma family uses `calibration_log_gamma` (calibration.ts's `t=x+7.5` Lanczos),
+/// NOT `gamma::log_gamma` (substmodels' `z+g+0.5`).  Validate: (1) correct logΓ at nice shapes;
+/// (2) it GENUINELY diverges from gamma::log_gamma somewhere (else reusing gamma::log_gamma would be
+/// fine and the separate copy is dead) — the adversarial-review canary.
+#[test]
+fn calibration_log_gamma_is_calibration_ts_form() {
+    // Analytic logΓ at nice shapes (Lanczos correctness; tolerance absorbs det-vs-native-libm ULP).
+    let pins: [(f64, f64); 6] = [
+        (1.0, 0.0),
+        (2.0, 0.0),
+        (3.0, 2.0_f64.ln()),
+        (4.0, 6.0_f64.ln()),
+        (5.0, 24.0_f64.ln()),
+        (0.5, std::f64::consts::PI.sqrt().ln()),
+    ];
+    for &(x, expect) in &pins {
+        assert!((calibration_log_gamma(x) - expect).abs() < 1e-11, "logGamma({x})");
+    }
+    // The t-grouping (x+7.5 vs z+7.0+0.5) diverges from gamma::log_gamma at full-mantissa shapes
+    // (both use the same det-math ln/sin, so any difference is purely the t reassociation).  Scan
+    // realistic decimal shapes (step 0.01 = a non-dyadic, full-mantissa increment); this confirms
+    // the separate copy is NOT dead — the adversarial-review canary is reachable.
+    let mut diverges = false;
+    let mut i = 51i64;
+    while i < 3000 {
+        let x = i as f64 * 0.01;
+        if calibration_log_gamma(x) != crate::gamma::log_gamma(x) {
+            diverges = true;
+            break;
+        }
+        i += 1;
+    }
+    assert!(diverges, "calibration_log_gamma must differ from gamma::log_gamma at some shape (the t-grouping canary)");
+}
+
+/// BDSKY (Inc 11): the L=1 → FBD reduction (10-dp, NOT bit — the interleaved-sum vs product-term
+/// association differs by ~1e-10), interval_of low-closed, and the (Re,δ,s) reparam round-trip.
+#[test]
+fn bdsky_reductions_and_helpers() {
+    // C1 — L=1 (empty change-times) reduces to FBD to 10-dp (ρ>0 required — fbd guards ρ>0).
+    let internal = [0.5f64, 1.0];
+    let serial = [0.3f64];
+    let rho = 0.6;
+    for &(l, m, p) in &[(1.8f64, 0.6f64, 0.25f64), (1.2, 0.1, 0.5), (2.5, 0.9, 0.4)] {
+        for &cond in &[false, true] {
+            let bd = bdsky_log_density(&[], &[l], &[m], &[p], rho, &internal, &serial, 2, cond);
+            let fb = fbd_log_density(&internal, &serial, 2, l, m, p, rho, cond);
+            assert!((bd - fb).abs() < 0.5e-10, "L=1⇒FBD l={l} m={m} p={p} cond={cond}: bd={bd} fb={fb}");
+        }
+    }
+    // C3 — interval_of low-closed (boundary → upper interval), equidistant change-times.
+    let ct = equidistant_change_times(2.0, 4);
+    assert_eq!(ct, vec![0.5, 1.0, 1.5]);
+    assert_eq!(bdsky_interval_of(0.0, &ct), 0);
+    assert_eq!(bdsky_interval_of(0.3, &ct), 0);
+    assert_eq!(bdsky_interval_of(0.5, &ct), 1); // AT a boundary → upper
+    assert_eq!(bdsky_interval_of(1.5, &ct), 3);
+    assert_eq!(bdsky_interval_of(2.0, &ct), 3); // rootAge → L−1
+    // C4 — reparam round-trip (12-dp): λ/(μ+ψ)=Re, μ+ψ=δ, ψ/(μ+ψ)=s.
+    for &(re, delta, s) in &[(2.0f64, 1.0f64, 0.3f64), (0.5, 1.5, 0.1), (1.0, 0.8, 0.5)] {
+        let (lam, mm, pp) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+        assert!((lam / (mm + pp) - re).abs() < 0.5e-12);
+        assert!((mm + pp - delta).abs() < 0.5e-12);
+        assert!((pp / (mm + pp) - s).abs() < 0.5e-12);
+    }
+    // C5 — adversarial guards → −∞ (not NaN): ρ=0 & nExtant>0; ρ=1.5; changeTimes.len≠L−1; ρ=0
+    //      pure-serial (nExtant=0) FINITE.
+    assert_eq!(bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], 0.0, &internal, &serial, 2, true), f64::NEG_INFINITY);
+    assert_eq!(bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], 1.5, &internal, &serial, 2, true), f64::NEG_INFINITY);
+    assert_eq!(bdsky_log_density(&[0.5], &[1.8], &[0.6], &[0.25], 0.6, &internal, &serial, 2, true), f64::NEG_INFINITY); // len≠L−1
+    // pure-serial ρ=0: 3 serial tips + 2 internal ⇒ N=3, n_internal=2=N−1 (consistent tree shape).
+    let pure = bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], 0.0, &internal, &[0.3f64, 0.7, 0.9], 0, true);
+    assert!(pure.is_finite(), "ρ=0 pure-serial should be finite: {pure}");
+}
+
+/// BDSIR (Inc 12): the SIR RK4 solve validated INDEPENDENTLY of the chain gate — I0=0 frozen-S ⇒
+/// constant skyline (== bdsky), an independent from-scratch RK4 collocation cross-check, RK4
+/// self-convergence, λ-monotonicity / R_e cap, and the N≤#tips guard.
+#[test]
+fn bdsir_sir_rk4_reductions() {
+    // C1 — I0=0 ⇒ dS≡0 ⇒ S≡N ⇒ λ=β=R0·δ constant ⇒ == the constant-rate skyline (bdsky).  β·N/N is
+    //      a ~1e-9 round-trip so this is a TOLERANCE check, NOT 0.00e+0.
+    let ct = equidistant_change_times(2.0, 4); // L=4
+    let internal = [0.6f64, 1.0];
+    let serial = [0.0f64, 0.1, 0.4];
+    let (r0, delta, s) = (2.0f64, 1.3f64, 0.3f64);
+    let beta = r0 * delta;
+    let lam = vec![beta; 4];
+    let mu = vec![delta * (1.0 - s); 4];
+    let psi = vec![s * delta; 4];
+    for &cond in &[false, true] {
+        let a = bdsir_log_density(r0, delta, s, 1000.0, 0.0, &ct, &internal, &serial, 0, 0.0, cond, Some(500));
+        let b = bdsky_log_density(&ct, &lam, &mu, &psi, 0.0, &internal, &serial, 0, cond);
+        assert!((a - b).abs() < 5e-9, "I0=0 ⇒ const skyline cond={cond}: a={a} b={b}");
+    }
+    // C3 — independent from-scratch RK4 (integrate straight to origin−alpha, 40000 steps, no grid)
+    //      vs sir_susceptible_vector (Some(4000)); per-interval |S−ref|/N < 1e-5.
+    let n = 200.0f64;
+    let origin = 2.0f64;
+    let ct5 = equidistant_change_times(origin, 5);
+    let s_vec = sir_susceptible_vector(3.0, 1.0, n, 1.0, origin, &ct5, Some(4000)).expect("sir finite");
+    let s_forward_at = |t_target: f64| -> f64 {
+        let (b, d) = (3.0f64 * 1.0, 1.0f64);
+        let steps = 40000usize;
+        let h = t_target / steps as f64;
+        let (mut s, mut i) = (n - 1.0, 1.0f64);
+        let ds = |s: f64, i: f64| -b * s * i / n;
+        let di = |s: f64, i: f64| b * s * i / n - d * i;
+        for _ in 0..steps {
+            let (k1s, k1i) = (ds(s, i), di(s, i));
+            let (k2s, k2i) = (ds(s + h / 2.0 * k1s, i + h / 2.0 * k1i), di(s + h / 2.0 * k1s, i + h / 2.0 * k1i));
+            let (k3s, k3i) = (ds(s + h / 2.0 * k2s, i + h / 2.0 * k2i), di(s + h / 2.0 * k2s, i + h / 2.0 * k2i));
+            let (k4s, k4i) = (ds(s + h * k3s, i + h * k3i), di(s + h * k3s, i + h * k3i));
+            s += h / 6.0 * (k1s + 2.0 * k2s + 2.0 * k3s + k4s);
+            i += h / 6.0 * (k1i + 2.0 * k2i + 2.0 * k3i + k4i);
+        }
+        s
+    };
+    for (idx, &sv) in s_vec.iter().enumerate() {
+        let alpha = if idx == 0 { 0.0 } else { ct5[idx - 1] };
+        let refv = s_forward_at(origin - alpha);
+        assert!(((sv - refv) / n).abs() < 1e-5, "SIR RK4 vs independent ref interval {idx}: {sv} vs {refv}");
+    }
+    // C4 — RK4 self-convergence (finer vs coarser) < 1e-6/N.
+    let a1 = sir_susceptible_vector(3.0, 1.0, n, 1.0, origin, &ct5, Some(1000)).unwrap();
+    let a2 = sir_susceptible_vector(3.0, 1.0, n, 1.0, origin, &ct5, Some(4000)).unwrap();
+    for k in 0..a1.len() {
+        assert!(((a1[k] - a2[k]) / n).abs() < 1e-6, "RK4 self-convergence interval {k}");
+    }
+    // C5 — λ-monotonicity (one-way S-depletion) + R_e cap (< R0) + λ_i/δ ≈ R0·S_i/N.
+    let (lam2, _mu2, _psi2) = bdsir_rates(3.0, 1.0, 0.3, n, 1.0, origin, &ct5, Some(4000)).unwrap();
+    for k in 1..lam2.len() {
+        assert!(lam2[k] >= lam2[k - 1] - 1e-12, "λ non-decreasing into the past at {k}");
+    }
+    assert!(lam2[0] < lam2[lam2.len() - 1], "λ[0] < λ[L-1] (R_e declines forward)");
+    assert!(lam2[lam2.len() - 1] / 1.0 < 3.0 + 1e-9, "R_e ≤ R0");
+    for k in 0..lam2.len() {
+        assert!((lam2[k] / 1.0 - 3.0 * s_vec[k] / n).abs() < 1e-9, "λ_i/δ == R0·S_i/N at {k}");
+    }
+    // C6 — the SIR readout FLOOR fires: a near-complete burnout (high R0 ⇒ final size S_∞≈N·e^{−R0}≪N)
+    //      drives the read-out S below 1e-12·N ⇒ sir_susceptible_vector returns None ⇒ bdsir_log_density
+    //      −∞ (the forced-reject branch). Exercises the `sir_susceptible_vector` readout floor (timetree/densities.rs; the floor Sᵢ>1e-12·N →
+    //      None). Fine steps (Some(8000)) avoid a spurious RK4 overshoot so we hit the readout floor, not
+    //      the s<0 loop guard.
+    let ct_burn = equidistant_change_times(50.0, 3);
+    let burn = sir_susceptible_vector(40.0, 1.0, 15.0, 1.0, 50.0, &ct_burn, Some(8000));
+    assert!(burn.is_none(), "burnt-out SIR (N=15,R0=40,δ=1,origin=50) must trip the floor → None, got {burn:?}");
+    // ...and the density built on it is −∞ (fixed-branch path, non-sampled N; root age 30 = max internal).
+    let internal_burn = [10.0f64, 20.0, 30.0];
+    let serial_burn = [0.0f64, 5.0, 8.0];
+    let dens_burn = bdsir_log_density(40.0, 1.0, 0.3, 15.0, 1.0, &ct_burn, &internal_burn, &serial_burn, 0, 0.0, true, Some(8000));
+    assert!(dens_burn == f64::NEG_INFINITY, "burnt-out SIR density must be −∞, got {dens_burn}");
+}
+
+/// PhyDyn (Inc 13): the SIR-coalescent RK4 + route-A hazard accumulator + density, validated
+/// INDEPENDENTLY of the chain gate — frozen-S analytic (S,I,A), RK4 self-convergence, the density's
+/// frozen-S→exponential-growth-coalescent reduction (R1) + R0=1→constant-Ne (R2), substeps formula,
+/// and the blowup→None floor.
+#[test]
+fn phydyn_sir_coalescent_reductions() {
+    // P1 — frozen S (N huge): I(t_fwd)=I0·e^{(β−γ)·t_fwd}, and A(t)=(2β/I0)·(1−e^{−g·t})/g, g=β−γ.
+    //      Read via interp_grid on the SAME grids the density uses (RELATIVE error — I spans ~e^{2.6}×).
+    let (r0, gamma, i0, origin) = (2.0f64, 1.3f64, 10.0f64, 2.0f64);
+    let n = 1e12f64;
+    let beta = r0 * gamma;
+    let g = beta - gamma; // = γ(R0−1)
+    let traj = sir_phydyn_trajectory(r0, gamma, n, i0, origin, 8000).expect("frozen-S traj finite");
+    for &tf in &[0.25f64, 0.75, 1.4, 1.95] {
+        let i_num = interp_grid(&traj.i_grid, tf, traj.h, traj.m);
+        let i_ana = i0 * (g * tf).exp();
+        assert!(((i_num - i_ana) / i_ana).abs() < 1e-4, "frozen-S I(t) at {tf}: num={i_num} ana={i_ana}");
+        let a_num = interp_grid(&traj.a_grid, tf, traj.h, traj.m);
+        let a_ana = (2.0 * beta / i0) * (1.0 - (-g * tf).exp()) / g;
+        assert!(((a_num - a_ana) / a_ana).abs() < 1e-4, "frozen-S A(t) at {tf}: num={a_num} ana={a_ana}");
+    }
+    // P2 — RK4 self-convergence (real N, growing epidemic): 2000 vs 8000 sub-steps agree on (S,I,A).
+    let n2 = 500.0f64;
+    let t2000 = sir_phydyn_trajectory(3.0, 1.0, n2, 1.0, 2.0, 2000).unwrap();
+    let t8000 = sir_phydyn_trajectory(3.0, 1.0, n2, 1.0, 2.0, 8000).unwrap();
+    for &tf in &[0.5f64, 1.0, 1.5, 1.9] {
+        let s_c = (interp_grid(&t2000.s_grid, tf, t2000.h, t2000.m) - interp_grid(&t8000.s_grid, tf, t8000.h, t8000.m)).abs();
+        let i_c = (interp_grid(&t2000.i_grid, tf, t2000.h, t2000.m) - interp_grid(&t8000.i_grid, tf, t8000.h, t8000.m)).abs();
+        let a_c = (interp_grid(&t2000.a_grid, tf, t2000.h, t2000.m) - interp_grid(&t8000.a_grid, tf, t8000.h, t8000.m)).abs();
+        assert!(s_c / n2 < 1e-6 && i_c / n2 < 1e-6 && a_c < 1e-6, "RK4 self-convergence at {tf}: dS={s_c} dI={i_c} dA={a_c}");
+    }
+    // Build a 3-leaf ultrametric coalescent tree: leaves {0,1,2} at age 0, node 3 (0,1-coalescence) at
+    // 0.5, root 4 at 1.0.  intervals: [0,0.5] k=3, [0.5,1.0] k=2.  origin=2.0 (>rootAge=1.0).
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(0, 3));
+    tree.insert(make_branch_key(1, 3));
+    tree.insert(make_branch_key(2, 4));
+    tree.insert(make_branch_key(3, 4));
+    let mut node_times = FxHashMap::default();
+    node_times.insert(0u32, 0.0f64);
+    node_times.insert(1u32, 0.0);
+    node_times.insert(2u32, 0.0);
+    node_times.insert(3u32, 0.5);
+    node_times.insert(4u32, 1.0);
+    let (n_leaves, internal_ages, intervals) = coalescent_interval_list(&tree, &node_times);
+    assert_eq!(n_leaves, 3);
+    // P3 (R1) — frozen S (N→∞) ⇒ the exponential-growth coalescent; Ne0 = I0·e^{g·origin}/(2β)
+    //          COMPUTED at t_fwd=origin (the anchoring landmine — NOT I0/(2β)).
+    let ne0 = i0 * (g * origin).exp() / (2.0 * beta);
+    let ld_growth = growth_coalescent_exp_log_density(&intervals, &internal_ages, n_leaves, ne0, g);
+    let ld_phy = phydyn_log_density(r0, gamma, 1e10, i0, origin, &intervals, &internal_ages, n_leaves, 8000);
+    assert!((ld_phy - ld_growth).abs() < 1e-6, "R1 frozen-S→growth-exp: phy={ld_phy} growth={ld_growth}");
+    // P4 (R2) — R0=1 ⇒ g=0 ⇒ constant Ne = I0/(2β) ⇒ the g=0 growth coalescent (== constant-Ne serial).
+    let (r0b, gb) = (1.0f64, 1.5f64);
+    let betab = r0b * gb;
+    let ne_const = i0 / (2.0 * betab);
+    let ld_const = growth_coalescent_exp_log_density(&intervals, &internal_ages, n_leaves, ne_const, 0.0);
+    let ld_phy_r2 = phydyn_log_density(r0b, gb, 1e9, i0, origin, &intervals, &internal_ages, n_leaves, 40000);
+    assert!((ld_phy_r2 - ld_const).abs() < 1e-5, "R2 R0=1→const-Ne: phy={ld_phy_r2} const={ld_const}");
+    // P5 — subStepsFor = max(400, ceil(200·max(1,|g|·origin))): floor 400 for small e-foldings; scales else.
+    assert_eq!(phydyn_substeps_for(1.01, 1.0, 0.5), 400); // |g|·origin=0.005 → max(1,·)=1 → 200 → max(400,·)
+    assert_eq!(phydyn_substeps_for(3.0, 1.0, 5.0), (200.0f64 * (2.0 * 1.0 * 5.0)).ceil() as usize); // |g|·origin=10 → 2000
+    // P6 — the strict I-floor forces None: a burnt-out epidemic (high R0·γ, tiny N, long origin) drives
+    //      I below EPS·N mid-integration ⇒ d_a NaN / !finite ⇒ None ⇒ density −∞.
+    let burn = sir_phydyn_trajectory(30.0, 2.0, 8.0, 1.0, 40.0, 8000);
+    assert!(burn.is_none(), "burnt-out PhyDyn SIR must trip the I-floor → None, got {burn:?}");
+    let dburn = phydyn_log_density(30.0, 2.0, 8.0, 1.0, 40.0, &intervals, &internal_ages, n_leaves, 8000);
+    assert!(dburn == f64::NEG_INFINITY, "burnt-out PhyDyn density must be −∞, got {dburn}");
+}
+
+/// EpiInf (Inc 14): the master-equation RK4 (E, logQ) + density, validated INDEPENDENTLY of the chain
+/// gate — the L=1/ρ=0⇒bdsky and ρ=1⇒fbd reductions, RK4 order-4 convergence, the age-0-serial-tip
+/// landmine (finite), and the guards (non-ascending → None; out-of-support → −∞).
+#[test]
+fn epiinf_master_eq_reductions() {
+    // A serial dated tree: leaves 0,1,2 at ages 0.1/0.2/0.3, node 3 (0,1-coalescence) at 0.5, root 4 at
+    // 0.8. All tips serial (age>0) ⇒ n_extant=0 for any ρ. internal=[0.5,0.8], serial=[0.1,0.2,0.3].
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(0, 3));
+    tree.insert(make_branch_key(1, 3));
+    tree.insert(make_branch_key(2, 4));
+    tree.insert(make_branch_key(3, 4));
+    let mut nt = FxHashMap::default();
+    nt.insert(0u32, 0.1f64);
+    nt.insert(1u32, 0.2);
+    nt.insert(2u32, 0.3);
+    nt.insert(3u32, 0.5);
+    nt.insert(4u32, 0.8);
+    let (re, delta, s) = (2.0f64, 1.3f64, 0.35f64);
+    let (lambda, mu, psi) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+    // R1 — L=1, ρ=0 ⇒ the constant-rate BDSKY density (NUMERICAL RK4 vs bdsky's closed form, ~1e-6).
+    let (ne0, serial0, internal0) = bdsky_tree_stats(&tree, &nt, 0.0);
+    assert_eq!(ne0, 0);
+    let epi0 = epiinf_log_density(re, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(300));
+    let bd = bdsky_log_density(&[], &[lambda], &[mu], &[psi], 0.0, &internal0, &serial0, ne0, true);
+    assert!((epi0 - bd).abs() < 1e-6, "R1 EpiInf(ρ=0) vs bdsky: epi={epi0} bd={bd}");
+    // R2 — ρ=1 ⇒ the FBD closed-form density (serial-only, n_extant=0), ~1e-6.
+    let (ne1, serial1, internal1) = bdsky_tree_stats(&tree, &nt, 1.0);
+    let epi1 = epiinf_log_density(re, delta, s, 1.0, &internal1, &serial1, ne1, true, Some(300));
+    let fb = fbd_log_density(&internal1, &serial1, ne1, lambda, mu, psi, 1.0, true);
+    assert!((epi1 - fb).abs() < 1e-6, "R2 EpiInf(ρ=1) vs fbd: epi={epi1} fb={fb}");
+    // R3 — RK4 order-4 convergence: err(2·sub) ≈ err(sub)/16; check the density stabilises (finer→coarser
+    // difference shrinks fast). Use the bdsky closed form as the exact reference.
+    let e_coarse = (epiinf_log_density(re, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(25)) - bd).abs();
+    let e_fine = (epiinf_log_density(re, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(100)) - bd).abs();
+    assert!(e_fine < e_coarse / 100.0 + 1e-12, "RK4 convergence: e_coarse={e_coarse} e_fine={e_fine}");
+    // R4 — AGE-0 landmine: the most-recent serial tip at age 0 (ρ=0) ⇒ FINITE (logQ(0)=0, age 0 excluded
+    // from the required-age set). If the y>0 guard were y>=0, age 0 would enter the integration.
+    let mut nt0 = FxHashMap::default();
+    nt0.insert(0u32, 0.0f64);
+    nt0.insert(1u32, 0.2);
+    nt0.insert(2u32, 0.3);
+    nt0.insert(3u32, 0.5);
+    nt0.insert(4u32, 0.8);
+    let (nea, seriala, internala) = bdsky_tree_stats(&tree, &nt0, 0.0);
+    assert_eq!(nea, 0);
+    assert!(seriala.iter().any(|&y| y == 0.0), "expected an age-0 serial tip");
+    let epia = epiinf_log_density(re, delta, s, 0.0, &internala, &seriala, nea, true, Some(300));
+    assert!(epia.is_finite(), "age-0 serial tip must give a FINITE density, got {epia}");
+    // R5 — integrate guard: non-ascending required ages ⇒ None.
+    assert!(integrate_epiinf_eq(1.0, 1.0, 1.0, 0.5, &[0.5, 0.2], None).is_none(), "non-ascending ages must → None");
+    // R6 — out-of-support ⇒ −∞ (Re≤0, s∉(0,1), δ≤0).
+    assert_eq!(epiinf_log_density(-1.0, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+    assert_eq!(epiinf_log_density(re, delta, 0.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+    assert_eq!(epiinf_log_density(re, delta, 1.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+    assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+}
+
+/// BDMM (Inc 15): the coupled E-system + g-propagator density, validated INDEPENDENTLY of the chain
+/// gate — K=1 ⇒ BDSKY (the load-bearing reduction), the FORWARD/no-transpose migration convention
+/// (asymmetric-migration sensitivity, which K=1 is blind to), and the skyline-mig⇒shared reduction.
+#[test]
+fn bdmm_multitype_reductions() {
+    // A serial dated tree: leaves 0,1,2 at ages 0.1/0.2/0.3, node 3 (0,1) at 0.5, root 4 at 0.8.
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(0, 3));
+    tree.insert(make_branch_key(1, 3));
+    tree.insert(make_branch_key(2, 4));
+    tree.insert(make_branch_key(3, 4));
+    let mut nt = FxHashMap::default();
+    nt.insert(0u32, 0.1f64);
+    nt.insert(1u32, 0.2);
+    nt.insert(2u32, 0.3);
+    nt.insert(3u32, 0.5);
+    nt.insert(4u32, 0.8);
+    // R1 — K=1, empty migration, L=1 ⇒ BDSKY (RK4+Catmull-Rom vs bdsky's closed form, ~1e-8).
+    let (re, delta, s) = (2.0f64, 1.3f64, 0.35f64);
+    let (lam, mmu, pp) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+    let mut ty1: FxHashMap<Node, usize> = FxHashMap::default();
+    ty1.insert(0u32, 0);
+    ty1.insert(1u32, 0);
+    ty1.insert(2u32, 0);
+    let bdmm1 = bdmm_log_density_skyline(&tree, &nt, &ty1, 1, &[], &[vec![lam]], &[vec![mmu]], &[vec![pp]], &[], &[0.0], true, None, None, None);
+    let (ne0, serial0, internal0) = bdsky_tree_stats(&tree, &nt, 0.0);
+    let bd = bdsky_log_density(&[], &[lam], &[mmu], &[pp], 0.0, &internal0, &serial0, ne0, true);
+    // ~9e-8 at the default M (RK4 + Catmull-Rom vs bdsky's closed c1/c2 form); it CONVERGES as M grows
+    // (numerical, not structural) — the chain gate proves bit-identity vs TS BDMM.
+    assert!((bdmm1 - bd).abs() < 1e-6, "R1 BDMM(K=1) vs bdsky: bdmm={bdmm1} bd={bd}");
+    let bdmm1_fine = bdmm_log_density_skyline(&tree, &nt, &ty1, 1, &[], &[vec![lam]], &[vec![mmu]], &[vec![pp]], &[], &[0.0], true, None, Some(20000), None);
+    assert!((bdmm1_fine - bd).abs() < (bdmm1 - bd).abs(), "R1 must CONVERGE to bdsky as M grows: fine={bdmm1_fine} coarse={bdmm1} bd={bd}");
+    // R4 — ASYMMETRIC migration (K=2): density(m01,m10) ≠ density(m10,m01) ⇒ FORWARD/no-transpose.
+    // Types split: leaf 0,2 → type 0, leaf 1 → type 1. mig_offdiag = [m01, m10] (row-major skip-diag).
+    let mut ty2: FxHashMap<Node, usize> = FxHashMap::default();
+    ty2.insert(0u32, 0);
+    ty2.insert(1u32, 1);
+    ty2.insert(2u32, 0);
+    let la2 = vec![vec![lam, lam * 1.3]]; // per-type λ differ so migration matters
+    let mu2 = vec![vec![mmu, mmu]];
+    let ps2 = vec![vec![pp, pp]];
+    let d_fwd = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &[], &la2, &mu2, &ps2, &[0.3, 0.1], &[0.0, 0.0], true, None, None, None);
+    let d_rev = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &[], &la2, &mu2, &ps2, &[0.1, 0.3], &[0.0, 0.0], true, None, None, None);
+    assert!(d_fwd.is_finite() && d_rev.is_finite(), "asymmetric-mig densities must be finite: fwd={d_fwd} rev={d_rev}");
+    assert!((d_fwd - d_rev).abs() > 1e-6, "FORWARD migration: density(m01,m10) must differ from its transpose (fwd={d_fwd} rev={d_rev})");
+    // R3 — migOffdiagSky = L copies of one G ⇒ byte-identical to the shared-migration path (L=2).
+    let ct = equidistant_change_times(0.8, 2); // L=2, one interior change-time
+    let la2l = vec![vec![lam, lam * 1.3], vec![lam, lam * 1.3]];
+    let mu2l = vec![vec![mmu, mmu], vec![mmu, mmu]];
+    let ps2l = vec![vec![pp, pp], vec![pp, pp]];
+    let shared = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &ct, &la2l, &mu2l, &ps2l, &[0.3, 0.1], &[0.0, 0.0], true, None, None, None);
+    let sky = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &ct, &la2l, &mu2l, &ps2l, &[0.3, 0.1], &[0.0, 0.0], true, None, None, Some(&[vec![0.3, 0.1], vec![0.3, 0.1]]));
+    assert!(shared == sky, "skyline-mig = L copies of one G must be byte-identical to shared: shared={shared} sky={sky}");
+}
+
+/// BDMM (Inc 15): a leaf missing from `type_of` PANICS (matches the TS `throw` on a missing annotation —
+/// an invalid history, NOT a −∞ reject). The gate always supplies a TOTAL leaf-type map; this pins the
+/// negative path.
+#[test]
+#[should_panic(expected = "no type")]
+fn bdmm_leaf_missing_type_panics() {
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(0, 3));
+    tree.insert(make_branch_key(1, 3));
+    tree.insert(make_branch_key(2, 4));
+    tree.insert(make_branch_key(3, 4));
+    let mut nt = FxHashMap::default();
+    nt.insert(0u32, 0.1f64);
+    nt.insert(1u32, 0.2);
+    nt.insert(2u32, 0.3);
+    nt.insert(3u32, 0.5);
+    nt.insert(4u32, 0.8);
+    let mut ty: FxHashMap<Node, usize> = FxHashMap::default();
+    ty.insert(0u32, 0);
+    ty.insert(1u32, 1);
+    // leaf 2 deliberately omitted ⇒ PANIC.
+    let (lam, mmu, pp) = lambda_mu_psi_from_re_delta_s(2.0, 1.3, 0.35);
+    let la = vec![vec![lam, lam]];
+    let mu = vec![vec![mmu, mmu]];
+    let ps = vec![vec![pp, pp]];
+    let _ = bdmm_log_density_skyline(&tree, &nt, &ty, 2, &[], &la, &mu, &ps, &[0.3, 0.1], &[0.0, 0.0], true, None, None, None);
+}
+
+/// Inc 16 groundwork: `time_valid_edges` (dated attachment-candidate enumeration + canonical
+/// BranchKey order) + `bfs_node_depths` (the reach filter's hop distances), vs the TS semantics.
+#[test]
+fn time_valid_edges_and_bfs() {
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(0, 3));
+    tree.insert(make_branch_key(1, 3));
+    tree.insert(make_branch_key(2, 4));
+    tree.insert(make_branch_key(3, 4));
+    let mut nt = FxHashMap::default();
+    nt.insert(0u32, 0.1f64);
+    nt.insert(1u32, 0.2);
+    nt.insert(2u32, 0.3);
+    nt.insert(3u32, 0.5);
+    nt.insert(4u32, 0.8);
+    // x_age = 0.15: every edge's parent age exceeds max(0.15, child age) ⇒ all 4 edges valid.
+    let e = time_valid_edges(&tree, &nt, 4, 0.15);
+    assert_eq!(e.len(), 4);
+    let keys: Vec<BranchKey> = e.iter().map(|te| te.edge).collect();
+    let mut sorted = keys.clone();
+    sorted.sort_unstable();
+    assert_eq!(keys, sorted, "time_valid_edges must be ascending-BranchKey");
+    assert_eq!(e[0].edge, make_branch_key(0, 3));
+    let e03 = e.iter().find(|te| te.edge == make_branch_key(0, 3)).unwrap();
+    assert!((e03.window_lo - 0.15).abs() < 1e-15 && (e03.window_hi - 0.5).abs() < 1e-15);
+    let e34 = e.iter().find(|te| te.edge == make_branch_key(3, 4)).unwrap();
+    assert!((e34.window_lo - 0.5).abs() < 1e-15 && (e34.window_hi - 0.8).abs() < 1e-15);
+    // x_age = 0.6 excludes edges whose parent age ≤ 0.6: only (2,4) and (3,4) survive.
+    let e2 = time_valid_edges(&tree, &nt, 4, 0.6);
+    assert_eq!(e2.len(), 2);
+    assert!(e2.iter().all(|te| te.edge == make_branch_key(2, 4) || te.edge == make_branch_key(3, 4)));
+    // BFS hop-depths from node 3: {3:0, 0:1, 1:1, 4:1, 2:2}.
+    let d = bfs_node_depths(&tree, 3);
+    assert_eq!(d[&3u32], 0.0);
+    assert_eq!(d[&0u32], 1.0);
+    assert_eq!(d[&1u32], 1.0);
+    assert_eq!(d[&4u32], 1.0);
+    assert_eq!(d[&2u32], 2.0);
+}

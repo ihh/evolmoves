@@ -1185,7 +1185,7 @@ export function serializeHistoryData(h: History): string {
 }
 
 /** The JSON shape the Rust engine EMITS for a sampled / final history (`HistoryRecord` in
- *  `rust/src/engine.rs`).  It is ALMOST the inverse of {@link serializeHistoryData}'s input, but note:
+ *  `rust/src/engine/run.rs`).  It is ALMOST the inverse of {@link serializeHistoryData}'s input, but note:
  *  (a) `pairwise` here is an array of bare `[lo, hi, pairs]` TUPLES (not `{lo,hi,pairs}` objects);
  *  (b) records are sorted (edges / pairwise / seq_len / seqs by node); (c) the Mode-2 fields
  *  (`node_times`/`clock_rates`/`ne`/`root`) appear only for dated runs. */

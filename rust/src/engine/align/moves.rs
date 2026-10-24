@@ -1,0 +1,1301 @@
+//! Length caps, `MoveCtx`, and the realign moves: alignBranch (+ owner variants), alignNode, alignSubtree.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// The proposal-length caps the runner applies to every move (ts/mcmc-runner.ts): the
+/// `maxProposedNodeLen` FORWARD guard (`proposal_seq_cap = min(ratio·maxLeafLen, maxSeqLength)`;
+/// rejects an over-length realign proposal before the O(L²) DP) and the POST-ACCEPT
+/// `respectsLengthCap` (internal-node seqLen ≤ `length_cap = ratio·maxLeafLen`, all seqLen ≤
+/// `abs_seq_cap = maxSeqLength`, all branch lengths ≤ `branch_length_cap = maxBranchLength`).
+/// Derived ONCE from the INITIAL history's max leaf length (a chain constant), exactly as the
+/// runner does.  `UNCAPPED` (all `Inf`) is the inert config for direct callers/tests.
+#[derive(Clone, Copy)]
+pub(crate) struct CapCfg {
+    pub(crate) proposal_seq_cap: f64,
+    pub(crate) length_cap: f64,
+    pub(crate) abs_seq_cap: f64,
+    pub(crate) branch_length_cap: f64,
+}
+
+impl CapCfg {
+    pub(crate) const UNCAPPED: CapCfg = CapCfg {
+        proposal_seq_cap: f64::INFINITY,
+        length_cap: f64::INFINITY,
+        abs_seq_cap: f64::INFINITY,
+        branch_length_cap: f64::INFINITY,
+    };
+    /// Port of the runner's cap derivation (ts/mcmc-runner.ts): `lengthCap = ratio·maxLeafLen`
+    /// over the INITIAL history's degree-1 (leaf) nodes; `proposalSeqCap = min(lengthCap, absSeqCap)`.
+    pub(crate) fn from_initial(h: &History, ratio: f64, abs_seq_cap: f64, branch_length_cap: f64) -> CapCfg {
+        // Config-validation reject paths (runner throws at setup — ts/mcmc-runner.ts:4241/4253/4258).
+        // Setup-time (not hot-path); a bad cap config is a user error ⇒ fail loudly like TS.
+        assert!(ratio >= 1.0, "maxInternalSeqLenRatio must be >= 1; got {ratio}");
+        assert!(
+            !abs_seq_cap.is_finite() || abs_seq_cap >= 1.0,
+            "maxSeqLength must be >= 1; got {abs_seq_cap}"
+        );
+        assert!(branch_length_cap > 0.0, "maxBranchLength must be > 0; got {branch_length_cap}");
+        let mut max_leaf = 0usize;
+        for (&n, &len) in &h.seq_len {
+            if degree(n, &h.tree) == 1 && len > max_leaf {
+                max_leaf = len;
+            }
+        }
+        let length_cap = ratio * max_leaf as f64;
+        CapCfg {
+            proposal_seq_cap: length_cap.min(abs_seq_cap),
+            length_cap,
+            abs_seq_cap,
+            branch_length_cap,
+        }
+    }
+}
+
+/// Port of `ts/mcmc.ts maxProposedNodeLen`: max over the SAMPLED branch paths of the ancestor /
+/// descendant lengths (M→both, D→ancestor, I→descendant).  Feeds the forward over-length guard.
+pub(crate) fn max_proposed_node_len<'a>(paths: impl Iterator<Item = &'a [u8]>) -> usize {
+    let mut max_len = 0usize;
+    for path in paths {
+        let (mut anc, mut desc) = (0usize, 0usize);
+        for &s in path {
+            match s {
+                ST_M => {
+                    anc += 1;
+                    desc += 1;
+                }
+                ST_D => anc += 1,
+                ST_I => desc += 1,
+                _ => {}
+            }
+        }
+        max_len = max_len.max(anc).max(desc);
+    }
+    max_len
+}
+
+/// Port of the runner's `respectsLengthCap`: `false` if any node's seqLen exceeds `abs_seq_cap`,
+/// any branch length exceeds `branch_length_cap`, or any INTERNAL (degree≠1) node's seqLen
+/// exceeds `length_cap`.  Applied post-accept to `h_prime` (a violating accept is flipped to
+/// reject, the accept-draw already consumed — the runner keeps `outcome.logHR`).
+// §I1 R4 — lengthCapRejections counter.  `respects_length_cap` is called ONLY in the short-circuit
+// `accept_draw < log && respects_length_cap(...)` (all 84 sites), so it is evaluated ONLY on a raw MH
+// accept; a `false` return is therefore EXACTLY TS's `if (outcome.accepted && !respectsLengthCap(...))`
+// ⇒ `lengthCapRejections++` (mcmc-runner.ts:4593-4596).  A thread-local counter (wasm is single-threaded)
+// in a counting WRAPPER counts it bit-exactly with ZERO change to the accept decision (the return value is
+// unchanged ⇒ trajectory-neutral) and ZERO move-arm surgery.  Pure readout ⇒ firewall-safe (never feeds a
+// move's rng/decision).  `engine_move_chain` resets it at loop start + reads it into the MoveChainOut.
+thread_local! { pub(crate) static LENGTH_CAP_REJ: std::cell::Cell<usize> = std::cell::Cell::new(0); }
+// ★ #114: when set, `midpoint_seqm_edge_peel` uses the MAX-rooted whole-tree `forEdge` peel (TS
+// `contentKeyedWholeTreePeel`, used by BMTR's `usePeelBatch`) instead of the l-rooted per-edge
+// `contentKeyedEdgePeel` (reattachMtm / SPRA / nni / slideNodeAlign).  The two diverge only on a gapped
+// column whose induced subtree excludes the max-node root — the #114 canary.  Set (RAII) ONLY by
+// `batch_reattach_move`, so every other mover keeps the l-rooted peel; the guard resets on any exit.
+thread_local! { pub(crate) static WHOLE_TREE_PEEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+pub(crate) struct WholeTreePeelGuard;
+impl WholeTreePeelGuard {
+    pub(crate) fn new() -> Self { WHOLE_TREE_PEEL.with(|c| c.set(true)); WholeTreePeelGuard }
+}
+impl Drop for WholeTreePeelGuard {
+    fn drop(&mut self) { WHOLE_TREE_PEEL.with(|c| c.set(false)); }
+}
+pub(crate) fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
+    let ok = respects_length_cap_inner(h, caps);
+    if !ok {
+        LENGTH_CAP_REJ.with(|c| c.set(c.get() + 1));
+    }
+    ok
+}
+pub(crate) fn respects_length_cap_inner(h: &History, caps: &CapCfg) -> bool {
+    if caps.abs_seq_cap.is_finite() {
+        for &l in h.seq_len.values() {
+            if l as f64 > caps.abs_seq_cap {
+                return false;
+            }
+        }
+    }
+    if caps.branch_length_cap.is_finite() {
+        for &t in h.branch_length.values() {
+            if t > caps.branch_length_cap {
+                return false;
+            }
+        }
+    }
+    if !caps.length_cap.is_finite() {
+        return true;
+    }
+    for (&n, &len) in &h.seq_len {
+        if len as f64 > caps.length_cap && degree(n, &h.tree) != 1 {
+            return false;
+        }
+    }
+    true
+}
+
+/// The alignBranch move (single-branch Holmes-Bruno realign) — port of the runner's
+/// `tryAlignBranchProposal` → `AlignSubtree` (region `{u,v}`, root `u`, one DEG rewind iter),
+/// the smallest end-to-end realign move.  `child` is the ALREADY-FORKED move rng (the caller
+/// consumed the fork seed from the chain rng).  rng flow on `child`: branch pick (1) →
+/// SamplePaths gap draws → AlignNodes SMIDE traceback draws → accept (1).  The augmented-MH
+/// logHR (AlignSubtree single-DEG case): `(log_h2 − log_h1)` [reverse − forward AlignNodes] +
+/// `log_rev − log_fwd` [reverse − forward SamplePaths] + `Δ full-target` (the bl/indel priors
+/// cancel — branch lengths + indel params are unchanged).  Mutates `history`/`cur_ll` on accept.
+#[allow(clippy::too_many_arguments)]
+/// The realign prior delta TS's `buildAlignProposal` (mcmc-runner.ts:2124-2127) folds into a realign move's
+/// accept: `logAccept = kernelLogHR + (priorLogProb(h') − priorLogProb(h))`.  A realign CAN perturb a branch
+/// length by ~1 ULP in the rebuilt history (observed on alignNode/alignSubtree), so the bl-prior delta is NOT
+/// exactly 0; and even for unchanged params the full-prior FOLD is non-associative (`(C+bl')−(C+bl) ≠ bl'−bl`
+/// in float — the SAME reattach-move #83/§A5 reason the K-trial weights carry the full `c`), so the engine must
+/// fold the SAME full `engine_prior` (+ history-independent trait const) TS's `priorLogProb` computes, NOT bl
+/// alone.  Returns EXACTLY `0.0` when no prior is active AND the branch lengths are unchanged (engine_prior(h')
+/// bit-identical to engine_prior(h) ⇒ `x−x=0`; the `+trait_c` with `c=0.0` is an IEEE no-op) ⇒ every existing
+/// 0.00e+0 realign gate (mix-align, §X1/§X2/§X3, GY94 codon) is preserved bit-for-bit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn realign_prior_delta(
+    h_prime: &History, history: &History, lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel,
+    gtr: GtrPriorArgs, gy94: Gy94PriorArgs, trait_ref: Option<&TraitModel>,
+) -> f64 {
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    (engine_prior(h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_c)
+        - (engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_c)
+}
+
+/// INC-O1 item 8 (the align reconcile seam, step 1): the VERBATIM-shared forward prefix of all five
+/// `align_branch_move` variants (base / `_mixdom` / `_summed_out` / `_cat` / `_branchsite`) — byte-identical
+/// across them modulo the mixture-binding NAME (`sub.mix` / `mix` / `sub_snap.mix`, all the same `t_indel`).
+/// It does the 1-draw canonical branch pick, the forward SamplePaths, the forward over-length guard, and the
+/// branch delete; the variant-specific `align_nodes`-fwd / reverse-density / fold stays per-variant (that is
+/// where they legitimately diverge — base scores the proposal at `scorer_q`/`prop_table`, the others at
+/// `q`/`table`).  The rng draw order (branch pick → SamplePaths draws) is reproduced EXACTLY ⇒ bit-neutral.
+/// `None` ⇒ reject (empty tree OR over-length guard fired): the caller returns `(MT, −∞, false)` consuming
+/// no further draws (`child` is a per-move fork discarded on reject, so skipping the post-guard draws is
+/// rng-invariant — same note as the inline guards).
+pub(crate) struct AlignBranchPrefix {
+    pub(crate) bk: BranchKey,
+    pub(crate) u: Node,
+    pub(crate) v: Node,
+    pub(crate) psi_uv: Vec<u8>,
+    pub(crate) hm: History,
+    pub(crate) hx: History,
+    pub(crate) ell: f64,
+    pub(crate) guide_fwd: Option<Vec<[usize; 2]>>,
+    pub(crate) log_fwd: f64,
+}
+pub(crate) fn align_branch_prefix(
+    history: &History, child: &mut MersenneTwister,
+    lambda: f64, mu: f64, r_frag: f64, t_indel: f64,
+    proposal_seq_cap: f64, band_width: f64,
+) -> Option<AlignBranchPrefix> {
+    let branches = canonical_sorted_branches(history);
+    if branches.is_empty() {
+        return None; // empty tree ⇒ no-op (no child draws)
+    }
+    // Branch pick — 1 child draw, canonical-sorted (rng-stream-stable); u=lo (root/ancestor), v=hi.
+    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    let (u, v) = parse_branch(branches[idx]);
+    let bk = branches[idx];
+    // Forward SamplePaths on {(u,v)} rooted at u.
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag, t_indel);
+    let psi_uv = fwd_paths[0].1.clone();
+    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
+    if proposal_seq_cap.is_finite()
+        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > proposal_seq_cap
+    {
+        return None;
+    }
+    // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).  §X1 DEG band center: fwd = the
+    // pre-delete (u,v) pairwise (u→v).
+    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
+    let (hm, hx, ell) = delete_branch(history, u, v);
+    Some(AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd })
+}
+
+/// INC-O1 item 8 (align reconcile seam, step 2): the VERBATIM-structured core of all five
+/// `align_branch_move` variants — the forward AlignNodes (SMIDE traceback draws) + the reverse
+/// AlignNodes density of the old path + the install (clone + replace the (u,v) pairwise with phi_mx) +
+/// the reverse SamplePaths density.  Structurally identical across variants; they differ ONLY in the
+/// PROPOSAL scorer they pass: base scores at `scorer_q`/`prop_table` (TS `params.sub`, to avoid the ~1e-14
+/// GY94 imperfect-cancellation residual), the others at `q`/`table`.  The `mix`/`t_indel` come from the
+/// variant's own mixture binding (`sub.mix` / `mix` / `sub_snap.mix` — all equal here).  The variant-specific
+/// FOLD (the accept step: base inline, else `mixdom_realign_fold`/`cat_realign_fold`/…) stays per-variant —
+/// that is the only genuinely-divergent part.  Reproduces the exact statements + the single AlignNodes rng
+/// draw ⇒ bit-neutral (0.00e+0).  Returns `(log_h1, log_h2, log_rev, h_prime)`; `phi_mx` is consumed here.
+pub(crate) struct AlignBranchCore {
+    pub(crate) log_h1: f64,
+    pub(crate) log_h2: f64,
+    pub(crate) log_rev: f64,
+    pub(crate) h_prime: History,
+}
+
+/// INC-O1 (item 6): the run-constant immutable config that threads through every MCMC move function.
+/// Built once per `run_move` from the resident `EngineState` (so it carries the CURRENT sub/indel/params
+/// each step), passed by `&MoveCtx` instead of ~16 separate params.  All fields are `Copy` (shared refs +
+/// `SubModel`/`CapCfg`/`GtrPriorArgs`/`Gy94PriorArgs`, all Copy), so a move destructures it back into the
+/// same-named locals at the top — the move body stays byte-identical ⇒ bit-neutral by construction.
+/// `scorer_q`/`scorer_pi` are the proposal scorer pair (the base-vs-current `prop_q`/`prop_pi` selection,
+/// `engine/state.rs` run_move); some moves name them `prop_q`/`prop_pi`.  `'a` = the borrowed run-constants,
+/// `'b` = the indel-factor's inner mixfrag borrow (kept distinct to avoid over-constraining covariance).
+#[derive(Clone, Copy)]
+pub(crate) struct MoveCtx<'a, 'b> {
+    pub(crate) q: &'a [f64],
+    pub(crate) pi: &'a [f64],
+    pub(crate) scorer_q: &'a [f64],
+    pub(crate) scorer_pi: &'a [f64],
+    pub(crate) lambda: f64,
+    pub(crate) mu: f64,
+    pub(crate) r_frag: f64,
+    pub(crate) bl_prior_rate: Option<f64>,
+    pub(crate) indel_h: Option<f64>,
+    pub(crate) sub: SubModel,
+    pub(crate) gtr: GtrPriorArgs<'a>,
+    pub(crate) gy94: Gy94PriorArgs,
+    pub(crate) caps: CapCfg,
+    pub(crate) attach_likelihood: Option<f64>,
+    pub(crate) table: &'a ObsTable,
+    pub(crate) prop_table: &'a ObsTable,
+    pub(crate) indel_factor: &'a IndelFactor<'b>,
+    pub(crate) band_width: f64,
+    pub(crate) param_prior_const: f64,
+    pub(crate) beta_power: f64,
+    pub(crate) trait_ref: Option<&'a TraitModel>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_branch_core(
+    history: &History,
+    hm: &History, u: Node, hx: &History, v: Node, ell: f64, psi_uv: &[u8], bk: BranchKey,
+    guide_fwd: Option<&[[usize; 2]]>,
+    scorer_q: &[f64], scorer_pi: &[f64], mix: MixtureCfg, prop_table: &ObsTable,
+    lambda: f64, mu: f64, r_frag: f64, band_width: f64,
+    child: &mut MersenneTwister,
+) -> AlignBranchCore {
+    // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws); proposal density at the
+    // BASE generator (scorer_q) = TS's params.sub.
+    let (phi_mx, log_h1, _marg) = align_nodes(hm, u, hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, mix, None, prop_table, guide_fwd, band_width, None, None, &mut || child.random());
+    // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
+    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(hm, u, hx, v, ell, psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, mix, None, prop_table, guide_rev.as_deref(), band_width, None, None);
+    // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
+    let mut h_prime = history.clone();
+    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
+    // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag, mix.t_indel);
+    AlignBranchCore { log_h1, log_h2, log_rev, h_prime }
+}
+
+pub(crate) fn align_branch_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    // `q`/`pi` = the resident generator (current ω/GTR) — scores the TARGET likelihood (`new_ll`),
+    // which TS's align move gets from the factor-override (current params).  `scorer_q`/`scorer_pi` =
+    // the INPUT `params.sub` (base ω=0.4 / initial GTR) — scores the align PROPOSAL density
+    // (`align_nodes` fwd + `log_align_nodes_prob` rev), matching TS `AlignSubtree(..., params)` which
+    // reads `params.sub` (NOT the override) for the proposal.  They coincide for non-sampled / +Γ chains
+    // (`scorer_q == q` ⇒ byte-identical); they DIVERGE for a sampled substitution model (GY94 ω, GTR):
+    // the ω-shift is a COMMON factor of the fwd + rev densities that cancels in `log_h2 − log_h1` to ~0,
+    // so it never flips a decision, but scoring the proposal at the current ω instead of the base left a
+    // ~1e-14 imperfect-cancellation residual in the logHR (GY94 codon fast-path parity).
+    ctx: &MoveCtx,
+    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
+) -> (u8, f64, bool) {
+    // alignBranch changes ONLY one branch's pairwise alignment — never a branch length — so its prior delta
+    // (`realign_prior_delta`) is provably EXACTLY 0.0; the fold is kept for a uniform realign-move signature
+    // + faithfulness (a bit-identical no-op).  `scorer_q`/`scorer_pi` (= prop_q/pi) = the INPUT params.sub
+    // (base ω/GTR) scoring the align PROPOSAL density; `q`/`pi` = resident, scoring the TARGET.  Equal for
+    // non-sampled / +Γ chains; `prop_table` = the BASE-A proposal-peel table (== `table` off RASER).  cur_ll = LIKELIHOOD.
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    const MT_ALIGN_BRANCH: u8 = 5;
+    // INC-O1 item 8: the shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
+    // rng-invariant (see `align_branch_prefix`).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub.mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
+    // INC-O1 item 8: the shared align core (AlignNodes fwd + reverse density + install + reverse SamplePaths).
+    // Base scores the PROPOSAL at scorer_q/prop_table (TS's params.sub).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            scorer_q, scorer_pi, sub.mix, prop_table, lambda, mu, r_frag, band_width, child);
+    // CO-2: branch-ω scores the TARGET via the per-branch SubFactor::BranchOmega (q==scorer_q==base here, so
+    // the PROPOSAL already used the base; only the target is per-branch).  None ⇒ the plain Folded base fold.
+    let new_ll = match branch_omega {
+        Some(bo_rs) => engine_likelihood(&h_prime, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
+        None => engine_likelihood(&h_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
+    };
+    // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
+    // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
+    // i.e. `(log_h2 − log_h1) + (((log_rev − log_fwd) + new_ll) − cur_ll)`.  All summands are already
+    // bit-identical to TS (align_nodes / SamplePaths / likelihood); matching the GROUPING removes the
+    // last-ULP summation-association floor (Phase-1: no discrepancy too small).
+    let mut log_hr = (log_h2 - log_h1) + (((log_rev - log_fwd) + new_ll) - *cur_ll);
+    // Forward-density underflow guard (AlignSubtree): reject a degenerate forward proposal.
+    if !log_h1.is_finite() || !log_fwd.is_finite() {
+        log_hr = f64::NEG_INFINITY;
+    }
+    // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  A no-op
+    // (exact 0.0) for alignBranch (no branch-length change); kept for faithful uniformity.
+    log_hr += realign_prior_delta(&h_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
+    let accept_draw = child.random().dln();
+    // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = new_ll;
+    }
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
+/// §A2 INC-2: the shared MixDom moving-alignment accept fold — the engine analogue of TS `buildAlignProposal`
+/// for a `withIndelOrdering` (MixDom) chain, shared by alignBranch / alignNode / alignSubtree.  Computes the
+/// DECOUPLED-base kernel logHR, reconciles ψ (`reconcile_ordering`: carry/resample/drop over ALL branches,
+/// canonical order — the multi-branch generalisation of the former alignBranch inline), scores the ψ-ORDERED
+/// MixDom forward at `(h', ψ')`, and assembles the EXACT TS fold
+///   `logAccept = kernel_log_hr + hook_log_hr`  (priorDelta = 0 — fixed params, no bl/param prior threaded)
+/// with `kernel_log_hr = rewind_hr + (((log_rev − log_fwd) + baseNew) − baseOld)` and
+///   `hook_log_hr = psiHR + ((mixdom(h',ψ') − baseNew) − (mixdom(h,ψ) − baseOld))`.
+/// This is NON-telescoped: TS's `buildAlignProposal` computes `baseNew`/`baseOld` (the decoupled-realign base
+/// `logSub+logIndel`, which = `withIndelOrdering`'s `baseOwnedLL` since MixDom owns BOTH factors) in the
+/// kernel logHR AND subtracts them in the hook — they cancel in EXACT arithmetic but NOT at the ULP unless
+/// computed at the SAME sites the SAME way.  The telescoped `mixdom_new − cur_ll` (which omits baseNew/baseOld
+/// entirely) happened to be bit-exact for the SINGLE-branch alignBranch arm but left a ~1e-14 canary for the
+/// MULTI-branch alignNode/alignSubtree reconcile ⇒ reproduce TS's structure (cf. `cat_realign_fold`, which
+/// does the analogous non-telescoped cancellation; CAT owns only sub ⇒ needs `l_base` separately, MixDom
+/// owns both ⇒ one `base` eval serves both the kernel target and the hook's `baseOwnedLL`).
+/// `rewind_hr` = the base arm's `log_proposal_ratio` (alignBranch: `log_h2−log_h1`; alignNode: the DEG+STD
+/// rewind sum; alignSubtree: the subtree-rewind sum + §X3 env Hastings).  `cur_ll` = the resident ordered
+/// MixDom logZ.  RNG order = TS `buildAlignProposal`: the realign-proposal draws are consumed by the CALLER
+/// (SamplePaths + the rewind) BEFORE this fold → `reconcile_ordering` fresh draws → accept draw LAST.
+/// Mutates `history`/`cur_ll`/`md.psi` on accept.  (A MixDom × bl-prior ~1-ULP realign priorDelta is a
+/// deferred-by-name corner — MixDom is fixed-topology and no bl/param prior is threaded into this fold.)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixdom_realign_fold(
+    history: &mut History, cur_ll: &mut f64, md: &mut MixDomResident, child: &mut MersenneTwister,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base (TS strips BOTH MixDom overrides for the realign ⇒ base TKF folded) — this is ALSO the
+    // hook's baseOwnedLL (MixDom owns both factors), so one eval serves both.  trait_ref = None (MixDom does
+    // not compose with a trait likelihood here).
+    let base_fac = SubFactor::Folded { q, pi, mix };
+    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    // Kernel logHR — the base realign-arm grouping (identical float-assoc to the base align move / CAT fold).
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + base_new) - base_old);
+    if !proposal_finite {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Reconcile ψ (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
+    let (new_psi, psi_hr) = reconcile_ordering(history, &md.psi, &h_prime, child, lambda, mu, r_frag, mix.t_indel);
+    let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.params, &new_psi, &md.leaf_names, table);
+    let mixdom_old = *cur_ll;
+    // hookLogHR = psiHR + (losNew − losOld), losNew = mixdom(h',ψ') − baseOwnedLL(h'), losOld = mixdom(h,ψ)
+    // − baseOwnedLL(h), baseOwnedLL = base_new/base_old.  logAccept = kernel + hook (priorDelta = 0.0).
+    let los_new = mixdom_new - base_new;
+    let los_old = mixdom_old - base_old;
+    let hook_log_hr = psi_hr + (los_new - los_old);
+    let log_hr = kernel_log_hr + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = mixdom_new;
+        md.psi = new_psi;
+    }
+    (log_hr, accepted)
+}
+
+/// The MixDom alignBranch move (slice 2b): alignBranch under the `withIndelOrdering` seam, co-sampling the
+/// within-gap ordering ψ.  MixDom OWNS both likelihood factors, so the TARGET is the ordered forward
+/// `mixdom_forward_logz_ordered(H, ψ)` (carried in `cur_ll`) — NOT base TKF92.  The realign PROPOSAL stays
+/// DECOUPLED (AlignNodes / SamplePaths over the BASE generator `q`/`pi` + base λ/μ/r), and the base
+/// `logSub+logIndel` of that decoupled realign TELESCOPES against the `withIndelOrdering` `−baseOwnedLL`
+/// (the #237 subtraction), so the accept is exactly
+///   `(log_h2−log_h1) + (log_rev−log_fwd) + psiHR + (mixdom(H',ψ') − mixdom(H,ψ))`
+/// (derivation: `doc/findings/rust-port-mixdom-plan-2026-10-01.md` slice-2b).  RNG order matches TS
+/// `buildAlignProposal`: align-proposal draws (branch pick, SamplePaths fwd, AlignNodes traceback) →
+/// `reconcileOrdering` fresh draws → accept draw.  `md.psi` is read (old ψ) + updated (ψ') on accept.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_branch_move_mixdom(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    md: &mut MixDomResident,
+    ctx: &MoveCtx,
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, table, indel_factor, band_width, sub, .. } = *ctx;
+    let mix = sub.mix;
+    const MT_ALIGN_BRANCH: u8 = 5;
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/mix/table, trivial mix).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, mix, table, lambda, mu, r_frag, band_width, child);
+    // ── reconcile ψ + the telescoped ordered-target fold (the withIndelOrdering `onHistoryProposed`).  The
+    //    shared `mixdom_realign_fold` reconciles over ALL branches in CANONICAL order (a single-branch
+    //    realign ⇒ exactly one non-carried branch (u,v) ⇒ reduces bit-for-bit to the former inline), then
+    //    assembles `(log_h2−log_h1) + (log_rev−log_fwd) + psiHR + (mixdom(h',ψ') − cur_ll)`, accept LAST.
+    let (log_hr, accepted) = mixdom_realign_fold(
+        history, cur_ll, md, child, h_prime, log_h2 - log_h1,
+        log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor,
+    );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
+/// The shared CO-3 summed-out moving-alignment accept fold — the engine analogue of TS `withAncestralSeqs`'s
+/// `onHistoryProposed` for the 3 realign moves (shared by `align_branch_move_summed_out` + the align_node/
+/// align_subtree `so_arm`).  Mirrors `mixdom_realign_fold` EXACTLY: anc-reconcile instead of ψ-reconcile, the
+/// `ell(h,anc)` target instead of the ordered forward, the SAME NON-telescoped base_new/base_old structure
+/// (reproducing `buildAlignProposal`'s two equal base evals so `los_new − los_old` cancels at the ULP — the
+/// telescoped form leaves a multi-branch ~1e-14 canary).  Mutates `history`/`cur_ll`/`so.anc` on accept.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn summed_out_realign_fold(
+    history: &mut History, cur_ll: &mut f64, so: &mut SummedOutResident, child: &mut MersenneTwister,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base (TS strips the summed-out overrides for the realign ⇒ base TKF folded; trait_ref=None).
+    let base_fac = SubFactor::Folded { q, pi, mix };
+    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + base_new) - base_old);
+    if !proposal_finite {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Reconcile anc (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
+    let (new_anc, anc_hr) = reconcile_ancestral(history, &so.anc, &h_prime, child, q, pi, table);
+    let ell_new = summed_out_ell(&h_prime, &new_anc, so.model, q, pi, lambda, mu, r_frag);
+    let ell_old = *cur_ll;
+    let los_new = ell_new - base_new;
+    let los_old = ell_old - base_old;
+    let hook_log_hr = anc_hr + (los_new - los_old);
+    let log_hr = kernel_log_hr + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = ell_new;
+        so.anc = new_anc;
+    }
+    (log_hr, accepted)
+}
+
+/// Reconcile the ancestral slot across a realign proposal (== TS `withAncestralSeqs.onHistoryProposed`'s
+/// ψ-side; mirror of `reconcile_ordering`): logQold (rng-FREE) on the OLD history + old anc → draw new anc on
+/// `h_prime` (the rng) → logQnew on `h_prime` + new anc; returns `(new_anc, logQold − logQnew)`.
+pub(crate) fn reconcile_ancestral(
+    old_history: &History, old_anc: &FxHashMap<Node, Vec<u32>>, h_prime: &History,
+    child: &mut MersenneTwister, q: &[f64], pi: &[f64], table: &ObsTable,
+) -> (FxHashMap<Node, Vec<u32>>, f64) {
+    let log_q_old = log_ancestral_sequences_prob(old_history, old_anc, q, pi, table);
+    let new_anc = sample_ancestral_sequences(h_prime, q, pi, table, child);
+    let log_q_new = log_ancestral_sequences_prob(h_prime, &new_anc, q, pi, table);
+    (new_anc, log_q_old - log_q_new)
+}
+
+/// The alignBranch move for a summed-out chain (mirror `align_branch_move_mixdom`): the DECOUPLED base realign
+/// proposal (q/pi = the base generator — summed-out is single-class, so `q` is the base, not a compound) + the
+/// summed-out reconcile fold.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_branch_move_summed_out(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    so: &mut SummedOutResident,
+    ctx: &MoveCtx,
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, table, indel_factor, band_width, sub, .. } = *ctx;
+    let mix = sub.mix;
+    const MT_ALIGN_BRANCH: u8 = 5;
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/mix/table, trivial mix).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, mix, table, lambda, mu, r_frag, band_width, child);
+    let (log_hr, accepted) = summed_out_realign_fold(
+        history, cur_ll, so, child, h_prime, log_h2 - log_h1,
+        log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor,
+    );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
+/// The shared CAT moving-alignment accept fold (§A2 INC-1) — the engine analogue of TS `buildAlignProposal`
+/// for a CAT chain: takes a DECOUPLED realign proposal (`h_prime` + its base-generator proposal densities)
+/// produced by a CAT align arm, fires the born-only `cat_column_changing_repair` in the mid-move rng slot,
+/// and assembles the EXACT TS fold `logAccept = (logHR_kernel + priorDelta) + hookLogHR`, accept draw LAST.
+/// Mutates `history`/`cur_ll`/`rs` on accept.  Returns `(log_accept, accepted)`.
+///
+/// CAT does NOT telescope the base (unlike the MixDom arm's `mixdom_new − *cur_ll`): the base substitution
+/// logL is computed by BOTH the kernel target (`new_ll_base`'s sub component via `log_sub_history`) AND the
+/// hook (`l_base_new` via `log_sub_history`) at the SAME bits, so `(…+lBaseNew+…) + (…−lBaseNew+…)` cancels
+/// in float EXACTLY as TS's two-independent-but-equal evaluations do — reproducing TS to 0.00e+0 rather
+/// than leaving a ~1e-14 telescoping residual (plan landmine #3).  `cur_ll` tracks the CAT likelihood:
+/// `new_ll_base`/`cur_ll_base` are the BASE target of h'/h (NOT the CAT resident cur_ll); on accept
+/// `cur_ll = L_CAT(h',z') + indel(h')`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cat_realign_fold(
+    history: &mut History, cur_ll: &mut f64, rs: &mut CatResident, child: &mut MersenneTwister,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base target (realign scored on the base generator; mix trivial for CAT).
+    let base_fac = SubFactor::Folded { q, pi, mix: sub_snap.mix };
+    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    // Kernel logHR — the base realign-arm grouping.  `rewind_hr` = Σ(log_h2−log_h1): one AlignNodes pair
+    // for alignBranch; the DEG+STD / subtree-rewind sum (= the base arm's `log_proposal_ratio`) for the
+    // multi-branch arms.  `proposal_finite` = the forward-density underflow guard.
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + new_ll_base) - cur_ll_base);
+    if !proposal_finite {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Base-only substitution logL for the hook cancellation (SAME bits as new_ll_base's sub component).
+    let l_base_new = log_sub_history(&h_prime, q, pi, table);
+    let l_base_old = log_sub_history(history, q, pi, table);
+    // Born-only repair (mid-move rng: draw_by_weights + G₀ sample_dirichlet per open).
+    let rep = cat_column_changing_repair(history, rs, &h_prime, child, table);
+    let hook_log_hr = (rep.l_cat_new - l_base_new) - (rep.l_cat_old - l_base_old) + rep.repair_ratio + (rep.rev_draws - rep.fwd_draws);
+    // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the SAME full_prior_from_param fold the CAT
+    // reassign/alpha arms use (e_prior[indel, NO bl] + cat_log_prior, then bl via CLI order; task #83).
+    let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
+    let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, history, mode2);
+    let mut patched = rs.clone();
+    patched.z_map = rep.new_z_map.clone();
+    patched.profiles = rep.new_profiles.clone();
+    let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let prior_delta = new_prior - cur_prior;
+    // TS buildAlignProposal fold: logAccept = (logHR + priorDelta) + hookLogHR; accept draw LAST.
+    let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched), indel_factor, table, None);
+        *history = h_prime;
+        *cur_ll = new_cat_ll;
+        rs.z_map = rep.new_z_map;
+        rs.profiles = rep.new_profiles;
+    }
+    (log_accept, accepted)
+}
+
+/// CAT alignBranch (§A2 INC-1): Holmes-Bruno single-branch realign under the CAT `onHistoryProposed` seam.
+/// The realign PROPOSAL (SamplePaths + AlignNodes fwd/rev) uses the BASE generator `q`/`pi` (CAT's resident
+/// generator IS base — the per-column mixture lives in the z-map/profiles, not the folded Q), exactly the
+/// `align_branch_move` proposal, then `cat_realign_fold` fires the repair + assembles the fold.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_branch_move_cat(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut CatResident,
+    ctx: &MoveCtx, mode2: Option<&Mode2State>,
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, table, indel_factor, band_width, .. } = *ctx;
+    const MT_ALIGN_BRANCH: u8 = 5;
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/sub_snap.mix/table).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, sub_snap.mix, table, lambda, mu, r_frag, band_width, child);
+    let (log_hr, accepted) = cat_realign_fold(
+        history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
+    );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
+/// branch-site-ω (F2.12, Yang-Nielsen model A) moving-alignment born-only column repair (§A2 INC-3) — the
+/// engine port of `branchSiteColumnChangingRepair` (branch-site-omega-repair.ts:102,
+/// `\secref{branchsite-moving-align}`).  The FINITE-mixture sibling of [`cat_column_changing_repair`]: 4
+/// FIXED site-classes with an explicit length-4 weight vector `w` — NO CRP, NO `G₀` profile draw (the 4
+/// generators are fixed by the current (ω0,ω2)).  Diffs old/new columns by the lossless coord key
+/// ([`cat_coord_keys`], shared), carries persisting columns' site-classes, seats BORN columns from the
+/// categorical prior predictive `z ~ Cat(w)` (one `draw_by_weights(w)` per born, in `born.sort()` order),
+/// and returns the assigned-class masked branch-site logL of h'/h + the fwd/reverse seat densities + the
+/// repaired class map — WITHOUT the base `ℓ_base` subtraction (the fold recomputes it at the SAME bits so
+/// it cancels in float, plan landmine #3).  `w` is UNCHANGED by a column move (the Dirichlet + Gamma
+/// factors are column-independent); the multinomial allocation `Σ_k n_k log w_k` changes by exactly
+/// `Σ_born log w_{z'} − Σ_destroyed log w_{z}`, which the born-seat `(rev_seat − fwd_seat)` cancels.
+pub(crate) struct BranchSiteRepairOut {
+    pub(crate) new_z_map: FxHashMap<String, usize>, // coord-key → site-class 0..3 over the NEW columns
+    pub(crate) l_bs_new: f64,                       // assigned-class masked branch-site logL of h' under z'
+    pub(crate) l_bs_old: f64,                       // assigned-class masked branch-site logL of h under z
+    pub(crate) fwd_seat: f64,                       // Σ_born log w_{z'} (forward born-seat density)
+    pub(crate) rev_seat: f64,                       // Σ_destroyed log w_{z} (reverse un-birth density)
+}
+
+pub(crate) fn branch_site_column_changing_repair(
+    history: &History, rs: &BranchSiteOmegaResident, h_prime: &History, child: &mut MersenneTwister, table: &ObsTable,
+) -> BranchSiteRepairOut {
+    let w = &rs.weights; // length-4 weights; UNCHANGED by a column-changing move
+    let log_w: Vec<f64> = w.iter().map(|x| x.max(1e-300).dln()).collect(); // TS Util.log(max(x,1e-300))
+    let z = &rs.z_map;
+
+    let old_keys = cat_coord_keys(history, rs.leaf_names.as_ref());
+    let new_keys = cat_coord_keys(h_prime, rs.leaf_names.as_ref());
+    let old_set: FxHashSet<&String> = old_keys.iter().collect();
+    let new_set: FxHashSet<&String> = new_keys.iter().collect();
+
+    // born = new keys not in old (TS `for (h of newKeys) if (!oldKeys.has(h)) born.push(h)` THEN born.sort()).
+    let mut born: Vec<String> = new_keys.iter().filter(|h| !old_set.contains(*h)).cloned().collect();
+    born.sort(); // String lexicographic (= JS born.sort() byte order for the ASCII coord keys)
+
+    // z' over the NEW columns: persisting carry their class; born seat from Cat(w).
+    let mut z_prime: FxHashMap<String, usize> = FxHashMap::default();
+    for h in &new_keys {
+        if old_set.contains(h) {
+            z_prime.insert(h.clone(), *z.get(h).unwrap_or(&0));
+        }
+    }
+    let mut fwd_seat = 0.0f64;
+    for b in &born {
+        let k = draw_by_weights(w, child);
+        z_prime.insert(b.clone(), k);
+        fwd_seat += log_w[k]; // forward born-seat density Σ_born log w_{z'}
+    }
+
+    // reverse born-seat: destroyed (old not in new) would be re-seated from Cat(w) on the reverse move.
+    let mut rev_seat = 0.0f64;
+    for h in &old_keys {
+        if !new_set.contains(h) {
+            rev_seat += log_w[*z.get(h).unwrap_or(&0)]; // Σ_destroyed log w_{z}
+        }
+    }
+
+    // assigned-class masked branch-site substitution logL (TS branchSiteSubLogL; the §A0-validated override).
+    let l_bs_new = branch_site_omega_log_sub_h(
+        h_prime, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2,
+        rs.leaf_names.as_ref(), Some(&z_prime), None, table,
+    );
+    let l_bs_old = branch_site_omega_log_sub_h(
+        history, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2,
+        rs.leaf_names.as_ref(), Some(z), None, table,
+    );
+
+    BranchSiteRepairOut { new_z_map: z_prime, l_bs_new, l_bs_old, fwd_seat, rev_seat }
+}
+
+/// The shared branch-site-ω moving-alignment accept fold (§A2 INC-3) — the branch-site analogue of
+/// [`cat_realign_fold`].  Takes a DECOUPLED realign proposal (`h_prime` + its base-generator densities),
+/// fires the born-only [`branch_site_column_changing_repair`] in the mid-move rng slot, and assembles the
+/// EXACT TS `buildAlignProposal` fold `logAccept = (kernel_log_hr + prior_delta) + hook_log_hr`, accept
+/// draw LAST.  The base substitution logL is computed by BOTH the kernel target (`new_ll_base`) AND the
+/// hook (`l_base_new` via `log_sub_history`) at the SAME bits ⇒ cancels in float EXACTLY as TS's two
+/// equal evaluations do (plan landmine #3, no telescoping residual).  Mutates `history`/`cur_ll`/`rs` on
+/// accept; `cur_ll` tracks the branch-site likelihood (`L_bs(h',z') + indel(h')`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn branch_site_realign_fold(
+    history: &mut History, cur_ll: &mut f64, rs: &mut BranchSiteOmegaResident, child: &mut MersenneTwister,
+    h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+) -> (f64, bool) {
+    // Decoupled base target (realign scored on the BASE generator q/pi = GY94(ω=1); mix trivial for branch-site).
+    let base_fac = SubFactor::Folded { q, pi, mix: sub_snap.mix };
+    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
+    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + new_ll_base) - cur_ll_base);
+    if !proposal_finite {
+        kernel_log_hr = f64::NEG_INFINITY;
+    }
+    // Base-only substitution logL for the hook cancellation (SAME bits as new_ll_base's sub component).
+    let l_base_new = log_sub_history(&h_prime, q, pi, table);
+    let l_base_old = log_sub_history(history, q, pi, table);
+    // Born-only repair (mid-move rng: draw_by_weights per born over the 4 fixed classes; NO G₀).
+    let rep = branch_site_column_changing_repair(history, rs, &h_prime, child, table);
+    let hook_log_hr = (rep.l_bs_new - l_base_new) - (rep.l_bs_old - l_base_old) + (rep.rev_seat - rep.fwd_seat);
+    // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the full_prior_from_param fold the branch-site
+    // reassign/weight/ω arms use (e_prior[indel, NO bl] + branch_site prior, then bl via CLI order; task #83).
+    let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
+    let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, history, mode2);
+    let mut patched = rs.clone();
+    patched.z_map = rep.new_z_map.clone();
+    let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let prior_delta = new_prior - cur_prior;
+    let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched), indel_factor, table, None);
+        *history = h_prime;
+        *cur_ll = new_bs_ll;
+        rs.z_map = rep.new_z_map;
+    }
+    (log_accept, accepted)
+}
+
+/// branch-site-ω alignBranch (§A2 INC-3): Holmes-Bruno single-branch realign under the branch-site
+/// `onHistoryProposed` seam.  The realign PROPOSAL uses the BASE generator `q`/`pi` (= GY94(ω=1), the
+/// decoupled realign scorer), exactly `align_branch_move`/`align_branch_move_cat`, then
+/// `branch_site_realign_fold` fires the repair + assembles the fold.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_branch_move_branchsite(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut BranchSiteOmegaResident,
+    ctx: &MoveCtx, mode2: Option<&Mode2State>,
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, table, indel_factor, band_width, .. } = *ctx;
+    const MT_ALIGN_BRANCH: u8 = 5;
+    // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
+    // INC-O1 item 8: the shared align core — DECOUPLED base generator (q/pi/sub_snap.mix/table).
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            q, pi, sub_snap.mix, table, lambda, mu, r_frag, band_width, child);
+    let (log_hr, accepted) = branch_site_realign_fold(
+        history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
+    );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
+/// The alignNode move (Redelings-Suchard 3-star realign) — port of the runner's
+/// `tryAlignNodeProposal` → `AlignSubtree` on region `{m,a,b,c}` (root `a`, ordered leaves
+/// `[b,c]`).  The peel is exactly one STD + one DEG iter, so it is specialised here (vs the
+/// general AlignSubtree recursion).  `child` is the ALREADY-FORKED move rng.  Child rng flow:
+/// node pick (1) → SamplePaths (3 branches, gap draws) → DEG rewind (AlignNodes SMIDE traceback)
+/// → STD rewind (SplitAndAlign = SampleMidpoint triad+restore THEN AlignNodes) → accept (1).
+/// logHR = Σ(log_h2−log_h1) [rewind] + log_rev − log_fwd [SamplePaths] + Δ full-target.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_node_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    // `q`/`pi` score the TARGET (`new_ll`, current params); `scorer_q`/`scorer_pi` (base `params.sub`)
+    // score the align PROPOSAL density — see the note on `align_branch_move`.  Equal (byte-identical) for
+    // non-sampled / +Γ chains; distinct for a sampled substitution model (GY94 ω / GTR).
+    ctx: &MoveCtx,
+    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
+    // §A2 INC-1b: Some ⇒ a CAT chain — divert the fold to `cat_realign_fold` (the moving-alignment born-only
+    // column repair) at the fold point.  None ⇒ the ordinary base fold runs ⇒ byte-identical.
+    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
+    // §A2 INC-3: Some ⇒ a branch-site-ω moving chain — divert to `branch_site_realign_fold`.
+    bs_arm: Option<&mut BranchSiteOmegaResident>,
+    // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold` (ψ reconcile +
+    // telescoped ordered target).  None ⇒ the ordinary base fold ⇒ byte-identical.
+    md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    const MT_ALIGN_NODE: u8 = 6;
+    // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
+    let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
+        let r = canonical_root(&h.tree);
+        let d = directed_topology(&h.tree, r);
+        let p = postorder(&h.tree, r);
+        build_msa(h, r, &d, &p)
+    };
+    // 1. Pick a degree-3 node m (canonical ascending), 1 child draw.
+    let mut internal: Vec<Node> =
+        get_tree_nodes(&history.tree).into_iter().filter(|&n| degree(n, &history.tree) == 3).collect();
+    if internal.is_empty() {
+        return (MT_ALIGN_NODE, f64::NEG_INFINITY, false);
+    }
+    internal.sort_unstable();
+    let m = internal[((child.random() * internal.len() as f64).floor() as usize).min(internal.len() - 1)];
+    // Neighbours a<b<c.
+    let mut nb: Vec<Node> = Vec::new();
+    for &bk in history.tree.iter() {
+        let (u, v) = parse_branch(bk);
+        if u == m {
+            nb.push(v);
+        } else if v == m {
+            nb.push(u);
+        }
+    }
+    if nb.len() != 3 {
+        return (MT_ALIGN_NODE, f64::NEG_INFINITY, false);
+    }
+    nb.sort_unstable();
+    let (a, bn, cn) = (nb[0], nb[1], nb[2]);
+    // Original sub-branch lengths (captured before any surgery).
+    let l_am = *history.branch_length.get(&make_branch_key(a, m)).unwrap_or(&0.0);
+    let l_mc = *history.branch_length.get(&make_branch_key(cn, m)).unwrap_or(&0.0);
+    // 2. SamplePaths on the 3 region branches (canonical order), root a.
+    let mut subtree = vec![make_branch_key(a, m), make_branch_key(bn, m), make_branch_key(cn, m)];
+    subtree.sort_unstable();
+    let (sampled, log_fwd) = sample_paths(&mut || child.random(), &subtree, a, history, lambda, mu, r_frag, sub.mix.t_indel);
+    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_NODE, f64::NEG_INFINITY, false);
+    }
+    let psi: FxHashMap<BranchKey, Vec<u8>> = sampled.into_iter().collect();
+    let psi_am = psi.get(&make_branch_key(a, m)).cloned().unwrap_or_default(); // a→m
+    let psi_mb = psi.get(&make_branch_key(bn, m)).cloned().unwrap_or_default(); // m→b
+    let psi_mc = psi.get(&make_branch_key(cn, m)).cloned().unwrap_or_default(); // m→c
+    // 3. Record (peel): STD(l=a,m,n=b,x=c) then DEG(a,x=b).  phi_ab = compose(psi_am, psi_mb).
+    let phi_ab = compose_smide_state_paths(&psi_am, &psi_mb);
+    let (h_after_del_mc, hx_c, _l_mc2) = delete_branch(history, m, cn); // remove (m,c)
+    let history_ln = merge_branches(a, m, bn, &h_after_del_mc); // (a,m)+(m,b) → (a,b)
+    let (history_flat, hx_b, l_ab) = delete_branch(&history_ln, a, bn); // a-side + b-side
+    // 4a. Rewind DEG (x=b, m'=a): AlignNodes(a, b) on the flat history.
+    // §X1 DEG band center: fwd = the OLD (a,b) composed path; rev = the just-sampled fwd path.
+    let g_deg_fwd = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_ab)) } else { None };
+    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, g_deg_fwd.as_deref(), band_width, None, None, &mut || child.random());
+    let g_deg_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_ab_new)) } else { None };
+    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, prop_table, g_deg_rev.as_deref(), band_width, None, None);
+    let history_prime1 = add_branch(a, bn, &history_flat, &hx_b, l_ab, state_path_to_pair_align(&phi_ab_new));
+    // 4b. Rewind STD (x=c, l=a,m,n=b): SplitAndAlign inserts m on (a,b), attaches c.  Proposal density
+    // over the BASE generator (scorer_q); target (new_ll) over the current q.
+    // §X1 STD band: relay_k None (rewindIterStd's legacy bl pick); fwd guide_msa = BuildMSA(original
+    // history), rev guide_msa = BuildMSA(h_mx) [the fwd-realigned history] — TS's per-direction guideMSA.
+    let g_std_fwd = if band_width.is_finite() { bmsa(history) } else { Vec::new() };
+    let (_phi_am_new, _phi_mb_new, _phi_mc_new, h_mx, log_h1_std, _, _) =
+        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, None, prop_table, None, &g_std_fwd, band_width, &[], None, &mut None);
+    let g_std_rev = if band_width.is_finite() { bmsa(&h_mx) } else { Vec::new() };
+    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, prop_table, None, &g_std_rev, band_width, &[], None, &mut None);
+    // 5. Reverse SamplePaths density on the rebuilt history, using the post-rebuild paths.
+    let post_rebuild: Vec<(BranchKey, Vec<u8>)> = vec![
+        (make_branch_key(a, m), _phi_am_new),
+        (make_branch_key(bn, m), _phi_mb_new),
+        (make_branch_key(cn, m), _phi_mc_new),
+    ];
+    let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag, sub.mix.t_indel);
+    let new_ll = match branch_omega { // CO-2: per-branch ω TARGET (None ⇒ plain Folded base fold)
+        Some(bo_rs) => engine_likelihood(&h_mx, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
+        None => engine_likelihood(&h_mx, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
+    };
+    let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
+    // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio,
+    // the DEG+STD rewind Hastings; underflow guard = the same three-density finiteness check).
+    if let Some(rs) = cat_arm {
+        let (hr, acc) = cat_realign_fold(
+            history, cur_ll, rs, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
+    // §A2 INC-3: a branch-site-ω moving chain diverts to the finite-mixture born-only repair fold.
+    if let Some(rs) = bs_arm {
+        let (hr, acc) = branch_site_realign_fold(
+            history, cur_ll, rs, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
+    // CO-3: a summed-out chain diverts to the anc-reconcile fold (same rewind_hr + densities as MixDom).
+    if let Some(so) = so_arm {
+        let (hr, acc) = summed_out_realign_fold(
+            history, cur_ll, so, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
+    // §A2 INC-2: a MixDom chain diverts to the ψ-reconcile + telescoped ordered-target fold.  rewind_hr =
+    // log_proposal_ratio (the DEG+STD rewind Hastings); the underflow guard = the same three-density check.
+    if let Some(md) = md_arm {
+        let (hr, acc) = mixdom_realign_fold(
+            history, cur_ll, md, child, h_mx, log_proposal_ratio,
+            log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_NODE, hr, acc);
+    }
+    // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move): TS assembles
+    // `logProposalRatio + (((logRev − logFwd) + logTargetPrime) − logTargetHistory)`.
+    let mut log_hr = log_proposal_ratio + (((log_rev - log_fwd) + new_ll) - *cur_ll);
+    // Forward-underflow guard (AlignSubtree): reject if any forward density is non-finite.
+    if !log_h1_deg.is_finite() || !log_h1_std.is_finite() || !log_fwd.is_finite() {
+        log_hr = f64::NEG_INFINITY;
+    }
+    // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  Non-zero
+    // when a bl-prior sees alignNode's ~1-ULP branch-length perturbation; no-op otherwise.
+    log_hr += realign_prior_delta(&h_mx, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
+    let accept_draw = child.random().dln();
+    // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_mx, &caps);
+    if accepted {
+        *history = h_mx;
+        *cur_ll = new_ll;
+    }
+    (MT_ALIGN_NODE, log_hr, accepted)
+}
+
+/// BOT sentinel for a DEG split entry's `l`/`n` (ts BOT).
+pub(crate) const AS_BOT: Node = u32::MAX;
+
+/// One recorded peel split (ts `AlignSubtreeSplitEntry`): STD carries `(l,m,n,x)`, DEG carries
+/// `(l=BOT, m, n=BOT, x)`.  `history_0` = the history AT the split; `history_x` = the peeled x-side.
+pub(crate) struct AsSplit {
+    pub(crate) l: Node,
+    pub(crate) m: Node,
+    pub(crate) n: Node,
+    pub(crate) x: Node,
+    pub(crate) history_0: History,
+    pub(crate) history_x: History,
+    pub(crate) l_lm: f64,
+    pub(crate) l_mx: f64,
+    // §X1 DEG band center: the (m,x) pairwise captured at delete time (TS DeleteBranch's a_mx), used as the
+    // DEG-rewind forward guide.  Unused by STD iters + at Infinity.
+    pub(crate) a_mx: Vec<[usize; 2]>,
+}
+
+/// Port of `ts/mcmc.ts AlignSubtreeRecordSplits` (general N-iter peel): pop each ordered leaf `x`,
+/// find its parent `m` (rooted at `root`) + in-region siblings; |sibs|=1 ⇒ STD (MergeBranches
+/// `(l,m)+(m,n)→(l,n)`, compose the two sampled paths into `phi_ln`); |sibs|=0 ⇒ DEG (m dangles).
+/// Mutates `sampled` (adds merged `(l,n)` paths).  Returns `(splits, historyFlat)`.
+pub(crate) fn align_subtree_record_splits(
+    region: &FxHashSet<Node>, mut ordered_leaves: Vec<Node>, root: Node, history: &History,
+    sampled: &mut FxHashMap<BranchKey, Vec<u8>>,
+) -> (Vec<AsSplit>, History) {
+    let mut splits = Vec::new();
+    let mut cur = history.clone();
+    while let Some(x) = ordered_leaves.pop() {
+        let dir = directed_topology(&cur.tree, root);
+        let m = match dir.parent.get(&x) {
+            Some(&p) => p,
+            None => return (splits, cur), // Parent(x) null — malformed; bail
+        };
+        let sibs: Vec<Node> = dir
+            .children
+            .get(&m)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&c| c != x && region.contains(&c))
+            .collect();
+        let a_mx = oriented_pairs(&cur, make_branch_key(m, x), m); // §X1 DEG band center (pre-delete m→x)
+        let (h_post_del, hx, l_mx) = delete_branch(&cur, m, x);
+        if sibs.len() == 1 {
+            let n = sibs[0];
+            let l = match dir.parent.get(&m) {
+                Some(&p) => p,
+                None => return (splits, cur),
+            };
+            let llm = *cur.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
+            let history_ln = merge_branches(l, m, n, &h_post_del);
+            let phi_lm = sampled.get(&make_branch_key(l, m)).cloned().unwrap_or_default();
+            let phi_mn = sampled.get(&make_branch_key(m, n)).cloned().unwrap_or_default();
+            let phi_ln = compose_smide_state_paths(&phi_lm, &phi_mn);
+            sampled.insert(make_branch_key(l, n), phi_ln);
+            splits.push(AsSplit { l, m, n, x, history_0: cur.clone(), history_x: hx, l_lm: llm, l_mx, a_mx });
+            cur = history_ln;
+        } else if sibs.is_empty() {
+            splits.push(AsSplit { l: AS_BOT, m, n: AS_BOT, x, history_0: cur.clone(), history_x: hx, l_lm: 0.0, l_mx, a_mx });
+            cur = h_post_del;
+        } else {
+            return (splits, cur); // non-peripheral root — unsupported (SampleSubtree never does this)
+        }
+    }
+    (splits, cur)
+}
+
+/// Port of `ts/mcmc.ts AlignSubtreeRewindSplits` (general): replay `splits` in reverse — STD drives
+/// `split_and_align` (fwd) + `log_split_and_align_prob` (rev, from `history_0`); DEG drives
+/// `align_nodes` (fwd, on the accumulating `history_prime`) + `log_align_nodes_prob` (rev, from
+/// DeleteBranch of `history_0`).  Returns `(history_prime, logProposalRatio, sumLog_h1, postRebuild)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_subtree_rewind_splits(
+    splits: &[AsSplit], history_flat: History, sampled: &FxHashMap<BranchKey, Vec<u8>>, _root: Node,
+    // `q`/`pi` here score the align PROPOSAL density — so the caller passes the BASE `scorer_q`/`scorer_pi`
+    // (= TS `params.sub`), NOT the resident/current generator.  See the note on `align_branch_move`.
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, child: &mut MersenneTwister, table: &ObsTable,
+    // §X1: the SHARED fwd guide MSA = BuildMSA(move-input history) [TS AlignSubtree's guideMSA, used for
+    // every STD fwd iter], + band_width (Infinity ⇒ full ⇒ byte-identical; empty guide_msa_shared then).
+    guide_msa_shared: &[Vec<(Node, usize)>],
+    band_width: f64,
+    // §X3: the local-envelope 2-anchor COLUMNS drawn ONCE in align_subtree_move (SAME box across all iters,
+    // like TS's single `envcoords`).  `Some` ⇒ per-frame STD box (via split_and_align) + frame-independent DEG
+    // box (GetPairwiseEnvelopeCoordinates).  `None` ⇒ §X2/§X1 (byte-identical).
+    box_cols: Option<&[Vec<(Node, usize)>; 2]>,
+) -> (History, f64, f64, FxHashMap<BranchKey, Vec<u8>>) {
+    // §X1 per-iter guide-MSA builder (canonical root): rev STD uses BuildMSA(h_mx) per TS.  Also built when
+    // the §X3 box is present (its band-centre guide needs it even at band_width=Infinity).
+    let want_guide = band_width.is_finite() || box_cols.is_some();
+    let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
+        let r = canonical_root(&h.tree);
+        let d = directed_topology(&h.tree, r);
+        let p = postorder(&h.tree, r);
+        build_msa(h, r, &d, &p)
+    };
+    let mut history_prime = history_flat;
+    let mut post_rebuild: FxHashMap<BranchKey, Vec<u8>> = sampled.clone();
+    let mut log_hr = 0.0f64;
+    let mut sum_log_h1 = 0.0f64;
+    for split in splits.iter().rev() {
+        if split.n != AS_BOT {
+            // STD
+            let phi_ln_acc = post_rebuild.get(&make_branch_key(split.l, split.n)).cloned().unwrap_or_default();
+            let (phi_lm, phi_mn, phi_mx, h_mx, log_h1, _, _) = split_and_align(
+                &mut || child.random(), split.l, split.m, split.n, split.x, &history_prime, &split.history_x,
+                &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag, mix, false, None, table,
+                None, guide_msa_shared, band_width, &[], box_cols, // §X1 STD fwd + §X2 no pins + §X3 box (alignSubtree ∉ reattach-family)
+                &mut None, // INC-O2d: fresh cache per split (alignSubtree re-splits different trees ⇒ MUST NOT share)
+            );
+            let psi_lm = sampled.get(&make_branch_key(split.l, split.m)).cloned().unwrap_or_default();
+            let psi_mn = sampled.get(&make_branch_key(split.m, split.n)).cloned().unwrap_or_default();
+            let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
+            let g_std_rev = if want_guide { bmsa(&h_mx) } else { Vec::new() }; // §X1 rev: BuildMSA(h_mx) (+§X3)
+            let (log_h2, _, _) = log_split_and_align_prob(
+                split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag, mix, false, table,
+                None, &g_std_rev, band_width, &[], box_cols, &mut None, // INC-O2d: fresh cache per split
+            );
+            log_hr += log_h2 - log_h1;
+            sum_log_h1 += log_h1;
+            post_rebuild.insert(make_branch_key(split.l, split.m), phi_lm);
+            post_rebuild.insert(make_branch_key(split.m, split.n), phi_mn);
+            post_rebuild.insert(make_branch_key(split.m, split.x), phi_mx);
+            history_prime = h_mx;
+        } else {
+            // DEG
+            let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
+            // §X3 DEG box: frame-INDEPENDENT GetPairwiseEnvelopeCoordinates(m, x, box_cols) — reads the anchor
+            // columns' m,x positions DIRECTLY (+1 bridges to the DP match cell), the SAME box fwd + rev
+            // (ts/mcmc.ts rewindIterDeg L2124 / history.ts GetPairwiseEnvelopeCoordinates L1098-1118).  A
+            // column missing m or x ⇒ None (fall through to §X1/full), matching TS's `.get()`→undefined→null.
+            let box_deg: Option<[usize; 4]> = box_cols.and_then(|[a1, a2]| {
+                let resolve = |a: &Vec<(Node, usize)>| -> Option<[usize; 2]> {
+                    Some([col_get(a, split.m)? + 1, col_get(a, split.x)? + 1])
+                };
+                match (resolve(a1), resolve(a2)) {
+                    (Some(c1), Some(c2)) => Some([c1[0], c1[1], c2[0], c2[1]]),
+                    _ => None,
+                }
+            });
+            // §X1 DEG band center: fwd = the stored a_mx (pre-delete m→x); rev = the just-sampled fwd path.
+            // Built when banding OR when the §X3 box is present (MPSP guide needs it at Infinity).
+            let g_deg_fwd = if want_guide { Some(split.a_mx.clone()) } else { None };
+            let (phi_mx, log_h1, _) = align_nodes(
+                &history_prime, split.m, &split.history_x, split.x, split.l_mx, q, pi, lambda, mu, r_frag, mix,
+                None, table, g_deg_fwd.as_deref(), band_width, None, box_deg, &mut || child.random(),
+            );
+            let (hm0, hx0, _) = delete_branch(&split.history_0, split.m, split.x);
+            let g_deg_rev = if want_guide { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag, mix, None, table, g_deg_rev.as_deref(), band_width, None, box_deg);
+            log_hr += log_h2 - log_h1;
+            sum_log_h1 += log_h1;
+            let a_mx = state_path_to_pair_align(&phi_mx);
+            post_rebuild.insert(make_branch_key(split.m, split.x), phi_mx);
+            history_prime = add_branch(split.m, split.x, &history_prime, &split.history_x, split.l_mx, a_mx);
+        }
+    }
+    (history_prime, log_hr, sum_log_h1, post_rebuild)
+}
+
+/// §X3 port of `ts/envelope.ts admissibleColumns`: the MSA columns assigning a coordinate to EVERY node in
+/// `nodeset` (the fully-aligned columns), in BuildMSA (canonical, task #12) column order — so the uniform
+/// 2-anchor pair draw indexes the SAME columns here as in the TS reference.
+pub(crate) fn admissible_columns<'a>(msa: &'a [Vec<(Node, usize)>], nodeset: &FxHashSet<Node>) -> Vec<&'a Vec<(Node, usize)>> {
+    msa.iter()
+        .filter(|col| nodeset.iter().all(|&n| col_get(col.as_slice(), n).is_some()))
+        .collect()
+}
+
+/// §X3 port of `ts/envelope.ts uniformAdmissibleLogEnvCoordsProposalProb`: the log density of the uniform
+/// env-coord proposal.  `env_coords = None` (ε) ⇒ `0` iff `N<2` (the proposer's forced fallback) else `−∞`;
+/// `Some` ⇒ `−∞` iff `N<2` else `−ln(N(N−1)/2)` — the `ln` via det-math (`.dln()` = TS `Util.log`, same libm).
+pub(crate) fn uniform_admissible_log_env_coords_prob(msa: &[Vec<(Node, usize)>], nodeset: &FxHashSet<Node>, env_coords: Option<&[Vec<(Node, usize)>; 2]>) -> f64 {
+    let n = admissible_columns(msa, nodeset).len();
+    match env_coords {
+        None => if n < 2 { 0.0 } else { NEG_INF },
+        Some(_) => if n < 2 { NEG_INF } else { -(((n * (n - 1) / 2) as f64).dln()) },
+    }
+}
+
+/// The alignSubtree move (random-subtree realign) — port of the runner's `tryAlignSubtreeProposal`
+/// → `AlignSubtree` (general).  SampleSubtree → SamplePaths(region) → the N-iter peel/rewind → the
+/// augmented-MH logHR.  `child` = the forked move rng.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_subtree_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, expansion_prob: f64,
+    // `q`/`pi` score the TARGET (`new_ll`); `scorer_q`/`scorer_pi` (base `params.sub`) score the align
+    // PROPOSAL density (the rewind) — see the note on `align_branch_move`.  Equal for non-sampled / +Γ.
+    // alignSubtree CAN perturb a branch length by ~1 ULP in the rebuilt history ⇒ `realign_prior_delta`
+    // folds the full `priorLogProb(h')−priorLogProb(h)` TS's buildAlignProposal adds (no-op without a prior).
+    ctx: &MoveCtx,
+    local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
+    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
+    // §A2 INC-1b: Some ⇒ a CAT chain — divert to `cat_realign_fold`.  None ⇒ base fold ⇒ byte-identical.
+    cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
+    // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
+    md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    const MT_ALIGN_SUBTREE: u8 = 7;
+    let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
+    if leaves.len() < 2 {
+        return (MT_ALIGN_SUBTREE, f64::NEG_INFINITY, false);
+    }
+    let filtered: Vec<Node> = leaves.iter().copied().filter(|&l| l != root).collect();
+    if filtered.len() < 2 {
+        return (MT_ALIGN_SUBTREE, f64::NEG_INFINITY, false);
+    }
+    let mut region: FxHashSet<Node> = FxHashSet::default();
+    for &bk in &subtree {
+        let (u, v) = parse_branch(bk);
+        region.insert(u);
+        region.insert(v);
+    }
+    region.insert(root);
+    // SamplePaths over the region branches (canonical order), root.
+    let mut subtree_sorted = subtree.clone();
+    subtree_sorted.sort_unstable();
+    let (sampled_vec, log_fwd) = sample_paths(&mut || child.random(), &subtree_sorted, root, history, lambda, mu, r_frag, sub.mix.t_indel);
+    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled_vec.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_SUBTREE, f64::NEG_INFINITY, false);
+    }
+    let mut sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
+    // §X1/§X3 shared fwd guide MSA = BuildMSA(move-input history) [TS AlignSubtree's guideMSA].  Built when
+    // banding OR under --local-envelope (the env-coord draw + the box's band-centre/MPSP guide need it); empty
+    // otherwise ⇒ byte-identical.  BEFORE the §X3 draw + RecordSplits, matching ts/mcmc.ts:2358.
+    let guide_msa_shared: Vec<Vec<(Node, usize)>> = if band_width.is_finite() || local_envelope {
+        let r = canonical_root(&history.tree);
+        let d = directed_topology(&history.tree, r);
+        let p = postorder(&history.tree, r);
+        build_msa(history, r, &d, &p)
+    } else {
+        Vec::new()
+    };
+    // §X3 env-coord draw (ts/mcmc.ts:2361 uniformAdmissibleProposeEnvCoords): AFTER SamplePaths + the
+    // over-length guard, BEFORE RecordSplits.  CONDITIONAL rng consumption — ONE child.random() iff ≥2
+    // admissible columns (every nodesToRealign=`region` node present), else ZERO draws (TS returns null
+    // before any rng()).  The admissible list is in BuildMSA (canonical, task #12) column order ⇒ the uniform
+    // pair index selects the same columns as TS.  k = ⌊u·N(N−1)/2⌋ → the (i<j) pair via the linear→triangular
+    // unrank loop.
+    let box_cols: Option<[Vec<(Node, usize)>; 2]> = if local_envelope {
+        let adm = admissible_columns(&guide_msa_shared, &region);
+        let n = adm.len();
+        if n < 2 {
+            None
+        } else {
+            let total = (n * (n - 1) / 2) as f64;
+            let k = (child.random() * total).floor() as usize;
+            let mut i = 0usize;
+            let mut remaining = k;
+            while remaining >= n - 1 - i {
+                remaining -= n - 1 - i;
+                i += 1;
+            }
+            let j = i + 1 + remaining;
+            Some([adm[i].clone(), adm[j].clone()])
+        }
+    } else {
+        None
+    };
+    let (splits, history_flat) = align_subtree_record_splits(&region, filtered, root, history, &mut sampled);
+    let (history_prime, log_proposal_ratio, sum_log_h1, post_rebuild) =
+        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, child, prop_table, &guide_msa_shared, band_width, box_cols.as_ref());
+    // Reverse SamplePaths density on the rebuilt history for the region branches.
+    let post_vec: Vec<(BranchKey, Vec<u8>)> =
+        subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
+    let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag, sub.mix.t_indel);
+    let new_ll = match branch_omega { // CO-2: per-branch ω TARGET (None ⇒ plain Folded base fold)
+        Some(bo_rs) => engine_likelihood(&history_prime, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
+        None => engine_likelihood(&history_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
+    };
+    // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio).
+    // CAT + local-envelope is DEFERRED-BY-NAME (the §X3 env-coord Hastings is not folded into cat_realign_fold);
+    // the CAT CLI default + the §A2-CAT-NS gate use the full envelope.
+    if let Some(rs) = cat_arm {
+        assert!(!local_envelope, "engine: CAT alignSubtree + --local-envelope is deferred-by-name (use the full envelope)");
+        let (hr, acc) = cat_realign_fold(
+            history, cur_ll, rs, child, history_prime, log_proposal_ratio,
+            sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_SUBTREE, hr, acc);
+    }
+    // CO-3: a summed-out chain diverts to the anc-reconcile fold.  rewind_hr = log_proposal_ratio + the §X3
+    // env-coord Hastings (folded FIRST, same as the MixDom/base arms below — bit-load-bearing add order).
+    if let Some(so) = so_arm {
+        let mut rewind_hr = log_proposal_ratio;
+        if local_envelope {
+            let log_env_fwd = uniform_admissible_log_env_coords_prob(&guide_msa_shared, &region, box_cols.as_ref());
+            let msa_prime = {
+                let r = canonical_root(&history_prime.tree);
+                let d = directed_topology(&history_prime.tree, r);
+                let p = postorder(&history_prime.tree, r);
+                build_msa(&history_prime, r, &d, &p)
+            };
+            let log_env_rev = uniform_admissible_log_env_coords_prob(&msa_prime, &region, box_cols.as_ref());
+            rewind_hr += log_env_rev - log_env_fwd;
+        }
+        let (hr, acc) = summed_out_realign_fold(
+            history, cur_ll, so, child, history_prime, rewind_hr,
+            sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_SUBTREE, hr, acc);
+    }
+    // §A2 INC-2: a MixDom chain diverts to the ψ-reconcile + telescoped ordered-target fold.  rewind_hr =
+    // log_proposal_ratio + the §X3 env-coord Hastings (folded FIRST, BEFORE the target term, exactly as the
+    // base arm below — the add order is bit-load-bearing; inert when !local_envelope).  underflow = sum_log_h1.
+    if let Some(md) = md_arm {
+        let mut rewind_hr = log_proposal_ratio;
+        if local_envelope {
+            let log_env_fwd = uniform_admissible_log_env_coords_prob(&guide_msa_shared, &region, box_cols.as_ref());
+            let msa_prime = {
+                let r = canonical_root(&history_prime.tree);
+                let d = directed_topology(&history_prime.tree, r);
+                let p = postorder(&history_prime.tree, r);
+                build_msa(&history_prime, r, &d, &p)
+            };
+            let log_env_rev = uniform_admissible_log_env_coords_prob(&msa_prime, &region, box_cols.as_ref());
+            rewind_hr += log_env_rev - log_env_fwd;
+        }
+        let (hr, acc) = mixdom_realign_fold(
+            history, cur_ll, md, child, history_prime, rewind_hr,
+            sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+        );
+        return (MT_ALIGN_SUBTREE, hr, acc);
+    }
+    // logHR ASSOCIATION matched to TS AlignSubtree EXACTLY (the add ORDER is bit-load-bearing — IEEE addition
+    // is non-associative).  TS: `logHR = logProposalRatio` (ts/mcmc.ts:2372); then `+= (envRev − envFwd)`
+    // (L2377, BEFORE the target); then `+= (rev − fwd) + (targetPrime − target)` (L2398).  So the env-coord
+    // Hastings MUST fold into `log_proposal_ratio` BEFORE the SamplePaths+target term, or `E ≠ 0` iters (when
+    // the admissible-column count over the region differs between the guide MSA and h') diverge by ~1 ULP.
+    let mut log_hr = log_proposal_ratio;
+    // §X3 env-coord proposal Hastings: `+ (log q(env|h') − log q(env|h))`.  Reverse density on
+    // BuildMSA(history_prime); forward on the move-input guideMSA.  Inert when !local_envelope.
+    if local_envelope {
+        let log_env_fwd = uniform_admissible_log_env_coords_prob(&guide_msa_shared, &region, box_cols.as_ref());
+        let msa_prime = {
+            let r = canonical_root(&history_prime.tree);
+            let d = directed_topology(&history_prime.tree, r);
+            let p = postorder(&history_prime.tree, r);
+            build_msa(&history_prime, r, &d, &p)
+        };
+        let log_env_rev = uniform_admissible_log_env_coords_prob(&msa_prime, &region, box_cols.as_ref());
+        log_hr += log_env_rev - log_env_fwd;
+    }
+    log_hr += ((log_rev - log_fwd) + new_ll) - *cur_ll;
+    if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
+        log_hr = f64::NEG_INFINITY;
+    }
+    // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  Non-zero
+    // when a bl-prior sees alignSubtree's ~1-ULP branch-length perturbation; no-op otherwise.
+    log_hr += realign_prior_delta(&history_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
+    let accept_draw = child.random().dln();
+    // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
+    let accepted = accept_draw < log_hr && respects_length_cap(&history_prime, &caps);
+    if accepted {
+        *history = history_prime;
+        *cur_ll = new_ll;
+    }
+    (MT_ALIGN_SUBTREE, log_hr, accepted)
+}

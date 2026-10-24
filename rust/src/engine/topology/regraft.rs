@@ -1,0 +1,722 @@
+//! Minimal-envelope pins, the reattach weight, and the prune-graft(-align) forward breakdowns.
+//!
+//! Split out of the former monolithic `engine.rs` (pure code motion).
+
+#[allow(unused_imports)]
+use crate::engine::*;
+
+/// Transpose a pairwise (swap the two coordinates) — `ts/pairalign.ts PairwiseAlignment.transpose`.
+pub(crate) fn transpose_pairs(pairs: &[[usize; 2]]) -> Vec<[usize; 2]> {
+    pairs.iter().map(|&[a, b]| [b, a]).collect()
+}
+
+// ===== §X2 minimalRealignEnvelope (F2.10 pin machinery) =====
+
+/// `true` iff MSA column `col` contains node `node`.
+#[inline]
+pub(crate) fn col_has(col: &[(Node, usize)], node: Node) -> bool {
+    col.iter().any(|&(nn, _)| nn == node)
+}
+/// Node `node`'s residue position in MSA column `col`, if present.
+#[inline]
+pub(crate) fn col_get(col: &[(Node, usize)], node: Node) -> Option<usize> {
+    col.iter().find(|&&(nn, _)| nn == node).map(|&(_, p)| p)
+}
+
+/// Port of `ts/msa.ts AlignedPos` (L87-94): the residue position of node `n` in the MSA column where node
+/// `m` sits at position `i_m`; `None` if no column has both with `m` at `i_m`.  The relay proxy used by
+/// MakePairGuide's minimal-pins resolution to map a relay endpoint's residue to the fresh midpoint `m`.
+pub(crate) fn aligned_pos(msa: &[Vec<(Node, usize)>], m: Node, n: Node, i_m: usize) -> Option<usize> {
+    for col in msa {
+        if col_get(col, m) == Some(i_m) {
+            if let Some(pn) = col_get(col, n) {
+                return Some(pn);
+            }
+        }
+    }
+    None
+}
+
+/// Port of `ts/mcmc-runner.ts crossTopologyPersistentPinColumns` (L213-257): the ORDERED set of invariant
+/// anchor MSA columns pinned by the F2.10 minimal-realign envelope, from the base `history` + the invariant
+/// attachment `{i,j,k,l,n,x}`.  A column is PINNABLE iff it contains ALL of `{j, x, e, i, k}` (e = the fwd
+/// relay = `near_far_endpoints(x,l,n).0`) — conservative so it re-resolves in BOTH the fwd frame (relay e)
+/// and the rev frame (relay ∈ {i,k}).  `flank_erode > 0` releases a pinnable column if a non-persistent
+/// column lies within ±N (the discriminating-pin erosion).  Returns the kept columns sorted ascending by
+/// x's position, or empty (⇒ the caller falls back to full/banded ⇒ byte-identical) when none survive.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cross_topology_persistent_pin_columns(
+    history: &History, i: Node, j: Node, k: Node, l: Node, n: Node, x: Node, flank_erode: usize,
+) -> Vec<Vec<(Node, usize)>> {
+    let e = near_far_endpoints(&history.tree, x, l, n).0;
+    let root = canonical_root(&history.tree);
+    let dir = directed_topology(&history.tree, root);
+    let post = postorder(&history.tree, root);
+    let msa = build_msa(history, root, &dir, &post);
+    // nonPin[p] = NOT (all five of {j,x,e,i,k} present in column p).
+    let non_pin: Vec<bool> = msa
+        .iter()
+        .map(|col| !(col_has(col, j) && col_has(col, x) && col_has(col, e) && col_has(col, i) && col_has(col, k)))
+        .collect();
+    if non_pin.iter().all(|&np| np) {
+        return Vec::new(); // pinnableCount == 0
+    }
+    let len = msa.len();
+    let mut kept: Vec<Vec<(Node, usize)>> = Vec::new();
+    for (p, col) in msa.iter().enumerate() {
+        if non_pin[p] {
+            continue;
+        }
+        // Flank erosion: release a pinnable column if a NON-persistent column is within ±N.
+        let near_disturbed = if flank_erode > 0 {
+            let lo = p.saturating_sub(flank_erode);
+            let hi = (p + flank_erode).min(len - 1);
+            (lo..=hi).any(|q| non_pin[q])
+        } else {
+            false
+        };
+        if !near_disturbed {
+            kept.push(col.clone());
+        }
+    }
+    // Sort ascending by x's residue position (ts:255).
+    kept.sort_by_key(|col| col_get(col, x).unwrap_or(usize::MAX));
+    kept
+}
+
+/// The pruneGraft(-align) forward breakdown — the pruneGraft-relevant subset of
+/// `ts/mcmc.ts PGAForwardBreakdown` (the w_z realign fields are computed by the reattach-align
+/// path, not this non-realigning move).  `srcLiftSum`/`destLiftSum` = the two SamplePaths
+/// densities; the two align densities are 0 for non-realigning pruneGraft.
+pub(crate) struct PgaBreakdown {
+    pub(crate) h_prime: History,
+    pub(crate) log_prob_sampled_paths: f64,       // raw forward SamplePaths density (srcLiftSum before L_jx strip)
+    pub(crate) log_prob_sampled_paths_prime: f64, // raw reverse SamplePaths density (destLiftSum before L_mx strip)
+    pub(crate) log_prob_mid_fwd: f64,             // logProbSplit / logProbMidFwd
+    pub(crate) log_prob_mid_rev: f64,             // log_h2 / logProbMidRev
+    pub(crate) log_lh_prime: f64,
+    pub(crate) log_lh_history: f64,
+    pub(crate) valid: bool,
+    pub(crate) len_ln: f64,
+    pub(crate) len_ik: f64,
+    // w_z augmented-target weight fields (ts PGAForwardBreakdown).  For non-realigning pruneGraft the
+    // align densities are 0 and the lift sums ARE the raw SamplePaths densities (no pendant lift to
+    // strip, since PG's tempTree/tempTreePrime omit (j,x)/(m,x)).  For realigning reattachMtm they
+    // carry the pendant AlignNodes densities + the pendant-lift-stripped sums.
+    pub(crate) log_prob_align_fwd: f64, // logProbAlignFwd (0 for PG)
+    pub(crate) log_prob_align_rev: f64, // logProbAlignRev (0 for PG)
+    pub(crate) dest_lift_sum: f64,      // destLiftSum = logProbSampledPathsPrime − L_mx  (= logProbSampledPathsPrime for PG)
+    pub(crate) src_lift_sum: f64,       // srcLiftSum  = logProbSampledPaths      − L_jx  (= logProbSampledPaths for PG)
+}
+
+/// Port of `ts/mcmc-runner.ts reattachWeight`: the coordinate-blind per-candidate MTM weight (fwd W
+/// + home W̃) shared by pruneGraft (PG, align=0) and reattachMtm (PGA, w_z).  `prior_prime`/
+/// `prior_hist` are the branch-length/tree prior at h′/h.  Returns `(logW, logWHome)`, `−∞` if invalid.
+pub(crate) fn reattach_weight(
+    bd: &PgaBreakdown, prior_prime: f64, prior_hist: f64, log_q: f64, log_q_tilde: f64,
+) -> (f64, f64) {
+    if !bd.valid {
+        return (NEG_INF, NEG_INF);
+    }
+    let w = (bd.log_lh_prime - bd.log_prob_align_fwd) + prior_prime + bd.dest_lift_sum
+        - bd.log_prob_mid_fwd - log_q;
+    let w_home = (bd.log_lh_history - bd.log_prob_align_rev) + prior_hist + bd.src_lift_sum
+        - bd.log_prob_mid_rev - log_q_tilde;
+    (
+        if w.is_finite() { w } else { NEG_INF },
+        if w_home.is_finite() { w_home } else { NEG_INF },
+    )
+}
+
+/// Port of `ts/mcmc.ts pruneGraftForward` (\algoref{prunegraft}) — the NON-realigning SPR forward
+/// construction + the two target likelihoods.  Draws SamplePaths over `{(i,j),(j,k),(l,n)}` (rooted
+/// `i`, INSERTION order — rng-budget-critical) then SampleMidpoint on `(l,m=j,n)`; the pendant `x`
+/// carries its homology through `j→l→m` (`a_mx = ((a_jl∘a_lm)^T)∘a_jx`).  Reverse density: the
+/// merged `(i,k)` path `= compose(i→j, j→k)`, oriented anc→desc per root `l` (transpose when `k`
+/// is the ancestor).  `logTarget = logSub + logIndel` (no prior — the runner adds that).
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prune_graft_forward(
+    rng: &mut MersenneTwister,
+    i: Node, j: Node, x: Node, l: Node, n: Node,
+    history: &History, l_lm: f64, l_mx: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg, table: &ObsTable,
+    indel_factor: &IndelFactor,
+    trait_ref: Option<&TraitModel>,
+) -> PgaBreakdown {
+    let m = j;
+    // k = j's neighbour other than i and x (binary tree ⇒ unique; = Children(j,tree,i).find(≠x)).
+    // propose_attachment_point guarantees j has 3 neighbours {i,x,k}, so this is unreachable for the
+    // ported move; on malformed input (TS `Children(...).find` → undefined → throws → runner rejects)
+    // return an invalid breakdown gracefully (move rejects; NO wasm abort) rather than panicking.
+    let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
+        Some(&k) => k,
+        None => {
+            return PgaBreakdown {
+                h_prime: history.clone(),
+                log_prob_sampled_paths: NEG_INF,
+                log_prob_sampled_paths_prime: NEG_INF,
+                log_prob_mid_fwd: NEG_INF,
+                log_prob_mid_rev: NEG_INF,
+                log_lh_prime: f64::NAN,
+                log_lh_history: f64::NAN,
+                valid: false,
+                len_ln: f64::NAN,
+                len_ik: f64::NAN,
+                log_prob_align_fwd: 0.0,
+                log_prob_align_rev: 0.0,
+                dest_lift_sum: NEG_INF,
+                src_lift_sum: NEG_INF,
+            };
+        }
+    };
+
+    // BuildMSA → the transitive j→l homology a_jl.
+    let root = canonical_root(&history.tree);
+    let dir0 = directed_topology(&history.tree, root);
+    let post0 = postorder(&history.tree, root);
+    let msa = build_msa(history, root, &dir0, &post0);
+    let a_jl = get_pair(&msa, j, l);
+
+    // SamplePaths over {(i,j),(j,k),(l,n)} rooted at i (Set-INSERTION order).
+    let temp_tree = [
+        make_branch_key(i, j),
+        make_branch_key(j, k),
+        make_branch_key(l, n),
+    ];
+    let (sampled_vec, log_prob_sampled_paths) =
+        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag, mix.t_indel);
+    let sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
+
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_ik = *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+        + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+
+    let invalid = |lps: f64| PgaBreakdown {
+        h_prime: history.clone(),
+        log_prob_sampled_paths: lps,
+        log_prob_sampled_paths_prime: NEG_INF,
+        log_prob_mid_fwd: NEG_INF,
+        log_prob_mid_rev: NEG_INF,
+        log_lh_prime: f64::NAN,
+        log_lh_history: f64::NAN,
+        valid: false,
+        len_ln: f64::NAN,
+        len_ik: f64::NAN,
+        log_prob_align_fwd: 0.0,
+        log_prob_align_rev: 0.0,
+        dest_lift_sum: NEG_INF,
+        src_lift_sum: NEG_INF,
+    };
+
+    // Forward over-length guard (ts/mcmc.ts:2754): reject BEFORE the surgery + SampleMidpoint.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled.values().map(|p| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return invalid(log_prob_sampled_paths);
+    }
+    // a_jx = the (j→x) alignment (= DeleteBranch's returned pendant alignment).
+    let a_jx = oriented_pairs(history, make_branch_key(j, x), j);
+    if a_jl.len() != a_jx.len() {
+        return invalid(log_prob_sampled_paths); // guard 1: j-l matches j-x
+    }
+    let (history_j, history_x, _l_jx) = delete_branch(history, j, x);
+    let history_ik = merge_branches(i, j, k, &history_j);
+
+    // SampleMidpoint(l, m=j, n, history_ik, phi_ln, l_lm).
+    let t_ln = *history_ik.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let phi_ln = sampled.get(&make_branch_key(l, n)).unwrap();
+    let (phi_lm, phi_mn, seq_len_m, log_prob_mid) =
+        sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, None, mix.t_indel, &mut || rng.random());
+    let a_lm = state_path_to_pair_align(&phi_lm); // l→m
+    let a_mn = state_path_to_pair_align(&phi_mn); // m→n
+    let t_mn = t_ln - l_lm;
+    let h_m = split_branch(l, m, n, &history_ik, l_lm, t_mn, seq_len_m, a_lm.clone(), a_mn);
+
+    // a_mj = (a_jl ∘ a_lm)^T ; guard 2 ; a_mx = a_mj ∘ a_jx ; h' = AddBranch(m,x).
+    let a_jm = compose_pairwise(&a_jl, &a_lm); // j→m
+    let a_mj = transpose_pairs(&a_jm); // m→j
+    if a_mj.len() != a_jx.len() {
+        return invalid(log_prob_sampled_paths); // guard 2: m-j matches j-x
+    }
+    let a_mx = compose_pairwise(&a_mj, &a_jx); // m→x
+    let h_prime = add_branch(m, x, &h_m, &history_x, l_mx, a_mx);
+
+    // Reverse: phi_ik = compose(i→j, j→k); log_h2 = midpoint density of the (i,j,k) split.
+    let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap(); // i→j
+    let psi_jk = sampled.get(&make_branch_key(j, k)).unwrap(); // j→k
+    let phi_ik = compose_smide_state_paths(psi_ij, psi_jk); // i→k
+    let t_ij = *history.branch_length.get(&make_branch_key(i, j)).unwrap();
+    let t_jk = *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let log_h2 = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_ij, t_jk, psi_ij, psi_jk, mix.t_indel);
+
+    // Reverse SamplePaths density over {(l,m),(m,n),(i,k)} rooted at l — each path oriented
+    // anc→desc per root l (BranchPaths.get transposes to the query orientation).
+    let dir_l = directed_topology(&h_prime.tree, l);
+    let orient = |bk: BranchKey, src_anc: Node, path: &[u8]| -> (BranchKey, Vec<u8>) {
+        let (lo, hi) = parse_branch(bk);
+        if anc(lo, hi, &dir_l) == src_anc {
+            (bk, path.to_vec())
+        } else {
+            (bk, transpose_smide_state_path(path))
+        }
+    };
+    let temp_prime = [
+        make_branch_key(l, m),
+        make_branch_key(m, n),
+        make_branch_key(i, k),
+    ];
+    let proposed = vec![
+        orient(make_branch_key(l, m), l, &phi_lm),
+        orient(make_branch_key(m, n), m, &phi_mn),
+        orient(make_branch_key(i, k), i, &phi_ik),
+    ];
+    let log_prob_sampled_paths_prime =
+        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag, mix.t_indel);
+
+    // Mixture-aware weight likelihood (see the note in prune_graft_align_forward): the non-realigning
+    // SPR / NNI weight must use the SAME +Γ/+I mixture as the accept target.  Trivial mix ⇒ log_sub_history.
+    // §A5: the trait-CTMC DATA factor is part of TS's full target (makeTargetLogLikelihood =
+    // logSub+logIndel+logTrait), so the reattach/SPR/NNI WEIGHT must add it too (same `(sub+indel)+trait`
+    // association) — else the candidate selection + the weight-based logHR diverge by the trait-LL (nats).
+    let log_lh_prime = temper_logsub(log_sub_history_mix(&h_prime, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(&h_prime)
+        + trait_ref.map_or(0.0, |tm| trait_log_likelihood(&h_prime, tm));
+    let log_lh_history = temper_logsub(log_sub_history_mix(history, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(history)
+        + trait_ref.map_or(0.0, |tm| trait_log_likelihood(history, tm));
+    let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
+
+    PgaBreakdown {
+        h_prime,
+        log_prob_sampled_paths,
+        log_prob_sampled_paths_prime,
+        log_prob_mid_fwd: log_prob_mid,
+        log_prob_mid_rev: log_h2,
+        log_lh_prime,
+        log_lh_history,
+        valid,
+        len_ln,
+        len_ik,
+        // Non-realigning PG: no pendant realign ⇒ align densities 0; PG's tempTree/tempTreePrime omit
+        // (j,x)/(m,x) so the lift sums ARE the raw SamplePaths densities (nothing to strip).
+        log_prob_align_fwd: 0.0,
+        log_prob_align_rev: 0.0,
+        dest_lift_sum: log_prob_sampled_paths_prime,
+        src_lift_sum: log_prob_sampled_paths,
+    }
+}
+
+/// `kStar(b)` (ts/mcmc-runner.ts:3057): the K-or-N crossover above which the carried-CLV up-down peel
+/// (`useFastLogSub`) beats the full re-peel — `ceil(2b/(b−2))` for `b>4`, `∞` (never) for `b≤4`, where
+/// `b` = the CURRENT history's branch count (`history.tree.size`).  `useFastLogSub` fires iff
+/// single-class + realign + `K ≥ kStar(b)`; the engine builds the carried scorer + routes `logLHPrime`
+/// through it in EXACTLY those cases so the reattach weight matches the runner bit-for-bit.
+pub(crate) fn k_star(b: usize) -> usize {
+    if b > 4 {
+        (3 * b - 3) / (b - 2) // = ceil(2b/(b−2)); child rate < parent ⇒ exact integer ceil
+    } else {
+        usize::MAX
+    }
+}
+
+/// Port of `ts/mcmc.ts pruneGraftAlignForward` (the REALIGNING SPR forward + the w_z augmented-target
+/// weight) — the realign=true path reattachMtm uses.  Full-envelope, no peels/mode2/fast-path (the
+/// base case).  vs `prune_graft_forward`: (1) the tempTree carries (j,x) too ⇒ SamplePaths lifts the
+/// pendant (L_jx); (2) SplitAndAlign (not SampleMidpoint) inserts m AND re-samples the pendant (m,x);
+/// (3) the reverse uses logSplitAndAlignProbDecomposed; (4) tempTreePrime carries (m,x); (5) the w_z
+/// lift sums STRIP the single pendant lift (destLiftSum = logProbSampledPathsPrime − L_mx, srcLiftSum
+/// = logProbSampledPaths − L_jx), and the align densities are non-zero.
+#[allow(clippy::too_many_arguments)]
+/// The reattach WEIGHT's base-history target `logLHHistory` (= `makeTargetLogLikelihood(params,config)(h)`):
+/// the tempered whole-tree substitution peel + indel + trait.  A pure, rng-free function of the base
+/// history + fixed params — IDENTICAL across all K length-tries of a direction — so it is hoisted OUT of
+/// the per-try loop by the callers (port of TS `pruneGraftAlignForward`'s `precomputedLogLHistory`, consumed
+/// at ts/mcmc.ts:2669; the runner hoists it via `memoBaseLL`).  INC-O2b: computed ONCE per direction instead
+/// of per-try (was 7 full peels / reattach move, only 2 distinct).  Bit-neutral — the value is byte-identical
+/// to the former per-try recompute (same `log_sub_history_mix`), only the COUNT changes.
+#[inline]
+pub(crate) fn history_weight_target(
+    h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>,
+) -> f64 {
+    temper_logsub(log_sub_history_mix(h, q, pi, mix, table), mix.t_sub)
+        + indel_factor.log_indel(h)
+        + trait_ref.map_or(0.0, |tm| trait_log_likelihood(h, tm))
+}
+
+pub(crate) fn prune_graft_align_forward(
+    rng: &mut MersenneTwister,
+    i: Node, j: Node, x: Node, l: Node, n: Node,
+    history: &History, l_lm: f64, l_mx: f64,
+    // `q`/`pi` = the RESIDENT (current-model) generator — drives the ACCEPT scoring (logLHPrime /
+    // logLHHistory = the substitution likelihood; for GY94 this is the override's CURRENT ω).
+    // `scorer_q`/`scorer_pi` = the INPUT `params.sub` (base) — drives the realign PROPOSAL EMISSION
+    // (split_and_align + its edge peel + log_split_and_align_prob).  TS's `pruneGraftAlignForward` scores
+    // the realign proposal under `params.sub` (usePeel gates on subIsSingleClass, NOT factorOverrides —
+    // ts/mcmc-runner.ts:3068) but the accept under the override (`reattachTargetConfig`), so for a
+    // substitution-OVERRIDE model (GY94) the two Qs DIFFER once ω/κ drift off the base.  For non-override
+    // / +I/+Γ chains `scorer_q == q` ⇒ byte-identical.
+    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg,
+    // When `Some`, the reattach WEIGHT's substitution term `logLHPrime` is scored via the carried-CLV
+    // up-down peel (`score_external_hprime`) — the runner's `useFastLogSub` fast path — instead of the
+    // exact full peel; the scorer is built ONCE per (j,x) prune (candidate-invariant) by the caller.
+    // `None` ⇒ exact full peel (`log_sub_history_mix`), byte-identical to the pre-fast-path forward.
+    scorer: Option<&CarriedClvScorer>,
+    // The reattach `usePeel` gate (ts/mcmc-runner.ts:3068): single-class + K≥kStar(b).  When true, the
+    // ALIGNMENT-proposal midpoint `seqm` (BOTH forward `split_and_align` and reverse
+    // `log_split_and_align_prob`) is read from the edge peel of `(l,n)`/`(i,k)` at the split fraction —
+    // matching runMCMC's `peelsFor` seam bit-for-bit.  false ⇒ exact `log_history_root_pswm` ⇒ byte-identical.
+    use_edge_peel: bool, table: &ObsTable,
+    // DATED (mode-2): `Some((l_mn, l_ik))` — the independently-drawn (m,n) branch length (threaded into
+    // `split_and_align`'s midpoint) + the merged (i,k) edge length (replacing `bl(i,j)+bl(j,k)`). `None`
+    // ⇒ Mode-1 free-branch-length (byte-identical to every existing caller: reattachMtm/pruneGraft/nni).
+    mode2: Option<(f64, f64)>,
+    indel_factor: &IndelFactor,
+    // §X1 finite band (Infinity ⇒ full ⇒ byte-identical).  The realign guide MSA + relay endpoint are
+    // built per direction below (fwd on history_ik, rev on h_prime).
+    band_width: f64,
+    // §X2 minimalRealignEnvelope: when true, pin the cross-topology-persistent columns (REPLACE the band —
+    // confines even at band_width=Infinity).  flank_erode = the discriminating-pin run-edge release.
+    minimal_realign_envelope: bool,
+    flank_erode: usize,
+    trait_ref: Option<&TraitModel>,
+    // INC-O2b: the base-history target `logLHHistory`, computed ONCE per direction by the caller (port of
+    // TS `precomputedLogLHistory`) instead of a full whole-tree peel per length-try.  Must equal
+    // `history_weight_target(history, q, pi, mix, table, indel_factor, trait_ref)` — bit-neutral (same value).
+    base_log_lh_history: f64,
+    // INC-O2d: forward/reverse edge-peel sweep caches (the ~80% up-down sweep, invariant across a reattach
+    // direction's K tries).  `&mut None, &mut None` ⇒ build-each-call (byte-identical to the pre-cache path);
+    // the reattach K-loops pass ONE cell pair per direction so each sweep is built once, not K times.
+    fwd_peel_cache: &mut Option<EdgePeelByContent>,
+    rev_peel_cache: &mut Option<EdgePeelByContent>,
+) -> PgaBreakdown {
+    let m = j;
+    let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
+        Some(&k) => k,
+        None => {
+            return PgaBreakdown {
+                h_prime: history.clone(), log_prob_sampled_paths: NEG_INF,
+                log_prob_sampled_paths_prime: NEG_INF, log_prob_mid_fwd: NEG_INF,
+                log_prob_mid_rev: NEG_INF, log_lh_prime: f64::NAN, log_lh_history: f64::NAN,
+                valid: false, len_ln: f64::NAN, len_ik: f64::NAN, log_prob_align_fwd: 0.0,
+                log_prob_align_rev: 0.0, dest_lift_sum: NEG_INF, src_lift_sum: NEG_INF,
+            };
+        }
+    };
+    // SamplePaths over {(i,j),(j,k),(j,x),(l,n)} rooted i (Set-INSERTION order — includes the pendant).
+    let temp_tree = [
+        make_branch_key(i, j),
+        make_branch_key(j, k),
+        make_branch_key(j, x),
+        make_branch_key(l, n),
+    ];
+    let (sampled_vec, log_prob_sampled_paths) =
+        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag, mix.t_indel);
+    let sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
+
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_ik = match mode2 {
+        Some((_, l_ik)) => l_ik, // dated: the merged (i,k) edge from the dated wrapper
+        None => *history.branch_length.get(&make_branch_key(i, j)).unwrap() + *history.branch_length.get(&make_branch_key(j, k)).unwrap(),
+    };
+    let invalid = |lps: f64| PgaBreakdown {
+        h_prime: history.clone(), log_prob_sampled_paths: lps,
+        log_prob_sampled_paths_prime: NEG_INF, log_prob_mid_fwd: NEG_INF, log_prob_mid_rev: NEG_INF,
+        log_lh_prime: f64::NAN, log_lh_history: f64::NAN, valid: false, len_ln: f64::NAN,
+        len_ik: f64::NAN, log_prob_align_fwd: NEG_INF, log_prob_align_rev: NEG_INF,
+        dest_lift_sum: NEG_INF, src_lift_sum: NEG_INF,
+    };
+    // Forward over-length guard (ts/mcmc.ts:2521): reject BEFORE the O(L²) realign.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled.values().map(|p| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return invalid(log_prob_sampled_paths);
+    }
+
+    let (history_j, history_x, _l_jx) = delete_branch(history, j, x);
+    let mut history_ik = merge_branches(i, j, k, &history_j);
+    // DATED: the merged (i,k) edge is the wrapper's `l_ik` (ρ_ik·|t_i−t_k|), NOT merge_branches' default
+    // `bl(i,j)+bl(j,k)` — so h' scores logLHPrime over the correct dated length (TS mcmc.ts:2598-2599).
+    if let Some((_, l_ik)) = mode2 {
+        history_ik.branch_length.insert(make_branch_key(i, k), l_ik);
+    }
+    // `sample_paths` stored the (l,n) path oriented anc→desc per the SAMPLE root `i`; `split_and_align`
+    // expects it oriented l→n (TS `BranchPaths.get(l,n)`, which stores canonically + transposes).  When
+    // the target edge's ancestor rooted at `i` is `n` (not `l`) — as the DATED move can produce, since
+    // `time_valid_edges` orients (l,n) per the DATED root, which may disagree with the prune root `i` —
+    // reorient to l→n.  For `reattach_mtm` (candidates oriented per `i`) `anc==l` always ⇒ no-op.
+    let phi_ln_stored = sampled.get(&make_branch_key(l, n)).unwrap().clone();
+    // Reorient to l→n ONLY in the DATED case (mode2.is_some()): Mode-1 callers (reattach_mtm/nni/align)
+    // orient (l,n) per the SAME root `i` sample_paths uses ⇒ anc==l always ⇒ a proven no-op, so skip the
+    // O(N) BFS entirely there.  Dated (time_valid_edges orients per the dated root) can disagree ⇒ transpose.
+    let phi_ln = if mode2.is_none() || anc(l.min(n), l.max(n), &directed_topology(&history.tree, i)) == l {
+        phi_ln_stored
+    } else {
+        transpose_smide_state_path(&phi_ln_stored)
+    };
+    // §X2 minimal-pins: the cross-topology-persistent anchor COLUMN set, built ONCE from the base `history`
+    // + the invariant attachment {i,j=m,k,l,n,x}, then resolved PER FRAME inside split_and_align (fwd, h_m)
+    // and log_split_and_align_prob (rev, history).  Empty ⇒ pins=None ⇒ byte-identical §X1 banded/full.
+    let pin_cols: Vec<Vec<(Node, usize)>> = if minimal_realign_envelope {
+        cross_topology_persistent_pin_columns(history, i, j, k, l, n, x, flank_erode)
+    } else {
+        Vec::new()
+    };
+    // SplitAndAlign: insert m on (l,n) + re-sample the pendant (m,x).  Returns the two midpoint paths,
+    // the pendant path, h', and (logProbSplit=mid+align, logProbMidFwd=mid, logProbAlignFwd=align).
+    // §X1 FWD band: guide MSA = BuildMSA(history) [the BASE history — TS pruneGraftAlignForward's
+    // guideMSA=BuildMSA(history), ts/mcmc.ts:2567; x is present here for GetPair(k,x), unlike history_ik
+    // which has x removed], relay = nearFarEndpoints(history, x, l, n).0.  Built when banding OR pinning
+    // (the guide MSA + relay are needed for the per-frame pin resolution even at band_width=Infinity).
+    let (relay_fwd, guide_msa_fwd): (Option<Node>, Vec<Vec<(Node, usize)>>) = if band_width.is_finite() || minimal_realign_envelope {
+        let r = canonical_root(&history.tree);
+        let d = directed_topology(&history.tree, r);
+        let p = postorder(&history.tree, r);
+        (Some(near_far_endpoints(&history.tree, x, l, n).0), build_msa(history, r, &d, &p))
+    } else {
+        (None, Vec::new())
+    };
+    let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
+        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), table, relay_fwd, &guide_msa_fwd, band_width, &pin_cols, None, fwd_peel_cache);
+
+    // Reverse: phi_ik = compose(i→j, j→k); logSplitAndAlignProbDecomposed on the base history.
+    let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
+    let psi_jk = sampled.get(&make_branch_key(j, k)).unwrap();
+    let psi_jx = sampled.get(&make_branch_key(j, x)).unwrap();
+    let phi_ik = compose_smide_state_paths(psi_ij, psi_jk);
+    // §X1 REV band: guide MSA = BuildMSA(h_prime), relay = nearFarEndpoints(h_prime, x, i, k).0.  Built
+    // when banding OR pinning (the §X2 reverse pin resolution runs on the base `history` frame below).
+    let (relay_rev, guide_msa_rev): (Option<Node>, Vec<Vec<(Node, usize)>>) = if band_width.is_finite() || minimal_realign_envelope {
+        let r = canonical_root(&h_prime.tree);
+        let d = directed_topology(&h_prime.tree, r);
+        let p = postorder(&h_prime.tree, r);
+        (Some(near_far_endpoints(&h_prime.tree, x, i, k).0), build_msa(&h_prime, r, &d, &p))
+    } else {
+        (None, Vec::new())
+    };
+    let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table, relay_rev, &guide_msa_rev, band_width, &pin_cols, None, rev_peel_cache);
+
+    // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
+    let dir_l = directed_topology(&h_prime.tree, l);
+    let orient = |bk: BranchKey, src_anc: Node, path: &[u8]| -> (BranchKey, Vec<u8>) {
+        let (lo, hi) = parse_branch(bk);
+        if anc(lo, hi, &dir_l) == src_anc {
+            (bk, path.to_vec())
+        } else {
+            (bk, transpose_smide_state_path(path))
+        }
+    };
+    let temp_prime = [
+        make_branch_key(l, m),
+        make_branch_key(m, n),
+        make_branch_key(m, x),
+        make_branch_key(i, k),
+    ];
+    let proposed = vec![
+        orient(make_branch_key(l, m), l, &phi_lm),
+        orient(make_branch_key(m, n), m, &phi_mn),
+        orient(make_branch_key(m, x), m, &phi_mx),
+        orient(make_branch_key(i, k), i, &phi_ik),
+    ];
+    let log_prob_sampled_paths_prime =
+        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag, mix.t_indel);
+
+    // w_z lift strip: L_mx (root l, on h') and L_jx (root i, on history), each the pendant-only lift.
+    let mx_bk = make_branch_key(m, x);
+    let mx_oriented = vec![orient(mx_bk, m, &phi_mx)];
+    let l_mx_lift = log_sampled_paths_prob(&[mx_bk], l, &h_prime, &mx_oriented, lambda, mu, r_frag, mix.t_indel);
+    let jx_bk = make_branch_key(j, x);
+    let jx_oriented = vec![(jx_bk, psi_jx.clone())]; // rooted i, anc(j,x)=j ⇒ psi_jx (j→x) as-is
+    let l_jx_lift = log_sampled_paths_prob(&[jx_bk], i, history, &jx_oriented, lambda, mu, r_frag, mix.t_indel);
+    let dest_lift_sum = log_prob_sampled_paths_prime - l_mx_lift;
+    let src_lift_sum = log_prob_sampled_paths - l_jx_lift;
+
+    // The MTM reattach weight's target likelihood MUST use the SAME mixture as the accept target
+    // (TS `logLHPrime` routes through `computeLogSub` over the +Γ/+I blocky matrix).  Single-class
+    // `log_sub_history` here would drop the mixture correction from the weight ⇒ the weight (hence
+    // logHR) diverges by exactly the +Γ mixture term (the alignNode/alignSubtree moves score their
+    // target via `engine_full_target`, which is already mixture-aware — that is why only reattachMtm
+    // showed the divergence).  `log_sub_history_mix` reduces to `log_sub_history` for the trivial mix.
+    // logLHPrime: the fast carried-CLV weight (matching the runner's `substLogSubFast`) when a scorer is
+    // supplied, else the exact full peel.  logLHistory (the base's weight) is ALWAYS the exact peel —
+    // matching TS `logTarget(history)` (ts/mcmc.ts:2643), which does NOT use the fast path.
+    // §A5: add the trait-CTMC DATA factor to the weight (TS full target = logSub+logIndel+logTrait); the
+    // trait-LL is a per-history scalar INDEPENDENT of the substitution fast-path, so it is appended to BOTH
+    // the carried-CLV and the exact-peel branches identically.
+    let trait_prime = trait_ref.map_or(0.0, |tm| trait_log_likelihood(&h_prime, tm));
+    // C2a: the WEIGHT's substitution term is tempered RESULT-LEVEL by 1/T_sub (TS logLHPrime = the full
+    // tempered target `invT_sub·logSub + logIndel[+trait]`); logIndel is already tempered per-transition
+    // inside `indel_factor.log_indel`.  (The carried-CLV fast path `score_external_hprime` tempers the SAME
+    // way — TS's `substLogSubFast` is scored at the rung temperature.)
+    let log_lh_prime = match scorer {
+        Some(sc) => temper_logsub(sc.score_external_hprime(&h_prime, m, l, n), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
+        None => temper_logsub(log_sub_history_mix(&h_prime, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
+    };
+    // INC-O2b: the caller passes `base_log_lh_history` (= history_weight_target(history, …)), hoisted once
+    // per direction (was a full whole-tree peel here on EVERY length-try).  debug_assert pins the bit-identity
+    // in debug builds (any drift = a canary the caller's hoist diverged from the per-try value).
+    debug_assert_eq!(
+        base_log_lh_history.to_bits(),
+        history_weight_target(history, q, pi, mix, table, indel_factor, trait_ref).to_bits(),
+        "base_log_lh_history must equal history_weight_target(history, …) exactly"
+    );
+    let log_lh_history = base_log_lh_history;
+    let valid = log_prob_split.is_finite() && log_prob_sampled_paths.is_finite();
+
+    PgaBreakdown {
+        h_prime,
+        log_prob_sampled_paths,
+        log_prob_sampled_paths_prime,
+        log_prob_mid_fwd,
+        log_prob_mid_rev,
+        log_lh_prime,
+        log_lh_history,
+        valid,
+        len_ln,
+        len_ik,
+        log_prob_align_fwd,
+        log_prob_align_rev,
+        dest_lift_sum,
+        src_lift_sum,
+    }
+}
+
+/// Validation entry: run `prune_graft_forward` for a supplied attachment `(i,j,x,l,n)` +
+/// offsets `(l_lm,l_mx)` with a fresh MT19937.  Returns JSON of the breakdown log-fields +
+/// h′'s branch-length set + canonical pairwise (for a bit-check vs TS `pruneGraftForward`).
+#[allow(clippy::too_many_arguments)]
+/// Serialize a `PgaBreakdown` (all log-fields incl. the w_z align/lift fields) + h′'s branch-length
+/// set + canonical pairwise, for a bit-check vs TS.  Shared by the PG + PGA validation entries.
+pub(crate) fn pga_breakdown_json(bd: &PgaBreakdown) -> String {
+    #[derive(Serialize)]
+    struct Pw {
+        lo: Node,
+        hi: Node,
+        pairs: Vec<[usize; 2]>,
+    }
+    #[derive(Serialize)]
+    struct Out {
+        #[serde(rename = "logProbSampledPaths")]
+        log_prob_sampled_paths: f64,
+        #[serde(rename = "logProbSampledPathsPrime")]
+        log_prob_sampled_paths_prime: f64,
+        #[serde(rename = "logProbMidFwd")]
+        log_prob_mid_fwd: f64,
+        #[serde(rename = "logProbMidRev")]
+        log_prob_mid_rev: f64,
+        #[serde(rename = "logProbAlignFwd")]
+        log_prob_align_fwd: f64,
+        #[serde(rename = "logProbAlignRev")]
+        log_prob_align_rev: f64,
+        #[serde(rename = "destLiftSum")]
+        dest_lift_sum: f64,
+        #[serde(rename = "srcLiftSum")]
+        src_lift_sum: f64,
+        #[serde(rename = "logLHPrime")]
+        log_lh_prime: f64,
+        #[serde(rename = "logLHistory")]
+        log_lh_history: f64,
+        valid: bool,
+        #[serde(rename = "lenLn")]
+        len_ln: f64,
+        #[serde(rename = "lenIk")]
+        len_ik: f64,
+        branches: Vec<[f64; 3]>,
+        pairwise: Vec<Pw>,
+    }
+    let mut branches: Vec<[f64; 3]> = bd
+        .h_prime
+        .tree
+        .iter()
+        .map(|&bk| {
+            let (lo, hi) = parse_branch(bk);
+            [lo as f64, hi as f64, *bd.h_prime.branch_length.get(&bk).unwrap_or(&0.0)]
+        })
+        .collect();
+    branches.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap().then(a[1].partial_cmp(&b[1]).unwrap()));
+    let mut pairwise: Vec<Pw> = bd
+        .h_prime
+        .pairwise
+        .iter()
+        .map(|(&bk, p)| {
+            let (lo, hi) = parse_branch(bk);
+            Pw { lo, hi, pairs: p.clone() }
+        })
+        .collect();
+    pairwise.sort_by_key(|pw| (pw.lo, pw.hi));
+    serde_json::to_string(&Out {
+        log_prob_sampled_paths: bd.log_prob_sampled_paths,
+        log_prob_sampled_paths_prime: bd.log_prob_sampled_paths_prime,
+        log_prob_mid_fwd: bd.log_prob_mid_fwd,
+        log_prob_mid_rev: bd.log_prob_mid_rev,
+        log_prob_align_fwd: bd.log_prob_align_fwd,
+        log_prob_align_rev: bd.log_prob_align_rev,
+        dest_lift_sum: bd.dest_lift_sum,
+        src_lift_sum: bd.src_lift_sum,
+        log_lh_prime: bd.log_lh_prime,
+        log_lh_history: bd.log_lh_history,
+        valid: bd.valid,
+        len_ln: bd.len_ln,
+        len_ik: bd.len_ik,
+        branches,
+        pairwise,
+    })
+    .unwrap_or_default()
+}
+
+pub fn engine_prune_graft_forward(
+    d: &HistoryData, i: Node, j: Node, x: Node, l: Node, n: Node, l_lm: f64, l_mx: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
+) -> String {
+    let h = History::from_data(d);
+    let mut rng = MersenneTwister::new(seed);
+    // The isolation entry validates the forward algebra uncapped; the length cap is exercised
+    // end-to-end through the full move at the default ratio (engine_move_chain).
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, &ObsTable::default(), &IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 }, None);
+    pga_breakdown_json(&bd)
+}
+
+/// Validation entry: `prune_graft_align_forward` (realign) for a supplied attachment + offsets,
+/// fresh MT19937 — JSON breakdown (incl. w_z align/lift fields) for a bit-check vs TS.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_prune_graft_align_forward(
+    d: &HistoryData, i: Node, j: Node, x: Node, l: Node, n: Node, l_lm: f64, l_mx: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
+) -> String {
+    let h = History::from_data(d);
+    let mut rng = MersenneTwister::new(seed);
+    let idf = IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 };
+    let bllh = history_weight_target(&h, q, pi, MixtureCfg::trivial(), &ObsTable::default(), &idf, None);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
+    pga_breakdown_json(&bd)
+}
+
+
+/// WASM/native entry: `SamplePaths` over the WHOLE tree (canonical order), MT19937 seed.
+/// Returns JSON `{paths:[{lo,hi,path:[u8]}], logProb}`.
+pub fn engine_sample_paths(d: &HistoryData, root: Node, lambda: f64, mu: f64, r_frag: f64, seed: u32) -> String {
+    let h = History::from_data(d);
+    let subtree = canonical_sorted_branches(&h);
+    let mut rng = MersenneTwister::new(seed);
+    let (paths, log_prob) = sample_paths(&mut || rng.random(), &subtree, root, &h, lambda, mu, r_frag, 1.0);
+    #[derive(Serialize)]
+    struct P {
+        lo: Node,
+        hi: Node,
+        path: Vec<u8>,
+    }
+    #[derive(Serialize)]
+    struct Out {
+        paths: Vec<P>,
+        #[serde(rename = "logProb")]
+        log_prob: f64,
+    }
+    let ps: Vec<P> = paths
+        .into_iter()
+        .map(|(bk, path)| {
+            let (lo, hi) = parse_branch(bk);
+            P { lo, hi, path }
+        })
+        .collect();
+    serde_json::to_string(&Out { paths: ps, log_prob }).unwrap_or_default()
+}
