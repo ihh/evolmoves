@@ -97,7 +97,10 @@ Recent landmarks (do **not** re-open these as if open — they are done):
 - The 28k-line `rust/src/engine.rs` is now a module directory (37 files, largest `state.rs` ≈5.2k =
   `impl EngineState`). PURE code motion: private items widened to `pub(crate)`, every submodule does
   `use crate::engine::*;`, `engine/mod.rs` glob re-exports ⇒ all `crate::engine::X` paths unchanged.
-  Verified: identical compiler warnings (cli/test/wasm features), clippy CI gate clean, 191 cargo tests green.
+  Verified: identical compiler warnings (cli/test/wasm features), clippy CI gate clean, 191 cargo tests green,
+  and the native binary's outputs (history, trace, stdout/stderr, per-move `--trajectory-hash`) BYTE-IDENTICAL
+  to the pre-split binary across 16 configs × {`--reproducible`, fast} (base, GTR, +Γ+indel, BMTR, Electric
+  Monk, LG protein, CAT, TKF-DP, MixFrag, time-tree, Yule, FBD+dates, BDSKY, RASER, replica MC³, CAT+indel).
   Older plans/findings citing `engine.rs:<line>` refer to the pre-split file — find items by name.
 
 ### Rust-port native-CLI closeout (CO-1..CO-9) — the native binary is a REAL, bit-identical CLI (2026-10-21)
