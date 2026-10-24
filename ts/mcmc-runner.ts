@@ -3149,7 +3149,6 @@ export async function reattachMTMProposal(
     // `midpoint_edge_peel_matches_root_pswm_under_mixture`).  So `usePeel` (the single-target FORWARD peel)
     // is NO LONGER gated single-class.  `useFastLogSub` (the WEIGHT, :3224) was un-gated on mixtures earlier
     // (O3a-perf Part 2).  `usePeelBatch` (the BMTR whole-tree peel) STAYS single-class pending its increment.
-    const subIsSingleClass = params.sub.getConnectedComponents().length === 1;
     const usePeel = opts.realign && !opts.batch && !opts.dated && !deferPendant && buildMinimalEnv === undefined
         && K >= kStar(history.tree.size);
     // BMTR batched amortization (\secref{batchreattach}): the N candidates sit on N DIFFERENT edges of
@@ -3159,7 +3158,11 @@ export async function reattachMTMProposal(
     // K*(b) (b = #branches; N=opts.batch.N).  `forEdge(l,n)` is a bit-parity drop-in for the
     // per-edge contentKeyedEdgePeel (reattach-wholetree-peel.test.ts), so the downstream (this same
     // `peels` seam) is UNCHANGED.  Off / small tree ⇒ undefined ⇒ re-peel ⇒ BIT-IDENTICAL.
-    const usePeelBatch = subIsSingleClass && !!opts.batch && opts.realign && !opts.dated && !deferPendant
+    // INC-O2 forward-peel C·A (Inc B): the BMTR whole-tree forEdge peel is block-general (threads blockSize),
+    // and the engine's whole-tree branch is its block-diagonal C·A twin, so `usePeelBatch` is NO LONGER
+    // gated single-class (pairs the engine's `moves.rs` BMTR `use_edge_peel` relax).  Both usePeel and
+    // usePeelBatch now handle mixtures ⇒ the former `subIsSingleClass` gate is gone.
+    const usePeelBatch = !!opts.batch && opts.realign && !opts.dated && !deferPendant
         && (opts.batch.N ?? 1) >= kStar(history.tree.size);
     // Memo of the two edge peels per base-history object identity.  The forward stratum uses
     // base=history; the reverse trials use base=hPrime — 2 distinct bases per move ⇒ 2 memo entries

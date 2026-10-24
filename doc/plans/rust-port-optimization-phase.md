@@ -147,10 +147,16 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
     "O3a-perf Part 2" — usePeel + useFastLogSub `logLHPrime` == the full re-peel on +I/+Γ/+I+Γ mixtures
     (**usePeel 0.00e+0, useFastLogSub 3.55e-15** — the fast-vs-EXACT check a cross-tier gate can't give); full
     engine-logsub-parity backstop 0.00e+0 (TS==engine, sampled +I+Γ × reattachMtm); native==wasm.
-    - **Forward-peel follow-up (smaller, pure-perf):** `usePeel`/`use_edge_peel` (`midpoint_seqm_edge_peel`)
-      stays single-class. TS's `contentKeyedEdgePeel` IS mixture-capable (0.00e+0 in the Part-2 gate), but the
-      ENGINE's `midpoint_seqm_edge_peel` is gated `mix.is_trivial()` and would need a C·A-augmented mixture
-      port to un-gate symmetrically. Deferred as a separate engine increment (bit-exact forward ⇒ pure perf).
+    - **Forward-peel follow-up — ✅ SHIPPED (2026-10-24, forward-peel C·A port, Inc A `3d4cef0c` + Inc B).**
+      `midpoint_seqm_edge_peel` ported to the C·A AUGMENTED block-diagonal alphabet (mirrors the validated exact
+      `log_history_root_pswm`; single-class collapses byte-identical), so `usePeel`/`use_edge_peel` un-gated on
+      +Γ/+I for reattach/SPRA/nniAlign (Inc A) + BMTR whole-tree (Inc B). **★ PAIRED TS+Rust change** (the
+      forward peel feeds an rng-driven SMIDE traceback ⇒ TS `usePeel`/`usePeelBatch` drop `subIsSingleClass`
+      SIMULTANEOUSLY, else the sampled paths diverge; TS's `contentKeyedEdgePeel` was already block-general ⇒ TS
+      side = gate relax only). De-risked PROBE-FIRST — the feared #90-class invariant-class (+I) divergence at an
+      arbitrary split was ABSENT (cargo probe `midpoint_edge_peel_matches_root_pswm_under_mixture` max|Δ| 1.8e-15
+      on +I+Γ). Gates: gate-2628 (mix×align/topology) 54/54 + gate-3024 (BMTR×mix) 18/18 + full backstop
+      1012/1012, all maxHRΔ=0.00e+0. See memory [[forward-peel-ca-mixture-port]].
 - **O3b:** single-numeric-space carried-CLV/align peel (21) — kill the log↔exp round-trips kept only for TS-fidelity.
 - **O3c:** ✅ **SHIPPED (2026-10-23) — rayon column-parallel edge-peel, native-only, BIT-NEUTRAL (no
   ExecMode gate).** `midpoint_seqm_edge_peel`'s per-column up-down sweeps (`updown_column_probspace_prob_into`

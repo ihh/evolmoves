@@ -400,7 +400,10 @@ pub(crate) fn batch_reattach_move(
     //    DIVERGES from the full peel (~1e-12), so it MUST match TS's gate; also gated OFF under a sub/indel
     //    override (gy94/mixfrag) or a trait factor, matching TS's `factorOverrides.size==0`.
     let enough_fast = n >= k_star(history.tree.len());
-    let use_edge_peel = realign && sub.mix.is_trivial() && enough_fast;
+    // INC-O2 forward-peel C·A (Inc B): the BMTR whole-tree forward edge-peel now runs under a rate MIXTURE
+    // too — `midpoint_seqm_edge_peel`'s whole-tree branch is block-diagonal C·A (same port as the l-rooted
+    // branch, Inc A), so drop `sub.mix.is_trivial()`.  Pairs TS `usePeelBatch` (drops subIsSingleClass).
+    let use_edge_peel = realign && enough_fast;
     // O3a-perf Part 2: the WEIGHT shortcut runs on a mixture too — base it on `realign && enough_fast`, NOT
     // `use_edge_peel` (which stays single-class for the FORWARD peel).  Mirrors TS useFastLogSub.
     let use_fast_logsub = realign && enough_fast && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none();
