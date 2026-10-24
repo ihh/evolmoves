@@ -110,14 +110,22 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
     PROPOSAL trajectory** (~1e-13 logit shifts ⇒ occasional selection flips, bit-identical between tiers but
     not vs fallback-ON goldens). Remove both tiers → rebuild wasm+native → gate +I/+I+Γ × {4,6,8}-taxon ×
     {DNA,protein} to 0.00e+0 cross-tier → backstop → measure.
-  - **Part 2 — the reattach-WEIGHT gates (SEPARATE, not touched by O3a):** `usePeel`/`usePeelBatch`/
-    `useFastLogSub` are gated on `subIsSingleClass` because the PROB-SPACE up-down `logLHPrime` peel
-    (`reattach-peel-probspace.ts`, a DIFFERENT path from the log-space `computeFelsensteinMatrix` the `||`
-    fix touched) "mis-scores the INVARIANT class" by ~4 nats under +I (the +I+Γ finding's Bug 1). The `||`
-    fix does NOT automatically fix this. First INVESTIGATE whether that up-down-peel invariant mis-scoring
-    shares the `||` root cause (does the weight peel route any leg through `computeFelsensteinMatrix`?) or is
-    an independent prob-space incremental-CLV limitation; only then decide if the gate is removable. Do not
-    assume.
+  - **Part 2 — the reattach-WEIGHT gates — INVESTIGATED (2026-10-23): removable, but DB-affecting.**
+    `usePeel`/`usePeelBatch`/`useFastLogSub` are gated on `subIsSingleClass` because of the +I+Γ finding's
+    Bug-1 "~4-nat weight mis-scoring under +I". Root cause now pinned: of the three, ONLY `useFastLogSub`
+    (`scoreExternalHPrime`, carried-clv.ts) routes a leg through the `||`-affected log peel (`peelX` →
+    `computeFelsensteinMatrix`); `usePeel`/`usePeelBatch` (`contentKeyedEdgePeel`) are PURE prob-space (no
+    `computeFelsensteinMatrix`, so identity×1 → invariant-correct by construction, never had the `||` bug).
+    DECISIVE PROBE (`part2-weight.ts`, fast-vs-EXACT — a cross-tier gate alone can't catch a both-tiers-wrong
+    weight): post-`||`-fix `scoreExternalHPrime == makeTKFLogLikelihoodComponents(h').logSub` to **3.4e-13 /
+    6.0e-13 / 3.4e-13** on +I / +I+Γ / +Γ degenerate histories (was ~4 nats). So the ~4-nat was the `||` bug
+    (in the carried path's peelX), now fixed; the prob-space `usePeel` was gated conservatively alongside.
+    ⇒ the weight gate is REMOVABLE. **Execution is its own DB-affecting increment** (the weight enters the MH
+    accept, so removing the gate shifts the sampled trajectory AND must be proven fast==EXACT on mixtures, not
+    just TS==engine): (1) a direct `usePeel`-vs-exact mixture probe to close the prob-space path too (extend
+    `reattach-wholetree-peel`/`pga-fast-logsub-parity` to a mixture fixture); (2) drop `subIsSingleClass` on
+    both tiers; (3) rebuild + full engine-logsub-parity backstop + the fast-vs-exact mixture gate. Win may
+    EXCEED Part 1's (the weight is K full peels — the dominant reattach cost). Pending go-ahead (DB-affecting).
 - **O3b:** single-numeric-space carried-CLV/align peel (21) — kill the log↔exp round-trips kept only for TS-fidelity.
 - **O3c:** ✅ **SHIPPED (2026-10-23) — rayon column-parallel edge-peel, native-only, BIT-NEUTRAL (no
   ExecMode gate).** `midpoint_seqm_edge_peel`'s per-column up-down sweeps (`updown_column_probspace_prob_into`
