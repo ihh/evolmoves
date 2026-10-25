@@ -20,6 +20,14 @@ pub(crate) struct Cli {
     /// --reproducible / --ledger for ledger submission or cross-tier audit (a niche but always-tested mode).
     #[arg(long, visible_alias = "ledger", global = true)]
     pub(crate) reproducible: bool,
+    /// INC-O6: opt into the GPU-f32 throughput tier for the Felsenstein/Forward VALUE kernels.
+    /// `neither` (default) = all-CPU; `felsenstein` = the Felsenstein peel may use the GPU; `both` =
+    /// additionally the SMIDE Forward.  A `--gpu` run is the GPU-f32 statistical tier (a ~1e-3-perturbed,
+    /// DB-correct-but-NOT-bit-identical posterior) — contradictory with --reproducible/--ledger (which is the
+    /// bit-identical audit tier), and never ledger-audit-eligible.  Requires a GPU (`--features gpu` build);
+    /// falls back to CPU per-call when no device / below the size crossover.
+    #[arg(long, default_value = "neither", global = true)]
+    pub(crate) gpu: String,
     #[command(subcommand)]
     pub(crate) cmd: Cmd,
 }

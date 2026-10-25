@@ -52,7 +52,26 @@ fn dispatch(cli: Cli) {
         eprintln!("Error: --fast (now the default) and --reproducible/--ledger are contradictory.");
         exit(1);
     }
-    evolmoves::numerics::detgemm::set_reproducible(cli.reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
+    // INC-O6: `--gpu` opts into the GPU-f32 statistical tier (Felsenstein/Forward VALUES on device; the M-H
+    // accept / Hastings / RNG stay on the deterministic CPU engine).  It is a ~1e-3-perturbed, DB-correct but
+    // NOT bit-identical posterior ⇒ NEVER audit/ledger-eligible ⇒ contradictory with --reproducible/--ledger.
+    // Default `neither` ⇒ the policy is Neither ⇒ no engine kernel reads the GPU ⇒ byte-identical to today.
+    use evolmoves::numerics::exec_mode::{set_gpu_policy, set_mode, ExecMode, GpuPolicy};
+    let gpu = GpuPolicy::parse(&cli.gpu).unwrap_or_else(|| {
+        eprintln!("Error: --gpu must be one of neither|felsenstein|both (got '{}').", cli.gpu);
+        exit(1);
+    });
+    let gpu_on = gpu != GpuPolicy::Neither;
+    if gpu_on && cli.reproducible {
+        eprintln!("Error: --gpu (the GPU-f32 statistical tier) and --reproducible/--ledger (the bit-identical audit tier) are contradictory — the GPU tier is never audit/ledger-eligible.");
+        exit(1);
+    }
+    set_gpu_policy(gpu);
+    if gpu_on {
+        set_mode(ExecMode::GpuF32); // the statistical GPU tier (non-reproducible, never audit)
+    } else {
+        evolmoves::numerics::detgemm::set_reproducible(cli.reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
+    }
     match cli.cmd {
         cmd @ Cmd::Launch { .. } => commands::launch::run(cmd),
         cmd @ Cmd::Import { .. } => commands::import::run(cmd),

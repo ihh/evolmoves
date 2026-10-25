@@ -75,6 +75,86 @@ pub fn mode() -> ExecMode {
     ExecMode::from_u8(MODE.load(Ordering::Relaxed))
 }
 
+/// `true` iff the engine is in the GPU-f32 tier ([`ExecMode::GpuF32`]) — i.e. GPU kernels may supply
+/// Felsenstein/Forward VALUES to the move loop.  The M-H accept / Hastings / RNG / history surgery stay on
+/// the deterministic CPU engine regardless; this only gates where the VALUES come from.
+#[inline]
+pub fn is_gpu() -> bool {
+    mode() == ExecMode::GpuF32
+}
+
+// ===== INC-O6 GpuPolicy (the native mirror of ts/gpu-policy.ts) =====
+//
+// Which kernels may offload to the GPU, independent of (but coupled at the CLI to) `ExecMode`.  The NATIVE
+// engine default is `Neither` (CPU-pin — GPU is strictly OPT-IN via `--gpu`); the browser/web path sets its
+// own policy through `ts/gpu-policy.ts` (TS default `both`) and never reads this Rust global.  `Felsenstein ⊂
+// Both` (both ⇒ felsenstein kernels AND the SMIDE Forward), matching the TS semantics.
+
+/// Which kernels may use the GPU (mirror of the `ts/gpu-policy.ts` `GpuPolicy` union).  `Neither` = all-CPU.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum GpuPolicy {
+    /// All CPU — no engine kernel touches the GPU (the native default; the `EVOLMOVES_DISABLE_WGSL` analogue).
+    #[default]
+    Neither,
+    /// The Felsenstein peel (+ the triad-gap block DP) may use the GPU; the SMIDE Forward stays CPU.
+    Felsenstein,
+    /// Additionally the SMIDE Forward uses the GPU.
+    Both,
+}
+
+impl GpuPolicy {
+    #[inline]
+    fn as_u8(self) -> u8 {
+        match self {
+            GpuPolicy::Neither => 0,
+            GpuPolicy::Felsenstein => 1,
+            GpuPolicy::Both => 2,
+        }
+    }
+    #[inline]
+    fn from_u8(v: u8) -> GpuPolicy {
+        match v {
+            1 => GpuPolicy::Felsenstein,
+            2 => GpuPolicy::Both,
+            _ => GpuPolicy::Neither,
+        }
+    }
+    /// Parse the CLI token (`neither|felsenstein|both`); `None` on an unknown token.
+    pub fn parse(s: &str) -> Option<GpuPolicy> {
+        match s {
+            "neither" => Some(GpuPolicy::Neither),
+            "felsenstein" => Some(GpuPolicy::Felsenstein),
+            "both" => Some(GpuPolicy::Both),
+            _ => None,
+        }
+    }
+}
+
+static GPU_POLICY: AtomicU8 = AtomicU8::new(0); // GpuPolicy::Neither as u8
+
+/// Set the global GPU policy (the native CLI does this from `--gpu` once at startup).  Default `Neither`.
+pub fn set_gpu_policy(p: GpuPolicy) {
+    GPU_POLICY.store(p.as_u8(), Ordering::Relaxed);
+}
+
+/// The current global GPU policy.  Defaults to [`GpuPolicy::Neither`] (CPU-pin).
+pub fn gpu_policy() -> GpuPolicy {
+    GpuPolicy::from_u8(GPU_POLICY.load(Ordering::Relaxed))
+}
+
+/// `true` iff the Felsenstein peel may offload to the GPU (`Felsenstein` or `Both`).  Consumers ALSO require
+/// a live `wgpu_host()` + an above-crossover problem size; this is just the policy gate.
+#[inline]
+pub fn gpu_felsenstein() -> bool {
+    matches!(gpu_policy(), GpuPolicy::Felsenstein | GpuPolicy::Both)
+}
+
+/// `true` iff the SMIDE Forward may offload to the GPU (`Both` only).
+#[inline]
+pub fn gpu_smide() -> bool {
+    gpu_policy() == GpuPolicy::Both
+}
+
 // A process-wide lock serializing the (single) test that MUTATES the global ExecMode atomic against the
 // reproducibility-sensitive engine tests that READ it (e.g. `engine_move_chain_runs_natively`, which runs
 // the engine twice and asserts an identical trajectory digest).  Without it, cargo's parallel test runner
