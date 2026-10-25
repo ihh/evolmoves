@@ -39,14 +39,20 @@ or a faithful refusal) → commit.
   TS CLI with `--time-tree`+UCLN+`--weight-timevalid-slide 1 --reproducible`, byte-identical `-o` Stockholm
   (rebuild the native binary `cargo build --release --features cli`; NO wasm needed — native-vs-TS at Audit).
   Also wire the SAME two flags to the `marginal-likelihood` subcommand (options-spec @532-533 lists them there).
-- **T1.2 `--samples` (NEXT):** TS writes the thinned trace via `--samples`; native only via `--sample-histories`
-  (a Phase-2 DB flag). Add `--samples` as the user-facing name so the standard consensus/posterior-predictive
-  workflow matches. SCOPE (verified 2026-10-25): both are documented as "thinned post-burn-in sampled histories,
-  multi-record Stockholm" (TS options-spec:96; native mcmc.rs:1577-1591), so the semantics match — wire
-  `--samples <file>` in args.rs to the SAME write path as `--sample-histories` (mcmc.rs ~1577). GATE: a
-  native-cli byte-identity test `native mcmc --samples` vs `tsx mcmc --samples` (do NOT assume the format
-  matches — the native --sample-histories path was a DB-reproof flag, never byte-compared to TS --samples;
-  if the record header/separator differs, match TS exactly).
+- **T1.2 `--samples` (NEXT) — NOT a thin alias (empirically verified 2026-10-25).** `--sample-histories`
+  (raw `history_to_stockholm`, no suppression, no GF) ≠ TS `--samples`, which per record applies
+  `suppressDegree2Nodes(h)` then `historyToStockholm` with `#=GF logL <ll>` + per-draw `#=GF param.<slot>`
+  (issue #46 — so posterior-predictive can simulate from each draw's params). Concretely the native/TS diff
+  was the `*2 **********` degree-2 row (TS suppresses), the missing `#=GF logL`, 72 vs 80 lines.
+  v1 SCOPE (tractable now — all pieces exist: `suppress_degree2_nodes` surgery.rs:198, `history_to_stockholm(…,gf)`
+  history.rs:203, `log_likelihood_thinned` per sample, the JS-compatible f64 formatter proven by -o parity):
+  wire `--samples <file>`; per thinned post-burn-in sample write `suppress_degree2_nodes` + `history_to_stockholm`
+  with `gf=[("logL", js_fmt(ll))]`; and REFUSE (clean exit 1, not silently-wrong) under any sampled-param model
+  (`--gtr`/`--sample-indel`/+Γ/+I/the §A plugins/GY94/MutSel/CAT/...), because the native run output carries NO
+  per-draw sampled params (only `final_*`) so the `param.<slot>` GFs can't be emitted. GATE: native-cli byte-
+  identity `native mcmc --samples` vs `tsx mcmc --samples` for base TKF92 + a fixed `-m` model + --time-tree;
+  + the sampled-param refusal. **v2 (follow-on):** record per-draw sampled params in the native trace so the
+  `#=GF param.<slot>` GFs match TS for sampled-param runs (lifts the v1 refusal).
 - **T1.3 small flags:** `--leaf-annotations` (generic sidecar), `--subst-model` front-door, `--auto-burn-in`
   (Geweke), `--max-seconds`, `--strict-input`, `--indel-kappa-max`, `--trait-kind`, `--manifest` (inline emit),
   `--diagnostics-json`. Mostly wiring/readouts; each small.
