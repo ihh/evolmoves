@@ -92,7 +92,20 @@ or a faithful refusal) → commit.
     `--trait-kind`, `--diagnostics-json`.
 
 ## Tranche 2 — engine capability gaps (medium)
-- **T2.1 `--calibrate-correction`** (Heled-Drummond; root + monophyly-clade marginal).
+- **T2.1 `--calibrate-correction` — ✅ SHIPPED (2026-10-25).** Heled-Drummond calibrated-tree-prior
+  correction. The ENGINE capability was already ported (#59: `coalescent_{root,monophyletic_clade}_age_marginal_log_density`
+  + the `spec.hd_correction`-gated dispatch); the native CLI just refused it (a stale single-chain refusal
+  copied from the TS *parallel*-path deferral) and hardcoded `hd_correction:false`. Fix: lift the refusal +
+  wire `hd_correction = calibrate_correction` + `is_root = taxa.len()==n_leaves` (TS run-analysis.ts:1457 —
+  root marginal if all leaves, else the exact monophyly-conditioned clade marginal) + the coalescent-only
+  guard (TS coalescentActive, run-analysis.ts:1458 — refuse under yule/bd/fbd/.../masco). Gate
+  `native-cli-calibrate-correction.test.ts` 4/4: ROOT + internal-CLADE calibrations byte-identical to TS,
+  non-vacuous (HD≠naive), naive baseline byte-identical, `--yule` refused. The engine internal marginal is
+  float-identical to TS (verified line-by-line: same λ formula / Ck order / `(-(λ-λmin))*age` / `.dln/.dexp`).
+  ⚠ **Pre-existing finding (NOT this increment):** a Mode-2 dated+calibrated native-vs-TS ULP residual exists
+  at some (seed,iters) — e.g. seed=11/600 — where the NAIVE (no-HD) chain ALSO diverges (verified by the
+  discriminator run). It is NOT the HD correction (that's float-identical); it's a pre-existing native-vs-TS
+  Mode-2 residual to chase separately. The gate uses seed=42, where the naive chain is byte-identical.
 - **T2.2 `--final-target`** (propose with -m, accept against another subst model — the betaPower seam exists).
 - **T2.3 `--weight-cat-profile-informed` (#146)** data-informed CAT profile move + the engine final-target seam.
 - **T2.4 `--bmtr-defer-pendant`** Rao-Blackwellised deferred-pendant BMTR.

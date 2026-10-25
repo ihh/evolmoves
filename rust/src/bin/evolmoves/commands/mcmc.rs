@@ -1148,9 +1148,25 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
             let mut cal_specs: Vec<serde_json::Value> = Vec::new();
             if let Some(spec) = &calibrate {
-                if calibrate_correction {
-                    die("--calibrate-correction is not yet supported by the native binary (the coalescent node-age marginal is function-valued) — deferred-by-name. Drop it for the naive calibration.".into());
+                // --calibrate-correction (Heled-Drummond): the engine SUBTRACTS the coalescent's OWN marginal on
+                // the calibrated node age (timetree/dispatch.rs, gated on spec.hd_correction), so the calibration
+                // density is the only prior there.  Requires the DEFAULT constant-size coalescent — TS
+                // coalescentActive = no tree-prior flag + no MASCO (run-analysis.ts:1428/1458), since the HD
+                // marginal uses the fixed coalescent Ne.  (Single-chain only; the function-valued marginal is a
+                // --replica-path deferral, which the replica guard already enforces for Mode-2.)
+                if calibrate_correction
+                    && (yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd
+                        || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn)
+                {
+                    die("--calibrate-correction currently supports only the default constant-size coalescent tree prior; drop the tree-prior flag or --calibrate-correction.".into());
                 }
+                // n_leaves = the tree's degree-≤1 count (SAME construction + count as the engine dispatch.rs:945);
+                // is_root picks the root marginal when the calibrated taxa are ALL leaves (TS isRoot,
+                // run-analysis.ts:1457), else the monophyletic-clade marginal.
+                let cal_tree: evolmoves::tree::Tree = parsed.history.edges.iter()
+                    .map(|e| evolmoves::tree::make_branch_key(e[0], e[1])).collect();
+                let n_leaves = evolmoves::tree::get_tree_nodes(&cal_tree)
+                    .iter().filter(|&&nd| evolmoves::tree::degree(nd, &cal_tree) <= 1).count();
                 for one in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
                     let f: Vec<&str> = one.split(':').map(|s| s.trim()).collect();
                     let taxa = resolve(f.first().copied().unwrap_or(""));
@@ -1161,7 +1177,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     if p.len() < needed || p[..needed].iter().any(|x| !x.is_finite()) || !offset.is_finite() {
                         die(format!("--calibrate '{one}': family '{fam}' needs {needed} finite parameter(s) (and a finite offset)"));
                     }
-                    let mut cw = serde_json::json!({ "taxa": taxa.clone(), "offset": offset, "kind": fam, "hd_correction": false, "is_root": false });
+                    let mut cw = serde_json::json!({ "taxa": taxa.clone(), "offset": offset, "kind": fam, "hd_correction": calibrate_correction, "is_root": taxa.len() == n_leaves });
                     match fam.as_str() {
                         "lognormal" => { cw["log_mean"] = serde_json::json!(p[0]); cw["log_sd"] = serde_json::json!(p[1]); }
                         "exponential" => { cw["mean"] = serde_json::json!(p[0]); }
