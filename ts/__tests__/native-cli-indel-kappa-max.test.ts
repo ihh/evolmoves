@@ -75,4 +75,26 @@ const ready = fs.existsSync(NATIVE);
     expect(n.status).toBe(1);
     expect((n.stderr ?? '').toLowerCase()).toContain('kappa');
   });
+
+  // --indel-kappa-max is a BINDING, prior-shaping option (it sets the U(0,k) support + the −log(k)
+  // normalizer), so it rides in the resume run-identity fingerprint — a --resume under a CHANGED k is
+  // REFUSED (TS refuses it too: indelKappaMax is manifestRole:'binding', in TS's manifestDigest).  A
+  // same-k resume proceeds.  (Regression for the adversarial-review finding on commit 5a20c4a5.)
+  test('--resume under a CHANGED --indel-kappa-max is refused; same k proceeds', () => {
+    const snap = path.join(dir, 'ikm-snap.json');
+    const r1 = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '7', '--sample-indel',
+      '--iterations', '80', '--indel-kappa-max', '0.95', '-o', path.join(dir, 'ikm-r1.sto'), '--checkpoint', snap]);
+    expect(r1.status).toBe(0);
+    expect(fs.existsSync(snap)).toBe(true);
+    // Resume under a DIFFERENT k ⇒ fingerprint mismatch ⇒ refuse (exit 1).
+    const changed = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '7', '--sample-indel',
+      '--iterations', '80', '--indel-kappa-max', '0.92', '--resume', snap, '-o', path.join(dir, 'ikm-r2.sto')]);
+    expect(changed.status).toBe(1);
+    expect((changed.stderr ?? '').toLowerCase()).toContain('fingerprint');
+    // Resume under the SAME k ⇒ proceeds.
+    const same = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '7', '--sample-indel',
+      '--iterations', '80', '--indel-kappa-max', '0.95', '--resume', snap, '-o', path.join(dir, 'ikm-r3.sto')]);
+    expect(same.status).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'ikm-r3.sto'))).toBe(true);
+  });
 });
