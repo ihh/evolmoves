@@ -11,7 +11,7 @@ pub(crate) fn run(cmd: Cmd) {
         input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
         seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
         trace, thinning, burn_in,
-        checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories,
+        checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories, samples,
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
         reattach_attach, reattach_attach_beta,
         weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
@@ -367,6 +367,22 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                      mixture-representative-Q + per-sample-α paths need the sampled extra, which the native trace \
                      does not record). Use --rate4site on a plain model (optionally --gtr / --sample-gy-omega / \
                      --sample-mutsel).".into());
+    }
+    // T1.2 v1 --samples: byte-identical thinned-post-burn-in multi-record Stockholm (each record + a
+    // `#=GF logL`) for FIXED-parameter runs.  A SAMPLED-PARAM run (or a dated time-tree) emits per-draw
+    // `#=GF param.<slot>` in the TS record (issue #46) which the native run output does NOT carry (no
+    // per-draw param trace) ⇒ REFUSE (clean, not a silently-wrong trace missing the param GFs); v2 records
+    // the per-draw params.  Conservative over-refuse (e.g. a fixed-GTR --samples is refused too) is safe —
+    // an explicit refusal, never a wrong file.
+    if samples.is_some()
+        && (sample_indel || has_gamma || invariable || gtr || sample_gy_omega || sample_mutsel
+            || sample_site_omega || mss_on || bso_on || branch_omega_on || sample_raser || sample_raser_persite
+            || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom || partition_on
+            || sample_mixfrag.is_some() || trait_ctmc.is_some() || time_tree)
+    {
+        die("--samples with sampled parameters or a dated time-tree is deferred-by-name (v2: the per-draw \
+             `#=GF param.<slot>` trace is not recorded natively); v1 supports FIXED-parameter Mode-1 runs \
+             (base TKF92 / a loaded -m model / --alphabet). Use --sample-histories for a no-GF multi-record trace.".into());
     }
     // CO-9 faithfulness: --bmtr-defer-pendant (the Rao-Blackwellised deferred-pendant BMTR variant)
     // and --weight-cat-topology (the CAT tkfdpTopology co-sampling move) are DEFERRED-BY-NAME in the
@@ -1401,7 +1417,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).
         // CO-5c: --rate4site also needs the thinned sampled-History trace (the per-site report
         // trace-averages engine_rate4site over it) ⇒ turn recording on.  DB-neutral (a readout).
-        record_trace: trace.is_some() || rate4site || sample_histories.is_some(),
+        record_trace: trace.is_some() || rate4site || sample_histories.is_some() || samples.is_some(),
         thinning,
         burn_in,
         // A2 --target-ess single-chain ESS stop (None ⇒ full -n, byte-identical).
@@ -1585,6 +1601,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             if !blob.ends_with('\n') { blob.push('\n'); }
         }
         fs::write(sh_path, &blob).unwrap_or_else(|e| die(format!("write {sh_path}: {e}")));
+    }
+    // T1.2 --samples: the thinned post-burn-in posterior trace consumed by consensus-alignment /
+    // consensus-tree / posterior-predictive.  Same multi-record Stockholm as --sample-histories but each
+    // record carries a `#=GF logL <ll>` (TS sampleRecordGF; the per-draw `#=GF param.<slot>` GFs are v2 —
+    // sampled-param runs are refused above).  TS passes the RAW sampled history (no suppressDegree2), matching
+    // the --sample-histories serialization; `js_number_to_string` = TS `Number.toString` (the -o-proven JS
+    // formatter), so the logL value is byte-identical.
+    if let Some(s_path) = &samples {
+        let mut blob = String::new();
+        for (i, rec) in out.sampled_histories.iter().enumerate() {
+            let data = rec.to_history_data();
+            let ll = out.log_likelihood_thinned.get(i).copied().unwrap_or(f64::NAN);
+            let gf = [("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
+            blob.push_str(&history_to_stockholm(&data, &alphabet, &parsed.node_names, '-', '*', &gf));
+            if !blob.ends_with('\n') { blob.push('\n'); }
+        }
+        fs::write(s_path, &blob).unwrap_or_else(|e| die(format!("write {s_path}: {e}")));
     }
     // CO-5c --rate4site: write the trace-averaged per-site rate report (3 site-quantity TSVs), port
     // of the TS CLI's renderReport over result.sampledHistories[abCut..].  Default run ⇒ no

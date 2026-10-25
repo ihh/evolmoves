@@ -105,6 +105,11 @@ pub(crate) enum Cmd {
         /// Forces trace recording on; default-off ⇒ byte-neutral for every other run.
         #[arg(long = "sample-histories")]
         sample_histories: Option<String>,
+        /// Write thinned post-burn-in sampled histories as a multi-record Stockholm trace (the posterior trace
+        /// consumed by consensus-alignment / consensus-tree / posterior-predictive). Each record carries a
+        /// `#=GF logL`. v1: fixed-parameter runs only (sampled-param runs need the per-draw `#=GF param.<slot>` trace).
+        #[arg(long = "samples")]
+        samples: Option<String>,
         /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein) | a dense model .json
         /// FILE.  A built-in NAME uses the native convenience indel defaults (0.05/0.06/0.4); a dense FILE
         /// carries its own λ/μ/r.  If `--alphabet` is given AND `-m` is not a FILE, the MODELLESS path wins

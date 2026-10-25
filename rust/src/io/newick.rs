@@ -262,7 +262,7 @@ pub fn parse_newick(newick: &str) -> ParsedNewick {
 ///
 /// DEFERRED-BY-NAME: the exponential-notation regime (`|x| < 1e-6` or `|x| >= 1e21`), where JS switches to
 /// `"1e-7"`/`"1e+21"` while Rust's `{}` stays decimal — evolutionary branch lengths never reach it.
-pub(crate) fn js_number_to_string(x: f64) -> String {
+pub fn js_number_to_string(x: f64) -> String {
     format!("{}", x)
 }
 
