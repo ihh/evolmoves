@@ -332,7 +332,7 @@ pub fn column_log_profile_probspace_into(
 /// engine-logsub-parity + native⇔wasm stay exactly 0.00e+0).  `wide::f64x4` lowers to AVX natively; the
 /// browser/wasm tier stays Audit (needs simd128 to vectorize) ⇒ this is a native-CLI throughput lever.
 #[inline]
-fn dot_fast_reassoc(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn dot_fast_reassoc(a: &[f64], b: &[f64]) -> f64 {
     use wide::f64x4;
     // TWO independent FMA accumulators (even/odd 4-lanes) to break the ~4-cycle FMA latency chain, +
     // a contiguous `[f64;4]` load (check-free; lowers to one 256-bit move) rather than element-wise

@@ -256,6 +256,27 @@ pub fn probspace_log_forward_full(
 /// [`ProbspaceForwardMatrix`]).  The DP body is identical to the result-only
 /// forward; it just keeps `f` + `cum_scale` for the WASM traceback backing.
 #[allow(clippy::too_many_arguments)]
+/// INC-O2f: the SMIDE Forward's per-match-cell emission dot `Σ_k px_odds[k]·py[k]` over the A-alphabet.
+/// This is the Forward's dominant per-cell work (O(L²·A)) and the one SIMD-able part — the M/I/D state
+/// combines are O(1)/cell with a DP dependency, not vectorizable.  In Throughput (`--fast`) it routes through
+/// the shared reassociated `f64x4` FMA dot (the exact O2c primitive the Felsenstein peel already uses); in
+/// Audit it runs the scalar loop BIT-IDENTICALLY to the original (same operands, same order) ⇒ the audit
+/// tier + engine-logsub-parity stay 0.00e+0.  The profile (2026-10-25 length sweep) shows the Forward grows
+/// super-linearly to ~47% of the chain by L=480 — the one remaining hotspot whose share rises with alignment
+/// length, hence the asymptotic SIMD target for long protein alignments.
+#[inline]
+fn emit_match_dot(throughput: bool, px: &[f64], py: &[f64]) -> f64 {
+    if throughput {
+        crate::kernels::felsenstein_probspace::dot_fast_reassoc(px, py)
+    } else {
+        let mut s = 0.0f64;
+        for k in 0..px.len() {
+            s += px[k] * py[k];
+        }
+        s
+    }
+}
+
 pub fn build_probspace_forward_matrix(
     log_trans: &LogTrans5,
     log_sub: &[f64],
@@ -273,6 +294,7 @@ pub fn build_probspace_forward_matrix(
         block_size,
     );
     let a = p.alphabet_size;
+    let throughput = !crate::numerics::exec_mode::mode().is_audit(); // INC-O2f: --fast SIMD emission dot
     let trans = &p.trans;
 
     // F[i][j] = [pM, pI, pD] in linear space, scaled by exp(cum_scale[i]).
@@ -293,10 +315,7 @@ pub fn build_probspace_forward_matrix(
             if i > 0 && j > 0 {
                 let pxo = (i - 1) * a;
                 let pyj = (j - 1) * a;
-                let mut emit = 0.0f64;
-                for k in 0..a {
-                    emit += p.px_odds[pxo + k] * p.py[pyj + k];
-                }
+                let emit = emit_match_dot(throughput, &p.px_odds[pxo..pxo + a], &p.py[pyj..pyj + a]);
                 let match_emit = emit / (p.exd[i - 1] * p.eyi[j - 1]);
                 let pb = ((i - 1) * (ly + 1) + (j - 1)) * 3;
                 let mut prev = if i == 1 && j == 1 {
@@ -402,6 +421,7 @@ pub fn build_probspace_forward_matrix_enveloped(
         block_size,
     );
     let a = p.alphabet_size;
+    let throughput = !crate::numerics::exec_mode::mode().is_audit(); // INC-O2f: --fast SIMD emission dot
     let trans = &p.trans;
 
     let stride = (ly + 1) * 3;
@@ -419,10 +439,7 @@ pub fn build_probspace_forward_matrix_enveloped(
             if i > 0 && j > 0 && env.visits(iu, ju, STATE_M) {
                 let pxo = (i - 1) * a;
                 let pyj = (j - 1) * a;
-                let mut emit = 0.0f64;
-                for k in 0..a {
-                    emit += p.px_odds[pxo + k] * p.py[pyj + k];
-                }
+                let emit = emit_match_dot(throughput, &p.px_odds[pxo..pxo + a], &p.py[pyj..pyj + a]);
                 let match_emit = emit / (p.exd[i - 1] * p.eyi[j - 1]);
                 let pb = ((i - 1) * (ly + 1) + (j - 1)) * 3;
                 let mut prev = if i == 1 && j == 1 { trans[S][M] * start_f } else { 0.0 };
@@ -508,6 +525,7 @@ pub fn probspace_log_forward_linear(
         block_size,
     );
     let a = p.alphabet_size;
+    let throughput = !crate::numerics::exec_mode::mode().is_audit(); // INC-O2f: --fast SIMD emission dot
     let trans = &p.trans;
 
     // Two rolling rows, each `(ly+1)` cells of [pM, pI, pD].
@@ -527,10 +545,7 @@ pub fn probspace_log_forward_linear(
             if i > 0 && j > 0 {
                 let pxo = (i - 1) * a;
                 let pyj = (j - 1) * a;
-                let mut emit = 0.0f64;
-                for k in 0..a {
-                    emit += p.px_odds[pxo + k] * p.py[pyj + k];
-                }
+                let emit = emit_match_dot(throughput, &p.px_odds[pxo..pxo + a], &p.py[pyj..pyj + a]);
                 let match_emit = emit / (p.exd[i - 1] * p.eyi[j - 1]);
                 let pc = prev[j - 1];
                 let mut s = if i == 1 && j == 1 {
