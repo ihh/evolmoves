@@ -20,6 +20,11 @@ use wgpu::util::DeviceExt;
 pub struct WgpuHost {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    // Keep the Instance alive for the whole process.  wgpu's Device/Queue reference the Vulkan ICD through
+    // the Instance; dropping the Instance while the Device outlives it (as the OnceLock singleton does) leaves
+    // the NVIDIA Vulkan loader's process-exit teardown pointing at freed instance state → SIGSEGV-on-exit even
+    // though all compute + readback completed correctly.  Retaining it fixes the teardown ordering.
+    pub _instance: wgpu::Instance,
 }
 
 impl WgpuHost {
@@ -56,7 +61,7 @@ impl WgpuHost {
                 )
                 .await
                 .ok()?;
-            Some(WgpuHost { device, queue })
+            Some(WgpuHost { device, queue, _instance: instance })
         })
     }
 
