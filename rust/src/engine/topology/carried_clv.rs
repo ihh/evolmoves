@@ -13,6 +13,7 @@ use std::rc::Rc;
 /// Read through `HistoryRead`; `materialize()` + `history_eq_bits` (debug) prove it reconstructs the surgery
 /// `History` field-for-field, so a key-set / tombstone / orientation leak fails LOUDLY in debug before it
 /// could surface as a release-only ~1e-14 `maxHRΔ` (invisible to the native==wasm trajectory hash).
+#[cfg_attr(test, derive(Clone))] // Clone is test-only (the guard-catches-a-leak corruption tests)
 pub(crate) struct HistoryOverlay {
     base_c: Rc<History>, // contracted T′ (STILL holds the live (e,f) edge — tombstoned below)
     base_x: Rc<History>, // pruned x-subtree (disjoint node space from base_c)
@@ -206,6 +207,80 @@ pub(crate) fn build_carried_hprime(
     let history_ik = merge_branches(i, j, k, &history_j);
     let h_m = split_branch(e, m, f, &history_ik, l_em, l_ef - l_em, seq_len_e, a_em, a_ef);
     Some(add_branch(m, x, &h_m, &history_x, l_mx, a_ex))
+}
+
+/// INC-O2 item 10 B1 — prove the overlay's bit-safety GUARD is not vacuous.  The `score_edge`
+/// `debug_assert!(history_eq_bits(overlay.materialize(), build_carried_hprime(...)))` only ever runs on
+/// CORRECT overlays (which pass), so nothing otherwise verifies it would CATCH a wrong one.  A vacuous
+/// detector (a field-blind `history_eq_bits`, a self-cancelling `materialize`) would silently pass a
+/// broken B2/B3 overlay and let the key-set leak sail to the 90-min backstop as a "mysterious ~1e-14".
+/// Here we inject each leak class the overlay can produce and assert the detector FLAGS it — so the guard
+/// is trustworthy before B2/B3 widen the accessor surface it protects.  (debug-only: `materialize`/
+/// `history_eq_bits` exist only under `debug_assertions`, which is exactly when the guard runs.)
+#[cfg(all(test, debug_assertions))]
+mod overlay_guard_tests {
+    use super::*;
+    use crate::engine::*;
+    use crate::kernels::block_gibbs::build_gtr_q;
+    use std::rc::Rc;
+
+    // A 4-leaf gapless DNA history (leaves 0..3, internal 4,5; tree (0,4)(1,4)(4,5)(2,5)(3,5)); every edge
+    // identity-aligned ⇒ valid-by-construction.  Prune x=0 off degree-3 j=4, score graft onto (2,5).
+    fn scorer_and_candidate() -> (CarriedClvScorer, Node, Node, f64) {
+        let pi = vec![0.1_f64, 0.2, 0.3, 0.4];
+        let q = build_gtr_q(&[1.0, 2.0, 0.5, 1.5, 0.8, 1.2], &pi, true);
+        let big_l = 4usize;
+        let ident: Vec<[usize; 2]> = (0..big_l).map(|i| [i, i]).collect();
+        let d = HistoryData {
+            edges: vec![[0, 4], [1, 4], [4, 5], [2, 5], [3, 5]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (4, 5, 0.2), (2, 5, 0.5), (3, 5, 0.6)],
+            seq_len: vec![(0, big_l), (1, big_l), (2, big_l), (3, big_l), (4, big_l), (5, big_l)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![1, 2, 3, 0]), (2, vec![2, 3, 0, 1]), (3, vec![3, 0, 1, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ident.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ident.clone() },
+                PairwiseData { lo: 4, hi: 5, pairs: ident.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ident.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ident.clone() },
+            ],
+        };
+        let base = Rc::new(History::from_data(&d));
+        let scorer = CarriedClvScorer::new(base, 4, 0, &q, &pi, MixtureCfg::trivial(), &ObsTable::default())
+            .expect("degree-3 j ⇒ scorer builds");
+        (scorer, 2, 5, 0.25) // (l,n)=(2,5), l_em = 0.5·bl(2,5) = 0.25
+    }
+
+    #[test]
+    fn materialize_guard_detects_every_overlay_leak_class() {
+        let (sc, l, n, l_em) = scorer_and_candidate();
+        let ov = sc.carried_overlay(l, n, l_em).expect("valid candidate ⇒ overlay");
+        let surgery = build_carried_hprime(sc.i_anchor, sc.j, sc.x, l, n, &*sc.base, l_em, sc.l_jx)
+            .expect("valid candidate ⇒ surgery");
+
+        // Sanity: the CORRECT overlay reconstructs the surgery exactly (the guard's PASS path).
+        assert!(history_eq_bits(&ov.materialize(), &surgery), "valid overlay must match the surgery");
+
+        // Leak 1 — dropped tombstone: point tree_del at a key NOT in base_c, so the live (l,n) split edge is
+        // no longer hidden ⇒ it leaks into edges()/pairwise()/branch_length().  (tree + pairwise + bl diverge.)
+        let mut leak_tombstone = ov.clone();
+        leak_tombstone.tree_del = make_branch_key(100, 101);
+        assert!(!history_eq_bits(&leak_tombstone.materialize(), &surgery), "dropped-tombstone leak NOT detected");
+
+        // Leak 2 — wrong add-edge PAIRWISE (the (e,m) alignment): exercises the pairwise VALUE check.
+        let mut leak_pw = ov.clone();
+        leak_pw.add_pw[0] = vec![[0, 0]];
+        assert!(!history_eq_bits(&leak_pw.materialize(), &surgery), "add-pairwise value leak NOT detected");
+
+        // Leak 3 — wrong add-edge BRANCH LENGTH: exercises the f64 `to_bits` branch_length check.
+        let mut leak_bl = ov.clone();
+        leak_bl.add_bl[0] += 1.0;
+        assert!(!history_eq_bits(&leak_bl.materialize(), &surgery), "add-branch-length leak NOT detected");
+
+        // Leak 4 — wrong seq_len[m]: exercises the seq_len check (the inserted-midpoint length).
+        let mut leak_sl = ov.clone();
+        leak_sl.seq_len_m += 7;
+        assert!(!history_eq_bits(&leak_sl.materialize(), &surgery), "seq_len[m] leak NOT detected");
+    }
 }
 
 /// Port of `pullUp` (ts/carried-clv.ts:79): LOG-space child→parent message,
