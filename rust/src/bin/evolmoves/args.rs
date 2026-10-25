@@ -172,6 +172,12 @@ pub(crate) enum Cmd {
         /// Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off).
         #[arg(long = "weight-slide-node-align", default_value_t = 0.0)]
         weight_slide_node_align: f64,
+        /// Weight for the time-valid subtree-slide MTM — gibbsSPR over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom. REQUIRES a time-tree chain with a UCLN clock term. Default 0 (off).
+        #[arg(long = "weight-timevalid-slide-mtm", default_value_t = 0.0)]
+        weight_timevalid_slide_mtm: f64,
+        /// Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept. REQUIRES --time-tree. Default 0 (off).
+        #[arg(long = "weight-timevalid-slide", default_value_t = 0.0)]
+        weight_timevalid_slide: f64,
         /// Subtree expansion probability for SampleSubtree (alignSubtree / SPRA / NNIA). Default 0.5.
         #[arg(long = "expansion-prob", default_value_t = 0.5)]
         expansion_prob: f64,

@@ -15,6 +15,7 @@ pub(crate) fn run(cmd: Cmd) {
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
         reattach_attach, reattach_attach_beta,
         weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
+        weight_timevalid_slide, weight_timevalid_slide_mtm,
         class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param, weights,
         adapt_weights, adapt_weights_interval, adapt_weights_gain, adapt_objective,
         rate4site, rate4site_classes, rate4site_alpha,
@@ -821,6 +822,18 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         String::new()
     };
+    // T1.1 --weight-timevalid-slide[-mtm]: dated Mode-2 topology movers.  Refuse CLEANLY (exit 1, matching
+    // TS validateComposition / runMCMC setup) the two illegal compositions, instead of letting the engine's
+    // UCLN assert panic: the move is dated-time-tree-only, and it resamples per-branch clock rates ⇒ requires
+    // a UCLN (relaxed) clock, not --strict-clock (a single shared rate).
+    if weight_timevalid_slide > 0.0 || weight_timevalid_slide_mtm > 0.0 {
+        if !time_tree {
+            die("--weight-timevalid-slide/--weight-timevalid-slide-mtm require --time-tree (a dated Mode-2 chain)".into());
+        }
+        if strict_clock {
+            die("--weight-timevalid-slide/--weight-timevalid-slide-mtm require a UCLN clock (they resample per-branch rates) — incompatible with --strict-clock".into());
+        }
+    }
     // Mode-2 (--time-tree): derive the warm-start Mode2Wire (node ages + per-edge clock rates + root
     // + fixed-Ne coalescent + strict|UCLN clock) from the input tree via the shared
     // derive_mode2_wire_from_data (steps A–G; contemporaneous v1 — --dates tip-dating is a later slice).
@@ -1097,7 +1110,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // indicator is harmless (calibration_specs' own −∞-or-0 is the density guard; 0+density=density).
         // Key / within-clade / spec order is irrelevant (the engine PARSES mode2_json; monophyly is a SET
         // test, calibration is additive).  TS Number("")=0 for an empty param ⇒ empty/whitespace→0.0.
-        if constraint.is_none() && calibrate.is_none() && date_uncertainty.is_none() {
+        if constraint.is_none() && calibrate.is_none() && date_uncertainty.is_none()
+            && weight_timevalid_slide == 0.0 && weight_timevalid_slide_mtm == 0.0 {
             base
         } else {
             let resolve = |csv: &str| -> Vec<evolmoves::tree::Node> {
@@ -1182,6 +1196,16 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 }
             }
             let mut v: serde_json::Value = serde_json::from_str(&base).expect("derived mode2_json parses");
+            // T1.1: the Mode-2 dated topology movers (engine codes 54/55, §29 Inc-16).  CLASS-WEIGHTED by
+            // C_topology — TS's runner computes `wTVS = weightTimevalidSlide · classWeightOf('timeValidSlide')`
+            // (a topology-class move), and the native convention pre-multiplies topology moves by c_topo at
+            // the CLI boundary (like `eff_reattach_mtm`), since the engine reads the mode2_json weights as-is.
+            // Guarded on non-zero ⇒ default runs are byte-identical (the derived base already carries 0.0).
+            // The engine enforces the UCLN-required guard (timetree/state.rs) when these are > 0.
+            if weight_timevalid_slide != 0.0 || weight_timevalid_slide_mtm != 0.0 {
+                v["w_time_valid_slide"] = serde_json::json!(class_weight_topology * weight_timevalid_slide);
+                v["w_time_valid_slide_mtm"] = serde_json::json!(class_weight_topology * weight_timevalid_slide_mtm);
+            }
             if !monophyly.is_empty() { v["monophyly_clades"] = serde_json::json!(monophyly); }
             if !cal_specs.is_empty() { v["calibration_specs"] = serde_json::json!(cal_specs); }
             if !tip_specs.is_empty() {
