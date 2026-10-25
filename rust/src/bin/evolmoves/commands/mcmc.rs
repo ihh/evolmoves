@@ -23,7 +23,7 @@ pub(crate) fn run(cmd: Cmd) {
         max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
         slice_steps, slice_width, slide_decay, slide_reach,
         weight_batch_reattach, bmtr_candidates, bmtr_external, bmtr_reach, bmtr_no_realign, bmtr_defer_pendant,
-        sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean,
+        sample_indel, weight_indel_kappa, weight_indel_rate, weight_indel_r, indel_rate_prior_mean, indel_kappa_max,
         bl_prior_rate, beta_power, gamma, weight_gamma_alpha, invariable, weight_pinv,
         gtr, weight_gtr_exch, weight_gtr_freq, gtr_block_size, no_gtr_normalize,
         sample_gy_omega, sample_gy_kappa, weight_gy_omega, weight_gy_kappa,
@@ -232,6 +232,11 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     const LAMBDA: f64 = 0.05;
     // --sample-indel: prior rate h = 1/mean (default mean = λ); 0 ⇒ the indel move is OFF.
     let indel_h = if sample_indel { 1.0 / indel_rate_prior_mean.unwrap_or(LAMBDA) } else { 0.0 };
+    // --indel-kappa-max: U(0,k) prior bound on κ=λ/μ.  Validated only under --sample-indel (matching TS
+    // run-analysis.ts:620-622, where the check lives inside the indel-sampling setup ⇒ inert without it).
+    if sample_indel && !(indel_kappa_max > 0.0 && indel_kappa_max <= 1.0) {
+        die(format!("--indel-kappa-max must be in (0, 1], got {indel_kappa_max}"));
+    }
     // Folded rate mixture: +Γ (--gamma K, K≥2; α ~ Exp(1), slide σ 0.3) and/or +I (--invariable;
     // p_inv ~ Beta(1,1), slide σ 0.5) — both drawn in a sampleInitial phase, in CLI registration
     // order (gamma BEFORE invariable).  Per-flag α-prior/σ/Beta overrides are a later N5 slice.
@@ -1370,6 +1375,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     } else {
         String::new()
     };
+    // --indel-kappa-max: refuse an inconsistent config where the model's INITIAL κ=λ/μ already violates the
+    // U(0,k) bound (the start state is out of support ⇒ −∞ prior).  TS NaN-crashes on this config (a
+    // pre-existing robustness gap — ts/moves/core-moves.ts branchSlide hits (finite)−(−∞) before any κ-slide
+    // can move κ into support); the native refuses cleanly, faithful to TS's support-rejection INTENT and
+    // more robust.  Valid configs (κ_init < k) run byte-identically to TS.  Raise k, or adjust λ/μ.
+    if sample_indel {
+        let km_lam = model_indel.map(|x| x.0).unwrap_or(LAMBDA);
+        let km_mu = model_indel.map(|x| x.1).unwrap_or(0.06);
+        let kappa_init = if km_mu > 0.0 { km_lam / km_mu } else { f64::INFINITY };
+        if kappa_init >= indel_kappa_max {
+            die(format!(
+                "--indel-kappa-max {indel_kappa_max}: the model's initial indel ratio κ=λ/μ={kappa_init:.6} \
+                 is already ≥ the U(0,{indel_kappa_max}) prior bound, so the initial state is out of support. \
+                 Raise --indel-kappa-max above {kappa_init:.6}, or lower λ relative to μ."
+            ));
+        }
+    }
     let mut cfg = NativeRunConfig {
         // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
         lambda: model_indel.map(|x| x.0).unwrap_or(LAMBDA), mu: model_indel.map(|x| x.1).unwrap_or(0.06), r: model_indel.map(|x| x.2).unwrap_or(0.4), seed, n: iterations,
@@ -1387,7 +1409,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         pendant_tries, pendant_sigma, slide_reach, slide_decay, slice_width, slice_steps,
         w_batch_reattach: eff_batch_reattach, bmtr_candidates, bmtr_external: bmtr_external.clone(),
         bmtr_reach: bmtr_reach_eff, bmtr_realign: !bmtr_no_realign, bmtr_beta: reattach_attach_beta,
-        indel_prior_h: indel_h, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
+        indel_prior_h: indel_h, indel_kappa_max, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
         w_indel_r: c_param * weight_indel_r, bl_prior_rate,
         beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
         temperature_sub: 1.0, temperature_indel: 1.0, // C2b: untempered single-chain template (the --replica driver clones this + overrides per rung)

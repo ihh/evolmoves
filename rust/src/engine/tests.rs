@@ -353,7 +353,7 @@ fn engine_indel_move_runs_natively() {
         }
     }
     let pi = vec![0.25; a];
-    let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
+    let indel = Some(IndelMoveCfg { h: 1.0, kappa_max: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
     // λ<μ start (κ=0.8), so the prior support is satisfied at init.
     let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None, None, None);
     assert_eq!(out.trace.len(), 300);
@@ -367,7 +367,7 @@ fn engine_indel_move_runs_natively() {
     let [lam, mu, r] = out.final_indel_rates;
     assert!(lam > 0.0 && mu > 0.0 && lam < mu, "λ<μ violated: λ={lam} μ={mu}");
     assert!(r > 0.0 && r < 1.0, "r out of (0,1): {r}");
-    assert!(log_indel_rates_prior(lam, mu, r, Some(1.0)).is_finite());
+    assert!(log_indel_rates_prior(lam, mu, r, Some((1.0, 1.0))).is_finite());
     // the params actually moved off the start.
     assert!((lam - 0.08).abs() + (mu - 0.10).abs() + (r - 0.4).abs() > 1e-6, "indel params never moved");
     println!("native indel chain: 300 moves, {n_acc} accepted, final [λ,μ,r]=[{lam:.4},{mu:.4},{r:.4}]");
@@ -451,16 +451,25 @@ fn log_history_root_pswm_single_node_one_hot() {
     assert!(engine_log_history_root_pswm(&d, 9, &q, &pi).is_empty());
 }
 
-/// `log_indel_rates_prior` matches the closed form `ln(h) − h·λ + ln(λ) − 2·ln(μ)` in
-/// support and is `−∞` outside it (κ=λ/μ ∉ (0,1) or r ∉ (0,1)); `None` ⇒ 0.
+/// `log_indel_rates_prior` matches the closed form `ln(h) − h·λ + ln(λ) − 2·ln(μ) − ln(kappaMax)` in
+/// support and is `−∞` outside it (κ=λ/μ ∉ (0,kappaMax) or r ∉ (0,1)); `None` ⇒ 0.  The `(h, kappaMax)`
+/// tuple is `--indel-kappa-max`: at the DEFAULT kappaMax=1.0 the `−ln(1)=0` normalizer is byte-neutral
+/// (support κ<1); kappaMax<1 tightens the support AND subtracts `ln(kappaMax)`.
 #[test]
 fn log_indel_rates_prior_matches_closed_form() {
     let (lam, mu, r, h): (f64, f64, f64, f64) = (0.08, 0.10, 0.4, 1.5);
     let expect = h.dln() - h * lam + lam.dln() - 2.0 * mu.dln();
-    assert!((log_indel_rates_prior(lam, mu, r, Some(h)) - expect).abs() < 1e-13);
+    // kappaMax=1.0: byte-identical to the pre-flag formula (−ln(1)=0.0 subtracted exactly).
+    assert!((log_indel_rates_prior(lam, mu, r, Some((h, 1.0))) - expect).abs() < 1e-13);
     assert_eq!(log_indel_rates_prior(lam, mu, r, None), 0.0);
-    assert_eq!(log_indel_rates_prior(0.12, 0.10, r, Some(h)), f64::NEG_INFINITY); // κ>1
-    assert_eq!(log_indel_rates_prior(lam, mu, 1.5, Some(h)), f64::NEG_INFINITY);  // r>1
+    assert_eq!(log_indel_rates_prior(0.12, 0.10, r, Some((h, 1.0))), f64::NEG_INFINITY); // κ=1.2 ∉ (0,1)
+    assert_eq!(log_indel_rates_prior(lam, mu, 1.5, Some((h, 1.0))), f64::NEG_INFINITY);  // r>1
+    // --indel-kappa-max<1 mechanism: κ=λ/μ≈0.8 with kappaMax=0.9 is IN support (value = closed form MINUS
+    // the −ln(0.9) normalizer); with kappaMax=0.75 it is OUT (κ≈0.8 ≥ 0.75 ⇒ −∞).
+    let (kl, km): (f64, f64) = (0.08, 0.10); // κ ≈ 0.8
+    assert!((log_indel_rates_prior(kl, km, r, Some((h, 0.9)))
+        - (h.dln() - h * kl + kl.dln() - 2.0 * km.dln() - 0.9_f64.dln())).abs() < 1e-15);
+    assert_eq!(log_indel_rates_prior(kl, km, r, Some((h, 0.75))), f64::NEG_INFINITY); // κ≈0.8 ≥ 0.75
 }
 
 /// `log_bl_prior` matches the closed form `Σ_b [ln(rate) − rate·ℓ_b]` and rejects

@@ -2275,7 +2275,7 @@ pub fn engine_move_chain(
         Ok(d) => {
             let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
             let indel = if indel_prior_h > 0.0 {
-                Some(crate::engine::IndelMoveCfg { h: indel_prior_h, w_kappa, w_rate, w_r })
+                Some(crate::engine::IndelMoveCfg { h: indel_prior_h, kappa_max: 1.0, w_kappa, w_rate, w_r })
             } else {
                 None
             };
@@ -3118,7 +3118,7 @@ pub fn engine_handle_new(
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
-        Some(crate::engine::IndelMoveCfg { h: indel_prior_h, w_kappa, w_rate, w_r })
+        Some(crate::engine::IndelMoveCfg { h: indel_prior_h, kappa_max: 1.0, w_kappa, w_rate, w_r })
     } else {
         None
     };

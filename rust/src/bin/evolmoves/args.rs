@@ -324,6 +324,11 @@ pub(crate) enum Cmd {
         /// Mean of the Exp prior on λ for --sample-indel (prior rate h = 1/mean).  Default = the model's λ.
         #[arg(long = "indel-rate-prior-mean")]
         indel_rate_prior_mean: Option<f64>,
+        /// Upper bound of the U(0,k) prior on the indel ratio κ=λ/μ for --sample-indel (0<k≤1; the process
+        /// needs μ>λ i.e. κ<1 for a finite equilibrium length).  Default 1 = the full natural support U(0,1).
+        /// Lower it (e.g. 0.95) to keep the chain away from the κ→1 length-runaway tail.
+        #[arg(long = "indel-kappa-max", default_value_t = 1.0)]
+        indel_kappa_max: f64,
         /// iid Exp(rate) per-branch length prior folded into the accept (0 = off).
         #[arg(long = "bl-prior-rate", default_value_t = 0.0)]
         bl_prior_rate: f64,

@@ -33,19 +33,22 @@ pub(crate) fn log_bl_prior(h: &(impl HistoryRead + ?Sized), rate: Option<f64>) -
 }
 
 /// Port of `ts/substmodels/indel-rates.ts indelRatesPrior` log-density in stored (λ,μ,r)
-/// coords, with the DEFAULT `kappaRange = [0,1]` (⇒ `logKNorm = 0`): `ln(h) − h·λ + ln(λ)
-/// − 2·ln(μ)` (the λ/μ² Jacobian from (λ,λ/μ,r)→(λ,μ,r)), `−∞` out of support
-/// (λ>0, μ>0, 0<κ=λ/μ<1, 0<r<1).  `h = None` ⇒ the term is absent (contributes 0).
-pub(crate) fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
-    let h = match h {
+/// coords: `ln(h) − h·λ + ln(λ) − 2·ln(μ) − logKNorm` (the λ/μ² Jacobian from (λ,λ/μ,r)→(λ,μ,r)),
+/// `−∞` out of support (λ>0, μ>0, 0<κ=λ/μ<kappaMax, 0<r<1).  The `indel` tuple is `(h, kappaMax)`:
+/// `kappaMax` is the `--indel-kappa-max` upper bound of the `U(0,kappaMax)` prior on κ (the TS
+/// `kappaRange=[0,kappaMax]`, `kLo=0` always); `logKNorm = ln(kappaMax)` (= TS `Util.log(kHi−kLo)`).
+/// At the DEFAULT `kappaMax = 1.0`: support `κ<1`, `logKNorm = ln(1) = 0` ⇒ BYTE-IDENTICAL to the
+/// pre-flag path.  `indel = None` ⇒ the term is absent (contributes 0).
+pub(crate) fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, indel: Option<(f64, f64)>) -> f64 {
+    let (h, kappa_max) = match indel {
         Some(x) => x,
         None => return 0.0,
     };
     let kappa = if mu > 0.0 { lam / mu } else { -1.0 };
-    if !(lam > 0.0 && mu > 0.0 && kappa > 0.0 && kappa < 1.0 && r > 0.0 && r < 1.0) {
+    if !(lam > 0.0 && mu > 0.0 && kappa > 0.0 && kappa < kappa_max && r > 0.0 && r < 1.0) {
         return f64::NEG_INFINITY;
     }
-    h.dln() - h * lam + lam.dln() - 2.0 * mu.dln()
+    h.dln() - h * lam + lam.dln() - 2.0 * mu.dln() - kappa_max.dln()
 }
 
 /// §A0 Seam 1 — the SUBSTITUTION half of the likelihood target.  `Folded` is the ordinary mixture
@@ -264,7 +267,7 @@ pub(crate) type GtrPriorArgs<'a> = Option<(&'a [f64], &'a [f64], f64, f64, f64)>
 /// Does NOT depend on the generator q/π (the prior is over the raw params), only on the history (bl) + the params.
 pub(crate) fn engine_prior(
     h: &(impl HistoryRead + ?Sized), lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<(f64, f64)>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs,
 ) -> f64 {
     let gtr_prior = match gtr {
         None => 0.0,
@@ -382,7 +385,7 @@ pub(crate) fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma
 pub(crate) fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<(f64, f64)>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, tkfdp: Option<&TkfDpResident>, site_nu: Option<&SiteNuResident>, owner_prior: f64,
     trait_ref: Option<&TraitModel>, beta_power: f64) -> (f64, f64, bool) {
     let bp = beta_power; // F4.4 betaPower (treeScale/branchSlide accept delta is β-scaled, like TS evalLL)
@@ -504,6 +507,10 @@ pub struct MoveTraceRecord {
 #[derive(Clone, Copy)]
 pub struct IndelMoveCfg {
     pub h: f64,
+    /// `--indel-kappa-max`: upper bound of the `U(0,kappa_max)` prior on κ=λ/μ (0<kappa_max≤1; the process
+    /// needs μ>λ i.e. κ<1 for a finite equilibrium length).  Default 1.0 = full natural support ⇒
+    /// byte-identical to the pre-flag path (support κ<1, `logKNorm=ln(1)=0`).  Port of TS `kappaRange=[0,k]`.
+    pub kappa_max: f64,
     pub w_kappa: f64,
     pub w_rate: f64,
     pub w_r: f64,

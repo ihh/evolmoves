@@ -1467,7 +1467,7 @@ impl EngineState {
     /// The prior recompute is O(params) (a few scalars + O(A²) GTR terms + O(#branches) bl) — dominated by
     /// the O(data) likelihood, so this is not an asymptotic regression.
     pub fn current_log_target(&self) -> f64 {
-        let indel_h = self.indel.map(|c| c.h);
+        let indel_h = self.indel.map(|c| (c.h, c.kappa_max));
         let gtr_args = self
             .gtr
             .as_ref()
@@ -1497,7 +1497,7 @@ impl EngineState {
     /// `current_log_target` is cur_ll + a SUBSET of this (it omits owner/mode2/raser/mutsel), so this is the
     /// authoritative full prior.
     pub fn log_prior_full(&self) -> f64 {
-        let indel_h = self.indel.map(|c| c.h);
+        let indel_h = self.indel.map(|c| (c.h, c.kappa_max));
         let gtr_args = self
             .gtr
             .as_ref()
@@ -2083,7 +2083,7 @@ impl EngineState {
         let (w_slice_branch, slice_width, slice_steps) = (*w_slice_branch, *slice_width, *slice_steps);
         let w_resample_ancestral = *w_resample_ancestral; // §A7 ancestral Gibbs weight (ancestral_resident stays &mut)
         let local_envelope = *local_envelope;
-        let indel_h = indel.map(|c| c.h);
+        let indel_h = indel.map(|c| (c.h, c.kappa_max));
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
             None => (0.0, 0.0, 0.0),

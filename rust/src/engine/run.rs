@@ -96,7 +96,7 @@ pub fn run_mcmc_minimal(
         reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
         target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
-        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
         summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
@@ -245,6 +245,11 @@ pub struct NativeRunConfig {
     #[serde(default = "x5_true")] pub bmtr_realign: bool,
     #[serde(default = "x5_bmtr_beta")] pub bmtr_beta: f64,
     pub indel_prior_h: f64,
+    /// `--indel-kappa-max`: upper bound of the `U(0,k)` prior on κ=λ/μ (0<k≤1).  Consumed as `<= 0.0 ⇒ 1.0`
+    /// (the full natural support ⇒ byte-identical) — so an unset field (serde `#[serde(default)]`/`Default`
+    /// ⇒ 0.0, a wasm-JSON caller that omits it, or a `..Default::default()` literal) is byte-neutral; the
+    /// native mcmc command sets the (validated 0<k≤1) flag value.  Mirrors the `indel_prior_h > 0.0` convention.
+    pub indel_kappa_max: f64,
     pub w_indel_kappa: f64,
     pub w_indel_rate: f64,
     pub w_indel_r: f64,
@@ -570,7 +575,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         ObsTable { offsets: Vec::new(), flat: Vec::new() }
     };
     let indel = if cfg.indel_prior_h > 0.0 {
-        Some(IndelMoveCfg { h: cfg.indel_prior_h, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
+        // `<= 0.0 ⇒ 1.0`: an unset indel_kappa_max (serde/Default 0.0, or a legacy wrapper) is the full
+        // natural support U(0,1) ⇒ byte-identical; the native mcmc command sets the validated 0<k≤1 value.
+        let kappa_max = if cfg.indel_kappa_max > 0.0 { cfg.indel_kappa_max } else { 1.0 };
+        Some(IndelMoveCfg { h: cfg.indel_prior_h, kappa_max, w_kappa: cfg.w_indel_kappa, w_rate: cfg.w_indel_rate, w_r: cfg.w_indel_r })
     } else {
         None
     };
@@ -945,7 +953,7 @@ pub fn run_mcmc_minimal_mix(
         reattach_attach_beta: 0.1, // likelihood attach β=0.1 — the N3 native-binary mcmc default (NOT the serde default 0.0=uniform)
         target_ess: None, ess_metric: "alignment".to_string(), ess_check_interval: 50, ess_min_samples: 50, // A2: no auto-stop in the shims
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
-        indel_prior_h, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
+        indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
         summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,

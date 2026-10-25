@@ -70,6 +70,20 @@ or a faithful refusal) → commit.
     (jc69/k80/hky85/f81/lg/wag/jtt/dayhoff/mtrev/hivb/gy94) + SAMPLED families (gtr/cat/cat-gtr/cmixture/mutsel/
     m0/raser/fubar, each ENABLES a plugin + auto-picks the base matrix). v1 could cover the FIXED set (modelless
     extension); the SAMPLED families are bigger.
+  - **`--indel-kappa-max` — ✅ SHIPPED (2026-10-25).** The `U(0,k)` prior bound on κ=λ/μ for `--sample-indel`
+    (TS `kappaRange=[0,k]`: support κ<k, prior `−log(k)`; the κ-slide proposal is kappaRange-INDEPENDENT ⇒ a
+    prior-only change). Bundled `(h, kappa_max)` as `Option<(f64,f64)>` through `log_indel_rates_prior`→
+    `engine_prior`/`apply_score_accept`/MoveCtx (the existing `indel_h` flows through — only type-decls + the
+    3 `self.indel.map` sources changed, not the ~11 pass-through call sites); `IndelMoveCfg.kappa_max`;
+    NativeRunConfig field consumed `≤0⇒1.0` (byte-neutral for serde/Default/`..Default`/wasm-JSON paths, mirroring
+    `indel_prior_h>0.0`); wasm IndelMoveCfg literals `kappa_max:1.0` (NO new wasm param). The native REFUSES an
+    inconsistent config where κ_init≥k (initial out of support) — TS NaN-crashes there (a pre-existing
+    core-moves.ts branchSlide robustness gap); the native is the more-robust tier. Gates: cargo
+    `log_indel_rates_prior_matches_closed_form` (support + `−log(k)` normalizer + kappaMax=1.0 reduction) +
+    `native-cli-indel-kappa-max.test.ts` 5/5 (valid 0.92/0.95 byte-identical to TS, default 1.0 == plain
+    --sample-indel [no regression], refuse κ_init≥0.9 + out-of-range 1.5) + engine-parity indel slice 3/3 at
+    0.00e+0 (wasm byte-neutral). The upper bound is vacuous on gap-free fixtures (κ doesn't push up); its effect
+    is proven by the refuse case + the unit test.
   - **`--manifest` (inline emit) — DEFERRED (entangled):** `build_run_manifest` is ported + used by `import`,
     but the native mcmc path has NO opts→`BuilderConfig` mapping (BuilderConfig is only built from BEAST XML in
     import); plus the 3 provenance fields (evolmovesVersion/gitSha/timestamp) need CLI-boundary readers + a

@@ -155,7 +155,7 @@ pub(crate) fn respects_length_cap_inner(h: &History, caps: &CapCfg) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn realign_prior_delta(
     h_prime: &History, history: &History, lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel,
+    bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub: SubModel,
     gtr: GtrPriorArgs, gy94: Gy94PriorArgs, trait_ref: Option<&TraitModel>,
 ) -> f64 {
     let trait_c = trait_ref.map_or(0.0, trait_prior);
@@ -248,7 +248,7 @@ pub(crate) struct MoveCtx<'a, 'b> {
     pub(crate) mu: f64,
     pub(crate) r_frag: f64,
     pub(crate) bl_prior_rate: Option<f64>,
-    pub(crate) indel_h: Option<f64>,
+    pub(crate) indel_h: Option<(f64, f64)>,
     pub(crate) sub: SubModel,
     pub(crate) gtr: GtrPriorArgs<'a>,
     pub(crate) gy94: Gy94PriorArgs,
@@ -550,7 +550,7 @@ pub(crate) fn cat_realign_fold(
     history: &mut History, cur_ll: &mut f64, rs: &mut CatResident, child: &mut MersenneTwister,
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub_snap: SubModel, mode2: Option<&Mode2State>,
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
 ) -> (f64, bool) {
     // Decoupled base target (realign scored on the base generator; mix trivial for CAT).
@@ -705,7 +705,7 @@ pub(crate) fn branch_site_realign_fold(
     history: &mut History, cur_ll: &mut f64, rs: &mut BranchSiteOmegaResident, child: &mut MersenneTwister,
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub_snap: SubModel, mode2: Option<&Mode2State>,
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
 ) -> (f64, bool) {
     // Decoupled base target (realign scored on the BASE generator q/pi = GY94(ω=1); mix trivial for branch-site).
