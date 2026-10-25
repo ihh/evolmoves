@@ -138,6 +138,20 @@ fn bench(c: &mut Criterion) {
         let (d, q, pi) = balanced_history(8, 24, 20, q, pi);
         c.bench_function("engine_chain/protein8_len24_n100", |b| b.iter(|| run_chain(&d, &q, &pi, 20, 909, n)));
     }
+    // Protein-8 LARGE-L (L=160): the realistic protein regime (alignments are typically L=100-500).  Fewer
+    // samples / chain-steps bound the wall-clock (per-iter cost is ~6-7× protein8_len24).  Added for the
+    // history-overlay (INC-O2 item 10) A/B: it confirmed a per-candidate reattach History clone is bulk
+    // memcpy (not a bottleneck even at this L), so the weight-path overlay measured perf-neutral and was not
+    // shipped — see doc/findings/history-overlay-weight-path-neutral-2026-10-25.md.  Kept as a reusable
+    // large-L macro-bench for future perf A/Bs.
+    {
+        let (q, pi) = lg_protein();
+        let (d, q, pi) = balanced_history(8, 160, 20, q, pi);
+        let mut g = c.benchmark_group("engine_chain_large");
+        g.sample_size(20);
+        g.bench_function("protein8_len160_n40", |b| b.iter(|| run_chain(&d, &q, &pi, 20, 909, 40)));
+        g.finish();
+    }
 }
 
 criterion_group!(benches, bench);

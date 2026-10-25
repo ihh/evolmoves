@@ -75,12 +75,21 @@ pub fn mode() -> ExecMode {
     ExecMode::from_u8(MODE.load(Ordering::Relaxed))
 }
 
+// A process-wide lock serializing the (single) test that MUTATES the global ExecMode atomic against the
+// reproducibility-sensitive engine tests that READ it (e.g. `engine_move_chain_runs_natively`, which runs
+// the engine twice and asserts an identical trajectory digest).  Without it, cargo's parallel test runner
+// can interleave this `set_mode(Throughput)` between the two engine calls ⇒ a spurious digest mismatch.
+// Any test that depends on the default-Audit global must `let _g = EXEC_MODE_TEST_LOCK.lock()`.
+#[cfg(test)]
+pub(crate) static EXEC_MODE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn default_is_audit_and_bit_neutral() {
+        let _g = EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // serialize global mutation
         // The default mode is Audit ⇒ the reversible-exp matmul stays on the reproducible detgemm path
         // (today's exact behaviour) ⇒ O0c is bit-neutral until INC-O3 wires a Throughput numeric branch.
         assert_eq!(ExecMode::default(), ExecMode::Audit);

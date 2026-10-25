@@ -263,6 +263,10 @@ fn slice_branch_refuses_factor_override() {
 /// move types, finite logHR, positive-finite branch lengths).
 #[test]
 fn engine_move_chain_runs_natively() {
+    // Serialize against the one test that mutates the global ExecMode atomic (numerics::exec_mode): this test
+    // runs the engine twice and asserts an identical trajectory digest, which a concurrent set_mode() flip
+    // between the two calls would spuriously break.
+    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ung = vec![[0usize, 0], [1, 1], [2, 2]]; // ungapped all-matched, both length 3
     let d = HistoryData {
         edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
