@@ -123,8 +123,9 @@ pub fn engine_log_indel(d: &HistoryData, lambda: f64, mu: f64, r: f64) -> f64 {
 /// PER-TRANSITION (woven into `tkf92_joint_log_transition`) and the `(deg−1)` marginal-length prob
 /// RESULT-LEVEL (`tkf92_root_length_log_prob`).  Mirrors `ts/mcmc.ts computeLogIndel` under a
 /// `temperatureIndel` surface (per-transition pair-HMM + `tkf92MarginalLengthLogProb(…, T_indel)`).
-pub(crate) fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64, temp_indel: f64) -> f64 {
-    if h.tree.is_empty() {
+pub(crate) fn log_indel_history(h: &(impl HistoryRead + ?Sized), lambda: f64, mu: f64, r: f64, temp_indel: f64) -> f64 {
+    let tree = h.edges();
+    if tree.is_empty() {
         return 0.0;
     }
     let mut log_indel = 0.0f64;
@@ -132,27 +133,27 @@ pub(crate) fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64, temp_
     // resume-safe, tier-matched) — NOT `FxHashMap` iteration order, which is arbitrary (and not
     // stable across hashbrown/rustc), so the order-dependent `logIndel` sum would diverge from TS
     // by ~f64 round-off.  TS `computeLogIndel` sorts the same packed BranchKeys.
-    let mut branch_keys: Vec<BranchKey> = h.pairwise.keys().copied().collect();
+    let mut branch_keys: Vec<BranchKey> = h.pairwise_keys();
     branch_keys.sort_unstable();
     for bk in branch_keys {
-        let canon = &h.pairwise[&bk];
+        let canon = h.pairwise(bk).unwrap_or(&[]);
         let (lo, hi) = parse_branch(bk);
-        let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let len = h.branch_length(bk);
         let logt = tkf92_joint_log_transition(lambda, mu, r, len, temp_indel);
-        let lx = *h.seq_len.get(&lo).unwrap_or(&0);
-        let ly = *h.seq_len.get(&hi).unwrap_or(&0);
+        let lx = h.seq_len(lo);
+        let ly = h.seq_len(hi);
         log_indel += log_pair_align_gap_prob(&logt, canon, lx, ly);
     }
     // Per-node marginal-length correction: −(degree−1)·marginalLength(L_n), in CANONICAL
     // node-id order (same rationale — `FxHashSet` order is arbitrary).
-    let mut nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    let mut nodes: Vec<Node> = get_tree_nodes(&tree).into_iter().collect();
     nodes.sort_unstable();
     for n in nodes {
-        let deg = degree(n, &h.tree);
+        let deg = degree(n, &tree);
         if deg <= 1 {
             continue;
         }
-        let ln = *h.seq_len.get(&n).unwrap_or(&0);
+        let ln = h.seq_len(n);
         log_indel -= (deg as f64 - 1.0) * tkf92_root_length_log_prob(ln, lambda, mu, r, temp_indel);
     }
     log_indel
@@ -163,30 +164,31 @@ pub(crate) fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64, temp_
 /// (identical canonical ascending BranchKey / node-id order — bit-critical), with the MixFrag mixture
 /// kernels (`mixfrag_pair_trans_log` + `log_mixfrag_pair_gap_prob` + `mixfrag_marginal_length_log_prob`)
 /// swapped in for the base TKF92 ones.  UNTEMPERED — the framework applies `1/T_indel` result-level.
-pub(crate) fn mixfrag_indel_score(h: &History, lambda: f64, mu: f64, mix: &crate::models::mixfrag::MixFragMixture) -> f64 {
-    if h.tree.is_empty() {
+pub(crate) fn mixfrag_indel_score(h: &(impl HistoryRead + ?Sized), lambda: f64, mu: f64, mix: &crate::models::mixfrag::MixFragMixture) -> f64 {
+    let tree = h.edges();
+    if tree.is_empty() {
         return 0.0;
     }
     let mut log_indel = 0.0f64;
-    let mut branch_keys: Vec<BranchKey> = h.pairwise.keys().copied().collect();
+    let mut branch_keys: Vec<BranchKey> = h.pairwise_keys();
     branch_keys.sort_unstable();
     for bk in branch_keys {
-        let canon = &h.pairwise[&bk];
+        let canon = h.pairwise(bk).unwrap_or(&[]);
         let (lo, hi) = parse_branch(bk);
-        let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let len = h.branch_length(bk);
         let mat = crate::models::mixfrag::mixfrag_pair_trans_log(lambda, mu, len, mix);
-        let lx = *h.seq_len.get(&lo).unwrap_or(&0);
-        let ly = *h.seq_len.get(&hi).unwrap_or(&0);
+        let lx = h.seq_len(lo);
+        let ly = h.seq_len(hi);
         log_indel += crate::models::mixfrag::log_mixfrag_pair_gap_prob(&mat, canon, lx, ly);
     }
-    let mut nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    let mut nodes: Vec<Node> = get_tree_nodes(&tree).into_iter().collect();
     nodes.sort_unstable();
     for n in nodes {
-        let deg = degree(n, &h.tree);
+        let deg = degree(n, &tree);
         if deg <= 1 {
             continue;
         }
-        let ln = *h.seq_len.get(&n).unwrap_or(&0);
+        let ln = h.seq_len(n);
         log_indel -= (deg as f64 - 1.0) * crate::models::mixfrag::mixfrag_marginal_length_log_prob(ln, lambda, mu, mix);
     }
     log_indel

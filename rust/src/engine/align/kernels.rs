@@ -873,9 +873,9 @@ pub(crate) fn log_align_nodes_prob(
 
 /// Orient the canonical `(lo,hi)` pairwise pairs to `(ancestor → descendant)` for the
 /// branch — the same transpose+re-sort `build_msa` inlines (ts PairwiseAlignment.get(anc,desc)).
-pub(crate) fn oriented_pairs(h: &History, bk: BranchKey, anc_node: Node) -> Vec<[usize; 2]> {
+pub(crate) fn oriented_pairs(h: &(impl HistoryRead + ?Sized), bk: BranchKey, anc_node: Node) -> Vec<[usize; 2]> {
     let (lo, _hi) = parse_branch(bk);
-    let canon: &[[usize; 2]] = h.pairwise.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]);
+    let canon: &[[usize; 2]] = h.pairwise(bk).unwrap_or(&[]);
     if anc_node == lo {
         canon.to_vec()
     } else {
@@ -984,11 +984,11 @@ pub(crate) fn sample_paths<R: FnMut() -> f64>(
 
 /// Port of `ts/mcmc.ts logSampledPathsProb`: the reverse density of a given path set (no rng).
 pub(crate) fn log_sampled_paths_prob(
-    subtree: &[BranchKey], root: Node, h: &History, paths: &[(BranchKey, Vec<u8>)],
+    subtree: &[BranchKey], root: Node, h: &(impl HistoryRead + ?Sized), paths: &[(BranchKey, Vec<u8>)],
     lambda: f64, mu: f64, r_frag: f64,
     temp_indel: f64, // C2a: per-transition indel tempering (1.0 ⇒ untempered)
 ) -> f64 {
-    let dir = directed_topology(&h.tree, root);
+    let dir = directed_topology(&h.edges(), root);
     // Index the paths by branch ONCE (O(|paths|)) — the old `paths.iter().find` per subtree branch
     // was O(|subtree|²) (asymptotic regression vs TS's `statePaths.get` Map O(1); §18 fix 5).
     let path_map: FxHashMap<BranchKey, &Vec<u8>> = paths.iter().map(|(b, p)| (*b, p)).collect();
@@ -997,7 +997,7 @@ pub(crate) fn log_sampled_paths_prob(
         let (lo, hi) = parse_branch(bk);
         let anc_node = anc(lo, hi, &dir);
         let desc_node = desc(lo, hi, &dir);
-        let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let ell = h.branch_length(bk);
         let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell, temp_indel);
         // A missing branch path is a malformed-input invariant violation (TS `logSampledPathsProb`
         // hits `statePaths.get(...)!` and throws → runner catches → reject).  Return NaN gracefully
@@ -1007,8 +1007,8 @@ pub(crate) fn log_sampled_paths_prob(
             None => return f64::NAN,
         };
         let pairs = oriented_pairs(h, bk, anc_node);
-        let len_anc = *h.seq_len.get(&anc_node).unwrap_or(&0);
-        let len_desc = *h.seq_len.get(&desc_node).unwrap_or(&0);
+        let len_anc = h.seq_len(anc_node);
+        let len_desc = h.seq_len(desc_node);
         log_prob += safe_log_sub(
             log_path_trans_prob(&logt, path),
             log_pair_align_gap_prob(&logt, &pairs, len_anc, len_desc),

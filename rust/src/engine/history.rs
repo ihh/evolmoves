@@ -67,6 +67,21 @@ pub(crate) trait HistoryRead {
     fn seq(&self, node: Node) -> Option<&[u32]>;
     /// `branch_length[bk]` (0.0 if absent).  NOT read by `score_edge`; needed by `materialize()` + B2/B3.
     fn branch_length(&self, bk: BranchKey) -> f64;
+    /// B2 (weight path): the KEY-SET of `branch_length` — `log_bl_prior` iterates + SORTS these before a
+    /// commutative sum, so only the SET matters (order is re-labelled by the sort).  Concrete `History`
+    /// returns its actual map keys; an overlay derives them from the single authoritative `edges()`.
+    fn branch_length_keys(&self) -> Vec<BranchKey>;
+    /// B2 (weight path): the KEY-SET of `pairwise` — `log_indel_history`/`mixfrag_indel_score` iterate +
+    /// SORT these (same order-immaterial contract as `branch_length_keys`).
+    fn pairwise_keys(&self) -> Vec<BranchKey>;
+    /// B2: materialise a concrete owned `History` — the winner-materialize (`into_history`) + the readers
+    /// that genuinely need a concrete clone (`trait_log_likelihood`'s rate-scale).  `History =>
+    /// self.clone()` (bit-identical to today); an overlay => one `materialize()`.
+    fn to_history(&self) -> History;
+    /// B2: the OPTION form of `branch_length` (None if the edge is absent) — for the few consumers that
+    /// REJECT on a missing edge (e.g. `score_external_hprime`'s `(Some,Some,Some)` guard), which the
+    /// 0.0-default `branch_length` would silently mask.  Preserves the faithful-port reject semantics.
+    fn branch_length_opt(&self, bk: BranchKey) -> Option<f64>;
 }
 
 impl HistoryRead for History {
@@ -89,6 +104,22 @@ impl HistoryRead for History {
     #[inline]
     fn branch_length(&self, bk: BranchKey) -> f64 {
         *self.branch_length.get(&bk).unwrap_or(&0.0)
+    }
+    #[inline]
+    fn branch_length_keys(&self) -> Vec<BranchKey> {
+        self.branch_length.keys().copied().collect() // the ACTUAL map keys (not edges()) — bit-neutral
+    }
+    #[inline]
+    fn pairwise_keys(&self) -> Vec<BranchKey> {
+        self.pairwise.keys().copied().collect()
+    }
+    #[inline]
+    fn to_history(&self) -> History {
+        self.clone()
+    }
+    #[inline]
+    fn branch_length_opt(&self, bk: BranchKey) -> Option<f64> {
+        self.branch_length.get(&bk).copied()
     }
 }
 
@@ -115,6 +146,22 @@ impl<T: HistoryRead + ?Sized> HistoryRead for &T {
     #[inline]
     fn branch_length(&self, bk: BranchKey) -> f64 {
         (**self).branch_length(bk)
+    }
+    #[inline]
+    fn branch_length_keys(&self) -> Vec<BranchKey> {
+        (**self).branch_length_keys()
+    }
+    #[inline]
+    fn pairwise_keys(&self) -> Vec<BranchKey> {
+        (**self).pairwise_keys()
+    }
+    #[inline]
+    fn to_history(&self) -> History {
+        (**self).to_history()
+    }
+    #[inline]
+    fn branch_length_opt(&self, bk: BranchKey) -> Option<f64> {
+        (**self).branch_length_opt(bk)
     }
 }
 

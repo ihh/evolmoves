@@ -9,7 +9,7 @@ use crate::engine::*;
 /// length prior `Σ_b [ln(rate) − rate·ℓ_b]` (−∞ if any branch length is non-positive or
 /// non-finite).  `rate = None` ⇒ the prior is absent (contributes 0), so a run without
 /// `--bl-prior-rate` is byte-identical to the no-prior chain.
-pub(crate) fn log_bl_prior(h: &History, rate: Option<f64>) -> f64 {
+pub(crate) fn log_bl_prior(h: &(impl HistoryRead + ?Sized), rate: Option<f64>) -> f64 {
     let rate = match rate {
         Some(x) => x,
         None => return 0.0,
@@ -20,10 +20,10 @@ pub(crate) fn log_bl_prior(h: &History, rate: Option<f64>) -> f64 {
     // content-determined + bit-identical to the TS `exponentialBranchLengthPrior` (canonicalized to
     // match) — the same non-canonical-order fix as `log_indel_history` (a840f559).  Rust `BranchKey`
     // (min<<32|max) and TS (min·2²⁶+max) both sort min-major/max-minor, so the ordering agrees.
-    let mut keys: Vec<BranchKey> = h.branch_length.keys().copied().collect();
+    let mut keys: Vec<BranchKey> = h.branch_length_keys();
     keys.sort_unstable();
     for bk in keys {
-        let ell = h.branch_length[&bk];
+        let ell = h.branch_length(bk);
         if !(ell > 0.0) || !ell.is_finite() {
             return f64::NEG_INFINITY;
         }
@@ -153,7 +153,7 @@ pub(crate) enum IndelFactor<'a> {
 }
 impl IndelFactor<'_> {
     #[inline]
-    pub(crate) fn log_indel(&self, h: &History) -> f64 {
+    pub(crate) fn log_indel(&self, h: &(impl HistoryRead + ?Sized)) -> f64 {
         match self {
             IndelFactor::Rates { lambda, mu, r, temp_indel } => log_indel_history(h, *lambda, *mu, *r, *temp_indel),
             IndelFactor::ConstantZero => 0.0,
@@ -263,7 +263,7 @@ pub(crate) type GtrPriorArgs<'a> = Option<(&'a [f64], &'a [f64], f64, f64, f64)>
 /// fold the Mode-2 dated terms on last (CLI order; see `mode2_log_prior_onto` / `param_prior_resident`).
 /// Does NOT depend on the generator q/π (the prior is over the raw params), only on the history (bl) + the params.
 pub(crate) fn engine_prior(
-    h: &History, lambda: f64, mu: f64, r: f64,
+    h: &(impl HistoryRead + ?Sized), lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs,
 ) -> f64 {
     let gtr_prior = match gtr {

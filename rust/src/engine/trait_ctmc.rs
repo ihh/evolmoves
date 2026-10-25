@@ -116,18 +116,21 @@ pub(crate) fn build_trait_rate_matrix(d: usize, exch: &[f64], freq: &[f64], indi
 /// `canonical_root`.  `−∞` on rate≤0.  Reuses the engine's probspace column peel (ReversibleExp inside
 /// `build_felsenstein_params`, which asserts reversibility — Λ=S·π IS reversible).
 #[allow(dead_code)]
-pub(crate) fn trait_log_likelihood(h: &History, tm: &TraitModel) -> f64 {
+pub(crate) fn trait_log_likelihood(h: &(impl HistoryRead + ?Sized), tm: &TraitModel) -> f64 {
     if !(tm.rate > 0.0) {
         return f64::NEG_INFINITY;
     }
     let q = build_trait_rate_matrix(tm.d, &tm.exch, &tm.freq, tm.indicators.as_deref());
-    let mut scaled = h.clone();
+    // B2: materialise once for the rate-scale (concrete `&History` ⇒ clone, bit-identical to today;
+    // an overlay ⇒ one `materialize()`, forgoing the per-candidate overlay win for trait chains — a
+    // documented, bounded limitation since trait is a niche factor).
+    let mut scaled = h.to_history();
     for v in scaled.branch_length.values_mut() {
         *v *= tm.rate;
     }
-    let root = canonical_root(&h.tree);
+    let root = canonical_root(&h.edges());
     let (params, branch) = build_felsenstein_params(&scaled, root, &q, &tm.freq, &ObsTable::default());
-    let mut nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    let mut nodes: Vec<Node> = get_tree_nodes(&h.edges()).into_iter().collect();
     nodes.sort_unstable(); // column_log_prob_probspace uses `column_nodes` as a membership set (order-invariant); sorted = deterministic
     let mut residues: Vec<(Node, u8)> = tm.leaf_trait.iter().map(|(&n, &idx)| (n, idx as u8)).collect();
     residues.sort_unstable_by_key(|&(n, _)| n); // deterministic (membership-set use ⇒ order-invariant)

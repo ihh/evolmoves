@@ -75,7 +75,7 @@ pub(crate) fn light_up(obs: u8, aug_dim: usize, bs: usize, table: &ObsTable, mut
 /// `log_sub_history` (rooted at the canonical root) and `log_history_root_pswm` (rooted at
 /// the profile node), mirroring the TS `precomputeFelsensteinParams(rateMatrix, bl, tree, root)`.
 pub(crate) fn build_felsenstein_params(
-    h: &History, root: Node, q_row_major: &[f64], pi: &[f64], table: &ObsTable,
+    h: &(impl HistoryRead + ?Sized), root: Node, q_row_major: &[f64], pi: &[f64], table: &ObsTable,
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
     // SUBSTITUTION-SCOPE contract (P2): THIS builder handles a single-class dense REVERSIBLE generator
@@ -109,9 +109,10 @@ pub(crate) fn build_felsenstein_params(
         "engine substitution factor requires a REVERSIBLE single-class Q (π_i Q_ij = π_j Q_ji); \
          mixtures/IUPAC/non-reversible models are out of P2 scope — route them to the TS fallback."
     );
-    let dir = directed_topology(&h.tree, root);
+    let tree = h.edges();
+    let dir = directed_topology(&tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
-    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    let n_nodes = (get_tree_nodes(&tree).into_iter().max().unwrap() as usize) + 1;
     let rev = reversible_exp_cached(q_row_major, a, pi);
     let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
     for (&p, kids) in &dir.children {
@@ -121,7 +122,7 @@ pub(crate) fn build_felsenstein_params(
     for c in 0..n_nodes {
         if let Some(&p) = dir.parent.get(&(c as Node)) {
             let bk = make_branch_key(p, c as Node);
-            let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+            let len = h.branch_length(bk);
             let le = rev.log_exp_at(len); // ln(max(exp(Q·t), 0)), dense A×A
             let mut flat = vec![0.0f64; a * a];
             for i in 0..a {
@@ -175,7 +176,7 @@ pub(crate) struct MixtureBlock {
 /// `log_pi[c·A+i] = ln(weight_c · π_i)` (the PRODUCT then ln, per TS — see the body).  A single
 /// `Scaled(1.0)` block at weight 1 is byte-identical to [`build_felsenstein_params`] (Q·1 ≡ Q, ln(1·π) = ln π).
 pub(crate) fn build_felsenstein_params_mixture(
-    h: &History, root: Node, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable,
+    h: &(impl HistoryRead + ?Sized), root: Node, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable,
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
     // The BASE `Q` must be REVERSIBLE w.r.t. `pi` — each `Scaled` block reuses `ReversibleExp` on a
@@ -197,9 +198,10 @@ pub(crate) fn build_felsenstein_params_mixture(
     );
     let c = blocks.len();
     let aug = c * a;
-    let dir = directed_topology(&h.tree, root);
+    let tree = h.edges();
+    let dir = directed_topology(&tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
-    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    let n_nodes = (get_tree_nodes(&tree).into_iter().max().unwrap() as usize) + 1;
     // One ReversibleExp per non-invariant block, on the scaled generator (scaleDenseRateMatrix-exact).
     let revs: Vec<Option<ReversibleExp>> = blocks
         .iter()
@@ -230,7 +232,7 @@ pub(crate) fn build_felsenstein_params_mixture(
     for cn in 0..n_nodes {
         if let Some(&p) = dir.parent.get(&(cn as Node)) {
             let bk = make_branch_key(p, cn as Node);
-            let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+            let len = h.branch_length(bk);
             let mut flat = vec![0.0f64; c * a * a]; // C contiguous a×a blocks (block-packed)
             for (bi, blk) in blocks.iter().enumerate() {
                 let base = bi * a * a;
@@ -363,14 +365,15 @@ pub(crate) fn build_felsenstein_params_profile_mixture(
 /// (already block-aware) `column_log_prob_probspace` per column — the per-class marginalisation is
 /// implicit in the block-diagonal peel + the root `Σ_s (w_c·π_i)·clv[s]`.  A single `Scaled(1.0)`
 /// block reduces to `log_sub_history`.
-pub(crate) fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable) -> f64 {
-    if h.tree.is_empty() {
+pub(crate) fn log_sub_history_mixture(h: &(impl HistoryRead + ?Sized), q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable) -> f64 {
+    let tree = h.edges();
+    if tree.is_empty() {
         return 0.0;
     }
     let a = pi.len();
     let aug = blocks.len() * a;
-    let root = canonical_root(&h.tree);
-    let dir = directed_topology(&h.tree, root);
+    let root = canonical_root(&tree);
+    let dir = directed_topology(&tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let (params, branch) = build_felsenstein_params_mixture(h, root, q_row_major, pi, blocks, table);
@@ -382,7 +385,7 @@ pub(crate) fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f6
         let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
         let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
         for &(n, pos) in col {
-            if let Some(seq) = h.seqs.get(&n) {
+            if let Some(seq) = h.seq(n) {
                 if pos < seq.len() {
                     leaf_residues.push((n, seq[pos] as u8)); // OBSERVED symbol; the kernel broadcasts to all C blocks
                 }
@@ -484,7 +487,7 @@ impl MixtureCfg {
 
 /// `logSub` under the current mixture STATE: single-Q when trivial (byte-identical to the default
 /// chain), else the C-block augmented Felsenstein.
-pub(crate) fn log_sub_history_mix(h: &History, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> f64 {
+pub(crate) fn log_sub_history_mix(h: &(impl HistoryRead + ?Sized), q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> f64 {
     if mix.is_trivial() {
         log_sub_history(h, q_row_major, pi, table)
     } else {
@@ -736,15 +739,16 @@ pub fn engine_holmes_rubin_estep_gtrmix_flat(d: &HistoryData, q: &[f64], pi: &[f
 
 /// `logSub` on an already-built `History` (the chain reuses this without
 /// re-deserializing each iteration).
-pub(crate) fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
-    if h.tree.is_empty() {
+pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
+    let tree = h.edges();
+    if tree.is_empty() {
         return 0.0;
     }
     let a = pi.len();
-    let root = canonical_root(&h.tree);
-    let dir = directed_topology(&h.tree, root);
+    let root = canonical_root(&tree);
+    let dir = directed_topology(&tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
-    let msa = build_msa(&h, root, &dir, &post);
+    let msa = build_msa(h, root, &dir, &post);
     let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi, table);
     let n_nodes = params.n_nodes;
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
@@ -754,7 +758,7 @@ pub(crate) fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], tabl
         let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
         let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
         for &(n, pos) in col {
-            if let Some(seq) = h.seqs.get(&n) {
+            if let Some(seq) = h.seq(n) {
                 if pos < seq.len() {
                     // matches ts ColumnResidues' `col.get(n) < s.length` guard
                     leaf_residues.push((n, seq[pos] as u8));

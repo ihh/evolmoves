@@ -70,12 +70,35 @@ impl HistoryRead for HistoryOverlay {
         }
         self.base_c.branch_length.get(&bk).or_else(|| self.base_x.branch_length.get(&bk)).copied().unwrap_or(0.0)
     }
+    fn branch_length_keys(&self) -> Vec<BranchKey> {
+        // Every edge carries a length (matches materialize()'s per-edge branch_length insert).
+        self.edges().iter().copied().collect()
+    }
+    fn pairwise_keys(&self) -> Vec<BranchKey> {
+        // Exactly the edges whose pairwise resolves to Some (tombstone→None, adds→Some, base→base),
+        // matching materialize()'s per-edge `if let Some(p)=pairwise(bk)` insert.  Derived from the SINGLE
+        // authoritative edges() ⇒ no second key-set to desync (the R1/R3 leak classes are structurally
+        // impossible here), and the materialize guard proves it equals the surgery's pairwise key-set.
+        self.edges().iter().copied().filter(|&bk| self.pairwise(bk).is_some()).collect()
+    }
+    fn to_history(&self) -> History {
+        self.materialize()
+    }
+    fn branch_length_opt(&self, bk: BranchKey) -> Option<f64> {
+        if let Some(i) = self.add_keys.iter().position(|&k| k == bk) {
+            return Some(self.add_bl[i]);
+        }
+        if bk == self.tree_del {
+            return None;
+        }
+        self.base_c.branch_length.get(&bk).or_else(|| self.base_x.branch_length.get(&bk)).copied()
+    }
 }
 
-#[cfg(debug_assertions)]
 impl HistoryOverlay {
     /// Reconstruct the concrete surgery `History` THROUGH the accessors (so any resolve-order / tombstone /
-    /// orientation bug corrupts it), for the debug cross-check vs `build_carried_hprime` only.
+    /// orientation bug corrupts it).  B2: also the release-path `to_history()` / winner-materialize; the
+    /// `history_eq_bits` debug guard compares it against the from-scratch surgery.
     pub(crate) fn materialize(&self) -> History {
         let tree: Tree = self.edges().into_owned();
         let mut branch_length: FxHashMap<BranchKey, f64> = FxHashMap::default();
@@ -842,11 +865,11 @@ impl CarriedClvScorer {
     /// down/rest/pendant pulls use three SEPARATE exp matrices; and — matching TS — ALL THREE pulls use
     /// `pull_up_log_via_prob` (the probspace pull), including x (score_edge used `pull_up_log` + the fixed
     /// `logp_pendant`).
-    pub(crate) fn score_external_hprime(&self, hp: &History, m: Node, l: Node, n: Node) -> f64 {
+    pub(crate) fn score_external_hprime(&self, hp: &(impl HistoryRead + ?Sized), m: Node, l: Node, n: Node) -> f64 {
         let a = self.a;
-        let l_lm = hp.branch_length.get(&make_branch_key(l, m)).copied();
-        let l_mn = hp.branch_length.get(&make_branch_key(m, n)).copied();
-        let l_mx = hp.branch_length.get(&make_branch_key(m, self.x)).copied();
+        let l_lm = hp.branch_length_opt(make_branch_key(l, m));
+        let l_mn = hp.branch_length_opt(make_branch_key(m, n));
+        let l_mx = hp.branch_length_opt(make_branch_key(m, self.x));
         let (l_lm, l_mn, l_mx) = match (l_lm, l_mn, l_mx) {
             (Some(a), Some(b), Some(c)) => (a, b, c),
             _ => return NEG_INF,
@@ -876,8 +899,9 @@ impl CarriedClvScorer {
             .as_ref()
             .map(|xp| FelsensteinProbspaceScratch::new(xp.n_nodes, a));
 
-        let root = canonical_root(&hp.tree);
-        let dir = directed_topology(&hp.tree, root);
+        let tree = hp.edges();
+        let root = canonical_root(&tree);
+        let dir = directed_topology(&tree, root);
         let post = crate::tree::postorder_from_dir(&dir, root);
         let msa = build_msa(hp, root, &dir, &post);
         let mut total = 0.0f64;
@@ -885,7 +909,7 @@ impl CarriedClvScorer {
             let present: FxHashSet<Node> = col.iter().map(|&(nn, _)| nn).collect();
             let mut res: FxHashMap<Node, u32> = FxHashMap::default();
             for &(nn, pos) in col {
-                if let Some(seq) = hp.seqs.get(&nn) {
+                if let Some(seq) = hp.seq(nn) {
                     if pos < seq.len() {
                         res.insert(nn, seq[pos]);
                     }
