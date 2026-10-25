@@ -365,11 +365,33 @@ pub(crate) fn pull_up_log_via_prob(log_mat: &[f64], log_vec: &[f64], a: usize) -
 /// (matching the log consumer's `vmax==−∞` short-circuit).  Numerically equal (not byte-identical) to the
 /// log path — the intended O3b ~1-ULP shift that re-baselines the absolute goldens.
 pub(crate) fn pull_up_prob(log_mat: &[f64], prob_vec: &[f64], scale: f64, a: usize) -> Vec<f64> {
+    pull_up_prob_mat(&exp_mat(log_mat, a), prob_vec, scale, a)
+}
+
+/// INC-O2e: exp a LOG transition matrix to PROB space element-wise, ONCE (`prob[k]=exp(log_mat[k])`,
+/// via the det-math `.dexp()` so native⇔wasm bit-identical; a block-diagonal `−∞` off-block ⇒ `0.0`).
+/// Hoisting this out of the per-column / per-message pull-up (where `pull_up_prob` otherwise re-exponentiates
+/// the SAME candidate-invariant `half` matrix 2·C times per candidate) is the profile's #1 CPU lever — the
+/// carried-CLV `pull_up_prob` is ~19% of a protein-8 chain, ~77% of it this exp.  Bit-NEUTRAL: the exp values,
+/// the downstream products and the sum order are unchanged — the exp is merely computed once instead of many.
+pub(crate) fn exp_mat(log_mat: &[f64], a: usize) -> Vec<f64> {
+    let mut out = vec![0.0f64; a * a];
+    for k in 0..a * a {
+        out[k] = log_mat[k].dexp();
+    }
+    out
+}
+
+/// INC-O2e: the mul-add core of [`pull_up_prob`] taking an ALREADY-exp'd PROB matrix (`prob_mat[s*a+t] =
+/// exp(log transition)`), so callers that reuse one matrix across many messages/columns exp it ONCE (via
+/// [`exp_mat`]).  `msg[s]=Σ_t prob_mat[s][t]·prob_vec[t]`; `out[s]=ln(msg)+scale` (−∞ if msg≤0) — byte-for-byte
+/// the `pull_up_prob` arithmetic, only the redundant per-call exp is lifted out.
+pub(crate) fn pull_up_prob_mat(prob_mat: &[f64], prob_vec: &[f64], scale: f64, a: usize) -> Vec<f64> {
     let mut out = vec![0.0f64; a];
     for s in 0..a {
         let mut msg = 0.0f64;
         for t in 0..a {
-            msg += log_mat[s * a + t].dexp() * prob_vec[t];
+            msg += prob_mat[s * a + t] * prob_vec[t];
         }
         out[s] = if msg > 0.0 { msg.dln() + scale } else { f64::NEG_INFINITY };
     }
@@ -749,6 +771,7 @@ impl CarriedClvScorer {
         }
         let hp = &overlay; // read the candidate history through HistoryRead (no clone)
         let half = mixture_logexp_blockdiag(&self.revs, 0.5 * l_ln, self.block_a, a);
+        let half_prob = exp_mat(&half, a); // INC-O2e: candidate-invariant ⇒ exp ONCE (was 2·C exps/candidate)
         // v = child (deeper) endpoint of (l,n) in T′ rooting: parentOf[l]==n ? l : n.
         let v = if self.tp_parent.get(&l) == Some(&n) { l } else { n };
 
@@ -837,8 +860,8 @@ impl CarriedClvScorer {
                     let cache = self.up_down_cache.borrow();
                     let (down_arr, down_sc, restatp_arr, restatp_sc) = cache.get(&tkey).unwrap();
                     (
-                        pull_up_prob(&half, &down_arr[vb..vb + a], down_sc[v as usize], a),
-                        pull_up_prob(&half, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
+                        pull_up_prob_mat(&half_prob, &down_arr[vb..vb + a], down_sc[v as usize], a),
+                        pull_up_prob_mat(&half_prob, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
                     )
                 };
                 let mut terms = vec![0.0f64; a];
@@ -880,6 +903,8 @@ impl CarriedClvScorer {
         let rest_len = if v == l { l_mn } else { l_lm }; // m-to-other distance (restAtP.get(v))
         let half_down = mixture_logexp_blockdiag(&self.revs, down_len, self.block_a, a);
         let half_rest = mixture_logexp_blockdiag(&self.revs, rest_len, self.block_a, a);
+        let half_down_prob = exp_mat(&half_down, a); // INC-O2e: loop-invariant ⇒ exp ONCE (was C exps each)
+        let half_rest_prob = exp_mat(&half_rest, a);
         let x_pend = mixture_logexp_blockdiag(&self.revs, l_mx, self.block_a, a);
 
         let n_tp = self.tp_params.n_nodes;
@@ -962,8 +987,8 @@ impl CarriedClvScorer {
                     let cache = self.up_down_cache.borrow();
                     let (down_arr, down_sc, restatp_arr, restatp_sc) = cache.get(&tkey).unwrap();
                     (
-                        pull_up_prob(&half_down, &down_arr[vb..vb + a], down_sc[v as usize], a),
-                        pull_up_prob(&half_rest, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
+                        pull_up_prob_mat(&half_down_prob, &down_arr[vb..vb + a], down_sc[v as usize], a),
+                        pull_up_prob_mat(&half_rest_prob, &restatp_arr[vb..vb + a], restatp_sc[v as usize], a),
                     )
                 };
                 let mut terms = vec![0.0f64; a];

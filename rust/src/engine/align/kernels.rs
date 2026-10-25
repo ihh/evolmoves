@@ -234,6 +234,8 @@ pub(crate) fn midpoint_seqm_edge_peel(
     let revs = build_scorer_revs(q_row_major, pi, mix, block_a);
     let half_l = mixture_logexp_blockdiag(&revs, u * ell, block_a, a); // l-side propagation
     let half_n = mixture_logexp_blockdiag(&revs, (1.0 - u) * ell, block_a, a); // n-side propagation
+    let half_l_prob = exp_mat(&half_l, a); // INC-O2e: loop-invariant ⇒ exp ONCE (was C exps each per m-column)
+    let half_n_prob = exp_mat(&half_n, a);
 
     // INC-O2d: build the per-column `by_content` sweep ONCE into `peel_cache` (invariant across a reattach
     // direction's K tries — only `u` varies, feeding the half-matrices/combine below, NOT the sweep).
@@ -394,8 +396,8 @@ pub(crate) fn midpoint_seqm_edge_peel(
             Some((lp, ls, np, ns)) => (lp.as_slice(), *ls, np.as_slice(), *ns),
             None => (ones_prob.as_slice(), 0.0, ones_prob.as_slice(), 0.0), // pure m-insertion (both absent) ⇒ neutral
         };
-        let l_at_m = pull_up_prob(&half_l, l_prob, l_sc, a);
-        let n_at_m = pull_up_prob(&half_n, n_prob, n_sc, a);
+        let l_at_m = pull_up_prob_mat(&half_l_prob, l_prob, l_sc, a);
+        let n_at_m = pull_up_prob_mat(&half_n_prob, n_prob, n_sc, a);
         let mut prof = vec![0.0f64; a];
         for s in 0..a {
             prof[s] = l_at_m[s] + n_at_m[s]; // WITHOUT the root prior logπ (as log_history_root_pswm)
