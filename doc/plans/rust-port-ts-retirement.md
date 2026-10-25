@@ -23,7 +23,11 @@ or a faithful refusal) → commit.
   all Dirichlet operators (trait/CAT/GTR/cmixture/partition). Edge-case robustness; small.
 
 ## Tranche 1 — high-value, low-effort CLI wiring (engine already has it)
-- **T1.1 `--weight-timevalid-slide[-mtm]`:** the engine HAS the Mode-2 dated topology movers (codes 54/55) but
+- **T1.1 `--weight-timevalid-slide[-mtm]` — ✅ SHIPPED (c81b1ee2, 2026-10-25).** Wired into the Mode2Wire
+  (class-weighted by C_topology) + clean exit-1 guards (no --time-tree / --strict-clock); native-cli byte-identity
+  gate 7/7 (single/MTM/both/class-weight-2/serial + 2 refusals). A real injection-branch-skip bug was caught
+  by the gate (base returned directly for plain --time-tree) and fixed. Original scope below for reference:
+  the engine HAS the Mode-2 dated topology movers (codes 54/55) but
   the native mcmc CLI never wires the flags ⇒ a native `--time-tree` run is needlessly FIXED-topology. Wire +
   gate. (High value: dated topology search; low effort: engine-ready.) TURN-KEY SCOPE (verified 2026-10-25):
   (1) `args.rs` — add 2 clap args `--weight-timevalid-slide`/`--weight-timevalid-slide-mtm` (f64, default 0.0,
@@ -35,9 +39,14 @@ or a faithful refusal) → commit.
   TS CLI with `--time-tree`+UCLN+`--weight-timevalid-slide 1 --reproducible`, byte-identical `-o` Stockholm
   (rebuild the native binary `cargo build --release --features cli`; NO wasm needed — native-vs-TS at Audit).
   Also wire the SAME two flags to the `marginal-likelihood` subcommand (options-spec @532-533 lists them there).
-- **T1.2 `--samples` alias:** TS writes the thinned trace via `--samples`; native only via `--sample-histories`
-  (a Phase-2 DB flag). Add `--samples` as the user-facing name (same multi-record Stockholm) so the standard
-  consensus/posterior-predictive workflow matches.
+- **T1.2 `--samples` (NEXT):** TS writes the thinned trace via `--samples`; native only via `--sample-histories`
+  (a Phase-2 DB flag). Add `--samples` as the user-facing name so the standard consensus/posterior-predictive
+  workflow matches. SCOPE (verified 2026-10-25): both are documented as "thinned post-burn-in sampled histories,
+  multi-record Stockholm" (TS options-spec:96; native mcmc.rs:1577-1591), so the semantics match — wire
+  `--samples <file>` in args.rs to the SAME write path as `--sample-histories` (mcmc.rs ~1577). GATE: a
+  native-cli byte-identity test `native mcmc --samples` vs `tsx mcmc --samples` (do NOT assume the format
+  matches — the native --sample-histories path was a DB-reproof flag, never byte-compared to TS --samples;
+  if the record header/separator differs, match TS exactly).
 - **T1.3 small flags:** `--leaf-annotations` (generic sidecar), `--subst-model` front-door, `--auto-burn-in`
   (Geweke), `--max-seconds`, `--strict-input`, `--indel-kappa-max`, `--trait-kind`, `--manifest` (inline emit),
   `--diagnostics-json`. Mostly wiring/readouts; each small.
