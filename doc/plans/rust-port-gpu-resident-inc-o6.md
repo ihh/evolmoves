@@ -56,7 +56,12 @@ browser / Node-Dawn / Rust via `include_str!`.
 
 ## 2. Increment ladder
 
-### O6-PRE — GPU scaffolding (the ONLY bit-neutral increment)
+### O6-PRE — GPU scaffolding (the ONLY bit-neutral increment) — ★ SHIPPED (47536434, 2026-10-25)
+- Shipped INERT: `is_gpu()` + `GpuPolicy{Neither,Felsenstein,Both}` global (default Neither) + readers in
+  `numerics/exec_mode.rs`; CLI `--gpu` (default neither) in `dispatch()` sets the policy + `ExecMode::GpuF32`
+  + refuses `--gpu …--reproducible` (contradictory). grep-confirmed NO engine consumer ⇒ byte-identical; gates
+  = cargo 160/160 + CLI smokes (bad-token/contradiction/accept). Decision locked: GPU-f32 throughput tier
+  (full win; GPU values may feed the accept; DB re-proven by flux-balance; kernels deterministic-for-fixed-input).
 - **Scope:** thread `ExecMode::GpuF32` through `set_mode`/`mode()`; add Rust `GpuPolicy{Neither,Felsenstein,Both}`
   mirroring `ts/gpu-policy.ts`, **`Neither` (CPU-pin) default**; `is_gpu()` reader + a `GpuProvider` trait seam
   near `engine_likelihood` (`target.rs:244`) defaulting to CPU; CLI `--gpu <neither|felsenstein|both>` (default
