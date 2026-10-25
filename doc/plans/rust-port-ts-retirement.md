@@ -53,9 +53,29 @@ or a faithful refusal) → commit.
   identity `native mcmc --samples` vs `tsx mcmc --samples` for base TKF92 + a fixed `-m` model + --time-tree;
   + the sampled-param refusal. **v2 (follow-on):** record per-draw sampled params in the native trace so the
   `#=GF param.<slot>` GFs match TS for sampled-param runs (lifts the v1 refusal).
-- **T1.3 small flags:** `--leaf-annotations` (generic sidecar), `--subst-model` front-door, `--auto-burn-in`
-  (Geweke), `--max-seconds`, `--strict-input`, `--indel-kappa-max`, `--trait-kind`, `--manifest` (inline emit),
-  `--diagnostics-json`. Mostly wiring/readouts; each small.
+- **T1.3 small flags.** NOT trivial wiring — scoping (2026-10-25) found each is a genuine small-to-medium port
+  with a real dependency. Status:
+  - **`--auto-burn-in` — ✅ SHIPPED (2026-10-25).** Post-hoc Geweke burn-in detection over the thinned logL
+    trace, slicing the pre-cut records from `--samples`/`--trace`/`--rate4site` (chain unchanged ⇒ post-run
+    slice). `auto_burn_in`+`geweke`+`lugsail_batch_means_variance` were ALREADY ported (trace_diag.rs, R-series);
+    this made `auto_burn_in` pub, added the `--auto-burn-in` clap flag + `ab_cut` wiring (+ forced `record_trace`
+    on). Gate `native-cli-auto-burn-in.test.ts` 2/2: cut==0 (stationary, seed 42) AND cut>0 (seed 11 → 53/120,
+    non-vacuous: cut recs < full recs) × --samples+--trace byte-identical, post-cut iter preserved.
+  - **`--strict-input` — DEFERRED (correctness, not wiring):** the native MAIN co-sampling ingest
+    (`parse_tree_and_msa`) uses base `index_of_residue` and DROPS unknown-char rows; the electric-monk fixed
+    path uses `decode_residue(Lenient)` (unknown→wildcard). Strict must reject-on-unknown CONSISTENTLY across
+    both paths AND the native-vs-TS unknown-char LENIENT semantics must be reconciled first (TS tolerantInput
+    wildcards unknowns; native main drops rows) — a Tranche-0-adjacent correctness item, not a flag.
+  - **`--subst-model` front-door — DEFERRED (meaty mapper):** maps ~18 names; FIXED matrices
+    (jc69/k80/hky85/f81/lg/wag/jtt/dayhoff/mtrev/hivb/gy94) + SAMPLED families (gtr/cat/cat-gtr/cmixture/mutsel/
+    m0/raser/fubar, each ENABLES a plugin + auto-picks the base matrix). v1 could cover the FIXED set (modelless
+    extension); the SAMPLED families are bigger.
+  - **`--manifest` (inline emit) — DEFERRED (entangled):** `build_run_manifest` is ported + used by `import`,
+    but the native mcmc path has NO opts→`BuilderConfig` mapping (BuilderConfig is only built from BEAST XML in
+    import); plus the 3 provenance fields (evolmovesVersion/gitSha/timestamp) need CLI-boundary readers + a
+    normalized gate.
+  - Still open: `--leaf-annotations`, `--max-seconds` (wall-clock ⇒ NOT byte-gateable), `--indel-kappa-max`,
+    `--trait-kind`, `--diagnostics-json`.
 
 ## Tranche 2 — engine capability gaps (medium)
 - **T2.1 `--calibrate-correction`** (Heled-Drummond; root + monophyly-clade marginal).

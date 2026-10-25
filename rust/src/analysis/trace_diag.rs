@@ -277,7 +277,7 @@ fn geweke(samples: &[f64]) -> (f64, bool) {
 
 /// `autoBurnIn` (ts/diagnostics.ts:686-696): smallest prefix cut (fractions 0,0.05,…,0.5) whose suffix is
 /// Geweke-stationary; else the "drop first 10%" fallback.  The `f += 0.05` float loop matches JS accumulation.
-fn auto_burn_in(samples: &[f64]) -> usize {
+pub fn auto_burn_in(samples: &[f64]) -> usize {
     let n = samples.len();
     let mut f = 0.0f64;
     while f <= 0.5 + 1e-9 {

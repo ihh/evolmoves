@@ -110,6 +110,12 @@ pub(crate) enum Cmd {
         /// `#=GF logL`. v1: fixed-parameter runs only (sampled-param runs need the per-draw `#=GF param.<slot>` trace).
         #[arg(long = "samples")]
         samples: Option<String>,
+        /// Auto burn-in: detect the burn-in cut POST-HOC via the Geweke stationarity test (scan cut
+        /// fractions 0,0.05,…,0.5; first stationary suffix wins, else drop the first 10%) and discard the
+        /// pre-cut thinned records from --samples / --trace / --rate4site.  The chain is unchanged — this
+        /// is a post-run slice.  Port of TS `--auto-burn-in` (cut over result.logLikelihoodThinned).
+        #[arg(long = "auto-burn-in", default_value_t = false)]
+        auto_burn_in: bool,
         /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein) | a dense model .json
         /// FILE.  A built-in NAME uses the native convenience indel defaults (0.05/0.06/0.4); a dense FILE
         /// carries its own λ/μ/r.  If `--alphabet` is given AND `-m` is not a FILE, the MODELLESS path wins

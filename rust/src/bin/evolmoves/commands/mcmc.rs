@@ -11,7 +11,7 @@ pub(crate) fn run(cmd: Cmd) {
         input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
         seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
         trace, thinning, burn_in,
-        checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories, samples,
+        checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories, samples, auto_burn_in,
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
         reattach_attach, reattach_attach_beta,
         weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
@@ -1417,7 +1417,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // §I1-WIRE — native --trace recording (default off ⇒ byte-identical `-o` Stockholm).
         // CO-5c: --rate4site also needs the thinned sampled-History trace (the per-site report
         // trace-averages engine_rate4site over it) ⇒ turn recording on.  DB-neutral (a readout).
-        record_trace: trace.is_some() || rate4site || sample_histories.is_some() || samples.is_some(),
+        record_trace: trace.is_some() || rate4site || sample_histories.is_some() || samples.is_some() || auto_burn_in,
         thinning,
         burn_in,
         // A2 --target-ess single-chain ESS stop (None ⇒ full -n, byte-identical).
@@ -1602,15 +1602,32 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         fs::write(sh_path, &blob).unwrap_or_else(|e| die(format!("write {sh_path}: {e}")));
     }
+    // --auto-burn-in: detect the burn-in cut post-hoc via Geweke over the thinned logL trace; the pre-cut
+    // records are DROPPED from --samples / --trace / --rate4site (the chain is unchanged — a post-run slice).
+    // Port of TS cli `autoBurnIn(result.logLikelihoodThinned) → abCut` (ts/cli/evolmoves.ts:1722-1726; the
+    // parallel sampled_histories / log_likelihood_thinned / thinned_iters arrays share this index).  NOT
+    // applied to --sample-histories (a native-only raw DB-reproof dump, not a TS concept).
+    let ab_cut: usize = if auto_burn_in {
+        let cut = evolmoves::analysis::trace_diag::auto_burn_in(&out.log_likelihood_thinned)
+            .min(out.log_likelihood_thinned.len());
+        eprintln!(
+            "Auto burn-in: discarding first {cut} of {} thinned records.",
+            out.log_likelihood_thinned.len()
+        );
+        cut
+    } else {
+        0
+    };
     // T1.2 --samples: the thinned post-burn-in posterior trace consumed by consensus-alignment /
     // consensus-tree / posterior-predictive.  Same multi-record Stockholm as --sample-histories but each
     // record carries a `#=GF logL <ll>` (TS sampleRecordGF; the per-draw `#=GF param.<slot>` GFs are v2 —
     // sampled-param runs are refused above).  TS passes the RAW sampled history (no suppressDegree2), matching
     // the --sample-histories serialization; `js_number_to_string` = TS `Number.toString` (the -o-proven JS
-    // formatter), so the logL value is byte-identical.
+    // formatter), so the logL value is byte-identical.  --auto-burn-in slices from `ab_cut`.
     if let Some(s_path) = &samples {
         let mut blob = String::new();
         for (i, rec) in out.sampled_histories.iter().enumerate() {
+            if i < ab_cut { continue; }
             let data = rec.to_history_data();
             let ll = out.log_likelihood_thinned.get(i).copied().unwrap_or(f64::NAN);
             let gf = [("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
@@ -1629,8 +1646,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             .filter(|(_, n)| !n.is_empty())
             .map(|(i, n)| (i as u32, n.clone()))
             .collect();
+        let r4s_start = ab_cut.min(out.sampled_histories.len());
         let (mean_tsv, lo_tsv, hi_tsv) = evolmoves::engine::engine_rate4site_report(
-            &out.sampled_histories, &q, &pi, rate4site_classes, rate4site_alpha,
+            &out.sampled_histories[r4s_start..], &q, &pi, rate4site_classes, rate4site_alpha,
             &alphabet, electric_monk, &leaf_names,
         );
         for (infix, content) in [("rate4site", &mean_tsv), ("rate4site-lo", &lo_tsv), ("rate4site-hi", &hi_tsv)] {
@@ -1703,7 +1721,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if let Some(trace_path) = trace {
         let mut t = String::new();
         t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
-        for i in 0..out.thinned_iters.len() {
+        // --auto-burn-in slices the trace from `ab_cut` (TS rewrites the live file trimmed to the post-cut
+        // records, keeping each row's TRUE iteration number — thinned_iters[i]+1; ts/cli/evolmoves.ts:1758-1764).
+        for i in ab_cut.min(out.thinned_iters.len())..out.thinned_iters.len() {
             t.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
                 out.thinned_iters[i] + 1,
