@@ -1,0 +1,79 @@
+# Rust-port Phase 3→4: feature-parity closeout → retire TS
+
+**Status: ACTIVE (opened 2026-10-25).** The engine + native CLI are bit-identical to TS across the whole
+move/model space (engine-logsub-parity 1012/1012 @ 0.00e+0; ~45 native-cli byte-identity gates). Phase-2 perf
+is mined out (O2d 2.18× + O2e 1.39× bit-neutral; O2c/O2f `--fast` SIMD; allocs neutral; GPU dead). What's left
+before TS can be retired (Phase 4) is **feature parity + test-tier independence** — the gaps a user would LOSE
+if TS went away. Grounded in the 2026-10-25 code-verified loose-end map (86 items; this is the yes-blocker
+subset, deduped + ordered). Labels on the pending-task list are stale — this is the authoritative list.
+
+## Ordering principle
+Correctness/safety FIRST (a silent mis-score is worse than a missing feature — faithful-port rule), then
+high-value/low-effort CLI wiring (engine already has it), then engine capability gaps, then the large
+orchestration (resume/replica/families/chains), then the test-tier independence that Phase 4 rests on, then
+Phase 4 itself. Each increment: port → gate (Audit 0.00e+0 parity + the relevant native-cli byte-identity
+or a faithful refusal) → commit.
+
+## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
+- **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`
+  together but the trait prior may not be folded into the accept/weight-prior ⇒ a potential SILENT mis-score.
+  VERIFY the actual native behavior; if it mis-scores, either fold it (the fix) or GUARD it (refuse the combo)
+  — never silently wrong. Then audit the ~137 die() guards for any OTHER accept-parsing-but-not-fully-handled combo.
+- **T0.2 Dirichlet +∞ op_log_hr boundary (#102):** consistent +∞ Hastings semantics at a simplex boundary across
+  all Dirichlet operators (trait/CAT/GTR/cmixture/partition). Edge-case robustness; small.
+
+## Tranche 1 — high-value, low-effort CLI wiring (engine already has it)
+- **T1.1 `--weight-timevalid-slide[-mtm]`:** the engine HAS the Mode-2 dated topology movers (codes 54/55) but
+  the native mcmc CLI never wires the flags ⇒ a native `--time-tree` run is needlessly FIXED-topology. Wire +
+  gate. (High value: dated topology search; low effort: engine-ready.) TURN-KEY SCOPE (verified 2026-10-25):
+  (1) `args.rs` — add 2 clap args `--weight-timevalid-slide`/`--weight-timevalid-slide-mtm` (f64, default 0.0,
+  like `weight_slide_node` @170-174); (2) `commands/mcmc.rs` — inject the two into the `mode2_json` build
+  (the block @828-1192; set them UNCONDITIONALLY when `time_tree`, not only in the constraints override
+  @1184-1192) — need the Mode2Wire serde key for `w_time_valid_slide`/`_mtm` (struct @timetree/state.rs:1282);
+  the engine already has the UCLN-requires guard (state.rs:1408) + the moves (§29 Inc-16, gated 0.00e+0), so
+  they fire once the weights reach mode2_json; (3) gate = a new `native-cli-*.test.ts` spawning native vs the
+  TS CLI with `--time-tree`+UCLN+`--weight-timevalid-slide 1 --reproducible`, byte-identical `-o` Stockholm
+  (rebuild the native binary `cargo build --release --features cli`; NO wasm needed — native-vs-TS at Audit).
+  Also wire the SAME two flags to the `marginal-likelihood` subcommand (options-spec @532-533 lists them there).
+- **T1.2 `--samples` alias:** TS writes the thinned trace via `--samples`; native only via `--sample-histories`
+  (a Phase-2 DB flag). Add `--samples` as the user-facing name (same multi-record Stockholm) so the standard
+  consensus/posterior-predictive workflow matches.
+- **T1.3 small flags:** `--leaf-annotations` (generic sidecar), `--subst-model` front-door, `--auto-burn-in`
+  (Geweke), `--max-seconds`, `--strict-input`, `--indel-kappa-max`, `--trait-kind`, `--manifest` (inline emit),
+  `--diagnostics-json`. Mostly wiring/readouts; each small.
+
+## Tranche 2 — engine capability gaps (medium)
+- **T2.1 `--calibrate-correction`** (Heled-Drummond; root + monophyly-clade marginal).
+- **T2.2 `--final-target`** (propose with -m, accept against another subst model — the betaPower seam exists).
+- **T2.3 `--weight-cat-profile-informed` (#146)** data-informed CAT profile move + the engine final-target seam.
+- **T2.4 `--bmtr-defer-pendant`** Rao-Blackwellised deferred-pendant BMTR.
+- **T2.5 `--forward-memory-budget <finite>`** linear-strip realign traceback (RNG-order port).
+- **T2.6 RASER-global × topology** (compound-Q m·A through the regraft realign weight — Class-E gap).
+- **T2.7 electric-monk × rate mixture / multi-class owner** (C·A gaps-as-missing expansion) + tree-less EM input.
+- **T2.8 `--rate4site` under a mixture / per-column owner** (mixture-representative-Q + per-sample-α readout).
+- **T2.9 CAT topology (`--weight-cat-topology`)** + TKF-DP co-sampling (`--tkfdp-realign`/`--weight-tkfdp-topology`/
+  `--tkfdp-anneal-rungs`); MutSel × align/topology.
+
+## Tranche 3 — large orchestration
+- **T3.1 native resume model coverage (#141):** 11 families done; port --partition/C-mixture/MixFrag/trait/
+  electric-monk/BDMM/MASCO/SEIR + Mode-2×owner; periodic `--snapshot-interval`; TS-exact manifestDigest (cross-tier).
+- **T3.2 native `--replica` model coverage:** Mode-2 + per-column-owner + structured + trait + electric-monk +
+  MixFrag rungs; cold-chain `--trace`/`--samples`/`--target-ess`; `--adapt-ladder`/coupling axis.
+- **T3.3 `--families` / `--shared-tree` (F2.8):** multi-family multi-locus shared-param/shared-tree — entirely
+  unported (XL).
+- **T3.4 `--auto` / `--chains` / `--asdsf`:** multi-chain ASDSF hands-free convergence — entirely unported.
+
+## Tranche 4 — test-tier independence (the Phase-4 prerequisite)
+- **T4.1 Rust-native stat tier (#47):** an SBC/DB/flux harness owned by Rust, independent of TS as oracle.
+- **T4.2 Rust standalone corpus (#148):** today all cargo + native-cli gates use TS as the reference
+  (fixtures / spawn `tsx`). Golden-freeze the differential gates so Rust validates without TS present.
+
+## Phase 4 — retire TS
+- **T4.3 `--descriptor`/options-spec source-of-truth TS→Rust (#165):** reverse the codegen (Rust owns
+  options_spec_data.json / plugin_descriptors.json; TS generates FROM Rust).
+- **T4.4** make Rust authoritative; the web UI stays TS (per directive); retire the TS kernel/CLI.
+
+## NOT gaps (intentional omissions — do not "fix")
+dynfield cap>2 (`--sample-dynfield`, DROPPED by directive); renderBeastLog/MrBayes/historyToNewick (TS-test +
+web-only, never CLI writers); `--trace-dashboard` HTML (web/post-run readout). The #71 "I/O layer" label is
+stale-done for the CLI (input + the real output writers are ported).
