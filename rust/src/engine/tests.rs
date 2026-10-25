@@ -1224,3 +1224,69 @@ fn o6a_gpu_log_sub_matches_cpu_and_is_deterministic() {
         );
     }
 }
+
+/// INC-O6a perf PROBE (ignored by default; run explicitly, CPU-isolated:
+/// `cargo test --features gpu --lib o6a_gpu_log_sub_timing -- --ignored --nocapture`).
+/// Reports GPU-vs-CPU `log_sub_history` wall-clock at several column counts so the crossover is MEASURED,
+/// not assumed.  NOT a correctness gate (that is o6a_gpu_log_sub_matches_cpu_and_is_deterministic).  Honest
+/// read: the current dispatcher does ONE submit per non-root node, so the per-dispatch overhead may keep the
+/// GPU behind the CPU peel until O6b batches the upward passes into fewer submits.
+#[test]
+#[ignore]
+#[cfg(feature = "gpu")]
+fn o6a_gpu_log_sub_timing() {
+    use crate::numerics::exec_mode::{set_gpu_policy, GpuPolicy};
+    use std::time::Instant;
+    if crate::wgpu_host::wgpu_host().is_none() {
+        eprintln!("No GPU adapter; skipping O6a timing probe.");
+        return;
+    }
+    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let newick = "((((L0:0.12,L1:0.15):0.1,L2:0.2):0.08,L3:0.18):0.05,((L4:0.11,L5:0.16):0.09,(L6:0.13,L7:0.17):0.07):0.06);";
+    let n_leaves = 8usize;
+    let a = 20usize; // protein — the regime O6 targets
+    let alphabet: Vec<String> = "ACDEFGHIKLMNPQRSTVWY".chars().map(|c| c.to_string()).collect();
+    let symch: Vec<char> = alphabet.iter().map(|s| s.chars().next().unwrap()).collect();
+    let exch = vec![1.0f64; a * (a - 1) / 2];
+    let pi = vec![1.0f64 / a as f64; a];
+    let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+    let table = ObsTable::default();
+
+    eprintln!("INC-O6a timing (protein A=20, 8 leaves): CPU peel vs GPU dispatch per log_sub_history call");
+    for &n_cols in &[512usize, 1024, 2048, 4096] {
+        let mut rows: Vec<(String, String)> = Vec::new();
+        for leaf in 0..n_leaves {
+            let mut s = String::with_capacity(n_cols);
+            for col in 0..n_cols {
+                s.push(symch[(col * 31 + leaf * 17 + 5) % a]);
+            }
+            rows.push((format!("L{leaf}"), s));
+        }
+        let d = crate::io::parse_tree_and_msa(newick, &rows, &alphabet, '-').unwrap().history;
+
+        let reps = 30usize; // each GPU call blocks on readback (~ms) ⇒ keep rep count small
+        // warm up each path once (device init / caches).
+        set_gpu_policy(GpuPolicy::Neither);
+        let cpu0 = engine_log_sub(&d, &q, &pi, &table);
+        set_gpu_policy(GpuPolicy::Felsenstein);
+        let gpu0 = engine_log_sub(&d, &q, &pi, &table);
+        set_gpu_policy(GpuPolicy::Neither);
+
+        let t = Instant::now();
+        let mut acc = 0.0;
+        for _ in 0..reps { acc += engine_log_sub(&d, &q, &pi, &table); }
+        let cpu_ms = t.elapsed().as_secs_f64() * 1e3 / reps as f64;
+
+        set_gpu_policy(GpuPolicy::Felsenstein);
+        let t = Instant::now();
+        for _ in 0..reps { acc += engine_log_sub(&d, &q, &pi, &table); }
+        let gpu_ms = t.elapsed().as_secs_f64() * 1e3 / reps as f64;
+        set_gpu_policy(GpuPolicy::Neither);
+
+        eprintln!(
+            "  cols={n_cols:5} reps={reps:5}  CPU={cpu_ms:8.4} ms  GPU={gpu_ms:8.4} ms  speedup={:5.2}x  (logL cpu0={cpu0:.2} gpu0={gpu0:.2})",
+            cpu_ms / gpu_ms
+        );
+        std::hint::black_box(acc);
+    }
+}
