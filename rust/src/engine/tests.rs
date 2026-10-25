@@ -1142,3 +1142,85 @@ fn carried_overlay_matches_surgery_over_candidates() {
     }
     assert_eq!(fired, 2, "expected both candidates scored (overlay materialize guard fired per call)");
 }
+
+/// INC-O6a: the GPU-f32 Felsenstein offload of `log_sub_history` must (1) agree with the exact CPU peel to
+/// the GPU-f32 tier's ~1e-3 tolerance and (2) be DETERMINISTIC for a fixed input (same state → identical f32
+/// sum).  The determinism is the non-negotiable detailed-balance requirement: the DB threat is reduction
+/// non-determinism (same state → two different f32 sums ⇒ broken reversibility), NOT the f32 bias itself.
+/// Validated on a ≥500-column GAPPED history, for BOTH DNA (A=4) and protein (A=20):
+///   - ≥500 cols ⇒ the GPU branch fires at the DEFAULT crossover, so flipping the global GPU policy here
+///     contaminates no other (tiny) concurrent test; the lock serializes against the chain self-eq test.
+///   - gapped ⇒ the dispatcher's per-column `subtree_root` read-out (where a column is missing some leaves)
+///     is exercised — the all-columns-present kernel parity test (`wgpu_felsenstein_parity`) never hits it.
+/// Skips cleanly when no GPU adapter is present.
+#[test]
+#[cfg(feature = "gpu")]
+fn o6a_gpu_log_sub_matches_cpu_and_is_deterministic() {
+    use crate::numerics::exec_mode::{set_gpu_policy, GpuPolicy};
+    if crate::wgpu_host::wgpu_host().is_none() {
+        eprintln!("No GPU adapter available; skipping O6a GPU log_sub parity.");
+        return;
+    }
+    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Fixed 8-leaf topology with branch lengths.
+    let newick = "((((L0:0.12,L1:0.15):0.1,L2:0.2):0.08,L3:0.18):0.05,((L4:0.11,L5:0.16):0.09,(L6:0.13,L7:0.17):0.07):0.06);";
+    let n_leaves = 8usize;
+    let n_cols = 520usize;
+
+    for &a in &[4usize, 20usize] {
+        let alphabet: Vec<String> = if a == 4 {
+            ["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect()
+        } else {
+            "ACDEFGHIKLMNPQRSTVWY".chars().map(|c| c.to_string()).collect()
+        };
+        let symch: Vec<char> = alphabet.iter().map(|s| s.chars().next().unwrap()).collect();
+
+        // Deterministic varied residues; sprinkle single-leaf gaps so per-column subtree_root varies (never
+        // gap ALL leaves in a column ⇒ every column survives build_msa).
+        let mut rows: Vec<(String, String)> = Vec::new();
+        for leaf in 0..n_leaves {
+            let mut s = String::with_capacity(n_cols);
+            for col in 0..n_cols {
+                if col % 7 == 0 && (col / 7) % n_leaves == leaf {
+                    s.push('-');
+                } else {
+                    s.push(symch[(col * 31 + leaf * 17 + 5) % a]);
+                }
+            }
+            rows.push((format!("L{leaf}"), s));
+        }
+        let d = crate::io::parse_tree_and_msa(newick, &rows, &alphabet, '-')
+            .expect("parse_tree_and_msa")
+            .history;
+
+        let exch = vec![1.0f64; a * (a - 1) / 2];
+        let pi = vec![1.0f64 / a as f64; a];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let table = ObsTable::default();
+
+        set_gpu_policy(GpuPolicy::Neither);
+        let cpu = engine_log_sub(&d, &q, &pi, &table);
+
+        set_gpu_policy(GpuPolicy::Felsenstein);
+        let gpu1 = engine_log_sub(&d, &q, &pi, &table);
+        let gpu2 = engine_log_sub(&d, &q, &pi, &table);
+        set_gpu_policy(GpuPolicy::Neither);
+
+        assert!(cpu.is_finite() && gpu1.is_finite(), "A={a}: non-finite cpu={cpu} gpu={gpu1}");
+        // Determinism: bit-exact reduction stability (the DB-critical property).
+        assert_eq!(
+            gpu1.to_bits(),
+            gpu2.to_bits(),
+            "A={a}: GPU log_sub non-deterministic across identical inputs: {gpu1} vs {gpu2}"
+        );
+        // Kernel parity: per-column f32 error <1e-3 ⇒ summed over n_cols at most ~n_cols*1e-3; a structural
+        // error (e.g. a wrong per-column subtree_root) would be O(nats) ≫ this separating tolerance.
+        let tol = (n_cols as f64 * 3e-3).max(0.1);
+        assert!(
+            (gpu1 - cpu).abs() < tol,
+            "A={a}: GPU log_sub {gpu1} vs CPU {cpu}, |Δ|={} ≥ tol {tol}",
+            (gpu1 - cpu).abs()
+        );
+    }
+}

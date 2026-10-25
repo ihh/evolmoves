@@ -50,6 +50,13 @@ pub struct ProbspaceBranchMatrices {
 impl ProbspaceBranchMatrices {
     /// Exponentiate the log-space params ONCE.  Reuses the existing precompute
     /// (branch matrices, blocks) from `FelsensteinParams` — no matrix exp here.
+    /// The exp'd (linear-space) block-packed branch matrix for `child` (empty for leaves).  Read by the
+    /// INC-O6a GPU Felsenstein offload so it ships the EXACT matrices the CPU probspace peel uses (no
+    /// separate `exp`, no det-math seam violation).
+    pub fn per_child_mat(&self, child: usize) -> &[f64] {
+        &self.per_child[child]
+    }
+
     pub fn from_params(params: &FelsensteinParams) -> Self {
         let per_child: Vec<Vec<f64>> = params
             .log_branch_matrix_per_child

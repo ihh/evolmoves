@@ -93,7 +93,8 @@ pub fn is_gpu() -> bool {
 /// Which kernels may use the GPU (mirror of the `ts/gpu-policy.ts` `GpuPolicy` union).  `Neither` = all-CPU.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum GpuPolicy {
-    /// All CPU — no engine kernel touches the GPU (the native default; the `EVOLMOVES_DISABLE_WGSL` analogue).
+    /// All CPU — no engine kernel touches the GPU.  The native default; set via `set_gpu_policy` from the
+    /// CLI `--gpu` boundary only (an in-memory global, NOT an environment variable).
     #[default]
     Neither,
     /// The Felsenstein peel (+ the triad-gap block DP) may use the GPU; the SMIDE Forward stays CPU.

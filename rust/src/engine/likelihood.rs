@@ -737,6 +737,20 @@ pub fn engine_holmes_rubin_estep_gtrmix_flat(d: &HistoryData, q: &[f64], pi: &[f
 }
 
 
+/// INC-O6a: the column count at/above which the GPU-f32 Felsenstein offload is worth its per-dispatch
+/// overhead (~5–20 µs native) — below it the CPU peel wins (`webgpu-port.md §8` crossover ~500 cols).  A
+/// starting default, not yet measured-tuned (the dispatcher's per-node submit count is reduced in O6b); a
+/// settable atomic so a perf sweep / the parity test can retune it without a recompile.
+#[cfg(feature = "gpu")]
+static GPU_FELS_MIN_COLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
+
+/// Set the GPU Felsenstein-offload column crossover (INC-O6a).  Used by the parity test (to fire the GPU
+/// branch on a small gapped fixture) and by a future perf sweep.
+#[cfg(feature = "gpu")]
+pub fn set_gpu_fels_min_cols(n: usize) {
+    GPU_FELS_MIN_COLS.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `logSub` on an already-built `History` (the chain reuses this without
 /// re-deserializing each iteration).
 pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
@@ -751,6 +765,86 @@ pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f6
     let msa = build_msa(h, root, &dir, &post);
     let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi, table);
     let n_nodes = params.n_nodes;
+
+    // INC-O6a: GPU-f32 throughput-tier offload of the per-column peel (one batched dispatch over all MSA
+    // columns → per-column f32 logProb → upcast + sum on CPU).  Gated to the single-class, identity-obs-table
+    // (no IUPAC ambiguity ⇒ the GPU init_likelihood is a plain one-hot) path at/above the column crossover,
+    // with a live device.  Any miss (no device, below crossover, IUPAC table, dispatch error) falls through to
+    // the exact CPU loop below.  f32 ⇒ the sampled posterior is the GPU-f32 tier's (~1e-3-perturbed) target.
+    #[cfg(feature = "gpu")]
+    {
+        let min_cols = GPU_FELS_MIN_COLS.load(std::sync::atomic::Ordering::Relaxed);
+        // Single-class only (block_size == A): the dispatcher is the single-class Felsenstein kernel, so a
+        // rate/profile mixture (block_size = C·A) MUST stay on the CPU (its C·A-state peel ≠ this A-state
+        // kernel).  Identity obs table (no IUPAC ambiguity) ⇒ the GPU init_likelihood is a plain one-hot.
+        if crate::numerics::exec_mode::gpu_felsenstein()
+            && table.offsets.is_empty()
+            && params.block_size == a
+            && msa.len() >= min_cols
+        {
+            if let Some(host) = crate::wgpu_host::wgpu_host() {
+                let c = msa.len();
+                // Branch sub-matrices, LINEAR space exp(Q·ℓ); n_nodes × A × A (root/leaf entries empty → 0).
+                // Read the EXACT exp'd matrices the CPU probspace peel uses (`branch.per_child`) — no
+                // separate exp (which would also trip the det-math-seam lint).
+                let mut sub = vec![0.0f32; n_nodes * a * a];
+                for node in 0..n_nodes {
+                    let lm = branch.per_child_mat(node);
+                    if lm.len() == a * a {
+                        for k in 0..a * a {
+                            sub[node * a * a + k] = lm[k] as f32;
+                        }
+                    }
+                }
+                let mut parent_of = vec![u32::MAX; n_nodes];
+                for (p, kids) in params.children_of.iter().enumerate() {
+                    for &k in kids {
+                        parent_of[k as usize] = p as u32;
+                    }
+                }
+                let postorder_u32: Vec<u32> = params.postorder.iter().map(|&n| n as u32).collect();
+                let log_pi_f32: Vec<f32> = params.log_pi.iter().map(|&v| v as f32).collect();
+                // init_likelihood n_nodes × C × A: observed leaves one-hot at the (identity) symbol; all else 1.0.
+                let mut col_sr = vec![0u32; c];
+                let mut init = vec![1.0f32; n_nodes * c * a];
+                for (ci, col) in msa.iter().enumerate() {
+                    let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+                    col_sr[ci] = subtree_root(&present, root, &dir) as u32;
+                    for &(n, pos) in col {
+                        if let Some(seq) = h.seq(n) {
+                            if pos < seq.len() {
+                                let base = (n as usize) * c * a + ci * a;
+                                for b in 0..a {
+                                    init[base + b] = 0.0;
+                                }
+                                let sym = seq[pos] as usize;
+                                if sym < a {
+                                    init[base + sym] = 1.0;
+                                }
+                            }
+                        }
+                    }
+                }
+                let job = crate::wgpu::felsenstein::FelsensteinJob {
+                    alphabet_size: a as u32,
+                    n_nodes: n_nodes as u32,
+                    n_columns: c as u32,
+                    root: root as u32,
+                    col_subtree_roots: &col_sr,
+                    log_pi: &log_pi_f32,
+                    postorder: &postorder_u32,
+                    parent_of: &parent_of,
+                    sub_matrix_per_child: &sub,
+                    init_likelihood: &init,
+                };
+                if let Ok(per_col) = crate::wgpu::felsenstein::felsenstein_log_col_prob(host, &job) {
+                    return per_col.iter().map(|&v| v as f64).sum();
+                }
+                // dispatch error ⇒ fall through to the exact CPU peel.
+            }
+        }
+    }
+
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
     let mut total = 0.0f64;
     for col in &msa {
