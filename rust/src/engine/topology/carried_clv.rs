@@ -6,6 +6,117 @@
 use crate::engine::*;
 use std::rc::Rc;
 
+/// INC-O2 item 10 (history-overlay) B1: a lightweight per-candidate view of the carried-reattach surgery
+/// `History` that `build_carried_hprime` produces — WITHOUT its ~6 O(N·L) deep clones.  It is `base_c` (the
+/// contracted T′, which STILL holds the live `(e,f)=(l,n)` edge) with that edge TOMBSTONED and node `m=j`
+/// re-inserted via the three add-edges `(e,m)/(m,f)/(m,x)`, unioned with the disjoint `base_x` subtree.
+/// Read through `HistoryRead`; `materialize()` + `history_eq_bits` (debug) prove it reconstructs the surgery
+/// `History` field-for-field, so a key-set / tombstone / orientation leak fails LOUDLY in debug before it
+/// could surface as a release-only ~1e-14 `maxHRΔ` (invisible to the native==wasm trajectory hash).
+pub(crate) struct HistoryOverlay {
+    base_c: Rc<History>, // contracted T′ (STILL holds the live (e,f) edge — tombstoned below)
+    base_x: Rc<History>, // pruned x-subtree (disjoint node space from base_c)
+    m: Node,             // inserted midpoint = j
+    seq_len_m: usize,    // seq_len[m] = seq_len[e]
+    tree_del: BranchKey, // make_branch_key(e,f) = make_branch_key(l,n) — the split edge (tombstone)
+    add_keys: [BranchKey; 3], // canonical (e,m), (m,f), (m,x)
+    add_bl: [f64; 3],         // l_em, l_ef - l_em, l_mx
+    add_pw: [Vec<[usize; 2]>; 3], // canonicalize_pairs of a_em, a_ef, a_ex (stored pre-canonical ⇒ byte-identical to add_branch)
+}
+
+impl HistoryRead for HistoryOverlay {
+    fn edges(&self) -> std::borrow::Cow<'_, Tree> {
+        // Resolve order is immaterial for a SET union, but the tombstone MUST drop base_c's live (e,f).
+        let mut t: Tree = FxHashSet::default();
+        for &bk in self.base_c.tree.iter() {
+            if bk != self.tree_del {
+                t.insert(bk);
+            }
+        }
+        for &bk in self.base_x.tree.iter() {
+            t.insert(bk);
+        }
+        for &bk in &self.add_keys {
+            t.insert(bk);
+        }
+        std::borrow::Cow::Owned(t)
+    }
+    fn seq_len(&self, node: Node) -> usize {
+        if node == self.m {
+            return self.seq_len_m; // m ∉ base_c (merge_branches dropped j)
+        }
+        self.base_c.seq_len.get(&node).or_else(|| self.base_x.seq_len.get(&node)).copied().unwrap_or(0)
+    }
+    fn pairwise(&self, bk: BranchKey) -> Option<&[[usize; 2]]> {
+        if let Some(i) = self.add_keys.iter().position(|&k| k == bk) {
+            return Some(&self.add_pw[i]);
+        }
+        if bk == self.tree_del {
+            return None; // tombstone: base_c still physically holds (e,f)'s pairwise — hide it
+        }
+        self.base_c.pairwise.get(&bk).or_else(|| self.base_x.pairwise.get(&bk)).map(Vec::as_slice)
+    }
+    fn seq(&self, node: Node) -> Option<&[u32]> {
+        // m has NO seqs entry (split_branch's history_m sets only seq_len[m]).
+        self.base_c.seqs.get(&node).or_else(|| self.base_x.seqs.get(&node)).map(Vec::as_slice)
+    }
+    fn branch_length(&self, bk: BranchKey) -> f64 {
+        if let Some(i) = self.add_keys.iter().position(|&k| k == bk) {
+            return self.add_bl[i];
+        }
+        if bk == self.tree_del {
+            return 0.0;
+        }
+        self.base_c.branch_length.get(&bk).or_else(|| self.base_x.branch_length.get(&bk)).copied().unwrap_or(0.0)
+    }
+}
+
+#[cfg(debug_assertions)]
+impl HistoryOverlay {
+    /// Reconstruct the concrete surgery `History` THROUGH the accessors (so any resolve-order / tombstone /
+    /// orientation bug corrupts it), for the debug cross-check vs `build_carried_hprime` only.
+    pub(crate) fn materialize(&self) -> History {
+        let tree: Tree = self.edges().into_owned();
+        let mut branch_length: FxHashMap<BranchKey, f64> = FxHashMap::default();
+        let mut pairwise: FxHashMap<BranchKey, Vec<[usize; 2]>> = FxHashMap::default();
+        for &bk in tree.iter() {
+            branch_length.insert(bk, self.branch_length(bk));
+            if let Some(p) = self.pairwise(bk) {
+                pairwise.insert(bk, p.to_vec());
+            }
+        }
+        let mut seq_len = self.base_c.seq_len.clone();
+        for (&nn, &ll) in self.base_x.seq_len.iter() {
+            seq_len.insert(nn, ll);
+        }
+        seq_len.insert(self.m, self.seq_len_m);
+        let mut seqs = self.base_c.seqs.clone();
+        for (&nn, s) in self.base_x.seqs.iter() {
+            seqs.insert(nn, s.clone());
+        }
+        History { tree, branch_length, seq_len, seqs, pairwise }
+    }
+}
+
+/// Debug-only field-for-field bit equality of two bare `History`s (the B1 overlay guard).  `branch_length`
+/// is an f64 map ⇒ compared by key-set + `to_bits` (±0 / NaN safe); the other four are structurally `Eq`.
+#[cfg(debug_assertions)]
+pub(crate) fn history_eq_bits(a: &History, b: &History) -> bool {
+    if a.tree != b.tree || a.seq_len != b.seq_len || a.seqs != b.seqs || a.pairwise != b.pairwise {
+        return false;
+    }
+    if a.branch_length.len() != b.branch_length.len() {
+        return false;
+    }
+    for (&bk, &la) in &a.branch_length {
+        match b.branch_length.get(&bk) {
+            Some(&lb) if la.to_bits() == lb.to_bits() => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 // ============================================================================
 // D3 — likelihood-guided attachment: the carried-CLV edge scorer.
 // Port of `ts/carried-clv.ts` `makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`
@@ -257,6 +368,13 @@ pub(crate) struct CarriedClvScorer {
     // `Rc<History>` derefs to `&History` ⇒ every reader (`peel_x`, `score_edge`, `build_carried_hprime`) is
     // unchanged; bit-safe by shared-identical-bytes.  (obs_table stays owned — its clone is marginal, item-11a.)
     pub(crate) base: Rc<History>,
+    // B1b (history-overlay): the two candidate-INVARIANT sub-histories the overlay (score_edge) reads over —
+    // base_c = the contracted T′ (i–k joined, m=j & x removed; STILL holds the live (l,n) edge), base_x = the
+    // pruned x-subtree (disjoint node space).  Built ONCE in `new` (= the `contracted`/`history_x` locals the
+    // scorer already derives its tp_params/x_params from), Rc-shared so each `carried_overlay(l,n)` is a cheap
+    // refcount bump instead of a deep clone.  Node spaces are disjoint (delete_branch partitions by v_side).
+    pub(crate) base_c: Rc<History>,
+    pub(crate) base_x: Rc<History>,
     pub(crate) j: Node,
     pub(crate) x: Node,
     pub(crate) i_anchor: Node,
@@ -400,6 +518,10 @@ impl CarriedClvScorer {
         let logp_pendant = mixture_logexp_blockdiag(&revs, l_jx, block_a, a);
         Some(CarriedClvScorer {
             base: base_rc, // A1: move the shared Rc in (was `base.clone()` — a full O(N·L) deep copy per scorer)
+            // B1b: the contracted T′ + pruned x-subtree (the overlay's two bases), Rc-shared.  `contracted`/
+            // `history_x` are done being borrowed (tp_params/x_params were built above) ⇒ move them in.
+            base_c: Rc::new(contracted),
+            base_x: Rc::new(history_x),
             j,
             x,
             i_anchor,
@@ -467,16 +589,67 @@ impl CarriedClvScorer {
         }
     }
 
+    /// B1: the per-candidate diff of `build_carried_hprime(i_anchor, j, x, l, n, base, l_em, l_jx)` —
+    /// WITHOUT its surgery (delete/merge/split/add) History clones.  Reuses the scorer's `Rc` bases
+    /// (`base_c` = history_ik, `base_x` = history_x — identical to what build_carried_hprime recomputes,
+    /// same i_anchor/k) and computes only the (l,n)-dependent alignment diff (= build_carried_hprime:83-93).
+    /// `None` iff `(l,n)` has no branch length (build_carried_hprime's `l_ef` `?`; the `k` `?` is subsumed —
+    /// a live scorer ⇒ k existed).
+    fn carried_overlay(&self, l: Node, n: Node, l_em: f64) -> Option<HistoryOverlay> {
+        let history = &*self.base;
+        let l_ef = *history.branch_length.get(&make_branch_key(l, n))?;
+        let m = self.j;
+        let (e, f) = near_far_endpoints(&history.tree, self.x, l, n);
+        let root = canonical_root(&history.tree);
+        let dir = directed_topology(&history.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(history, root, &dir, &post);
+        let a_ex = get_pair(&msa, e, self.x); // m→x (m duplicates e)
+        let a_ef = get_pair(&msa, e, f); // m→f (m's positions = e's positions)
+        let seq_len_e = *history.seq_len.get(&e).unwrap_or(&0);
+        let a_em: Vec<[usize; 2]> = (0..seq_len_e).map(|p| [p, p]).collect(); // e→m all-match
+        Some(HistoryOverlay {
+            base_c: Rc::clone(&self.base_c),
+            base_x: Rc::clone(&self.base_x),
+            m,
+            seq_len_m: seq_len_e,
+            tree_del: make_branch_key(e, f),
+            add_keys: [make_branch_key(e, m), make_branch_key(m, f), make_branch_key(m, self.x)],
+            add_bl: [l_em, l_ef - l_em, self.l_jx],
+            add_pw: [
+                canonicalize_pairs(e, m, a_em),
+                canonicalize_pairs(m, f, a_ef),
+                canonicalize_pairs(m, self.x, a_ex),
+            ],
+        })
+    }
+
     pub(crate) fn score_edge(&self, l: Node, n: Node) -> f64 {
         let a = self.a;
         let l_ln = match self.base.branch_length.get(&make_branch_key(l, n)) {
             Some(&v) => v,
             None => return NEG_INF,
         };
-        let hp = match build_carried_hprime(self.i_anchor, self.j, self.x, l, n, &*self.base, 0.5 * l_ln, self.l_jx) {
-            Some(h) => h,
+        // B1: the candidate history as a lightweight overlay over the scorer's Rc bases — NO O(N·L) surgery
+        // clone.  `None` matches build_carried_hprime's None (absent (l,n) edge) ⇒ same NEG_INF reject.
+        let overlay = match self.carried_overlay(l, n, 0.5 * l_ln) {
+            Some(o) => o,
             None => return NEG_INF,
         };
+        // Bit-safety guard (debug only; compiled out of release): the overlay MUST reconstruct the
+        // from-scratch surgery History field-for-field.  A key-set / tombstone / orientation leak fails HERE,
+        // loudly, before it could surface as a release-only ~1e-14 maxHRΔ (the native==wasm hash can't see it).
+        #[cfg(debug_assertions)]
+        {
+            let surgery = build_carried_hprime(self.i_anchor, self.j, self.x, l, n, &*self.base, 0.5 * l_ln, self.l_jx)
+                .expect("carried_overlay returned Some ⇒ build_carried_hprime must too");
+            assert!(
+                history_eq_bits(&overlay.materialize(), &surgery),
+                "B1 HistoryOverlay.materialize() != build_carried_hprime surgery (l={}, n={})",
+                l, n
+            );
+        }
+        let hp = &overlay; // read the candidate history through HistoryRead (no clone)
         let half = mixture_logexp_blockdiag(&self.revs, 0.5 * l_ln, self.block_a, a);
         // v = child (deeper) endpoint of (l,n) in T′ rooting: parentOf[l]==n ? l : n.
         let v = if self.tp_parent.get(&l) == Some(&n) { l } else { n };
@@ -498,16 +671,17 @@ impl CarriedClvScorer {
             .as_ref()
             .map(|xp| FelsensteinProbspaceScratch::new(xp.n_nodes, a));
 
-        let root = canonical_root(&hp.tree);
-        let dir = directed_topology(&hp.tree, root);
+        let tree_cow = hp.edges();
+        let root = canonical_root(&tree_cow);
+        let dir = directed_topology(&tree_cow, root);
         let post = crate::tree::postorder_from_dir(&dir, root);
-        let msa = build_msa(&hp, root, &dir, &post);
+        let msa = build_msa(hp, root, &dir, &post);
         let mut total = 0.0f64;
         for col in &msa {
             let present: FxHashSet<Node> = col.iter().map(|&(nn, _)| nn).collect();
             let mut res: FxHashMap<Node, u32> = FxHashMap::default();
             for &(nn, pos) in col {
-                if let Some(seq) = hp.seqs.get(&nn) {
+                if let Some(seq) = hp.seq(nn) {
                     if pos < seq.len() {
                         res.insert(nn, seq[pos]);
                     }

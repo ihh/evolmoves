@@ -1086,3 +1086,55 @@ fn midpoint_edge_peel_matches_root_pswm_under_mixture() {
     assert!(d_gamma <= 1e-12, "+Γ mixture edge-peel diverged: {:.3e}", d_gamma);
     assert!(d_ig <= 1e-12, "+I+Γ mixture edge-peel diverged (INVARIANT-CLASS CANARY): {:.3e}", d_ig);
 }
+
+/// INC-O2 item 10 (history-overlay) B1c: fire the `score_edge` HistoryOverlay vs `build_carried_hprime`
+/// materialize guard on REAL per-candidate diffs.  In a DEBUG build, `score_edge` asserts
+/// `overlay.materialize() == build_carried_hprime(...)` field-for-field per candidate — so a key-set /
+/// tombstone / pairwise-orientation leak PANICS here, before it could surface as a release-only ~1e-14
+/// maxHRΔ (invisible to the native==wasm trajectory hash).  A passing run ⇒ the overlay reconstructs the
+/// surgery exactly for every scored candidate × {trivial, +Γ, +I+Γ}.  (Release bit-identity is proven by
+/// the TS engine-logsub-parity `(D3)` gate; this test is the guard's only firing site.)
+#[test]
+fn carried_overlay_matches_surgery_over_candidates() {
+    use crate::kernels::block_gibbs::build_gtr_q;
+    let pi = vec![0.1_f64, 0.2, 0.3, 0.4];
+    let exch = vec![1.0_f64, 2.0, 0.5, 1.5, 0.8, 1.2];
+    let q = build_gtr_q(&exch, &pi, true);
+    // 4-leaf gapless DNA: leaves 0,1,2,3; internal (ancestral) 4,5.  Tree (0,4)(1,4)(4,5)(2,5)(3,5).
+    // Every edge identity-aligned (length 4) ⇒ valid-by-construction; internal nodes carry no seqs.
+    let big_l = 4usize;
+    let ident: Vec<[usize; 2]> = (0..big_l).map(|i| [i, i]).collect();
+    let d = HistoryData {
+        edges: vec![[0, 4], [1, 4], [4, 5], [2, 5], [3, 5]],
+        branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (4, 5, 0.2), (2, 5, 0.5), (3, 5, 0.6)],
+        seq_len: vec![(0, big_l), (1, big_l), (2, big_l), (3, big_l), (4, big_l), (5, big_l)],
+        seqs: vec![
+            (0, vec![0, 1, 2, 3]),
+            (1, vec![1, 2, 3, 0]),
+            (2, vec![2, 3, 0, 1]),
+            (3, vec![3, 0, 1, 2]),
+        ],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: ident.clone() },
+            PairwiseData { lo: 1, hi: 4, pairs: ident.clone() },
+            PairwiseData { lo: 4, hi: 5, pairs: ident.clone() },
+            PairwiseData { lo: 2, hi: 5, pairs: ident.clone() },
+            PairwiseData { lo: 3, hi: 5, pairs: ident.clone() },
+        ],
+    };
+    // Prune leaf x=0 off degree-3 j=4 (neighbours {0,1,5}); candidate graft edges = base edges NOT
+    // incident to the {0,4} prune: (2,5), (3,5).  ((1,5) is the CONTRACTED merged edge, absent from base ⇒
+    // score_edge rejects it — not a from-base candidate.)
+    let candidates: &[(Node, Node)] = &[(2, 5), (3, 5)];
+    let mut fired = 0usize;
+    for &(lc, nc) in candidates {
+        let v = engine_carried_clv_score_edge(&d, 4, 0, lc, nc, &q, &pi);
+        assert!(v.is_finite(), "score_edge (trivial) non-finite for (l={lc},n={nc})");
+        let vg = engine_carried_clv_score_edge_mix(&d, 4, 0, lc, nc, &q, &pi, 0.0, 0.5, 2);
+        assert!(vg.is_finite(), "score_edge (+Γ) non-finite for (l={lc},n={nc})");
+        let vig = engine_carried_clv_score_edge_mix(&d, 4, 0, lc, nc, &q, &pi, 0.3, 0.5, 2);
+        assert!(vig.is_finite(), "score_edge (+I+Γ) non-finite for (l={lc},n={nc})");
+        fired += 1;
+    }
+    assert_eq!(fired, 2, "expected both candidates scored (overlay materialize guard fired per call)");
+}

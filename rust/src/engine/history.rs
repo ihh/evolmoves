@@ -48,6 +48,76 @@ pub(crate) struct History {
     pub(crate) pairwise: FxHashMap<BranchKey, Vec<[usize; 2]>>,
 }
 
+/// INC-O2 item 10 (history-overlay) B1a: the read surface the carried-CLV attachment-SELECTION path
+/// (`build_msa` + `CarriedClvScorer::score_edge`'s column loop) needs from a History.  A concrete
+/// `&History` impls it as zero-alloc field reads (`edges` borrows `self.tree`); a `HistoryOverlay`
+/// (B1b/B1c) will impl it as a cheap diff over two `Rc<History>` bases — letting `score_edge` read a
+/// candidate's hypothetical history WITHOUT the per-candidate O(N·L) deep clone `build_carried_hprime`
+/// does today.  Bit-neutral: iteration order of `edges()` is irrelevant (every consumer canonicalises —
+/// `canonical_root`=max, `directed_topology`=sort, `build_msa` columns = canonical postorder).
+pub(crate) trait HistoryRead {
+    /// The undirected branch set.  `Cow` so the `&History` impl is Borrowed (zero-alloc); the overlay
+    /// materialises the edge set O(N) (edges only, no per-column L) via Owned.
+    fn edges(&self) -> std::borrow::Cow<'_, Tree>;
+    /// `seq_len[node]` (0 if absent — matches the live `.get().unwrap_or(&0)`).
+    fn seq_len(&self, node: Node) -> usize;
+    /// The canonical `[loPos, hiPos]` pairs on branch `bk` (None if the edge carries no alignment).
+    fn pairwise(&self, bk: BranchKey) -> Option<&[[usize; 2]]>;
+    /// The observed residues at `node` (None for an internal/ancestral node with no pinned sequence).
+    fn seq(&self, node: Node) -> Option<&[u32]>;
+    /// `branch_length[bk]` (0.0 if absent).  NOT read by `score_edge`; needed by `materialize()` + B2/B3.
+    fn branch_length(&self, bk: BranchKey) -> f64;
+}
+
+impl HistoryRead for History {
+    #[inline]
+    fn edges(&self) -> std::borrow::Cow<'_, Tree> {
+        std::borrow::Cow::Borrowed(&self.tree)
+    }
+    #[inline]
+    fn seq_len(&self, node: Node) -> usize {
+        *self.seq_len.get(&node).unwrap_or(&0)
+    }
+    #[inline]
+    fn pairwise(&self, bk: BranchKey) -> Option<&[[usize; 2]]> {
+        self.pairwise.get(&bk).map(Vec::as_slice)
+    }
+    #[inline]
+    fn seq(&self, node: Node) -> Option<&[u32]> {
+        self.seqs.get(&node).map(Vec::as_slice)
+    }
+    #[inline]
+    fn branch_length(&self, bk: BranchKey) -> f64 {
+        *self.branch_length.get(&bk).unwrap_or(&0.0)
+    }
+}
+
+/// Blanket delegation so a `&History` (or any `&T: HistoryRead`) also impls `HistoryRead` — the several
+/// `build_msa(&h, …)` call sites that pass an already-`&History` binding (the old concrete signature
+/// auto-deref-coerced `&&History`→`&History`).  Zero-cost (all methods forward).
+impl<T: HistoryRead + ?Sized> HistoryRead for &T {
+    #[inline]
+    fn edges(&self) -> std::borrow::Cow<'_, Tree> {
+        (**self).edges()
+    }
+    #[inline]
+    fn seq_len(&self, node: Node) -> usize {
+        (**self).seq_len(node)
+    }
+    #[inline]
+    fn pairwise(&self, bk: BranchKey) -> Option<&[[usize; 2]]> {
+        (**self).pairwise(bk)
+    }
+    #[inline]
+    fn seq(&self, node: Node) -> Option<&[u32]> {
+        (**self).seq(node)
+    }
+    #[inline]
+    fn branch_length(&self, bk: BranchKey) -> f64 {
+        (**self).branch_length(bk)
+    }
+}
+
 impl History {
     pub(crate) fn from_data(d: &HistoryData) -> Self {
         let mut tree = Tree::default();
@@ -208,16 +278,19 @@ pub fn build_msa_columns(data: &HistoryData) -> Vec<Vec<(Node, usize)>> {
     build_msa(&h, root, &dir, &post)
 }
 
-pub(crate) fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<(Node, usize)>> {
-    if h.tree.is_empty() {
+pub(crate) fn build_msa<H: HistoryRead + ?Sized>(h: &H, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<(Node, usize)>> {
+    // INC-O2 item 10 (B1a): read the topology through `HistoryRead::edges` — Borrowed (zero-alloc) for a
+    // concrete `&History`, Owned (O(N) edge-set build) for a `HistoryOverlay`.  Bound ONCE (one Cow per call).
+    let tree = h.edges();
+    if tree.is_empty() {
         return vec![];
     }
     // INC-O2 item 13: node-keyed working state is Vec-by-node-id (node ids are bounded by `max+1`,
     // the same dense indexing the Felsenstein peels already use), NOT FxHashMap — removes hashing
     // from the inner column loop of every whole-tree peel.  Bit-neutral: same algorithm + output order.
-    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    let n_nodes = (get_tree_nodes(&tree).into_iter().max().unwrap() as usize) + 1;
     let mut state_path: Vec<Vec<u8>> = vec![Vec::new(); n_nodes];
-    let root_len = *h.seq_len.get(&root).unwrap_or(&0);
+    let root_len = h.seq_len(root);
     let mut rp = Vec::with_capacity(root_len + 2);
     rp.push(ST_S);
     for _ in 0..root_len {
@@ -225,11 +298,11 @@ pub(crate) fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) 
     }
     rp.push(ST_E);
     state_path[root as usize] = rp;
-    for &bk in h.tree.iter() {
+    for &bk in tree.iter() {
         let (lo, hi) = parse_branch(bk); // lo < hi (canonical pairwise orientation x=lo, y=hi)
         let m = anc(lo, hi, dir);
         let n = desc(lo, hi, dir);
-        let canon: &[[usize; 2]] = h.pairwise.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]);
+        let canon: &[[usize; 2]] = h.pairwise(bk).unwrap_or(&[]);
         // Orient canonical (x=lo, y=hi) → (ancPos, descPos) for MostProbableStatePath.
         let oriented: Vec<[usize; 2]> = if m == lo {
             canon.to_vec()
@@ -240,8 +313,8 @@ pub(crate) fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) 
             t.sort_unstable_by_key(|p| p[0]);
             t
         };
-        let lx = *h.seq_len.get(&m).unwrap_or(&0);
-        let ly = *h.seq_len.get(&n).unwrap_or(&0);
+        let lx = h.seq_len(m);
+        let ly = h.seq_len(n);
         state_path[n as usize] = most_probable_state_path(&oriented, lx, ly);
     }
 
