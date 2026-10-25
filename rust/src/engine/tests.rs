@@ -1302,3 +1302,90 @@ fn o6a_gpu_log_sub_timing() {
         }
     }
 }
+
+/// INC-O6g resident-ceiling PROBE (ignored; run: `cargo test --features gpu --lib o6g_gpu_resident_ceiling
+/// -- --ignored --nocapture`).  Settles whether a fully GPU-RESIDENT engine could EVER beat the CPU peel on
+/// this engine's shapes, WITHOUT building the resident architecture.  A resident design's only structural
+/// win over the current per-call path is eliminating the per-call UPLOAD (state stays on-device), so:
+///   resident_gpu ≈ gpu_total − upload   (conservative: readback kept — log_sub needs its value per call;
+///                                         a resident engine would also save the CPU init-Vec build, so the
+///                                         real resident cost is ≤ this — if THIS already loses, it's dead).
+/// Verdict: resident could win iff resident_gpu < cpu_total.  Phase split via the dispatcher's opt-in timer.
+#[test]
+#[ignore]
+#[cfg(feature = "gpu")]
+fn o6g_gpu_resident_ceiling() {
+    use crate::numerics::exec_mode::{set_gpu_policy, GpuPolicy};
+    use crate::wgpu::felsenstein::{fels_phase_timing, set_fels_phase_timing};
+    use std::time::Instant;
+    if crate::wgpu_host::wgpu_host().is_none() {
+        eprintln!("No GPU adapter; skipping O6g resident-ceiling probe.");
+        return;
+    }
+    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let a = 20usize;
+    let alphabet: Vec<String> = "ACDEFGHIKLMNPQRSTVWY".chars().map(|c| c.to_string()).collect();
+    let symch: Vec<char> = alphabet.iter().map(|s| s.chars().next().unwrap()).collect();
+    let exch = vec![1.0f64; a * (a - 1) / 2];
+    let pi = vec![1.0f64 / a as f64; a];
+    let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+    let table = ObsTable::default();
+
+    fn subtree(lo: usize, hi: usize) -> String {
+        if hi - lo == 1 {
+            format!("L{lo}:0.15")
+        } else {
+            let mid = (lo + hi) / 2;
+            format!("({},{}):0.1", subtree(lo, mid), subtree(mid, hi))
+        }
+    }
+
+    eprintln!("INC-O6g resident ceiling (protein A=20): can a GPU-resident engine beat the CPU peel? (upload eliminated)");
+    eprintln!("  leaves  cols   CPU_ms  GPU_ms  upload  compute  readback  resident_gpu  verdict");
+    for &n_leaves in &[4usize, 8, 16] {
+        let newick = format!("({},{});", subtree(0, n_leaves / 2), subtree(n_leaves / 2, n_leaves));
+        for &n_cols in &[1024usize, 2048] {
+            let mut rows: Vec<(String, String)> = Vec::new();
+            for leaf in 0..n_leaves {
+                let mut s = String::with_capacity(n_cols);
+                for col in 0..n_cols {
+                    s.push(symch[(col * 31 + leaf * 17 + 5) % a]);
+                }
+                rows.push((format!("L{leaf}"), s));
+            }
+            let d = crate::io::parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap().history;
+            let reps = 15usize;
+
+            set_gpu_policy(GpuPolicy::Neither);
+            let _ = engine_log_sub(&d, &q, &pi, &table);
+            let t = Instant::now();
+            let mut acc = 0.0;
+            for _ in 0..reps { acc += engine_log_sub(&d, &q, &pi, &table); }
+            let cpu_ms = t.elapsed().as_secs_f64() * 1e3 / reps as f64;
+
+            set_gpu_policy(GpuPolicy::Felsenstein);
+            let _ = engine_log_sub(&d, &q, &pi, &table); // warm (compile + cache pipelines)
+            set_fels_phase_timing(true);
+            let (mut gpu_tot, mut up, mut comp, mut rb) = (0.0, 0.0, 0.0, 0.0);
+            for _ in 0..reps {
+                let t = Instant::now();
+                acc += engine_log_sub(&d, &q, &pi, &table);
+                gpu_tot += t.elapsed().as_secs_f64() * 1e3;
+                let [u, c2, r] = fels_phase_timing();
+                up += u;
+                comp += c2;
+                rb += r;
+            }
+            set_fels_phase_timing(false);
+            set_gpu_policy(GpuPolicy::Neither);
+            let n = reps as f64;
+            let (gpu_ms, up, comp, rb) = (gpu_tot / n, up / n, comp / n, rb / n);
+            let resident_gpu = gpu_ms - up; // resident eliminates the per-call upload
+            let verdict = if resident_gpu < cpu_ms { "RESIDENT COULD WIN" } else { "resident still loses" };
+            eprintln!(
+                "  {n_leaves:6} {n_cols:6}  {cpu_ms:6.2}  {gpu_ms:6.2}  {up:6.2}  {comp:7.2}  {rb:8.2}  {resident_gpu:11.2}  {verdict}"
+            );
+            std::hint::black_box(acc);
+        }
+    }
+}

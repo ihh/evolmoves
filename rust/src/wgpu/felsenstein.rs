@@ -19,6 +19,26 @@ use wgpu::util::DeviceExt;
 
 use crate::wgpu_host::WgpuHost;
 
+std::thread_local! {
+    /// INC-O6g probe (OFF by default ⇒ production path byte-identical): when set, the next
+    /// `felsenstein_log_col_prob` call records `[upload_ms, compute_ms, readback_ms]` — isolating the
+    /// irreducible GPU COMPUTE (the resident-engine ceiling: a resident design eliminates the per-call
+    /// upload, so if compute alone already loses to the CPU peel, no resident architecture can win).
+    /// Enabling it adds ONE extra `device.poll(Wait)` to separate compute from readback.
+    static FELS_TIMING_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FELS_TIMING_OUT: std::cell::Cell<[f64; 3]> = const { std::cell::Cell::new([0.0; 3]) };
+}
+
+/// INC-O6g probe: enable/disable per-call phase timing on this thread.  Probe-only (see `FELS_TIMING_ON`).
+pub fn set_fels_phase_timing(on: bool) {
+    FELS_TIMING_ON.with(|c| c.set(on));
+}
+
+/// INC-O6g probe: read the last recorded `[upload_ms, compute_ms, readback_ms]`.
+pub fn fels_phase_timing() -> [f64; 3] {
+    FELS_TIMING_OUT.with(|c| c.get())
+}
+
 const SHADER_UPWARD: &str = include_str!("../../../webgpu/kernels/wgsl/felsenstein_upward.wgsl");
 const SHADER_ROOT_PSWM: &str =
     include_str!("../../../webgpu/kernels/wgsl/felsenstein_root_pswm.wgsl");
@@ -129,14 +149,20 @@ pub fn felsenstein_log_col_prob(
     // GPU resources -------------------------------------------------
     let device = &host.device;
 
-    // Robustness guard: the largest buffer (init_likelihood = n_nodes·n_columns·A f32) must fit the device's
-    // max_buffer_size.  A big alignment can exceed it (e.g. 256 MB default) — return Err so the caller
-    // (`log_sub_history`) falls back to the CPU peel instead of letting wgpu PANIC on buffer creation.
+    let timing_on = FELS_TIMING_ON.with(|c| c.get());
+    let t0 = timing_on.then(std::time::Instant::now);
+
+    // Robustness guard: the largest buffer (init_likelihood = n_nodes·n_columns·A f32) is bound as a storage
+    // buffer, so it must fit BOTH the device's max_buffer_size (creation) AND the (smaller)
+    // max_storage_buffer_binding_size (bind-group creation — 128 MB default, the one that actually fires
+    // first).  A big alignment can exceed either — return Err so the caller (`log_sub_history`) falls back to
+    // the CPU peel instead of letting wgpu PANIC.
     let init_bytes = (job.init_likelihood.len() as u64).saturating_mul(4);
-    let max_buf = device.limits().max_buffer_size;
+    let lim = device.limits();
+    let max_buf = lim.max_buffer_size.min(lim.max_storage_buffer_binding_size as u64);
     if init_bytes > max_buf {
         return Err(format!(
-            "fels init buffer {init_bytes} B > device max_buffer_size {max_buf} B — CPU fallback"
+            "fels init buffer {init_bytes} B > device buffer/binding limit {max_buf} B — CPU fallback"
         ));
     }
 
@@ -245,9 +271,30 @@ pub fn felsenstein_log_col_prob(
         pass.set_bind_group(0, &root_bg, &[]);
         pass.dispatch_workgroups(workgroups, 1, 1);
     }
+    let t_setup = timing_on.then(std::time::Instant::now);
     host.queue.submit(Some(encoder.finish()));
+    // INC-O6g probe: an extra poll to isolate compute from readback (OFF ⇒ not added ⇒ production path
+    // unchanged; the single sync then happens inside read_buffer as before).
+    let t_compute = if timing_on {
+        host.device.poll(wgpu::Maintain::Wait);
+        Some(std::time::Instant::now())
+    } else {
+        None
+    };
 
-    Ok(host.read_buffer::<f32>(&log_col_prob_buf, c))
+    let out = host.read_buffer::<f32>(&log_col_prob_buf, c);
+
+    if timing_on {
+        let t0 = t0.unwrap();
+        let ts = t_setup.unwrap();
+        let tc = t_compute.unwrap();
+        let upload = (ts - t0).as_secs_f64() * 1e3;
+        let compute = (tc - ts).as_secs_f64() * 1e3;
+        let readback = (std::time::Instant::now() - tc).as_secs_f64() * 1e3;
+        FELS_TIMING_OUT.with(|c| c.set([upload, compute, readback]));
+    }
+
+    Ok(out)
 }
 
 /// INC-O6b: process-wide cache of the two Felsenstein compute pipelines.  The WGSL shaders are static, so
