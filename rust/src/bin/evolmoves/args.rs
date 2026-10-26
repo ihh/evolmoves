@@ -26,10 +26,10 @@ pub(crate) struct Cli {
     /// DB-correct-but-NOT-bit-identical posterior) — contradictory with --reproducible/--ledger (which is the
     /// bit-identical audit tier), and never ledger-audit-eligible.  Requires a GPU (`--features gpu` build);
     /// falls back to CPU per-call when no device / below the size crossover.
-    /// `num_args(0..=1)` + `default_missing_value = "both"`: the TS CLI's `--gpu` is a BOOLEAN `mcmc`
-    /// flag, so a copied TS command line (`mcmc --gpu`) must not fail with "a value is required".  A
-    /// valueless `--gpu` therefore means `both` (TS's `--gpu` enables the whole WebGPU backend, i.e.
-    /// Felsenstein AND Forward); the explicit native spellings are unchanged.
+    /// Passing `--gpu` with no value selects `both`.
+    // (`num_args(0..=1)` + `default_missing_value`: the TypeScript CLI's `--gpu` is a BOOLEAN flag, so a
+    // copied TS command line must not fail with "a value is required"; TS's `--gpu` enables the whole
+    // WebGPU backend, i.e. Felsenstein AND Forward, hence `both`.)
     #[arg(long, default_value = "neither", default_missing_value = "both", num_args = 0..=1, global = true)]
     pub(crate) gpu: String,
     #[command(subcommand)]
@@ -140,40 +140,44 @@ pub(crate) enum Cmd {
         /// and `--subst-model`.
         #[arg(long = "alphabet")]
         alphabet_spec: Option<String>,
-        /// TS `-q, --quiet`: suppress the informational `note:` lines on stderr.  IMPLEMENTED (display
-        /// only — it changes no sampled value), which also closes the `apply_time_tree_implies` gap where
-        /// the auto-implies notes could not be silenced.
+        /// Suppress the informational notes on stderr (warnings and errors still print).  Display only —
+        /// the sampled chain and every output file are unchanged.
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
-        /// TS `--families <files...>`: multi-family mode.  PARSED-BUT-REFUSED — the native binary is
-        /// single-chain/single-family (deferred-by-name), but clap must not abort with "unexpected
-        /// argument" on a copied TS command line.
+        // The eight flags below are PARSED so a command line copied from the TypeScript CLI gets a clear
+        // named refusal (exit 1) instead of a clap "unexpected argument" abort (exit 2).  Their help text
+        // must stay USER-FACING: say what the flag would do and what to use instead.
+        /// Multi-family mode: additional alignment files run as a collection sharing substitution/indel
+        /// parameters.  Not available in this binary — run each family as its own `evolmoves mcmc`
+        /// invocation.
         #[arg(long = "families", num_args = 1.., value_name = "FILES")]
         families: Vec<String>,
-        /// TS `--family-workers <n>`: multi-family worker count.  PARSED-BUT-REFUSED (see `--families`).
+        /// Number of families to run concurrently in multi-family mode.  Not available in this binary.
         #[arg(long = "family-workers", value_name = "N")]
         family_workers: Option<usize>,
-        /// TS `--shared-tree`: one tree shared across `--families`.  PARSED-BUT-REFUSED.
+        /// Multi-family mode: share ONE tree across the families.  Not available in this binary.
         #[arg(long = "shared-tree", default_value_t = false)]
         shared_tree: bool,
-        /// TS `--auto`: hands-free mode whose DEFAULT stop is the multi-chain ASDSF topology criterion.
-        /// PARSED-BUT-REFUSED (the native binary is single-chain); `--auto-burn-in` + `--target-ess` are
-        /// the ported single-chain pieces.
+        /// Hands-free mode, whose default stop is multi-chain topology convergence (ASDSF).  Not
+        /// available in this binary, which runs a single chain — use --auto-burn-in for the burn-in cut
+        /// and --target-ess for a single-chain ESS stop.
         #[arg(long = "auto", default_value_t = false)]
         auto: bool,
-        /// TS `--chains <K>`: number of independent chains for the ASDSF stop.  PARSED-BUT-REFUSED.
+        /// Number of independent chains for the hands-free ASDSF stop.  Not available in this binary —
+        /// use --target-ess.
         #[arg(long = "chains", value_name = "K")]
         chains: Option<usize>,
-        /// TS `--asdsf <thresh>`: the ASDSF convergence threshold.  PARSED-BUT-REFUSED.
+        /// Threshold for the hands-free multi-chain ASDSF stop.  Not available in this binary — use
+        /// --target-ess.
         #[arg(long = "asdsf", value_name = "THRESH")]
         asdsf: Option<f64>,
-        /// TS `--subst-model <name>`: the high-level substitution-model front door (a name that resolves
-        /// to concrete flags/plugins via `ts/model-selectors.ts resolveSubstModelSelector`).
-        /// PARSED-BUT-REFUSED — the resolver is not ported (already named in `--alphabet`'s doc above).
+        /// High-level substitution-model selector that would expand to the concrete model flags.  Not
+        /// available in this binary — pass the concrete flags instead (e.g. --gtr, --sample-cat,
+        /// --sample-mutsel, --sample-gy-omega) and/or `-m <matrix>`.
         #[arg(long = "subst-model", value_name = "NAME")]
         subst_model: Option<String>,
-        /// TS `--nn-log-trajectories <file>`: JSONL attachment-selection trajectory sink.
-        /// PARSED-BUT-REFUSED — the per-move trajectory emission is not ported.
+        /// Write each prune-regraft move's attachment-selection trajectory as JSONL.  Not available in
+        /// this binary; it is a pure sink, so a run without it samples the identical chain.
         #[arg(long = "nn-log-trajectories", value_name = "FILE")]
         nn_log_trajectories: Option<String>,
         /// Hands-free single-chain ESS auto-stop (TS `--target-ess`): stop once the post-burn-in trace ESS

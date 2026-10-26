@@ -14,6 +14,40 @@ orchestration (resume/replica/families/chains), then the test-tier independence 
 Phase 4 itself. Each increment: port → gate (Audit 0.00e+0 parity + the relevant native-cli byte-identity
 or a faithful refusal) → commit.
 
+## Batch B — declarative engine abstractions + the faithfulness repairs they exposed (SHIPPED 2026-10-26)
+Four byte-neutral restructurings (engine-logsub-parity 1012/1012 @ **exactly 0.00e+0**; every native-cli
+byte-identity gate green under `--reproducible`) plus the fixes the restructuring made visible.
+- **Cluster B** `rust/src/engine/move_classes.rs` — `OWNER_CAPS` (14 rows) + `check_owner_caps` replaces
+  ~48 hand-rolled `EngineState::new` asserts (6+4 copies of the align/topology conjunctions, 12 verbatim
+  `m2_dated_topo` copies, 13 `is_trivial()` copies, the 13-conjunct sliceBranch chain, the `[bool;13]`
+  census). Migration test pins each row against the predicate it replaced; messages verbatim. The table
+  surfaces two ASYMMETRIES, transcribed as-is (each flip needs its own gate): only RASER constrains
+  `batchReattach`; only `summed-out` is absent from the sliceBranch refusal set.
+- **Cluster A** `SubOwnerRef` + `owner_log_prior` (`engine/target.rs`) — one factor dispatch (16
+  `sub_factor_core` sites collapsed; `MoveCtx::sub_factor()` replaces the hardcoded `Folded` literals at the
+  8 topology + 3 align owner-dispatch sites) and one owner-prior tag dispatch (the two 13-arm "KEEP IN SYNC"
+  chains). The prior-fold ASSOCIATION is untouched (task #83). **5 `Folded` literals correctly stay Folded**
+  — `recompute_cur_ll_folded` plus `align/moves.rs` 396/479/569/724 (the DECOUPLED BASE inside the
+  mixdom/summed-out/CAT/branch-site realign folds, which run with that owner RESIDENT). `MoveCtx.sub_owner`
+  zeroes `cat`/`branch_site_omega` (also a borrowck constraint — `SubOwnerRef` has ONE lifetime) and `tkfdp`.
+- **NEW named gap (tkfdp):** `tkfdp` declares no move restrictions at all, so `--sample-tkfdp --tkfdp-realign`
+  reaches `align_branch_move` with the TkfDp factor resident while the realign's `new_ll` is scored on the
+  base `Folded` fold and `cur_ll` is the TkfDp factor — an inconsistent logHR. Preserved exactly (the batch
+  is byte-neutral), NOT fixed. Either give tkfdp a capability row or route the align target through the
+  owner dispatch — with a gate either way.
+- **Clusters I + E, the flag surface:** see the T2.9-b / T2.9-c entries below and `native-cli-owner-caps.test.ts`
+  / `native-cli-flag-surface.test.ts`. Highlights: two raw engine PANICS (exit 101) became correct behaviour,
+  the fictitious "codon-model slideNode defect" is retracted, MutSel × slideNode + slideNodeAlign are wired,
+  and the ten undefined TS `mcmc` flags now get `-q/--quiet` + boolean `--gpu` implemented and eight named
+  refusals.
+- **Blocked on a TS-side bug (new):** `--time-tree` × MixDom / summed-out-MSA. The engine supports it (the
+  Cluster-E blanket asserts are gone) but TS throws `withIndelOrdering(mixdom): the 'indel.ordering' slot is
+  unset` / `withAncestralSeqs(...): the 'ancestral.sequences' slot is unset` — the Mode-2
+  auto-seeded-plugin clash fix (`ts/mcmc-runner.ts:3951-3977`) re-seeds a term whose DECLARED `stateSchema`
+  slots are missing but does NOT cover the WRAPPER-owned slot. The native CLI refuses the composition by
+  name; `native-cli-owner-caps.test.ts` pins the TS throw too, so the gate fails the moment TS is fixed.
+  **Fixing the TS seeding is a Tranche-0-grade item** (it is a hard crash on a documented composition).
+
 ## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
 - **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`
   together but the trait prior may not be folded into the accept/weight-prior ⇒ a potential SILENT mis-score.

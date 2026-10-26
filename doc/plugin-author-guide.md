@@ -453,6 +453,64 @@ constant `logIndel=0`): four composable pieces, zero forked code paths.
 
 ---
 
+## Owner move-capabilities in the Rust engine — `OWNER_CAPS` (declare, don't hand-roll)
+
+A plugin that OWNS the substitution factor (or both factors) almost always restricts which MCMC moves may
+run: a column-keyed latent `z` forbids the re-aligning moves, a topology-keyed foreground set forbids the
+topology moves, an owner that folds its own mixture forbids a composed `+Γ`/`+I` rate mixture, and an indel
+owner forbids the base indel machinery.
+
+In the Rust engine those restrictions are **PURE DATA**, not hand-rolled asserts: one
+[`OwnerCaps`](../rust/src/engine/move_classes.rs) row per owner in `OWNER_CAPS`, checked by the pure
+function `check_owner_caps`, with the owner selected by its string `tag` via `owner_active`. This is the
+same "data + a pure function keyed by a tag" shape as `SubFactor` / `TreePriorKind` / `adapt_move_class`,
+and it is required by the repo's no-stored-closures rule.
+
+**Adding an owner = adding a row.** Each row declares:
+
+| Field | Meaning |
+|---|---|
+| `tag` / `flag` / `plugin` | the dispatch key, the CLI flag, and the TS `PluginDescriptor` name |
+| `allows_align: AlignSet` | per-move: `alignBranch` / `alignNode` / `alignSubtree` |
+| `allows_topology: TopoSet` | per-move: `pruneGraft` / SPRA / `slideNode` / `slideNodeAlign` / `reattachMtm` / `nni` / `nniAlign` / `batchReattach` / dated |
+| `needs_trivial_mix` | the owner folds its own mixture ⇒ a composed `+Γ`/`+I` would double-count |
+| `owns_indel` / `owns_substitution` | which factor(s) it owns (cross-checked against the TS registry) |
+| `allows_mode2` / `allows_slice_branch` | dated time-tree at all; whether sliceBranch's folded peel is valid |
+| `msg` / `mix_msg` / `indel_msg` / `mode2_msg` | the refusal text, verbatim |
+
+Three rules that are easy to get wrong:
+
+1. **`false` means "refused", `true` means "this row does not constrain that weight"** — which is sometimes
+   "wired + validated" and sometimes "never checked". Those are different claims; say which in the row's
+   comment. The table deliberately preserves two pre-existing asymmetries (only the RASER row constrains
+   `batchReattach`; only `summed-out` is absent from the sliceBranch refusal set) rather than quietly
+   "tidying" them, because closing either is a behaviour change that needs its own refusal gate.
+2. **Pin the row against the behaviour it encodes, and pin a refusal on its MESSAGE.** `move_classes.rs`
+   carries a migration test asserting each row's declared set equals the predicate it replaced, plus a
+   per-weight exactness test. CLI refusal tests must assert on the stderr text, never on `status !== 0`:
+   an exit code cannot say WHICH guard fired, and that circularity once let a wholly fictitious
+   "codon-model slideNode defect" justify a refusal for a release.
+3. **The ownership booleans are NOT hand-maintained** — `owner_caps_match_plugin_registry` cross-checks
+   `owns_substitution` / `owns_indel` against the embedded TS registry dump (`plugin_descriptors.json`).
+   The MOVE capabilities cannot come from there yet: only `electric-monk` declares `disablesMoves` in TS
+   (see the `disablesMoves` seam above); the engine-side owners hand-roll their disables in
+   `ts/run-analysis.ts`, so adding `disablesMoves` to those descriptors is the next single-sourcing step.
+
+**The matching TS side still matters.** The engine refusing a move is NOT the same as TS zeroing it. If TS
+zeroes the move (the `FIXED_ALIGNMENT_DISABLED_MOVES` pattern), the CLI must zero it too — otherwise the
+engine's guard turns a run TS performs happily into a hard failure. If TS does *not* zero it, the CLI must
+REFUSE by name — silently zeroing would make the native tier emit a trajectory the reference cannot
+produce. Decide which of the two your plugin is, and gate it.
+
+**One substitution factor, one owner prior.** A new factor-owning plugin plugs into exactly two shared
+dispatches, not into every call site: `SubOwnerRef::sub_factor` (`engine/target.rs`) selects the
+`SubFactor` variant, and `owner_log_prior` selects the owner prior term. Add an arm to each; never
+re-spell the dispatch at a call site. Note that the realign folds (`mixdom_realign_fold`,
+`cat_realign_fold`, …) deliberately score the **decoupled base** `SubFactor::Folded` even though an owner
+is resident — do not "fix" those to use the owner dispatch.
+
+---
+
 ## Putting it all together — a worked example
 
 A minimal coupling-prior term that exercises four extensions:

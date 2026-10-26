@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-10-24)
+## Current state (last updated 2026-10-26)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 345 suites, ~5 min; the native-CLI closeout added ~6 `native-cli-*.test.ts` suites on top of the origin/main merge; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -92,6 +92,92 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-port Batch B — declarative engine abstractions + native-CLI faithfulness repairs (2026-10-26)
+- Four byte-neutral restructurings plus the faithfulness fixes they exposed. **The engine's numerics are
+  UNCHANGED**: the full `engine-logsub-parity` backstop re-ran at **1012/1012, every maxHRΔ exactly
+  0.00e+0**, and every `native-cli-*.test.ts` byte-identity gate is green under `--reproducible`.
+- **Cluster B — the declarative owner-capability table.** NEW `rust/src/engine/move_classes.rs`:
+  `OwnerCaps`/`AlignSet`/`TopoSet`/`MoveWeights` + `const OWNER_CAPS: [_;14]` + `check_owner_caps` +
+  `owner_active` (PURE DATA + pure fns keyed by a tag — the `SubFactor`/`TreePriorKind` idiom; precedent
+  `engine/adapt.rs:adapt_move_class`). Replaces ~48 hand-rolled `EngineState::new` asserts: 6 copies of the
+  align+topology weight conjunction, 4 of the topology-only one, **12 verbatim `let m2_dated_topo = …`
+  copies**, 13 `assert!(sub.mix.is_trivial())` copies, the 13-conjunct sliceBranch `is_none()` chain and the
+  `[bool;13]` mutual-exclusion census. Every refusal MESSAGE lives verbatim in the table (the stderr-pinning
+  refusal tests are unaffected), and a MIGRATION test pins each row against the predicate it replaced
+  (transcribed from `46b785e4:state.rs:529-741`) — landed BEFORE any consumer was flipped. The table makes
+  two accumulated ASYMMETRIES visible instead of hiding them in copies, and transcribes them AS-IS (each
+  flip is a behaviour change needing its own gate): **only the RASER row constrains `batchReattach`**, and
+  **only `summed-out` is missing from the sliceBranch refusal set**. Single-source guard
+  `owner_caps_match_plugin_registry` cross-checks `owns_substitution`/`owns_indel` against the embedded TS
+  registry (`plugin_descriptors.json`); the MOVE flags canNOT come from there yet — only `electric-monk`
+  declares `disablesMoves` in TS, the seven owners here hand-roll their disables in `ts/run-analysis.ts`.
+- **Cluster A — ONE substitution-factor dispatch + ONE owner prior.** `engine/target.rs` `SubOwnerRef<'a>`
+  = the nine per-column/per-branch/cluster owners as one all-`Copy` descriptor with `sub_factor(q,pi,mix)`
+  written ONCE (the former 12-positional-arg `sub_factor_core`): collapses its 16 call sites, drops 9 params
+  from `apply_score_accept` + 7 from `fbd_sa_toggle_move`, adds `EngineState::sub_owner()`, and
+  `MoveCtx.sub_owner`/`MoveCtx::sub_factor()` replace the hardcoded `SubFactor::Folded` literals at the 8
+  topology `cur_ll`-refresh sites + the 3 align `match branch_omega` sites (that param is now redundant and
+  gone). `owner_log_prior` folds the TWO verbatim 13-arm owner-prior if/else chains (one literally carrying
+  a "KEEP IN SYNC" comment) into one tag dispatch. **The prior-fold ASSOCIATION is untouched** — the flat
+  left-fold `(((engine_prior+owner)+mixdom)+bl)+dated` is what makes a combined chain bit-identical to TS
+  `sumPrior` (task #83); only the owner TERM's dispatch moved.
+  ⚠ **5 of the 28 `SubFactor::Folded` literals are NOT the active factor and must stay Folded**:
+  `recompute_cur_ll_folded` is the deliberately-folded path, and `align/moves.rs` 396/479/569/724 are the
+  DECOUPLED BASE inside the `mixdom`/`summed_out`/`cat`/`branch_site` realign folds — which run with that
+  owner RESIDENT, so routing them through the owner dispatch would break the live §A2-CAT / §A0-MixDom
+  gates. `MoveCtx.sub_owner` correspondingly zeroes `cat`/`branch_site_omega` (passed `&mut` to the
+  diverting arms — also a borrowck constraint, since `SubOwnerRef` has ONE lifetime parameter) and `tkfdp`
+  (which declares NO move restrictions, so carrying it would change what a `--sample-tkfdp` realign scores
+  — a named latent gap: its `cur_ll` is the TkfDp factor while a realign's `new_ll` is the base fold).
+- **★ RETRACTED: the "pre-existing codon-model slideNode defect" does not exist** (removed from
+  `engine/state.rs`, `native-cli-mutsel-topology.test.ts`, `doc/plans/rust-port-ts-retirement.md` T2.9).
+  `slide_node_move` is alphabet-agnostic, and a plain codon run PROVES it: `-m ecm-rest.json
+  --sample-gy-omega --weight-slide-node 1` is native==TS **BYTE-IDENTICAL** and non-vacuous (24 proposals /
+  4 accepted / 4 topology changes). The observed nonzero exit was the engine's OWN guard panicking PLUS the
+  separate bare-codon CLI refusal, contaminated by the zero-Q codon loader fixed in `0da62b26`. The TRUE,
+  narrower fact is a **COVERAGE gap** — slideNode had never been exercised at A=61 in any tier
+  (`engine/tests.rs` has zero `slide_node`; every codon case in engine-logsub-parity sets `slideNode: 0`)
+  — now gated. Re-evaluated on merits: MutSel × slideNode AND × slideNodeAlign are both native==TS
+  byte-identical + non-vacuous (27/7/7 and 27/8/8), so the refusal was pure unwired-ness and is LIFTED;
+  MutSel now defers only Mode-2 dated topology. **Lesson (encoded in the tests): pin a refusal on the
+  stderr MESSAGE, never on `status !== 0` — an exit code cannot say WHICH guard fired, and that
+  circularity is how the false claim survived a release.**
+- **Cluster I — two raw PANICS became correct behaviour.** `--sample-site-omega` reached the engine with
+  the DEFAULT reattachMtm/alignBranch/alignNode weights and panicked (exit 101); it now joins the native
+  `fixed_topology` + `fixed_alignment` forcing lists, reproducing TS exactly (which zeroes
+  `FIXED_ALIGNMENT_DISABLED_MOVES` for it), so a DEFAULT `--sample-site-omega` run is native==TS
+  byte-identical. `--sample-mutsel-sites` is deliberately NOT forced — **TS has NO disable block for it**,
+  so TS RUNS the realign move and then dies on the pre-existing codon-realign TypeError
+  ([[codon-alignment-rewind-bug]]); silently zeroing would make the native emit a trajectory TS cannot
+  produce, so it gets a graceful deferred-by-name refusal instead.
+- **Cluster E — the 2 outgrown blanket Mode-2 asserts deleted** (MixDom × `--time-tree`, summed-out ×
+  `--time-tree`): `log_prior_full` already folds `mixdom_prior` then `mode2_log_prior_onto` in CLI order,
+  the dated movers seed from `param_prior_const`, and the ψ/ancestral reconcile is branch-keyed while a
+  dated move changes lengths not the branch set. Dated TOPOLOGY stays refused per row. **FINDING that
+  blocks the byte-identity gate: the TS REFERENCE throws on both compositions** —
+  `--time-tree --mixdom`/`--sample-mixdom` gives `withIndelOrdering(mixdom): the 'indel.ordering' slot is
+  unset` and `--time-tree --summed-out-msa` gives `withAncestralSeqs(...): the 'ancestral.sequences' slot
+  is unset`. The Mode-2 auto-seeded-plugin clash fix (`ts/mcmc-runner.ts:3951-3977`) re-seeds a term whose
+  DECLARED `stateSchema` slots are missing, but the WRAPPER-owned slot is not covered — a TS-side bug. So
+  the native CLI refuses the composition BY NAME at the faithfulness boundary rather than emitting an
+  unreproducible trajectory, and `native-cli-owner-caps.test.ts` ALSO pins the TS throw, so the gate fails
+  the moment TS is fixed and the refusal can be lifted.
+- **The native `mcmc` flag surface.** Ten TS flags were undefined, so a copied TS command line died with
+  clap's `unexpected argument` (exit 2). IMPLEMENTED: **`-q/--quiet`** (suppresses the informational notes;
+  display-only, `-o` byte-identical — this also closes the gap `util.rs` flagged in prose) and the TS
+  BOOLEAN spelling of **`--gpu`** (`num_args(0..=1)`, valueless ⇒ `both`; the 3-valued native spelling and
+  the default are unchanged). REFUSED BY NAME (exit 1, each naming what is missing): `--families`,
+  `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`,
+  `--nn-log-trajectories`. `--json` needed nothing — TS `mcmc` has no `--json` either, pinned on both tiers.
+- Prior commits folded into this batch's record: **`0da62b26`** the codon model loader builds the full ECM Q
+  + model indel (was a dummy zero Q — the contaminant behind the slideNode false alarm); **`46b785e4`**
+  Batch A, the "implies `--time-tree`" auto-implies port (closing a silent WRONG-RESULT class where a
+  Mode-2-only flag was ignored) + the modelless-alphabet trio + ml guards, which removed 3 named deferrals
+  and re-pointed 2 stale tests.
+- New gates: `native-cli-owner-caps.test.ts` (8), `native-cli-flag-surface.test.ts` (11), 2 new MutSel
+  variants + a codon-slideNode coverage describe in `native-cli-mutsel-topology.test.ts`, and 4 cargo tests
+  in `move_classes.rs`. Compiler warnings identical to the pre-batch build (lib + cli).
 
 ### Rust crate re-layout: engine split + module groups + native CLI split (2026-10-24)
 - The 28k-line `rust/src/engine.rs` is now a module directory (37 files, largest `state.rs` ≈5.2k =
@@ -2507,7 +2593,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
+| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  The `mcmc` FLAG SURFACE now covers every TS flag: `-q/--quiet` + TS's boolean `--gpu` are implemented, and the unported multi-chain/multi-family/front-door flags (`--families`, `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`) are refused BY NAME rather than aborting as "unexpected argument".  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 
