@@ -254,8 +254,12 @@ pub(crate) struct MoveCtx<'a, 'b> {
     pub(crate) gy94: Gy94PriorArgs,
     pub(crate) caps: CapCfg,
     pub(crate) attach_likelihood: Option<f64>,
-    pub(crate) table: &'a ObsTable,
-    pub(crate) prop_table: &'a ObsTable,
+    /// Cluster D — the TARGET + PROPOSAL observation tables as ONE value (was two adjacent, mutually
+    /// assignable `&'a ObsTable` fields named `table` / `prop_table`, whose positional twins on
+    /// `prune_graft_align_forward` are what let the m·A/base-A mix-up be a comment instead of a type error).
+    /// Each move destructures it straight back into the same-named `table` / `prop_table` locals, so every
+    /// move BODY stays byte-identical.
+    pub(crate) tables: PeelTables<'a>,
     pub(crate) indel_factor: &'a IndelFactor<'b>,
     pub(crate) band_width: f64,
     pub(crate) param_prior_const: f64,
@@ -338,7 +342,9 @@ pub(crate) fn align_branch_move(
     // + faithfulness (a bit-identical no-op).  `scorer_q`/`scorer_pi` (= prop_q/pi) = the INPUT params.sub
     // (base ω/GTR) scoring the align PROPOSAL density; `q`/`pi` = resident, scoring the TARGET.  Equal for
     // non-sampled / +Γ chains; `prop_table` = the BASE-A proposal-peel table (== `table` off RASER).  cur_ll = LIKELIHOOD.
-    let MoveCtx { scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, tables, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let table = tables.target();
+    let prop_table = tables.proposal();
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: the shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
@@ -457,7 +463,8 @@ pub(crate) fn align_branch_move_mixdom(
     md: &mut MixDomResident,
     ctx: &MoveCtx,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, caps, table, indel_factor, band_width, sub, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, tables, indel_factor, band_width, sub, .. } = *ctx;
+    let table = tables.target();
     let mix = sub.mix;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
@@ -543,7 +550,8 @@ pub(crate) fn align_branch_move_summed_out(
     so: &mut SummedOutResident,
     ctx: &MoveCtx,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, caps, table, indel_factor, band_width, sub, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, tables, indel_factor, band_width, sub, .. } = *ctx;
+    let table = tables.target();
     let mix = sub.mix;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
@@ -634,7 +642,8 @@ pub(crate) fn align_branch_move_cat(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut CatResident,
     ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, table, indel_factor, band_width, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, tables, indel_factor, band_width, .. } = *ctx;
+    let table = tables.target();
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
@@ -783,7 +792,8 @@ pub(crate) fn align_branch_move_branchsite(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut BranchSiteOmegaResident,
     ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, table, indel_factor, band_width, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, tables, indel_factor, band_width, .. } = *ctx;
+    let table = tables.target();
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
@@ -824,7 +834,9 @@ pub(crate) fn align_node_move(
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold` (ψ reconcile +
     // telescoped ordered target).  None ⇒ the ordinary base fold ⇒ byte-identical.
     md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, tables, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let table = tables.target();
+    let prop_table = tables.proposal();
     const MT_ALIGN_NODE: u8 = 6;
     // §X1 guide-MSA builder (canonical root): BuildMSA(h) for the STD split_and_align relay's GetPair.
     let bmsa = |h: &History| -> Vec<Vec<(Node, usize)>> {
@@ -1159,7 +1171,9 @@ pub(crate) fn align_subtree_move(
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
     md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, tables, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let table = tables.target();
+    let prop_table = tables.proposal();
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
     if leaves.len() < 2 {

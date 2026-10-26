@@ -2172,8 +2172,12 @@ impl EngineState {
             gy94: gy94_args,
             caps,
             attach_likelihood,
-            table: obs_table,
-            prop_table: scorer_table,
+            // Cluster D — the ONE place the target/proposal table ROLES are assigned, from the two
+            // residents: `obs_table` is the m·A compound leaf-broadcast CSR for a RASER / site_nu chain
+            // (base-A otherwise), `scorer_table` is ALWAYS the base-A table the align/realign PROPOSAL
+            // peels against.  Every move now receives the pair as one typed value, so no downstream call
+            // can silently put the m·A table in the proposal slot.
+            tables: PeelTables::new(obs_table, scorer_table),
             indel_factor: &indel_factor,
             band_width,
             param_prior_const,

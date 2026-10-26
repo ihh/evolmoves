@@ -86,6 +86,60 @@ pub struct ObsTable {
     pub flat: Vec<u32>,
 }
 
+/// Cluster D — the TARGET/weight observation table, as a distinct TYPE.
+///
+/// For a RASER / RASER-per-site chain the resident generator is the COMPOUND (rate-class × residue) m·A
+/// matrix, and this table is the m·A leaf-broadcast CSR.  Every WEIGHT / TARGET peel
+/// (`log_sub_history_mix`, `log_lh_prime`, `log_lh_history`, `engine_likelihood`) must use it.
+#[derive(Clone, Copy)]
+pub(crate) struct TargetTable<'a>(pub(crate) &'a ObsTable);
+
+/// Cluster D — the PROPOSAL-emission observation table, as a distinct TYPE.
+///
+/// The align/realign PROPOSAL peels over the BASE generator (`scorer_q`/`scorer_pi`, base-A) — TS's
+/// `params.sub` — so it must use the BASE-A table.  Feeding the m·A [`TargetTable`] here is the documented
+/// silent bug this newtype exists to prevent: RASER's `light_up` would then write OUT OF BOUNDS augmented
+/// states `{k·A+x}` into a base-A-sized CLV.
+#[derive(Clone, Copy)]
+pub(crate) struct ProposalTable<'a>(pub(crate) &'a ObsTable);
+
+/// Cluster D — the TARGET + PROPOSAL observation tables as ONE value.
+///
+/// This replaces the former pair of ADJACENT, MUTUALLY ASSIGNABLE `&ObsTable` parameters on
+/// `prune_graft_align_forward` (and the `obs_table`/`table` + `scorer_table`/`prop_table` naming tangle
+/// that pair created).  Because [`TargetTable`] and [`ProposalTable`] are distinct types, passing the same
+/// table twice is no longer merely a convention to remember — it has to be SPELLED, which is what turned
+/// the three `prune_graft_align_forward(…, table, table, /*deferred for RASER*/…)` excuse sites into
+/// compile errors that had to be resolved rather than commented.
+#[derive(Clone, Copy)]
+pub(crate) struct PeelTables<'a> {
+    pub(crate) target: TargetTable<'a>,
+    pub(crate) proposal: ProposalTable<'a>,
+}
+
+impl<'a> PeelTables<'a> {
+    /// The general pair: an m·A target + a base-A proposal (they coincide for every non-RASER chain).
+    #[inline]
+    pub(crate) fn new(target: &'a ObsTable, proposal: &'a ObsTable) -> Self {
+        PeelTables { target: TargetTable(target), proposal: ProposalTable(proposal) }
+    }
+    /// ONE table serving both roles — valid only where no m·A compound shadow exists (every chain whose
+    /// resident generator IS the base generator).  Spelling it this way makes the claim explicit at the
+    /// call site instead of hiding it in a repeated positional argument.
+    #[inline]
+    pub(crate) fn same(t: &'a ObsTable) -> Self {
+        PeelTables::new(t, t)
+    }
+    #[inline]
+    pub(crate) fn target(&self) -> &'a ObsTable {
+        self.target.0
+    }
+    #[inline]
+    pub(crate) fn proposal(&self) -> &'a ObsTable {
+        self.proposal.0
+    }
+}
+
 /// Light up the augmented CLV states an observed symbol maps to — matching the kernel's `use_table`
 /// branch (`felsenstein.rs` / `felsenstein_probspace.rs`) EXACTLY.  `aug_dim` = full CLV dim (C·A),
 /// `bs` = per-class block size (A).  With a non-empty table + in-range `obs`, iterates the CSR set;

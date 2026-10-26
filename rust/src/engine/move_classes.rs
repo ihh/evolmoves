@@ -276,8 +276,28 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         mode2_msg: NO_MSG,
     },
     // RASER (global ν/α) — no column-keyed latent, so align AND the Mode-1 topology movers are wired
-    // (CO-2 / T2.6).  Only batchReattach (the BMTR K-trial dual obs-table) + Mode-2 dated topology stay
-    // deferred.  This is the ONLY row that constrains batchReattach.
+    // (CO-2 / T2.6).
+    //
+    // batchReattach + Mode-2 dated topology stay DEFERRED-BY-NAME.
+    //
+    // ★ B2-a ATTEMPTED AND STOPPED, with the real obstruction now identified.  The batch plan held that the
+    // obs-TABLE was "the only missing piece": the three `prune_graft_align_forward(…, table, table,
+    // /*T2.6 scorer_table: deferred for RASER*/…)` sites (BMTR + the two dated directions) passed the m·A
+    // TARGET table into the base-A PROPOSAL slot, so RASER's `light_up` would write out-of-bounds
+    // `{k·A+x}`.  Cluster D's `PeelTables` newtype DID turn those into compile errors, and they are now
+    // resolved properly (each passes the ctx's distinct target/proposal pair) — but flipping these two
+    // flags and measuring shows the table was NOT the only gap.  Each mover hits a FURTHER, INDEPENDENT
+    // base-A-vs-m·A confusion:
+    //   * batchReattach  → PANIC `carried_clv.rs` "len is 20 but the index is 20" (A=20 protein): the
+    //     carried-CLV `g`-surrogate scorer that BMTR's external proposal uses is base-A-sized but indexed
+    //     with an m·A index.  (Non-vacuity matters here: at `--weight-batch-reattach 1` the move was
+    //     proposed ONCE and rejected, and native==TS byte-identically — a vacuous pass.  At weight 6 over
+    //     40 iters, TS proposes 21 / accepts 6 and the native panics.)
+    //   * Mode-2 dated  → PANIC `felsenstein_probspace.rs` "len is 140 but the index is 140" (140 = 7·20 =
+    //     m·A at the default `--raser-classes 7`).
+    // Both are genuine porting work on the m·A compound plumbing, not a declarative-table question, so the
+    // refusals stay and now name the ACTUAL blocker.  (The dated mover's owner-prior fold does already
+    // exist via `param_prior_const`, `engine/timetree/densities.rs` — that part of the plan was right.)
     OwnerCaps {
         tag: "raser",
         flag: "--sample-raser",
@@ -299,7 +319,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        msg: "engine: RASER × {batchReattach, Mode-2 dated-topology} not yet wired (the BMTR K-trial dual obs-table + the dated-mover owner-const fold) — deferred-by-name. reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported.",
+        msg: "engine: RASER × {batchReattach, Mode-2 dated-topology} not yet wired — each hits a base-A-vs-m·A confusion in the compound plumbing BEYOND the obs-table pair (BMTR: the carried-CLV g-surrogate scorer; dated: the probspace peel) — deferred-by-name. reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported.",
         mix_msg: "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)",
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
@@ -595,6 +615,9 @@ mod tests {
             ("branch-site-omega", [false, false, false], [false, false, false, false, false, false, false, false, false]),
             ("branch-omega", [true, true, true], [false, false, false, false, false, false, false, false, false]),
             ("site-omega", [false, false, false], [false, false, false, false, false, false, false, false, false]),
+            // B2-a: batchReattach + dated stay `false` — the PeelTables newtype fixed the obs-table
+            // pair at the three prune_graft_align_forward sites, but MEASUREMENT found a further m·A gap
+            // in each mover (carried-CLV scorer / probspace peel).  See the row's comment.
             ("raser", [true, true, true], [true, true, true, true, true, true, true, false, false]),
             // mutsel: `slide_node`/`slide_node_align` are `true` by a DELIBERATE Cluster-I flip (the
             // "codon-model slideNode defect" was retracted and both movers gated byte-identical) — the one

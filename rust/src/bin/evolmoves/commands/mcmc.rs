@@ -1512,12 +1512,20 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
     let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
     // T2.6: RASER (global ν/α) × the Mode-1 TOPOLOGY movers (reattachMtm/pruneGraft/nni/nniAlign/SPRA/
-    // slideNode/slideNodeAlign) IS now wired in the engine (the realign proposal peels the base-A
-    // scorer_table — the DUAL of the m·A weight table — + the Class-E RASER owner-prior fold).  STILL
-    // DEFERRED-BY-NAME: batchReattach (the BMTR K-trial dual obs-table) + Mode-2 (--time-tree) dated-topology
-    // (the dated-mover owner-const fold).  Surface the residual as a graceful die() (not the engine panic).
+    // slideNode/slideNodeAlign) IS wired in the engine (the realign proposal peels the base-A scorer_table
+    // — the DUAL of the m·A weight table — + the Class-E RASER owner-prior fold).  STILL DEFERRED-BY-NAME:
+    // batchReattach + Mode-2 (--time-tree) dated-topology.
+    //
+    // ★ B2-a attempted lifting both (Cluster D's `PeelTables` newtype fixed the obs-table pair at the three
+    // `prune_graft_align_forward` sites these movers reach, which the plan believed was the only blocker)
+    // and MEASUREMENT said no: each mover hits a further, independent base-A-vs-m·A confusion — BMTR panics
+    // in the carried-CLV `g`-surrogate scorer ("len is 20 but the index is 20" at A=20), dated panics in the
+    // probspace peel ("len is 140 but the index is 140" = 7·20 = m·A).  So the refusal STAYS and now names
+    // the actual blocker.  NB the vacuity trap: at `--weight-batch-reattach 1` BMTR is proposed once,
+    // rejected, and native==TS byte-identically; only at weight 6 / 40 iters (TS 21 proposed, 6 accepted)
+    // does the native panic.  Surfaced as a graceful die() rather than the engine panic.
     if sample_raser && (eff_batch_reattach > 0.0 || time_tree) {
-        die("--sample-raser × {batchReattach, Mode-2 (--time-tree) dated-topology} is deferred-by-name in the native engine (the BMTR K-trial dual obs-table + the dated-mover owner-const fold are not yet wired). RASER × reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align + branch-length + ν/α slides IS supported; zero --weight-batch-reattach (and drop --time-tree) to run them.".into());
+        die("--sample-raser × {batchReattach, Mode-2 (--time-tree) dated-topology} is deferred-by-name in the native engine: beyond the obs-table pair, each hits a base-A-vs-m·A gap in the compound plumbing (batchReattach: the carried-CLV g-surrogate scorer; dated-topology: the probspace peel). RASER × reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align + branch-length + ν/α slides IS supported; zero --weight-batch-reattach (and drop --time-tree) to run them.".into());
     }
     // CO-5 S37 --adapt-weights: build the §X4c adapt_json (AdaptCfg).  Emit the RAW m_i + per-move
     // C_class separately (NOT the pre-multiplied effective weight — the L6 non-associativity landmine:

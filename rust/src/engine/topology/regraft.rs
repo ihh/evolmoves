@@ -365,14 +365,18 @@ pub(crate) fn prune_graft_align_forward(
     // ALIGNMENT-proposal midpoint `seqm` (BOTH forward `split_and_align` and reverse
     // `log_split_and_align_prob`) is read from the edge peel of `(l,n)`/`(i,k)` at the split fraction —
     // matching runMCMC's `peelsFor` seam bit-for-bit.  false ⇒ exact `log_history_root_pswm` ⇒ byte-identical.
-    use_edge_peel: bool, table: &ObsTable,
+    use_edge_peel: bool,
+    // Cluster D: ONE `PeelTables` replaces the former two ADJACENT, mutually-assignable `&ObsTable`
+    // parameters (`table` = the m·A TARGET/weight table, `scorer_table` = the base-A PROPOSAL table).
+    // They are rebound to the same local names immediately below, so the body is byte-identical; what
+    // changed is that a caller can no longer pass the target table in the proposal slot by accident.
+    tables: PeelTables,
     // T2.6 (RASER × topology): the PROPOSAL-emission obs-table — base-A (`scorer_table`), the DUAL of the
     // weight's `table`.  `split_and_align`/`log_split_and_align_prob` peel the realign PROPOSAL over
     // `scorer_q`/`scorer_pi` (base-A for a sub factor-OVERRIDE like RASER/GY94/MutSel), so they MUST read the
     // base-A `scorer_table`, NOT the m·A `table` (RASER's `light_up` with the m·A table would write OOB
     // {k·A+x}).  The WEIGHT peels (`log_sub_history_mix`, `log_lh_prime`/`log_lh_history`) keep `table` (the
     // m·A compound for RASER).  For every non-RASER/non-site_nu chain `scorer_table == table` ⇒ byte-identical.
-    scorer_table: &ObsTable,
     // DATED (mode-2): `Some((l_mn, l_ik))` — the independently-drawn (m,n) branch length (threaded into
     // `split_and_align`'s midpoint) + the merged (i,k) edge length (replacing `bl(i,j)+bl(j,k)`). `None`
     // ⇒ Mode-1 free-branch-length (byte-identical to every existing caller: reattachMtm/pruneGraft/nni).
@@ -396,6 +400,9 @@ pub(crate) fn prune_graft_align_forward(
     fwd_peel_cache: &mut Option<EdgePeelByContent>,
     rev_peel_cache: &mut Option<EdgePeelByContent>,
 ) -> PgaBreakdown {
+    // Cluster D: rebind the one `PeelTables` to the two local names the body already used, so every
+    // statement below is byte-identical to the pre-newtype version.
+    let (table, scorer_table) = (tables.target(), tables.proposal());
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
         Some(&k) => k,
@@ -694,7 +701,13 @@ pub fn engine_prune_graft_align_forward(
     let mut rng = MersenneTwister::new(seed);
     let idf = IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 };
     let bllh = history_weight_target(&h, q, pi, MixtureCfg::trivial(), &ObsTable::default(), &idf, None);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), &ObsTable::default(), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
+    // Cluster D: this wasm/test twin has no m*A compound shadow (single-class `q`), so ONE table serves
+    // both roles — now SPELLED via `PeelTables::same` instead of two identical positional arguments.
+    // (NB the `ObsTable::default()` here is one of the ~48 empty-table back-doors across the `*_from_data`
+    // twins: an empty table means the LEGACY `obs + c*bs` replication, i.e. no IUPAC expansion — see the
+    // batch report.)
+    let dflt = ObsTable::default();
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, PeelTables::same(&dflt), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
     pga_breakdown_json(&bd)
 }
 
