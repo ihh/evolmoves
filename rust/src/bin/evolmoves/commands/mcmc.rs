@@ -1387,14 +1387,13 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let eff_spra = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
     let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
     let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
-    // CO-7 faithfulness: RASER (global ν/α) × TOPOLOGY is DEFERRED-BY-NAME in the engine
-    // (prune_graft_align_forward's internal base-A-proposal vs m·A-weight dual obs-table is unwired;
-    // engine/topology/regraft.rs asserts).  TS supports raser×topology, so this is a native engine GAP — surface it as a
-    // graceful die() (not the raw engine panic) when any topology mover is active.  RASER + align +
-    // treeScale/branchSlide/ν/α slides IS supported (zero the topology movers to run raser).
-    if sample_raser && (eff_reattach_mtm > 0.0 || eff_prune_graft > 0.0 || eff_nni > 0.0 || eff_nnia > 0.0
-        || eff_spra > 0.0 || eff_slide_node > 0.0 || eff_slide_node_align > 0.0 || eff_batch_reattach > 0.0 || time_tree) {
-        die("--sample-raser × topology moves (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach + Mode-2 dated-topology) is deferred-by-name in the native engine (the RASER compound-Q m·A weight is not yet wired through the topology-move realign path). Zero the topology movers (e.g. --weight-spra-pendant-mtm 0 --weight-spr 0 --weight-nni 0 --weight-nnia 0) to run RASER with align + branch-length + ν/α slides.".into());
+    // T2.6: RASER (global ν/α) × the Mode-1 TOPOLOGY movers (reattachMtm/pruneGraft/nni/nniAlign/SPRA/
+    // slideNode/slideNodeAlign) IS now wired in the engine (the realign proposal peels the base-A
+    // scorer_table — the DUAL of the m·A weight table — + the Class-E RASER owner-prior fold).  STILL
+    // DEFERRED-BY-NAME: batchReattach (the BMTR K-trial dual obs-table) + Mode-2 (--time-tree) dated-topology
+    // (the dated-mover owner-const fold).  Surface the residual as a graceful die() (not the engine panic).
+    if sample_raser && (eff_batch_reattach > 0.0 || time_tree) {
+        die("--sample-raser × {batchReattach, Mode-2 (--time-tree) dated-topology} is deferred-by-name in the native engine (the BMTR K-trial dual obs-table + the dated-mover owner-const fold are not yet wired). RASER × reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align + branch-length + ν/α slides IS supported; zero --weight-batch-reattach (and drop --time-tree) to run them.".into());
     }
     // CO-5 S37 --adapt-weights: build the §X4c adapt_json (AdaptCfg).  Emit the RAW m_i + per-move
     // C_class separately (NOT the pre-multiplied effective weight — the L6 non-associativity landmine:

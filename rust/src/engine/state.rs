@@ -593,15 +593,17 @@ impl EngineState {
             // --sample-raser (ν/α are global scalars, no column-keyed latent).  The align PROPOSAL peels the
             // A-alphabet base via `scorer_q` + the base-A `scorer_table` (the DUAL obs-table — the proposal
             // CANNOT use the m·A `obs_table` or `light_up` writes OOB {k·A+x}); the TARGET peels the m·A
-            // compound via `obs_table`.  RASER × TOPOLOGY (reattach/nni/pruneGraft/SPRA/slideNode + batchReattach
-            // + Mode-2 dated-topology) stays DEFERRED-BY-NAME: those route through prune_graft_align_forward,
-            // whose INTERNAL peels mix the base-A proposal + the m·A weight (a deeper dual-table split) +
-            // the use_fast_logsub/Class-E owner-prior gaps — a focused follow-up (plan §(c)).
+            // compound via `obs_table`.  T2.6: RASER × the Mode-1 TOPOLOGY movers (reattachMtm/pruneGraft/nni/
+            // nniAlign/SPRA/slideNode/slideNodeAlign) IS now wired — `prune_graft_align_forward` peels the
+            // realign PROPOSAL over the base-A `scorer_table` (the DUAL of the m·A weight `table`), reattachMtm
+            // drops the carried-CLV weight fast path (`raser.is_some()`), and the Class-E RASER ν/α owner-prior
+            // const rides in `owner_prior_const` (reattachMtm's `trait_prior_const` + the K=1 movers' prior fold).
+            // STILL DEFERRED-BY-NAME: batchReattach (the BMTR K-trial dual obs-table) + Mode-2 dated-topology
+            // (the dated-mover owner-const fold) — a focused follow-up.
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: RASER × topology moves (reattachMtm/nni/pruneGraft/SPRA/slideNode + batchReattach + Mode-2 dated-topology) not yet wired (prune_graft_align_forward's internal base-A-proposal vs m·A-weight dual obs-table + the use_fast_logsub/Class-E gaps) — deferred-by-name (plan §(c)). align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported."
+                x5.w_batch_reattach == 0.0 && !m2_dated_topo,
+                "engine: RASER × {{batchReattach, Mode-2 dated-topology}} not yet wired (the BMTR K-trial dual obs-table + the dated-mover owner-const fold) — deferred-by-name. reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported."
             );
             assert!(sub.mix.is_trivial(), "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)");
         }
@@ -2227,6 +2229,10 @@ impl EngineState {
             (Some(mf), Some(cfg)) => mixfrag_log_prior(mf, cfg.weight_conc),
             _ => 0.0,
         };
+        // T2.6: the SUB-OWNER prior ALONE (pre-mixfrag) — the topology movers' `owner_prior_const` (the
+        // reattach-weight Class-E fold).  Captured BEFORE the mixfrag shadow so it reproduces reattachMtm's
+        // existing `mutsel`-term value bit-for-bit (no mixfrag) and extends it to RASER.
+        let sub_owner_prior = owner_prior;
         let owner_prior = owner_prior + mixfrag_prior_cur;
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
@@ -2325,6 +2331,7 @@ impl EngineState {
             indel_factor: &indel_factor,
             band_width,
             param_prior_const,
+            owner_prior_const: sub_owner_prior,
             beta_power: bp,
             trait_ref: trait_model.as_ref(),
             final_target: *final_target,
@@ -2752,7 +2759,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, &ctx, reattach_k, pendant_sigma, minimal_realign_envelope, minimal_env_flank_erode, mutsel.as_ref(),
+            return reattach_mtm_move(history, cur_ll, &mut child, &ctx, reattach_k, pendant_sigma, minimal_realign_envelope, minimal_env_flank_erode, mutsel.as_ref(), raser.as_ref(),
                 if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None });
         }
         // BMTR batchReattach (wBMTR, MT=116) — selectMove order places it AFTER reattachMtm (wSPM) and

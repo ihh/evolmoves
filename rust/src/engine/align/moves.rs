@@ -259,6 +259,15 @@ pub(crate) struct MoveCtx<'a, 'b> {
     pub(crate) indel_factor: &'a IndelFactor<'b>,
     pub(crate) band_width: f64,
     pub(crate) param_prior_const: f64,
+    /// T2.6 (RASER × topology): the SUB-OWNER scalar prior ALONE (the `owner_prior` if/else — site-ω /
+    /// branch-ω / mutsel / raser / … — BEFORE the mixfrag fold and WITHOUT `engine_prior`/mixdom, unlike
+    /// `param_prior_const`).  CONSTANT across a topology move (the owner params are fixed) but NON-cancelling
+    /// through a K-trial `logSumExp` and NOT bit-cancelling in a K=1 `(c+a)−(c+b)` either, so TS's flat
+    /// `priorLogProb` includes it in EVERY reattach-weight prior ⇒ the topology movers add it to their
+    /// `engine_prior(...) + owner_prior_const`.  0 for a non-owner chain (base/GTR/+Γ) ⇒ `+0.0` byte-neutral;
+    /// == the mutsel/raser `*_scalar_prior` for those owners (reattachMtm's `trait_prior_const` consumes it in
+    /// place of the old explicit `mutsel` term — byte-identical, since `owner_prior` == that term for mutsel).
+    pub(crate) owner_prior_const: f64,
     pub(crate) beta_power: f64,
     pub(crate) trait_ref: Option<&'a TraitModel>,
     /// T2.2 `--final-target`: the TARGET subst generator (`q`/`pi`) was swapped vs the proposal (`scorer_q`);

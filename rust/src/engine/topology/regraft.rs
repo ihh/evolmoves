@@ -366,6 +366,13 @@ pub(crate) fn prune_graft_align_forward(
     // `log_split_and_align_prob`) is read from the edge peel of `(l,n)`/`(i,k)` at the split fraction —
     // matching runMCMC's `peelsFor` seam bit-for-bit.  false ⇒ exact `log_history_root_pswm` ⇒ byte-identical.
     use_edge_peel: bool, table: &ObsTable,
+    // T2.6 (RASER × topology): the PROPOSAL-emission obs-table — base-A (`scorer_table`), the DUAL of the
+    // weight's `table`.  `split_and_align`/`log_split_and_align_prob` peel the realign PROPOSAL over
+    // `scorer_q`/`scorer_pi` (base-A for a sub factor-OVERRIDE like RASER/GY94/MutSel), so they MUST read the
+    // base-A `scorer_table`, NOT the m·A `table` (RASER's `light_up` with the m·A table would write OOB
+    // {k·A+x}).  The WEIGHT peels (`log_sub_history_mix`, `log_lh_prime`/`log_lh_history`) keep `table` (the
+    // m·A compound for RASER).  For every non-RASER/non-site_nu chain `scorer_table == table` ⇒ byte-identical.
+    scorer_table: &ObsTable,
     // DATED (mode-2): `Some((l_mn, l_ik))` — the independently-drawn (m,n) branch length (threaded into
     // `split_and_align`'s midpoint) + the merged (i,k) edge length (replacing `bl(i,j)+bl(j,k)`). `None`
     // ⇒ Mode-1 free-branch-length (byte-identical to every existing caller: reattachMtm/pruneGraft/nni).
@@ -476,7 +483,7 @@ pub(crate) fn prune_graft_align_forward(
         (None, Vec::new())
     };
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
-        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), table, relay_fwd, &guide_msa_fwd, band_width, &pin_cols, None, fwd_peel_cache);
+        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), scorer_table, relay_fwd, &guide_msa_fwd, band_width, &pin_cols, None, fwd_peel_cache);
 
     // Reverse: phi_ik = compose(i→j, j→k); logSplitAndAlignProbDecomposed on the base history.
     let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
@@ -494,7 +501,7 @@ pub(crate) fn prune_graft_align_forward(
         (None, Vec::new())
     };
     let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
-        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table, relay_rev, &guide_msa_rev, band_width, &pin_cols, None, rev_peel_cache);
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, scorer_table, relay_rev, &guide_msa_rev, band_width, &pin_cols, None, rev_peel_cache);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
     let dir_l = directed_topology(&h_prime.tree, l);
@@ -687,7 +694,7 @@ pub fn engine_prune_graft_align_forward(
     let mut rng = MersenneTwister::new(seed);
     let idf = IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 };
     let bllh = history_weight_target(&h, q, pi, MixtureCfg::trivial(), &ObsTable::default(), &idf, None);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default(), &ObsTable::default(), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
     pga_breakdown_json(&bd)
 }
 

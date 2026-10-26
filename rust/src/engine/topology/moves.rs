@@ -27,7 +27,7 @@ pub(crate) fn prune_graft_move(
     // prior is threaded (`gy94`) for the SAME reason (GY94 × topology gate). GTR-prior is still None here (a
     // GTR+reattach chain's gtr-prior would also need threading — deferred, no regression: GTR × topology
     // is not yet gated, unlike GY94 × topology which is).
-    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, prop_table, owner_prior_const, indel_factor, trait_ref, .. } = *ctx;
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
     //    or likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, CLI default —
@@ -36,7 +36,7 @@ pub(crate) fn prune_graft_move(
     // non-realigning (no carried-CLV weight scorer), so only likelihood-attach consumes it ⇒ uniform ⇒ no clone.
     let history_rc: Option<Rc<History>> = attach_likelihood.map(|_| Rc::new(history.clone()));
     let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
-        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, scorer_q, scorer_pi, sub.mix, table) {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, scorer_q, scorer_pi, sub.mix, prop_table) {
             Some((a, cands, ls)) => (a, Some((cands, ls))),
             None => return (MT, NEG_INF, false), // rejectP (no wrapper/forward/select/accept draws)
         },
@@ -61,8 +61,10 @@ pub(crate) fn prune_graft_move(
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
     // − midFwd − logQ; W̃ = (logLHistory − alignRev) + prior(H) + srcLiftSum − midRev − logQTilde.
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
+    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it).
+    // CONSTANT across a topology move but NOT bit-cancelling in `(c+a)−(c+b)`.  0 for a non-owner chain ⇒ byte-neutral.
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     // logZF = logSumExp([logW]) (K=1).  Non-finite ⇒ reject with NO select/accept draw.
     let log_zf = log_w; // single-element logSumExp = the element
@@ -83,7 +85,7 @@ pub(crate) fn prune_graft_move(
         Some(beta) => {
             // A1: share the pre-move base Rc; the reverse host (h_prime) is used only here in PG ⇒ build inline.
             let hp_rc = Rc::new(bd.h_prime.clone());
-            attach_log_hr_likelihood(history_rc.as_ref().unwrap(), &hp_rc, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice())))
+            attach_log_hr_likelihood(history_rc.as_ref().unwrap(), &hp_rc, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, prop_table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice())))
         }
         None => 0.0,
     };
@@ -123,12 +125,13 @@ pub(crate) fn reattach_mtm_move(
     // threads minimalRealignEnvelope WITHOUT minimalEnvFlankErode ⇒ the SPRA caller MUST pass 0 here.
     minimal_env_flank_erode: usize,
     mutsel: Option<&MutSelModel>, // CO-2: a MutSel factorOverride ⇒ disable the carried-CLV weight fast path + fold the Class-E owner prior
+    raser: Option<&RaserModel>, // T2.6: a RASER factorOverride ⇒ disable the carried-CLV weight fast path (sub override, TS useFastLogSub=false); the Class-E owner prior rides in `owner_prior_const`
     // §A2 INC-4: the standalone ancestral `onHistoryProposed` plain-hook.  `Some` ⇒ redraw the ancestral
     // residues on the SELECTED candidate h_prime (the TS `applyHistoryProposedHooks` fire at
     // mcmc-runner.ts:3600 — after logZR's finite check, before the accept draw; logHR 0), adopt on accept.
     // `None` ⇒ no draw ⇒ byte-identical.
     ancestral_hook: Option<&mut Option<FxHashMap<Node, Vec<u32>>>>) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, prop_table, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT: u8 = 9; // reattachMtm move-type code
     // §A2 INC-4 — mirror TS `reattachMTMProposal`'s K>1 + hook REFUSAL (mcmc-runner.ts:2810: the MTM +
     // onHistoryProposed composition is NOT DB-validated ⇒ TS throws).  TS fires the hook ONLY at K=1 (the
@@ -156,7 +159,7 @@ pub(crate) fn reattach_mtm_move(
     // ~0 (a History clone is O(N·L) µs vs the ms-scale realign); A1 is the Stage-B (per-candidate overlay) enabler.
     let history_rc: Option<Rc<History>> = attach_likelihood.map(|_| Rc::new(history.clone()));
     let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
-        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, scorer_q, scorer_pi, sub.mix, table) {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, scorer_q, scorer_pi, sub.mix, prop_table) {
             Some((a, cands, ls)) => (a, Some((cands, ls))),
             None => return (MT, NEG_INF, false), // rejectP (no forward/select/accept)
         },
@@ -175,8 +178,9 @@ pub(crate) fn reattach_mtm_move(
     // owner prior (factorOverride) is ALSO history-independent ⇒ folds in the same way (Class-E).  trait=0 for
     // a MutSel chain ⇒ the trait+mutsel sum order is moot; the owner-const-before-bl #83 ordering under
     // --bl-prior-rate is deferred-by-name (shared with trait × bl-prior #101) — the gate runs no bl-prior.
-    let trait_prior_const = trait_ref.map_or(0.0, trait_prior)
-        + mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa));
+    // T2.6: the sub-OWNER scalar prior (mutsel / RASER / …) rides in `owner_prior_const` (== the old explicit
+    // `mutsel_scalar_prior` term for a MutSel chain, byte-identical; now also carries the RASER ν/α const).
+    let trait_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
 
     // useFastLogSub (ts/mcmc-runner.ts): single-class + realign (always here) + K≥kStar(b), b=branch
@@ -221,7 +225,7 @@ pub(crate) fn reattach_mtm_move(
     // T2.2 `--final-target`: the weight target (`q`) differs from the proposal (`scorer_q`), so the
     // carried-CLV reattach-weight shortcut (~1 ULP off the exact peel) must be OFF — TS `useFastLogSub`
     // is `false` whenever `config.finalTarget` is set (mcmc-runner.ts).
-    let use_fast_logsub = enough && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none()
+    let use_fast_logsub = enough && gy94.is_none() && mutsel.is_none() && raser.is_none() && indel_factor.is_rates() && trait_ref.is_none()
         && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0 && !ctx.final_target;
     // A1: reuse the shared base Rc (likelihood attach already built it) or build it here (uniform + fast).
     let fwd_scorer: Option<CarriedClvScorer> = if use_fast_logsub {
@@ -245,7 +249,7 @@ pub(crate) fn reattach_mtm_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_fwd, &mut rfwd_pc0, &mut rfwd_pc1);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table, prop_table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_fwd, &mut rfwd_pc0, &mut rfwd_pc1);
         let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
@@ -283,7 +287,7 @@ pub(crate) fn reattach_mtm_move(
     // the CLI default).  A −∞ (a fwd/rev target absent from its candidate set — TS THROWS there, and
     // its throw fires before the reverse trials) ⇒ reject with no reverse-trial / accept draws.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history_rc.as_ref().unwrap(), hprime_rc.as_ref().unwrap(), i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
+        Some(beta) => attach_log_hr_likelihood(history_rc.as_ref().unwrap(), hprime_rc.as_ref().unwrap(), i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, prop_table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -320,7 +324,7 @@ pub(crate) fn reattach_mtm_move(
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_rev, &mut rrev_pc0, &mut rrev_pc1);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table, prop_table, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_rev, &mut rrev_pc0, &mut rrev_pc1);
         let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
@@ -483,7 +487,7 @@ pub(crate) fn batch_reattach_move(
             // INC-O2b: BMTR's do_candidate is called per-candidate over a per-direction `base`; the base
             // weight target is computed inline here (bit-identical, no regression vs the former per-call peel).
             // Hoisting it per-direction for BMTR is a follow-up (BMTR is not the measured default bottleneck).
-            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, use_edge_peel, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(base, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, scorer, use_edge_peel, table, table /*T2.6 scorer_table: BMTR deferred for RASER ⇒ scorer_table==table for every supported config*/, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(base, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
         } else {
             prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
         };
@@ -679,7 +683,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     let mut fwd_extras: Vec<(FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
         let (l_lm, l_mx, l_mn, l_ik, log_q, log_q_tilde, nt, nr) = dated_wrapper(&base.node_times, &base.clock_rates, base.clock_log_mean, base.clock_log_sd, i, j, k, x, l, n, child);
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)), indel_factor, band_width, false, 0, trait_ref, base_llh_fwd, &mut dfwd_pc0, &mut dfwd_pc1);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, table /*T2.6 scorer_table: dated-topology deferred for RASER ⇒ scorer_table==table for every supported config*/, Some((l_mn, l_ik)), indel_factor, band_width, false, 0, trait_ref, base_llh_fwd, &mut dfwd_pc0, &mut dfwd_pc1);
         let prior_prime = if bd.valid {
             let mut cm = base.clone();
             cm.node_times = nt.clone();
@@ -754,7 +758,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let (l_lm_r, l_mx_r, l_mn_r, l_ik_r, log_q_r, log_q_tilde_r, ntr, nrr) = dated_wrapper(&new_times, &new_rates, base.clock_log_mean, base.clock_log_sd, ir, j, kr, x, lr, nr, child);
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)), indel_factor, band_width, false, 0, trait_ref, base_llh_rev, &mut drev_pc0, &mut drev_pc1);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, table /*T2.6 scorer_table: dated-topology deferred for RASER ⇒ scorer_table==table for every supported config*/, Some((l_mn_r, l_ik_r)), indel_factor, band_width, false, 0, trait_ref, base_llh_rev, &mut drev_pc0, &mut drev_pc1);
         let prior_prime_r = if bd_r.valid {
             let mut cm = base.clone();
             cm.node_times = ntr;
@@ -943,7 +947,7 @@ pub(crate) fn nni_move_impl(
     // caller can diverge); reattach_mtm_move keeps the live global.
     _minimal_env_flank_erode: usize,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
     let att = match propose_nni_point(&mut || child.random(), history) {
@@ -966,12 +970,14 @@ pub(crate) fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, prop_table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
+    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
+    // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1025,7 +1031,7 @@ pub(crate) fn prune_graft_align_move(
     ctx: &MoveCtx,
     realign_only_when_necessary: bool, minimal_realign_envelope: bool,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, table, prop_table, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT: u8 = 95; // pruneGraftAlign (SPRA) move-type code
     // 1. attachment — cfgAttach (uniform 3 draws, likelihood 2 + reject-if-unscorable).  null ⇒ reject.
     // A1: share the pre-move base Rc between the D3 selection scorer (propose) and attach's `history` arg.
@@ -1033,7 +1039,7 @@ pub(crate) fn prune_graft_align_move(
     // keeps history at ONE clone (= the old propose-internal clone) — an inline Rc::new there would regress.
     let history_rc: Option<Rc<History>> = attach_likelihood.map(|_| Rc::new(history.clone()));
     let (att, fwd_sel): (AttachmentPoint, Option<(Vec<OrientedCandidate>, Vec<f64>)>) = match attach_likelihood {
-        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, prop_q, prop_pi, sub.mix, table) {
+        Some(beta) => match propose_attachment_point_likelihood(&mut || child.random(), history_rc.as_ref().unwrap(), beta, prop_q, prop_pi, sub.mix, prop_table) {
             Some((a, cands, ls)) => (a, Some((cands, ls))),
             None => return (MT, NEG_INF, false),
         },
@@ -1058,12 +1064,14 @@ pub(crate) fn prune_graft_align_move(
     //    useFastLogSub off ⇒ exact peel (scorer None, use_edge_peel false); minimalRealignEnvelope threaded,
     //    flank_erode 0 (TS SPRA never threads minimalEnvFlankErode).
     let bd = if use_realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, prop_table, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
+    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
+    // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1079,7 +1087,7 @@ pub(crate) fn prune_graft_align_move(
     let log_attach = match attach_likelihood {
         // A1: history via the shared Rc (attach reuses fwd_sel ⇒ no history clone); h_prime inline (attach's
         // reverse genuinely prunes it ⇒ 1 clone, = the old internal clone ⇒ non-regressing).
-        Some(beta) => attach_log_hr_likelihood(history_rc.as_ref().unwrap(), &Rc::new(bd.h_prime.clone()), i, j, x, k, l, n, beta, prop_q, prop_pi, sub.mix, table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
+        Some(beta) => attach_log_hr_likelihood(history_rc.as_ref().unwrap(), &Rc::new(bd.h_prime.clone()), i, j, x, k, l, n, beta, prop_q, prop_pi, sub.mix, prop_table, fwd_sel.as_ref().map(|(c, ls)| (c.as_slice(), ls.as_slice()))),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -1109,7 +1117,7 @@ pub(crate) fn slide_node_move(
     ctx: &MoveCtx,
     realign: bool, slide_reach: f64, slide_decay: f64,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, scorer_q: prop_q, scorer_pi: prop_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     let mt: u8 = if realign { 97 } else { 96 };
     // 1. distance-weighted attachment — j(1)+x(1)+target(1).  null ⇒ reject.
     let att = match propose_attachment_point_distance(&mut || child.random(), history, slide_reach, slide_decay) {
@@ -1128,12 +1136,14 @@ pub(crate) fn slide_node_move(
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown — slideNodeAlign (realign, full envelope, no downgrade / minimal-env) vs slideNode.
     let bd = if realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, prop_q, prop_pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, prop_table, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
     };
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94);
+    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
+    // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
