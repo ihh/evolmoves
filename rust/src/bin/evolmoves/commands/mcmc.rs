@@ -164,7 +164,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         die(format!("--ess-metric must be alignment|topology|mixed|logL, got {ess_metric}"));
     }
     let eff_ess_check_interval = diagnostic_interval.max(8);
-    let time_tree = time_tree || yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
+    // The TS CLI's "implies --time-tree" auto-implies, as ONE ordered rule table (see
+    // `apply_time_tree_implies`): a tree-prior selector, then --strict-clock, then --calibrate/--constraint.
+    // Order + the one-note-only behaviour mirror `ts/cli/evolmoves.ts` exactly.  (The per-prior
+    // `impliesTimeTreeMessage` lives in the plugin-descriptor registry, whose Rust struct does not expose
+    // that field yet, so the tree-prior rule implies SILENTLY — the pre-existing native behaviour.)
+    let tree_prior_selected = yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic
+        || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
+    let time_tree = apply_time_tree_implies(time_tree, &[
+        (tree_prior_selected, ""),
+        (strict_clock, "--strict-clock implies --time-tree."),
+        (calibrate.is_some() || constraint.is_some(), "--calibrate / --constraint imply --time-tree."),
+        // NB `--date-uncertainty` does NOT auto-imply in TS (its consumption sits inside
+        // `if (opts.timeTree)` in run-analysis.ts, so TS silently ignores it without a dated mode) —
+        // faithfully NOT listed here.
+    ]);
     let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
     // B1: tree-TOLERANT parse — a Stockholm with NO `#=GF NH` tree line is a TREE-LESS input (the
     // native `mcmc` BioNJ-warm-starts a tree from the aligned rows, port of TS historyFromTreelessInput).
@@ -435,9 +449,15 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if weight_cat_topology > 0.0 {
         die("--weight-cat-topology: CAT topology co-sampling (the tkfdpTopology move — symmetric NNI + decoupled realign through the born-only column-changing repair) is not yet ported to the native engine (deferred-by-name). CAT moving-ALIGNMENT co-sampling (the default alignBranch/alignNode/alignSubtree) is supported.".into());
     }
-    // A codon model needs a codon substitution factor — the native CLI has no fixed-codon-Q path yet.
-    // (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒ satisfy codon-factor too.)
-    if is_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat && !sample_cmixture {
+    // A codon model FILE needs a codon substitution factor — the native CLI has no fixed-codon-Q path for
+    // a `-m <codon.json>` yet.  (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒
+    // satisfy codon-factor too.)
+    // A3: the MODELLESS codon path (`--alphabet codon`, no `-m` FILE) is EXEMPT — `build_modelless_params`
+    // synthesizes a real fixed GY94 M0 Q (ω=0.4, κ=2, uniform π; the TS `autoPickProposalModel('codon')`
+    // default), so a plain fixed-codon-Q chain is well defined and runs exactly as the TS CLI's modelless
+    // codon run does.
+    let modelless_codon = alphabet_spec.is_some() && !std::path::Path::new(&model).is_file();
+    if is_codon && !modelless_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat && !sample_cmixture {
         die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
                      --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
     }
@@ -1299,12 +1319,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             serde_json::to_string(&v).expect("re-serialize mode2_json")
         }
     } else {
-        if strict_clock {
-            die("--strict-clock requires --time-tree".into());
-        }
-        if constraint.is_some() {
-            die("--constraint requires --time-tree".into());
-        }
+        // `--strict-clock` / `--constraint` / `--calibrate` can no longer reach here: each AUTO-IMPLIES
+        // `--time-tree` above (`apply_time_tree_implies`, matching the TS CLI), so this branch is the
+        // genuinely Mode-1 case and emits an empty Mode2Wire.
         String::new()
     };
     // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to

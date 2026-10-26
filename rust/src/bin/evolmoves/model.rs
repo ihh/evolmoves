@@ -174,13 +174,15 @@ pub(crate) fn parse_alphabet(input: &str) -> Result<Vec<String>, String> {
 }
 
 /// Port of TS `resolveAlphabet` (build-run.ts:198, the modelless/CLI variant): trim+lowercase for preset
-/// lookup; 'codon'/'codons' → the 61-codon alphabet (DEFERRED here); dna/rna/protein → the preset string;
-/// else parse the ORIGINAL (untrimmed/original-case) spec as a custom alphabet.
+/// lookup; 'codon'/'codons' → `codonAlphabet()` (the 61 sense codons in `STANDARD_CODON_ORDER`);
+/// dna/rna/protein → the preset string; else parse the ORIGINAL (untrimmed/original-case) spec as a
+/// custom alphabet.
 pub(crate) fn resolve_alphabet(spec: &str) -> Result<Vec<String>, String> {
     let s = spec.trim().to_ascii_lowercase();
     match s.as_str() {
+        // TS `codonAlphabet()` = `[...STANDARD_CODON_ORDER]` (substmodels/codon.ts:138).
         "codon" | "codons" =>
-            Err("--alphabet codon: modelless codon init (GY94 + width-3 parse) is not ported — use `-m <codon.json>` (DEFERRED-BY-NAME)".into()),
+            Ok(evolmoves::models::codon::STANDARD_CODON_ORDER.iter().map(|c| c.to_string()).collect()),
         "dna" => parse_alphabet("ACGT"),
         "rna" => parse_alphabet("ACGU"),
         "protein" => parse_alphabet("ARNDCQEGHILKMFPSTWYV"),
@@ -220,23 +222,40 @@ pub(crate) fn build_nucleotide_q(kappa: f64, alph: &[String]) -> (Vec<f64>, Vec<
     (q, pi)
 }
 
-/// A3 modelless builder: (alphabet, Q, π, modelless-indel λ/μ/r).  `substModel` + codon/'other'/custom-non-PAML
-/// protein are DEFERRED-BY-NAME.
+/// A3 modelless builder: (alphabet, Q, π, modelless-indel λ/μ/r) — the port of TS `buildModellessParams`
+/// (build-run.ts:296) over the FULL `autoPickProposalModel` classification (proposal-models.ts:226): the
+/// auto-pick default per alphabet KIND is HKY85 (dna/rna), LG08 (protein), GY94 (codon), GTR-warm-init
+/// (custom 'other').  The DEFAULT knobs are TS's module constants (`DEFAULT_KAPPA = 2`,
+/// `DEFAULT_OMEGA = 0.4`) and the observed frequencies are uniform (`1/A` — TS v1 does not re-fit the
+/// equilibrium from data).  `--subst-model` (the explicit model override) stays DEFERRED-BY-NAME.
 pub(crate) fn build_modelless_params(alphabet_spec: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, (f64, f64, f64)), String> {
     let alphabet = resolve_alphabet(alphabet_spec)?;
+    let a = alphabet.len();
     let (q, pi) = match alphabet_kind(&alphabet) {
         AlphKind::Dna | AlphKind::Rna => build_nucleotide_q(2.0, &alphabet), // HKY85, κ=2 default, uniform π
-        AlphKind::Protein => {
-            let paml: Vec<String> = evolmoves::models::protein_matrices::PAML_ORDER.iter().map(|c| c.to_string()).collect();
-            if alphabet != paml {
-                return Err("--alphabet modelless protein init is ported only for the PAML-order 20-aa preset (`--alphabet protein`); a custom non-PAML 20-char alphabet is DEFERRED-BY-NAME".into());
-            }
-            evolmoves::models::protein_matrices::built_in_matrix("lg")? // LG08, PAML order
+        // LG08 (autoPick for kind 'protein').  TS's `empiricalProteinModel.buildProposalQ` IGNORES
+        // `ctx.alphabet` entirely — it returns the LG matrix with LG's own PAML-ordered mapping while
+        // `buildModellessParams` returns the USER's alphabet — so a CUSTOM 20-single-char set is scored
+        // POSITIONALLY against LG (token i ≡ PAML residue i).  Reproduced exactly: the Q/π are LG's, the
+        // returned alphabet is the user's, no PAML-order precondition.
+        AlphKind::Protein => evolmoves::models::protein_matrices::built_in_matrix("lg")?,
+        // GY94 M0 (autoPick for kind 'codon') at the TS defaults ω=DEFAULT_OMEGA=0.4, κ=DEFAULT_KAPPA=2,
+        // uniform codon freqs 1/61 — `buildGY94RateMatrix(ω, κ, uniform)` with its `normalize = true`
+        // default.  (A multi-char alphabet that is NOT the 61 sense codons has no built-in carrier.)
+        AlphKind::Codon => {
+            let uniform = vec![1.0 / a as f64; a];
+            evolmoves::models::codon::build_gy94_rate_matrix(0.4, 2.0, &uniform, true)
+                .map_err(|e| format!("--alphabet '{alphabet_spec}' ({a} multi-char tokens): {e} (the codon auto-pick is Goldman-Yang M0 over the 61 sense codons)"))?
         }
-        AlphKind::Codon =>
-            return Err("--alphabet codon modelless init is not ported — use `-m <codon.json>` (DEFERRED-BY-NAME)".into()),
-        AlphKind::Other =>
-            return Err(format!("--alphabet modelless init for a custom non-standard ('other') alphabet [{} tokens] is DEFERRED-BY-NAME (dna/rna/protein only)", alphabet.len())),
+        // GTR warm-init (autoPick for kind 'other'): TS's `buildProposalQ` is
+        // `buildF81PoissonQ(observedFreqs, baseSubForCustomAlphabet(alphabet))` = `buildGtrRateMatrix`
+        // with UNIFORM exchangeabilities (all 1) + the supplied π, unit-rate normalised.  With uniform
+        // observed freqs that is `build_gtr_q(ones, 1/A, normalize)` — the byte-identical Rust port.
+        AlphKind::Other => {
+            let uniform = vec![1.0 / a as f64; a];
+            let exch = vec![1.0f64; a * (a - 1) / 2];
+            (evolmoves::kernels::block_gibbs::build_gtr_q(&exch, &uniform, true), uniform)
+        }
     };
     Ok((alphabet, q, pi, (0.01, 0.011, 0.5)))
 }

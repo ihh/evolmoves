@@ -60,11 +60,14 @@ const ready = fs.existsSync(NATIVE);
     });
   }
 
-  test('--constraint without --time-tree is refused (exit 1)', () => {
+  // A1: `--constraint` without `--time-tree` now AUTO-IMPLIES Mode-2 (matching the TS CLI, which sets
+  // `opts.timeTree = true` and notes it on stderr) instead of being refused.  The byte-identity of the
+  // implied run vs the explicit `--time-tree` run is pinned in native-cli-auto-imply.test.ts.
+  test('--constraint without --time-tree auto-implies --time-tree (runs, with the TS stderr note)', () => {
     const r = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
-      '--constraint', 'A,B', '-o', path.join(dir, 'refuse.sto')]);
-    expect(r.status).toBe(1);
-    expect((r.stderr ?? '').toLowerCase()).toContain('constraint');
+      '--constraint', 'A,B', '-o', path.join(dir, 'implied.sto')]);
+    expect(r.status).toBe(0);
+    expect(r.stderr ?? '').toContain('--calibrate / --constraint imply --time-tree.');
   });
 
   // S36c --date-uncertainty: needs --dates (serial tips).  dateOrigin = max date = 2021 (D).
@@ -91,10 +94,19 @@ const ready = fs.existsSync(NATIVE);
     });
   }
 
-  test('--calibrate-correction is refused (exit 1, deferred-by-name)', () => {
-    const r = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
-      '--time-tree', '--calibrate', 'A,B:lognormal:0.5,0.3', '--calibrate-correction', '-o', path.join(dir, 'refuse2.sto')]);
-    expect(r.status).toBe(1);
-    expect((r.stderr ?? '').toLowerCase()).toContain('calibrate-correction');
+  // T2.1 wired `--calibrate-correction` (the Heled-Drummond correction) for the DEFAULT constant-size
+  // coalescent, so this assertion's old "refused (deferred-by-name)" expectation went stale (it was
+  // already failing before this batch — verified against the pre-change binary).  Byte-identity vs TS for
+  // root + clade calibrations lives in native-cli-calibrate-correction.test.ts; here we only pin the
+  // SCOPE: supported under the default coalescent, refused under a non-coalescent tree prior
+  // (TS run-analysis.ts:1458 — the HD marginal needs the fixed coalescent Ne).
+  test('--calibrate-correction runs under the DEFAULT coalescent (T2.1), and is refused under a tree prior', () => {
+    const ok = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
+      '--time-tree', '--calibrate', 'A,B:lognormal:0.5,0.3', '--calibrate-correction', '-o', path.join(dir, 'hd-ok.sto')]);
+    expect(ok.status).toBe(0);
+    const refused = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
+      '--time-tree', '--yule', '--calibrate', 'A,B:lognormal:0.5,0.3', '--calibrate-correction', '-o', path.join(dir, 'hd-refuse.sto')]);
+    expect(refused.status).toBe(1);
+    expect((refused.stderr ?? '').toLowerCase()).toContain('calibrate-correction');
   });
 });

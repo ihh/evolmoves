@@ -12,8 +12,18 @@ pub(crate) fn run(cmd: Cmd) {
         bootstrap, bootstrap_seed, bl_prior_rate, weight_scale, weight_branch, sample_indel, gamma, invariable, quiet,
     } = cmd else { unreachable!() };
     use evolmoves::analysis::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
+    // DELIBERATE native-stricter divergence (A2b): the TS CLI has NO `--prior-rate > 0` guard and runs a
+    // rate ≤ 0 straight into `exponentialBranchLengthPrior(rate)` (`ln(rate)` ⇒ −∞/NaN garbage).  The
+    // native engine CANNOT reproduce that: `NativeRunConfig.bl_prior_rate ≤ 0` is the engine's SENTINEL
+    // for "no branch-length prior at all", so a rate ≤ 0 would silently score a DIFFERENT (prior-free)
+    // target instead of TS's garbage.  Refuse rather than silently mis-score (changing the sentinel is an
+    // engine change, out of scope here).
     if !(bl_prior_rate > 0.0) { die("marginal-likelihood: --bl-prior-rate must be > 0 (a proper β=0 chain)".into()); }
     if mcmc_k < 1 { die("marginal-likelihood: --mcmc-k must be >= 1".into()); }
+    // TS `evolmoves.ts` marginal-likelihood: `if (!(numIterationsPerRung > 0)) → 'Error: --num-iter-per-rung
+    // must be > 0'`.  Without it the native rung runs n = burnin only ⇒ an EMPTY post-burn-in sample window
+    // ⇒ the stepping-stone estimator reduces over zero samples.  Same refusal, named for the native flag.
+    if iters_per_rung == 0 { die("marginal-likelihood: --iters-per-rung must be > 0".into()); }
     let text = fs::read_to_string(&input).unwrap_or_else(|e| die(format!("read {input}: {e}")));
     let (newick, rows) = parse_stockholm_min(&text).unwrap_or_else(|e| die(e));
     // loadModel: a dense model file supplies its own λ/μ/r; else the built-in defaults (0.05/0.06/0.4).

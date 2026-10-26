@@ -31,7 +31,7 @@ import { parseSamplingDate } from '../io/decimal-year';
 import { betaLadder } from '../posterior/stepping-stone';
 import { loadModel } from '../evolbrew/build-run';
 import { DenseRateMatrix } from '../submat';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -2192,6 +2192,45 @@ describe('N-marginal-likelihood: native subcommand == wasm stepping-stone (engin
       expect(native.logIncrements.length).toBe(K);
       for (let k = 0; k < K; k++) expect(native.logIncrements[k]).toBe(wasm.logIncrements[k]);
       expect(Number.isFinite(native.logMarginalLikelihood)).toBe(true);
+    });
+
+    // A2: the up-front guards.  TS (`ts/cli/evolmoves.ts` marginal-likelihood action) refuses `-K < 1`
+    // AND `--num-iter-per-rung <= 0`; the native binary was missing the SECOND one (it silently ran each
+    // rung for `n = burnin` only, i.e. an EMPTY post-burn-in sample window fed to the estimator).
+    // `--bl-prior-rate <= 0` is a DELIBERATE native-stricter refusal (TS has no guard, but the engine
+    // encodes `bl_prior_rate <= 0` as "no branch-length prior", so native cannot reproduce TS's
+    // `ln(rate)` garbage — refusing beats silently scoring a different target).
+    const mkMlIn = () => {
+      const d = mkdtempSync(join(tmpdir(), 'evm-mlguard-'));
+      const p = join(d, 'ml.sto');
+      writeFileSync(p, '# STOCKHOLM 1.0\n#=GF NH ((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);\nA ACGTACGTAC\nB ACGTACGTTC\nC AGGTACGTAC\nD ACGTACCTAC\n//\n');
+      return p;
+    };
+    // clap rejects a repeated flag (exit 2), so each case supplies the FULL flag set (no overriding).
+    const mlStatus = (k: string, iters: string, bl: string): { status: number; stderr: string } => {
+      const r = spawnSync(BIN, ['--reproducible', 'marginal-likelihood', '-i', mkMlIn(), '-m', 'jc69',
+        '--mcmc-k', k, '--iters-per-rung', iters, '--burnin-per-rung', '2', '--bootstrap', '0',
+        '--bl-prior-rate', bl, '-q'], { encoding: 'utf-8', timeout: 120000 });
+      return { status: r.status ?? -1, stderr: r.stderr ?? '' };
+    };
+    test('--iters-per-rung 0 is refused (exit 1) — the TS `--num-iter-per-rung must be > 0` guard', () => {
+      const r = mlStatus('2', '0', '1');
+      expect(r.status).toBe(1);
+      expect(r.stderr.toLowerCase()).toContain('iters-per-rung');
+    });
+    test('--mcmc-k 0 is refused (exit 1) — the TS `-K must be >= 1` guard', () => {
+      const r = mlStatus('0', '5', '1');
+      expect(r.status).toBe(1);
+      expect(r.stderr.toLowerCase()).toContain('mcmc-k');
+    });
+    test('--bl-prior-rate 0 is refused (exit 1) — deliberate native-stricter (engine sentinel)', () => {
+      const r = mlStatus('2', '5', '0');
+      expect(r.status).toBe(1);
+      expect(r.stderr.toLowerCase()).toContain('bl-prior-rate');
+    });
+    test('the same flags with VALID values still succeed (the guards are not over-broad)', () => {
+      const r = mlStatus('2', '5', '1');
+      expect(r.status).toBe(0);
     });
   });
 });

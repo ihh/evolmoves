@@ -114,11 +114,25 @@ const REPLICA = ['--replica', '--rungs', '3', '--hot-temp', '3', '--swap-interva
     expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
   });
 
-  test('--sample-raser × topology (default moves) is a graceful die, NOT an engine panic (exit 1, not 101)', () => {
-    // single-chain (the pre-existing engine assert → now a clean main.rs refusal)
+  // T2.6 ENABLED --sample-raser × Mode-1 topology (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode),
+  // so the DEFAULT move set now RUNS (this assertion used to expect the pre-T2.6 refusal).  What stays
+  // refused is the named residual: batchReattach (the BMTR K-trial dual obs-table) and Mode-2
+  // (--time-tree) dated topology (the dated-mover owner-const fold) — still a graceful die, never a panic.
+  test('--sample-raser × Mode-1 topology (default moves) RUNS (post-T2.6)', () => {
     const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20', '--sample-raser', '-o', path.join(dir, 'y.sto')]);
-    expect(r.status).toBe(1);                         // graceful die, NOT 101 (Rust panic)
-    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
-    expect(r.stderr.toLowerCase()).toContain('raser');
+    expect(r.status).toBe(0);
   });
+
+  for (const c of [
+    { tag: 'batchReattach', flags: ['--weight-batch-reattach', '1'] },
+    { tag: 'Mode-2 dated topology', flags: ['--time-tree'] },
+  ]) {
+    test(`--sample-raser × ${c.tag} is a graceful die, NOT an engine panic (exit 1, not 101)`, () => {
+      const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20',
+        '--sample-raser', ...c.flags, '-o', path.join(dir, `y-${c.tag.replace(/\W+/g, '_')}.sto`)]);
+      expect(r.status).toBe(1);                         // graceful die, NOT 101 (Rust panic)
+      expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
+      expect(r.stderr.toLowerCase()).toContain('raser');
+    });
+  }
 });

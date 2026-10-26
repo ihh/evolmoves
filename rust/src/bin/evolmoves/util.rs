@@ -10,6 +10,31 @@ pub(crate) fn die(msg: String) -> ! {
     exit(1);
 }
 
+/// Port of the TS CLI's "this flag IMPLIES `--time-tree`" auto-implies (`ts/cli/evolmoves.ts`: the
+/// `activeTreePrior` branch ~:888, `--strict-clock` ~:894, `--calibrate`/`--constraint` ~:940).
+///
+/// The ABSTRACTION, not the cases: ONE ordered table of `(flag is set, stderr note)` rules, applied in
+/// TS's order, each flipping Mode-2 ON (never erroring) and announcing it the FIRST time it fires — so
+/// exactly like TS, a later rule stays silent once an earlier one already turned the flag on.  An EMPTY
+/// note means "imply silently".
+///
+/// This is what makes a Mode-2-only flag passed WITHOUT `--time-tree` RUN a dated chain (as TS does)
+/// instead of being silently ignored (the native `--calibrate` wrong-result bug) or refused (the native
+/// `--strict-clock` / `--constraint` port gaps).  TS gates the notes on `!opts.quiet`; the native `mcmc`
+/// has no `--quiet`, so they always print.
+pub(crate) fn apply_time_tree_implies(time_tree: bool, rules: &[(bool, &str)]) -> bool {
+    let mut tt = time_tree;
+    for (is_set, note) in rules {
+        if *is_set && !tt {
+            tt = true;
+            if !note.is_empty() {
+                eprintln!("{note}");
+            }
+        }
+    }
+    tt
+}
+
 /// Port of `readEvolmovesVersion`: the npm package.json `version` (relative to the crate), else "0.0.0".
 pub(crate) fn read_evolmoves_version() -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../package.json");
