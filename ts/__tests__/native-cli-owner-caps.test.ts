@@ -32,6 +32,7 @@ const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const ECM = path.join(__dirname, '__data__', 'ecm-rest.json');
 const LG = path.join(__dirname, '__data__', 'lg.json');
+const LG_C10 = path.join(__dirname, '__data__', 'lg-c10.json');
 const runNative = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 240000, cwd: REPO });
 const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
 
@@ -40,7 +41,7 @@ const CODON_ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT
 const PROT_NWK = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
 const PROT_ROWS = ['A ACDEFG-HIKL', 'B AD-EFGAIKL-', 'C ACDEWGHI-KM', 'D ACNEFG-HIKL'].join('\n');
 
-const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG);
+const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) && fs.existsSync(LG_C10);
 (ready ? describe : describe.skip)(`owner capability surface [bin ${ready ? 'ok' : 'MISSING'}]`, () => {
   let dir: string;
   let codonIn: string;
@@ -122,5 +123,105 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG);
       '--time-tree', '--mixdom', '-o', path.join(dir, 'tt-md-ts.sto')]);
     expect(t.status).not.toBe(0);
     expect(t.stderr).toContain("'indel.ordering' slot is unset");
+  });
+
+  // ────────────────────────────────────────────────────────────────────────────────────────────────
+  // (4) Batch B2-{d,e}: the three OWNER_CAPS gaps.  Two were REAL defects found by measurement.
+  // ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * B2-e — `--summed-out-msa` × `sliceBranch` was a SILENT MIS-SCORE, now a named refusal.
+   * `summed-out.allows_slice_branch` was `true`, recorded as "a named latent gap"; measuring showed it is
+   * CLI-reachable and WRONG: the slice density `g̃` is the single-class FOLDED peel over the resident `q` +
+   * `indel_factor`, while a summed-out chain's carried target is `summed_out_ell` (the both-factors
+   * ancestral overlay) — two different formulae, i.e. the wrong stationary law.
+   * NOT a TS move-weight mirror: TS deliberately KEEPS sliceBranch live here
+   * (`summedOutDisabled = FIXED_TOPOLOGY_DISABLED_MOVES` excludes it), so this is an engine capability
+   * limit, refused like every other override owner (cf. gy94, also absent from TS's disable blocks).
+   */
+  test('--summed-out-msa × --weight-slice-branch: named refusal (was a silent native-vs-TS mis-score)', () => {
+    const r = runNative(['--input', protIn, '-m', LG, '--seed', '42', '--iterations', '20',
+      '--summed-out-msa', '--weight-slice-branch', '1', '-o', path.join(dir, 'so-slice.sto')]);
+    expect(r.status).toBe(1);                        // clean die(), not the engine's 101
+    expect(r.stderr).not.toContain('panicked at');
+    expect(r.stderr).toContain('--summed-out-msa × --weight-slice-branch');
+    expect(r.stderr).toContain('Deferred-by-name');
+  });
+
+  /** The BISECTION that proved it: the SAME run WITHOUT the flag is byte-identical, so sliceBranch is
+   *  exactly the culprit — and this also pins that the refusal is scoped to the one move. */
+  test('--summed-out-msa WITHOUT sliceBranch is still native == TS byte-for-byte (the bisection)', () => {
+    const flags = (o: string) => ['--input', protIn, '-m', LG, '--seed', '42', '--iterations', '20',
+      '--summed-out-msa', '-o', o];
+    const nOut = path.join(dir, 'so-ok-n.sto');
+    const tOut = path.join(dir, 'so-ok-t.sto');
+    const n = runNative(flags(nOut));
+    const t = runTS(flags(tOut));
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+  });
+
+  /**
+   * B2-d — `tkfdp` had NO capability row, so nothing refused `--sample-tkfdp` × a folded rate mixture.
+   * Measured: `--sample-tkfdp` alone completes; adding `--gamma 4` does NOT TERMINATE inside 90 s on
+   * either tier.  The new row's `needs_trivial_mix` turns that hang into a clear refusal.
+   */
+  test('--sample-tkfdp × --gamma: named refusal (was a non-terminating run)', () => {
+    // NB `-m LG_C10`: `--sample-tkfdp` REQUIRES a profile-mixture model, and a plain model dies with
+    // "requires a profile-mixture model" — which an exit-code-only assertion would have accepted as a
+    // pass for the wrong reason.  (It did; the message pin below is what caught it.)
+    const r = runNative(['--input', protIn, '-m', LG_C10, '--seed', '42', '--iterations', '5',
+      '--sample-tkfdp', '--gamma', '4', '-o', path.join(dir, 'tkfdp-g.sto')]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).not.toContain('panicked at');
+    expect(r.stderr).toContain('--sample-tkfdp × --gamma/--invariable');
+    expect(r.stderr).toContain('Deferred-by-name');
+  });
+
+  /** ...and the same for `--invariable`, the other half of the folded rate mixture. */
+  test('--sample-tkfdp × --invariable: named refusal', () => {
+    const r = runNative(['--input', protIn, '-m', LG_C10, '--seed', '42', '--iterations', '5',
+      '--sample-tkfdp', '--invariable', '-o', path.join(dir, 'tkfdp-i.sto')]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('--sample-tkfdp × --gamma/--invariable');
+  });
+
+  /** Scoped: plain `--sample-tkfdp` (no mixture) must still RUN — the refusal is not a blanket ban. */
+  test('--sample-tkfdp alone still runs (the refusals are scoped)', () => {
+    const r = runNative(['--input', protIn, '-m', LG_C10, '--seed', '42', '--iterations', '5',
+      '--sample-tkfdp', '-o', path.join(dir, 'tkfdp-ok.sto')]);
+    if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[tkfdp alone]', r.stderr); }
+    expect(r.status).toBe(0);
+  });
+
+  /**
+   * B2-a — the two RASER refusals were ATTEMPTED and kept.  The obs-table pair was NOT the only blocker:
+   * each mover hits a further base-A-vs-m·A gap (BMTR → the carried-CLV g-surrogate scorer; dated → the
+   * probspace peel).  Pin the refusal MESSAGE so that when the m·A plumbing is ported this test is the
+   * thing that has to be updated — and so the message keeps naming the real blocker.
+   */
+  test('--sample-raser × batchReattach: refusal names the carried-CLV / probspace m·A blocker', () => {
+    const r = runNative(['--input', protIn, '-m', LG, '--seed', '7', '--iterations', '40',
+      '--sample-raser', '--weight-batch-reattach', '6', '-o', path.join(dir, 'raser-bmtr.sto')]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).not.toContain('panicked at');
+    expect(r.stderr).toContain('base-A-vs-m·A');
+    expect(r.stderr).toContain('carried-CLV g-surrogate scorer');
+  });
+
+  /** RASER × the Mode-1 topology movers IS supported, and is the path the three rewritten
+   *  `prune_graft_align_forward` call sites feed — so this is the byte-neutrality gate for Cluster D. */
+  test('--sample-raser × Mode-1 topology: native == TS byte-for-byte (Cluster D byte-neutrality)', () => {
+    const flags = (o: string) => ['--input', protIn, '-m', LG, '--seed', '7', '--iterations', '30',
+      '--sample-raser', '-o', o];
+    const nOut = path.join(dir, 'raser-m1-n.sto');
+    const tOut = path.join(dir, 'raser-m1-t.sto');
+    const n = runNative(flags(nOut));
+    const t = runTS(flags(tOut));
+    if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[raser m1 native]', n.stderr); }
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
   });
 });

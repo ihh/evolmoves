@@ -49,14 +49,18 @@ const CODON_ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT
 const N = '20';
 const SEED = '42';
 
-/** An owner to sweep.  `expect: 'parity'` ⇒ native == TS byte-for-byte at DEFAULT move weights.
- *  `expect: 'refuse'` ⇒ BOTH tiers must fail, and the native stderr must carry `nativeMsg`. */
+/** An owner to sweep.
+ *  `expect: 'parity'`           ⇒ native == TS byte-for-byte at DEFAULT move weights.
+ *  `expect: 'refuse'`           ⇒ BOTH tiers must fail, and the native stderr must carry `nativeMsg`.
+ *  `expect: 'known-divergence'` ⇒ both tiers COMPLETE but the outputs DIFFER — a deliberately pinned,
+ *    named gap.  This direction matters: the assertion FAILS THE MOMENT THE GAP CLOSES, which is the
+ *    signal to flip the case to `'parity'` and drop the corresponding native narrowing. */
 interface OwnerCase {
   name: string;
   flags: string[];
   model: string;
   input: 'prot' | 'codon';
-  expect: 'parity' | 'refuse';
+  expect: 'parity' | 'refuse' | 'known-divergence';
   nativeMsg?: string;
   /** Iteration override.  `--sample-tkfdp` on lg-c10 costs ~15-60 s PER ITERATION on both tiers (the
    *  cap-2 Potts partition peel), so the shared N would just time the spawn out and tell us nothing. */
@@ -64,9 +68,19 @@ interface OwnerCase {
 }
 
 const CASES: OwnerCase[] = [
-  // ★ The B2-c target: TS has NO disable block for cmixture, so it runs alignSubtree/alignBranch/alignNode/
-  // reattachMtm at the default weights.  Before this batch the native zeroed all four.
-  { name: '--sample-cmixture', model: LG_C10, input: 'prot', expect: 'parity',
+  // ★ The B2-c find, PINNED as a known divergence.  TS has NO disable block for cmixture
+  // (`ts/run-analysis.ts` never touches `moveWeights` for it), so TS runs alignSubtree/alignBranch/
+  // alignNode/reattachMtm at the default weights 5/3/3/4 — while the native lists `sample_cmixture` in
+  // BOTH `fixed_topology` and `fixed_alignment` and zeroes all four.
+  //
+  // The widening is APPROVED but needs the profile-mixture proposal-emission seam ported, which is NOT
+  // in this batch.  Measured shape of the remaining work (per-move isolation vs TS, 20 iters): the engine
+  // does not crash when widened; treeScale+branchSlide and **alignBranch** are already IDENTICAL under a
+  // profile mixture; alignNode / alignSubtree (the triad / SampleMidpoint emission) and reattachMtm (the
+  // carried-CLV edge peel) are the three that diverge, and they need per-class `(Q_c, π_c)` via
+  // `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`.  Removing the native narrowing BEFORE that port would
+  // turn a silently-narrowed run into a silently-WRONG one.
+  { name: '--sample-cmixture', model: LG_C10, input: 'prot', expect: 'known-divergence',
     flags: ['--sample-cmixture', '--weight-cmixture-weights', '1', '--weight-cmixture-profiles', '1'] },
   // Owners TS DOES zero (FIXED_ALIGNMENT_DISABLED_MOVES): the native must zero identically, so default
   // weights are already a true parity case.  `--sample-site-omega` is covered in native-cli-owner-caps
@@ -103,7 +117,12 @@ const ready = fs.existsSync(NATIVE) && [LG, LG_C10, ECM].every((f) => fs.existsS
     });
 
     for (const c of CASES) {
-      const label = `${c.name} @ DEFAULT weights: ${c.expect === 'parity' ? 'native == TS byte-for-byte' : 'both tiers refuse (named)'}`;
+      const outcome = {
+        parity: 'native == TS byte-for-byte',
+        refuse: 'both tiers refuse (named)',
+        'known-divergence': 'PINNED KNOWN DIVERGENCE — native narrows what TS runs (flip to parity when the seam lands)',
+      }[c.expect];
+      const label = `${c.name} @ DEFAULT weights: ${outcome}`;
       test(label, () => {
         const tag = c.name.replace(/[^a-z0-9]+/gi, '-');
         const nOut = path.join(dir, `${tag}-n.sto`);
@@ -119,6 +138,22 @@ const ready = fs.existsSync(NATIVE) && [LG, LG_C10, ECM].every((f) => fs.existsS
           expect(n.stderr).toContain(c.nativeMsg!);
           const t = runTS(base(tOut));
           expect(t.status).not.toBe(0);                  // TS cannot complete it either
+          return;
+        }
+
+        if (c.expect === 'known-divergence') {
+          const t2 = runTS(base(tOut));
+          expect(n.status).toBe(0);
+          expect(t2.status).toBe(0);
+          expect(n.stderr).not.toContain('panicked at');
+          const a = fs.readFileSync(nOut, 'utf-8');
+          const b = fs.readFileSync(tOut, 'utf-8');
+          expect(a).toContain('# STOCKHOLM');
+          expect(b).toContain('# STOCKHOLM');
+          // ★ Asserting INEQUALITY on purpose: when the profile-mixture proposal seam lands this fails,
+          // which is the prompt to flip this case to 'parity' and remove `sample_cmixture` from the
+          // native `fixed_topology` / `fixed_alignment` lists.
+          expect(a).not.toBe(b);
           return;
         }
 
