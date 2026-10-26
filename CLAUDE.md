@@ -85,7 +85,15 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-10-26)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 345 suites, ~5 min; the native-CLI closeout added ~6 `native-cli-*.test.ts` suites on top of the origin/main merge; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **425 suites / ~4633 tests**, measured 2026-10-26 as three
+separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
+native-cli suites both time out under full jest parallelism — the CO-10 lesson):
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **362 passed / 2 skipped of 364 suites, 3184 passed /
+7 skipped of 3191 tests, ~4.5 min** (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
+`_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed);
+**(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
+**(3)** `npx jest native-cli- --runInBand` — **60 suites / 430 tests**.
+`ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
