@@ -24,15 +24,10 @@ pub(crate) fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &Obs
     let msa = build_msa(h, root, &dir, &post);
     let class_q = rs.class_qs();
     let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &rs.frequencies, &rs.weights, table);
-    let aug = rs.c() * rs.a;
-    let n_nodes = params.n_nodes;
-    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, aug);
-    let mut total = 0.0f64;
-    for col in &msa {
-        let (column_nodes, leaf_residues, sroot) = column_peel_inputs(h, col, root, &dir);
-        total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
-    }
-    total
+    // Cluster C: this WAS a verbatim copy of `log_sub_history_mixture`'s per-column loop; both now share
+    // `peel_columns_sum`.  (The `aug` assert records the invariant the old local `aug` encoded.)
+    debug_assert_eq!(params.alphabet_size, rs.c() * rs.a);
+    peel_columns_sum(h, root, &dir, &msa, &params, &branch)
 }
 
 /// C-mixture prior — port of `cMixtureBlockGibbsPrior.logProb`: `logDir(w;α_w) + Σ_c logDir(π^(c);a_π) + Σ_e
