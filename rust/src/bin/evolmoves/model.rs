@@ -69,6 +69,20 @@ pub(crate) fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f
                     let (a, q, pi, l, m, r) = evolmoves::io::load_model_dense_json(&text)?;
                     return Ok((a, q, pi, Some((l, m, r))));
                 }
+                // A CODON model FILE (ARRAY alphabet, e.g. ecm-rest.json): `subrate` + `rootprob`, no
+                // `mixture`.  TS `build-run.ts loadModel` treats it EXACTLY like the dense single-char path —
+                // the FULL rate matrix (subrate off-diagonals + setNegativeDiagonal + the #163 unit-rate
+                // rescale) AND the model's OWN TKF92 indel rates (insrate 0.01 / delrate→0.011 via the λ≥μ
+                // guard / insextprob 0.66 for ecm-rest).  `load_codon_model_file` builds that full Q (reusing
+                // load_model_dense_json) + validates the STANDARD_CODON_ORDER (load-bearing for the codon
+                // factor-override codon_freqs order), and `read_model_indel_fields` parses the SAME indel rates
+                // loadModel reads.  The old path returned a DUMMY zero Q + None indel, so the align-proposal
+                // BASE generator (scorer_q) was exp(0)=I and the chain ran the modelless default λ/μ/r — BOTH
+                // diverging from the TS CLI (the native-vs-TS codon reattachMtm/branch-length bit-identity bug).
+                if v.get("mixture").is_none() && (v.get("subrate").is_some() || v.get("submat").is_some()) {
+                    let (a, q, pi) = load_codon_model_file(name)?;
+                    return Ok((a, q, pi, Some(read_model_indel_fields(&v))));
+                }
                 // A C-MIXTURE model file (has a `mixture` array) ALSO carries its own TKF92 indel rates
                 // (`insrate`/`delrate`/`insextprob`/`delextprob`) — TS `build-run.ts loadModel` reads them for
                 // EVERY model file, including profile mixtures.  Mirror that EXACTLY (λ=insrate??0.01,
@@ -368,7 +382,6 @@ pub(crate) fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>
     #[derive(serde::Deserialize)]
     struct CodonModelJson {
         alphabet: Vec<String>,
-        rootprob: std::collections::HashMap<String, f64>,
     }
     let text = fs::read_to_string(path).map_err(|e| format!("read model {path}: {e}"))?;
     let m: CodonModelJson = serde_json::from_str(&text).map_err(|e| format!("parse model {path}: {e}"))?;
@@ -384,13 +397,21 @@ pub(crate) fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>
             ));
         }
     }
-    let freqs: Vec<f64> = m
-        .alphabet
-        .iter()
-        .map(|c| m.rootprob.get(c).copied().ok_or_else(|| format!("codon model {path}: rootprob missing codon {c}")))
-        .collect::<Result<_, _>>()?;
-    let a = std_order.len();
-    Ok((m.alphabet, vec![0.0f64; a * a], freqs))
+    // Build the FULL codon rate matrix Q from the model's `subrate` (+ setNegativeDiagonal + the #163
+    // unit-rate rescale), BYTE-IDENTICAL to the TS CLI's `loadModel` → `denseRateMatrixFromJSON` + #163
+    // (ts/evolbrew/build-run.ts:217-241).  `load_model_dense_json` IS that exact port (subrate off-diagonals,
+    // negative diagonal, mean-rate rescale) and already handles the array (codon) alphabet, so reuse it.
+    // The Q is the ALIGN-PROPOSAL BASE generator (`scorer_q` = `params.sub`) for a codon factor-override
+    // (GY94/MutSel/site-ω/…): the WEIGHT rebuilds its own Q from ω/κ/freqs, but the realign proposal emission
+    // scores under this base model ([[align-proposal-base-vs-current-sub]]).  The old `vec![0.0; a*a]` dummy
+    // made that proposal score under exp(0)=I (identity emission) ⇒ native's realign moves diverged from TS
+    // (the native-vs-TS reattachMtm bit-identity bug).  pi (= rootprob in alphabet order) is unchanged, so the
+    // resident GY94/MutSel build + weight are byte-identical; only the proposal base is corrected.  This fn
+    // returns ONLY (alphabet, q, pi) — the indel rates `load_model_dense_json` also parses are DISCARDED here;
+    // the caller owns indel: `resolve_model_with_rates`'s codon branch pairs this with `read_model_indel_fields`
+    // (⇒ the model's λ/μ/r), while the plain `model_spec` fallback leaves indel to its own default.
+    let (alphabet, q, pi, _l, _mu, _r) = evolmoves::io::load_model_dense_json(&text)?;
+    Ok((alphabet, q, pi))
 }
 
 /// Port of `mutsel.ts nucFreqsFromCodonEqm`: marginalize the 61 codon eqm freqs (STANDARD_CODON_ORDER) to

@@ -124,6 +124,20 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   remarkably complete (11 families straight==resume byte-identical). DEFERRED-BY-NAME tail: owner/Mode-2/trait
   resume+replica rungs, CAT-topology (tkfdpTopology) move, periodic snapshot write, TS-exact manifestDigest,
   CAT data-informed profile move (#146). dynfield (cap>2) is OMITTED from the port by directive — NOT a gap.
+- **★ Native codon-model loader fix (2026-10-26) — `-m <codon.json>` (ecm-rest) × a sub factor-override
+  (`--sample-gy-omega`/`--sample-mutsel`/`--sample-site-omega`/…) is now byte-identical native vs TS CLI.**
+  `model.rs load_codon_model_file` returned a DUMMY ZERO rate matrix (+ `resolve_model_with_rates` returned
+  `indel=None`), so the native binary ran the align-PROPOSAL base generator (`scorer_q`) as `exp(0)=I` and the
+  modelless default λ/μ/r — while the TS CLI `loadModel` builds the FULL ECM Q (`subrate`+#163 unit-rate rescale)
+  + the model's own indel. For a factor-override the realign PROPOSAL scores under the BASE `params.sub`
+  ([[align-proposal-base-vs-current-sub]]), NOT the sampled GY94/MutSel (which only drives the WEIGHT), so the
+  zero-Q diverged every realigning regraft (reattachMtm/SPRA/alignBranch…) ⇒ a different chain. FIX:
+  `load_codon_model_file` builds the full Q via `load_model_dense_json` (the #163 port, already codon-alphabet-
+  aware; STANDARD_CODON_ORDER check kept) + `resolve_model_with_rates` routes a codon file through it returning
+  the model indel. Resident GY94/MutSel + WEIGHT byte-UNCHANGED (pi=rootprob); only the proposal base + indel
+  corrected. Gate: a GY94×reattachMtm-K=4 codon case in `native-cli-trajectory-hash.test.ts` (matched by
+  `loadModel` on both tiers ⇒ native==wasm by construction). Not a #132 compile bug — a native config-construction
+  divergence (the part-(a) pivot). [[rust-port-native-cli-faithfulness]] divergence #4.
 
 ### Rust-port P0 ("close the kernel gaps") — P0.1 + P0.3 SHIPPED, P0.2 measured-skip (2026-09-24)
 - Plan `doc/plans/rust-port.md` §5; outcome `doc/findings/rust-port-p0-2026-09-24.md`. Rust stays the production
