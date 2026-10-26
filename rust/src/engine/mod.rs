@@ -28,6 +28,7 @@
 //! | `topology/` | attachment policies, regraft weight, carried-CLV scorer, topology moves |
 //! | `basic_moves`, `surgery`, `coord_keys` | branch-length moves, history surgery, per-column keys |
 //! | `adapt` | move-weight adaptation + X5 config |
+//! | `move_classes` | the declarative substitution-owner capability table (`OWNER_CAPS`) |
 //! | `state` | `EngineState` + the `step`/`run_move` dispatch |
 //! | `run` | `run_mcmc_native`, `engine_move_chain`, trajectory hash |
 //! | `postproc`, `readouts` | posterior-predictive, Rate4Site, model-finder guide, ancestral sampling |
@@ -79,6 +80,7 @@ mod basic_moves;
 mod target;
 mod trait_ctmc;
 mod adapt;
+mod move_classes;
 mod state;
 mod run;
 
@@ -99,6 +101,7 @@ pub use self::basic_moves::*;
 pub use self::target::*;
 pub(crate) use self::trait_ctmc::*;
 pub(crate) use self::adapt::*;
+pub(crate) use self::move_classes::*;
 pub use self::state::*;
 pub use self::run::*;
 

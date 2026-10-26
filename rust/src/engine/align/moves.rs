@@ -270,9 +270,31 @@ pub(crate) struct MoveCtx<'a, 'b> {
     pub(crate) owner_prior_const: f64,
     pub(crate) beta_power: f64,
     pub(crate) trait_ref: Option<&'a TraitModel>,
+    /// Cluster A — the resident substitution OWNERS, so every move's TARGET re-score dispatches through
+    /// ONE place ([`MoveCtx::sub_factor`]) instead of a hardcoded `SubFactor::Folded` literal.
+    ///
+    /// DELIBERATELY NARROWED vs the engine's full [`SubOwnerRef`]: `cat`, `branch_site_omega` and
+    /// `tkfdp` are forced `None` when the ctx is built (`engine/state.rs` run_move).  `cat` and
+    /// `branch_site_omega` are passed to the realign arms as `&mut` (they divert to a bespoke
+    /// `*_realign_fold`, whose base factor is the DECOUPLED base by design), and `tkfdp` declares no
+    /// move restrictions at all, so routing it here would change which factor a `--sample-tkfdp`
+    /// realign scores.  Every owner that IS carried refuses the moves whose `cur_ll` refresh reads this
+    /// (see `engine/move_classes.rs` `OWNER_CAPS`), so `sub_factor()` returns `Folded` there — which is
+    /// why this is byte-neutral.
+    pub(crate) sub_owner: SubOwnerRef<'a>,
     /// T2.2 `--final-target`: the TARGET subst generator (`q`/`pi`) was swapped vs the proposal (`scorer_q`);
     /// gates OFF the carried-CLV reattach-weight fast path so the weight uses the exact peel (TS finalTarget).
     pub(crate) final_target: bool,
+}
+
+impl<'a> MoveCtx<'a, '_> {
+    /// The ACTIVE substitution factor for this move's TARGET re-score — `SubFactor::Folded { q, pi, mix }`
+    /// unless a carried per-column/per-branch owner is resident (see [`MoveCtx::sub_owner`]).  Replaces the
+    /// hardcoded `SubFactor::Folded { q, pi, mix: sub.mix }` literals at the topology/align `cur_ll` sites.
+    #[inline]
+    pub(crate) fn sub_factor(&self) -> SubFactor<'a> {
+        self.sub_owner.sub_factor(self.q, self.pi, self.sub.mix)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -310,14 +332,13 @@ pub(crate) fn align_branch_move(
     // so it never flips a decision, but scoring the proposal at the current ω instead of the base left a
     // ~1e-14 imperfect-cancellation residual in the logHR (GY94 codon fast-path parity).
     ctx: &MoveCtx,
-    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
 ) -> (u8, f64, bool) {
     // alignBranch changes ONLY one branch's pairwise alignment — never a branch length — so its prior delta
     // (`realign_prior_delta`) is provably EXACTLY 0.0; the fold is kept for a uniform realign-move signature
     // + faithfulness (a bit-identical no-op).  `scorer_q`/`scorer_pi` (= prop_q/pi) = the INPUT params.sub
     // (base ω/GTR) scoring the align PROPOSAL density; `q`/`pi` = resident, scoring the TARGET.  Equal for
     // non-sampled / +Γ chains; `prop_table` = the BASE-A proposal-peel table (== `table` off RASER).  cur_ll = LIKELIHOOD.
-    let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, table, prop_table, indel_factor, band_width, trait_ref, .. } = *ctx;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: the shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
@@ -333,11 +354,10 @@ pub(crate) fn align_branch_move(
         align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
             scorer_q, scorer_pi, sub.mix, prop_table, lambda, mu, r_frag, band_width, child);
     // CO-2: branch-ω scores the TARGET via the per-branch SubFactor::BranchOmega (q==scorer_q==base here, so
-    // the PROPOSAL already used the base; only the target is per-branch).  None ⇒ the plain Folded base fold.
-    let new_ll = match branch_omega {
-        Some(bo_rs) => engine_likelihood(&h_prime, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
-        None => engine_likelihood(&h_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
-    };
+    // the PROPOSAL already used the base; only the target is per-branch); no owner ⇒ the plain Folded base
+    // fold.  Cluster A: both arms are `ctx.sub_factor()` — branch-ω is the only owner the align guards let
+    // reach here, so this is exactly the match it replaced.
+    let new_ll = engine_likelihood(&h_prime, &ctx.sub_factor(), indel_factor, table, trait_ref);
     // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
     // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
     // i.e. `(log_h2 − log_h1) + (((log_rev − log_fwd) + new_ll) − cur_ll)`.  All summands are already
@@ -796,7 +816,6 @@ pub(crate) fn align_node_move(
     // score the align PROPOSAL density — see the note on `align_branch_move`.  Equal (byte-identical) for
     // non-sampled / +Γ chains; distinct for a sampled substitution model (GY94 ω / GTR).
     ctx: &MoveCtx,
-    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     // §A2 INC-1b: Some ⇒ a CAT chain — divert the fold to `cat_realign_fold` (the moving-alignment born-only
     // column repair) at the fold point.  None ⇒ the ordinary base fold runs ⇒ byte-identical.
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
@@ -882,10 +901,8 @@ pub(crate) fn align_node_move(
         (make_branch_key(cn, m), _phi_mc_new),
     ];
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag, sub.mix.t_indel);
-    let new_ll = match branch_omega { // CO-2: per-branch ω TARGET (None ⇒ plain Folded base fold)
-        Some(bo_rs) => engine_likelihood(&h_mx, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
-        None => engine_likelihood(&h_mx, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
-    };
+    // Cluster A: the ACTIVE factor (CO-2 per-branch ω when resident, else the Folded base fold).
+    let new_ll = engine_likelihood(&h_mx, &ctx.sub_factor(), indel_factor, table, trait_ref);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio,
     // the DEG+STD rewind Hastings; underflow guard = the same three-density finiteness check).
@@ -1138,7 +1155,6 @@ pub(crate) fn align_subtree_move(
     // folds the full `priorLogProb(h')−priorLogProb(h)` TS's buildAlignProposal adds (no-op without a prior).
     ctx: &MoveCtx,
     local_envelope: bool, // §X3 --local-envelope (false ⇒ no draw, no box ⇒ byte-identical to §X2)
-    branch_omega: Option<&BranchOmegaResident>, // CO-2: Some ⇒ per-branch ω TARGET (base-q PROPOSAL)
     // §A2 INC-1b: Some ⇒ a CAT chain — divert to `cat_realign_fold`.  None ⇒ base fold ⇒ byte-identical.
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
@@ -1215,10 +1231,8 @@ pub(crate) fn align_subtree_move(
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag, sub.mix.t_indel);
-    let new_ll = match branch_omega { // CO-2: per-branch ω TARGET (None ⇒ plain Folded base fold)
-        Some(bo_rs) => engine_likelihood(&history_prime, &SubFactor::BranchOmega(bo_rs), indel_factor, table, trait_ref),
-        None => engine_likelihood(&history_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref),
-    };
+    // Cluster A: the ACTIVE factor (CO-2 per-branch ω when resident, else the Folded base fold).
+    let new_ll = engine_likelihood(&history_prime, &ctx.sub_factor(), indel_factor, table, trait_ref);
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio).
     // CAT + local-envelope is DEFERRED-BY-NAME (the §X3 env-coord Hastings is not folded into cat_realign_fold);
     // the CAT CLI default + the §A2-CAT-NS gate use the full envelope.

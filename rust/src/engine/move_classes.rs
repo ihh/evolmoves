@@ -1,0 +1,617 @@
+//! Cluster B — the DECLARATIVE substitution-owner capability table.
+//!
+//! Every `--sample-<owner>` plugin that OWNS the substitution factor (and the two that own BOTH factors)
+//! restricts which MCMC moves the engine will dispatch: a column-keyed latent `z` forbids re-aligning
+//! moves, a topology-keyed foreground set forbids topology moves, an owner that folds its own mixture
+//! forbids a composed `+Γ`/`+I` rate mixture, and an indel owner forbids the base indel machinery.
+//!
+//! Those restrictions used to live as ~48 hand-rolled `assert!`s in `EngineState::new` — twelve near-
+//! verbatim copies of the same align/topology weight conjunction, twelve copies of the
+//! `let m2_dated_topo = …` derivation, and thirteen copies of `assert!(sub.mix.is_trivial())`.  Copies
+//! drift: the asymmetries the copies accumulated (which owner checks `batchReattach`, which checks
+//! `sliceBranch`) were invisible.  So the capability set is now PURE DATA — one [`OwnerCaps`] row per
+//! owner in [`OWNER_CAPS`] — and the check is a pure function keyed by the row's tag
+//! ([`check_owner_caps`]), the engine's `match`-on-tag / `SubFactor` / `TreePriorKind` idiom (NO stored
+//! closures — repo HARD RULE).  `rust/src/engine/adapt.rs:adapt_move_class` is the precedent.
+//!
+//! **The table is a FAITHFUL TRANSCRIPTION of the asserts it replaced, not a tidied-up version.**  A
+//! `true` means "this owner does not constrain that weight" — which is sometimes "wired + validated"
+//! and sometimes "never checked" (a latent gap).  The asymmetries are called out per row.  Changing a
+//! flag here changes which configurations the engine refuses, so each flip needs its own gate.
+//!
+//! Single source of truth: the OWNERSHIP booleans (`owns_substitution` / `owns_indel`) are cross-checked
+//! against the embedded TS plugin registry (`crate::cli::plugin_descriptors`) by `owner_caps_match_plugin_registry`
+//! below, so a TS-side ownership change cannot silently diverge from this table.  The MOVE-capability
+//! flags cannot come from the registry yet: only `electric-monk` declares `disablesMoves` in TS; the
+//! seven owners here hand-roll their disables in `ts/run-analysis.ts` (adding `disablesMoves` to those
+//! descriptors is a separate TS-side change).
+
+/// Which re-aligning moves an owner permits.  `false` ⇒ the engine refuses a nonzero weight (loud).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AlignSet {
+    pub(crate) branch: bool,
+    pub(crate) node: bool,
+    pub(crate) subtree: bool,
+}
+
+impl AlignSet {
+    pub(crate) const NONE: AlignSet = AlignSet { branch: false, node: false, subtree: false };
+    pub(crate) const ALL: AlignSet = AlignSet { branch: true, node: true, subtree: true };
+}
+
+/// Which topology-changing moves an owner permits.  `false` ⇒ the engine refuses a nonzero weight.
+/// `dated` covers the Mode-2 dated movers (`timeValidSlide` / `timeValidSlideMtm`) as one bit — the
+/// `let m2_dated_topo = mode2.map_or(false, |m| m.w_time_valid_slide > 0 || m.w_time_valid_slide_mtm > 0)`
+/// derivation that was copied verbatim twelve times.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TopoSet {
+    pub(crate) prune_graft: bool,
+    pub(crate) prune_graft_align: bool,
+    pub(crate) slide_node: bool,
+    pub(crate) slide_node_align: bool,
+    pub(crate) reattach_mtm: bool,
+    pub(crate) nni: bool,
+    pub(crate) nnia: bool,
+    /// batchReattach (BMTR).  NOTE the asymmetry this table makes visible: only the RASER row actually
+    /// checks it; every other column-keyed owner leaves it UNCHECKED (`true`) even though its z-map is
+    /// just as topology-fragile.  Transcribed as-is — closing that gap is a behaviour change needing
+    /// its own refusal gate.
+    pub(crate) batch_reattach: bool,
+    /// Mode-2 dated topology (`timeValidSlide` / `timeValidSlideMtm`).
+    pub(crate) dated: bool,
+}
+
+impl TopoSet {
+    /// Every Mode-1 + dated topology mover refused; batchReattach UNCHECKED (the historical asymmetry).
+    pub(crate) const NONE: TopoSet = TopoSet {
+        prune_graft: false,
+        prune_graft_align: false,
+        slide_node: false,
+        slide_node_align: false,
+        reattach_mtm: false,
+        nni: false,
+        nnia: false,
+        batch_reattach: true,
+        dated: false,
+    };
+    /// No topology restriction at all (the `gy94` row: its only guard is the trivial-mixture backstop).
+    pub(crate) const ALL: TopoSet = TopoSet {
+        prune_graft: true,
+        prune_graft_align: true,
+        slide_node: true,
+        slide_node_align: true,
+        reattach_mtm: true,
+        nni: true,
+        nnia: true,
+        batch_reattach: true,
+        dated: true,
+    };
+}
+
+/// The move weights an owner's capability row is checked against — plain data gathered from the
+/// `EngineState::new` arguments + the `x5` config + the Mode-2 state, so [`check_owner_caps`] needs no
+/// access to the engine.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct MoveWeights {
+    pub(crate) align_branch: f64,
+    pub(crate) align_node: f64,
+    pub(crate) align_subtree: f64,
+    pub(crate) prune_graft: f64,
+    pub(crate) prune_graft_align: f64,
+    pub(crate) slide_node: f64,
+    pub(crate) slide_node_align: f64,
+    pub(crate) reattach_mtm: f64,
+    pub(crate) nni: f64,
+    pub(crate) nnia: f64,
+    pub(crate) batch_reattach: f64,
+    /// `true` iff Mode-2 is active AND a dated topology mover carries weight.
+    pub(crate) dated_topo: bool,
+}
+
+/// One owner's declared capabilities.  `tag` keys the dispatch (see [`owner_active`]); `flag` is the CLI
+/// flag that turns the owner on (documentation + the drift guard's registry lookup).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OwnerCaps {
+    pub(crate) tag: &'static str,
+    /// The CLI flag that activates the owner.  DECLARATIVE documentation (the row is a descriptor, not
+    /// a dispatcher) — read by the tests, not by the engine, hence the allow.
+    #[allow(dead_code)]
+    pub(crate) flag: &'static str,
+    /// The TS plugin-registry descriptor name — the key the `plugin_descriptors.json` drift guard uses.
+    /// DECLARATIVE (read by the guard test, not the engine), hence the allow.
+    #[allow(dead_code)]
+    pub(crate) plugin: &'static str,
+    pub(crate) allows_align: AlignSet,
+    pub(crate) allows_topology: TopoSet,
+    /// The owner folds its own mixture ⇒ a composed `+Γ`/`+I` rate mixture would double-count.
+    pub(crate) needs_trivial_mix: bool,
+    /// The owner also owns the indel factor ⇒ `--electric-monk` / `--mixfrag` / `--sample-indel` refused.
+    pub(crate) owns_indel: bool,
+    /// The owner owns the substitution factor (drives the mutual-exclusion census).
+    pub(crate) owns_substitution: bool,
+    /// Mode-2 (dated time-tree) at all — not just dated topology.
+    pub(crate) allows_mode2: bool,
+    /// `sliceBranch` (§X5b): its peel is single-class + FOLDED-generator, so a factor-override owner
+    /// diverges.  NOTE `summed-out` is `true` here only because the pre-existing conjunction omitted it
+    /// (every other override owner is listed) — transcribed as-is, a named latent gap.
+    pub(crate) allows_slice_branch: bool,
+    /// The align/topology refusal message (verbatim from the assert this row replaced).
+    pub(crate) msg: &'static str,
+    /// The `sub.mix.is_trivial()` refusal message.
+    pub(crate) mix_msg: &'static str,
+    /// The indel-ownership refusal message (`owns_indel` rows only).
+    pub(crate) indel_msg: &'static str,
+    /// The Mode-2 refusal message (`!allows_mode2` rows only).
+    pub(crate) mode2_msg: &'static str,
+}
+
+const NO_MSG: &str = "";
+
+/// The fourteen substitution/both-factor owners the engine can host, in the ORDER their asserts used to
+/// run in `EngineState::new` (`summed-out` can be co-active with a substitution owner, so the order is
+/// observable: it decides which message a doubly-invalid config reports).
+pub(crate) const OWNER_CAPS: [OwnerCaps; 14] = [
+    // RASER per-site ν — FIXED-alignment (column-keyed z) ⇒ align + topology refused.
+    OwnerCaps {
+        tag: "site-nu",
+        flag: "--sample-raser-persite",
+        plugin: "raser-persite",
+        allows_align: AlignSet::NONE,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: RASER per-site ν is FIXED-alignment (column-keyed z-map) — align/topology moves not wired. Use treeScale/branchSlide + siteNu.reassignGibbs/weightGibbs.",
+        mix_msg: "engine: RASER per-site ν owns the substitution factor — sub.mix must be trivial (the m rate classes are the compound rate-class axis, not a folded +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // branch-site-ω WITH --branch-site-omega-moving (§A2 INC-3): alignBranch + alignNode live (the
+    // born-only Cat(w) re-seat); alignSubtree stays refused (gapped-codon rewind crash) and topology
+    // always refused (it re-keys the topology-keyed fg_set).
+    OwnerCaps {
+        tag: "branch-site-omega-moving",
+        flag: "--branch-site-omega-moving",
+        plugin: "branch-site-omega",
+        allows_align: AlignSet { branch: true, node: true, subtree: false },
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: branch-site-ω moving-align supports alignBranch + alignNode only; alignSubtree (gapped-codon rewind) + topology (re-keys the topology-keyed fg_set) are not wired — deferred-by-name (rust-port-branch-site-omega.md).",
+        mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // branch-site-ω WITHOUT --branch-site-omega-moving: column-keyed z + topology-keyed fg_set ⇒ both
+    // align and topology refused.
+    OwnerCaps {
+        tag: "branch-site-omega",
+        flag: "--branch-site-omega",
+        plugin: "branch-site-omega",
+        allows_align: AlignSet::NONE,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: branch-site-ω × align/topology moves not wired without --branch-site-omega-moving (column-keyed z + topology-keyed fg_set) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides.",
+        mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // branch-ω (CO-2): κ is BRANCH-keyed, not column-keyed, so TS keeps ALIGNMENT moves on; only the
+    // topology-keyed foreground set forces topology off.
+    OwnerCaps {
+        tag: "branch-omega",
+        flag: "--branch-omega",
+        plugin: "branch-omega",
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: branch-ω × topology moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) not wired — they re-key the topology-keyed foreground set — deferred-by-name (rust-port-branch-omega.md). align moves + treeScale/branchSlide + the ω-class slides ARE supported.",
+        mix_msg: "engine: branch-ω owns the substitution factor — sub.mix must be trivial (the classes are per-branch ω's, not +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // codon-site-ω — FIXED-alignment (column-keyed z) ⇒ align + topology refused.
+    OwnerCaps {
+        tag: "site-omega",
+        flag: "--sample-site-omega",
+        plugin: "codon-site-omega",
+        allows_align: AlignSet::NONE,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: codon-site-ω is FIXED-alignment — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteOmega.reassignGibbs/weightGibbs.",
+        mix_msg: "engine: codon-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the per-column ω-grid, not +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // RASER (global ν/α) — no column-keyed latent, so align AND the Mode-1 topology movers are wired
+    // (CO-2 / T2.6).  Only batchReattach (the BMTR K-trial dual obs-table) + Mode-2 dated topology stay
+    // deferred.  This is the ONLY row that constrains batchReattach.
+    OwnerCaps {
+        tag: "raser",
+        flag: "--sample-raser",
+        plugin: "raser",
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet {
+            prune_graft: true,
+            prune_graft_align: true,
+            slide_node: true,
+            slide_node_align: true,
+            reattach_mtm: true,
+            nni: true,
+            nnia: true,
+            batch_reattach: false,
+            dated: false,
+        },
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: RASER × {batchReattach, Mode-2 dated-topology} not yet wired (the BMTR K-trial dual obs-table + the dated-mover owner-const fold) — deferred-by-name. reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported.",
+        mix_msg: "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // MutSel (T2.9) — align + the K=1 Mode-1 topology movers + reattachMtm/batchReattach wired;
+    // slideNode / slideNodeAlign + Mode-2 dated topology deferred.
+    OwnerCaps {
+        tag: "mutsel",
+        flag: "--sample-mutsel",
+        plugin: "mutsel",
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet {
+            prune_graft: true,
+            prune_graft_align: true,
+            slide_node: false,
+            slide_node_align: false,
+            reattach_mtm: true,
+            nni: true,
+            nnia: true,
+            batch_reattach: true,
+            dated: false,
+        },
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: MutSel × {slideNode, slideNodeAlign} (not yet wired — see rust-port-ts-retirement.md T2.9; slideNode has never been exercised at A=61 in any tier) + Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm, the dated-mover Class-E owner-prior fold) are not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation).",
+        mix_msg: "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // MutSel-sites — FIXED-alignment (column-keyed z) ⇒ align + topology refused.
+    OwnerCaps {
+        tag: "mutsel-sites",
+        flag: "--sample-mutsel-sites",
+        plugin: "mutsel-sites",
+        allows_align: AlignSet::NONE,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: MutSel-sites is FIXED-alignment (per-column z-map) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteMutsel.reassignGibbs/weightGibbs/fitnessSlide.",
+        mix_msg: "engine: MutSel-sites owns the substitution factor — sub.mix must be trivial (the mixture is the per-column fitness-profile classes, not +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // CAT (§A2 INC-1/1b) — the moving-alignment born-only column repair wires ALL THREE realign moves;
+    // the topology movers would re-key the z-map across a tree change ⇒ refused.
+    OwnerCaps {
+        tag: "cat",
+        flag: "--sample-cat",
+        plugin: "cat",
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: CAT TOPOLOGY moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) are not yet wired (deferred-by-name). alignBranch/alignNode/alignSubtree ARE wired via the moving-alignment column repair. Use treeScale/branchSlide/alignBranch/alignNode/alignSubtree + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide).",
+        mix_msg: "engine: CAT owns the substitution factor — sub.mix must be trivial (the mixture is the per-column DP profile classes, not +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // Within-locus partitions — FIXED-alignment (labels are column-keyed, build_msa order).
+    OwnerCaps {
+        tag: "partition",
+        flag: "--partition",
+        plugin: "partition-rate",
+        allows_align: AlignSet::NONE,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: partitions are FIXED-alignment (per-column labels) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + partition.rateSlide (+ unlinked-gtr freq/exch slides).",
+        mix_msg: "engine: partitions own the substitution factor — sub.mix must be trivial (the per-column dispatch is the model, not a folded +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // C-mixture — marginalised profile mixture; its align/topology proposal emission would need the
+    // profile-mixture-aware proposal seam (the +Γ RATE-mixture seam does not cover it).
+    OwnerCaps {
+        tag: "cmixture",
+        flag: "--sample-cmixture",
+        plugin: "c-mixture",
+        allows_align: AlignSet::NONE,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: C-mixture × align/topology moves not yet wired (the profile-mixture proposal-emission seam) — deferred-by-name. Use treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs.",
+        mix_msg: "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+    // MixDom — owns BOTH factors (the withIndelOrdering seam) and ALLOWS all three realign moves
+    // (§A2 INC-2 wires the ψ reconcile for each).  FIXED-TOPOLOGY v1.
+    OwnerCaps {
+        tag: "mixdom",
+        flag: "--mixdom",
+        plugin: "mixdom",
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: true,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering.",
+        mix_msg: "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).",
+        indel_msg: "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).",
+        mode2_msg: NO_MSG,
+    },
+    // CO-3 summed-out-MSA (withAncestralSeqs) — owns BOTH factors; align wired via the anc-reconcile
+    // fold, topology refused v1.  `allows_slice_branch: true` records the pre-existing omission.
+    OwnerCaps {
+        tag: "summed-out",
+        flag: "--summed-out-msa",
+        plugin: "summed-out",
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: true,
+        owns_substitution: false,
+        allows_mode2: true,
+        allows_slice_branch: true,
+        msg: "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral.",
+        mix_msg: "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).",
+        indel_msg: "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.",
+        mode2_msg: NO_MSG,
+    },
+    // GY94 (#90B) — no move restriction at all; its sole guard is the unreachable trivial-mixture
+    // BACKSTOP (the CLI refuses `--sample-gy-omega --gamma/--invariable` upfront).
+    OwnerCaps {
+        tag: "gy94",
+        flag: "--sample-gy-omega",
+        plugin: "goldman-yang",
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet::ALL,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: NO_MSG,
+        mix_msg: "engine: GY94 owns the substitution factor — sub.mix must be trivial (the CLI refuses --sample-gy-omega × +Γ/+I; a folded mixture would double-score the GY94 Q)",
+        indel_msg: NO_MSG,
+        mode2_msg: NO_MSG,
+    },
+];
+
+/// Which owners are resident, as plain data (no engine access) — the input to [`owner_active`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct OwnerPresence {
+    pub(crate) site_nu: bool,
+    /// `Some(true)` ⇒ `--branch-site-omega-moving`, `Some(false)` ⇒ fixed, `None` ⇒ absent.
+    pub(crate) branch_site_omega_moving: Option<bool>,
+    pub(crate) branch_omega: bool,
+    pub(crate) site_omega: bool,
+    pub(crate) raser: bool,
+    pub(crate) mutsel: bool,
+    pub(crate) mutsel_sites: bool,
+    pub(crate) cat: bool,
+    pub(crate) partition: bool,
+    pub(crate) cmixture: bool,
+    pub(crate) mixdom: bool,
+    pub(crate) summed_out: bool,
+    pub(crate) gy94: bool,
+}
+
+/// Is the owner named by `tag` resident?  Pure tag dispatch (the `SubFactor` / `TreePriorKind` idiom).
+pub(crate) fn owner_active(tag: &str, p: &OwnerPresence) -> bool {
+    match tag {
+        "site-nu" => p.site_nu,
+        "branch-site-omega-moving" => p.branch_site_omega_moving == Some(true),
+        "branch-site-omega" => p.branch_site_omega_moving == Some(false),
+        "branch-omega" => p.branch_omega,
+        "site-omega" => p.site_omega,
+        "raser" => p.raser,
+        "mutsel" => p.mutsel,
+        "mutsel-sites" => p.mutsel_sites,
+        "cat" => p.cat,
+        "partition" => p.partition,
+        "cmixture" => p.cmixture,
+        "mixdom" => p.mixdom,
+        "summed-out" => p.summed_out,
+        "gy94" => p.gy94,
+        t => panic!("engine: unknown OwnerCaps tag '{t}'"),
+    }
+}
+
+/// Check one owner's declared move capabilities against the configured weights.  `Err(msg)` carries the
+/// row's refusal message — the SAME text the hand-rolled `assert!` produced, so the refusal tests that
+/// pin on stderr are unaffected.  A row that allows everything can never fail.
+pub(crate) fn check_owner_caps(caps: &OwnerCaps, w: &MoveWeights) -> Result<(), &'static str> {
+    let a = &caps.allows_align;
+    let t = &caps.allows_topology;
+    let bad = (!a.branch && w.align_branch != 0.0)
+        || (!a.node && w.align_node != 0.0)
+        || (!a.subtree && w.align_subtree != 0.0)
+        || (!t.prune_graft && w.prune_graft != 0.0)
+        || (!t.prune_graft_align && w.prune_graft_align != 0.0)
+        || (!t.slide_node && w.slide_node != 0.0)
+        || (!t.slide_node_align && w.slide_node_align != 0.0)
+        || (!t.reattach_mtm && w.reattach_mtm != 0.0)
+        || (!t.nni && w.nni != 0.0)
+        || (!t.nnia && w.nnia != 0.0)
+        || (!t.batch_reattach && w.batch_reattach != 0.0)
+        || (!t.dated && w.dated_topo);
+    if bad {
+        Err(caps.msg)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The MIGRATION guard: for every owner row, the declared capability set must refuse EXACTLY the
+    /// weights the hand-rolled conjunction refused.  Each expectation below is transcribed from the
+    /// `EngineState::new` assert this row replaced (git `46b785e4:rust/src/engine/state.rs` lines
+    /// 529-741), so a flipped flag fails here rather than silently widening/narrowing a refusal.
+    #[test]
+    fn declared_caps_match_the_hand_rolled_predicates() {
+        // (tag, align[branch,node,subtree], topo[pg,pga,sn,sna,mtm,nni,nnia,bmtr,dated])
+        #[allow(clippy::type_complexity)]
+        let expected: &[(&str, [bool; 3], [bool; 9])] = &[
+            ("site-nu", [false, false, false], [false, false, false, false, false, false, false, true, false]),
+            ("branch-site-omega-moving", [true, true, false], [false, false, false, false, false, false, false, true, false]),
+            ("branch-site-omega", [false, false, false], [false, false, false, false, false, false, false, true, false]),
+            ("branch-omega", [true, true, true], [false, false, false, false, false, false, false, true, false]),
+            ("site-omega", [false, false, false], [false, false, false, false, false, false, false, true, false]),
+            ("raser", [true, true, true], [true, true, true, true, true, true, true, false, false]),
+            ("mutsel", [true, true, true], [true, true, false, false, true, true, true, true, false]),
+            ("mutsel-sites", [false, false, false], [false, false, false, false, false, false, false, true, false]),
+            ("cat", [true, true, true], [false, false, false, false, false, false, false, true, false]),
+            ("partition", [false, false, false], [false, false, false, false, false, false, false, true, false]),
+            ("cmixture", [false, false, false], [false, false, false, false, false, false, false, true, false]),
+            ("mixdom", [true, true, true], [false, false, false, false, false, false, false, true, false]),
+            ("summed-out", [true, true, true], [false, false, false, false, false, false, false, true, false]),
+            ("gy94", [true, true, true], [true, true, true, true, true, true, true, true, true]),
+        ];
+        assert_eq!(expected.len(), OWNER_CAPS.len(), "every owner row needs a migration expectation");
+        for (i, (tag, al, to)) in expected.iter().enumerate() {
+            let c = &OWNER_CAPS[i];
+            assert_eq!(c.tag, *tag, "OWNER_CAPS order must match the assert order it replaced");
+            let got_a = [c.allows_align.branch, c.allows_align.node, c.allows_align.subtree];
+            assert_eq!(&got_a, al, "{tag}: align capabilities drifted");
+            let t = &c.allows_topology;
+            let got_t = [
+                t.prune_graft,
+                t.prune_graft_align,
+                t.slide_node,
+                t.slide_node_align,
+                t.reattach_mtm,
+                t.nni,
+                t.nnia,
+                t.batch_reattach,
+                t.dated,
+            ];
+            assert_eq!(&got_t, to, "{tag}: topology capabilities drifted");
+            // Every owner folds its own mixture ⇒ needs a trivial sub.mix (13 copies of that assert).
+            assert!(c.needs_trivial_mix, "{tag}: needs_trivial_mix");
+            assert!(!c.mix_msg.is_empty(), "{tag}: needs a trivial-mix message");
+            // A row with any refusal must carry a message; `gy94` (refuses nothing) may be empty.
+            let refuses_any = got_a.iter().any(|b| !b) || got_t.iter().any(|b| !b);
+            assert_eq!(refuses_any, !c.msg.is_empty(), "{tag}: message presence must match refusals");
+            assert!(c.flag.starts_with("--"), "{tag}: flag must be the CLI spelling");
+        }
+    }
+
+    /// `check_owner_caps` must fire on each individually-refused weight and pass on each allowed one.
+    #[test]
+    fn check_owner_caps_is_per_weight_exact() {
+        for caps in OWNER_CAPS.iter() {
+            assert!(check_owner_caps(caps, &MoveWeights::default()).is_ok(), "{}: all-zero weights must pass", caps.tag);
+            // Each probe sets exactly one weight; the expectation is the matching capability flag.
+            let probes: [(MoveWeights, bool); 12] = [
+                (MoveWeights { align_branch: 1.0, ..Default::default() }, caps.allows_align.branch),
+                (MoveWeights { align_node: 1.0, ..Default::default() }, caps.allows_align.node),
+                (MoveWeights { align_subtree: 1.0, ..Default::default() }, caps.allows_align.subtree),
+                (MoveWeights { prune_graft: 1.0, ..Default::default() }, caps.allows_topology.prune_graft),
+                (MoveWeights { prune_graft_align: 1.0, ..Default::default() }, caps.allows_topology.prune_graft_align),
+                (MoveWeights { slide_node: 1.0, ..Default::default() }, caps.allows_topology.slide_node),
+                (MoveWeights { slide_node_align: 1.0, ..Default::default() }, caps.allows_topology.slide_node_align),
+                (MoveWeights { reattach_mtm: 1.0, ..Default::default() }, caps.allows_topology.reattach_mtm),
+                (MoveWeights { nni: 1.0, ..Default::default() }, caps.allows_topology.nni),
+                (MoveWeights { nnia: 1.0, ..Default::default() }, caps.allows_topology.nnia),
+                (MoveWeights { batch_reattach: 1.0, ..Default::default() }, caps.allows_topology.batch_reattach),
+                (MoveWeights { dated_topo: true, ..Default::default() }, caps.allows_topology.dated),
+            ];
+            for (w, allowed) in probes.iter() {
+                assert_eq!(check_owner_caps(caps, w).is_ok(), *allowed, "{}: per-weight check drifted ({w:?})", caps.tag);
+            }
+        }
+    }
+
+    /// `owner_active` must select exactly one row per presence, and the two branch-site-ω rows must be
+    /// mutually exclusive (the `moving` flag selects).
+    #[test]
+    fn owner_active_selects_one_row() {
+        let p = OwnerPresence { cat: true, ..Default::default() };
+        let hits: Vec<&str> = OWNER_CAPS.iter().filter(|c| owner_active(c.tag, &p)).map(|c| c.tag).collect();
+        assert_eq!(hits, vec!["cat"]);
+        for moving in [true, false] {
+            let p = OwnerPresence { branch_site_omega_moving: Some(moving), ..Default::default() };
+            let hits: Vec<&str> = OWNER_CAPS.iter().filter(|c| owner_active(c.tag, &p)).map(|c| c.tag).collect();
+            assert_eq!(hits.len(), 1, "exactly one branch-site-ω row active (moving={moving})");
+            assert_eq!(hits[0], if moving { "branch-site-omega-moving" } else { "branch-site-omega" });
+        }
+        let none = OwnerPresence::default();
+        assert!(OWNER_CAPS.iter().all(|c| !owner_active(c.tag, &none)), "no row active with no owner resident");
+    }
+
+    /// SINGLE-SOURCE drift guard: the OWNERSHIP booleans must agree with the embedded TS plugin registry
+    /// (`plugin_descriptors.json`, dumped from `allPlugins()`).  The MOVE-capability flags are NOT in the
+    /// registry: only `electric-monk` declares `disablesMoves`; the owners here hand-roll their disables
+    /// in `ts/run-analysis.ts`, so those flags stay declared above (hand-maintained, gated by the
+    /// migration test).  `summed-out` owns indel only in TS terms (it owns BOTH factors in the engine via
+    /// the ancestral target), which is why its `owns_substitution` is `false` here.
+    #[test]
+    fn owner_caps_match_plugin_registry() {
+        let plugins = crate::cli::plugin_descriptors::all_plugins();
+        for c in OWNER_CAPS.iter() {
+            let d = crate::cli::plugin_descriptors::plugin_by_name(&plugins, c.plugin)
+                .unwrap_or_else(|| panic!("{}: plugin '{}' missing from plugin_descriptors.json", c.tag, c.plugin));
+            assert_eq!(
+                c.owns_indel, d.owns_indel,
+                "{}: owns_indel disagrees with the TS registry (regenerate the dump or fix the table)",
+                c.tag
+            );
+            if c.tag != "summed-out" {
+                assert_eq!(
+                    c.owns_substitution, d.owns_substitution,
+                    "{}: owns_substitution disagrees with the TS registry",
+                    c.tag
+                );
+            }
+        }
+    }
+}

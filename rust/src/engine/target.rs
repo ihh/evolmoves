@@ -114,24 +114,105 @@ impl SubFactor<'_> {
     }
 }
 
-/// Build the core-move substitution factor: one of the per-column/per-branch ω overrides when its resident
-/// is active (mutually exclusive — all own the substitution factor), else the ordinary `Folded` generator.
-/// Used at the treeScale/branchSlide (+ param) cur_ll sites so those moves re-score through the override.
-#[inline]
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, cmix: Option<&'a CMixtureResident>, tkfdp: Option<&'a TkfDpResident>, sn: Option<&'a SiteNuResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
-    match (so, bo, bso, mss, cat, part, cmix, tkfdp, sn) {
-        (Some(rs), _, _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
-        (_, Some(rs), _, _, _, _, _, _, _) => SubFactor::BranchOmega(rs),
-        (_, _, Some(rs), _, _, _, _, _, _) => SubFactor::BranchSiteOmega(rs),
-        (_, _, _, Some(rs), _, _, _, _, _) => SubFactor::MutSelSites(rs),
-        (_, _, _, _, Some(rs), _, _, _, _) => SubFactor::Cat(rs),
-        (_, _, _, _, _, Some(rs), _, _, _) => SubFactor::Partition(rs),
-        (_, _, _, _, _, _, Some(rs), _, _) => SubFactor::CMixture(rs),
-        (_, _, _, _, _, _, _, Some(rs), _) => SubFactor::TkfDp(rs),
-        (_, _, _, _, _, _, _, _, Some(rs)) => SubFactor::SiteNu(rs),
-        (None, None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
+/// Cluster A — the resident per-column / per-branch / cluster substitution OWNERS, as ONE all-`Copy`
+/// pure-data descriptor (nine shared refs).  Replaces nine positional `Option<&…>` arguments at every
+/// factor-dispatch and owner-prior site, so the dispatch is written ONCE
+/// ([`SubOwnerRef::sub_factor`]) and the owner prior ONCE ([`owner_log_prior`]) instead of being
+/// re-spelled at ~16 call sites and in two "KEEP IN SYNC" thirteen-arm if/else chains.
+///
+/// These nine are the owners that install a `'substitution-felsenstein'` factor OVERRIDE and are
+/// therefore [`SubFactor`] TAGS.  `gtr` / `gy94` / `raser` / `mutsel` are deliberately absent: they own
+/// the generator by MUTATING the resident `q`/`pi`, so `SubFactor::Folded { q, pi }` already IS their
+/// correct factor.  (They do contribute an owner PRIOR — hence [`owner_log_prior`]'s extra arguments.)
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SubOwnerRef<'a> {
+    pub(crate) site_omega: Option<&'a SiteOmegaResident>,
+    pub(crate) branch_omega: Option<&'a BranchOmegaResident>,
+    pub(crate) branch_site_omega: Option<&'a BranchSiteOmegaResident>,
+    pub(crate) mutsel_sites: Option<&'a MutSelSitesResident>,
+    pub(crate) cat: Option<&'a CatResident>,
+    pub(crate) partition: Option<&'a PartitionResident>,
+    pub(crate) cmixture: Option<&'a CMixtureResident>,
+    pub(crate) tkfdp: Option<&'a TkfDpResident>,
+    pub(crate) site_nu: Option<&'a SiteNuResident>,
+}
+
+impl<'a> SubOwnerRef<'a> {
+    /// Build the core-move substitution factor: one of the per-column/per-branch ω overrides when its
+    /// resident is active (mutually exclusive — all own the substitution factor), else the ordinary
+    /// `Folded` generator.  Used at the treeScale/branchSlide (+ param) cur_ll sites so those moves
+    /// re-score through the override.  `SubOwnerRef::default()` (all `None`) returns EXACTLY
+    /// `Folded { q, pi, mix }` — the identity relied on wherever a folded chain is guaranteed.
+    #[inline]
+    pub(crate) fn sub_factor(&self, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
+        match (
+            self.site_omega,
+            self.branch_omega,
+            self.branch_site_omega,
+            self.mutsel_sites,
+            self.cat,
+            self.partition,
+            self.cmixture,
+            self.tkfdp,
+            self.site_nu,
+        ) {
+            (Some(rs), _, _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
+            (_, Some(rs), _, _, _, _, _, _, _) => SubFactor::BranchOmega(rs),
+            (_, _, Some(rs), _, _, _, _, _, _) => SubFactor::BranchSiteOmega(rs),
+            (_, _, _, Some(rs), _, _, _, _, _) => SubFactor::MutSelSites(rs),
+            (_, _, _, _, Some(rs), _, _, _, _) => SubFactor::Cat(rs),
+            (_, _, _, _, _, Some(rs), _, _, _) => SubFactor::Partition(rs),
+            (_, _, _, _, _, _, Some(rs), _, _) => SubFactor::CMixture(rs),
+            (_, _, _, _, _, _, _, Some(rs), _) => SubFactor::TkfDp(rs),
+            (_, _, _, _, _, _, _, _, Some(rs)) => SubFactor::SiteNu(rs),
+            (None, None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
+        }
+    }
+}
+
+/// Cluster A — the ONE active substitution-OWNER prior term, as a pure tag dispatch.
+///
+/// This replaces the two verbatim thirteen-arm if/else chains (`EngineState::log_prior_full`'s
+/// `owner_prior` and `run_move`'s `owner_prior`, the second of which literally carried a "KEEP IN SYNC"
+/// comment).  The owners are MUTUALLY EXCLUSIVE (asserted in `EngineState::new`), so the chain returns a
+/// single scalar; the arm ORDER is preserved exactly.
+///
+/// `mutsel` / `raser` are passed separately because they own the generator by mutating `q` rather than
+/// by being a [`SubFactor`] tag (see [`SubOwnerRef`]); GY94 + GTR priors ride inside `engine_prior`.
+///
+/// ⚠ This returns the owner term ALONE.  It must NOT be folded into the surrounding prior sum in any
+/// new order: the flat left-fold `(((engine_prior + owner) + mixdom) + bl) + dated` is what makes a
+/// combined chain bit-identical to TS `sumPrior` (f64 addition is non-associative — task #83).
+pub(crate) fn owner_log_prior(
+    o: &SubOwnerRef,
+    mutsel: Option<&MutSelModel>,
+    raser: Option<&RaserModel>,
+    h: &History,
+) -> f64 {
+    if let Some(rs) = o.site_omega {
+        site_omega_log_prior(rs, h)
+    } else if let Some(rs) = o.branch_omega {
+        branch_omega_log_prior(rs)
+    } else if let Some(rs) = o.branch_site_omega {
+        branch_site_omega_log_prior(rs, h)
+    } else if let Some(rs) = o.mutsel_sites {
+        mutsel_sites_log_prior(rs, h)
+    } else if let Some(rs) = o.cat {
+        cat_log_prior(rs, h)
+    } else if let Some(rs) = o.partition {
+        partition_log_prior(rs)
+    } else if let Some(rs) = o.cmixture {
+        cmixture_log_prior(rs)
+    } else if let Some(rs) = o.tkfdp {
+        rs.owner_log_prior(h) // cap-2 crp + Potts + α_z prior (the substitution-owner prior)
+    } else if let Some(rs) = o.site_nu {
+        site_nu_log_prior(rs, h) // raserPerSite Dir(δ) weights + Σ n_g·ln w_g
+    } else if let Some(ms) = mutsel {
+        mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
+    } else if let Some(rs) = raser {
+        raser_scalar_prior(rs.nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha)
+    } else {
+        0.0
     }
 }
 
@@ -386,7 +467,7 @@ pub(crate) fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<(f64, f64)>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, tkfdp: Option<&TkfDpResident>, site_nu: Option<&SiteNuResident>, owner_prior: f64,
+    indel_factor: &IndelFactor, owner: SubOwnerRef, owner_prior: f64,
     trait_ref: Option<&TraitModel>, beta_power: f64) -> (f64, f64, bool) {
     let bp = beta_power; // F4.4 betaPower (treeScale/branchSlide accept delta is β-scaled, like TS evalLL)
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
@@ -403,7 +484,7 @@ pub(crate) fn apply_score_accept(
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
-    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, cmix, tkfdp, site_nu, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll = engine_likelihood(h, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
     let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
     let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();

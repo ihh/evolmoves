@@ -100,7 +100,7 @@ pub(crate) fn prune_graft_move(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     }
     (MT, log_a, accepted)
 }
@@ -350,7 +350,7 @@ pub(crate) fn reattach_mtm_move(
     if accepted {
         *history = h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
         if let (Some(slot), Some(drawn)) = (ancestral_hook, anc_drawn) {
             *slot = Some(drawn); // §A2 INC-4: adopt the redrawn ancestral slot
         }
@@ -561,7 +561,7 @@ pub(crate) fn batch_reattach_move(
     let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
     if accepted {
         *history = h_prime;
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     }
     (MT, log_a, accepted)
 }
@@ -782,7 +782,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
         mode2.node_times = new_times;
         mode2.clock_rates = new_rates;
         derive_branch_lengths_into(&mode2.node_times, &mode2.clock_rates, &history.tree, root, &mut history.branch_length);
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     }
     (mt, log_a, accepted)
 }
@@ -1001,7 +1001,7 @@ pub(crate) fn nni_move_impl(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     }
     (mt, log_a, accepted)
 }
@@ -1099,7 +1099,7 @@ pub(crate) fn prune_graft_align_move(
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     }
     (MT, log_a, accepted)
 }
@@ -1167,7 +1167,7 @@ pub(crate) fn slide_node_move(
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+        *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     }
     (mt, log_a, accepted)
 }
@@ -1321,7 +1321,7 @@ pub(crate) fn slice_branch_move(
     let ell_new = t_new.dexp();
     history.branch_length.insert(bk, ell_new);
     // Gibbs: adopt unconditionally; refresh the carried likelihood at the new branch length.
-    *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table, trait_ref);
+    *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     (MT, 0.0, true)
 }
 

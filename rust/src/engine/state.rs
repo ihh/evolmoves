@@ -499,18 +499,49 @@ impl EngineState {
         // Findings 1-2).  A rate MIXTURE (+Γ/+I, non-trivial `sub.mix`) additionally needs the block-confined
         // per-length combine (Finding 3).  Refuse ALL of these LOUDLY (deferred-by-name) rather than run the
         // single-class folded peel and diverge; matches the RASER/MutSel align-move refusals (same seam).
+        // ── Cluster B: the DECLARATIVE substitution-owner capability check (`engine/move_classes.rs`).
+        // `OWNER_CAPS` is PURE DATA — one row per owner declaring which align/topology moves it permits,
+        // whether it needs a trivial `sub.mix`, whether it owns the indel factor, whether it supports
+        // Mode-2, and whether sliceBranch's folded peel is valid under it — and `check_owner_caps` is a
+        // pure fn keyed by the row's tag.  This replaces ~48 hand-rolled asserts (twelve near-verbatim
+        // align/topology conjunctions, twelve copies of the `m2_dated_topo` derivation, thirteen
+        // `sub.mix.is_trivial()` copies, the 13-conjunct sliceBranch chain and the `[bool;13]` census).
+        // Every refusal MESSAGE is carried verbatim in the table, so the stderr-pinning refusal tests are
+        // unaffected, and the table's migration test pins each row against the predicate it replaced.
+        let owner_pres = OwnerPresence {
+            site_nu: site_nu.is_some(),
+            branch_site_omega_moving: branch_site_omega.as_ref().map(|bs| bs.moving),
+            branch_omega: branch_omega.is_some(),
+            site_omega: site_omega.is_some(),
+            raser: raser.is_some(),
+            mutsel: mutsel.is_some(),
+            mutsel_sites: mutsel_sites.is_some(),
+            cat: cat.is_some(),
+            partition: partition.is_some(),
+            cmixture: cmixture.is_some(),
+            mixdom: mixdom_term.is_some(),
+            summed_out: summed_out.is_some(),
+            gy94: gy94.is_some(),
+        };
+        // §X5b scope: sliceBranch's peel (make_peeled_log_sub) is SINGLE-CLASS + FOLDED-generator v1.  It
+        // peels the RESIDENT `q` + scores the resident `indel_factor` in `g̃`; that is bit-identical to TS's
+        // `makePeeledLogSub(params.sub)` + `computeLogIndel` ONLY when the model is FOLDED (base / GTR / +Γ
+        // fold into `params.sub` ⇒ engine `q` == TS `params.sub`).  A factor-OVERRIDE owner keeps `params.sub`
+        // = the BASE (GY94/MutSel/RASER substitution) and `computeLogIndel` = base TKF92 (MixFrag indel
+        // override), while the engine folds them into `q`/`indel_factor` — so TS's peel/indel would use the
+        // base and the engine the override ⇒ a SILENT branch-length divergence (adversarial-review §X5b
+        // Findings 1-2).  A rate MIXTURE (+Γ/+I, non-trivial `sub.mix`) additionally needs the block-confined
+        // per-length combine (Finding 3).  Refuse ALL of these LOUDLY (deferred-by-name) rather than run the
+        // single-class folded peel and diverge; matches the RASER/MutSel align-move refusals (same seam).
+        // The per-column / cluster / MixDom owners carry `allows_slice_branch: false` in the table (TS zeros
+        // sliceBranch for all of them via FIXED_ALIGNMENT_DISABLED_MOVES); `tkfdp` + `mixfrag` are checked
+        // inline (tkfdp has no capability row — it declares no move restrictions at all).
         assert!(
             x5.w_slice_branch == 0.0
-                || (sub.mix.is_trivial() && gy94.is_none() && mutsel.is_none() && raser.is_none() && mixfrag.is_none()
-                    // Per-column / cluster / MixDom substitution OWNERS also install a `'substitution-felsenstein'`
-                    // override (OR own both factors) that sliceBranch's `make_peeled_log_sub` base-q fast-path
-                    // BYPASSES — so they diverge (per-column: wrong per-column generator; site_nu/raser-per-site:
-                    // ALSO a base-A×A-q vs m·A-obs_table dimension mismatch).  TS zeros sliceBranch for all of them
-                    // (FIXED_ALIGNMENT_DISABLED_MOVES).  Refuse the WHOLE family (adversarial-review §A0-SiteNu
-                    // Finding 1 — the site_omega..cmixture siblings shared the latent gap; guarded pre-emptively).
-                    && site_omega.is_none() && branch_omega.is_none() && branch_site_omega.is_none()
-                    && mutsel_sites.is_none() && cat.is_none() && partition.is_none() && cmixture.is_none()
-                    && tkfdp.is_none() && mixdom_term.is_none() && site_nu.is_none()),
+                || (sub.mix.is_trivial()
+                    && mixfrag.is_none()
+                    && tkfdp.is_none()
+                    && OWNER_CAPS.iter().all(|c| c.allows_slice_branch || !owner_active(c.tag, &owner_pres))),
             "engine: sliceBranch is SINGLE-CLASS + FOLDED-generator v1 — refused under a rate-mixture (+Γ/+I) \
              OR a factor-override owner (GY94/MutSel/RASER substitution, MixFrag indel, or any per-column/cluster/\
              MixDom override: site-ω / branch-ω / branch-site-ω / MutSel-sites / CAT / partition / C-mixture / \
@@ -519,225 +550,46 @@ impl EngineState {
              diverge). Deferred-by-name (§X5b); GTR/base/codon-base are folded ⇒ supported. Use \
              treeScale/branchSlide for branch-length moves under those models."
         );
-        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some(), mixdom_term.is_some(), site_nu.is_some()].iter().filter(|&&b| b).count();
+        // Mutual exclusion of the substitution-generator owners (the former `[bool;13]` census): the table's
+        // `owns_substitution` rows + `gtr` (which declares no move restrictions, so it has no row).
+        let n_sub_owners = OWNER_CAPS.iter().filter(|c| c.owns_substitution && owner_active(c.tag, &owner_pres)).count()
+            + usize::from(gtr.is_some());
         assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture / mixdom / site_nu are mutually exclusive (all own the substitution generator)");
-        if site_nu.is_some() {
-            // RASER per-site ν is FIXED-alignment (the per-column z is coord-keyed) ⇒ align/topology refused
-            // (loud, not silent) — exactly the codon-site-ω / MutSel-sites guard.  The m rate classes live
-            // INSIDE the m·A compound, so a folded +Γ sub-mixture would double-count ⇒ `sub.mix` must be trivial
-            // (the RASER guard).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: RASER per-site ν is FIXED-alignment (column-keyed z-map) — align/topology moves not wired. Use treeScale/branchSlide + siteNu.reassignGibbs/weightGibbs."
-            );
-            assert!(sub.mix.is_trivial(), "engine: RASER per-site ν owns the substitution factor — sub.mix must be trivial (the m rate classes are the compound rate-class axis, not a folded +Γ)");
-        }
-        if let Some(bs) = branch_site_omega.as_ref() {
-            // branch-site-ω is FIXED-topology (fg_set is topology-keyed).  By default it is ALSO FIXED-alignment
-            // (the per-column z is coord-keyed); align/topology moves are refused (loud).  With --branch-site-
-            // omega-moving (§A2 INC-3) the `onHistoryProposed` born-only repair makes alignBranch + alignNode
-            // LIVE (the z re-seats from Cat(w) on born columns); alignSubtree is still refused (gapped-codon
-            // rewind crash [[codon-alignment-rewind-bug]]) and topology re-keys fg_set ⇒ always refused.
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            if bs.moving {
-                assert!(
-                    w_align_subtree == 0.0
-                        && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                        && !m2_dated_topo,
-                    "engine: branch-site-ω moving-align supports alignBranch + alignNode only; alignSubtree (gapped-codon rewind) + topology (re-keys the topology-keyed fg_set) are not wired — deferred-by-name (rust-port-branch-site-omega.md)."
-                );
-            } else {
-                assert!(
-                    w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                        && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                        && !m2_dated_topo,
-                    "engine: branch-site-ω × align/topology moves not wired without --branch-site-omega-moving (column-keyed z + topology-keyed fg_set) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides."
-                );
+        // The configured move weights, as plain data for `check_owner_caps`.  `dated_topo` is the single
+        // `m2_dated_topo` derivation (was copied verbatim into twelve guard blocks).
+        let mw = MoveWeights {
+            align_branch: w_align_branch,
+            align_node: w_align_node,
+            align_subtree: w_align_subtree,
+            prune_graft: w_prune_graft,
+            prune_graft_align: x5.w_prune_graft_align,
+            slide_node: x5.w_slide_node,
+            slide_node_align: x5.w_slide_node_align,
+            reattach_mtm: w_reattach_mtm,
+            nni: w_nni,
+            nnia: w_nnia,
+            batch_reattach: x5.w_batch_reattach,
+            dated_topo: mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0),
+        };
+        // Check every ACTIVE owner, in the table's declaration order (= the order the replaced asserts ran
+        // in).  The order is observable: `summed-out` can be co-active with a substitution owner, so a
+        // doubly-invalid config reports the earlier row's message, exactly as before.  Per row the checks
+        // run moves → trivial-mixture → indel-ownership → Mode-2, again matching the replaced blocks.
+        // Cluster E: NO row sets `allows_mode2: false` any more — the former MixDom × `--time-tree` and
+        // summed-out × `--time-tree` blanket refusals were deleted (TS explicitly supports
+        // `--time-tree --sample-mixdom`, and `log_prior_full` already folds `mixdom_prior` then
+        // `mode2_log_prior_onto` in CLI order while the dated movers seed from `param_prior_const`).  Dated
+        // TOPOLOGY stays refused per row (`allows_topology.dated: false`) — that is genuinely unwired.
+        for caps in OWNER_CAPS.iter() {
+            if !owner_active(caps.tag, &owner_pres) {
+                continue;
             }
-            assert!(sub.mix.is_trivial(), "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)");
-        }
-        if branch_omega.is_some() {
-            // branch-ω × align co-sampling IS wired (CO-2, 2026-10-20): TS keeps ALIGNMENT moves ON for
-            // --branch-omega (run-analysis.ts:419 "Alignment + branch-length moves stay"; κ is branch-keyed,
-            // not column-keyed) and fixes ONLY TOPOLOGY (the fg_set is topology-keyed).  The align PROPOSAL
-            // scores at the base scorer_q (== params.sub for a factorOverride; q==scorer_q==base here); the
-            // per-branch TARGET peel dispatches via SubFactor::BranchOmega threaded into the align arms; the
-            // align Δprior is 0 (alignment-only ⇒ tree + ω's unchanged).  TOPOLOGY (pruneGraft/reattachMtm/
-            // nni/SPRA/slideNode) + Mode-2 dated-topology re-key the fg_set ⇒ still refused (loud).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: branch-ω × topology moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) not wired — they re-key the topology-keyed foreground set — deferred-by-name (rust-port-branch-omega.md). align moves + treeScale/branchSlide + the ω-class slides ARE supported."
-            );
-            assert!(sub.mix.is_trivial(), "engine: branch-ω owns the substitution factor — sub.mix must be trivial (the classes are per-branch ω's, not +Γ)");
-        }
-        if site_omega.is_some() {
-            // codon-site-ω is FIXED-alignment (the z is column-keyed) ⇒ align/topology moves would break the
-            // z-map; guard them off (Mode-1 weights AND Mode-2 dated-topology), like RASER/MutSel.  A folded
-            // +Γ/+I mixture would double-count the per-column mixture ⇒ sub.mix must be trivial.
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: codon-site-ω is FIXED-alignment — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteOmega.reassignGibbs/weightGibbs."
-            );
-            assert!(sub.mix.is_trivial(), "engine: codon-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the per-column ω-grid, not +Γ)");
-        }
-        if raser.is_some() {
-            // RASER × ALIGN co-sampling IS wired (CO-2, 2026-10-20): TS keeps align (AND topology) ON for
-            // --sample-raser (ν/α are global scalars, no column-keyed latent).  The align PROPOSAL peels the
-            // A-alphabet base via `scorer_q` + the base-A `scorer_table` (the DUAL obs-table — the proposal
-            // CANNOT use the m·A `obs_table` or `light_up` writes OOB {k·A+x}); the TARGET peels the m·A
-            // compound via `obs_table`.  T2.6: RASER × the Mode-1 TOPOLOGY movers (reattachMtm/pruneGraft/nni/
-            // nniAlign/SPRA/slideNode/slideNodeAlign) IS now wired — `prune_graft_align_forward` peels the
-            // realign PROPOSAL over the base-A `scorer_table` (the DUAL of the m·A weight `table`), reattachMtm
-            // drops the carried-CLV weight fast path (`raser.is_some()`), and the Class-E RASER ν/α owner-prior
-            // const rides in `owner_prior_const` (reattachMtm's `trait_prior_const` + the K=1 movers' prior fold).
-            // STILL DEFERRED-BY-NAME: batchReattach (the BMTR K-trial dual obs-table) + Mode-2 dated-topology
-            // (the dated-mover owner-const fold) — a focused follow-up.
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                x5.w_batch_reattach == 0.0 && !m2_dated_topo,
-                "engine: RASER × {{batchReattach, Mode-2 dated-topology}} not yet wired (the BMTR K-trial dual obs-table + the dated-mover owner-const fold) — deferred-by-name. reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported."
-            );
-            assert!(sub.mix.is_trivial(), "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)");
-        }
-        if mutsel.is_some() {
-            // MutSel × align + reattachMtm/batchReattach co-sampling IS wired (CO-2, 2026-10-20): TS keeps
-            // align + topology ON for --sample-mutsel (the run-analysis.ts:789 "FIXED alignment" log is only
-            // a string, not a move-disable).  The align moves score their PROPOSAL emission at the base
-            // scorer_q (the prop_q switch already lists mutsel) and their TARGET at the resident MutSel q via
-            // SubFactor::Folded{q} (q==the MutSel generator); the align Δprior is 0 (alignment-only ⇒ tree +
-            // params unchanged ⇒ the owner prior const cancels exactly), so they need no owner threading.
-            // reattach_mtm/batch_reattach drop the carried-CLV weight fast path (factorOverride ⇒ exact peel)
-            // and fold the MutSel Class-E prior const into each K-trial weight prior.  T2.9 (2026-10-26): the
-            // Mode-1 K=1 topology movers pruneGraft / nni / nniAlign / SPRA ARE now wired — they call
-            // prune_graft_forward / prune_graft_align_forward, whose `use_fast_logsub` already gates on
-            // `mutsel.is_none()` (the factorOverride ⇒ exact peel, lines 228/447), and T2.6's `owner_prior_const`
-            // (== the MutSel scalar prior) folds into each mover's `prior_prime`/`prior_hist` identically to the
-            // home weight — so the K=1 Class-E prior const cancels at bl-prior-rate 0 and is present on both
-            // sides under --bl-prior-rate.  Native-CLI byte-identical to TS verified for all four (gate
-            // native-cli-mutsel-topology).  STILL DEFERRED-BY-NAME (loud guard): (a) slideNode / slideNodeAlign
-            // — a PRE-EXISTING codon-model slideNode defect (native slideNode errors on a bare codon model even
-            // WITHOUT MutSel), nothing MutSel-specific; (b) Mode-2 dated-topology (the dated-mover Class-E
-            // owner-prior fold — timeValidSlide/-MTM re-derive bl).  SEPARATELY (NOT this guard — reattachMtm /
-            // batchReattach were CO-2-allowed): MutSel × reattachMtm (the K=4 MTM) has a KNOWN native-vs-TS
-            // divergence under --reproducible (the K=1 movers + alignBranch are all byte-identical, so it is
-            // isolated to the K=4 MTM ∝W selection — a likely native-vs-wasm detgemm hole, the #134 class);
-            // surfaced as a finding, not yet refused (pending root-cause: detgemm fix vs refuse-default).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && !m2_dated_topo,
-                "engine: MutSel × {{slideNode, slideNodeAlign}} (a PRE-EXISTING codon-model slideNode defect — native slideNode errors on a bare codon model even without MutSel) + Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm, the dated-mover Class-E owner-prior fold) are not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation)."
-            );
-            assert!(sub.mix.is_trivial(), "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)");
-        }
-        if mutsel_sites.is_some() {
-            // MutSel-sites is FIXED-alignment (the z is column-keyed) ⇒ align/topology moves would break the
-            // z-map; guard them off (Mode-1 weights AND Mode-2 dated-topology), like codon-site-ω.  The per-column
-            // profile mixture already IS the substitution mixture ⇒ sub.mix must be trivial (a folded +Γ/+I would
-            // double-count — TS mutSelSitesPrior's subOverride discards params.sub).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: MutSel-sites is FIXED-alignment (per-column z-map) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteMutsel.reassignGibbs/weightGibbs/fitnessSlide."
-            );
-            assert!(sub.mix.is_trivial(), "engine: MutSel-sites owns the substitution factor — sub.mix must be trivial (the mixture is the per-column fitness-profile classes, not +Γ)");
-        }
-        if cat.is_some() {
-            // CAT z is column-keyed.  §A2 INC-1 wires the CAT moving-alignment born-only column repair
-            // (onHistoryProposed) for alignBranch (the realign re-keys persisting columns + seats born ones
-            // from the CRP prior).  alignNode/alignSubtree (INC-1b) + the TOPOLOGY movers + Mode-2
-            // dated-topology stay DEFERRED-BY-NAME (they'd re-key the z-map across a tree change — distinct
-            // machinery).  The per-column DP profile mixture already IS the substitution mixture ⇒ sub.mix
-            // must be trivial (a folded +Γ/+I would double-count — TS catPoissonPrior's subOverride discards params.sub).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: CAT TOPOLOGY moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) are not yet wired (deferred-by-name). alignBranch/alignNode/alignSubtree ARE wired via the moving-alignment column repair. Use treeScale/branchSlide/alignBranch/alignNode/alignSubtree + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide)."
-            );
-            assert!(sub.mix.is_trivial(), "engine: CAT owns the substitution factor — sub.mix must be trivial (the mixture is the per-column DP profile classes, not +Γ)");
-        }
-        if partition.is_some() {
-            // Partitions are FIXED-alignment (the labels are column-keyed, build_msa order) ⇒ align/topology
-            // moves would re-index the labels; guard them off (Mode-1 + Mode-2 dated-topology), like CAT.  The
-            // per-column rate-/generator-dispatch IS the substitution model ⇒ sub.mix must be trivial (a folded
-            // +Γ/+I would compose incoherently — TS partitionRatePrior's subOverride discards params.sub).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: partitions are FIXED-alignment (per-column labels) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + partition.rateSlide (+ unlinked-gtr freq/exch slides)."
-            );
-            assert!(sub.mix.is_trivial(), "engine: partitions own the substitution factor — sub.mix must be trivial (the per-column dispatch is the model, not a folded +Γ)");
-        }
-        if cmixture.is_some() {
-            // C-mixture is a MARGINALISED profile mixture (no per-column latent z), but its align/topology
-            // proposal emission would need to score the PROFILE-mixture blocky (the mixture-aware-proposal
-            // seam of task #22 is +Γ RATE-mixture only) — deferred-by-name, so v1 guards align/topology OFF
-            // (loud).  sub.mix must be trivial (C-mixture IS the mixture; a folded +Γ would double-count).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: C-mixture × align/topology moves not yet wired (the profile-mixture proposal-emission seam) — deferred-by-name. Use treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs."
-            );
-            assert!(sub.mix.is_trivial(), "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)");
-        }
-        if mixdom_term.is_some() {
-            // MixDom (slice 2b) OWNS BOTH factors via the withIndelOrdering seam and — UNLIKE every other
-            // §A0 plugin — ALLOWS alignment moves (that is the point: alignBranch/alignNode/alignSubtree
-            // co-sample the MSA + ψ).  It is FIXED-TOPOLOGY v1: a topology change creates/destroys branches,
-            // whose ψ needs the full reconcile over the proposed-vs-old branch sets (the align-move reconcile
-            // here handles only the one realigned branch); topology MixDom is a later slice.  So topology +
-            // Mode-2 dated-topology are refused (loud).  sub.mix trivial (MixDom carries its own domain
-            // mixture); it owns the indel factor so indel_off / mixfrag / base-indel-sampling are refused.
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
-                "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering."
-            );
-            // §A2 INC-2 (SHIPPED): the MixDom hook (ψ reconcile + telescoped ordered target) is wired for ALL
-            // THREE realign moves — alignBranch, alignNode, alignSubtree — via the shared `mixdom_realign_fold`
-            // + the general-multi-branch `reconcile_ordering` (CANONICAL sorted-BranchKey order, matching the
-            // TS `reconcileOrdering` Set-order fix).  alignNode/alignSubtree may now carry nonzero weight.
-            assert!(sub.mix.is_trivial(), "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).");
-            assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).");
-            assert!(mode2.is_none(), "engine: MixDom × Mode-2 (dated time-tree) is not wired — deferred-by-name.");
-        }
-        if summed_out.is_some() {
-            // CO-3 summed-out-MSA (withAncestralSeqs) OWNS BOTH factors — the target is `ell(h,anc)`, NOT base
-            // TKF92.  ALLOWS alignment moves (alignBranch/Node/Subtree, via the summed_out_realign_fold anc-
-            // reconcile — the MixDom pattern); TOPOLOGY is refused v1 (the reconcile is align-only); indel_off /
-            // mixfrag / base-indel-sampling refused (it owns indel); sub.mix trivial (single-class — the
-            // pinned-minus-free density is class-summed-exact, a mixture is deferred-by-name).
-            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
-            assert!(
-                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
-                "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral."
-            );
-            assert!(sub.mix.is_trivial(), "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).");
-            assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.");
-            assert!(mode2.is_none(), "engine: summed-out-MSA × Mode-2 (dated time-tree) is not wired — deferred-by-name.");
-        }
-        if gy94.is_some() {
-            // #90B — GY94 single-classes a rate mixture (its subOverride ignores params.sub, where +Γ/+I
-            // fold as a blocky matrix), so a non-trivial sub.mix would make the engine peel the +Γ
-            // block-mixture of the GY94 Q while TS scores single-class ⇒ a nats divergence.  The CLI refuses
-            // `--sample-gy-omega --gamma/--invariable` upfront (factor-registry conflictsWith), so this is an
-            // unreachable BACKSTOP matching the 10 sibling override-owner guards above (gy94 was the one
-            // missing it).  CAT+Γ / GY94+Γ (the proper +Γ-mixture-of-the-override) is a named future item.
-            assert!(sub.mix.is_trivial(), "engine: GY94 owns the substitution factor — sub.mix must be trivial (the CLI refuses --sample-gy-omega × +Γ/+I; a folded mixture would double-score the GY94 Q)");
+            if let Err(msg) = check_owner_caps(caps, &mw) {
+                panic!("{msg}");
+            }
+            assert!(!caps.needs_trivial_mix || sub.mix.is_trivial(), "{}", caps.mix_msg);
+            assert!(!caps.owns_indel || (!indel_off && mixfrag.is_none() && indel.is_none()), "{}", caps.indel_msg);
+            assert!(caps.allows_mode2 || mode2.is_none(), "{}", caps.mode2_msg);
         }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
@@ -828,7 +680,13 @@ impl EngineState {
             } else {
                 IndelFactor::Rates { lambda, mu, r, temp_indel: x5.temperature_indel }
             };
-            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), &q_res, &pi_res, sub.mix);
+            let sf = SubOwnerRef {
+            site_omega: site_omega.as_ref(), branch_omega: branch_omega.as_ref(),
+            branch_site_omega: branch_site_omega.as_ref(), mutsel_sites: mutsel_sites.as_ref(),
+            cat: cat.as_ref(), partition: partition.as_ref(), cmixture: cmixture.as_ref(),
+            tkfdp: tkfdp.as_ref(), site_nu: site_nu.as_ref(),
+        }
+        .sub_factor(&q_res, &pi_res, sub.mix);
             engine_likelihood(&history, &sf, &init_indel, &obs_table, trait_ref)
         };
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
@@ -947,7 +805,7 @@ impl EngineState {
     /// consumes no rng before the struct is built ⇒ the α draw lands at position 0, matching TS).  Draws
     /// `α = −ln(max(1e-300, u)) / rate` (TS `sampleAlpha` exp branch, `gamma.ts:255-260`), sets it into the
     /// resident mixture, and re-scores `cur_ll` through the SAME `SubFactor::Folded` + base-TKF92 `Rates`
-    /// path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + `alphaSlide`'s `new_ll` use — so
+    /// path `new`'s initial compute (`SubOwnerRef::default().sub_factor(…) == Folded`) + `alphaSlide`'s `new_ll` use — so
     /// the post-seed state is bit-identical to a `new(gamma_alpha = α)` construction.
     ///
     /// Precondition: a FOLDED +Γ chain (no substitution OWNER; no MixFrag / Electric-Monk indel override) —
@@ -1438,7 +1296,7 @@ impl EngineState {
     }
 
     /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
-    /// base-TKF92 `Rates` path `new`'s initial compute (`sub_factor_core(None…) == Folded`) + the +I/+Γ
+    /// base-TKF92 `Rates` path `new`'s initial compute (`SubOwnerRef::default().sub_factor(…) == Folded`) + the +I/+Γ
     /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
     /// ⇒ no owner / mixfrag / Electric-Monk; the `sample_initial_*` preconditions guarantee it).
     pub(crate) fn recompute_cur_ll_folded(&mut self) {
@@ -1451,28 +1309,32 @@ impl EngineState {
         );
     }
 
+    /// Cluster A — the resident per-column / per-branch / cluster substitution owners as ONE `Copy`
+    /// descriptor (see [`SubOwnerRef`]).  `sub_owner().sub_factor(q, pi, mix)` is the SINGLE substitution
+    /// factor dispatch; with no owner resident it is EXACTLY `SubFactor::Folded { q, pi, mix }`.
+    pub(crate) fn sub_owner(&self) -> SubOwnerRef<'_> {
+        SubOwnerRef {
+            site_omega: self.site_omega.as_ref(),
+            branch_omega: self.branch_omega.as_ref(),
+            branch_site_omega: self.branch_site_omega.as_ref(),
+            mutsel_sites: self.mutsel_sites.as_ref(),
+            cat: self.cat.as_ref(),
+            partition: self.partition.as_ref(),
+            cmixture: self.cmixture.as_ref(),
+            tkfdp: self.tkfdp.as_ref(),
+            site_nu: self.site_nu.as_ref(),
+        }
+    }
+
     /// §I3b — re-score `cur_ll` through the per-column OWNER substitution factor (site-ω / branch-ω /
     /// branch-site-ω / mutsel-sites / …), exactly as `EngineState::new`'s initial compute does via
-    /// `sub_factor_core` — NOT the base folded path (`recompute_cur_ll_folded`), which scores the resident
+    /// `SubOwnerRef::sub_factor` — NOT the base folded path (`recompute_cur_ll_folded`), which scores the resident
     /// base `q` and would silently corrupt `cur_ll` for a per-column owner.  Used by the per-column resume
     /// restores (after applying the drifted z_map/weights/ω's).
     pub(crate) fn recompute_cur_ll_owner(&mut self) {
         self.cur_ll = engine_likelihood(
             &self.history,
-            &sub_factor_core(
-                self.site_omega.as_ref(),
-                self.branch_omega.as_ref(),
-                self.branch_site_omega.as_ref(),
-                self.mutsel_sites.as_ref(),
-                self.cat.as_ref(),
-                self.partition.as_ref(),
-                self.cmixture.as_ref(),
-                self.tkfdp.as_ref(),
-                self.site_nu.as_ref(),
-                self.q.as_slice(),
-                self.pi.as_slice(),
-                self.sub.mix,
-            ),
+            &self.sub_owner().sub_factor(self.q.as_slice(), self.pi.as_slice(), self.sub.mix),
             &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r, temp_indel: self.t_indel },
             &self.obs_table,
             self.trait_model.as_ref(),
@@ -1524,34 +1386,11 @@ impl EngineState {
             .gy94
             .as_ref()
             .map(|gy| (gy.omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-        // The one active substitution-OWNER term's prior (mutually exclusive; same if-else as `run_move`'s
-        // `owner_prior`, KEEP IN SYNC) + the MixDom param prior — PRE-COMPUTED scalars for `full_prior_of`,
-        // which folds them + bl + the dated terms in the CLI registration order (task #83).
-        let owner_prior = if let Some(rs) = self.site_omega.as_ref() {
-            site_omega_log_prior(rs, &self.history)
-        } else if let Some(rs) = self.branch_omega.as_ref() {
-            branch_omega_log_prior(rs)
-        } else if let Some(rs) = self.branch_site_omega.as_ref() {
-            branch_site_omega_log_prior(rs, &self.history)
-        } else if let Some(rs) = self.mutsel_sites.as_ref() {
-            mutsel_sites_log_prior(rs, &self.history)
-        } else if let Some(rs) = self.cat.as_ref() {
-            cat_log_prior(rs, &self.history)
-        } else if let Some(rs) = self.partition.as_ref() {
-            partition_log_prior(rs)
-        } else if let Some(rs) = self.cmixture.as_ref() {
-            cmixture_log_prior(rs)
-        } else if let Some(rs) = self.tkfdp.as_ref() {
-            rs.owner_log_prior(&self.history) // cap-2 crp + Potts + α_z prior (the substitution-owner prior)
-        } else if let Some(rs) = self.site_nu.as_ref() {
-            site_nu_log_prior(rs, &self.history) // raserPerSite Dir(δ) weights + Σ n_g·ln w_g
-        } else if let Some(ms) = self.mutsel.as_ref() {
-            mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
-        } else if let Some(rs) = self.raser.as_ref() {
-            raser_scalar_prior(rs.nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha)
-        } else {
-            0.0
-        };
+        // The one active substitution-OWNER term's prior (mutually exclusive) + the MixDom param prior —
+        // PRE-COMPUTED scalars for `full_prior_of`, which folds them + bl + the dated terms in the CLI
+        // registration order (task #83).  Cluster A: `owner_log_prior` is the SINGLE tag dispatch shared
+        // with `run_move` (it used to be a verbatim thirteen-arm copy carrying a "KEEP IN SYNC" comment).
+        let owner_prior = owner_log_prior(&self.sub_owner(), self.mutsel.as_ref(), self.raser.as_ref(), &self.history);
         let mixdom_prior = self.mixdom_term.as_ref().map_or(0.0, mixdom_param_prior);
         // The resident full prior in EXACT CLI registration order (`ts/run-analysis.ts`): substitution/indel
         // (`engine_prior` with bl_rate=None ⇒ gtr+α+β+indel+gy94) → the one active substitution OWNER → MixDom
@@ -2202,34 +2041,27 @@ impl EngineState {
                 (md.w_resample, md.w_freq, md.w_exch, md.w_indel_kappa, md.w_indel_rate, md.w_nu, md.w_kappa_main)
             });
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
-        // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
+        // raser; GY94 & GTR ride in engine_prior) — Cluster A's single `owner_log_prior` tag dispatch, shared
+        // with `log_prior_full`.  CONSTANT under a branch-length move ⇒ threaded into
         // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
         // (Finding 1).  Computed once (current state; term-op arms compute their own cur/new).  0 ⇒ byte-identical.
-        let owner_prior: f64 = if let Some(rs) = site_omega.as_ref() {
-            site_omega_log_prior(rs, history)
-        } else if let Some(rs) = branch_omega.as_ref() {
-            branch_omega_log_prior(rs)
-        } else if let Some(rs) = branch_site_omega.as_ref() {
-            branch_site_omega_log_prior(rs, history)
-        } else if let Some(rs) = mutsel_sites.as_ref() {
-            mutsel_sites_log_prior(rs, history)
-        } else if let Some(rs) = cat.as_ref() {
-            cat_log_prior(rs, history)
-        } else if let Some(rs) = partition.as_ref() {
-            partition_log_prior(rs)
-        } else if let Some(rs) = cmixture.as_ref() {
-            cmixture_log_prior(rs)
-        } else if let Some(rs) = tkfdp.as_ref() {
-            rs.owner_log_prior(history) // cap-2 crp + Potts + α_z prior (the substitution-owner prior)
-        } else if let Some(rs) = site_nu.as_ref() {
-            site_nu_log_prior(rs, history) // raserPerSite Dir(δ) weights + Σ n_g·ln w_g (KEEP IN SYNC with log_prior_full)
-        } else if let Some(ms) = mutsel.as_ref() {
-            mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
-        } else if let Some(rs) = raser.as_ref() {
-            raser_scalar_prior(rs.nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha)
-        } else {
-            0.0
+        // Cluster A: the resident per-column/per-branch/cluster owners as ONE `Copy` descriptor.  Every
+        // substitution-factor dispatch in this fn reads it (`sub_owner.sub_factor(q, pi, mix)`), replacing
+        // the nine positional `Option<&…>` arguments that were re-spelled at each site.  `gtr`/`gy94`/
+        // `raser`/`mutsel` are absent by design — they own the generator by MUTATING `q`, so `Folded{q,pi}`
+        // already is their factor (hence `owner_log_prior`'s separate mutsel/raser arguments).
+        let sub_owner = SubOwnerRef {
+            site_omega: site_omega.as_ref(),
+            branch_omega: branch_omega.as_ref(),
+            branch_site_omega: branch_site_omega.as_ref(),
+            mutsel_sites: mutsel_sites.as_ref(),
+            cat: cat.as_ref(),
+            partition: partition.as_ref(),
+            cmixture: cmixture.as_ref(),
+            tkfdp: tkfdp.as_ref(),
+            site_nu: site_nu.as_ref(),
         };
+        let owner_prior: f64 = owner_log_prior(&sub_owner, mutsel.as_ref(), raser.as_ref(), history);
         // MixFrag mixture param prior (`--sample-mixfrag`): fold the CURRENT-mixture prior into `owner_prior`
         // so it rides in EVERY arm's `engine_prior + owner_prior` cur/new (constant across a non-mixfrag move
         // ⇒ cancels; the two mixfrag slides below swap it to the PROPOSED mixture's prior in new_prior).  0
@@ -2344,6 +2176,28 @@ impl EngineState {
             owner_prior_const: sub_owner_prior,
             beta_power: bp,
             trait_ref: trait_model.as_ref(),
+            // Cluster A: the owner descriptor the move fns dispatch their TARGET factor through.  `cat` /
+            // `branch_site_omega` are zeroed because the realign arms below take them as `&mut` and divert
+            // to a bespoke `*_realign_fold` whose base factor is the DECOUPLED base by design; `tkfdp` is
+            // zeroed because it declares NO move restrictions (`engine/move_classes.rs` has no row for it),
+            // so routing it here would change which factor a `--sample-tkfdp` realign/topology `cur_ll`
+            // refresh scores — a named latent gap (its `cur_ll` is the TkfDp factor while a realign's
+            // `new_ll` is the base fold), NOT something this byte-neutral restructuring may alter.
+            // Constructed FIELD-BY-FIELD (not `..sub_owner`): `SubOwnerRef` has a single lifetime
+            // parameter, so spreading the full descriptor would unify `cat`/`branch_site_omega`'s shared
+            // borrows into the ctx's region and collide with the `cat.as_mut()` / `branch_site_omega.as_mut()`
+            // realign arms below.
+            sub_owner: SubOwnerRef {
+                site_omega: site_omega.as_ref(),
+                branch_omega: branch_omega.as_ref(),
+                mutsel_sites: mutsel_sites.as_ref(),
+                partition: partition.as_ref(),
+                cmixture: cmixture.as_ref(),
+                site_nu: site_nu.as_ref(),
+                cat: None,
+                branch_site_omega: None,
+                tkfdp: None,
+            },
             final_target: *final_target,
         };
         // Mode-2 dated term-ops: present ⟺ the chain is Mode-2 (mode2 = Some).  Pool order (TS
@@ -2632,7 +2486,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, &ctx, local_envelope, branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut(), summed_out.as_mut());
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, &ctx, local_envelope, cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
@@ -2658,13 +2512,13 @@ impl EngineState {
             if let Some(rs) = branch_site_omega.as_mut() {
                 return align_branch_move_branchsite(history, cur_ll, &mut child, rs, &ctx, mode2.as_ref());
             }
-            return align_branch_move(history, cur_ll, &mut child, &ctx, branch_omega.as_ref());
+            return align_branch_move(history, cur_ll, &mut child, &ctx);
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, &ctx, branch_omega.as_ref(), cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut(), summed_out.as_mut());
+            return align_node_move(history, cur_ll, &mut child, &ctx, cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
@@ -2713,7 +2567,7 @@ impl EngineState {
                 return (0, la, acc);
             }
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), owner_prior, trait_model.as_ref(), bp);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref(), bp);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -2735,7 +2589,7 @@ impl EngineState {
                         return (1, la, a);
                     }
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), owner_prior, trait_model.as_ref(), bp);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref(), bp);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -2837,12 +2691,12 @@ impl EngineState {
                 // ⇒ cancel.  Recomputing the (cheap) prior on the RESIDENT state matches the runner's carried
                 // `currentPrior` bit-for-bit.  gtr rides in the prior when a GTR chain co-samples indel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                // new_ll's SUBSTITUTION factor must be the ACTIVE owner's (dispatch via sub_factor_core), NOT a
+                // new_ll's SUBSTITUTION factor must be the ACTIVE owner's (dispatch via `sub_owner.sub_factor`), NOT a
                 // hardcoded Folded{base q}: an indel slide does not touch the sub factor, so for an OVERRIDE owner
                 // (cat/cmixture/mutsel_sites/site_omega/branch_omega/branch_site_omega/partition) the logSub stays
                 // the owner's per-column mixture (cancels in ΔLL ⇒ ΔLL = logIndel delta, matching TS). Folded{base}
                 // scored the BASE generator ⇒ a nats divergence + carried-ll corruption (#86). For RESIDENT owners
-                // (gtr/gy94/raser/mutsel) sub_factor_core returns Folded ⇒ byte-identical to before.
+                // (gtr/gy94/raser/mutsel) `sub_factor` returns Folded ⇒ byte-identical to before.
                 // new_ll's INDEL factor must be the ACTIVE one with the PROPOSED rates, NOT hardcoded Rates:
                 // for a MixFrag `--mixfrag --sample-indel` chain the resident factor is `IndelFactor::Override`
                 // (the fragment mixture scored over λ/μ), so a κ/rate slide that changes λ/μ must re-score the
@@ -2857,7 +2711,7 @@ impl EngineState {
                     IndelFactor::ConstantZero => IndelFactor::ConstantZero,
                     IndelFactor::Rates { .. } => IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr, temp_indel: *t_indel },
                 };
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
                 // matches TS's full flat `sumPrior(new) − sumPrior(cur)` (combined `--time-tree --sample-indel`).
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.
@@ -3266,7 +3120,7 @@ impl EngineState {
                 // mixfragExtSlide (port of MixfragExtSlideOperator): pick f = min(F-1, ⌊rng·F⌋), logit-slide r_f
                 // (`r' = expit(logit(r) + σ·sample_normal)`), op logHR = Jacobian `ln[r'(1−r')/(r(1−r))]` (−∞ if
                 // non-finite ⇒ clean reject).  new_ll rebuilds the Override with the PROPOSED mixture (only
-                // logIndel changes; the sub factor dispatches via sub_factor_core so a composed sub owner cancels).
+                // logIndel changes; the sub factor dispatches via `sub_owner.sub_factor` so a composed sub owner cancels).
                 // new_prior swaps the mixfrag term current→proposed (owner_prior already carries the current one).
                 let cfg = mixfrag_sample.as_ref().unwrap();
                 let cur = mixfrag.as_ref().unwrap().clone();
@@ -3281,7 +3135,7 @@ impl EngineState {
                 proposed.exts[f] = r_n;
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
                 let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, history, mode2.as_ref());
@@ -3317,7 +3171,7 @@ impl EngineState {
                 proposed.weights[j] = s * (1.0 - p_n);
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
                 let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, history, mode2.as_ref());
@@ -4339,7 +4193,7 @@ impl EngineState {
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                    let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                     let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -4922,7 +4776,7 @@ impl EngineState {
                     // borrow: history.tree immut + history.branch_length mut).
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                    let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                     let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -4942,7 +4796,7 @@ impl EngineState {
                 // observed-internal likelihood).  Its own function (tree/pairwise/seq_len surgery + the full
                 // engine_likelihood ΔLL — unlike the tree-prior-only slides).  Consumes the fossil-pick +
                 // (sa→leaf) t_p + accept draws internally; returns (56, log_accept, accepted).
-                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), &indel_factor, caps, obs_table, param_prior_const, *bl_prior_rate, trait_model.as_ref(), bp)
+                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, SubOwnerRef { tkfdp: None, site_nu: None, ..sub_owner }, &indel_factor, caps, obs_table, param_prior_const, *bl_prior_rate, trait_model.as_ref(), bp)
             }
             57 => {
                 // mascot.NeSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
@@ -5074,7 +4928,7 @@ impl EngineState {
             // The trait DATA-LL (`trait_log_likelihood`, folded into `engine_likelihood` via `Some(tm)`) changes
             // when the trait params change; the trait PRIOR (`trait_prior`: Dir(exch)+Dir(freq)+Gamma(rate)[+BSSVS])
             // changes too.  Both enter the accept `op + (newLL − curLL) + (newPrior − curPrior)`.  The SUBSTITUTION
-            // factor is unchanged by a trait move (`sub_factor_core(...)` — same expr as the indel arm), so
+            // factor is unchanged by a trait move (`sub_owner.sub_factor(…)` — same expr as the indel arm), so
             // newLL's sub/indel parts cancel ⇒ ΔLL = the trait-LL change, matching TS (the 'trait-ctmc' factor is
             // an ADDITIVE likelihood factor).  `e_prior + owner_prior` is 0 in the trait gate (base TKF92, no
             // owner/gtr/indel-sampling) so cur/new prior reduce to `trait_prior`; co-activation with a 2nd prior
@@ -5101,7 +4955,7 @@ impl EngineState {
                     let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                     if is_exch { tm.exch = new_vec; } else { tm.freq = new_vec; }
                     let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                    let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                    let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                     let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
                     let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                     if accepted {
@@ -5125,7 +4979,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                 tm.rate = old * z.dexp();
                 let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = z + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -5148,7 +5002,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
                 tm.indicators.as_mut().unwrap()[i] = if old_bit > 0 { 0 } else { 1 };
                 let new_prior = full_prior_from_param(e_prior + trait_prior(tm), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), tkfdp.as_ref(), site_nu.as_ref(), q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op logHR 0 (symmetric)
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {

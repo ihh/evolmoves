@@ -639,7 +639,7 @@ pub(crate) fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
     q: &[f64], pi: &[f64], _lambda: f64, _mu: f64, _r_frag: f64, sub: SubModel,
-    site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, partition: Option<&PartitionResident>, cmixture: Option<&CMixtureResident>, indel_factor: &IndelFactor,
+    owner: SubOwnerRef, indel_factor: &IndelFactor,
     caps: CapCfg, table: &ObsTable, param_prior_const: f64, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>, beta_power: f64) -> (u8, f64, bool) {
     const MT: u8 = 56;
     let bp = beta_power; // F4.4 betaPower exponent (FBD-SA toggle is a term-op ⇒ TS β-scales its accept delta)
@@ -765,7 +765,7 @@ pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &
     // owner's SubFactor:: variant, NOT Folded{base q}; #86/#89A) + the resident indel_factor (ConstantZero for
     // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner
     // (gy94/gtr/raser/mutsel, q folded) + base TKF92 indel this is byte-identical to the old Folded{q}+Rates.
-    let new_ll = engine_likelihood(&hp, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, None, None, q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll = engine_likelihood(&hp, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
     let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
