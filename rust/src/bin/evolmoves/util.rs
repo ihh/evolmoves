@@ -20,14 +20,14 @@ pub(crate) fn die(msg: String) -> ! {
 ///
 /// This is what makes a Mode-2-only flag passed WITHOUT `--time-tree` RUN a dated chain (as TS does)
 /// instead of being silently ignored (the native `--calibrate` wrong-result bug) or refused (the native
-/// `--strict-clock` / `--constraint` port gaps).  TS gates the notes on `!opts.quiet`; the native `mcmc`
-/// has no `--quiet`, so they always print.
-pub(crate) fn apply_time_tree_implies(time_tree: bool, rules: &[(bool, &str)]) -> bool {
+/// `--strict-clock` / `--constraint` port gaps).  TS gates the notes on `!opts.quiet`; `quiet` here is
+/// the ported `mcmc -q/--quiet`, so the notes can now be silenced exactly as in TS.
+pub(crate) fn apply_time_tree_implies(time_tree: bool, quiet: bool, rules: &[(bool, &str)]) -> bool {
     let mut tt = time_tree;
     for (is_set, note) in rules {
         if *is_set && !tt {
             tt = true;
-            if !note.is_empty() {
+            if !note.is_empty() && !quiet {
                 eprintln!("{note}");
             }
         }

@@ -9,7 +9,8 @@ use crate::*;
 pub(crate) fn run(cmd: Cmd) {
     let Cmd::Mcmc {
         input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
-        seed, model, final_target, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
+        seed, model, final_target, alphabet_spec, quiet, target_ess, ess_metric, diagnostic_interval,
+        families, family_workers, shared_tree, auto, chains, asdsf, subst_model, nn_log_trajectories,
         trace, thinning, burn_in,
         checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories, samples, auto_burn_in,
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
@@ -92,6 +93,36 @@ pub(crate) fn run(cmd: Cmd) {
         || matches!(indel_sel.as_str(), "off" | "none" | "electric-monk" | "electricmonk" | "beast");
     let mixfrag = if mixfrag.is_some() { mixfrag } else if indel_sel == "mixfrag" { Some(String::new()) } else { None };
     let sample_mixfrag = if sample_mixfrag.is_some() { sample_mixfrag } else if indel_sel == "sample-mixfrag" { Some(String::new()) } else { None };
+    // ── Cluster E/I sibling: the TS `mcmc` flags the native binary now PARSES so that a copied TS command
+    // line gets a NAMED refusal (exit 1) instead of a clap abort ("error: unexpected argument", exit 2),
+    // which told the user nothing about why.  `-q/--quiet` and the TS BOOLEAN `--gpu` spelling are
+    // IMPLEMENTED (see args.rs); these eight are deferred-by-name, each naming what is missing.
+    // (`--json` is NOT in this set: TS `mcmc` has no `--json` option either — `evolmoves mcmc --json`
+    // is "unknown option" on BOTH tiers, so the native surface is already faithful there.)
+    if !families.is_empty() {
+        die("--families (multi-family mode: a collection of alignments sharing substitution/indel parameters) is not ported — the native binary is single-family — deferred-by-name. Run each family as its own `evolmoves mcmc` invocation, or use the TypeScript CLI.".to_string());
+    }
+    if family_workers.is_some() {
+        die("--family-workers only applies to --families (multi-family mode), which the native binary does not support — deferred-by-name.".to_string());
+    }
+    if shared_tree {
+        die("--shared-tree only applies to --families (multi-family mode), which the native binary does not support — deferred-by-name.".to_string());
+    }
+    if auto {
+        die("--auto (hands-free mode; its DEFAULT stop is the MULTI-CHAIN ASDSF topology criterion) is not ported — the native binary is single-chain — deferred-by-name. The ported single-chain pieces are --auto-burn-in (post-run burn-in cut) and --target-ess (single-chain ESS auto-stop).".to_string());
+    }
+    if chains.is_some() {
+        die("--chains sets the number of independent chains for the --auto ASDSF stop, which the native binary does not support — deferred-by-name. Use --target-ess for the single-chain ESS stop.".to_string());
+    }
+    if asdsf.is_some() {
+        die("--asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary does not support — deferred-by-name. Use --target-ess for the single-chain ESS stop.".to_string());
+    }
+    if subst_model.is_some() {
+        die("--subst-model (the high-level substitution-model front door) is not ported — its name→flags resolver (ts/model-selectors.ts resolveSubstModelSelector) is deferred-by-name. Pass the concrete flags instead (e.g. --gtr, --sample-cat, --sample-mutsel, --sample-gy-omega) and/or `-m <matrix>`.".to_string());
+    }
+    if nn_log_trajectories.is_some() {
+        die("--nn-log-trajectories (the per-move attachment-selection JSONL sink) is not ported — deferred-by-name. It is a pure sink in TS, so a native run without it samples the identical chain; use the TypeScript CLI to collect the trajectories.".to_string());
+    }
     // S40 --weights: load calibrated cross-class shares from a `calibrate-weights --emit-weights` JSON
     // ({"classWeights":{topology,alignment,branchLength,param}}), then resolve each class share as
     // EXPLICIT flag > file > default (TS cli/evolmoves.ts:640-657 — file fills only shares you did NOT
@@ -171,7 +202,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // that field yet, so the tree-prior rule implies SILENTLY — the pre-existing native behaviour.)
     let tree_prior_selected = yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic
         || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
-    let time_tree = apply_time_tree_implies(time_tree, &[
+    let time_tree = apply_time_tree_implies(time_tree, quiet, &[
         (tree_prior_selected, ""),
         (strict_clock, "--strict-clock implies --time-tree."),
         (calibrate.is_some() || constraint.is_some(), "--calibrate / --constraint imply --time-tree."),
@@ -1413,7 +1444,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let eff_tree_scale = c_bl * if time_tree { 0.0 } else { weight_scale };
     let eff_branch_slide = c_bl * if time_tree { 0.0 } else { weight_slide };
     if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
-        eprintln!("note: the active owner disables topology move(s) (reattachMtm{})", if fixed_topology { " + pruneGraft" } else { "" });
+        if !quiet {
+            eprintln!("note: the active owner disables topology move(s) (reattachMtm{})", if fixed_topology { " + pruneGraft" } else { "" });
+        }
     }
     // branch-site-ω / partition / C-mixture are fixed-ALIGNMENT; Electric Monk also disables realigning
     // (align) moves.  branch-ω + CAT keep alignment.
@@ -1436,7 +1469,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         (c_align * weight_branch, c_align * weight_node, 0.0)
     } else if fixed_alignment {
         if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
-            eprintln!("note: the active owner disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
+            if !quiet {
+                eprintln!("note: the active owner disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
+            }
         }
         (0.0, 0.0, 0.0)
     } else {
@@ -1760,10 +1795,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let ab_cut: usize = if auto_burn_in {
         let cut = evolmoves::analysis::trace_diag::auto_burn_in(&out.log_likelihood_thinned)
             .min(out.log_likelihood_thinned.len());
-        eprintln!(
-            "Auto burn-in: discarding first {cut} of {} thinned records.",
-            out.log_likelihood_thinned.len()
-        );
+        if !quiet {
+            eprintln!(
+                "Auto burn-in: discarding first {cut} of {} thinned records.",
+                out.log_likelihood_thinned.len()
+            );
+        }
         cut
     } else {
         0
@@ -1821,7 +1858,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // asked for ≥1 mid-run snapshot — resume-from-the-end snapshot still works, so this is a note, not
     // a refusal.
     if checkpoint.is_some() && snapshot_interval > 0 && snapshot_interval < iterations {
-        eprintln!("note: --snapshot-interval {snapshot_interval} requests periodic mid-run snapshots, which are deferred-by-name in the native binary — only a single end-of-run snapshot is written to the --checkpoint file (resume works from it).");
+        if !quiet {
+            eprintln!("note: --snapshot-interval {snapshot_interval} requests periodic mid-run snapshots, which are deferred-by-name in the native binary — only a single end-of-run snapshot is written to the --checkpoint file (resume works from it).");
+        }
     }
     if let Some(cp_path) = &checkpoint {
         let total_iter = resume_start_iter + iterations;
