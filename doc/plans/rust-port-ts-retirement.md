@@ -112,7 +112,17 @@ or a faithful refusal) → commit.
 - **T2.4 `--bmtr-defer-pendant`** Rao-Blackwellised deferred-pendant BMTR.
 - **T2.5 `--forward-memory-budget <finite>`** linear-strip realign traceback (RNG-order port).
 - **T2.6 RASER-global × topology** (compound-Q m·A through the regraft realign weight — Class-E gap).
-- **T2.7 electric-monk × rate mixture / multi-class owner** (C·A gaps-as-missing expansion) + tree-less EM input.
+- **T2.7 electric-monk × rate mixture — ✅ SHIPPED +Γ and +I (2026-10-25); +I+Γ deferred-by-name.** The
+  gaps-as-missing obs-table is now C·A-expanded (`iupac::obs_expansion_table_csr_mixture`, C = the mixture
+  `block_count` from the structure flags) so a missing-data leaf lights every base state in every rate class
+  (the `light_up` table branch uses `flat` verbatim — no broadcast — so under a mixture the table MUST be
+  pre-expanded).  `--electric-monk --gamma` and `--electric-monk --invariable` are byte-identical to `tsx
+  mcmc` (DNA+protein, modulo the pre-existing EM output gap-char `*`-vs-`-`, a separate #40 output gap).
+  Gate `native-cli-electric-monk-mixture.test.ts` 6/6 (+Γ/+I byte-identical gap-normalized, non-vacuous vs
+  plain; +I+Γ + owner refusals).  **+I+Γ DEFERRED:** +Γ and +I each compose byte-identically, but the
+  combined (K+1)-block (invariant + K gamma) missing-leaf peel has a residual native-vs-TS knife-edge
+  accept-flip (iters 1-3 byte-identical, a ULP flips an accept ~iter 4) — refused by-name, a canary to chase.
+  Per-column/profile-mixture OWNERS stay refused (own C·A structure).  Tree-less EM input: separate.
 - **T2.8 `--rate4site` under a mixture / per-column owner** (mixture-representative-Q + per-sample-α readout).
 - **T2.9 CAT topology (`--weight-cat-topology`)** + TKF-DP co-sampling (`--tkfdp-realign`/`--weight-tkfdp-topology`/
   `--tkfdp-anneal-rungs`); MutSel × align/topology.

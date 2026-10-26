@@ -405,12 +405,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
                      --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
     }
-    // §A2 Electric-Monk gaps-as-missing uses a SINGLE-CLASS wildcard obs-table (idx A → {0..A-1},
-    // aug_dim=A).  A rate mixture (+Γ/+I) or any multi-class substitution owner needs the C·A
-    // expansion (a named follow-up), so refuse the compose rather than silently mis-light the peel.
-    // (Base model + --gtr are single-class ⇒ allowed — the common fixed-alignment case.)
-    if electric_monk && (has_gamma || invariable || sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom) {
-        die("--electric-monk gaps-as-missing composes with a SINGLE-CLASS substitution model only (base / --gtr) in the native binary; --gamma / --invariable / the per-column & profile-mixture owners need the C·A wildcard expansion (deferred-by-name).".into());
+    // §A2 Electric-Monk gaps-as-missing: the folded rate MIXTURE (+Γ/+I/+I+Γ, incl. on --gtr) is now
+    // SUPPORTED — the gaps-as-missing obs-table is C·A-expanded (run.rs `obs_expansion_table_csr_mixture`),
+    // so the wildcard lights every base state in every rate class (T2.7).  The PER-COLUMN / profile-mixture
+    // OWNERS (codon-site-ω / RASER / MutSel / CAT / C-mixture / TKF-DP / partition / branch-(site)-ω /
+    // MixDom) stay refused: their C·A block structure is NOT the folded-rate-mixture replication (deferred).
+    if electric_monk && (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom) {
+        die("--electric-monk gaps-as-missing composes with a single-class model, --gtr, and the folded rate mixture (--gamma / --invariable) in the native binary; the per-column & profile-mixture substitution owners need their own C·A wildcard expansion (deferred-by-name).".into());
+    }
+    // +Γ AND +I TOGETHER (+I+Γ): the two folded mixtures each compose BYTE-IDENTICALLY with electric-monk
+    // (the C·A gaps-as-missing obs-table), but the COMBINED (K+1)-block (invariant + K gamma) missing-leaf
+    // peel has a residual native-vs-TS divergence — a knife-edge accept-flip (iters 1-3 byte-identical, a
+    // ULP flips an accept at ~iter 4).  Refused by-name until that canary is chased to 0.00e+0; --gamma OR
+    // --invariable alone each work.  (electric-monk is a fixed-alignment pure-Felsenstein profile.)
+    if electric_monk && has_gamma && invariable {
+        die("--electric-monk + BOTH --gamma and --invariable (+I+Γ) is deferred-by-name: +Γ and +I each compose byte-identically with electric-monk, but the combined +I+Γ C·A missing-leaf peel has a residual native-vs-TS divergence. Use --electric-monk with --gamma OR --invariable alone.".into());
     }
     // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
     // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).

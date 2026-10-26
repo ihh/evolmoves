@@ -569,7 +569,13 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     // Built from the BASE alphabet (threaded in `cfg.alphabet`).  Off ⇒ empty ⇒ the legacy identity fallback
     // (byte-identical to the pre-EM native path).
     let obs_table = if cfg.gaps_as_missing {
-        let (offsets, flat) = crate::iupac::obs_expansion_table_csr(&cfg.alphabet);
+        // Under a folded rate MIXTURE (+Γ/+I/+I+Γ) the gaps-as-missing CSR must be C·A-expanded (the
+        // `light_up` table branch uses `flat` VERBATIM, no broadcast — unlike the no-table legacy branch).
+        // C = the mixture block_count (`MixtureCfg::block_count`): `(has_gamma ? gamma_k : 1) +
+        // (has_invariable ? 1 : 0)`, from the STRUCTURE flags (p_inv ∈ (0,1) always once seeded ⇒ matches
+        // the runtime block_count throughout).  C==1 (no mixture) ⇒ the single-class table (byte-identical).
+        let c = (if cfg.has_gamma { cfg.gamma_k } else { 1 }) + usize::from(cfg.has_invariable);
+        let (offsets, flat) = crate::iupac::obs_expansion_table_csr_mixture(&cfg.alphabet, c);
         ObsTable { offsets, flat }
     } else {
         ObsTable { offsets: Vec::new(), flat: Vec::new() }
