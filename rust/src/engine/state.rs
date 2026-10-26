@@ -4809,6 +4809,13 @@ impl EngineState {
                 } else {
                     // cur_prior on the CURRENT state (borrows history.tree immutably) BEFORE the bl write.
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
+                    // Save the pre-move resident branch lengths: on REJECT, TS keeps the UNCHANGED history's
+                    // branchLength VERBATIM (the proposed state is discarded), so the engine must RESTORE this
+                    // saved map — NOT re-derive it.  Re-deriving `rate·(t_p−t_n)` can differ by 1 ULP from
+                    // whatever last wrote the cache (e.g. a preceding align move's rebuild), which on a rejected
+                    // move would silently perturb a branch length and flip a later knife-edge accept (the
+                    // pre-existing Mode-2 dated native-vs-TS canary, seed 11/600).
+                    let saved_bl = history.branch_length.clone();
                     // Re-derive the proposed branch lengths into the resident history (disjoint field
                     // borrow: history.tree immut + history.branch_length mut).
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
@@ -4821,8 +4828,9 @@ impl EngineState {
                         *cur_ll = new_ll;
                         *mode2 = Some(m2_new);
                     } else {
-                        // revert the resident branch lengths to the (unchanged) current state.
-                        derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, tree_root, &mut history.branch_length);
+                        // revert the resident branch lengths to the pre-move cache VERBATIM (TS discards the
+                        // proposed state on reject ⇒ branchLength is byte-unchanged; re-deriving would 1-ULP-perturb it).
+                        history.branch_length = saved_bl;
                     }
                     (axis, log_accept, accepted)
                 }

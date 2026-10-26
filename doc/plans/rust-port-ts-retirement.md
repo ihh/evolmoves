@@ -102,10 +102,11 @@ or a faithful refusal) → commit.
   `native-cli-calibrate-correction.test.ts` 4/4: ROOT + internal-CLADE calibrations byte-identical to TS,
   non-vacuous (HD≠naive), naive baseline byte-identical, `--yule` refused. The engine internal marginal is
   float-identical to TS (verified line-by-line: same λ formula / Ck order / `(-(λ-λmin))*age` / `.dln/.dexp`).
-  ⚠ **Pre-existing finding (NOT this increment):** a Mode-2 dated+calibrated native-vs-TS ULP residual exists
-  at some (seed,iters) — e.g. seed=11/600 — where the NAIVE (no-HD) chain ALSO diverges (verified by the
-  discriminator run). It is NOT the HD correction (that's float-identical); it's a pre-existing native-vs-TS
-  Mode-2 residual to chase separately. The gate uses seed=42, where the naive chain is byte-identical.
+  ✅ **Follow-on RESOLVED (2026-10-25):** the pre-existing Mode-2 dated+calibrated native-vs-TS ULP residual
+  (naive chain diverged at seed=11/600) was a rejected Mode-2 slide RE-DERIVING `history.branch_length` (1 ULP
+  off the preceding align move's cache) instead of restoring it verbatim like TS — fixed in state.rs (save +
+  restore on reject). Gate native-cli-mode2-dated-parity.test.ts 5/5 + seeds 1-20×{300,600} 40/40 byte-identical
+  + §29 engine-parity 147/147 at 0.00e+0. [[rust-port-mode2-dated-native-vs-ts-residual]]
 - **T2.2 `--final-target`** (propose with -m, accept against another subst model — the betaPower seam exists).
 - **T2.3 `--weight-cat-profile-informed` (#146)** data-informed CAT profile move + the engine final-target seam.
 - **T2.4 `--bmtr-defer-pendant`** Rao-Blackwellised deferred-pendant BMTR.
