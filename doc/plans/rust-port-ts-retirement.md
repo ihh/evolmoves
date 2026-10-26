@@ -161,13 +161,35 @@ or a faithful refusal) → commit.
   prune_graft_align_forward with `use_fast_logsub` already gated on `mutsel.is_none()` + T2.6's `owner_prior_const`
   == the MutSel scalar prior folded into each K=1 mover's cur/new prior).  Gate `native-cli-mutsel-topology.test.ts`
   6/6 (4 movers byte-identical + non-vacuous + slideNode/Mode-2-dated refused).  **STILL DEFERRED-BY-NAME:**
-  (a) MutSel × {slideNode, slideNodeAlign} — a PRE-EXISTING codon-model slideNode defect (native slideNode errors
-  on a bare codon model even without MutSel; nothing MutSel-specific); (b) MutSel × Mode-2 dated-topology.
+  MutSel × Mode-2 dated-topology (the dated-mover Class-E owner-prior fold).
   **★ OPEN FINDING (surfaced, decision pending):** MutSel × **reattachMtm** (the K=4 MTM, the DEFAULT topology
   mover; CO-2-allowed, never CLI-gated) DIVERGES native-vs-TS under `--reproducible` — isolated to the K=4 ∝W
   selection (the K=1 movers + alignBranch are all byte-identical), a likely native-vs-wasm detgemm hole (the #134
   class).  NOT refused yet (would break the default `--sample-mutsel` run); needs root-cause: detgemm fix vs
   refuse-default.  See memory [[mutsel-reattachmtm-native-vs-ts-divergence]].
+- **T2.9-b MutSel × slideNode / slideNodeAlign — SHIPPED (2026-10-26); the "codon-model slideNode defect"
+  is RETRACTED.** There is no such defect. `slide_node_move` (`rust/src/engine/topology/moves.rs`) is
+  alphabet-agnostic — no alphabet literal, no `pi.len()` comparison, no residue indexing, no reachable
+  panic, and its obs-table arguments are textually identical to SPRA's and pruneGraft's. A plain codon run
+  proves it: `-m ts/__tests__/__data__/ecm-rest.json --sample-gy-omega --weight-slide-node 1` is native==TS
+  **BYTE-IDENTICAL** and non-vacuous (24 proposals / 4 accepted / 4 topology changes). The nonzero exit
+  that was read as a "defect" was (a) the engine's OWN loud guard panicking, plus (b) the separate
+  bare-codon CLI refusal ("a codon model requires a codon substitution factor") — contaminated further by
+  the zero-Q codon loader fixed in `0da62b26`. An exit code cannot say WHICH guard fired; that circularity
+  is why the claim survived, so the refusal test now pins the stderr MESSAGE instead
+  (`native-cli-mutsel-topology.test.ts`).
+  The TRUE, narrower fact was a **COVERAGE gap**: slideNode had never been exercised at A=61 in any tier
+  (`rust/src/engine/tests.rs` contains zero `slide_node`; every codon case in `engine-logsub-parity` sets
+  `slideNode: 0`). Both are now gated — MutSel × slideNode (27/7/7) and × slideNodeAlign (27/8/8) are
+  native==TS byte-identical, so the refusal was pure unwired-ness, now lifted.
+- **T2.9-c `--sample-site-omega` / `--sample-mutsel-sites` × align/topology — native no longer PANICS
+  (2026-10-26).** Both reached the engine with the DEFAULT align/topology weights and raised a raw panic
+  (exit 101). `--sample-site-omega` now joins the native `fixed_topology` + `fixed_alignment` forcing lists,
+  reproducing TS exactly (`run-analysis.ts` zeroes `FIXED_ALIGNMENT_DISABLED_MOVES` for it and logs a note).
+  `--sample-mutsel-sites` is deliberately NOT forced: TS has **no** disable block for it, so it RUNS the
+  realign move and then dies at iter 14 on the pre-existing codon-realign `TypeError`
+  ([[codon-alignment-rewind-bug]]) — silently zeroing would make the native produce a trajectory TS cannot,
+  so it gets a graceful deferred-by-name `die()` instead.
 - **T2.9-rest CAT topology (`--weight-cat-topology`)** + TKF-DP co-sampling (`--tkfdp-realign`/`--weight-tkfdp-topology`/
   `--tkfdp-anneal-rungs`) — DEFERRED-BY-NAME (deep; faithful narrowed refusals in place per CO-9).
 

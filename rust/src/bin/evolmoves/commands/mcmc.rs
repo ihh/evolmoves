@@ -1324,6 +1324,48 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // genuinely Mode-1 case and emits an empty Mode2Wire.
         String::new()
     };
+    // Cluster E — `--time-tree` × the owner-of-BOTH-factors terms (MixDom / summed-out-MSA).  The ENGINE
+    // has outgrown its old blanket `assert!(mode2.is_none())` refusals (deleted): `log_prior_full` folds
+    // `mixdom_prior` then `mode2_log_prior_onto` in CLI order, the dated movers seed from
+    // `param_prior_const`, and the ψ / ancestral reconcile is BRANCH-keyed while a dated move changes
+    // lengths, not the branch set — so the engine runs the composition.  But the TS REFERENCE cannot:
+    // `--time-tree --mixdom` / `--sample-mixdom` throws `withIndelOrdering(mixdom): the 'indel.ordering'
+    // slot is unset` and `--time-tree --summed-out-msa` throws `withAncestralSeqs(...): the
+    // 'ancestral.sequences' slot is unset` (ts/indel-ordering.ts / ts/ancestral-target.ts).  The Mode-2 ×
+    // auto-seeded-plugin clash fix at `ts/mcmc-runner.ts:3951-3977` re-seeds a term whose DECLARED
+    // `stateSchema` slots are missing, but the wrapper-owned slot is not covered — a TS-side bug.
+    // Running natively would therefore emit a trajectory the reference cannot produce, so the native CLI
+    // refuses BY NAME at the faithfulness boundary (exit 1 + a clear message) rather than panicking inside
+    // the engine (exit 101) as it used to.  Lift this once the TS slot-seeding bug is fixed.
+    if time_tree && (mixdom || sample_mixdom) {
+        die("--time-tree × --mixdom/--sample-mixdom: the TypeScript reference currently throws here (\"withIndelOrdering(mixdom): the 'indel.ordering' slot is unset\" — the Mode-2 partial-resumeExtra pre-seed does not re-seed the wrapper-owned slot), so a native run could not be reproduced. Refused by name until that is fixed; the engine itself supports the composition.".to_string());
+    }
+    if time_tree && summed_out_msa {
+        die("--time-tree × --summed-out-msa: the TypeScript reference currently throws here (\"withAncestralSeqs(...): the 'ancestral.sequences' slot is unset\" — the Mode-2 partial-resumeExtra pre-seed does not re-seed the wrapper-owned slot), so a native run could not be reproduced. Refused by name until that is fixed; the engine itself supports the composition.".to_string());
+    }
+    // Cluster I — `--sample-mutsel-sites` × align/topology/sliceBranch: a GRACEFUL deferred-by-name
+    // refusal replacing a raw engine PANIC (exit 101, `engine/state.rs` via the mutsel-sites OWNER_CAPS
+    // row).  Unlike `--sample-site-omega`, TS has NO disable block for mutsel-sites (`run-analysis.ts`
+    // registers the term at :802 and never touches moveWeights), so it RUNS the realign move — and then
+    // dies at iter 14 with the pre-existing codon-realign `TypeError`
+    // ([[codon-alignment-rewind-bug]]).  Silently zeroing the moves here would therefore make the native
+    // produce a trajectory TS CANNOT produce; a loud named refusal is the faithful behaviour.
+    if mss_on
+        && (weight_branch > 0.0
+            || weight_node > 0.0
+            || weight_align > 0.0
+            || weight_spra_pendant_mtm > 0.0
+            || weight_spr > 0.0
+            || weight_spra > 0.0
+            || weight_nni > 0.0
+            || weight_nnia > 0.0
+            || weight_slide_node > 0.0
+            || weight_slide_node_align > 0.0
+            || weight_batch_reattach > 0.0
+            || weight_slice_branch > 0.0)
+    {
+        die("--sample-mutsel-sites is FIXED-alignment in the native engine (the per-column fitness-profile z-map is column-keyed): the alignment / topology / sliceBranch moves are not wired — deferred-by-name. Pass --weight-branch 0 --weight-node 0 --weight-align 0 --weight-spra-pendant-mtm 0 --weight-spr 0 --weight-spra 0 --weight-nni 0 --weight-nnia 0 --weight-slide-node 0 --weight-slide-node-align 0 --weight-batch-reattach 0 --weight-slice-branch 0 and sample with treeScale/branchSlide + the MutSel-sites reassign/weight/fitness moves.".to_string());
+    }
     // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
     // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
     // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the
@@ -1337,7 +1379,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     }
     // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
     // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
-    let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite || sample_tkfdp || summed_out_msa;
+    let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite || sample_site_omega || sample_tkfdp || summed_out_msa;
     // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
     // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
     // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
@@ -1377,7 +1419,14 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // (align) moves.  branch-ω + CAT keep alignment.
     // S34 RASER per-site: FIXED-alignment (column-keyed z) AND fixed-topology ⇒ zeroes all alignment +
     // topology + sliceBranch (= TS FIXED_ALIGNMENT_DISABLED_MOVES), keeps treeScale/branchSlide + its Gibbs.
-    let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite || sample_tkfdp;
+    // Cluster I: `--sample-site-omega` joins BOTH lists for the SAME reason and with the SAME TS
+    // precedent (`run-analysis.ts` siteOmegaDisabled = FIXED_ALIGNMENT_DISABLED_MOVES, zeroed + logged).
+    // Before this, a DEFAULT `--sample-site-omega` run carried the default reattachMtm/alignBranch/
+    // alignNode weights into the engine and hit a raw PANIC (exit 101) where TS zeroes them and runs.
+    // `--sample-mutsel-sites` is deliberately NOT here: TS has no disable block for it (it RUNS the align
+    // move, and then hits the pre-existing codon-realign kernel bug), so silently zeroing would make the
+    // native produce output TS cannot — it gets a graceful refusal instead (see the die() above).
+    let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite || sample_site_omega || sample_tkfdp;
     // S38 (--branch-site-omega-moving): co-sample the alignment via alignBranch + alignNode (the born-only
     // column repair) — matches TS `bsKeepAlign = {alignBranch, alignNode}` (run-analysis.ts:394).  alignSubtree
     // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard in engine/state.rs `EngineState` setup,
@@ -1387,7 +1436,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         (c_align * weight_branch, c_align * weight_node, 0.0)
     } else if fixed_alignment {
         if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {
-            eprintln!("note: --branch-site-omega / --partition / --electric-monk disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
+            eprintln!("note: the active owner disables the realigning moves (alignBranch/alignNode/alignSubtree); branch-length scaling stays");
         }
         (0.0, 0.0, 0.0)
     } else {

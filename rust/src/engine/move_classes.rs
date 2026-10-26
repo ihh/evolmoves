@@ -269,8 +269,22 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 14] = [
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
     },
-    // MutSel (T2.9) — align + the K=1 Mode-1 topology movers + reattachMtm/batchReattach wired;
-    // slideNode / slideNodeAlign + Mode-2 dated topology deferred.
+    // MutSel (T2.9) — align + every Mode-1 topology mover (pruneGraft / SPRA / nni / nniAlign /
+    // slideNode / slideNodeAlign) + reattachMtm / batchReattach wired; only Mode-2 dated topology is
+    // deferred (the dated-mover Class-E owner-prior fold).
+    //
+    // ★ `slide_node` / `slide_node_align` were flipped `false`→`true` HERE (Cluster I), after RETRACTING
+    // the "pre-existing codon-model slideNode defect" that justified the refusal.  No such defect exists:
+    // `slide_node_move` is alphabet-agnostic (no alphabet literal / `pi.len()` compare / residue indexing
+    // / reachable panic; its obs-table arguments are textually identical to SPRA's and pruneGraft's), and
+    // a plain codon run PROVES it — `-m ecm-rest.json --sample-gy-omega --weight-slide-node 1` is
+    // native==TS BYTE-IDENTICAL and non-vacuous (24 proposals / 4 accepted / 4 topology changes), as is
+    // `--sample-mutsel` × slideNode (27/7/7) and × slideNodeAlign (27/8/8).  The observed nonzero exit was
+    // (a) the raw engine panic this row used to raise, plus (b) the bare-codon CLI refusal ("a codon model
+    // requires a codon substitution factor") — not slideNode.  The real gap was COVERAGE: slideNode had
+    // never been exercised at A=61 in any tier (`rust/src/engine/tests.rs` has zero `slide_node`, and every
+    // codon case in engine-logsub-parity sets `slideNode: 0`); `native-cli-mutsel-topology.test.ts` now
+    // gates it.
     OwnerCaps {
         tag: "mutsel",
         flag: "--sample-mutsel",
@@ -279,8 +293,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 14] = [
         allows_topology: TopoSet {
             prune_graft: true,
             prune_graft_align: true,
-            slide_node: false,
-            slide_node_align: false,
+            slide_node: true,
+            slide_node_align: true,
             reattach_mtm: true,
             nni: true,
             nnia: true,
@@ -292,7 +306,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 14] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        msg: "engine: MutSel × {slideNode, slideNodeAlign} (not yet wired — see rust-port-ts-retirement.md T2.9; slideNode has never been exercised at A=61 in any tier) + Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm, the dated-mover Class-E owner-prior fold) are not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation).",
+        msg: "engine: MutSel × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm — the dated-mover Class-E owner-prior fold) is not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA/slideNode/slideNodeAlign + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation).",
         mix_msg: "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)",
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
@@ -507,7 +521,10 @@ mod tests {
             ("branch-omega", [true, true, true], [false, false, false, false, false, false, false, true, false]),
             ("site-omega", [false, false, false], [false, false, false, false, false, false, false, true, false]),
             ("raser", [true, true, true], [true, true, true, true, true, true, true, false, false]),
-            ("mutsel", [true, true, true], [true, true, false, false, true, true, true, true, false]),
+            // mutsel: `slide_node`/`slide_node_align` are `true` by a DELIBERATE Cluster-I flip (the
+            // "codon-model slideNode defect" was retracted and both movers gated byte-identical) — the one
+            // row whose expectation is NOT the pre-Cluster-B predicate.  Everything else is verbatim.
+            ("mutsel", [true, true, true], [true, true, true, true, true, true, true, true, false]),
             ("mutsel-sites", [false, false, false], [false, false, false, false, false, false, false, true, false]),
             ("cat", [true, true, true], [false, false, false, false, false, false, false, true, false]),
             ("partition", [false, false, false], [false, false, false, false, false, false, false, true, false]),

@@ -13,13 +13,23 @@
  *   • `nni`   — `--weight-nni`   (K=1 non-realigning NNI,        prune_graft_forward)
  *   • `nnia`  — `--weight-nnia`  (K=1 realigning nniAlign,  prune_graft_align_forward, nn-attach)
  *   • `spra`  — `--weight-spra`  (K=1 realigning SPRA,      prune_graft_align_forward, likelihood-attach)
+ *   • `slide-node`       — `--weight-slide-node`       (local prune-graft, non-realigning)
+ *   • `slide-node-align` — `--weight-slide-node-align` (local prune-graft + realign)
  *
  * Each variant ISOLATES its mover (treeScale+branchSlide kept; reattachMtm and every other topology/align
  * zeroed) so the gate measures that one mover, not the default-reattachMtm path.  reattachMtm (the K=4 MTM)
  * has a KNOWN native-vs-TS divergence under investigation (surfaced separately — isolated to the K=4 ∝W
- * selection, a likely native-vs-wasm detgemm hole; not exercised here).  slideNode/slideNodeAlign are a
- * PRE-EXISTING codon-model slideNode defect (native errors on a bare codon model even without MutSel) and
- * stay refused.  KGH07 61-codon ecm-rest.json + a gapless 5-codon 4-taxon fixture; `--seed 42
+ * selection, a likely native-vs-wasm detgemm hole; not exercised here).
+ *
+ * ★ RETRACTION (2026-10-26): slideNode / slideNodeAlign used to be refused here for a "PRE-EXISTING
+ * codon-model slideNode defect".  There is NO such defect — `slide_node_move` is alphabet-agnostic, and
+ * the `codon slideNode coverage` describe below proves a plain codon (GY94) slideNode run is native==TS
+ * byte-identical and non-vacuous.  The nonzero exit was the engine's OWN guard panicking plus the separate
+ * bare-codon CLI refusal; an exit code cannot say WHICH guard fired, which is exactly why the claim
+ * survived — so the remaining refusal test now pins the stderr MESSAGE, not just `status !== 0`.  The true,
+ * narrower fact was a COVERAGE gap (slideNode had never been exercised at A=61 in any tier).
+ *
+ * KGH07 61-codon ecm-rest.json + a gapless 5-codon 4-taxon fixture; `--seed 42
  * --iterations 60`.  Native spawned with `--reproducible` (the Audit tier).  Skips if the binary isn't built.
  */
 import { spawnSync } from 'child_process';
@@ -48,6 +58,9 @@ const VARIANTS: Array<{ tag: string; keep: string }> = [
   { tag: 'nni (K=1 non-realign)', keep: 'nni' },
   { tag: 'nnia (K=1 realign, nn-attach)', keep: 'nnia' },
   { tag: 'spra (K=1 realign, likelihood-attach)', keep: 'spra' },
+  // T2.9-b: both were refused for a defect that does not exist (see the RETRACTION above).
+  { tag: 'slideNode (local prune-graft, non-realign)', keep: 'slide-node' },
+  { tag: 'slideNodeAlign (local prune-graft + realign)', keep: 'slide-node-align' },
 ];
 
 const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
@@ -85,15 +98,53 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
     });
   }
 
-  test('MutSel × slideNode is refused (pre-existing codon-model slideNode defect, deferred)', () => {
-    const r = runNative(['--input', stoIn, '-m', ECM, '--seed', '42', '--iterations', '20',
-      '--sample-mutsel', ...base, ...zeroAllBut('slide-node'), '--weight-slide-node', '1', '-o', path.join(dir, 'sn.sto')]);
-    expect(r.status).not.toBe(0);
-  });
-
-  test('MutSel × Mode-2 dated-topology is refused (narrowed deferral)', () => {
+  // The ONE remaining MutSel deferral.  Pins the stderr MESSAGE, not just `status !== 0`: an exit code
+  // cannot say WHICH guard fired, and that circularity is how the retracted "codon-model slideNode defect"
+  // survived (the nonzero exit came from a different guard entirely).
+  test('MutSel × Mode-2 dated-topology is refused BY NAME (narrowed deferral)', () => {
     const r = runNative(['--input', stoIn, '-m', ECM, '--seed', '42', '--iterations', '20',
       '--sample-mutsel', '--time-tree', '--weight-timevalid-slide', '1', '-o', path.join(dir, 'm2.sto')]);
     expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('MutSel × Mode-2 dated-topology');
+    expect(r.stderr).toContain('deferred-by-name');
+    // ...and it must NOT be refused for anything slideNode-related any more.
+    expect(r.stderr).not.toContain('slideNode defect');
+  });
+});
+
+/**
+ * Cluster I (iii) — the COVERAGE gap the retracted "codon-model slideNode defect" was really pointing at:
+ * `slideNode` had never been exercised at A=61 in ANY tier (`rust/src/engine/tests.rs` has zero
+ * `slide_node`; every codon case in `engine-logsub-parity` sets `slideNode: 0`).  A plain codon run — GY94
+ * as the required codon substitution factor, realigning moves at 0 to stay clear of the known
+ * codon-realign kernel bug — must be native==TS byte-identical and must actually move the topology.
+ */
+(ready ? describe : describe.skip)(`codon slideNode coverage (A=61): native mcmc -o == tsx mcmc -o [bin ${ready ? 'ok' : 'MISSING'}]`, () => {
+  let dir: string;
+  let stoIn: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-csn-'));
+    stoIn = path.join(dir, 'in.sto');
+    fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NWK}\n${CODON_ROWS}\n//\n`);
+  });
+
+  test('codon (GY94) × slideNode: native == TS byte-for-byte, non-vacuous', () => {
+    const flags = (o: string, iters: string) =>
+      ['--input', stoIn, '-m', ECM, '--seed', '42', '--iterations', iters, '-o', o,
+        '--sample-gy-omega', ...base, ...zeroAllBut('slide-node'), '--weight-slide-node', '1'];
+    const nOut = path.join(dir, 'n.sto');
+    const tOut = path.join(dir, 't.sto');
+    const baseOut = path.join(dir, 'b.sto');
+    const n = runNative(flags(nOut, '60'));
+    const t = runTS(flags(tOut, '60'));
+    const b = runNative(flags(baseOut, '0'));
+    if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[codon slideNode native]', n.stderr); }
+    if (t.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[codon slideNode TS]', t.stderr); }
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(b.status).toBe(0);
+    const nB = fs.readFileSync(nOut, 'utf-8');
+    expect(nB).toBe(fs.readFileSync(tOut, 'utf-8'));
+    expect(nB).not.toBe(fs.readFileSync(baseOut, 'utf-8'));
   });
 });
