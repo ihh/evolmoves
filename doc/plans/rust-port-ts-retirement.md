@@ -107,7 +107,26 @@ or a faithful refusal) → commit.
   off the preceding align move's cache) instead of restoring it verbatim like TS — fixed in state.rs (save +
   restore on reject). Gate native-cli-mode2-dated-parity.test.ts 5/5 + seeds 1-20×{300,600} 40/40 byte-identical
   + §29 engine-parity 147/147 at 0.00e+0. [[rust-port-mode2-dated-native-vs-ts-residual]]
-- **T2.2 `--final-target`** (propose with -m, accept against another subst model — the betaPower seam exists).
+- **T2.2 `--final-target` — ✅ SHIPPED DENSE single-class (2026-10-25).** Propose with `-m`, ACCEPT/weight
+  against a swapped substitution model (TS `makeSubstitutionSwapTarget`: only the swap's `.sub` is used; the
+  indel pair-HMM + length terms stay `-m`'s).  The engine already carried the `q` (TARGET) vs `scorer_q`
+  (PROPOSAL) seam, so the port is: a new `EngineState.final_target: bool` + `MoveCtx.final_target`; after
+  `EngineState::new`, `run_mcmc_native` sets `q`/`pi` = the swap and `final_target = true` + recomputes
+  `cur_ll` (mirroring the GTR-resume override); `run_move`'s `prop_q` selection forces the PROPOSAL onto
+  `scorer_q` (= `-m`) under `final_target` (the factor-override branch, since TS converts `finalTarget` → a
+  factorOverride ⇒ proposal `params.sub` = base); and both `use_fast_logsub` sites gate OFF
+  (`&& !ctx.final_target`) so the reattach WEIGHT uses the EXACT peel against the swap (TS `useFastLogSub =
+  !config.finalTarget && …`).  Native swap-load (`commands/mcmc.rs`) refuses, faithful to TS: `--summed-out-msa`
+  (TS run-analysis refuses), any substitution-owner/sampler plugin (TS `validateLikelihoodOverrideOwnership`
+  throws on a 2nd factor claim), and `--gtr`/`--gamma`/`--invariable` (by-name defer — the resident generator
+  + rate mixture are shared by proposal + target); the swap model's alphabet must match `-m`'s.  Gate
+  `native-cli-final-target.test.ts` 8/8: native == TS byte-identical (swap, and swap × `--sample-indel`),
+  non-vacuous vs BOTH a pure-A and a pure-B run (on a divergent 6-taxon fixture that exercises the
+  proposal-generator distinction), identity-swap no-op, + the 4 refusals.  Build + the det-math seam-guard
+  clippy clean; the engine-logsub-parity backstop stays at the pre-change count (`final_target` defaults
+  `false` everywhere ⇒ the wasm/audit path is byte-identical).  **C-mixture swap target deferred-by-name**
+  (the directive scope was dense single-class; a `BlockyRateMatrix` swap `.sub` needs the mixture peel on the
+  target-only path).
 - **T2.3 `--weight-cat-profile-informed` (#146)** data-informed CAT profile move + the engine final-target seam.
 - **T2.4 `--bmtr-defer-pendant`** Rao-Blackwellised deferred-pendant BMTR.
 - **T2.5 `--forward-memory-budget <finite>`** linear-strip realign traceback (RNG-order port).

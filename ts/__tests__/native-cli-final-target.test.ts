@@ -1,0 +1,148 @@
+/**
+ * T2.2 (--final-target) — native `mcmc -m A.json --final-target B.json` PROPOSES with A's substitution
+ * model but ACCEPTS/weights against B's (TS `makeSubstitutionSwapTarget`: only B's `.sub` is used; the
+ * indel pair-HMM + length terms stay A's).  BYTE-IDENTICAL to `npx tsx mcmc -m A --final-target B` at the
+ * ledger-audit (`--reproducible`) tier.
+ *
+ * The engine realises the swap by setting the TARGET generator `q`/`pi` = B while the PROPOSAL generator
+ * `scorer_q`/`scorer_pi` stays A (= -m), plus gating OFF the carried-CLV reattach-weight fast path
+ * (`final_target ⇒ !use_fast_logsub`) so the reattach weight uses the EXACT peel TS uses under finalTarget.
+ *
+ * DENSE SINGLE-CLASS swap only (the directive scope).  A C-mixture swap target (BlockyRateMatrix `.sub`)
+ * is deferred-by-name; a sub-owner/sampler on the CHAIN would claim the substitution factor TWICE (TS
+ * `validateLikelihoodOverrideOwnership` throws) ⇒ native refuses; --gtr/--gamma/--invariable are a by-name
+ * defer (the resident generator + rate mixture are shared by proposal + target).  Skips if the native
+ * binary isn't built.
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
+const LG = path.resolve(__dirname, '__data__', 'lg.json'); // a PROTEIN (20-AA) model → alphabet-mismatch fixture
+const runNative = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 240000, cwd: REPO });
+const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+
+// A DIVERGENT 6-taxon / 22-column DNA alignment: enough substitution signal (mixed transitions +
+// transversions) that the PROPOSAL generator (JC A vs transition-biased GTR B) genuinely changes the
+// realign/attach proposals ⇒ the swap run (propose A) diverges from a pure-B run too — the fixture
+// exercises the proposal-generator distinction, not just the accept-target one.  (A near-identical
+// fixture washes the proposal model out: both propose the same near-deterministic alignment.)
+const NEWICK = '(((A:0.2,B:0.3):0.1,(C:0.4,D:0.2):0.15):0.1,(E:0.3,F:0.25):0.2);';
+const ROWS = [
+  'A ACGTATGCAACGTAACGTTGCA',
+  'B ACGTTAGCAACGTGACGTAGCA',
+  'C AGGTTGCATCGTAACCTTGCAT',
+  'D ACATTGCAACGTAACGTTGAAC',
+  'E ACGTTGCAACTTAACGTTGCTG',
+  'F AGGTTGGAACGTAACGATGCAG',
+];
+
+// Two REVERSIBLE DNA GTR models (q_ij = ρ_ij·π_j, ρ symmetric) ⇒ pass the engine non-reversible-Q release
+// gate.  A = JC69 (uniform π, flat ρ); B = a transition-biased skew (π skewed A/T-rich, ts≫tv).  Clearly
+// distinct generators ⇒ the swap (propose A / accept B) is non-vacuous vs both A-only and B-only.
+const INDEL = { insrate: 0.01, delrate: 0.01, insextprob: 0.5, delextprob: 0.5 };
+const MODEL_A = {
+  ...INDEL, alphabet: 'ACGT', wildcard: 'N',
+  rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 },
+  // JC: q_ij = 1·π_j = 0.25 for i≠j (reversible under uniform π).
+  subrate: {
+    A: { C: 0.25, G: 0.25, T: 0.25 },
+    C: { A: 0.25, G: 0.25, T: 0.25 },
+    G: { A: 0.25, C: 0.25, T: 0.25 },
+    T: { A: 0.25, C: 0.25, G: 0.25 },
+  },
+};
+const MODEL_B = {
+  ...INDEL, alphabet: 'ACGT', wildcard: 'N',
+  rootprob: { A: 0.4, C: 0.1, G: 0.1, T: 0.4 },
+  // GTR: exchangeabilities ρ (symmetric) transitions(A↔G, C↔T)=3, transversions=0.5; q_ij = ρ_ij·π_j.
+  subrate: {
+    A: { C: 0.5 * 0.1, G: 3 * 0.1, T: 0.5 * 0.4 }, // 0.05, 0.3, 0.2
+    C: { A: 0.5 * 0.4, G: 0.5 * 0.1, T: 3 * 0.4 }, // 0.2, 0.05, 1.2
+    G: { A: 3 * 0.4, C: 0.5 * 0.1, T: 0.5 * 0.4 }, // 1.2, 0.05, 0.2
+    T: { A: 0.5 * 0.4, C: 3 * 0.1, G: 0.5 * 0.1 }, // 0.2, 0.3, 0.05
+  },
+};
+
+const ready = fs.existsSync(NATIVE);
+(ready ? describe : describe.skip)(`T2.2 --final-target: native == TS byte-for-byte [bin ${ready ? 'ok' : 'MISSING'}]`, () => {
+  let dir: string; let stoIn: string; let modelA: string; let modelB: string;
+  const common = (sfx: string, model: string) => ['--input', stoIn, '-m', model, '--seed', '7',
+    '--iterations', '200', '-o', path.join(dir, `${sfx}.sto`)];
+  const read = (sfx: string) => fs.readFileSync(path.join(dir, `${sfx}.sto`), 'utf-8');
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-ft-'));
+    stoIn = path.join(dir, 'in.sto');
+    modelA = path.join(dir, 'A.json');
+    modelB = path.join(dir, 'B.json');
+    fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NEWICK}\n${ROWS.join('\n')}\n//\n`);
+    fs.writeFileSync(modelA, JSON.stringify(MODEL_A));
+    fs.writeFileSync(modelB, JSON.stringify(MODEL_B));
+  });
+
+  test('native == TS: -m A --final-target B (propose A, accept B)', () => {
+    const n = runNative([...common('nAB', modelA), '--final-target', modelB]);
+    const t = runTS([...common('tAB', modelA), '--final-target', modelB]);
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(read('nAB')).toBe(read('tAB'));
+  });
+
+  test('--sample-indel composes: -m A --final-target B --sample-indel (native == TS)', () => {
+    const n = runNative([...common('nABi', modelA), '--final-target', modelB, '--sample-indel']);
+    const t = runTS([...common('tABi', modelA), '--final-target', modelB, '--sample-indel']);
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(read('nABi')).toBe(read('tABi'));
+  });
+
+  test('non-vacuous: the swap run differs from BOTH plain -m A and plain -m B', () => {
+    // plain A-only and B-only (no --final-target), native.
+    const na = runNative(common('nAonly', modelA));
+    const nb = runNative(common('nBonly', modelB));
+    expect(na.status).toBe(0);
+    expect(nb.status).toBe(0);
+    const swap = read('nAB');       // from the first test
+    const aOnly = read('nAonly');
+    const bOnly = read('nBonly');
+    // propose-A/accept-B ≠ a pure-A run (different accept target) AND ≠ a pure-B run (different proposal).
+    expect(swap).not.toBe(aOnly);
+    expect(swap).not.toBe(bOnly);
+    // sanity: A and B themselves differ (the two generators are genuinely distinct).
+    expect(aOnly).not.toBe(bOnly);
+  });
+
+  test('identity swap is a no-op: -m A --final-target A == plain -m A (native)', () => {
+    const nId = runNative([...common('nAA', modelA), '--final-target', modelA]);
+    expect(nId.status).toBe(0);
+    // swap == base ⇒ the TARGET generator equals the PROPOSAL generator ⇒ byte-identical to a plain A run.
+    expect(read('nAA')).toBe(read('nAonly'));
+  });
+
+  describe('faithful refusals (exit 1)', () => {
+    test('--final-target with --gtr (shared resident generator; by-name defer)', () => {
+      const n = runNative([...common('rGtr', modelA), '--final-target', modelB, '--gtr']);
+      expect(n.status).toBe(1);
+      expect((n.stderr ?? '').toLowerCase()).toContain('final-target');
+    });
+    test('--final-target with --sample-cat (double substitution-factor claim)', () => {
+      const n = runNative([...common('rCat', modelA), '--final-target', modelB, '--sample-cat']);
+      expect(n.status).toBe(1);
+      expect((n.stderr ?? '').toLowerCase()).toContain('final-target');
+    });
+    test('--final-target with --summed-out-msa', () => {
+      const n = runNative([...common('rSom', modelA), '--final-target', modelB, '--summed-out-msa']);
+      expect(n.status).toBe(1);
+      expect((n.stderr ?? '').toLowerCase()).toContain('final-target');
+    });
+    test('alphabet mismatch: DNA -m with a PROTEIN --final-target', () => {
+      const n = runNative([...common('rAlph', modelA), '--final-target', LG]);
+      expect(n.status).toBe(1);
+      expect((n.stderr ?? '').toLowerCase()).toContain('alphabet');
+    });
+  });
+});

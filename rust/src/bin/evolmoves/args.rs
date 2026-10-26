@@ -122,6 +122,12 @@ pub(crate) enum Cmd {
         /// (built-in auto-picked matrix + modelless indel 0.01/0.011/0.5), matching the TS CLI.
         #[arg(short = 'm', long, default_value = "jc69")]
         model: String,
+        /// Final target (#145B): PROPOSE moves with `-m` (cheap), but ACCEPT against a DIFFERENT substitution
+        /// model held constant — a dense single-class model .json FILE whose alphabet must match `-m`.  Only
+        /// the swap model's substitution matrix is used; the indel pair-HMM stays `-m`'s.  Lets a cheap-proposal
+        /// chain sample a different substitution target (the pluggable final-target / importance-style seam).
+        #[arg(long = "final-target")]
+        final_target: Option<String>,
         /// Modelless path (port of TS `buildModellessParams`): run from a built-in substitution model + the
         /// modelless indel defaults (0.01/0.011/0.5), no model file needed.  A preset (dna | rna | protein)
         /// or a custom single-char set (e.g. ACGT).  The matrix is auto-picked by alphabet kind: dna/rna →

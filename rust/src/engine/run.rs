@@ -98,7 +98,7 @@ pub fn run_mcmc_minimal(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -269,6 +269,11 @@ pub struct NativeRunConfig {
     // = 0 fixed-pairhmm / 1 tkf92-identity (None ⇒ absent ⇒ byte-identical); `w_resample_ancestral` = the
     // resampleAncestral MH op weight (0 ⇒ off).  run_mcmc_native folds both into the x5_json.
     #[serde(default)] pub summed_out_model: Option<u8>,
+    /// T2.2 `--final-target`: the dense single-class SWAP substitution model `(q_row_major, pi)` used for the
+    /// ACCEPT/weight target (the PROPOSAL/realign keeps the `-m` `scorer_q`).  `None` ⇒ byte-identical plain
+    /// `-m` run.  `run_mcmc_native` overrides `s.q`/`s.pi` + sets `final_target` after `EngineState::new`
+    /// (mirroring the GTR-resume override); serde-default so a wasm-JSON caller that omits it is byte-neutral.
+    #[serde(default)] pub final_target_sub: Option<(Vec<f64>, Vec<f64>)>,
     #[serde(default)] pub w_resample_ancestral: f64,
     // CO-5 S37 --adapt-weights: the §X4a/b/c adaptive-move-weight controller config, as the `adapt_json`
     // AdaptCfg ({objective, interval, gain0, count0, raw_weights:[(code,m_i)], class_weights:[(code,C)]}).
@@ -741,6 +746,18 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if draw_seir {
         s.sample_initial_seir();
     }
+    // T2.2 `--final-target`: swap the TARGET substitution generator to a dense single-class model, leaving the
+    // PROPOSAL generator `scorer_q`/`scorer_pi` (= the `-m` base, set at EngineState::new) untouched — the exact
+    // q≠scorer_q split TS's makeSubstitutionSwapTarget relies on (ACCEPT/weight under the swap, PROPOSE under
+    // -m).  Mirrors the GTR-resume q/pi override; recompute cur_ll under the swap (single-class ⇒ trivial mix,
+    // the native refuses --final-target × --gtr/--gamma/--invariable).  `final_target` gates off the carried-CLV
+    // weight fast-path (topology/moves.rs) so the reattach weight uses the EXACT peel TS uses under finalTarget.
+    if let Some((sq, sp)) = &cfg.final_target_sub {
+        s.q = sq.clone();
+        s.pi = sp.clone();
+        s.final_target = true;
+        s.recompute_cur_ll_folded();
+    }
     // §I3 resume — SEED the rng from the snapshot's MT state (continuing the exact f64 stream) + set the
     // absolute iteration counter.  Applied AFTER construction (the `sampleInitial` draw phase is a no-op for
     // the base-TKF92 resume scope ⇒ this fully restores the chain state).  Same module ⇒ direct field set.
@@ -961,7 +978,7 @@ pub fn run_mcmc_minimal_mix(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,

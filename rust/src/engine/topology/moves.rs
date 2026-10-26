@@ -218,8 +218,11 @@ pub(crate) fn reattach_mtm_move(
     // weight shortcut and routes `logLHPrime` through the full (tempered) peel.  The carried-CLV fast peel is
     // ~1 ULP off the exact peel, so under T≠1 the engine MUST take the exact `log_sub_history_mix` branch too
     // (now result-level-tempered by `temper_logsub`), else a ~1e-14 weight canary vs TS.
+    // T2.2 `--final-target`: the weight target (`q`) differs from the proposal (`scorer_q`), so the
+    // carried-CLV reattach-weight shortcut (~1 ULP off the exact peel) must be OFF — TS `useFastLogSub`
+    // is `false` whenever `config.finalTarget` is set (mcmc-runner.ts).
     let use_fast_logsub = enough && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none()
-        && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0;
+        && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0 && !ctx.final_target;
     // A1: reuse the shared base Rc (likelihood attach already built it) or build it here (uniform + fast).
     let fwd_scorer: Option<CarriedClvScorer> = if use_fast_logsub {
         let base = history_rc.clone().unwrap_or_else(|| Rc::new(history.clone()));
@@ -435,7 +438,9 @@ pub(crate) fn batch_reattach_move(
     let use_edge_peel = realign && enough_fast;
     // O3a-perf Part 2: the WEIGHT shortcut runs on a mixture too — base it on `realign && enough_fast`, NOT
     // `use_edge_peel` (which stays single-class for the FORWARD peel).  Mirrors TS useFastLogSub.
-    let use_fast_logsub = realign && enough_fast && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none();
+    // T2.2 `--final-target`: same reasoning as reattach_mtm_move — the carried-CLV weight shortcut must be
+    // OFF when the weight target (`q`) differs from the proposal generator (`scorer_q`).
+    let use_fast_logsub = realign && enough_fast && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none() && !ctx.final_target;
     // The carried-CLV WEIGHT scorer is built ONCE per base and REUSED across the trial set (candidate-
     // invariant construction from (base, j, x); scoreExternalHPrime takes the candidate's (l,n)), exactly as
     // reattach_mtm_move + TS's forEdge/scoreExternalHPrime.  Reuse across DIFFERENT (l,n) is bit-safe

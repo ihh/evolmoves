@@ -163,6 +163,11 @@ pub struct EngineState {
     /// carried in `sub.mix`, so `input q + mix` == the runner's folded `params.sub`) ⇒ no behaviour change.
     pub(crate) scorer_q: Vec<f64>,
     pub(crate) scorer_pi: Vec<f64>,
+    /// T2.2 `--final-target`: true ⇒ the TARGET generator `q`/`pi` was swapped to a fixed dense model (the
+    /// ACCEPT/weight substitution) while `scorer_q`/`scorer_pi` stay the proposal `-m` base.  Gates OFF the
+    /// carried-CLV reattach-weight fast path (so the weight uses the EXACT peel, matching TS `useFastLogSub`
+    /// = false under finalTarget).  Default false ⇒ byte-identical.
+    pub(crate) final_target: bool,
     pub(crate) lambda: f64,
     pub(crate) mu: f64,
     pub(crate) r: f64,
@@ -824,6 +829,7 @@ impl EngineState {
             // makeCarriedCLVScorer(…, config.params) uses); the override/GTR do NOT update it.
             scorer_q: q_row_major.to_vec(),
             scorer_pi: pi.to_vec(),
+            final_target: false, // T2.2 --final-target: run_mcmc_native flips this + swaps q/pi after new()
             lambda,
             mu,
             r,
@@ -2062,7 +2068,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     pub(crate) fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, beta_power, t_sub: _, t_indel,
+            history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, beta_power, t_sub: _, t_indel,
         } = self;
         let caps = *caps;
         let bp = *beta_power; // F4.4 betaPower exponent (1.0 ⇒ temper no-op ⇒ byte-identical)
@@ -2268,7 +2274,10 @@ impl EngineState {
         // using `q` here would peel an m·A generator against the base-A `prop_table` (`scorer_table`) ⇒ an
         // out-of-bounds/garbage proposal profile and a multi-nat logHR divergence from TS's base-A AlignNodes.
         // For DNA/protein/base and +Γ (base generator not sampled) `scorer_q == q`, so this is a no-op there.
-        let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() || mutsel.is_some() || raser.is_some() { (scorer_q, scorer_pi) } else { (q, pi) };
+        // T2.2 `--final-target`: the PROPOSAL (realign emission + carried-CLV attach selection) uses the `-m`
+        // base generator (`scorer_q`), while `q` carries the SWAPPED accept/weight target.  So force the
+        // proposal onto `scorer_q` when final_target is set — the same branch the factor-override models take.
+        let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() || mutsel.is_some() || raser.is_some() || *final_target { (scorer_q, scorer_pi) } else { (q, pi) };
         // §A0 Seam 1b: the resident indel factor threaded into the Electric-Monk move-path (pruneGraft/nni
         // targets + the prune_graft_forward weight + treeScale/branchSlide via apply_score_accept), so Inc 1
         // can flip it to ConstantZero.  Holds COPIES of the resident λ/μ/r (== the `r_frag` threaded verbatim
@@ -2318,6 +2327,7 @@ impl EngineState {
             param_prior_const,
             beta_power: bp,
             trait_ref: trait_model.as_ref(),
+            final_target: *final_target,
         };
         // Mode-2 dated term-ops: present ⟺ the chain is Mode-2 (mode2 = Some).  Pool order (TS
         // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):

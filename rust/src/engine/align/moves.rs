@@ -261,6 +261,9 @@ pub(crate) struct MoveCtx<'a, 'b> {
     pub(crate) param_prior_const: f64,
     pub(crate) beta_power: f64,
     pub(crate) trait_ref: Option<&'a TraitModel>,
+    /// T2.2 `--final-target`: the TARGET subst generator (`q`/`pi`) was swapped vs the proposal (`scorer_q`);
+    /// gates OFF the carried-CLV reattach-weight fast path so the weight uses the exact peel (TS finalTarget).
+    pub(crate) final_target: bool,
 }
 
 #[allow(clippy::too_many_arguments)]

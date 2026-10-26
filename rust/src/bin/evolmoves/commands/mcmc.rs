@@ -9,7 +9,7 @@ use crate::*;
 pub(crate) fn run(cmd: Cmd) {
     let Cmd::Mcmc {
         input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
-        seed, model, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
+        seed, model, final_target, alphabet_spec, target_ess, ess_metric, diagnostic_interval,
         trace, thinning, burn_in,
         checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories, samples, auto_burn_in,
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
@@ -308,6 +308,33 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let branch_omega_on = branch_omega.is_some();
     let bso_on = branch_site_omega.is_some();
     let partition_on = partition.is_some();
+    // T2.2 --final-target: PROPOSE with -m, ACCEPT against a swapped DENSE single-class substitution model
+    // (TS makeSubstitutionSwapTarget — only the swap's .sub is used; the indel pair-HMM stays -m's).  The
+    // engine sets the TARGET generator q/pi to the swap while the PROPOSAL scorer_q/scorer_pi stay -m (the
+    // run_mcmc_native override below, mirroring the GTR-resume q/pi override).  Faithful refusals match TS:
+    // validateLikelihoodOverrideOwnership THROWS on a second 'substitution-felsenstein' claim (any sub owner),
+    // run-analysis.ts refuses --summed-out-msa, and --gtr/--gamma/--invariable are a v1 by-name defer (the
+    // resident q + sub.mix are shared by proposal and target).  --sample-indel composes (indel is orthogonal).
+    let final_target_sub: Option<(Vec<f64>, Vec<f64>)> = if let Some(ft) = final_target.as_ref() {
+        if summed_out_msa {
+            die("--final-target is not supported with --summed-out-msa (TS refuses this combo).".into());
+        }
+        if sample_gy_omega || sample_raser || sample_raser_persite || sample_mutsel || sample_site_omega || mss_on
+            || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp
+            || mixdom || sample_mixdom {
+            die("--final-target is not supported with a substitution-owner/sampler plugin (both would claim the substitution factor; TS validateLikelihoodOverrideOwnership throws). Drop the plugin.".into());
+        }
+        if gtr || has_gamma || invariable {
+            die("--final-target with --gtr / --gamma / --invariable is deferred-by-name in the native binary (the resident substitution generator + rate mixture are shared by the proposal and target). Run --final-target against a fixed base -m model.".into());
+        }
+        let (swap_alph, swap_q, swap_pi, _swap_indel) = resolve_model_with_rates(ft).unwrap_or_else(|e| die(e));
+        if swap_alph != alphabet {
+            die(format!("--final-target alphabet '{}' must match -m alphabet '{}'.", swap_alph.join(""), alphabet.join("")));
+        }
+        Some((swap_q, swap_pi))
+    } else {
+        None
+    };
     // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
     // (rust/src/cli/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
     // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
@@ -1438,6 +1465,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         w_indel_r: c_param * weight_indel_r, bl_prior_rate,
         beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
         temperature_sub: 1.0, temperature_indel: 1.0, // C2b: untempered single-chain template (the --replica driver clones this + overrides per rung)
+        final_target_sub, // T2.2 --final-target: the dense swap TARGET q/pi (None ⇒ byte-identical plain -m run)
         summed_out_model: summed_out_model_code, // CO-5 S40 --summed-out-msa (None ⇒ byte-identical)
         w_resample_ancestral: if summed_out_msa { 1.0 } else { 0.0 }, // the resampleAncestral MH op weight (TS term default 1)
         adapt_json, // CO-5 S37 --adapt-weights (empty ⇒ absent ⇒ byte-identical)
