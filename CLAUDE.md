@@ -690,6 +690,88 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   bit-identity still carries DB). NEXT: INC-O1 bit-neutral dedup/refactor (MoveCtx / SubOwner enum / the align
   reconcile seam [5 align_branch_move variants] / term-op dedup) — each a backstop-gated 0.00e+0 refactor.
 
+### Batch B2 — engine capability clusters: 3 OWNER_CAPS gaps CLOSED + PeelSpec/PeelTables/peel-prefix dedup (2026-10-26)
+- **Two REAL, CLI-reachable defects, found by MEASUREMENT not by reading the table** (`engine/move_classes.rs`):
+  (1) **`summed-out` × `sliceBranch` was a SILENT MIS-SCORE** — `allows_slice_branch` was `true` (recorded as
+  "a named latent gap"; it is not). Bisected: `--summed-out-msa --weight-slice-branch 1` gives native ≠ TS,
+  the SAME run without the flag is byte-identical. `slice_branch_move`'s slice density `g̃` is the
+  single-class FOLDED peel over the resident `q`+`indel_factor`, but a summed-out chain's carried target is
+  `summed_out_ell` (both-factors ancestral overlay) ⇒ the slice samples a DIFFERENT density than the target
+  = wrong stationary law. NOT a TS move-weight question (TS deliberately KEEPS sliceBranch live here:
+  `summedOutDisabled = FIXED_TOPOLOGY_DISABLED_MOVES` excludes it) — the ENGINE cannot score it ⇒ refused by
+  name, like every other override owner (cf. `gy94`, also absent from TS's disable blocks).
+  (2) **`tkfdp` had NO capability row at all** ⇒ nothing refused `--sample-tkfdp` × align/topology, and the
+  align arms fall through to the base `align_branch_move` (folded factor) while `cur_ll` came from
+  `SubFactor::TkfDp`. Refusal is the faithful fix: TS zeroes `FIXED_ALIGNMENT_DISABLED_MOVES` here and the
+  one align move it keeps is `--tkfdp-realign`'s PINNED-PAIR realign — a different kernel, already refused
+  by name. The row's `needs_trivial_mix` also turns a HANG into a refusal (`--sample-tkfdp` alone completes;
+  `+ --gamma 4` does not terminate in 90 s on EITHER tier).
+  (3) The third WAS an accumulated omission as suspected: `TopoSet::NONE.batch_reattach` `true`→`false`
+  (TS refuses BMTR for all these owners — `batchReattach ∈ MODE1_TOPOLOGY_MOVES`; RASER was not "the one row
+  that constrains batchReattach", it was the only row that had it RIGHT). A pure widening.
+  Both reachable refusals also get a graceful native-CLI exit 1 (the engine asserts alone exit 101).
+- **★ The missing GATE SHAPE** `ts/__tests__/native-cli-default-weights-parity.test.ts` (10 tests): native
+  binary vs `npx tsx ts/cli/evolmoves.ts mcmc` at **DEFAULT move weights, NO `--weight-*` overrides**,
+  byte-for-byte. Almost every `native-cli-*` owner gate is a TWO-HOP (native `out.sto` ==
+  `engine_run_mcmc_native(cfg)` — BOTH sides the same Rust fn ⇒ validates CLI→config wiring, says NOTHING
+  about TS), and `native-cli-parity.test.ts` passes explicit `--weight-branch/node/align 0` for cmixture +
+  site-omega ⇒ blind BY CONSTRUCTION to a narrowed move surface. (`native-cli-owner-caps.test.ts` WAS already
+  a true native-vs-TS default-weights gate for site-omega — so "every gate is two-hop" was too strong — but
+  there was no systematic sweep.) Includes a **non-vacuity backstop** read off the TS acceptance table (the
+  NATIVE binary prints NOTHING on a successful run — 0 bytes both streams).
+- **`--sample-cmixture` × align/topology is a PINNED KNOWN DIVERGENCE, not shipped.** TS has NO cmixture
+  disable block (`ts/run-analysis.ts` never touches `moveWeights` for it) so TS runs alignSubtree/alignBranch/
+  alignNode/reattachMtm at default weights 5/3/3/4, while the native lists `sample_cmixture` in BOTH
+  `fixed_topology` and `fixed_alignment`. The widening is APPROVED but needs the profile-mixture
+  proposal-emission seam PORTED. Measured shape: the engine does NOT crash when widened (exit 0); per-move
+  isolation vs TS gives treeScale+branchSlide **and alignBranch IDENTICAL** (alignBranch already works under
+  a profile mixture), while **alignNode / alignSubtree** (triad / SampleMidpoint emission) and
+  **reattachMtm** (carried-CLV edge peel) diverge — they need per-class `(Q_c,π_c)` via
+  `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`. The two named functions are `block_log_exp_at`
+  (`align/kernels.rs`) and `build_scorer_revs` feeding `mixture_logexp_blockdiag`
+  (`topology/carried_clv.rs`; the latter is ALREADY generic over `&[Option<ReversibleExp>]`, so only its
+  rate-mixture-only BUILDER needs a `PeelSpec`). The native narrowing STAYS until then — removing it first
+  would turn a silently-narrowed run into a silently-WRONG one.
+- **Cluster D `PeelTables` newtypes** (`TargetTable`/`ProposalTable`/`PeelTables`, threaded as ONE field on
+  `MoveCtx`): `prune_graft_align_forward` took the m·A TARGET table and the base-A PROPOSAL table as two
+  ADJACENT, mutually-assignable `&ObsTable` params, and 3 call sites passed `table, table` with a
+  `/*deferred for RASER*/` comment standing in for a type. Now a compile error; the 3 sites pass the ctx's
+  distinct pair. **The 2 RASER refusals were ATTEMPTED and KEPT**: the table was NOT the only blocker — BMTR
+  panics in the carried-CLV `g`-surrogate scorer ("len is 20 but the index is 20" at A=20), dated panics in
+  the probspace peel ("len is 140 but the index is 140" = 7·20 = m·A). ⚠ **The vacuity trap**: at
+  `--weight-batch-reattach 1` BMTR is proposed ONCE, rejected, and native==TS byte-identically; only at
+  weight 6 / 40 iters (TS 21 proposed / 6 accepted) does it panic. A refusal-lift gate that does not force
+  accepts proves nothing.
+- **Cluster C `PeelSpec`** — ONE `build_felsenstein_params_spec` keyed by
+  `PeelBlock{Base,Scaled(s),Invariant,OwnQ{class}}` replaces the 3 near-identical builders (the 3 old names
+  survive as thin wrappers ⇒ no call-site churn); the 2 byte-identical per-column loops
+  (`log_sub_history_mixture` + `cmixture_log_sub_h`, a verbatim copy) collapse onto `peel_columns_sum`.
+  ⛔ **`Base` is NOT `Scaled(1.0)`**: `Base` passes `Q`'s DIAGONAL AS LOADED, `Scaled(s)` RECOMPUTES it as
+  `−Σ_{j≠i} s·Q_ij` ⇒ collapsing them is a re-baseline. `log_pi` stays PRODUCT-then-ln (`(1.0·p)` IS `p` in
+  IEEE ⇒ bit-identical to the old `pi.map(ln)`). Also: `log_sub_history`'s `#[cfg(feature="gpu")]` offload is
+  gated on `params.block_size == a`, which is TRUE for a mixture too (mixtures set `block_size=a`,
+  `alphabet_size=C·a`) — safe only because it lives in the single-class FUNCTION, so the loop extraction left
+  it in place (its comment's "block_size = C·A for a mixture" claim is wrong; inert, `gpu` off by default).
+- **Cluster F** `column_peel_inputs` — the uniform per-column peel PREFIX (present/column_nodes/
+  leaf_residues/subtree_root) extracted at 11 of 16 sites. The plan's `fold_columns(…, f: fn)->f64` shape was
+  NOT used: the sites don't share an accumulation (some `+=`, some `push`, `tkfdp.rs` does `p_smarg[ci]=v` AND
+  `f_sub+=v` AND a coord key), so a `->f64` fold would RE-ASSOCIATE the sum. 4 sites deliberately left inline
+  with reasons (cat interleaves leaf-obs votes; summed_out builds two residue vectors; carried_clv ×2 build an
+  FxHashMap and never call `subtree_root`; one readouts site needs `present` downstream).
+- **Byte-neutrality MEASURED, not argued** (pre-refactor binary via `git stash` vs post): 13 native runs
+  BYTE-IDENTICAL — base, +Γ4, +I, +I+Γ4, GTR, GTR+Γ4, RASER, CAT, partition, summed-out, C-mixture,
+  sliceBranch, BMTR — covering both trap surfaces.
+- **Reported, not fixed: ~48 `ObsTable::default()` back-doors.** An EMPTY table makes `light_up` take the
+  LEGACY `obs + c·bs` replication branch (no IUPAC expansion). Most are `*_from_data` wasm/value-gate twins,
+  but **3 are in LIVE `pub(crate)` fns** (`tkfdp.rs` `tkfdp_sub_logl`, `tkfdp_reassign_sweep`,
+  `pair_column_log_prob_partial`) which IGNORE the chain's actual table. Currently **LATENT, not live**:
+  `cfg.gaps_as_missing` (`--electric-monk`) is the ONLY producer of a non-empty obs table and it refuses every
+  owner incl. tkfdp. Becomes live the moment gaps-as-missing is allowed with an owner.
+- ⚠ **A separate PRE-EXISTING shared defect found en route** (not a port gap): `--gtr` with a BLOCKY
+  (profile-mixture) model fails on BOTH tiers — native panics `gtr_params_from_rate_matrix: non-positive
+  exchangeability sum`, TS dies `RuntimeError: unreachable`. Neither produces a wrong answer; both just fail
+  ugly. `--sample-tkfdp --gtr` with a PLAIN model is cleanly refused on both tiers (TS-identical message).
+
 ### Rust-port Phase 2 — INC-O1 (dedup) + INC-O2a–d (perf) + CLI fast-default flip SHIPPED (2026-10-22)
 - Plan `doc/plans/rust-port-optimization-phase.md`; memory [[rust-port-phase2-inc-o0]]. The post-INC-O0 perf
   passes, each backstop-gated (the bit-neutral ones re-prove engine-logsub-parity 1012/1012 at **exactly
