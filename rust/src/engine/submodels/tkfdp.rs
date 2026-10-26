@@ -34,17 +34,7 @@ pub(crate) fn dense_q_row_major(m: &crate::models::submat::DenseRateMatrix) -> V
 pub(crate) fn tkfdp_col_log_prob_one(
     params: &FelsensteinParams, branch: &ProbspaceBranchMatrices, col: &[(Node, usize)], h: &History, root: Node, dir: &Directed,
 ) -> f64 {
-    let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
-    let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
-    let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
-    for &(n, pos) in col {
-        if let Some(s) = h.seqs.get(&n) {
-            if pos < s.len() {
-                leaf_residues.push((n, s[pos] as u8));
-            }
-        }
-    }
-    let sroot = subtree_root(&present, root, dir);
+    let (column_nodes, leaf_residues, sroot) = column_peel_inputs(h, col, root, dir);
     let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, params.alphabet_size);
     column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch)
 }
@@ -395,17 +385,7 @@ pub(crate) fn tkfdp_sub_logl(
     let mut f_sub = 0.0f64;
     let mut col_key: Vec<String> = Vec::with_capacity(msa.len());
     for (ci, col) in msa.iter().enumerate() {
-        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
-        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
-        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
-        for &(n, pos) in col {
-            if let Some(seq) = h.seqs.get(&n) {
-                if pos < seq.len() {
-                    leaf_residues.push((n, seq[pos] as u8));
-                }
-            }
-        }
-        let sroot = subtree_root(&present, root, &dir);
+        let (column_nodes, leaf_residues, sroot) = column_peel_inputs(h, col, root, &dir);
         let v = column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
         p_smarg[ci] = v;
         f_sub += v;
@@ -553,17 +533,7 @@ pub(crate) fn tkfdp_reassign_sweep(
     let mut p_smarg: Vec<f64> = Vec::with_capacity(msa.len());
     let mut col_key: Vec<String> = Vec::with_capacity(msa.len());
     for col in &msa {
-        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
-        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
-        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
-        for &(n, pos) in col {
-            if let Some(seq) = h.seqs.get(&n) {
-                if pos < seq.len() {
-                    leaf_residues.push((n, seq[pos] as u8));
-                }
-            }
-        }
-        let sroot = subtree_root(&present, root, &dir);
+        let (column_nodes, leaf_residues, sroot) = column_peel_inputs(h, col, root, &dir);
         p_smarg.push(column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch));
         col_key.push(column_coords_key(col, &canon));
     }

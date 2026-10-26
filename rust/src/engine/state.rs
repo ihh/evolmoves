@@ -519,6 +519,7 @@ impl EngineState {
             cat: cat.is_some(),
             partition: partition.is_some(),
             cmixture: cmixture.is_some(),
+            tkfdp: tkfdp.is_some(),
             mixdom: mixdom_term.is_some(),
             summed_out: summed_out.is_some(),
             gy94: gy94.is_some(),
@@ -534,18 +535,21 @@ impl EngineState {
         // per-length combine (Finding 3).  Refuse ALL of these LOUDLY (deferred-by-name) rather than run the
         // single-class folded peel and diverge; matches the RASER/MutSel align-move refusals (same seam).
         // The per-column / cluster / MixDom owners carry `allows_slice_branch: false` in the table (TS zeros
-        // sliceBranch for all of them via FIXED_ALIGNMENT_DISABLED_MOVES); `tkfdp` + `mixfrag` are checked
-        // inline (tkfdp has no capability row — it declares no move restrictions at all).
+        // sliceBranch for all of them via FIXED_ALIGNMENT_DISABLED_MOVES).  `tkfdp` used to be checked
+        // INLINE here because it had no capability row; B2-d gave it one (`allows_slice_branch: false`), so
+        // the inline `tkfdp.is_none()` conjunct is now redundant and has been dropped — ONE source for the
+        // owner half of this guard.  `mixfrag` stays inline: it is an INDEL-factor override, not a
+        // substitution owner, so it has no `OWNER_CAPS` row to carry the flag.  `summed-out` is in the table
+        // too as of B2-e (it was `true`, a measured mis-score — see `move_classes.rs`).
         assert!(
             x5.w_slice_branch == 0.0
                 || (sub.mix.is_trivial()
                     && mixfrag.is_none()
-                    && tkfdp.is_none()
                     && OWNER_CAPS.iter().all(|c| c.allows_slice_branch || !owner_active(c.tag, &owner_pres))),
             "engine: sliceBranch is SINGLE-CLASS + FOLDED-generator v1 — refused under a rate-mixture (+Γ/+I) \
              OR a factor-override owner (GY94/MutSel/RASER substitution, MixFrag indel, or any per-column/cluster/\
              MixDom override: site-ω / branch-ω / branch-site-ω / MutSel-sites / CAT / partition / C-mixture / \
-             TKF-DP / MixDom / RASER-per-site), whose TS peel/indel \
+             TKF-DP / MixDom / summed-out-MSA / RASER-per-site), whose TS peel/indel \
              uses the BASE params.sub / base TKF92 while the engine folds them into q/indel_factor (would \
              diverge). Deferred-by-name (§X5b); GTR/base/codon-base are folded ⇒ supported. Use \
              treeScale/branchSlide for branch-length moves under those models."

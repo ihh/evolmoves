@@ -1397,6 +1397,28 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     {
         die("--sample-mutsel-sites is FIXED-alignment in the native engine (the per-column fitness-profile z-map is column-keyed): the alignment / topology / sliceBranch moves are not wired — deferred-by-name. Pass --weight-branch 0 --weight-node 0 --weight-align 0 --weight-spra-pendant-mtm 0 --weight-spr 0 --weight-spra 0 --weight-nni 0 --weight-nnia 0 --weight-slide-node 0 --weight-slide-node-align 0 --weight-batch-reattach 0 --weight-slice-branch 0 and sample with treeScale/branchSlide + the MutSel-sites reassign/weight/fitness moves.".to_string());
     }
+    // ★ B2-e — `--summed-out-msa --weight-slice-branch > 0`.  A GRACEFUL deferred-by-name refusal
+    // replacing what was, until this batch, a SILENT MIS-SCORE: the engine ran the move and produced a
+    // trajectory that DIFFERS from TS (measured native≠TS at 20 iters, byte-identical without the flag, so
+    // sliceBranch is exactly the culprit).  `slice_branch_move`'s slice density `g̃` is the single-class
+    // FOLDED peel over the resident `q` + `indel_factor`, but a summed-out chain's carried target is
+    // `summed_out_ell` (the both-factors ancestral overlay) — two different formulae, i.e. the wrong
+    // stationary law.  The engine now refuses it via `OWNER_CAPS` (`summed-out.allows_slice_branch: false`);
+    // this converts that `assert!` (exit 101) into the CLI's clean exit 1, like the mutsel-sites case above.
+    // NOTE TS deliberately KEEPS sliceBranch live here (`summedOutDisabled = FIXED_TOPOLOGY_DISABLED_MOVES`
+    // excludes it), so this is an ENGINE capability limit, not a TS move-weight mirror.
+    if summed_out_msa && weight_slice_branch > 0.0 {
+        die("--summed-out-msa × --weight-slice-branch: sliceBranch is SINGLE-CLASS + FOLDED-generator in the native engine, but summed-out-MSA owns BOTH likelihood factors (the carried target is the ancestral-overlay ell), so the slice would sample from a different density than the chain's target. Deferred-by-name (§X5b). Pass --weight-slice-branch 0 and use treeScale/branchSlide for branch lengths.".to_string());
+    }
+    // ★ B2-d — `--sample-tkfdp` × a folded rate mixture (`--gamma K≥2` / `--invariable`).  TKF-DP owns the
+    // substitution factor and its cap-2 site classes ARE the mixture, so a composed +Γ/+I double-counts.
+    // Measured: `--sample-tkfdp` alone completes, and adding `--gamma 4` DOES NOT TERMINATE (>90 s at 5
+    // iterations) on either tier.  The engine now refuses via the new `tkfdp` OWNER_CAPS row
+    // (`needs_trivial_mix`); this is the clean exit-1 form of that assert.  TS declares no `conflictsWith`
+    // for tkfdp, so this is the engine's own scope limit (named), not a TS mirror.
+    if sample_tkfdp && (has_gamma || invariable) {
+        die("--sample-tkfdp × --gamma/--invariable: TKF-DP owns the substitution factor and its cap-2 site classes ARE the mixture, so a folded +Γ/+I rate mixture would double-count (and does not terminate). Deferred-by-name. Drop --gamma/--invariable, or use a rate mixture without --sample-tkfdp.".to_string());
+    }
     // branch-ω / branch-site-ω are FIXED-TOPOLOGY (the foreground branch set is a run constant keyed to
     // the start topology) — force the topology movers OFF (matches the TS plugins' disablesMoves).
     // branch-site-ω is ALSO FIXED-ALIGNMENT (the per-column z-map is keyed to the start columns; the

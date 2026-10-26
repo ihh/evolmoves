@@ -28,6 +28,43 @@ pub(crate) fn subtree_root(present: &FxHashSet<Node>, root: Node, dir: &Directed
     root // unreachable for a valid (connected) column; matches "no node reachable" guard shape
 }
 
+/// Cluster F — the per-column peel INPUTS, extracted from the ~16 verbatim copies of this prefix.
+///
+/// Every probspace per-column peel in the engine opens with the identical four statements: the column's
+/// `present` node set, its `column_nodes` vector, its `leaf_residues` (the observed symbol at each
+/// column-present node that actually carries a pinned sequence), and the column's `subtree_root`.  This
+/// returns exactly those, STATEMENT FOR STATEMENT, so each caller keeps its own accumulation.
+///
+/// ⚠ SCOPE NOTE (a deliberate deviation from the batch plan, which specified
+/// `fold_columns(…, f: fn(&Column)->…) -> f64`).  The call sites do NOT share an accumulation shape: some
+/// `total += v`, some `p_smarg.push(v)`, and `tkfdp.rs` both stores `p_smarg[ci] = v` AND sums into
+/// `f_sub` AND pushes a `column_coords_key`.  A `-> f64` fold cannot express the latter without
+/// RE-ASSOCIATING the sum (`Σ` of a returned-per-column vector vs the live `f_sub += v` interleaving),
+/// which is precisely the non-associativity this batch must not touch.  So the extraction is the uniform
+/// PREFIX, which is provably byte-neutral and needs no function pointer at all (hence no closure question).
+///
+/// `present` is returned too: `subtree_root` is computed here, but two callers also want the set.
+/// Generic over [`HistoryRead`] because the copies were split between `&History` (`h.seqs.get(&n)`) and
+/// `impl HistoryRead` (`h.seq(n)`) — identical semantics, since `History::seq` IS
+/// `self.seqs.get(&node).map(Vec::as_slice)`.
+#[inline]
+pub(crate) fn column_peel_inputs(
+    h: &(impl HistoryRead + ?Sized), col: &[(Node, usize)], root: Node, dir: &Directed,
+) -> (Vec<Node>, Vec<(Node, u8)>, Node) {
+    let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+    let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+    let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+    for &(n, pos) in col {
+        if let Some(seq) = h.seq(n) {
+            if pos < seq.len() {
+                leaf_residues.push((n, seq[pos] as u8));
+            }
+        }
+    }
+    let sroot = subtree_root(&present, root, dir);
+    (column_nodes, leaf_residues, sroot)
+}
+
 /// The substitution half of the target log-likelihood — the Rust port of
 /// `ts/mcmc.ts` `computeLogSub` for a single-class REVERSIBLE `Q` (row-major
 /// `q_row_major`, equilibrium `pi`).  `BuildMSA`, then per column the rescaled
@@ -381,17 +418,7 @@ pub(crate) fn log_sub_history_mixture(h: &(impl HistoryRead + ?Sized), q_row_maj
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, aug);
     let mut total = 0.0f64;
     for col in &msa {
-        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
-        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
-        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
-        for &(n, pos) in col {
-            if let Some(seq) = h.seq(n) {
-                if pos < seq.len() {
-                    leaf_residues.push((n, seq[pos] as u8)); // OBSERVED symbol; the kernel broadcasts to all C blocks
-                }
-            }
-        }
-        let sroot = subtree_root(&present, root, &dir);
+        let (column_nodes, leaf_residues, sroot) = column_peel_inputs(h, col, root, &dir);
         total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
     }
     total

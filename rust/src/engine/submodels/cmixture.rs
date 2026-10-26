@@ -29,17 +29,7 @@ pub(crate) fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &Obs
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, aug);
     let mut total = 0.0f64;
     for col in &msa {
-        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
-        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
-        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
-        for &(n, pos) in col {
-            if let Some(seq) = h.seqs.get(&n) {
-                if pos < seq.len() {
-                    leaf_residues.push((n, seq[pos] as u8));
-                }
-            }
-        }
-        let sroot = subtree_root(&present, root, &dir);
+        let (column_nodes, leaf_residues, sroot) = column_peel_inputs(h, col, root, &dir);
         total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
     }
     total

@@ -14,10 +14,18 @@
 //! ([`check_owner_caps`]), the engine's `match`-on-tag / `SubFactor` / `TreePriorKind` idiom (NO stored
 //! closures — repo HARD RULE).  `rust/src/engine/adapt.rs:adapt_move_class` is the precedent.
 //!
-//! **The table is a FAITHFUL TRANSCRIPTION of the asserts it replaced, not a tidied-up version.**  A
-//! `true` means "this owner does not constrain that weight" — which is sometimes "wired + validated"
-//! and sometimes "never checked" (a latent gap).  The asymmetries are called out per row.  Changing a
-//! flag here changes which configurations the engine refuses, so each flip needs its own gate.
+//! The table began as a FAITHFUL TRANSCRIPTION of the asserts it replaced.  Making the asymmetries
+//! VISIBLE was the point, and batch B2-{d,e} then resolved the three the transcription exposed, each
+//! against the TS reference rather than by tidying:
+//!   * `TopoSet::NONE.batch_reattach` `true`→`false` — an accumulated omission; TS refuses BMTR for every
+//!     one of these owners (`batchReattach ∈ MODE1_TOPOLOGY_MOVES`).  A pure widening.
+//!   * `summed-out.allows_slice_branch` `true`→`false` — a measured, CLI-reachable MIS-SCORE (the slice
+//!     density and the carried target are different formulae), bisected native-vs-TS.  NOT a TS
+//!     move-weight question: TS deliberately keeps sliceBranch live there; the engine cannot score it.
+//!   * a `tkfdp` row ADDED — it had none, so nothing refused `--sample-tkfdp` × align/topology and the
+//!     base align arm scored the folded factor against a TkfDp-factor target.
+//! A `true` still means only "this owner does not constrain that weight", so changing a flag changes
+//! which configurations the engine refuses: each flip needs its own gate.
 //!
 //! Single source of truth: the OWNERSHIP booleans (`owns_substitution` / `owns_indel`) are cross-checked
 //! against the embedded TS plugin registry (`crate::cli::plugin_descriptors`) by `owner_caps_match_plugin_registry`
@@ -52,17 +60,29 @@ pub(crate) struct TopoSet {
     pub(crate) reattach_mtm: bool,
     pub(crate) nni: bool,
     pub(crate) nnia: bool,
-    /// batchReattach (BMTR).  NOTE the asymmetry this table makes visible: only the RASER row actually
-    /// checks it; every other column-keyed owner leaves it UNCHECKED (`true`) even though its z-map is
-    /// just as topology-fragile.  Transcribed as-is — closing that gap is a behaviour change needing
-    /// its own refusal gate.
+    /// batchReattach (BMTR).  The asymmetry this table originally made visible — only the RASER row
+    /// checked it, every other column-keyed owner left it `true` — is CLOSED as of B2-e: it was an
+    /// accumulated omission in the hand-rolled conjunctions, not a capability (TS refuses BMTR for all of
+    /// them, since `batchReattach ∈ MODE1_TOPOLOGY_MOVES`).  See [`TopoSet::NONE`].
     pub(crate) batch_reattach: bool,
     /// Mode-2 dated topology (`timeValidSlide` / `timeValidSlideMtm`).
     pub(crate) dated: bool,
 }
 
 impl TopoSet {
-    /// Every Mode-1 + dated topology mover refused; batchReattach UNCHECKED (the historical asymmetry).
+    /// Every Mode-1 + dated topology mover refused — INCLUDING `batchReattach`.
+    ///
+    /// ★ Batch B2-e: `batch_reattach` was `true` here (so a `TopoSet::NONE` owner refused every topology
+    /// move EXCEPT BMTR).  That was an ACCUMULATED ACCIDENT, not a capability: the refusals this table
+    /// replaced were hand-rolled per-move conjunctions that simply never listed `batchReattach`.  TS
+    /// REFUSES it for all of these owners — `batchReattach` is a member of `MODE1_TOPOLOGY_MOVES`
+    /// (`ts/mcmc-runner.ts:1759-1762`), and both `FIXED_ALIGNMENT_DISABLED_MOVES` and
+    /// `FIXED_TOPOLOGY_DISABLED_MOVES` are DERIVED from that set — so `true` declared a capability the
+    /// reference does not have.  Only the `raser` row (its own `TopoSet`) had ever set it `false`, which is
+    /// why RASER looked like "the one row that constrains batchReattach"; in fact RASER was the only row
+    /// that had it RIGHT.  Flipped to `false`: a pure WIDENING of an existing refusal (no config that
+    /// previously produced a number changes — via the native CLI every `NONE` owner already has
+    /// `eff_batch_reattach == 0` through `fixed_topology`, so this closes the direct-engine/wasm hole only).
     pub(crate) const NONE: TopoSet = TopoSet {
         prune_graft: false,
         prune_graft_align: false,
@@ -71,7 +91,7 @@ impl TopoSet {
         reattach_mtm: false,
         nni: false,
         nnia: false,
-        batch_reattach: true,
+        batch_reattach: false,
         dated: false,
     };
     /// No topology restriction at all (the `gy94` row: its only guard is the trivial-mixture backstop).
@@ -132,8 +152,23 @@ pub(crate) struct OwnerCaps {
     /// Mode-2 (dated time-tree) at all — not just dated topology.
     pub(crate) allows_mode2: bool,
     /// `sliceBranch` (§X5b): its peel is single-class + FOLDED-generator, so a factor-override owner
-    /// diverges.  NOTE `summed-out` is `true` here only because the pre-existing conjunction omitted it
-    /// (every other override owner is listed) — transcribed as-is, a named latent gap.
+    /// diverges.
+    ///
+    /// ★ Batch B2-e: `summed-out` was `true` here (transcribed as a "named latent gap" on the theory that
+    /// the pre-existing conjunction had merely omitted it).  It is a REAL, CLI-REACHABLE MIS-SCORE, now
+    /// flipped to `false`.  Measured + bisected: `--summed-out-msa --weight-slice-branch 1` (lg.json,
+    /// 4-taxon protein, 20 iters, seed 42) gives native ≠ TS, while the SAME run WITHOUT
+    /// `--weight-slice-branch` is byte-identical — so `sliceBranch` is exactly the culprit.  The mechanism
+    /// is the §X5b seam this field exists for: `slice_branch_move`'s slice density `g̃` scores
+    /// `peel.evaluate(ell) + indel_factor.log_indel(..)` (the single-class FOLDED peel over the resident
+    /// `q`), but a summed-out chain's carried target is `summed_out_ell` (the both-factors ancestral
+    /// overlay) — so the slice samples from a DIFFERENT density than the chain's target, i.e. the wrong
+    /// stationary law, not merely a different trajectory.  NOTE this is NOT about TS's move weights: TS
+    /// deliberately KEEPS sliceBranch live for summed-out (`summedOutDisabled =
+    /// FIXED_TOPOLOGY_DISABLED_MOVES`, which excludes it — see the "KEEP: ... sliceBranch" comment at
+    /// `ts/run-analysis.ts`).  The ENGINE simply cannot score it, so the faithful behaviour is the same
+    /// loud deferred-by-name refusal every other override owner gets (cf. `gy94`, whose TS side likewise
+    /// has no disable block).
     pub(crate) allows_slice_branch: bool,
     /// The align/topology refusal message (verbatim from the assert this row replaced).
     pub(crate) msg: &'static str,
@@ -147,10 +182,10 @@ pub(crate) struct OwnerCaps {
 
 const NO_MSG: &str = "";
 
-/// The fourteen substitution/both-factor owners the engine can host, in the ORDER their asserts used to
+/// The fifteen substitution/both-factor owners the engine can host, in the ORDER their asserts used to
 /// run in `EngineState::new` (`summed-out` can be co-active with a substitution owner, so the order is
 /// observable: it decides which message a doubly-invalid config reports).
-pub(crate) const OWNER_CAPS: [OwnerCaps; 14] = [
+pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
     // RASER per-site ν — FIXED-alignment (column-keyed z) ⇒ align + topology refused.
     OwnerCaps {
         tag: "site-nu",
@@ -400,7 +435,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 14] = [
         mode2_msg: NO_MSG,
     },
     // CO-3 summed-out-MSA (withAncestralSeqs) — owns BOTH factors; align wired via the anc-reconcile
-    // fold, topology refused v1.  `allows_slice_branch: true` records the pre-existing omission.
+    // fold, topology refused v1.  `allows_slice_branch: false` (B2-e) — the measured mis-score above.
     OwnerCaps {
         tag: "summed-out",
         flag: "--summed-out-msa",
@@ -411,10 +446,48 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 14] = [
         owns_indel: true,
         owns_substitution: false,
         allows_mode2: true,
-        allows_slice_branch: true,
+        allows_slice_branch: false,
         msg: "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral.",
         mix_msg: "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).",
         indel_msg: "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.",
+        mode2_msg: NO_MSG,
+    },
+    // ★ TKF-DP cap-2 Potts column clustering (B2-d) — a row that DID NOT EXIST.  `tkfdp` was the one
+    // substitution owner with no capability row at all, so it declared NO move restrictions and nothing
+    // refused `--sample-tkfdp` × align/topology.  That is a SILENT MIS-SCORE, not a missing feature: the
+    // align arms (`state.rs`, the `w_align_branch` block) dispatch the summed-out / mixdom / cat /
+    // branch-site variants and otherwise fall through to the BASE `align_branch_move`, which scores the
+    // folded base substitution factor — while `cur_ll` was built through `sub_owner.sub_factor()` =
+    // `SubFactor::TkfDp`.  `new_ll` and `cur_ll` would then come from DIFFERENT targets.
+    //
+    // Refusal (not a fold) is the faithful resolution.  TS zeroes `FIXED_ALIGNMENT_DISABLED_MOVES` for
+    // `--sample-tkfdp` (`ts/run-analysis.ts`), so plain alignBranch is not a move TS runs here either; the
+    // ONE alignment move TS keeps live is `--tkfdp-realign`'s PINNED-PAIR realign (a partition-preserving
+    // span confined by `proposeRealignAnchors`), which is a DIFFERENT kernel that the engine does not
+    // implement and the native CLI already refuses by name (`commands/mcmc.rs`: "--tkfdp-realign ... is not
+    // ported").  Folding the plain move "correctly" would therefore manufacture a trajectory the reference
+    // cannot produce — the `mutsel-sites` precedent.
+    //
+    // `needs_trivial_mix: true` converts a HANG into a clear refusal.  Measured: `--sample-tkfdp` alone on
+    // lg-c10 at 5 iters exits 0, and adding `--gamma 4` does not terminate inside 90 s on either tier (the
+    // TS reference likewise did not finish).  TS declares no `conflictsWith` for tkfdp, so this is the
+    // engine's own deferred-by-name scope limit, consistent with every other owner row.
+    // `owns_substitution: true` matches the plugin registry (`exclusiveGroup: 'substitution-factor'`); the
+    // native CLI already reports the TS-identical exclusivity message, so this is the declarative backstop.
+    OwnerCaps {
+        tag: "tkfdp",
+        flag: "--sample-tkfdp",
+        plugin: "tkfdp",
+        allows_align: AlignSet::NONE,
+        allows_topology: TopoSet::NONE,
+        needs_trivial_mix: true,
+        owns_indel: false,
+        owns_substitution: true,
+        allows_mode2: true,
+        allows_slice_branch: false,
+        msg: "engine: TKF-DP is FIXED-alignment / FIXED-topology in the engine — align/topology moves (incl. Mode-2 dated-topology) are not wired, and the base align arm would score the FOLDED substitution factor while the carried target is the TkfDp factor. Deferred-by-name: TS keeps only the --tkfdp-realign PINNED-PAIR realign live, which is a distinct kernel (not ported). Use treeScale/branchSlide + tkfdp.reassignGibbs/pottsSlide/alphaZ.",
+        mix_msg: "engine: TKF-DP owns the substitution factor — sub.mix must be trivial (the cap-2 site classes ARE the mixture; a folded +Γ/+I does not terminate)",
+        indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
     },
     // GY94 (#90B) — no move restriction at all; its sole guard is the unreachable trivial-mixture
@@ -451,6 +524,7 @@ pub(crate) struct OwnerPresence {
     pub(crate) cat: bool,
     pub(crate) partition: bool,
     pub(crate) cmixture: bool,
+    pub(crate) tkfdp: bool,
     pub(crate) mixdom: bool,
     pub(crate) summed_out: bool,
     pub(crate) gy94: bool,
@@ -470,6 +544,7 @@ pub(crate) fn owner_active(tag: &str, p: &OwnerPresence) -> bool {
         "cat" => p.cat,
         "partition" => p.partition,
         "cmixture" => p.cmixture,
+        "tkfdp" => p.tkfdp,
         "mixdom" => p.mixdom,
         "summed-out" => p.summed_out,
         "gy94" => p.gy94,
@@ -515,22 +590,25 @@ mod tests {
         // (tag, align[branch,node,subtree], topo[pg,pga,sn,sna,mtm,nni,nnia,bmtr,dated])
         #[allow(clippy::type_complexity)]
         let expected: &[(&str, [bool; 3], [bool; 9])] = &[
-            ("site-nu", [false, false, false], [false, false, false, false, false, false, false, true, false]),
-            ("branch-site-omega-moving", [true, true, false], [false, false, false, false, false, false, false, true, false]),
-            ("branch-site-omega", [false, false, false], [false, false, false, false, false, false, false, true, false]),
-            ("branch-omega", [true, true, true], [false, false, false, false, false, false, false, true, false]),
-            ("site-omega", [false, false, false], [false, false, false, false, false, false, false, true, false]),
+            ("site-nu", [false, false, false], [false, false, false, false, false, false, false, false, false]),
+            ("branch-site-omega-moving", [true, true, false], [false, false, false, false, false, false, false, false, false]),
+            ("branch-site-omega", [false, false, false], [false, false, false, false, false, false, false, false, false]),
+            ("branch-omega", [true, true, true], [false, false, false, false, false, false, false, false, false]),
+            ("site-omega", [false, false, false], [false, false, false, false, false, false, false, false, false]),
             ("raser", [true, true, true], [true, true, true, true, true, true, true, false, false]),
             // mutsel: `slide_node`/`slide_node_align` are `true` by a DELIBERATE Cluster-I flip (the
             // "codon-model slideNode defect" was retracted and both movers gated byte-identical) — the one
             // row whose expectation is NOT the pre-Cluster-B predicate.  Everything else is verbatim.
             ("mutsel", [true, true, true], [true, true, true, true, true, true, true, true, false]),
-            ("mutsel-sites", [false, false, false], [false, false, false, false, false, false, false, true, false]),
-            ("cat", [true, true, true], [false, false, false, false, false, false, false, true, false]),
-            ("partition", [false, false, false], [false, false, false, false, false, false, false, true, false]),
-            ("cmixture", [false, false, false], [false, false, false, false, false, false, false, true, false]),
-            ("mixdom", [true, true, true], [false, false, false, false, false, false, false, true, false]),
-            ("summed-out", [true, true, true], [false, false, false, false, false, false, false, true, false]),
+            ("mutsel-sites", [false, false, false], [false, false, false, false, false, false, false, false, false]),
+            ("cat", [true, true, true], [false, false, false, false, false, false, false, false, false]),
+            ("partition", [false, false, false], [false, false, false, false, false, false, false, false, false]),
+            ("cmixture", [false, false, false], [false, false, false, false, false, false, false, false, false]),
+            ("mixdom", [true, true, true], [false, false, false, false, false, false, false, false, false]),
+            ("summed-out", [true, true, true], [false, false, false, false, false, false, false, false, false]),
+            // B2-d: the row that did not exist.  FIXED alignment + FIXED topology (the base align arm
+            // would score the folded factor against a TkfDp-factor target).
+            ("tkfdp", [false, false, false], [false, false, false, false, false, false, false, false, false]),
             ("gy94", [true, true, true], [true, true, true, true, true, true, true, true, true]),
         ];
         assert_eq!(expected.len(), OWNER_CAPS.len(), "every owner row needs a migration expectation");

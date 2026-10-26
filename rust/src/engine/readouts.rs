@@ -43,17 +43,7 @@ pub fn engine_rate4site(
         let (params, branch) = build_felsenstein_params(&hk, root, q_row_major, pi, table);
         let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
         for (ci, col) in msa.iter().enumerate() {
-            let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
-            let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
-            let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
-            for &(n, pos) in col {
-                if let Some(seq) = h.seqs.get(&n) {
-                    if pos < seq.len() {
-                        leaf_residues.push((n, seq[pos] as u8));
-                    }
-                }
-            }
-            let sroot = subtree_root(&present, root, &dir);
+            let (column_nodes, leaf_residues, sroot) = column_peel_inputs(&h, col, root, &dir);
             f[ci][ki] =
                 column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
         }
@@ -513,6 +503,8 @@ pub(crate) fn sample_ancestral_sequences(
     let mut scratch = FelsensteinScratch::new(params.n_nodes, a);
     let leaf_set: FxHashSet<Node> = h.seqs.keys().copied().collect();
     for col in &msa {
+        // NOT extracted to `column_peel_inputs`: this site needs the `present` SET downstream (the
+        // pre-order child filter below), which the 3-tuple helper does not return.  Kept inline verbatim.
         let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
         let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
         let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
