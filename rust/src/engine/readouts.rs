@@ -81,13 +81,17 @@ pub fn engine_rate4site(
 /// mean/lo/hi) + the per-column coord key ([`column_coords_key`], == TS `colHash`), then trace-average
 /// per key in FIRST-SEEN order (TS `siteQuantityRenderer`).  Returns the 3 `site-quantity` TSV contents
 /// (rate_mean / rate_lo / rate_hi), each `site\t<label>\n` then rows `<i>\t<mean .6f>\n` — byte-identical
-/// to the TS renderer (`lines.join('\n')+'\n'`).  FIXED Γ grid `(gamma_k, gamma_alpha)`; the
-/// `--sample-gamma` per-sample-α path (TS reads `rates.gammaAlpha` off each sample) is REFUSED native-side
-/// (no sampled-extra α is recorded) — the caller gates on it.  `abCut` slicing is the caller's (slice
-/// `sampled`); the default run has `abCut=0` (auto-burn-in off) ⇒ all samples.
+/// to the TS renderer (`lines.join('\n')+'\n'`).  §A4 T2.8: when `per_sample_alpha` is `Some` (a
+/// `--gamma`/`--sample-gamma` run), the grid α for sample `i` is `per_sample_alpha[i]` (index-parallel to
+/// `sampled`), matching TS `resolveGrid` reading `rates.gammaAlpha` off each sample's extra and IGNORING
+/// the `--rate4site-alpha` CLI value; when `None` (+I-only or no mixture) the FIXED `gamma_alpha` is used
+/// for every sample.  `gamma_k` is the grid class count (TS: model K under `--gamma`, else
+/// `--rate4site-classes`).  `abCut` slicing is the caller's (slice `sampled` AND `per_sample_alpha`
+/// together); the default run has `abCut=0` (auto-burn-in off) ⇒ all samples.
 #[allow(clippy::too_many_arguments)]
 pub fn engine_rate4site_report(
     sampled: &[HistoryRecord], q_row_major: &[f64], pi: &[f64], gamma_k: usize, gamma_alpha: f64,
+    per_sample_alpha: Option<&[f64]>,
     alphabet: &[String], gaps_as_missing: bool, leaf_names_pairs: &[(Node, String)],
 ) -> (String, String, String) {
     let leaf_names: FxHashMap<Node, String> = leaf_names_pairs.iter().cloned().collect();
@@ -102,9 +106,11 @@ pub fn engine_rate4site_report(
     let mut idx: FxHashMap<String, usize> = FxHashMap::default();
     let (mut sum_mean, mut sum_lo, mut sum_hi, mut cnt): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for rec in sampled {
+    for (i_s, rec) in sampled.iter().enumerate() {
         let hd = rec.to_history_data();
-        let vals = engine_rate4site(&hd, q_row_major, pi, gamma_k, gamma_alpha, &table);
+        // §A4 T2.8 — the per-sample SAMPLED α under a Γ mixture (TS resolveGrid), else the fixed grid α.
+        let a = per_sample_alpha.map(|arr| arr[i_s]).unwrap_or(gamma_alpha);
+        let vals = engine_rate4site(&hd, q_row_major, pi, gamma_k, a, &table);
         let keys = column_coords_keys_from_data(&hd, Some(&leaf_names));
         // vals and keys share the build_msa column order (both go through the same canonical peel) ⇒ aligned.
         for (key, &(m, lo, hi)) in keys.iter().zip(vals.iter()) {

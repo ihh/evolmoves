@@ -387,18 +387,27 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // CO-5c --rate4site: a per-site evolutionary-rate readout (trace-averaged, DB-neutral) over the
     // thinned sampled-History trace.  Native scope = a PLAIN single-class dense Q (base model, incl.
     // --gtr / --sample-gy-omega / --sample-mutsel — all single dense): the engine's base q_row_major
-    // IS the Q TS `rate4SitePosterior` reads (TS uses the INITIAL base Q + its OWN fixed (K,α) grid,
-    // NOT the per-sample sampled Q).  A rate MIXTURE (+Γ/+I) OR a per-column/compound/domain mixture
-    // substitution owner makes TS read a blocky-params representative Q + a per-sample α off the
-    // sampled extra (which the native trace does not carry) ⇒ REFUSE those combos (deferred-by-name).
-    if rate4site && (has_gamma || invariable || sample_site_omega || mss_on || bso_on || branch_omega_on
+    // IS the Q TS `rate4SitePosterior` reads via `base.sub.getRepresentativeDense()` (`params` is the
+    // BASE model; the +Γ/+I fold happens per-sample in `tkf92ParamsFromState`, so `params.sub` stays
+    // single-class).  T2.8: the RATE-MIXTURE combos (+Γ / +I / +I+Γ) are now SUPPORTED — the report
+    // reads each draw's SAMPLED α off `out.sampled_sub_mix` (TS `resolveGrid` reads `rates.gammaAlpha`
+    // off each sample's extra; the engine's resident α is bit-identical).  Under `--gamma` K = the
+    // MODEL K and `--rate4site-*` is ignored (TS reads `rates.gammaK`); +I-only uses the fixed
+    // `--rate4site-*` grid on base Q, IGNORING p_inv (TS never reads `rates.invariantFraction`), so no
+    // per-sample α record is needed there.  A per-COLUMN / compound / domain mixture substitution owner
+    // (site-ω / RASER-ν / CAT / C-mixture / TKF-DP / MixDom / partition) makes TS read a blocky-params
+    // representative Q + a column-keyed latent the native trace does not carry ⇒ those stay REFUSED
+    // (deferred-by-name).
+    if rate4site && (sample_site_omega || mss_on || bso_on || branch_omega_on
         || sample_raser || sample_raser_persite || sample_cat || sample_cmixture || sample_tkfdp
         || mixdom || sample_mixdom || partition_on) {
-        die("--rate4site with a rate mixture (+Γ/+I) or a per-column/compound/domain mixture substitution \
-                     owner is deferred-by-name (the native per-site readout uses the base single-class Q; the \
-                     mixture-representative-Q + per-sample-α paths need the sampled extra, which the native trace \
-                     does not record). Use --rate4site on a plain model (optionally --gtr / --sample-gy-omega / \
-                     --sample-mutsel).".into());
+        die("--rate4site with a per-column / compound / domain mixture substitution owner \
+                     (--sample-site-omega / --sample-raser[-persite] / --sample-cat / --sample-cmixture / \
+                     --sample-tkfdp / --mixdom / --sample-mixdom / --partition / branch-(site)-ω) is \
+                     deferred-by-name (TS reads a blocky-params representative Q + a column-keyed latent \
+                     off the sampled extra, which the native trace does not record). Use --rate4site on a \
+                     plain or rate-mixture model (optionally --gamma / --invariable / --gtr / \
+                     --sample-gy-omega / --sample-mutsel).".into());
     }
     // T1.2 v1 --samples: byte-identical thinned-post-burn-in multi-record Stockholm (each record + a
     // `#=GF logL`) for FIXED-parameter runs.  A SAMPLED-PARAM run (or a dated time-tree) emits per-draw
@@ -1722,8 +1731,15 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             .map(|(i, n)| (i as u32, n.clone()))
             .collect();
         let r4s_start = ab_cut.min(out.sampled_histories.len());
+        // T2.8 grid resolution (TS `resolveGrid`): under `--gamma` the rate grid uses the MODEL K and
+        // each draw's SAMPLED α (`rates.gammaK` / `rates.gammaAlpha` off the extra ⇒ --rate4site-* is
+        // IGNORED); +I-only / no mixture uses the fixed `--rate4site-classes/-alpha` grid on base Q
+        // (TS never reads `rates.invariantFraction`, so p_inv has no effect on the readout).
+        let gamma_k_eff = if has_gamma { gamma } else { rate4site_classes };
+        let alphas: Vec<f64> = out.sampled_sub_mix[r4s_start..].iter().map(|&(a, _)| a).collect();
         let (mean_tsv, lo_tsv, hi_tsv) = evolmoves::engine::engine_rate4site_report(
-            &out.sampled_histories[r4s_start..], &q, &pi, rate4site_classes, rate4site_alpha,
+            &out.sampled_histories[r4s_start..], &q, &pi, gamma_k_eff, rate4site_alpha,
+            if has_gamma { Some(&alphas) } else { None },
             &alphabet, electric_monk, &leaf_names,
         );
         for (infix, content) in [("rate4site", &mean_tsv), ("rate4site-lo", &lo_tsv), ("rate4site-hi", &hi_tsv)] {

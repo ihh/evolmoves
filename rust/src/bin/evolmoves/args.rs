@@ -236,9 +236,10 @@ pub(crate) enum Cmd {
         #[arg(long = "adapt-objective", default_value = "esjd")]
         adapt_objective: String,
         // CO-5c S39 --rate4site: per-site evolutionary-rate (conservation) readout — a PURE trace-averaged
-        // report (no sampler, DB-neutral), writes `<output>.rate4site{,-lo,-hi}.tsv`.  Uses its OWN Γ grid
-        // (K, α) independent of the substitution model's +Γ.  The --sample-gamma per-sample-α path is refused
-        // native-side (no sampled-extra α is recorded).
+        // report (no sampler, DB-neutral), writes `<output>.rate4site{,-lo,-hi}.tsv`.  On a plain / +I-only
+        // model the grid is these OWN (K, α) on base Q (p_inv ignored, as in TS).  T2.8: under `--gamma` the
+        // grid instead uses the MODEL K + each draw's SAMPLED α (TS `resolveGrid`), so --rate4site-classes/
+        // -alpha are IGNORED there.
         /// Estimate a per-site evolutionary rate (Rate4Site conservation score); writes per-site TSV reports.
         #[arg(long = "rate4site", default_value_t = false)]
         rate4site: bool,

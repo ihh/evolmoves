@@ -142,7 +142,20 @@ or a faithful refusal) → commit.
   combined (K+1)-block (invariant + K gamma) missing-leaf peel has a residual native-vs-TS knife-edge
   accept-flip (iters 1-3 byte-identical, a ULP flips an accept ~iter 4) — refused by-name, a canary to chase.
   Per-column/profile-mixture OWNERS stay refused (own C·A structure).  Tree-less EM input: separate.
-- **T2.8 `--rate4site` under a mixture / per-column owner** (mixture-representative-Q + per-sample-α readout).
+- **T2.8 `--rate4site` under a rate mixture — SHIPPED.**  `--rate4site` now composes with `--gamma` / `--invariable`
+  / `--gamma`+`--invariable` (+Γ / +I / +I+Γ), byte-identical to `tsx mcmc`.  The engine records each thinned
+  post-burn-in draw's `(gamma_alpha, p_inv)` (`MoveChainOut.sampled_sub_mix`, index-parallel to
+  `sampled_histories`, under the same `record_sampled` gate ⇒ chain byte-neutral); `engine_rate4site_report`
+  takes `per_sample_alpha: Option<&[f64]>` and, under `--gamma`, uses the MODEL K + each draw's SAMPLED α
+  (== TS `resolveGrid` reading `rates.gammaAlpha`/`rates.gammaK` off the extra ⇒ `--rate4site-classes/-alpha`
+  IGNORED); +I-only / no mixture keeps the fixed `--rate4site-*` grid on base Q, IGNORING p_inv (TS never reads
+  `rates.invariantFraction`).  `params` is the BASE single-class model (the fold is per-sample in
+  `tkf92ParamsFromState`), so `base.sub.getRepresentativeDense()` == the engine's base `q`.  Gate
+  `native-cli-rate4site.test.ts` 8/8: +Γ (16 sites) / +I (38) / +I+Γ (55) all 3 TSVs native==TS byte-for-byte
+  + non-vacuous; `--gamma` IGNORES `--rate4site-*` (== plain `--gamma`, == TS); §A4 parity 0.00e+0.  A
+  per-COLUMN / compound / domain mixture OWNER (CAT / site-ω / RASER-ν / C-mixture / TKF-DP / MixDom /
+  partition / branch-(site)-ω) stays REFUSED by-name (blocky-params representative Q + a column-keyed latent
+  the native trace does not record).
 - **T2.9 CAT topology (`--weight-cat-topology`)** + TKF-DP co-sampling (`--tkfdp-realign`/`--weight-tkfdp-topology`/
   `--tkfdp-anneal-rungs`); MutSel × align/topology.
 

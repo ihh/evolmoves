@@ -4,9 +4,13 @@
  * that writes `<output>.rate4site.tsv` + `.rate4site-lo.tsv` + `.rate4site-hi.tsv` (site-quantity TSVs,
  * `site<TAB><label>` then `<i><TAB><mean .6f>`).  The native path trace-averages engine_rate4site over the
  * thinned sampled-History trace, keyed by the per-column coord key (first-seen order), == TS siteQuantityRenderer.
- * Native scope = a PLAIN single-class dense Q (base model / --gtr / --sample-gy-omega / --sample-mutsel);
- * a rate mixture (+Γ/+I) or a per-column/compound/domain mixture owner is refused (deferred-by-name).
- * DNA plain model, alignment co-sampling ON ⇒ the coord-key port is genuinely exercised.
+ * Native scope = a PLAIN single-class dense Q (base model / --gtr / --sample-gy-omega / --sample-mutsel)
+ * AND — T2.8 — a RATE MIXTURE (+Γ / +I / +I+Γ): under `--gamma` the grid uses the MODEL K + each draw's
+ * SAMPLED α (read off `out.sampled_sub_mix`, == TS `resolveGrid` reading `rates.gammaAlpha` per sample, so
+ * `--rate4site-*` is IGNORED); +I-only uses the fixed `--rate4site-*` grid on base Q, IGNORING p_inv (TS
+ * never reads `rates.invariantFraction`).  A per-column/compound/domain mixture owner (CAT / site-ω / …)
+ * is still refused (deferred-by-name).  DNA model, alignment co-sampling ON ⇒ the coord-key port is
+ * genuinely exercised.
  */
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
@@ -73,8 +77,44 @@ const ROWS = ['A ACGTAACGTT', 'B ACGTACAGTC', 'C ACGTAGCTAA', 'D ACGTATCATG'];
     expect(fs.existsSync(`${plain}.rate4site.tsv`)).toBe(false);
   });
 
-  test('--rate4site with a rate mixture (+Γ) is refused (deferred-by-name, exit 1)', () => {
-    const r = runNative(base(path.join(dir, 'x.sto'), ['--rate4site', '--gamma', '4']));
+  // T2.8 — the per-site report over a RATE MIXTURE, byte-identical to TS.  The byte-equality IS the proof
+  // that the native per-sample-α path (`out.sampled_sub_mix`) matches TS `resolveGrid` reading
+  // `rates.gammaAlpha` off each sample's extra (the engine's resident α is bit-identical to TS's slot).
+  const r4sMix = (label: string, mixFlags: string[]) =>
+    test(`--rate4site under ${label}: the 3 per-site TSVs are native == TS byte-for-byte + non-vacuous`, () => {
+      const safe = label.replace(/[^a-z0-9]/gi, '');
+      const nOut = path.join(dir, `nm-${safe}.sto`); const tOut = path.join(dir, `tm-${safe}.sto`);
+      expect(runNative(base(nOut, ['--rate4site', ...mixFlags])).status).toBe(0);
+      expect(runTS(base(tOut, ['--rate4site', ...mixFlags])).status).toBe(0);
+      for (const infix of ['rate4site', 'rate4site-lo', 'rate4site-hi']) {
+        const nTsv = read(`${nOut}.${infix}.tsv`); const tTsv = read(`${tOut}.${infix}.tsv`);
+        // eslint-disable-next-line no-console
+        console.log(`[rate4site ${label} ${infix}] native==ts: ${nTsv === tTsv} (${nTsv.split('\n').length - 2} sites)`);
+        expect(nTsv).toBe(tTsv);
+      }
+      const vals = read(`${nOut}.rate4site.tsv`).trim().split('\n').slice(1).map(l => l.split('\t')[1]);
+      expect(new Set(vals).size).toBeGreaterThan(1); // non-vacuous
+    });
+  r4sMix('+Γ (--gamma 4)', ['--gamma', '4']);
+  r4sMix('+I (--invariable)', ['--invariable']);
+  r4sMix('+I+Γ (--gamma 4 --invariable)', ['--gamma', '4', '--invariable']);
+
+  test('--rate4site under --gamma IGNORES --rate4site-classes/-alpha (grid = model K + sampled α; == plain --gamma, == TS)', () => {
+    // Model K=3 ≠ the --rate4site-classes 6; α comes from the sampled extra, not --rate4site-alpha 2.0.
+    const nPlain = path.join(dir, 'ng3.sto'); const tPlain = path.join(dir, 'tg3.sto');
+    const nFlags = path.join(dir, 'ng3f.sto');
+    const g3 = ['--rate4site', '--gamma', '3'];
+    const g3flags = ['--rate4site', '--gamma', '3', '--rate4site-classes', '6', '--rate4site-alpha', '2.0'];
+    expect(runNative(base(nPlain, g3)).status).toBe(0);
+    expect(runTS(base(tPlain, g3)).status).toBe(0);
+    expect(runNative(base(nFlags, g3flags)).status).toBe(0);
+    // native == TS at --gamma 3 (base case), AND the --rate4site-* flags are inert under --gamma.
+    expect(read(`${nPlain}.rate4site.tsv`)).toBe(read(`${tPlain}.rate4site.tsv`));
+    expect(read(`${nFlags}.rate4site.tsv`)).toBe(read(`${nPlain}.rate4site.tsv`));
+  });
+
+  test('--rate4site with a per-column mixture owner (--sample-cat) is still refused (deferred-by-name, exit 1)', () => {
+    const r = runNative(base(path.join(dir, 'xcat.sto'), ['--rate4site', '--sample-cat']));
     expect(r.status).toBe(1);
     expect(r.stderr.toLowerCase()).toContain('rate4site');
   });

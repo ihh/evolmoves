@@ -1339,6 +1339,11 @@ pub struct MoveChainOut {
     /// §I1 R3 — the thinned post-burn-in sampled-History snapshots (TS `result.sampledHistories`), in
     /// thinned-record order.  Empty unless `record_sampled` (x5_json) is on ⇒ byte-identical by default.
     pub sampled_histories: Vec<HistoryRecord>,
+    /// §A4 T2.8 — per-thinned-post-burn-in `(gamma_alpha, p_inv)`, index-parallel to `sampled_histories`
+    /// (same `record_sampled` gate).  Lets `--rate4site` under `--gamma` read each draw's SAMPLED α
+    /// (matching TS `resolveGrid`, which reads `rates.gammaAlpha` off each sample's extra).  Empty unless
+    /// `record_sampled`.  Readout-only ⇒ byte-neutral.
+    pub sampled_sub_mix: Vec<(f64, f64)>,
     /// §I1-WIRE — per-thinned-post-burn-in-sample trace rows for the native `--trace` TSV (parallel to
     /// `log_likelihood_thinned`): the 0-based iteration index, treeHeight, totalTreeLength, alignmentLength
     /// (TS `onThinnedSample`→`writeTraceRow(it+1, ll, treeHeight, totalTreeLength, alignmentLength, 0,0,0)`).
