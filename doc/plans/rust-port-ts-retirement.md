@@ -156,8 +156,20 @@ or a faithful refusal) → commit.
   per-COLUMN / compound / domain mixture OWNER (CAT / site-ω / RASER-ν / C-mixture / TKF-DP / MixDom /
   partition / branch-(site)-ω) stays REFUSED by-name (blocky-params representative Q + a column-keyed latent
   the native trace does not record).
-- **T2.9 CAT topology (`--weight-cat-topology`)** + TKF-DP co-sampling (`--tkfdp-realign`/`--weight-tkfdp-topology`/
-  `--tkfdp-anneal-rungs`); MutSel × align/topology.
+- **T2.9 MutSel × Mode-1 K=1 topology — SHIPPED (2026-10-26).** `--sample-mutsel` × {pruneGraft, nni, nniAlign,
+  SPRA} now dispatch bit-identical native-vs-TS (the state.rs guard lifted; they call prune_graft_forward /
+  prune_graft_align_forward with `use_fast_logsub` already gated on `mutsel.is_none()` + T2.6's `owner_prior_const`
+  == the MutSel scalar prior folded into each K=1 mover's cur/new prior).  Gate `native-cli-mutsel-topology.test.ts`
+  6/6 (4 movers byte-identical + non-vacuous + slideNode/Mode-2-dated refused).  **STILL DEFERRED-BY-NAME:**
+  (a) MutSel × {slideNode, slideNodeAlign} — a PRE-EXISTING codon-model slideNode defect (native slideNode errors
+  on a bare codon model even without MutSel; nothing MutSel-specific); (b) MutSel × Mode-2 dated-topology.
+  **★ OPEN FINDING (surfaced, decision pending):** MutSel × **reattachMtm** (the K=4 MTM, the DEFAULT topology
+  mover; CO-2-allowed, never CLI-gated) DIVERGES native-vs-TS under `--reproducible` — isolated to the K=4 ∝W
+  selection (the K=1 movers + alignBranch are all byte-identical), a likely native-vs-wasm detgemm hole (the #134
+  class).  NOT refused yet (would break the default `--sample-mutsel` run); needs root-cause: detgemm fix vs
+  refuse-default.  See memory [[mutsel-reattachmtm-native-vs-ts-divergence]].
+- **T2.9-rest CAT topology (`--weight-cat-topology`)** + TKF-DP co-sampling (`--tkfdp-realign`/`--weight-tkfdp-topology`/
+  `--tkfdp-anneal-rungs`) — DEFERRED-BY-NAME (deep; faithful narrowed refusals in place per CO-9).
 
 ## Tranche 3 — large orchestration
 - **T3.1 native resume model coverage (#141):** 11 families done; port --partition/C-mixture/MixFrag/trait/

@@ -615,15 +615,25 @@ impl EngineState {
             // SubFactor::Folded{q} (q==the MutSel generator); the align Δprior is 0 (alignment-only ⇒ tree +
             // params unchanged ⇒ the owner prior const cancels exactly), so they need no owner threading.
             // reattach_mtm/batch_reattach drop the carried-CLV weight fast path (factorOverride ⇒ exact peel)
-            // and fold the MutSel Class-E prior const into each K-trial weight prior.  STILL DEFERRED-BY-NAME
-            // (loud guard): the OPT-IN non-MTM topology movers (nni/nniAlign/pruneGraft/SPRA/slideNode) + the
-            // Mode-2 dated-topology movers — their K=1/realign Class-E owner-prior fold under --bl-prior-rate
-            // is unverified (a CO-2 follow-up).
+            // and fold the MutSel Class-E prior const into each K-trial weight prior.  T2.9 (2026-10-26): the
+            // Mode-1 K=1 topology movers pruneGraft / nni / nniAlign / SPRA ARE now wired — they call
+            // prune_graft_forward / prune_graft_align_forward, whose `use_fast_logsub` already gates on
+            // `mutsel.is_none()` (the factorOverride ⇒ exact peel, lines 228/447), and T2.6's `owner_prior_const`
+            // (== the MutSel scalar prior) folds into each mover's `prior_prime`/`prior_hist` identically to the
+            // home weight — so the K=1 Class-E prior const cancels at bl-prior-rate 0 and is present on both
+            // sides under --bl-prior-rate.  Native-CLI byte-identical to TS verified for all four (gate
+            // native-cli-mutsel-topology).  STILL DEFERRED-BY-NAME (loud guard): (a) slideNode / slideNodeAlign
+            // — a PRE-EXISTING codon-model slideNode defect (native slideNode errors on a bare codon model even
+            // WITHOUT MutSel), nothing MutSel-specific; (b) Mode-2 dated-topology (the dated-mover Class-E
+            // owner-prior fold — timeValidSlide/-MTM re-derive bl).  SEPARATELY (NOT this guard — reattachMtm /
+            // batchReattach were CO-2-allowed): MutSel × reattachMtm (the K=4 MTM) has a KNOWN native-vs-TS
+            // divergence under --reproducible (the K=1 movers + alignBranch are all byte-identical, so it is
+            // isolated to the K=4 MTM ∝W selection — a likely native-vs-wasm detgemm hole, the #134 class);
+            // surfaced as a finding, not yet refused (pending root-cause: detgemm fix vs refuse-default).
             let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
-                w_prune_graft == 0.0 && x5.w_prune_graft_align == 0.0 && x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && w_nni == 0.0 && w_nnia == 0.0
-                    && !m2_dated_topo,
-                "engine: MutSel × {{nni, nniAlign, pruneGraft, SPRA, slideNode, slideNodeAlign}} + Mode-2 dated-topology not yet wired (the K=1/realign Class-E owner-prior fold under --bl-prior-rate is unverified) — deferred-by-name (CO-2 follow-up). align moves + reattachMtm + batchReattach ARE supported."
+                x5.w_slide_node == 0.0 && x5.w_slide_node_align == 0.0 && !m2_dated_topo,
+                "engine: MutSel × {{slideNode, slideNodeAlign}} (a PRE-EXISTING codon-model slideNode defect — native slideNode errors on a bare codon model even without MutSel) + Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm, the dated-mover Class-E owner-prior fold) are not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation)."
             );
             assert!(sub.mix.is_trivial(), "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)");
         }
