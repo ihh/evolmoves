@@ -104,6 +104,75 @@ pub(crate) fn cat_log_sub_h(
     total
 }
 
+/// T2.3 (data-informed profile move) — the deterministic expected-occupancy pseudo-count vector
+/// `n(π) = δ·1 + Σ_col[leaf-obs votes + root-marginal(π)]` over the columns assigned to ONE class, port of
+/// `CatProfileInformedOperator.occupancy` (ts/cluster/cat-moves.ts:371-394).  Evaluated at BOTH the current
+/// and the proposed profile (the reverse-E-step firewall ⇒ DB-exact for ANY occupancy statistic).  NO rng.
+/// `msa` + `col_idx` are built ONCE by the caller (the class's build_msa column indices); `pi`/`rho`/
+/// `normalize` build the class generator Q^(π) (via `build_cat_class_q`).  Float order per column: ALL
+/// leaf-obs votes (1/|augs| per observed residue via the FelsensteinParams inverted-obs CSR) FIRST, THEN the
+/// π-dependent root posterior marginal `exp(logPi[s]+clv_root[s] − logSumExp)` — matching TS exactly.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cat_profile_informed_occupancy(
+    h: &History, root: Node, msa: &[Vec<(Node, usize)>], col_idx: &[usize],
+    pi: &[f64], rho: Option<&[f64]>, normalize: bool, delta: f64, table: &ObsTable,
+) -> Vec<f64> {
+    let a = pi.len();
+    let mut occ = vec![delta; a];
+    let dir = directed_topology(&h.tree, root);
+    let q = build_cat_class_q(pi, rho, normalize);
+    let (params, branch) = build_felsenstein_params(h, root, &q, pi, table);
+    let bs = params.block_size.max(1);
+    let n_blocks = a / bs;
+    let csr = !params.obs_to_aug_offsets.is_empty();
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+    let mut prof = vec![0.0f64; a];
+    for &i in col_idx {
+        let col = &msa[i];
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    let obs = seq[pos] as u8;
+                    leaf_residues.push((n, obs));
+                    // Leaf-obs vote (π-INDEPENDENT): split 1/|augs| over the augmented states the observed
+                    // symbol lights up — the FelsensteinParams inverted-obs CSR (IUPAC) or the legacy block
+                    // fallback `{obs + k·block_size}` (for CAT single-block ⇒ just {obs}).  == TS
+                    // `pf.invertedObservationMap.get(obsSym)`.
+                    let o = obs as usize;
+                    if csr {
+                        let lo = params.obs_to_aug_offsets[o] as usize;
+                        let hi = params.obs_to_aug_offsets[o + 1] as usize;
+                        let augs = &params.obs_to_aug_flat[lo..hi];
+                        if !augs.is_empty() {
+                            let w = 1.0 / augs.len() as f64;
+                            for &ag in augs {
+                                occ[ag as usize] += w;
+                            }
+                        }
+                    } else {
+                        let w = 1.0 / n_blocks as f64;
+                        for k in 0..n_blocks {
+                            occ[o + k * bs] += w;
+                        }
+                    }
+                }
+            }
+        }
+        // Root posterior marginal (π-DEPENDENT E-step): logPost[s] = logPi[s] + clv_root[s]; occ += softmax.
+        let sroot = subtree_root(&present, root, &dir);
+        column_log_profile_probspace_into(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch, &mut prof);
+        let log_post: Vec<f64> = (0..a).map(|s| params.log_pi[s] + prof[s]).collect();
+        let z = log_sum_exp(&log_post);
+        for s in 0..a {
+            occ[s] += (log_post[s] - z).dexp();
+        }
+    }
+    occ
+}
+
 /// Value-gate entry (CAT): the per-column profile-mixture log-sub reading a per-column z-array, for a
 /// bit-identity reduction check (K=1 base-π == base computeLogSub; genuine mix).  Absent columns ⇒ 0.
 pub fn cat_logsub_from_data(d: &HistoryData, profiles: &[Vec<f64>], base_eqm: &[f64], rho: Option<&[f64]>, normalize: bool, z_classes: &[usize]) -> f64 {

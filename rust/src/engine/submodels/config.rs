@@ -1203,6 +1203,11 @@ pub struct CatResident {
     pub w_alpha: f64,
     pub w_profile: f64,
     pub w_rho: f64,
+    /// T2.3 (data-informed profile move, `--weight-cat-profile-informed`): selection weight (0 ⇒ the
+    /// operator is NOT registered in the pool ⇒ shipped CAT byte-identical) + the Dir(δ) base-measure
+    /// pseudo-count floor δ (TS `profileInformedConc ?? aPi` — defaults to `a_pi`).
+    pub w_profile_informed: f64,
+    pub profile_informed_conc: f64,
 }
 
 impl CatResident {
@@ -1239,9 +1244,16 @@ pub struct CatWire {
     pub w_alpha: f64,
     pub w_profile: f64,
     pub w_rho: f64,
+    /// T2.3: data-informed profile move weight + Dir(δ) concentration; absent in the wire ⇒ 0 / fall back to
+    /// `a_pi` (TS `profileInformedConc ?? aPi`) ⇒ the pre-T2.3 CAT config is byte-identical (op not pooled).
+    #[serde(default)]
+    pub w_profile_informed: f64,
+    #[serde(default)]
+    pub profile_informed_conc: Option<f64>,
 }
 impl CatWire {
     pub fn to_resident(self) -> CatResident {
+        let profile_informed_conc = self.profile_informed_conc.unwrap_or(self.a_pi);
         CatResident {
             z_map: self.z_map.into_iter().collect(), profiles: self.profiles, alpha_z: self.alpha_z,
             rho: if self.rho.is_empty() { None } else { Some(self.rho) },
@@ -1251,6 +1263,7 @@ impl CatWire {
             aux_classes: self.aux_classes, subsample: self.subsample, profile_kappa: self.profile_kappa,
             rho_kappa: self.rho_kappa, slice_width: self.slice_width,
             w_reassign: self.w_reassign, w_alpha: self.w_alpha, w_profile: self.w_profile, w_rho: self.w_rho,
+            w_profile_informed: self.w_profile_informed, profile_informed_conc,
         }
     }
 }

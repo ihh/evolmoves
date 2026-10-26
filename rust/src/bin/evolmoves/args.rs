@@ -588,6 +588,11 @@ pub(crate) enum Cmd {
         /// With --sample-cat: selection weight of the per-class equilibrium (profile) resampling move.
         #[arg(long = "weight-cat-profile", default_value_t = 1.0)]
         weight_cat_profile: f64,
+        /// With --sample-cat: selection weight of the DATA-INFORMED per-class equilibrium (profile) resampling
+        /// move (an expected-occupancy Dirichlet proposal from the residue composition of the class's columns,
+        /// Metropolis-accepted against the exact likelihood). Default 0 (off; keep the random-walk move).
+        #[arg(long = "weight-cat-profile-informed", default_value_t = 0.0)]
+        weight_cat_profile_informed: f64,
         /// With --sample-cat: selection weight of the DP concentration α slice move (0 = hold α fixed).
         #[arg(long = "weight-cat-alpha", default_value_t = 1.0)]
         weight_cat_alpha: f64,

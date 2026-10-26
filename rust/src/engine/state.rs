@@ -2167,9 +2167,9 @@ impl EngineState {
         // CAT term-ops (`--sample-cat`, subst owner): reassignGibbs(78) + alphaZSlice(79) + profileSlide(80)
         // [+ (CAT-GTR) rhoSlide(81)], in the catPoissonPrior operator[] order.  (profileInformed is default-off
         // ⇒ absent from the pool.)  reassign/alpha arms land in slices 3/4 (unreachable until then — w=0-gated).
-        let (has_cat, w_reassign_cat, w_alpha_cat, w_profile_cat, w_rho_cat, cat_is_gtr) = match cat {
-            Some(rs) => (true, rs.w_reassign, rs.w_alpha, rs.w_profile, rs.w_rho, rs.rho.is_some()),
-            None => (false, 0.0, 0.0, 0.0, 0.0, false),
+        let (has_cat, w_reassign_cat, w_alpha_cat, w_profile_cat, w_profile_informed_cat, w_rho_cat, cat_is_gtr) = match cat {
+            Some(rs) => (true, rs.w_reassign, rs.w_alpha, rs.w_profile, rs.w_profile_informed, rs.w_rho, rs.rho.is_some()),
+            None => (false, 0.0, 0.0, 0.0, 0.0, 0.0, false),
         };
         // Partition term-ops (`--partition`): rateSlide(82) [+ (unlinked-gtr) freqSlide(83) + exchSlide(84)],
         // in the partitionRatePrior operator[] order.  All Dirichlet-RW MH (the CAT profile/rho-slide pattern).
@@ -2480,6 +2480,12 @@ impl EngineState {
             term_axes.push((78, w_reassign_cat));
             term_axes.push((79, w_alpha_cat));
             term_axes.push((80, w_profile_cat));
+            // T2.3 data-informed profile move (117) — opt-in; pooled AFTER profileSlide + BEFORE the optional
+            // CAT-GTR rhoSlide, matching `cat.ts:296-302` (the operator is registered ONLY when weight>0).
+            // weight 0 ⇒ absent from the pool ⇒ the shipped CAT selectMove draw is byte-identical.
+            if w_profile_informed_cat > 0.0 {
+                term_axes.push((117, w_profile_informed_cat));
+            }
             if cat_is_gtr {
                 term_axes.push((81, w_rho_cat));
             }
@@ -3538,6 +3544,75 @@ impl EngineState {
                             rs.profiles[c] = pi_old; // revert
                         }
                         (80, log_accept, accepted)
+                    }
+                }
+            }
+            117 => {
+                // T2.3 CAT data-informed profile move (CatProfileInformedOperator, cat-moves.ts:345-429): pick
+                // one occupied class in FIRST-APPEARANCE order (== TS `[...colByClass.keys()]`, identical to
+                // profileSlide's `cat_occupied_first_appearance`), then π'~Dir(n(π)) where n(π) is the exact
+                // expected-occupancy pseudo-count (leaf votes + root-marginal E-step).  op logHR = logDir(π|n(π'))
+                // − logDir(π'|n(π)) — the REVERSE-E-step firewall (DB-exact: the occupancy statistic affects
+                // mixing, never the stationary law).  Non-finite HR ⇒ clean self-reject.  new_ll = the full CAT
+                // override under π'.  rng order: class-pick(1) → sample_dirichlet(A) → accept(1) — EXACTLY
+                // profileSlide's order (so a mixed profileSlide+profileInformed pool stays rng-synced with TS).
+                let rs = cat.as_mut().unwrap();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None);
+                // Build the msa + group columns by class in first-appearance order (== TS colByClass over ctx.msa).
+                let croot = canonical_root(&history.tree);
+                let cdir = directed_topology(&history.tree, croot);
+                let cpost = crate::tree::postorder_from_dir(&cdir, croot);
+                let cmsa = build_msa(history, croot, &cdir, &cpost);
+                let ccanon = canonicalize_tree(&history.tree, croot, rs.leaf_names.as_ref());
+                let mut occupied: Vec<usize> = Vec::new();
+                let mut cols_by_class: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+                for (i, col) in cmsa.iter().enumerate() {
+                    let c = *rs.z_map.get(&column_coords_key(col, &ccanon)).unwrap_or(&0);
+                    if !cols_by_class.contains_key(&c) {
+                        occupied.push(c);
+                    }
+                    cols_by_class.entry(c).or_default().push(i);
+                }
+                let n = occupied.len();
+                if n == 0 || rs.profiles.is_empty() {
+                    // TS no-op (occupied/profiles empty) — logHR 0, NO class-pick draw; the runner draws accept.
+                    let ad = rng.random().dln();
+                    (117, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                } else {
+                    let pick = ((rng.random() * n as f64).floor() as usize).min(n - 1);
+                    let c = occupied[pick];
+                    if c >= rs.profiles.len() {
+                        // TS `piOld === undefined` ⇒ return state, logHR 0 (no Dirichlet draw); runner draws accept.
+                        let ad = rng.random().dln();
+                        (117, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                    } else {
+                        let col_idx = cols_by_class.get(&c).cloned().unwrap_or_default();
+                        let pi_old = rs.profiles[c].clone();
+                        let delta = rs.profile_informed_conc;
+                        let rho = rs.rho.clone();
+                        let normalize = rs.normalize;
+                        let alpha_fwd = cat_profile_informed_occupancy(history, croot, &cmsa, &col_idx, &pi_old, rho.as_deref(), normalize, delta, obs_table);
+                        let pi_new = crate::kernels::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
+                        let alpha_rev = cat_profile_informed_occupancy(history, croot, &cmsa, &col_idx, &pi_new, rho.as_deref(), normalize, delta, obs_table);
+                        let op_log_hr = crate::kernels::block_gibbs::log_dirichlet_density(&pi_old, &alpha_rev) - crate::kernels::block_gibbs::log_dirichlet_density(&pi_new, &alpha_fwd);
+                        if !op_log_hr.is_finite() {
+                            let _ad = rng.random().dln();
+                            (117, f64::NEG_INFINITY, false)
+                        } else {
+                            let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
+                            rs.profiles[c] = pi_new;
+                            let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
+                            let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, history, mode2.as_ref());
+                            let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                            let ad = rng.random().dln();
+                            let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                            if accepted {
+                                *cur_ll = new_ll;
+                            } else {
+                                rs.profiles[c] = pi_old;
+                            }
+                            (117, log_accept, accepted)
+                        }
                     }
                 }
             }
