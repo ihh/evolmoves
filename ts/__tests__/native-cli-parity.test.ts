@@ -983,6 +983,14 @@ describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engin
       writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${newick}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
       execFileSync(BIN, ['--reproducible', 'mcmc', '--input', stoIn, '-o', stoOut, '-m', lgc10Path, '--iterations', String(N), '--seed', String(SEED),
         '--weight-scale', '1', '--weight-slide', '1', '--weight-branch', '0', '--weight-node', '0', '--weight-align', '0',
+        // ★ B3 step 5 — `--weight-spra-pendant-mtm 0` is now REQUIRED here.  The native CLI used to list
+        // `sample_cmixture` in `fixed_topology` and zero reattachMtm for us; the widening lifted that, so the
+        // CLI hop would run reattachMtm at the DEFAULT weight 4 × C_topology while the hand-built wasm `cfg`
+        // below sets `w_reattach_mtm: 0` — a legitimate disagreement between the two hops, not a regression.
+        // This gate's job is the cmixture LOADER + block-Gibbs wiring, so match the cfg rather than widen it;
+        // cmixture × the align/topology movers is gated AGAINST TS (a stronger check than this two-hop) in
+        // `native-cli-cmixture-moves.test.ts`.
+        '--weight-spra-pendant-mtm', '0',
         '--sample-cmixture', '--weight-cmixture-weights', '1', '--weight-cmixture-profiles', '1']);
       const outNative = readFileSync(stoOut, 'utf8');
 
