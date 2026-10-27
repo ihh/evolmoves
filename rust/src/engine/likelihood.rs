@@ -349,6 +349,70 @@ pub(crate) fn build_felsenstein_params_spec(
             log_pi[bi * a + i] = (w * bpi[i]).dln();
         }
     }
+    // ── THE (q, pi, table) COHERENCE INVARIANT.  This is the SINGLE chokepoint every Felsenstein-params
+    // builder passes through, and it is the one place where `alphabet_size: aug` sits literally next to the
+    // copied `table.offsets` / `table.flat` — so it is where the triple can be checked at all.
+    //
+    // `obs_to_aug_flat` holds AUGMENTED state indices, which the probspace kernel writes straight into a
+    // per-leaf CLV slice of width `alphabet_size`
+    // (`kernels/felsenstein_probspace.rs`: `scratch.clv[base + aug as usize] = 1.0`).  So an entry ≥ `aug`
+    // is an out-of-bounds write into the NEXT leaf's CLV — or a panic deep in the kernel with an index that
+    // names neither the model nor the move.  Both known RASER panics were exactly this: a base-A table fed
+    // where the m·A compound was resident, or vice versa ("len is 20 but the index is 20" / "len is 140 but
+    // the index is 140").  Cluster D's `TargetTable`/`ProposalTable` newtypes stop the two tables being
+    // SWAPPED; this stops an INCOHERENT one being built at all, and localises the failure to the builder's
+    // caller instead of the kernel.
+    //
+    // A real `assert!` (not `debug_assert!`): this runs once per params BUILD, never per column, so it is
+    // off the hot path — and a guard that is compiled out of release does not protect the shipped binary.
+    if !table.offsets.is_empty() {
+        // Well-formedness first, so a malformed table reports as malformed rather than as out-of-range.
+        assert!(
+            *table.offsets.last().unwrap() as usize == table.flat.len()
+                && table.offsets.windows(2).all(|w| w[0] <= w[1]),
+            "engine Felsenstein params: incoherent observation table — offsets must be non-decreasing and \
+             end at flat.len() (offsets.len()={}, last={:?}, flat.len()={})",
+            table.offsets.len(),
+            table.offsets.last(),
+            table.flat.len()
+        );
+        // ★ PLAN CORRECTION — `max(table.flat) < alphabet_size` is NOT an invariant of this engine, so it
+        // cannot be asserted as such.  A shipped, byte-identical config violates it benignly:
+        // `--electric-monk --invariable` builds the gaps-as-missing CSR with `C = block_count` from the
+        // STRUCTURE flags (`run.rs`: 2 for +I), but `MixtureCfg::is_trivial()` is `p_inv <= 0 && gamma_k <= 1`
+        // and `--invariable` SEEDS `p_inv = 0`, so `EngineState::new`'s initial `cur_ll` takes the
+        // SINGLE-class peel (`aug = 1·4`) against that 2-block (max state 7) table.  The window is benign —
+        // that `cur_ll` is always replaced by `recompute_cur_ll()` right after `sample_initial_pinv` (or the
+        // resume restore) — and the trivial collapse is itself a PINNED reduction
+        // (`engine_log_sub_invariable(p_inv=0) == engine_log_sub`), so neither side can simply be changed.
+        //
+        // No predicate over `(table, a, aug)` alone can separate that benign widening from the RASER
+        // base-A-vs-m·A WIRING mistake: `m·A` is also a whole-block widening of `A`.  So what is asserted
+        // here is the part that IS invariant:
+        //  (i) the table addresses a whole number of `a`-wide blocks — i.e. it was built over the SAME base
+        //      alphabet as this spec.  A table built over a DIFFERENT base (a 61-codon table against a
+        //      20-aa spec, an off-by-one in the CSR build) breaks the modulo.
+        //  (ii) the table provides AT LEAST the spec's `c` blocks.  Fewer ⇒ the leaf `light_up` under-lights
+        //      the augmented CLV (a silently too-narrow support) — the ProposalTable-into-m·A-spec direction.
+        // The remaining direction (table WIDER than the spec) stays unasserted-by-necessity: the leaf fill
+        // then writes past the leaf's own slice, which is what produced the confusing deep-kernel
+        // "len is 20 but the index is 20" / "len is 140 but the index is 140" RASER panics.  Closing it
+        // needs `ObsTable` to carry its own `block_count` (17 construction sites, incl. wasm entries fed
+        // from JS arrays that do not know it) plus a coherent fix for the +I p_inv=0 window — DEFERRED-BY-NAME.
+        let max_state = table.flat.iter().copied().max().unwrap_or(0) as usize;
+        let table_blocks = (max_state + 1).div_ceil(a);
+        assert!(
+            (max_state + 1) % a == 0 && table_blocks >= c,
+            "engine Felsenstein params: observation table is incoherent with the generator — it addresses \
+             augmented states 0..={max_state} ({} whole blocks of {a}) but the spec is {c} block(s) × {a} \
+             base symbols (={aug} states).  The table must cover a WHOLE number of `a`-wide blocks over the \
+             SAME base alphabet, and at least as many blocks as the spec: a different base alphabet breaks \
+             the modulo, and too few blocks means the leaf light-up under-lights the augmented CLV (the \
+             base-A-table-against-an-m·A-generator mismatch, e.g. a ProposalTable fed where RASER's m·A \
+             TargetTable belongs).",
+            (max_state + 1) as f64 / a as f64,
+        );
+    }
     let params = FelsensteinParams {
         alphabet_size: aug,
         block_size: a,

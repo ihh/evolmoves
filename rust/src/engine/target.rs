@@ -168,6 +168,27 @@ impl<'a> SubOwnerRef<'a> {
             (None, None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
         }
     }
+
+    /// Is ANY of the nine resident — i.e. does this chain install a TS `'substitution-felsenstein'`
+    /// factor OVERRIDE through one of the per-column / per-branch owners?
+    ///
+    /// Exists so that "does the TS reference have a non-empty `factorOverrides`?" — the gate on the
+    /// reattach-weight carried-CLV fast path (TS `useFastLogSub`) and on several other
+    /// override-sensitive seams — is asked ONCE against this struct instead of re-spelled as a
+    /// per-call-site `a.is_none() && b.is_none() && …` hand-list.  Adding an owner FIELD above is then
+    /// enough; no call site needs editing.
+    #[inline]
+    pub(crate) fn is_factor_override(&self) -> bool {
+        self.site_omega.is_some()
+            || self.branch_omega.is_some()
+            || self.branch_site_omega.is_some()
+            || self.mutsel_sites.is_some()
+            || self.cat.is_some()
+            || self.partition.is_some()
+            || self.cmixture.is_some()
+            || self.tkfdp.is_some()
+            || self.site_nu.is_some()
+    }
 }
 
 /// Cluster A — the ONE active substitution-OWNER prior term, as a pure tag dispatch.

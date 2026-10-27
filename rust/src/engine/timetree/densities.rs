@@ -52,6 +52,36 @@ pub(crate) fn derive_branch_lengths_into(
     }
 }
 
+/// Score a Mode-2 (dated) proposal that changes node ages / clock rates, with the resident
+/// `history.branch_length` cache SAVED up-front and RESTORED VERBATIM when the proposal is rejected.
+///
+/// This is the ONE place that owns the `save → derive-proposed → (accept | restore)` sequence for a dated
+/// term-op, so that **"a REJECT must RESTORE, never recompute"** is STRUCTURAL rather than a per-call-site
+/// human choice.  The two producers of `history.branch_length` — the cache as last written (e.g. by a
+/// preceding align move's rebuild) and a fresh `B = ρ·(t_p − t_n)` — need not agree bit-for-bit.  TS
+/// discards the proposed state on reject, so its `branchLength` is byte-UNCHANGED; an engine arm that
+/// *re-derived* on reject would silently 1-ULP-perturb a branch length on a REJECTED move and flip a later
+/// knife-edge accept (the Mode-2 dated native-vs-TS canary, seed 11/600 — first fixed for the axis-19..24
+/// arm, then found a third time in the axis-34 tip-date arm, which is why it is now a wrapper).
+///
+/// `body` scores the proposal on the mutated history (and installs the accepted state) and returns
+/// `(outcome, accepted)`; `accepted == false` ⇒ the pre-move cache is put back before returning.  The
+/// proposed `Mode2State` is MOVED through so `body` can install it on accept without a second clone.
+pub(crate) fn with_mode2_bl_proposal<R>(
+    history: &mut History,
+    m2_new: Mode2State,
+    root: Node,
+    body: impl FnOnce(&mut History, Mode2State) -> (R, bool),
+) -> R {
+    let saved_bl = history.branch_length.clone();
+    derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, root, &mut history.branch_length);
+    let (out, accepted) = body(history, m2_new);
+    if !accepted {
+        history.branch_length = saved_bl;
+    }
+    out
+}
+
 /// One merged-coalescent interval: `k` lineages coexist over `[a, b]`, width `w = b − a ≥ 0`.
 pub(crate) struct CoalIv {
     pub(crate) k: i64,

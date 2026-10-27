@@ -154,6 +154,17 @@ fn prune_column_probspace_into(
                 for &aug in &params.obs_to_aug_flat[start..end] {
                     scratch.clv[base + aug as usize] = 1.0;
                 }
+            } else {
+                // A lookup MISS used to fall through silently, leaving this leaf's CLV all-zero — i.e. a
+                // zero column likelihood manufactured by an INCOHERENT (generator, table) pair rather than
+                // by the data.  The branch already existed, so naming it costs nothing and turns the second
+                // half of the `(q, pi, table)` coherence invariant (the first half is asserted in
+                // `engine/likelihood.rs build_felsenstein_params_spec`) into a loud failure at its source.
+                panic!(
+                    "Felsenstein leaf fill: observed symbol {o} is outside the observation table \
+                     (covers 0..{}) — an incoherent (generator, table) pair, not a data condition.",
+                    params.obs_to_aug_offsets.len().saturating_sub(1)
+                );
             }
         } else {
             for c in 0..n_blocks {
@@ -1056,7 +1067,12 @@ mod tests {
     /// against.
     #[test]
     fn updown_sweep_throughput_db_neutral_vs_audit() {
-        use crate::numerics::exec_mode::{self, ExecMode};
+        use crate::numerics::exec_mode::{ExecModeGuard, ExecMode};
+        // ★ This test used to call `exec_mode::set_mode` directly, WITHOUT taking EXEC_MODE_TEST_LOCK —
+        // racing the four engine tests that do take it (a latent flake that surfaced as a trajectory-digest
+        // mismatch once cargo's scheduling shifted).  The guard holds the lock for the whole test and
+        // restores Audit on drop, so neither obligation can be forgotten.
+        let mode_guard = ExecModeGuard::audit();
         for &a in &[4usize, 20usize] {
             let mut rng = Lcg(0x00DB_0000 ^ (a as u64));
             let params = balanced_params(a, &mut rng);
@@ -1066,7 +1082,7 @@ mod tests {
                 vec![(0, (1 % a) as u8), (1, (3 % a) as u8), (2, (7 % a) as u8), (3, (2 % a) as u8)];
             let root: Node = 6;
             let run = |mode: ExecMode| {
-                exec_mode::set_mode(mode);
+                mode_guard.set(mode);
                 let mut scratch = FelsensteinUpDownScratch::new(params.n_nodes, a);
                 let mut down = vec![0.0f64; params.n_nodes * a];
                 let mut rest = vec![0.0f64; params.n_nodes * a];
@@ -1077,7 +1093,7 @@ mod tests {
             };
             let (da, ra) = run(ExecMode::Audit);
             let (dt, rt) = run(ExecMode::Throughput);
-            exec_mode::set_mode(ExecMode::Audit); // restore the global default (other tests assume Audit)
+            mode_guard.set(ExecMode::Audit); // back to the default for the next `a` (the guard also restores on drop)
             let mut maxd = 0.0f64;
             for i in 0..da.len() {
                 if da[i].is_finite() && dt[i].is_finite() {

@@ -440,7 +440,7 @@ pub struct NativeRunConfig {
     /// §I3b — `--gamma`/`--invariable` resume: the drifted folded rate-mixture state `[p_inv, gamma_alpha]`.
     /// `None` ⇒ not a +Γ/+I resume.  The +Γ α-slide / +I p_inv-slide are NON-adapting (fixed σ ⇒ no window
     /// to restore), so the ONLY state is these two scalars; they are applied AFTER the (rng-drawing, then
-    /// discarded) `sampleInitial` phase + a `recompute_cur_ll_folded()` re-score.
+    /// discarded) `sampleInitial` phase + a `recompute_cur_ll()` re-score.
     #[serde(default)]
     pub resume_sub_mix: Option<[f64; 2]>,
     /// §I3b — `--gtr` resume: the drifted exch/freq + the K/S adaptation state.  `None` ⇒ not a GTR resume.
@@ -469,7 +469,8 @@ pub struct NativeRunConfig {
     #[serde(default)]
     pub resume_mutsel: Option<(Vec<f64>, f64)>,
     /// §I3b — per-column OWNER resumes (each `None` ⇒ not that owner).  Restored into the resident + re-scored
-    /// via `recompute_cur_ll_owner` (NOT the folded path).  Bare tuples mirroring the `final_*` read-outs:
+    /// via `recompute_cur_ll`, which dispatches through `SubOwnerRef::sub_factor` so the owner's factor —
+    /// not the base folded one — scores the restored state.  Bare tuples mirroring the `final_*` read-outs:
     /// site-ω `(z_map, weights)`; branch-ω `grid_omegas`; branch-site-ω `(z_map, weights, [ω0, ω2])`;
     /// mutsel-sites `(z_map, weights, FLATTENED K×A profiles)` (re-chunked by A on restore).
     #[serde(default)]
@@ -534,6 +535,20 @@ pub fn trajectory_fnv1a(out: &MoveChainOut) -> String {
 /// Bit-identical to a REAL `runMCMC` (no resumeExtra) for the carried families.
 #[allow(clippy::too_many_arguments)]
 pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: NativeRunConfig) -> MoveChainOut {
+    // ── A RESUME must not RE-DRAW an owner's latent state.  `EngineState::new` draws the summed-out
+    // ancestral overlay at CONSTRUCTION (`state.rs`, mirroring TS `withAncestralSeqs.sampleInitial`), and
+    // unlike the +Γ/+I draws below there is no `resume_summed_out` to skip it on: a resumed summed-out chain
+    // would continue from a FRESHLY drawn overlay (with `cur_ll` already scored against it) while
+    // `resume_rng_hex` restores the stream position — i.e. a different chain than the one checkpointed.  TS
+    // skips `sampleInitial` entirely when the slot is already in `resumeExtra`, so this is a REFUSAL, not a
+    // divergence to tolerate.  The native CLI refuses `--summed-out-msa × --checkpoint/--resume` by name
+    // upstream (`resume_uncarried_owner`); this is the lib-level backstop for a direct-engine / wasm caller,
+    // and is inert for every config that does not combine the two.
+    assert!(
+        !(cfg.summed_out_model.is_some() && cfg.resume_rng_hex.is_some()),
+        "engine: --summed-out-msa resume is not wired — the ancestral overlay is re-DRAWN at construction \
+         (no resume_summed_out restore), so a resume would continue a different chain.  Deferred-by-name."
+    );
     // SubModel: SubModel::none() for the base (== parse_sub_model_json("")); the +Γ/+I wire for a mixture.
     let sub = if cfg.has_gamma || cfg.has_invariable {
         SubModelWire {
@@ -756,7 +771,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         s.q = sq.clone();
         s.pi = sp.clone();
         s.final_target = true;
-        s.recompute_cur_ll_folded();
+        s.recompute_cur_ll();
     }
     // §I3 resume — SEED the rng from the snapshot's MT state (continuing the exact f64 stream) + set the
     // absolute iteration counter.  Applied AFTER construction (the `sampleInitial` draw phase is a no-op for
@@ -779,18 +794,18 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if let Some([pinv, alpha]) = cfg.resume_sub_mix {
         s.sub.mix.p_inv = pinv;
         s.sub.mix.gamma_alpha = alpha;
-        s.recompute_cur_ll_folded();
+        s.recompute_cur_ll();
     }
     // §I3b `--gtr` resume: restore the drifted exch/freq + K/S adaptation into the resident GtrModel, rebuild
     // the resident generator q=build_gtr_q(exch,freq)/pi=freq (what an accepted freq/exch move does), then
-    // re-score cur_ll (recompute_cur_ll_folded reads the rebuilt q/pi; single-class GTR ⇒ trivial mix).
+    // re-score cur_ll (recompute_cur_ll reads the rebuilt q/pi; single-class GTR ⇒ trivial mix).
     if let Some(gs) = cfg.resume_gtr.as_ref() {
         if let Some(gm) = s.gtr.as_mut() {
             gs.apply_to(gm);
             s.q = crate::kernels::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize);
             s.pi = gm.freq.clone();
         }
-        s.recompute_cur_ll_folded();
+        s.recompute_cur_ll();
     }
     // §I3b `--sample-gy-omega` resume: restore the drifted ω/κ into the resident Gy94Model, rebuild the
     // derived codon generator (pi = normalized codon_freqs, FIXED), then re-score cur_ll.  ω/κ slides are
@@ -804,12 +819,13 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
             s.q = q_new;
             s.pi = pi_new;
         }
-        s.recompute_cur_ll_folded();
+        s.recompute_cur_ll();
     }
     // §I3b `--sample-cat` resume: restore the drifted DP state (growable K profiles + column→class z_map + α
     // [+ ρ]).  No derived q/pi to rebuild (the profiles ARE the generator — rebuilt per-eval inside the CAT
-    // peel).  Re-score cur_ll through the CAT OWNER factor (SubFactor::Cat), NOT recompute_cur_ll_folded
-    // (which would score the base folded path + silently corrupt cur_ll).
+    // peel).  Re-score cur_ll through the CAT OWNER factor (SubFactor::Cat) — which `recompute_cur_ll`
+    // does automatically via `SubOwnerRef::sub_factor` (the former `recompute_cur_ll_folded`, which
+    // hardcoded `SubFactor::Folded` and would have silently corrupted cur_ll here, no longer exists).
     if let Some(cs) = cfg.resume_cat.as_ref() {
         if let Some(cr) = s.cat.as_mut() {
             cs.apply_to(cr);
@@ -827,17 +843,20 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         s.cur_ll = new_ll;
     }
     // §I3b `--sample-raser` resume: restore the drifted (ν, α); RASER rebuilds the m·A COMPOUND q only (pi is
-    // ν/α-independent, so the resident pi from new() already matches).  Folded owner ⇒ recompute_cur_ll_folded.
+    // ν/α-independent, so the resident pi from new() already matches).  RASER is a generator-MUTATING
+    // owner (not a `SubOwnerRef` tag), so `recompute_cur_ll` resolves to `SubFactor::Folded` on the
+    // rebuilt q/pi — which is the correct factor for it.
     if let Some((nu, alpha)) = cfg.resume_raser {
         if let Some(rs) = s.raser.as_mut() {
             rs.nu = nu;
             rs.alpha = alpha;
             s.q = rs.compound().0;
         }
-        s.recompute_cur_ll_folded();
+        s.recompute_cur_ll();
     }
     // §I3b `--sample-mutsel` resume: restore the drifted (fitness, κ); MutSel rebuilds BOTH q and pi (pi ∝
-    // π^mut·e^F depends on fitness).  Folded owner ⇒ recompute_cur_ll_folded.
+    // π^mut·e^F depends on fitness).  MutSel is likewise generator-MUTATING, so `recompute_cur_ll`
+    // resolves to `SubFactor::Folded` on the rebuilt q/pi.
     if let Some((fitness, kappa)) = cfg.resume_mutsel.as_ref() {
         if let Some(ms) = s.mutsel.as_mut() {
             ms.fitness = fitness.clone();
@@ -846,23 +865,23 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
             s.q = q_new;
             s.pi = pi_new;
         }
-        s.recompute_cur_ll_folded();
+        s.recompute_cur_ll();
     }
     // §I3b per-column OWNER resumes (site-ω / branch-ω / branch-site-ω / mutsel-sites): restore the drifted
     // z_map/weights/ω's (NO derived q/pi — the per-column generator is recomputed inside each owner's peel),
-    // then re-score via recompute_cur_ll_owner (the sub_factor_core path, NOT folded).
+    // then re-score via recompute_cur_ll (which dispatches to this owner's `SubFactor` tag).
     if let Some((zm, w)) = cfg.resume_site_omega.as_ref() {
         if let Some(rs) = s.site_omega.as_mut() {
             rs.z_map = zm.iter().cloned().collect();
             rs.weights = w.clone();
         }
-        s.recompute_cur_ll_owner();
+        s.recompute_cur_ll();
     }
     if let Some(grid) = cfg.resume_branch_omega.as_ref() {
         if let Some(bo) = s.branch_omega.as_mut() {
             bo.grid_omegas = grid.clone();
         }
-        s.recompute_cur_ll_owner();
+        s.recompute_cur_ll();
     }
     if let Some((zm, w, o02)) = cfg.resume_branch_site_omega.as_ref() {
         if let Some(bs) = s.branch_site_omega.as_mut() {
@@ -871,7 +890,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
             bs.omega0 = o02[0];
             bs.omega2 = o02[1];
         }
-        s.recompute_cur_ll_owner();
+        s.recompute_cur_ll();
     }
     if let Some((zm, w, flat)) = cfg.resume_mutsel_sites.as_ref() {
         if let Some(ms) = s.mutsel_sites.as_mut() {
@@ -883,12 +902,13 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
                 ms.profiles = flat.chunks(a).map(|c| c.to_vec()).collect();
             }
         }
-        s.recompute_cur_ll_owner();
+        s.recompute_cur_ll();
     }
     // §I3b `--mixdom`/`--sample-mixdom` resume: restore the drifted per-domain params + ψ (OVERWRITING the
     // rng-seeded ψ; those seed draws are discarded by the snapshot rng overwrite) + K/S adaptation.  MixDom
     // owns BOTH factors + q/pi are the FIXED decoupled base (never rebuilt); re-score via the ORDERED forward
-    // (NOT recompute_cur_ll_folded, which would score base-TKF92 on the decoupled q/pi).
+    // (NOT recompute_cur_ll: MixDom is not a `SubOwnerRef` tag, so that would score base-TKF92 on the
+    // decoupled q/pi).  One of the two deliberate non-uses of the shared re-score.
     if let Some(ms) = cfg.resume_mixdom.as_ref() {
         if let Some(md) = s.mixdom_term.as_mut() {
             ms.apply_to(md);
@@ -914,7 +934,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
             (m2.node_times.clone(), m2.clock_rates.clone(), m2.root)
         };
         derive_branch_lengths_into(&nt, &cr, &s.history.tree, root, &mut s.history.branch_length);
-        s.recompute_cur_ll_owner();
+        s.recompute_cur_ll();
     }
     engine_move_chain_inner(s, cfg.n)
 }

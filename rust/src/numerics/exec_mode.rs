@@ -156,13 +156,59 @@ pub fn gpu_smide() -> bool {
     gpu_policy() == GpuPolicy::Both
 }
 
-// A process-wide lock serializing the (single) test that MUTATES the global ExecMode atomic against the
+// A process-wide lock serializing the tests that MUTATE the global ExecMode atomic against the
 // reproducibility-sensitive engine tests that READ it (e.g. `engine_move_chain_runs_natively`, which runs
 // the engine twice and asserts an identical trajectory digest).  Without it, cargo's parallel test runner
-// can interleave this `set_mode(Throughput)` between the two engine calls ⇒ a spurious digest mismatch.
+// can interleave a `set_mode(Throughput)` between the two engine calls ⇒ a spurious digest mismatch.
 // Any test that depends on the default-Audit global must `let _g = EXEC_MODE_TEST_LOCK.lock()`.
+//
+// ★ That "any test must…" sentence was a HAND-MAINTAINED DISCIPLINE, and it had already drifted: the
+// `updown_sweep_throughput_db_neutral_vs_audit` test in `kernels/felsenstein_probspace.rs` mutated the
+// mode WITHOUT taking the lock, so it raced the four engine tests that DID take it.  A lock only works if
+// every party takes it, and the race was latent — it surfaced only when two unrelated tests were added
+// and cargo's scheduling shifted (digest `7c42cce0c62e9fcf` vs `730b7f7c2ae8bfef`).  Use
+// [`ExecModeGuard`] instead of a bare `set_mode` in tests: it takes the lock AND restores `Audit` on
+// drop, so neither obligation can be forgotten.
 #[cfg(test)]
 pub(crate) static EXEC_MODE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// RAII test guard for the process-global [`ExecMode`]: holds [`EXEC_MODE_TEST_LOCK`] for its whole
+/// lifetime and restores [`ExecMode::Audit`] on drop.
+///
+/// This is the ONLY way a test should touch the global mode.  A bare `set_mode` in a test is a race
+/// against every reproducibility-sensitive reader (and a leak of a non-default mode into whatever runs
+/// next); the guard makes both obligations structural instead of a comment.  A reader test that merely
+/// needs the Audit default takes [`ExecModeGuard::audit`].
+#[cfg(test)]
+pub(crate) struct ExecModeGuard(std::sync::MutexGuard<'static, ()>);
+
+#[cfg(test)]
+impl ExecModeGuard {
+    /// Hold the lock at the DEFAULT Audit mode — for a test that only READS the global (the engine
+    /// trajectory/digest tests).
+    pub(crate) fn audit() -> Self {
+        Self::new(ExecMode::Audit)
+    }
+
+    /// Hold the lock and set `m` — for a test that deliberately exercises a non-default mode.
+    pub(crate) fn new(m: ExecMode) -> Self {
+        let g = EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_mode(m);
+        Self(g)
+    }
+
+    /// Switch the mode WHILE holding the lock (an A/B comparison inside one test).
+    pub(crate) fn set(&self, m: ExecMode) {
+        set_mode(m);
+    }
+}
+
+#[cfg(test)]
+impl Drop for ExecModeGuard {
+    fn drop(&mut self) {
+        set_mode(ExecMode::Audit); // restore the default before releasing the lock
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -170,7 +216,7 @@ mod tests {
 
     #[test]
     fn default_is_audit_and_bit_neutral() {
-        let _g = EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // serialize global mutation
+        let g = ExecModeGuard::audit(); // serialize the global mutation + restore Audit on drop
         // The default mode is Audit ⇒ the reversible-exp matmul stays on the reproducible detgemm path
         // (today's exact behaviour) ⇒ O0c is bit-neutral until INC-O3 wires a Throughput numeric branch.
         assert_eq!(ExecMode::default(), ExecMode::Audit);
@@ -178,10 +224,10 @@ mod tests {
         assert!(!ExecMode::Throughput.is_audit());
         assert!(!ExecMode::GpuF32.is_audit());
         // Round-trip through the atomic store (no reliance on test ordering: set then read then restore).
-        set_mode(ExecMode::Throughput);
+        g.set(ExecMode::Throughput);
         assert_eq!(mode(), ExecMode::Throughput);
         assert!(!crate::numerics::detgemm::is_reproducible()); // single-source: detgemm derives from the mode
-        set_mode(ExecMode::Audit);
+        g.set(ExecMode::Audit);
         assert_eq!(mode(), ExecMode::Audit);
         assert!(crate::numerics::detgemm::is_reproducible());
     }

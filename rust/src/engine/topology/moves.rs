@@ -107,6 +107,47 @@ pub(crate) fn prune_graft_move(
     (MT, log_a, accepted)
 }
 
+/// TS `useFastLogSub` (`ts/mcmc-runner.ts`) — the OVERRIDE / TEMPERING / final-target half of the
+/// reattach-WEIGHT carried-CLV gate, SHARED by [`reattach_mtm_move`] and [`batch_reattach_move`] (each
+/// adds only its own `realign && enough` crossover conjunct).
+///
+/// The gate picks between two producers of `log_lh_prime` that differ by ~1e-12 (the carried-CLV fast
+/// peel vs the exact `log_sub_history_mix` — see `engine/topology/regraft.rs`), so the two call sites
+/// MUST agree with TS *and with each other*.  They did not: `batch_reattach_move` spelled its own
+/// conjunction and omitted `raser` **and both tempering conjuncts**, so a tempered `--replica` BMTR rung
+/// silently took the fast peel where TS takes the exact (tempered) one.  Deriving both from THIS ONE fn
+/// is the fix — there is no per-call-site hand-list left to drift.
+///
+/// TS's predicate is `factorOverrides.size === 0 && untempered && !finalTarget`.  `factorOverrides` is
+/// populated by every plugin that installs a likelihood-factor override, which engine-side means:
+///  * the generator-MUTATING substitution owners `gy94` / `mutsel` / `raser` — engine-`Folded`, but a TS
+///    `'substitution-felsenstein'` override all the same;
+///  * the nine [`SubOwnerRef`] per-column / per-branch owners (engine [`SubFactor`] tags) —
+///    [`SubOwnerRef::is_factor_override`];
+///  * an indel override: MixFrag / Electric Monk (`!IndelFactor::is_rates()`);
+///  * the trait-CTMC DATA factor (TS keys it `'trait-ctmc'` in `factorOverrides`).
+/// `gtr` is deliberately ABSENT: TS's GTR block-Gibbs owns the generator without registering an
+/// override, which is why a GTR × reattach chain legitimately keeps the fast path.
+///
+/// The [`SubOwnerRef`] conjunct is DEFENSIVE rather than live: all nine declare
+/// `allows_topology: TopoSet::NONE` in `engine/move_classes.rs` `OWNER_CAPS`, so `EngineState::new`
+/// already refuses them alongside a nonzero reattach/BMTR weight.  It is here so that WIDENING an
+/// owner's `TopoSet` cannot silently widen this fast path too.  (`MoveCtx::sub_owner` is narrowed —
+/// `cat` / `branch_site_omega` / `tkfdp` are forced `None` there — but those three are `TopoSet::NONE`
+/// as well, so the narrowing hides nothing reachable.)
+#[inline]
+fn weight_fast_logsub_allowed(ctx: &MoveCtx, mutsel: Option<&MutSelModel>, raser: Option<&RaserModel>) -> bool {
+    ctx.gy94.is_none()
+        && mutsel.is_none()
+        && raser.is_none()
+        && !ctx.sub_owner.is_factor_override()
+        && ctx.indel_factor.is_rates()
+        && ctx.trait_ref.is_none()
+        && ctx.sub.mix.t_sub == 1.0
+        && ctx.sub.mix.t_indel == 1.0
+        && !ctx.final_target
+}
+
 /// reattachMtm — the DEFAULT topology mover (§15 D5): the realign=true, K-try, logNormal-multiplier-
 /// pendant, uniform-attachment corner of `reattachMTMProposal` (ts/mcmc-runner.ts).  Child-rng order:
 /// attachment (3) → K forward trials [each wrapper `l_lm`(1)+pendant `standard_normal` → the realign
@@ -229,8 +270,7 @@ pub(crate) fn reattach_mtm_move(
     // T2.2 `--final-target`: the weight target (`q`) differs from the proposal (`scorer_q`), so the
     // carried-CLV reattach-weight shortcut (~1 ULP off the exact peel) must be OFF — TS `useFastLogSub`
     // is `false` whenever `config.finalTarget` is set (mcmc-runner.ts).
-    let use_fast_logsub = enough && gy94.is_none() && mutsel.is_none() && raser.is_none() && indel_factor.is_rates() && trait_ref.is_none()
-        && sub.mix.t_sub == 1.0 && sub.mix.t_indel == 1.0 && !ctx.final_target;
+    let use_fast_logsub = enough && weight_fast_logsub_allowed(ctx, mutsel, raser);
     // A1: reuse the shared base Rc (likelihood attach already built it) or build it here (uniform + fast).
     let fwd_scorer: Option<CarriedClvScorer> = if use_fast_logsub {
         let base = history_rc.clone().unwrap_or_else(|| Rc::new(history.clone()));
@@ -379,6 +419,11 @@ pub(crate) fn batch_reattach_move(
     ctx: &MoveCtx,
     n_candidates: usize, external_carried: bool, reach: f64, realign: bool, pendant_sigma: f64, beta: f64,
     mutsel: Option<&MutSelModel>, // CO-2: a MutSel factorOverride ⇒ disable the carried-CLV weight fast path + fold the Class-E owner prior
+    // T2.6 symmetry with `reattach_mtm_move`: a RASER factorOverride must ALSO disable the carried-CLV
+    // weight fast path (TS useFastLogSub=false).  Threaded even though `OWNER_CAPS` currently refuses
+    // RASER × batchReattach (`batch_reattach: false`), so that wiring that pair later cannot re-open the
+    // hole — the shared `weight_fast_logsub_allowed` then sees the truth with no signature change.
+    raser: Option<&RaserModel>,
 ) -> (u8, f64, bool) {
     let MoveCtx { q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, tables, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = tables.target();
@@ -446,10 +491,10 @@ pub(crate) fn batch_reattach_move(
     // branch, Inc A), so drop `sub.mix.is_trivial()`.  Pairs TS `usePeelBatch` (drops subIsSingleClass).
     let use_edge_peel = realign && enough_fast;
     // O3a-perf Part 2: the WEIGHT shortcut runs on a mixture too — base it on `realign && enough_fast`, NOT
-    // `use_edge_peel` (which stays single-class for the FORWARD peel).  Mirrors TS useFastLogSub.
-    // T2.2 `--final-target`: same reasoning as reattach_mtm_move — the carried-CLV weight shortcut must be
-    // OFF when the weight target (`q`) differs from the proposal generator (`scorer_q`).
-    let use_fast_logsub = realign && enough_fast && gy94.is_none() && mutsel.is_none() && indel_factor.is_rates() && trait_ref.is_none() && !ctx.final_target;
+    // `use_edge_peel` (which stays single-class for the FORWARD peel).  The override / tempering /
+    // final-target half comes from the SHARED `weight_fast_logsub_allowed` (see its doc comment): this site
+    // used to re-spell it and had drifted — missing `raser` and BOTH tempering conjuncts.
+    let use_fast_logsub = realign && enough_fast && weight_fast_logsub_allowed(ctx, mutsel, raser);
     // The carried-CLV WEIGHT scorer is built ONCE per base and REUSED across the trial set (candidate-
     // invariant construction from (base, j, x); scoreExternalHPrime takes the candidate's (l,n)), exactly as
     // reattach_mtm_move + TS's forEdge/scoreExternalHPrime.  Reuse across DIFFERENT (l,n) is bit-safe
@@ -1228,7 +1273,12 @@ impl PeeledLogSub {
 }
 
 pub(crate) fn make_peeled_log_sub(h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable, u: Node, v: Node, root: Node) -> PeeledLogSub {
-    debug_assert!(mix.is_trivial(), "make_peeled_log_sub is single-class (§X5b v1)");
+    // A REAL assert, not `debug_assert!`: this precondition is load-bearing for CORRECTNESS (the per-length
+    // combine below is single-class, so a non-trivial mixture would silently mis-score every slice-sampler
+    // shrink comparison — a ~1e-13-sensitive path, see the `PeeledLogSub` doc), and a guard compiled out of
+    // release does not protect the shipped binary.  `EngineState::new` refuses the config upstream; this is
+    // the backstop for a direct-engine/wasm caller.  Once per sliceBranch move, never per candidate ℓ.
+    assert!(mix.is_trivial(), "make_peeled_log_sub is single-class (§X5b v1)");
     let a = pi.len();
     // (1) endpoint CLV profiles with branch (u,v) removed (TS: [, uSide]=DeleteBranch(v,u); [, vSide]=DeleteBranch(u,v)).
     //     Rust `delete_branch(h,x,y).1` (=hx) is the component containing `y` ⇒ delete_branch(h,v,u).1 = u-side.

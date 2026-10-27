@@ -659,6 +659,14 @@ impl EngineState {
         // rng in the SAME `sample_ancestral_sequences` order op-108 uses), right after the MixDom ψ seed point,
         // so the move loop stays rng-locked.  `cur_ll` (below) carries `ell(h, anc0)`.  obs_table is the base
         // (summed-out refuses RASER/site_nu ⇒ no m·A shadow); q_res/pi_res = base (no sub-owner).
+        // ⚠ UNLIKE the +Γ/+I `sample_initial_*` draws (which `run_mcmc_native` skips when
+        // `cfg.resume_sub_mix` is present — the TS "skip sampleInitial when the slot is already in
+        // resumeExtra" rule), this draw has NO skip-on-resume guard, because there is no
+        // `resume_summed_out` restore channel to skip it in favour of.  So a RESUME, or a `--replica` block
+        // ≥1, would re-draw the overlay here and consume rng TS does not consume.  Both are REFUSED rather
+        // than tolerated: `run_mcmc_native` asserts `!(summed_out && resume_rng_hex)` and the native CLI
+        // refuses `--summed-out-msa × {--replica, --checkpoint/--resume}` by name via the
+        // `OWNER_CAPS` carry bits (`replica_uncarried_owner` / `resume_uncarried_owner`).
         if let Some(so) = &mut summed_out {
             so.anc = sample_ancestral_sequences(&history, &q_res, &pi_res, &obs_table, &mut rng);
         }
@@ -828,7 +836,7 @@ impl EngineState {
         let u = self.rng.random().max(1e-300);          // TS: Math.max(1e-300, rng())
         let alpha = -u.dln() / prior_rate;               // TS: -Util.log(u) / prior.rate
         self.sub.mix.gamma_alpha = alpha;
-        self.recompute_cur_ll_folded();
+        self.recompute_cur_ll();
     }
 
     /// §N7 native-CLI `sampleInitial` — reproduce `invariableSitesPrior.sampleInitial`'s p_inv draw
@@ -850,7 +858,7 @@ impl EngineState {
         let x = crate::kernels::block_gibbs::sample_gamma_dirichlet(beta_a, &mut self.rng);
         let y = crate::kernels::block_gibbs::sample_gamma_dirichlet(beta_b, &mut self.rng);
         self.sub.mix.p_inv = x / (x + y);
-        self.recompute_cur_ll_folded();
+        self.recompute_cur_ll();
     }
 
     /// §N7 native-CLI `sampleInitial` — reproduce `yuleTerm.sampleInitial`'s birth-rate draw
@@ -1299,20 +1307,6 @@ impl EngineState {
         }
     }
 
-    /// Re-score `cur_ll` with the current resident `sub.mix` through the SAME `SubFactor::Folded` +
-    /// base-TKF92 `Rates` path `new`'s initial compute (`SubOwnerRef::default().sub_factor(…) == Folded`) + the +I/+Γ
-    /// slide arms' `new_ll` use.  Called after a `sample_initial_*` draw mutates `sub.mix` (a folded chain
-    /// ⇒ no owner / mixfrag / Electric-Monk; the `sample_initial_*` preconditions guarantee it).
-    pub(crate) fn recompute_cur_ll_folded(&mut self) {
-        self.cur_ll = engine_likelihood(
-            &self.history,
-            &SubFactor::Folded { q: self.q.as_slice(), pi: self.pi.as_slice(), mix: self.sub.mix },
-            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r, temp_indel: self.t_indel },
-            &self.obs_table,
-            self.trait_model.as_ref(),
-        );
-    }
-
     /// Cluster A — the resident per-column / per-branch / cluster substitution owners as ONE `Copy`
     /// descriptor (see [`SubOwnerRef`]).  `sub_owner().sub_factor(q, pi, mix)` is the SINGLE substitution
     /// factor dispatch; with no owner resident it is EXACTLY `SubFactor::Folded { q, pi, mix }`.
@@ -1330,12 +1324,21 @@ impl EngineState {
         }
     }
 
-    /// §I3b — re-score `cur_ll` through the per-column OWNER substitution factor (site-ω / branch-ω /
-    /// branch-site-ω / mutsel-sites / …), exactly as `EngineState::new`'s initial compute does via
-    /// `SubOwnerRef::sub_factor` — NOT the base folded path (`recompute_cur_ll_folded`), which scores the resident
-    /// base `q` and would silently corrupt `cur_ll` for a per-column owner.  Used by the per-column resume
-    /// restores (after applying the drifted z_map/weights/ω's).
-    pub(crate) fn recompute_cur_ll_owner(&mut self) {
+    /// Re-score `cur_ll` through the ACTIVE substitution factor + base-TKF92 `Rates`, exactly as
+    /// `EngineState::new`'s initial compute does via [`SubOwnerRef::sub_factor`].  Used after any
+    /// out-of-band mutation of the resident model: a `sample_initial_*` draw, a `--final-target` generator
+    /// swap, and every §I3b resume restore (drifted `sub.mix` / GTR exch+freq / GY94 ω,κ / RASER ν,α /
+    /// MutSel fitness / a per-column owner's z_map+weights).
+    ///
+    /// ★ This was TWO functions — `recompute_cur_ll_folded` (hardcoding `SubFactor::Folded`) and
+    /// `recompute_cur_ll_owner` (dispatching via `sub_owner()`) — picked by a PER-CALL-SITE HUMAN CHOICE at
+    /// thirteen sites, with the folded variant's own doc warning that it "would silently corrupt `cur_ll`
+    /// for a per-column owner" and its owner-exclusion preconditions enforced only by `debug_assert!`
+    /// (i.e. compiled out of the shipped binary).  The choice is now GONE: `SubOwnerRef::default()
+    /// .sub_factor(q, pi, mix)` IS `SubFactor::Folded { q, pi, mix }` (see [`SubOwnerRef::sub_factor`]), so
+    /// the folded case is the no-owner case of this one function — byte-identical wherever the old folded
+    /// variant was correct, and correct-instead-of-silently-wrong wherever it was not.
+    pub(crate) fn recompute_cur_ll(&mut self) {
         self.cur_ll = engine_likelihood(
             &self.history,
             &self.sub_owner().sub_factor(self.q.as_slice(), self.pi.as_slice(), self.sub.mix),
@@ -2647,7 +2650,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return batch_reattach_move(history, cur_ll, &mut child, &ctx, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, mutsel.as_ref());
+            return batch_reattach_move(history, cur_ll, &mut child, &ctx, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, mutsel.as_ref(), raser.as_ref());
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
@@ -4199,19 +4202,20 @@ impl EngineState {
                     let mut m2_new = m2.clone();
                     m2_new.node_times.insert(node, t_new);
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
-                    derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
-                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
-                    let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
-                    let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
-                    if accepted {
-                        *cur_ll = new_ll;
-                        *mode2 = Some(m2_new);
-                    } else {
-                        derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, tree_root, &mut history.branch_length);
-                    }
-                    (34, log_accept, accepted)
+                    // save → derive-proposed → (accept | RESTORE the pre-move cache verbatim): the dated
+                    // reject-must-not-re-derive contract, owned by `with_mode2_bl_proposal`.
+                    with_mode2_bl_proposal(history, m2_new, tree_root, |history, m2_new| {
+                        let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
+                        let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                        let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
+                        let accept_draw = rng.random().dln();
+                        let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                        if accepted {
+                            *cur_ll = new_ll;
+                            *mode2 = Some(m2_new);
+                        }
+                        ((34, log_accept, accepted), accepted)
+                    })
                 }
             }
             35 => {
@@ -4773,30 +4777,21 @@ impl EngineState {
                 } else {
                     // cur_prior on the CURRENT state (borrows history.tree immutably) BEFORE the bl write.
                     let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2, &history.tree);
-                    // Save the pre-move resident branch lengths: on REJECT, TS keeps the UNCHANGED history's
-                    // branchLength VERBATIM (the proposed state is discarded), so the engine must RESTORE this
-                    // saved map — NOT re-derive it.  Re-deriving `rate·(t_p−t_n)` can differ by 1 ULP from
-                    // whatever last wrote the cache (e.g. a preceding align move's rebuild), which on a rejected
-                    // move would silently perturb a branch length and flip a later knife-edge accept (the
-                    // pre-existing Mode-2 dated native-vs-TS canary, seed 11/600).
-                    let saved_bl = history.branch_length.clone();
-                    // Re-derive the proposed branch lengths into the resident history (disjoint field
-                    // borrow: history.tree immut + history.branch_length mut).
-                    derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
-                    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
-                    let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
-                    let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
-                    if accepted {
-                        *cur_ll = new_ll;
-                        *mode2 = Some(m2_new);
-                    } else {
-                        // revert the resident branch lengths to the pre-move cache VERBATIM (TS discards the
-                        // proposed state on reject ⇒ branchLength is byte-unchanged; re-deriving would 1-ULP-perturb it).
-                        history.branch_length = saved_bl;
-                    }
-                    (axis, log_accept, accepted)
+                    // save → derive-proposed → (accept | RESTORE the pre-move cache verbatim).  The
+                    // reject-must-RESTORE-never-re-derive contract lives in `with_mode2_bl_proposal` (see its
+                    // doc comment for the 1-ULP canary it closes); both dated arms route through it.
+                    with_mode2_bl_proposal(history, m2_new, tree_root, |history, m2_new| {
+                        let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, *bl_prior_rate), &m2_new, &history.tree);
+                        let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                        let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                        let accept_draw = rng.random().dln();
+                        let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                        if accepted {
+                            *cur_ll = new_ll;
+                            *mode2 = Some(m2_new);
+                        }
+                        ((axis, log_accept, accepted), accepted)
+                    })
                 }
             }
             56 => {

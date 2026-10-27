@@ -266,7 +266,7 @@ fn engine_move_chain_runs_natively() {
     // Serialize against the one test that mutates the global ExecMode atomic (numerics::exec_mode): this test
     // runs the engine twice and asserts an identical trajectory digest, which a concurrent set_mode() flip
     // between the two calls would spuriously break.
-    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
     let ung = vec![[0usize, 0], [1, 1], [2, 2]]; // ungapped all-matched, both length 3
     let d = HistoryData {
         edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
@@ -1170,7 +1170,7 @@ fn o6a_gpu_log_sub_matches_cpu_and_is_deterministic() {
         eprintln!("No GPU adapter available; skipping O6a GPU log_sub parity.");
         return;
     }
-    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
 
     // Fixed 8-leaf topology with branch lengths.
     let newick = "((((L0:0.12,L1:0.15):0.1,L2:0.2):0.08,L3:0.18):0.05,((L4:0.11,L5:0.16):0.09,(L6:0.13,L7:0.17):0.07):0.06);";
@@ -1250,7 +1250,7 @@ fn o6a_gpu_log_sub_timing() {
         eprintln!("No GPU adapter; skipping O6a timing probe.");
         return;
     }
-    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
     let a = 20usize; // protein — the regime O6 targets
     let alphabet: Vec<String> = "ACDEFGHIKLMNPQRSTVWY".chars().map(|c| c.to_string()).collect();
     let symch: Vec<char> = alphabet.iter().map(|s| s.chars().next().unwrap()).collect();
@@ -1331,7 +1331,7 @@ fn o6g_gpu_resident_ceiling() {
         eprintln!("No GPU adapter; skipping O6g resident-ceiling probe.");
         return;
     }
-    let _g = crate::numerics::exec_mode::EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
     let a = 20usize;
     let alphabet: Vec<String> = "ACDEFGHIKLMNPQRSTVWY".chars().map(|c| c.to_string()).collect();
     let symch: Vec<char> = alphabet.iter().map(|s| s.chars().next().unwrap()).collect();
@@ -1396,5 +1396,99 @@ fn o6g_gpu_resident_ceiling() {
             );
             std::hint::black_box(acc);
         }
+    }
+}
+
+/// ★ The Mode-2 dated REJECT contract: `with_mode2_bl_proposal` must RESTORE the pre-move
+/// `history.branch_length` VERBATIM on reject, never RE-DERIVE it.
+///
+/// The two producers of that cache — whatever last wrote it (e.g. a preceding align move's rebuild) and a
+/// fresh `B = ρ·(t_p − t_n)` — need not agree bit-for-bit, and TS discards the proposed state on reject so
+/// its `branchLength` is byte-UNCHANGED.  An arm that re-derived on reject therefore silently perturbed a
+/// branch length on a REJECTED move and could flip a later knife-edge accept (the Mode-2 dated
+/// native-vs-TS canary, seed 11/600).  The bug was fixed once for the axis-19..24 arm and then found a
+/// THIRD time in the axis-34 tip-date arm, which is why the sequence now lives in ONE wrapper that both
+/// arms route through — the compiler enforces there is no other path to a dated bl proposal.
+///
+/// This pins the wrapper's contract DIRECTLY, because an end-to-end CLI gate cannot: on every
+/// `--date-uncertainty` fixture tried (4 seeds × {200, 600} iters, DNA-4, dated, tip-date weight 2) the
+/// re-derived value happened to equal the cached one bit-for-bit, so native==TS held with AND without the
+/// fix.  The discriminator is a cache entry a fresh derive would NOT reproduce — exactly what a preceding
+/// move's rebuild can leave behind — so the test plants one (a 1-ULP perturbation) and checks it survives.
+#[test]
+fn mode2_bl_proposal_restores_verbatim_on_reject() {
+    // A 4-leaf dated tree; the Mode-2 state comes from the REAL wire path so `node_times`/`clock_rates`
+    // are the same shape the engine's dated arms see.
+    let d: HistoryData = serde_json::from_str(
+        r#"{"edges":[[0,4],[1,4],[2,5],[3,5],[4,6],[5,6]],
+            "branch_length":[[0,4,0.3],[1,4,0.4],[2,5,0.5],[3,5,0.6],[4,6,0.25],[5,6,0.2]],
+            "seq_len":[[0,3],[1,3],[2,3],[3,3],[4,3],[5,3],[6,3]],
+            "seqs":[[0,[0,1,2]],[1,[0,1,2]],[2,[0,1,2]],[3,[0,1,2]]],
+            "pairwise":[]}"#,
+    )
+    .unwrap();
+    let wire = derive_mode2_wire_from_data(&d, &[], false, Some(0.0), Some(0.5), Some(1.0), 0.5, serde_json::json!({}))
+        .expect("derive mode2 wire");
+    let m2 = parse_mode2_json(&wire).expect("parse mode2 state");
+    let root = m2.root;
+
+    let mut history = History::from_data(&d);
+    // Plant a cache entry a fresh `ρ·(t_p − t_n)` derive would NOT reproduce: take whatever the derive
+    // produces, then nudge ONE branch by a single ULP.  This is the shape a preceding align move's rebuild
+    // leaves behind, and it is the ONLY thing that can distinguish restore-from-cache from re-derive.
+    derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, root, &mut history.branch_length);
+    let victim = *history.branch_length.keys().min().expect("a branch");
+    let derived = *history.branch_length.get(&victim).unwrap();
+    let perturbed = f64::from_bits(derived.to_bits() + 1);
+    assert_ne!(derived.to_bits(), perturbed.to_bits(), "ULP nudge must change the bits");
+    history.branch_length.insert(victim, perturbed);
+    let pre: Vec<(BranchKey, u64)> = {
+        let mut v: Vec<(BranchKey, u64)> =
+            history.branch_length.iter().map(|(&k, &x)| (k, x.to_bits())).collect();
+        v.sort_unstable();
+        v
+    };
+
+    // A REJECTED proposal: move one node's age (so the proposed derive genuinely differs), body ⇒ false.
+    let mut m2_new = m2.clone();
+    let moved = *m2_new.node_times.keys().max().expect("a node");
+    let t_old = *m2_new.node_times.get(&moved).unwrap();
+    m2_new.node_times.insert(moved, t_old * 1.5);
+    let saw_proposed = with_mode2_bl_proposal(&mut history, m2_new, root, |h, _m2n| {
+        // Inside the body the resident cache IS the proposed derive (the proposal must be scorable).
+        let got = *h.branch_length.get(&victim).unwrap();
+        ((got,), false) // reject
+    });
+    assert!(saw_proposed.0.is_finite(), "the body must see a derived (finite) branch length");
+
+    let post: Vec<(BranchKey, u64)> =
+        {
+            let mut v: Vec<(BranchKey, u64)> =
+                history.branch_length.iter().map(|(&k, &x)| (k, x.to_bits())).collect();
+            v.sort_unstable();
+            v
+        };
+    assert_eq!(post, pre, "a REJECTED dated proposal must leave branch_length BYTE-identical");
+    assert_eq!(
+        history.branch_length.get(&victim).unwrap().to_bits(),
+        perturbed.to_bits(),
+        "the planted 1-ULP entry must survive the reject — a re-derive would have overwritten it"
+    );
+
+    // And an ACCEPTED proposal must KEEP the proposed derive (the wrapper restores only on reject).
+    let mut m2_acc = m2.clone();
+    m2_acc.node_times.insert(moved, t_old * 1.5);
+    let expect_accepted = {
+        let mut h2 = History::from_data(&d);
+        derive_branch_lengths_into(&m2_acc.node_times, &m2_acc.clock_rates, &h2.tree, root, &mut h2.branch_length);
+        h2.branch_length.clone()
+    };
+    with_mode2_bl_proposal(&mut history, m2_acc, root, |_h, _m2n| ((), true));
+    for (k, want) in expect_accepted.iter() {
+        assert_eq!(
+            history.branch_length.get(k).unwrap().to_bits(),
+            want.to_bits(),
+            "an ACCEPTED dated proposal must keep the proposed derive"
+        );
     }
 }

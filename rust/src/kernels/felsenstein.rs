@@ -126,6 +126,16 @@ impl FelsensteinScratch {
                     for &aug in &obs_to_aug_flat[start..end] {
                         self.matrix[base + aug as usize] = 0.0;
                     }
+                } else {
+                    // A lookup MISS used to fall through silently, leaving this leaf's row all −∞ — a zero
+                    // column likelihood manufactured by an INCOHERENT (generator, table) pair rather than by
+                    // the data.  The branch already existed, so naming it is free.  (The probspace twin in
+                    // `felsenstein_probspace.rs` carries the same panic.)
+                    panic!(
+                        "Felsenstein leaf fill: observed symbol {o} is outside the observation table \
+                         (covers 0..{}) — an incoherent (generator, table) pair, not a data condition.",
+                        obs_to_aug_offsets.len().saturating_sub(1)
+                    );
                 }
             } else {
                 for c in 0..n_blocks {
