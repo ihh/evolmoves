@@ -85,14 +85,19 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-10-26)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **425 suites / ~4633 tests**, measured 2026-10-26 as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **427 suites / ~4666 tests**, measured 2026-10-26 as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
-native-cli suites both time out under full jest parallelism — the CO-10 lesson):
+native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
+config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
+`--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
+plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
 **(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **362 passed / 2 skipped of 364 suites, 3184 passed /
 7 skipped of 3191 tests, ~4.5 min** (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
 `_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
-**(3)** `npx jest native-cli- --runInBand` — **60 suites / 430 tests**.
+**(3)** `npx jest native-cli- --runInBand` — **62 suites / 470 tests, ~14 min**.
+Rust: **166 cargo tests** (`cargo test --release --features cli`) + the CI det-math clippy gate
+(`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
@@ -101,12 +106,113 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### Rust-port Batch C — the 7 ACTIVE audit bugs, each killed as a CLASS where it was cheap (2026-10-26)
+A 4-detector audit found 7 active bugs; **every one was a hand-maintained list or a per-call-site human
+choice that had drifted**, so each fix replaces the mechanism, not the instance. The engine's numerics are
+UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
+`ts/__tests__/native-cli-latent-state-refusals.test.ts` (19) + 3 cargo tests + 3 sweep cases.
+- **① The C-mixture dummy ZERO rate matrix was REACHABLE and silently mis-scored — now REFUSED BY NAME at
+  all THREE leak sites.** `model.rs model_spec`'s C-mixture branch returns a PLACEHOLDER zero `q` + class-0
+  `pi`; with NO owner installing a `CMixtureResident` that zero became BOTH the target generator
+  (`SubFactor::Folded`) AND the align-proposal base (`exp(0·ℓ)=I`). **Measured:** plain
+  `-m lg-c10.json` exits 0 with a COMPLETELY different tree from the TS CLI; `--gtr` PANICKED in
+  `gtr_params_from_rate_matrix`; `marginal-likelihood` printed `log p(D) = -inf ± NaN` exit 0.
+  **★ PLAN CORRECTION — "build the real generator" is NOT achievable today.** TS's cmixture term is
+  **FOLDED, not a factor override**, and the engine's `(alphabet,q,pi)` triple holds ONE A×A matrix while a
+  profile mixture is C per-class `(Q_c,π_c)`. Per-class π exists only behind `PeelSpec::profile_mixture` /
+  `PeelBlock::OwnQ`; `MixtureCfg` is strictly a RATE mixture (one shared π, scaled rates) and
+  `build_smide_emission_tables` reads that shared `pi`, so the align/topology PROPOSAL cannot express it.
+  A plain run has alignNode/alignSubtree/reattachMtm at nonzero DEFAULT weight ⇒ a fixed resident would fix
+  the TARGET and leave those three proposals wrong, and zeroing them would silently NARROW what TS runs —
+  the exact seam already pinned as the `--sample-cmixture` `known-divergence` case. So: ONE shared
+  `require_profile_mixture_owner` guard (allow-list `--sample-cmixture` | `--sample-tkfdp`) at `-m`,
+  `--final-target` and `marginal-likelihood -m`; the real generator is DEFERRED-BY-NAME on that seam.
+  Also caught 2 extra silent mis-scores of the same class (`--sample-cat` / `--sample-raser` with a mixture
+  model: native -81.0/-151.9 vs TS -65.9/-63.4) and TS's own `--gamma` refusal.
+- **② A THIRD instance of the Mode-2 reject-rederive bug (the `adf6c0a1` fix was INCOMPLETE) — now
+  STRUCTURAL.** The axis-34 tip-date-slide REJECT path re-DERIVED `history.branch_length` instead of
+  restoring the pre-move cache. The two producers (the cache as last written vs a fresh `B=ρ·(t_p−t_n)`)
+  need not agree bit-for-bit and TS discards the proposed state on reject. FIX = ONE wrapper
+  `with_mode2_bl_proposal` (`engine/timetree/densities.rs`) owning save → derive-proposed →
+  (accept | RESTORE verbatim); **both** dated arms (19..24 and 34) route through it, so there is no other
+  path to a dated bl proposal. **★ An end-to-end CLI gate CANNOT see this** (4 seeds × {200,600} iters ×
+  `--date-uncertainty`: native==TS with AND without the fix — the re-derive happened to be bit-equal), so
+  the gate is a DIRECT cargo contract test that plants a 1-ULP cache entry a fresh derive would not
+  reproduce (`mode2_bl_proposal_restores_verbatim_on_reject`; verified to FAIL against the pre-fix shape).
+- **③ `use_fast_logsub` derived from ONE predicate.** `batch_reattach_move` re-spelled
+  `reattach_mtm_move`'s TS `useFastLogSub` conjunction and had drifted — missing `raser` AND **both
+  tempering conjuncts** (so a tempered `--replica` BMTR rung took the ~1e-12-different carried-CLV peel
+  where TS takes the exact tempered one; the tempering gap was NOT in the audit report). Both sites now
+  call `weight_fast_logsub_allowed(ctx, mutsel, raser)`, which also folds in the new
+  `SubOwnerRef::is_factor_override()` (the nine per-column owners — defensive: all are
+  `TopoSet::NONE`), and `raser` is threaded into `batch_reattach_move` so wiring RASER×BMTR later cannot
+  re-open the hole.
+- **④ MutSel × reattachMtm at DEFAULT weights: MEASURED byte-identical.** The one sweep designed to catch
+  default-weight narrowing omitted `--sample-mutsel`, and `native-cli-mutsel-topology.test.ts` zeroes
+  reattachMtm by construction — so the documented default invocation was gated by nothing. It is
+  native==TS byte-for-byte at seeds 7/11/42 × 20/60/80 iters, NON-VACUOUS (reattachMtm proposes 7–32,
+  changes topology 4–15×). **This RETIRES the "known native-vs-TS K=4-MTM divergence under investigation"
+  note** carried by `OWNER_CAPS`'s `mutsel` row and that test's header — it is stale. Added
+  `--sample-mutsel` / `--sample-gy-omega` / `--sample-raser` to `native-cli-default-weights-parity`.
+- **⑤+⑦ The two latent-state carry lists are now DERIVED from `OWNER_CAPS`.** `replica_unsupported` and
+  `is_resumable` were hand lists of owner names and both had drifted, OMITTING `--sample-raser-persite`,
+  `--sample-tkfdp` and `--summed-out-msa` — none of which is in `replica.rs RungCarry` or has a
+  `resume_*` restore field, so the ν-class z-map+weights / cap-2 partition+Potts-H+α_Z / ancestral overlay
+  silently RESET at every swap interval or on resume (and `run_fp` never mentioned those flags either, so
+  a mismatched resume was invisible). FIX = TWO new declarative `OwnerCaps` fields
+  (`carried_across_replica_blocks`, `captured_in_snapshot` — **★ plan correction: ONE bit is not enough**,
+  the two carries cover different owner sets: `cat`/`site_omega`/`branch_omega`/`branch_site_omega`/
+  `mutsel_sites`/`mixdom` are resumable but NOT replica-carried) + `pub fn replica_uncarried_owner` /
+  `resume_uncarried_owner` (the only two `pub` escapes from the crate-private table, since the `[[bin]]` is
+  a separate crate). Both CLI sites keep their non-owner conjuncts + original message and append the named
+  owner; adding an owner now needs no CLI edit.
+- **⑥ The summed-out construction-time rng draw: REFUSED, with a lib-level backstop.** `EngineState::new`
+  draws the ancestral overlay at construction with no skip-on-resume guard (unlike the +Γ/+I draws, which
+  `run_mcmc_native` skips on `resume_sub_mix`) because there is no `resume_summed_out` to skip in favour
+  of. ⑤+⑦ make it unreachable from the CLI; `run_mcmc_native` now also asserts
+  `!(summed_out && resume_rng_hex)` for direct-engine/wasm callers.
+- **⑧ The `(q, pi, table)` coherence invariant — shipped as a real `assert!` at the single chokepoint
+  `build_felsenstein_params_spec`, but ★ `max(table.flat) < alphabet_size` IS NOT AN INVARIANT OF THIS
+  ENGINE and cannot be asserted as stated.** Asserting it literally made `--electric-monk --invariable`
+  PANIC (exit 101) on a config that is byte-identical to TS. Mechanism: the gaps-as-missing CSR is built
+  with `C = block_count` from the STRUCTURE flags (`run.rs`, 2 for +I), while `MixtureCfg::is_trivial()`
+  is `p_inv <= 0 && gamma_k <= 1` and `--invariable` SEEDS `p_inv = 0` — so `EngineState::new`'s initial
+  `cur_ll` takes the SINGLE-class peel (`aug = 1·4`) against that 2-block (max state 7) table. Benign (the
+  value is always replaced by `recompute_cur_ll` right after `sample_initial_pinv` / the resume restore)
+  and the trivial collapse is itself a PINNED reduction (`engine_log_sub_invariable(p_inv=0) ==
+  engine_log_sub`), so neither side can simply change. And **no predicate over `(table, a, aug)` alone can
+  separate that benign widening from the RASER base-A-vs-m·A WIRING mistake** — `m·A` is also a whole-block
+  widening of `A`. SHIPPED instead: (i) offsets well-formedness (monotone, `last == flat.len()`);
+  (ii) the table addresses a WHOLE number of `a`-wide blocks ⇒ it was built over the SAME base alphabet
+  (a different base, or a CSR off-by-one, breaks the modulo); (iii) the table provides AT LEAST the spec's
+  `c` blocks (fewer ⇒ the leaf light-up under-lights the augmented CLV — the base-A-ProposalTable-into-m·A
+  direction). The remaining direction (table WIDER than spec, which writes past the leaf's own CLV slice —
+  the source of the confusing "len is 20 but the index is 20" panics) stays unasserted-BY-NECESSITY; closing
+  it needs `ObsTable` to carry its own `block_count` (17 construction sites, incl. wasm entries fed from JS
+  arrays that do not know it) plus a coherent fix for the +I `p_inv=0` window — DEFERRED-BY-NAME.
+  The lookup-MISS case (silently all-zero/all-−∞ leaf CLV) is now a named panic in BOTH leaf fills —
+  **free**, since the `if o+1 < offsets.len()` branch already existed.
+- **⑨ The two RELEASE-ONLY guards.** (a) `make_peeled_log_sub`'s single-class precondition
+  `debug_assert!` → `assert!`. (b) `recompute_cur_ll_folded` / `recompute_cur_ll_owner` COLLAPSED to one
+  `recompute_cur_ll` that always dispatches via `self.sub_owner().sub_factor(...)` — the folded case IS
+  `SubOwnerRef::default()` — so the per-call-site human choice at 13 sites (whose folded doc warned it
+  "would silently corrupt `cur_ll` for a per-column owner") is GONE.
+- **★ BONUS, found by the canary: a pre-existing cross-test race on the process-global `ExecMode`.**
+  Adding two tests shifted cargo's scheduling and `engine_move_chain_runs_natively` began failing
+  ("trajectory digest must be reproducible", `7c42cce0…` vs `730b7f7c…`). Root cause: the
+  `EXEC_MODE_TEST_LOCK` discipline — a COMMENT saying "any test that depends on the default-Audit global
+  must take the lock" — had drifted: `felsenstein_probspace.rs`'s throughput-vs-audit test mutated the
+  global mode WITHOUT taking it, racing the four engine tests that did. A lock only works if every party
+  takes it. FIX = `ExecModeGuard` (`numerics/exec_mode.rs`), an RAII type that takes the lock AND restores
+  `Audit` on drop; all 6 call sites converted, so neither obligation can be forgotten. 3 consecutive full
+  cargo runs green.
+
 ### Rust-port Batch B — declarative engine abstractions + native-CLI faithfulness repairs (2026-10-26)
 - Four byte-neutral restructurings plus the faithfulness fixes they exposed. **The engine's numerics are
   UNCHANGED**: the full `engine-logsub-parity` backstop re-ran at **1012/1012, every maxHRΔ exactly
   0.00e+0**, and every `native-cli-*.test.ts` byte-identity gate is green under `--reproducible`.
 - **Cluster B — the declarative owner-capability table.** NEW `rust/src/engine/move_classes.rs`:
-  `OwnerCaps`/`AlignSet`/`TopoSet`/`MoveWeights` + `const OWNER_CAPS: [_;14]` + `check_owner_caps` +
+  `OwnerCaps`/`AlignSet`/`TopoSet`/`MoveWeights` + `const OWNER_CAPS: [_;15]` + `check_owner_caps` +
   `owner_active` (PURE DATA + pure fns keyed by a tag — the `SubFactor`/`TreePriorKind` idiom; precedent
   `engine/adapt.rs:adapt_move_class`). Replaces ~48 hand-rolled `EngineState::new` asserts: 6 copies of the
   align+topology weight conjunction, 4 of the topology-only one, **12 verbatim `let m2_dated_topo = …`

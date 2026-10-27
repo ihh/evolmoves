@@ -476,7 +476,21 @@ and it is required by the repo's no-stored-closures rule.
 | `needs_trivial_mix` | the owner folds its own mixture ⇒ a composed `+Γ`/`+I` would double-count |
 | `owns_indel` / `owns_substitution` | which factor(s) it owns (cross-checked against the TS registry) |
 | `allows_mode2` / `allows_slice_branch` | dated time-tree at all; whether sliceBranch's folded peel is valid |
+| `carried_across_replica_blocks` | does the owner's LATENT STATE survive an inter-swap `--replica` block boundary? (i.e. is it in `rust/src/bin/evolmoves/replica.rs` `RungCarry` — only `indel`/`sub_mix`/`gtr`/`gy94`/`raser`/`mutsel` are) |
+| `captured_in_snapshot` | is it captured in / restored from a `--checkpoint` `Snapshot`? (i.e. does a `NativeRunConfig::resume_<owner>` field exist and get applied?) |
 | `msg` / `mix_msg` / `indel_msg` / `mode2_msg` | the refusal text, verbatim |
+
+**The two carry bits are a HARD obligation, and they are deliberately TWO bits, not one.** The two carry
+mechanisms cover different owner sets: the snapshot restores thirteen families, the replica `RungCarry` only
+six — so `cat` / `site_omega` / `branch_omega` / `branch_site_omega` / `mutsel_sites` / `mixdom` are
+resumable but NOT replica-carried. `false` on either bit means the native CLI must REFUSE the corresponding
+flag combination by name, which it now does automatically: `pub fn replica_uncarried_owner` /
+`resume_uncarried_owner` (`move_classes.rs`) are DERIVED from these bits, so `commands/mcmc.rs` needs no
+edit when you add a row. Get them wrong in the optimistic direction and the failure is silent and nasty —
+an owner whose state is not carried has its `z`-map / weights / partition / overlay RE-INITIALISED from the
+template at every swap interval (or on every resume) while the rng stream continues, i.e. the chain
+sampled is not the chain requested. That is exactly how `--sample-raser-persite`, `--sample-tkfdp` and
+`--summed-out-msa` sat admitted by both hand-maintained predicates until Batch C.
 
 Three rules that are easy to get wrong:
 
@@ -489,7 +503,12 @@ Three rules that are easy to get wrong:
    carries a migration test asserting each row's declared set equals the predicate it replaced, plus a
    per-weight exactness test. CLI refusal tests must assert on the stderr text, never on `status !== 0`:
    an exit code cannot say WHICH guard fired, and that circularity once let a wholly fictitious
-   "codon-model slideNode defect" justify a refusal for a release.
+   "codon-model slideNode defect" justify a refusal for a release. Pin the DEFAULT invocation too: a gate
+   that isolates one mover per variant (zeroing `reattachMtm`, the default topology mover at weight
+   4 × `C_topology` 3) does not cover the command the help text documents — that is how
+   `--sample-mutsel` at default weights went ungated, and how a stale "known K=4-MTM divergence" note
+   survived in two files after the divergence was gone. `native-cli-default-weights-parity.test.ts` is
+   where a new owner's default-weight case belongs.
 3. **The ownership booleans are NOT hand-maintained** — `owner_caps_match_plugin_registry` cross-checks
    `owns_substitution` / `owns_indel` against the embedded TS registry dump (`plugin_descriptors.json`).
    The MOVE capabilities cannot come from there yet: only `electric-monk` declares `disablesMoves` in TS

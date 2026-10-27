@@ -48,6 +48,41 @@ byte-identity gate green under `--reproducible`) plus the fixes the restructurin
   name; `native-cli-owner-caps.test.ts` pins the TS throw too, so the gate fails the moment TS is fixed.
   **Fixing the TS seeding is a Tranche-0-grade item** (it is a hard crash on a documented composition).
 
+## Batch C — the 7 ACTIVE audit bugs, each killed as a CLASS (SHIPPED 2026-10-26)
+A 4-detector audit returned 80 findings (7 active, 37 latent).  **Every active one was a hand-maintained
+list or a per-call-site human choice that had drifted**, so each fix replaces the mechanism.  Full detail in
+`CLAUDE.md` "Rust-port Batch C"; the items that change the PLAN:
+- **① C-mixture plain-model refusal — the real-generator fix is now a NAMED, BLOCKED increment.**
+  `model.rs model_spec`'s C-mixture placeholder zero `q` was reachable and silently mis-scoring (plain
+  `-m lg-c10.json` ⇒ a different tree from TS, exit 0; `--gtr` ⇒ a Rust panic; `marginal-likelihood` ⇒
+  `-inf ± NaN`, exit 0).  It is now refused by name at all three leak sites via one shared
+  `require_profile_mixture_owner` (allow-list `--sample-cmixture` | `--sample-tkfdp`).
+  **Building the real generator is blocked on the SAME seam as the `--sample-cmixture` known divergence:**
+  the engine's `(alphabet,q,pi)` triple holds ONE A×A matrix, `MixtureCfg` is strictly a RATE mixture (one
+  shared π — `build_smide_emission_tables` reads it), and per-class `(Q_c,π_c)` lives only behind
+  `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`, which the align/topology PROPOSAL cannot reach.
+  So the profile-mixture proposal-emission port now unblocks THREE things at once: the
+  `--sample-cmixture` default-weight parity case, the native `fixed_topology`/`fixed_alignment` narrowing
+  for cmixture, and this plain-model path.  When it lands, the measured wire recipe is: raw per-class
+  `class_q` (the `build_gtr_q` round-trip is **3.7e-7** off for lg-c10, not a ULP), raw file `weight`s (NOT
+  `getClassWeight(c)`), per-class `rootprob`, and a way to SUPPRESS the cmixture owner PRIOR (TS's plain
+  path registers no term, and the prior does not cancel through a K-trial `logSumExp` — the Class-E pattern).
+- **④ RETIRED a stale "known divergence" note:** MutSel × reattachMtm at DEFAULT weights is native==TS
+  byte-identical (seeds 7/11/42, non-vacuous).  The `OWNER_CAPS` `mutsel` row message and
+  `native-cli-mutsel-topology.test.ts`'s header both claimed an open K=4-MTM divergence; they are stale.
+- **⑤+⑦ `OWNER_CAPS` gained TWO latent-state carry bits** (`carried_across_replica_blocks`,
+  `captured_in_snapshot`) feeding `pub fn replica_uncarried_owner` / `resume_uncarried_owner`.  **A new
+  owner must now declare both** — that is the one new obligation for anyone adding a substitution owner.
+  Carrying `--sample-raser-persite` / `--sample-tkfdp` / `--summed-out-msa` state across a block/resume
+  boundary (so the refusals can be lifted) is DEFERRED-BY-NAME; `MoveChainOut` already produces the values
+  (`final_site_nu`, `final_tkfdp_*`, `final_ancestral`), only the `Snapshot`/`RungCarry`/`resume_*` plumbing
+  is missing.  NB `run_fp` (the run-identity fingerprint) also omits those three flags.
+- **⑨ `recompute_cur_ll_folded`/`_owner` collapsed to one `recompute_cur_ll`** — if a future increment adds
+  a resume restore for a new owner, there is no longer a folded-vs-owner call-site choice to get wrong.
+- **★ A pre-existing cross-test race on the process-global `ExecMode` was found and fixed** (the
+  `EXEC_MODE_TEST_LOCK` comment-discipline had drifted; `ExecModeGuard` makes it RAII).  Relevant to the
+  INC-O3 numerics-reordering work, which will add more mode-sensitive tests.
+
 ## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
 - **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`
   together but the trait prior may not be folded into the accept/weight-prior ⇒ a potential SILENT mis-score.
