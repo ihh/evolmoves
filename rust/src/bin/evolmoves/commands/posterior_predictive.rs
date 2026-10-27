@@ -19,6 +19,10 @@ pub(crate) fn run(cmd: Cmd) {
             exit(1);
         }
     }
+    // A C-mixture PROFILE-MIXTURE `-m` is refused BY NAME (sibling of the `mcmc` guard): the forward
+    // simulator draws from this dense (Q, π, λ, μ, r), and the per-class (Q_c, π_c) seam is unported.
+    // Previously this fell through to `missing 'subrate'/'submat'` — a misdiagnosis.
+    refuse_profile_mixture_dense_only(&model, "-m", "posterior-predictive");
     // Model (dense TKF92 + substitution JSON) → (alphabet, Q row-major, π, λ, μ, r).
     let model_text = fs::read_to_string(&model)
         .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });

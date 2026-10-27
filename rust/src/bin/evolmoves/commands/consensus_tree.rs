@@ -9,7 +9,7 @@ use crate::*;
 pub(crate) fn run(cmd: Cmd) {
     let Cmd::ConsensusTree { input, model, output, quiet } = cmd else { unreachable!() };
     use evolmoves::analysis::consensus::{max_clade_credibility, render_tree_annotator_nexus, MccSample};
-    use evolmoves::io::load_model_dense_json;
+
     use evolmoves::io::newick::{parse_newick, strip_newick_metadata};
     use evolmoves::tree::parse_branch;
     // Existence checks — input FIRST, then model (TS order + messages).
@@ -22,9 +22,13 @@ pub(crate) fn run(cmd: Cmd) {
         exit(1);
     }
     // TS loads the model (for its alphabet); MCC itself is tree-only, so we validate + discard.
+    // ★ Via `model_file_alphabet`, NOT `load_model_dense_json` directly: a C-mixture PROFILE-MIXTURE file
+    // keeps `subrate`/`rootprob` PER CLASS, so the dense loader bailed on a "missing 'subrate'/'submat'"
+    // that is not actually missing — narrowing a configuration TS runs (its `loadModel` branches to
+    // `blockyRateMatrixFromJSON`).  This consumer never touches the generator, so the alphabet is enough.
     let model_text = fs::read_to_string(&model)
         .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
-    let _ = load_model_dense_json(&model_text)
+    let _ = model_file_alphabet(&model, &model_text)
         .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
     // Posterior trace → per-record MccSample (tree Newick-parse order + branch lengths + names).
     let trace_text = fs::read_to_string(&input)

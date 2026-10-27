@@ -19,6 +19,10 @@ pub(crate) fn run(cmd: Cmd) {
         eprintln!("Error: Model file not found: {model}");
         exit(1);
     }
+    // A C-mixture PROFILE-MIXTURE `-m` is refused BY NAME (sibling of the `mcmc` guard): the calibration
+    // fixtures run real chains off this dense (Q, π, λ, μ, r), and the per-class (Q_c, π_c) seam is
+    // unported.  Previously this fell through to `missing 'subrate'/'submat'` — a misdiagnosis.
+    refuse_profile_mixture_dense_only(&model, "-m", "calibrate-weights");
     let model_text = fs::read_to_string(&model)
         .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
     let (alphabet, q_flat, pi, lambda, mu, r) = load_model_dense_json(&model_text)

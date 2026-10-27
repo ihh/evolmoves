@@ -10,7 +10,7 @@ pub(crate) fn run(cmd: Cmd) {
     let Cmd::ConsensusAlignment { input, model, output, objective, method, gap_factor, match_prob_threshold, quiet } = cmd else { unreachable!() };
     use evolmoves::analysis::consensus_alignment::{decode_mea, fsa_consensus_from_trace, render_baliphy_map, Column};
     use evolmoves::engine::build_msa_columns;
-    use evolmoves::io::{load_model_dense_json, parse_stockholm_min, parse_tree_and_msa};
+    use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa};
     use evolmoves::tree::Node;
     use rustc_hash::FxHashMap;
     // Existence checks — input FIRST, then model (TS order + messages).
@@ -24,7 +24,11 @@ pub(crate) fn run(cmd: Cmd) {
     }
     let model_text = fs::read_to_string(&model)
         .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
-    let (alphabet, _q, _pi, _l, _m, _r) = load_model_dense_json(&model_text)
+    // ★ ALPHABET-ONLY consumer (the generator is discarded), so route through `model_file_alphabet`: a
+    // C-mixture PROFILE-MIXTURE file keeps `subrate`/`rootprob` per class and the dense loader rejected it
+    // for a top-level `subrate` that is per-class rather than missing — narrowing a configuration the TS
+    // CLI runs (`loadModel` → `blockyRateMatrixFromJSON`).  Single-class files are unchanged.
+    let alphabet = model_file_alphabet(&model, &model_text)
         .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
     let trace_text = fs::read_to_string(&input)
         .unwrap_or_else(|e| { eprintln!("Error: read input {input}: {e}"); exit(1) });

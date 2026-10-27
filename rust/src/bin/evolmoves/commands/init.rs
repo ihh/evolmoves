@@ -34,6 +34,12 @@ pub(crate) fn run(cmd: Cmd) {
             exit(1);
         }
     }
+    // A C-mixture PROFILE-MIXTURE `-m` is refused BY NAME: the FSA pipeline below consumes the dense
+    // (Q, π, λ, μ, r), and the per-class (Q_c, π_c) generator seam is unported (the "mixture
+    // getRepresentativeDense" deferral noted just below).  Without this the file fell through to
+    // `load_model_dense_json`'s `missing 'subrate'/'submat'` — a MISDIAGNOSIS (the keys are per-class,
+    // not missing) for a configuration the TS CLI actually runs.
+    refuse_profile_mixture_dense_only(&model, "-m", "init");
     let model_text = fs::read_to_string(&model)
         .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
     let (alphabet, q_flat, pi, lambda, mu, r) = load_model_dense_json(&model_text)

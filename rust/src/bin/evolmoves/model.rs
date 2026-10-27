@@ -450,6 +450,49 @@ pub(crate) fn require_profile_mixture_owner(model: &str, mixture_owner_active: b
     }
 }
 
+/// The SIBLING of [`require_profile_mixture_owner`] for the analytics subcommands that resolve a `-m`
+/// model through `load_model_dense_json` rather than `model_spec`: `init`, `calibrate-weights`,
+/// `posterior-predictive`.  Those three CONSUME the dense `(Q, π, λ, μ, r)` (FSA distances / the
+/// calibration fixtures' chains / the forward simulator), so a profile mixture would have to become a
+/// real block-diagonal generator — the same seam `require_profile_mixture_owner` is blocked on.
+///
+/// ★ WHY THIS EXISTS even though all three already exited 1.  A profile-mixture file carries its
+/// `subrate`/`rootprob` PER CLASS inside `mixture[]`, with none at the top level, so
+/// `load_model_dense_json` happened to bail with `loadModel: model JSON missing 'subrate'/'submat'`.
+/// That is a MISDIAGNOSIS — the keys are not missing, they are per-class — and it reads as a malformed
+/// file rather than an unported configuration.  The TS CLI SUCCEEDS on all three (`loadModel` branches
+/// to `blockyRateMatrixFromJSON` for a `mixture` file), so this is a native NARROWING, and per the
+/// refuse-by-name rule it must say so in the same wording as its sibling.  (The alphabet-only consumers
+/// — `consensus-tree`, `consensus-alignment` — need no refusal: they are FIXED to match TS instead, via
+/// [`model_file_alphabet`].)
+pub(crate) fn refuse_profile_mixture_dense_only(model: &str, what: &str, subcommand: &str) {
+    if is_profile_mixture_model(model) {
+        die(format!(
+            "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array), which requires a \
+             profile-mixture substitution factor; `{subcommand}` consumes a SINGLE dense (Q, pi, lambda, \
+             mu, r) and the native port has no block-diagonal path there — the per-class (Q_c, pi_c) \
+             generator seam is not ported (the same gap as the --sample-cmixture known divergence). Pass a \
+             dense single-class model .json instead. Deferred-by-name."
+        ));
+    }
+}
+
+/// A model FILE's ALPHABET, for the consumers that need ONLY the alphabet and never the generator:
+/// `consensus-alignment` (tokenize + render the trace rows) and `consensus-tree` (TS loads the model for
+/// its alphabet; MCC itself is tree-only).
+///
+/// A profile-mixture file keeps its `subrate`/`rootprob` per class, so `load_model_dense_json` rejects it
+/// for a missing top-level `subrate` — but its `alphabet` field is right there, and TS's `loadModel`
+/// accepts the file (→ `blockyRateMatrixFromJSON`), so both subcommands SUCCEED on TS.  Routing the two
+/// alphabet-only consumers through here closes that narrowing without touching the generator seam.
+pub(crate) fn model_file_alphabet(path: &str, text: &str) -> Result<Vec<String>, String> {
+    if is_profile_mixture_model(path) {
+        Ok(load_cmixture_model_file(path)?.alphabet)
+    } else {
+        evolmoves::io::load_model_dense_json(text).map(|(alphabet, ..)| alphabet)
+    }
+}
+
 /// Load a codon model JSON (`{alphabet:[61], rootprob:{codon→f64}, ...}`, e.g. ECMrest) → (alphabet,
 /// placeholder-Q, equilibrium freqs).  The alphabet must be the 61 sense codons in STANDARD_CODON_ORDER
 /// (the native GY94 scope — a reordering codon model would need the freqs re-indexed); the returned Q is a
