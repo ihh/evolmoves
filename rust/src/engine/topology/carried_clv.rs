@@ -268,7 +268,7 @@ mod overlay_guard_tests {
             ],
         };
         let base = Rc::new(History::from_data(&d));
-        let scorer = CarriedClvScorer::new(base, 4, 0, &q, &pi, MixtureCfg::trivial(), &ObsTable::default())
+        let scorer = CarriedClvScorer::new(base, 4, 0, SubSpace::new(&q, &pi, MixtureCfg::trivial(), &ObsTable::default()))
             .expect("degree-3 j ⇒ scorer builds");
         (scorer, 2, 5, 0.25) // (l,n)=(2,5), l_em = 0.5·bl(2,5) = 0.25
     }
@@ -580,7 +580,13 @@ impl CarriedClvScorer {
         k.sort_unstable();
         k
     }
-    pub(crate) fn new(base_rc: Rc<History>, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Option<CarriedClvScorer> {
+    /// ★ B3 step 2 — takes a [`SubSpace`], not a loose `(q, pi, mix, table)`.  This scorer serves BOTH
+    /// roles (the SELECTION logits over the proposal space, and the reattach WEIGHT's `logLHPrime` fast
+    /// path over the target space), so it is deliberately role-AGNOSTIC: the caller unwraps the role it
+    /// means (`spaces.proposal().sub()` / `spaces.target().sub()`) out loud.  What it can no longer be
+    /// handed is a generator paired with a table that does not address its augmented space.
+    pub(crate) fn new(base_rc: Rc<History>, j: Node, x: Node, space: SubSpace) -> Option<CarriedClvScorer> {
+        let (q, pi, mix, table) = (space.q(), space.pi(), space.mix(), space.table());
         // A1: the caller hands us an `Rc<History>` it already holds (shared across this move's selection +
         // weight scorers); we store that Rc instead of deep-cloning.  `base` is the `&History` the body reads
         // (unchanged — Rc derefs), so every line below is byte-identical to the pre-A1 code.
@@ -1069,7 +1075,7 @@ pub fn engine_carried_clv_score_edge(
     d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
 ) -> f64 {
     let base = History::from_data(d);
-    match CarriedClvScorer::new(Rc::new(base), j, x, q, pi, MixtureCfg::trivial(), &ObsTable::default()) {
+    match CarriedClvScorer::new(Rc::new(base), j, x, SubSpace::new(q, pi, MixtureCfg::trivial(), &ObsTable::default())) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
     }
@@ -1086,7 +1092,7 @@ pub fn engine_carried_clv_score_edge_mix(
 ) -> f64 {
     let base = History::from_data(d);
     let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k, t_sub: 1.0, t_indel: 1.0 };
-    match CarriedClvScorer::new(Rc::new(base), j, x, q, pi, mix, &ObsTable::default()) {
+    match CarriedClvScorer::new(Rc::new(base), j, x, SubSpace::new(q, pi, mix, &ObsTable::default())) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
     }

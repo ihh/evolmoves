@@ -1514,16 +1514,19 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // — the DUAL of the m·A weight table — + the Class-E RASER owner-prior fold).  STILL DEFERRED-BY-NAME:
     // batchReattach + Mode-2 (--time-tree) dated-topology.
     //
-    // ★ B2-a attempted lifting both (Cluster D's `PeelTables` newtype fixed the obs-table pair at the three
-    // `prune_graft_align_forward` sites these movers reach, which the plan believed was the only blocker)
-    // and MEASUREMENT said no: each mover hits a further, independent base-A-vs-m·A confusion — BMTR panics
-    // in the carried-CLV `g`-surrogate scorer ("len is 20 but the index is 20" at A=20), dated panics in the
-    // probspace peel ("len is 140 but the index is 140" = 7·20 = m·A).  So the refusal STAYS and now names
-    // the actual blocker.  NB the vacuity trap: at `--weight-batch-reattach 1` BMTR is proposed once,
-    // rejected, and native==TS byte-identically; only at weight 6 / 40 iters (TS 21 proposed, 6 accepted)
-    // does the native panic.  Surfaced as a graceful die() rather than the engine panic.
-    if sample_raser && (eff_batch_reattach > 0.0 || time_tree) {
-        die("--sample-raser × {batchReattach, Mode-2 (--time-tree) dated-topology} is deferred-by-name in the native engine: beyond the obs-table pair, each hits a base-A-vs-m·A gap in the compound plumbing (batchReattach: the carried-CLV g-surrogate scorer; dated-topology: the probspace peel). RASER × reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align + branch-length + ν/α slides IS supported; zero --weight-batch-reattach (and drop --time-tree) to run them.".into());
+    // ★ batchReattach LIFTED in B3 step 2.  Both of B2-a's panics ("len is 20 but the index is 20" in the
+    // carried-CLV `g`-surrogate; "len is 140 but the index is 140" in the probspace peel) were the SAME
+    // obs-table crossing at the two call sites Cluster D's newtype did not reach — `candidate_logits_for_host`
+    // and `score_dated_edge_exact` still took a loose `(q, pi, mix, &ObsTable)` and were handed the BASE-A
+    // proposal generator with the m·A TARGET table.  Giving both a `ProposalSpace` made that a compile error
+    // and removed both panics (see `engine/move_classes.rs`, the raser `OwnerCaps`, for the measurements).
+    //
+    // RASER × batchReattach is now byte-identical to TS across 9 non-vacuous configs.  Mode-2 dated topology
+    // stays refused: it no longer panics, but native vs TS still differs by ONE ULP in a derived branch
+    // length — a canary for an unported path, not a float floor — so it is refused by name rather than
+    // shipped approximately.
+    if sample_raser && time_tree {
+        die("--sample-raser × Mode-2 (--time-tree) dated-topology is deferred-by-name in the native engine: the obs-table crossing that used to panic here is fixed, but native vs TS still differs by one ULP in a derived branch length, so the pair is withheld rather than shipped approximately. RASER × reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach + align + branch-length + ν/α slides IS supported; drop --time-tree to run them.".into());
     }
     // CO-5 S37 --adapt-weights: build the §X4c adapt_json (AdaptCfg).  Emit the RAW m_i + per-move
     // C_class separately (NOT the pre-multiplied effective weight — the L6 non-associativity landmine:

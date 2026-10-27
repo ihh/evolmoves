@@ -2210,12 +2210,21 @@ impl EngineState {
             gy94: gy94_args,
             caps,
             attach_likelihood,
-            // Cluster D — the ONE place the target/proposal table ROLES are assigned, from the two
-            // residents: `obs_table` is the m·A compound leaf-broadcast CSR for a RASER / site_nu chain
-            // (base-A otherwise), `scorer_table` is ALWAYS the base-A table the align/realign PROPOSAL
-            // peels against.  Every move now receives the pair as one typed value, so no downstream call
-            // can silently put the m·A table in the proposal slot.
-            tables: PeelTables::new(obs_table, scorer_table),
+            // ★ B3 step 2 — the ONE place the target/proposal peel SPACES are assembled, each binding a
+            // generator to the observation table that addresses ITS augmented space.  The TARGET space is
+            // the resident generator (`q`/`pi` — the m·A compound for a RASER / site_nu chain) with
+            // `obs_table` (the m·A leaf-broadcast CSR there, base-A otherwise); the PROPOSAL space is the
+            // base generator (`scorer_q`/`scorer_pi`) with the base-A `scorer_table` the align/realign and
+            // attachment proposals peel against.  Cluster D assigned the two TABLE roles here; folding the
+            // generator in means a downstream call cannot take a correctly-roled table and re-pair it with
+            // the wrong `q`/`pi` — which is exactly what the three fixed crossings did.
+            //
+            // `SubSpace::new` checks each pairing (`aug == mix.peel_blocks() · pi.len()`) at this one site,
+            // so a mis-assembly is reported HERE rather than several frames into a peel.
+            spaces: PeelSpaces::new(
+                SubSpace::new(q, pi, sub_snap.mix, obs_table),
+                SubSpace::new(scorer_q, scorer_pi, sub_snap.mix, scorer_table),
+            ),
             indel_factor: &indel_factor,
             band_width,
             param_prior_const,

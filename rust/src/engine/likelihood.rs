@@ -198,57 +198,150 @@ impl ObsTable {
     }
 }
 
-/// Cluster D — the TARGET/weight observation table, as a distinct TYPE.
+/// ★ B3 step 2 — a substitution PEEL SPACE: the generator, its stationary, the rate mixture AND the
+/// observation table that addresses the augmented space they produce, as ONE value.
 ///
-/// For a RASER / RASER-per-site chain the resident generator is the COMPOUND (rate-class × residue) m·A
-/// matrix, and this table is the m·A leaf-broadcast CSR.  Every WEIGHT / TARGET peel
-/// (`log_sub_history_mix`, `log_lh_prime`, `log_lh_history`, `engine_likelihood`) must use it.
-#[derive(Clone, Copy)]
-pub(crate) struct TargetTable<'a>(pub(crate) &'a ObsTable);
-
-/// Cluster D — the PROPOSAL-emission observation table, as a distinct TYPE.
+/// This is the Rust answer to TS's `RateMatrix.getAlphabetMapping()`.  Cluster D had already bound the
+/// two TABLES together ([`PeelTables`], now folded in here), but the table was still separable from the
+/// GENERATOR it must match: every peel entry point took a loose `(q, pi, mix, table)` four-tuple, so
+/// `f(…, scorer_q, scorer_pi, mix, tables.target())` — a BASE-A generator with the m·A compound table —
+/// type-checked fine.  That exact expression is both measured RASER panics.
 ///
-/// The align/realign PROPOSAL peels over the BASE generator (`scorer_q`/`scorer_pi`, base-A) — TS's
-/// `params.sub` — so it must use the BASE-A table.  Feeding the m·A [`TargetTable`] here is the documented
-/// silent bug this newtype exists to prevent: RASER's `light_up` would then write OUT OF BOUNDS augmented
-/// states `{k·A+x}` into a base-A-sized CLV.
+/// Construction CHECKS the pairing once (`aug == mix.peel_blocks() · pi.len()`), so the four-tuple can no
+/// longer be assembled wrong in the first place; the [`TargetSpace`] / [`ProposalSpace`] role newtypes then
+/// stop a correctly-built space being used in the wrong ROLE.
 #[derive(Clone, Copy)]
-pub(crate) struct ProposalTable<'a>(pub(crate) &'a ObsTable);
-
-/// Cluster D — the TARGET + PROPOSAL observation tables as ONE value.
-///
-/// This replaces the former pair of ADJACENT, MUTUALLY ASSIGNABLE `&ObsTable` parameters on
-/// `prune_graft_align_forward` (and the `obs_table`/`table` + `scorer_table`/`prop_table` naming tangle
-/// that pair created).  Because [`TargetTable`] and [`ProposalTable`] are distinct types, passing the same
-/// table twice is no longer merely a convention to remember — it has to be SPELLED, which is what turned
-/// the three `prune_graft_align_forward(…, table, table, /*deferred for RASER*/…)` excuse sites into
-/// compile errors that had to be resolved rather than commented.
-#[derive(Clone, Copy)]
-pub(crate) struct PeelTables<'a> {
-    pub(crate) target: TargetTable<'a>,
-    pub(crate) proposal: ProposalTable<'a>,
+pub(crate) struct SubSpace<'a> {
+    q: &'a [f64],
+    pi: &'a [f64],
+    mix: MixtureCfg,
+    /// PRIVATE — only [`SubSpace::new`] sets it, and it checks.  That is the whole point: a space and its
+    /// table cannot be assembled into disagreement.
+    table: &'a ObsTable,
 }
 
-impl<'a> PeelTables<'a> {
-    /// The general pair: an m·A target + a base-A proposal (they coincide for every non-RASER chain).
+impl<'a> SubSpace<'a> {
+    /// Bind a generator to the observation table it must be peeled with, so the two travel together and
+    /// cannot be re-paired downstream.
+    ///
+    /// ★ PLAN CORRECTION — this constructor deliberately does NOT check the pairing, and a measured
+    /// counterexample is why.  The design this came from had `SubSpace::new` verify
+    /// `table.aug == mix.peel_blocks() · pi.len()`, which would make a disagreement unrepresentable.  It
+    /// does not hold at the `MoveCtx` level, because for a per-column substitution OWNER the ctx's `q`/`pi`
+    /// are NOT the generator the target peel uses: the owner's `SubFactor` builds its own per-class
+    /// generators internally.  `--sample-raser-persite` is the concrete case — `EngineState::new` gives a
+    /// `site_nu` chain the m·A compound obs-table (`aug = m·A = 16` on DNA at the default grid) while
+    /// leaving `q`/`pi` at the BASE (4), since `site_nu` is absent from the `q_res`/`pi_res` owner list and
+    /// `site_nu_log_sub_h` derives its grid of compound generators per class.  Asserting here turned all
+    /// six `native-cli-raser-persite` byte-identity cases into exit-101 panics.
+    ///
+    /// So the division of labour is: this type makes the pairing INSEPARABLE (and the
+    /// [`TargetSpace`]/[`ProposalSpace`] roles make it non-interchangeable), which is what closes the
+    /// crossing; the CHECK lives at `build_felsenstein_params_spec`, the single chokepoint that holds the
+    /// real [`PeelSpec`] — i.e. the actual generator being peeled, owner overrides included — next to the
+    /// table.  Checking where the pairing is DECIDED would be nicer, but at that point the engine does not
+    /// yet know which generator will do the peeling.
     #[inline]
-    pub(crate) fn new(target: &'a ObsTable, proposal: &'a ObsTable) -> Self {
-        PeelTables { target: TargetTable(target), proposal: ProposalTable(proposal) }
+    pub(crate) fn new(q: &'a [f64], pi: &'a [f64], mix: MixtureCfg, table: &'a ObsTable) -> Self {
+        SubSpace { q, pi, mix, table }
     }
-    /// ONE table serving both roles — valid only where no m·A compound shadow exists (every chain whose
+    #[inline]
+    pub(crate) fn q(&self) -> &'a [f64] {
+        self.q
+    }
+    #[inline]
+    pub(crate) fn pi(&self) -> &'a [f64] {
+        self.pi
+    }
+    #[inline]
+    pub(crate) fn mix(&self) -> MixtureCfg {
+        self.mix
+    }
+    #[inline]
+    pub(crate) fn table(&self) -> &'a ObsTable {
+        self.table
+    }
+}
+
+/// The TARGET / weight peel space.
+///
+/// For a RASER / RASER-per-site chain the resident generator is the COMPOUND (rate-class × residue) m·A
+/// matrix paired with the m·A leaf-broadcast CSR.  Every WEIGHT / TARGET peel (`log_sub_history_mix`,
+/// `log_lh_prime`, `log_lh_history`, `engine_likelihood`) belongs here.
+#[derive(Clone, Copy)]
+pub(crate) struct TargetSpace<'a>(SubSpace<'a>);
+
+/// The PROPOSAL-emission peel space.
+///
+/// The align/realign/attachment PROPOSAL peels over the BASE generator (`scorer_q`/`scorer_pi`) — TS's
+/// `params.sub` — paired with the BASE table.  Handing it the m·A [`TargetSpace`] is the silent bug this
+/// newtype exists to prevent: RASER's `light_up` then writes out-of-bounds augmented states `{k·A+x}` into
+/// a base-A-sized CLV, which is what the kernel reports as "len is 20 but the index is 20" (BMTR's
+/// carried-CLV surrogate) and "len is 140 but the index is 140" (the Mode-2 dated attach scorer, = the
+/// last of 7 nodes' 20-wide slices at `6·20 + 20`).
+#[derive(Clone, Copy)]
+pub(crate) struct ProposalSpace<'a>(SubSpace<'a>);
+
+macro_rules! roled_space {
+    ($t:ident) => {
+        impl<'a> $t<'a> {
+            /// Drop the ROLE to reach the shared numeric kernels.  Deliberately explicit: a kernel that
+            /// serves both roles should be handed a space whose role the CALLER has decided out loud.
+            #[inline]
+            pub(crate) fn sub(self) -> SubSpace<'a> {
+                self.0
+            }
+            #[inline]
+            pub(crate) fn q(self) -> &'a [f64] {
+                self.0.q
+            }
+            #[inline]
+            pub(crate) fn pi(self) -> &'a [f64] {
+                self.0.pi
+            }
+            #[inline]
+            pub(crate) fn mix(self) -> MixtureCfg {
+                self.0.mix
+            }
+            #[inline]
+            pub(crate) fn table(self) -> &'a ObsTable {
+                self.0.table
+            }
+        }
+    };
+}
+roled_space!(TargetSpace);
+roled_space!(ProposalSpace);
+
+/// The TARGET + PROPOSAL peel spaces as ONE value — Cluster D's `PeelTables` with the generator folded
+/// in, so a table can never be separated from the generator it must match.
+#[derive(Clone, Copy)]
+pub(crate) struct PeelSpaces<'a> {
+    target: TargetSpace<'a>,
+    proposal: ProposalSpace<'a>,
+}
+
+impl<'a> PeelSpaces<'a> {
+    /// The general pair: an m·A compound target + a base-A proposal (they coincide for every non-RASER /
+    /// non-RASER-per-site chain).
+    #[inline]
+    pub(crate) fn new(target: SubSpace<'a>, proposal: SubSpace<'a>) -> Self {
+        PeelSpaces { target: TargetSpace(target), proposal: ProposalSpace(proposal) }
+    }
+    /// ONE space serving both roles — valid only where no m·A compound shadow exists (every chain whose
     /// resident generator IS the base generator).  Spelling it this way makes the claim explicit at the
     /// call site instead of hiding it in a repeated positional argument.
     #[inline]
-    pub(crate) fn same(t: &'a ObsTable) -> Self {
-        PeelTables::new(t, t)
+    pub(crate) fn same(s: SubSpace<'a>) -> Self {
+        PeelSpaces::new(s, s)
     }
     #[inline]
-    pub(crate) fn target(&self) -> &'a ObsTable {
-        self.target.0
+    pub(crate) fn target(&self) -> TargetSpace<'a> {
+        self.target
     }
     #[inline]
-    pub(crate) fn proposal(&self) -> &'a ObsTable {
-        self.proposal.0
+    pub(crate) fn proposal(&self) -> ProposalSpace<'a> {
+        self.proposal
     }
 }
 

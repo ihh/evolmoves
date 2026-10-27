@@ -237,12 +237,16 @@ pub(crate) fn candidate_logit(scorer: &Option<CarriedClvScorer>, c: &OrientedCan
 /// now fixed (`?? -Infinity`), so `score_edge == exact` to the log-vs-prob floor on degenerate hosts
 /// too (guard-audit P3), exactly as on non-degenerate hosts.  Both tiers run the same fast peel ⇒
 /// byte-identical.
+///
+/// ★ B3 step 2 — takes a [`ProposalSpace`], not a loose `(q, pi, mix, table)`.  This is the SELECTION
+/// scorer: it peels over the PROPOSAL generator, so handing it the TARGET space (RASER's m·A compound
+/// table against the base-A `scorer_q`) is now a compile error.  That mis-wire is BMTR's measured
+/// `carried_clv.rs` "len is 20 but the index is 20" panic.
 pub(crate) fn candidate_logits_for_host(
-    host: &Rc<History>, j: Node, x: Node, cands: &[OrientedCandidate], beta: f64,
-    q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    host: &Rc<History>, j: Node, x: Node, cands: &[OrientedCandidate], beta: f64, space: ProposalSpace,
 ) -> Vec<f64> {
     // A1: hand the scorer a cheap Rc bump of the caller's shared history (no per-call deep clone).
-    let scorer = CarriedClvScorer::new(Rc::clone(host), j, x, q, pi, mix, table);
+    let scorer = CarriedClvScorer::new(Rc::clone(host), j, x, space.sub());
     cands.iter().map(|c| candidate_logit(&scorer, c, beta)).collect()
 }
 
@@ -254,7 +258,7 @@ pub(crate) fn candidate_logits_for_host(
 /// `attach_log_hr_likelihood` can reuse them (the forward log q is over this SAME (history,j,x)) instead of
 /// rebuilding a 2nd `CarriedClvScorer` + re-running the ~O(C·N·A²) up-down sweep. Byte-identical reuse.
 pub(crate) fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
-    rng: &mut R, history: &Rc<History>, beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    rng: &mut R, history: &Rc<History>, beta: f64, space: ProposalSpace,
 ) -> Option<(AttachmentPoint, Vec<OrientedCandidate>, Vec<f64>)> {
     let nodes = get_tree_nodes(&history.tree);
     let mut internal_nodes: Vec<Node> =
@@ -274,7 +278,7 @@ pub(crate) fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
     if candidates.is_empty() {
         return None;
     }
-    let log_ws: Vec<f64> = candidate_logits_for_host(history, j, x, &candidates, beta, q, pi, mix, table);
+    let log_ws: Vec<f64> = candidate_logits_for_host(history, j, x, &candidates, beta, space);
     let idx = pick_proportional_log(rng, &log_ws);
     if idx < 0 {
         return None; // no scorable candidate
@@ -292,7 +296,7 @@ pub(crate) fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attach_log_hr_likelihood(
     history: &Rc<History>, h_prime: &Rc<History>, i: Node, j: Node, x: Node, k: Node, l: Node, n: Node,
-    beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    beta: f64, space: ProposalSpace,
     // INC-O3b-perf (Lever D): the forward (candidate set, logits) the selection already computed on this
     // identical (history,j,x).  `Some` ⇒ reuse (byte-identical to recomputing — the logits are a pure fn of
     // (history,j,x) + the candidate enumeration, which is deterministic); `None` ⇒ recompute (the only
@@ -308,7 +312,7 @@ pub(crate) fn attach_log_hr_likelihood(
             let mut neigh_f = neighbours_of(j, &history.tree);
             neigh_f.sort_unstable();
             fc_owned = enumerate_attachment_candidates(&history.tree, j, x, &neigh_f);
-            fl_owned = candidate_logits_for_host(history, j, x, &fc_owned, beta, q, pi, mix, table);
+            fl_owned = candidate_logits_for_host(history, j, x, &fc_owned, beta, space);
             (fc_owned.as_slice(), fl_owned.as_slice())
         }
     };
@@ -322,7 +326,7 @@ pub(crate) fn attach_log_hr_likelihood(
     let mut neigh_r = neighbours_of(m, &h_prime.tree);
     neigh_r.sort_unstable();
     let rev_cands = enumerate_attachment_candidates(&h_prime.tree, m, x, &neigh_r);
-    let rev_ls: Vec<f64> = candidate_logits_for_host(h_prime, m, x, &rev_cands, beta, q, pi, mix, table);
+    let rev_ls: Vec<f64> = candidate_logits_for_host(h_prime, m, x, &rev_cands, beta, space);
     let ik_key = make_branch_key(i, k);
     let rev_idx = match rev_cands.iter().position(|c| c.target_branch == ik_key) {
         Some(ix) => ix,

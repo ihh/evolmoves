@@ -311,26 +311,33 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
     // RASER (global ν/α) — no column-keyed latent, so align AND the Mode-1 topology movers are wired
     // (CO-2 / T2.6).
     //
-    // batchReattach + Mode-2 dated topology stay DEFERRED-BY-NAME.
+    // ★ batchReattach is now SUPPORTED (B3 step 2).  Mode-2 dated topology stays DEFERRED-BY-NAME.
     //
-    // ★ B2-a ATTEMPTED AND STOPPED, with the real obstruction now identified.  The batch plan held that the
-    // obs-TABLE was "the only missing piece": the three `prune_graft_align_forward(…, table, table,
-    // /*T2.6 scorer_table: deferred for RASER*/…)` sites (BMTR + the two dated directions) passed the m·A
-    // TARGET table into the base-A PROPOSAL slot, so RASER's `light_up` would write out-of-bounds
-    // `{k·A+x}`.  Cluster D's `PeelTables` newtype DID turn those into compile errors, and they are now
-    // resolved properly (each passes the ctx's distinct target/proposal pair) — but flipping these two
-    // flags and measuring shows the table was NOT the only gap.  Each mover hits a FURTHER, INDEPENDENT
-    // base-A-vs-m·A confusion:
-    //   * batchReattach  → PANIC `carried_clv.rs` "len is 20 but the index is 20" (A=20 protein): the
-    //     carried-CLV `g`-surrogate scorer that BMTR's external proposal uses is base-A-sized but indexed
-    //     with an m·A index.  (Non-vacuity matters here: at `--weight-batch-reattach 1` the move was
-    //     proposed ONCE and rejected, and native==TS byte-identically — a vacuous pass.  At weight 6 over
-    //     40 iters, TS proposes 21 / accepts 6 and the native panics.)
-    //   * Mode-2 dated  → PANIC `felsenstein_probspace.rs` "len is 140 but the index is 140" (140 = 7·20 =
-    //     m·A at the default `--raser-classes 7`).
-    // Both are genuine porting work on the m·A compound plumbing, not a declarative-table question, so the
-    // refusals stay and now name the ACTUAL blocker.  (The dated mover's owner-prior fold does already
-    // exist via `param_prior_const`, `engine/timetree/densities.rs` — that part of the plan was right.)
+    // ★ PLAN CORRECTION to B2-a's conclusion.  B2-a flipped both flags, hit a panic in each, and recorded
+    // them as "FURTHER, INDEPENDENT base-A-vs-m·A confusion … not a declarative-table question".  BOTH
+    // panics were in fact the SAME obs-table crossing, at two call sites Cluster D's `PeelTables` newtype
+    // did not reach — `candidate_logits_for_host` (BMTR's carried-CLV `g`-surrogate) and
+    // `score_dated_edge_exact` (the dated attach scorer) still took a LOOSE `(q, pi, mix, &ObsTable)`
+    // four-tuple, and both were called as `(…, scorer_q, scorer_pi, sub.mix, tables.target())`: the BASE-A
+    // proposal generator paired with the m·A TARGET table.  B2-a fixed the pair only where it had a type
+    // (`prune_graft_align_forward`), so the two loose sites survived and looked independent.  The arithmetic
+    // confirms the identification: "len is 20 but the index is 20" is a `block_a = scorer_pi.len() = 20`
+    // scorer lit at state 20 by the m·A table, and "len is 140 but the index is 140" is `6·20 + 20` — the
+    // last of 7 nodes' 20-wide CLV slices, NOT m·A at 7 classes.
+    //
+    // B3 step 2 gave those two fns a [`ProposalSpace`] (so the crossing is a compile error) and both panics
+    // are gone.  MEASURED after the fix, native vs the TS CLI:
+    //   * batchReattach → BYTE-IDENTICAL across 9 configs (protein-6 + DNA-4 × seeds 3/7/42 × realign /
+    //     `--bmtr-no-realign` / subsampled `--bmtr-candidates 2` / `--bmtr-external uniform` × m = 2/3/7),
+    //     every one NON-VACUOUS (BMTR 1-5 accepts of 6-9 proposals, 1-5 topology changes).  LIFTED, gated by
+    //     `native-cli-raser-bmtr.test.ts`.
+    //   * Mode-2 dated → no longer panics, but native vs TS still differs by ONE ULP in a single derived
+    //     branch length (seed 11, 200 iters, `--weight-timevalid-slide-mtm 4`, `--calibrate`-free DNA-4:
+    //     `D:0.1815746031127476` vs `…753`; the dated MTM fires 9/33 with 2 topology changes, so the gate
+    //     would be non-vacuous).  Per the canary rule that is an unported path, not a float floor, so the
+    //     `dated` refusal STAYS and now names that residual instead of the fixed panic.  Candidate cause to
+    //     check first: the same class as the fixed Mode-2 "rejected slide RE-DERIVES branch_length 1 ULP off
+    //     the align-left cache" (TS keeps it verbatim), here on the RASER path.
     OwnerCaps {
         tag: "raser",
         flag: "--sample-raser",
@@ -344,7 +351,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
             reattach_mtm: true,
             nni: true,
             nnia: true,
-            batch_reattach: false,
+            batch_reattach: true,
             dated: false,
         },
         needs_trivial_mix: true,
@@ -833,10 +840,11 @@ mod tests {
             ("branch-site-omega", [false, false, false], [false, false, false, false, false, false, false, false, false]),
             ("branch-omega", [true, true, true], [false, false, false, false, false, false, false, false, false]),
             ("site-omega", [false, false, false], [false, false, false, false, false, false, false, false, false]),
-            // B2-a: batchReattach + dated stay `false` — the PeelTables newtype fixed the obs-table
-            // pair at the three prune_graft_align_forward sites, but MEASUREMENT found a further m·A gap
-            // in each mover (carried-CLV scorer / probspace peel).  See the row's comment.
-            ("raser", [true, true, true], [true, true, true, true, true, true, true, false, false]),
+            // ★ B3 step 2: `bmtr` flipped to `true` (both of B2-a's panics were the SAME obs-table
+            // crossing, at the two call sites that still took a loose four-tuple — see the row's comment).
+            // `dated` stays `false`: no panic any more, but a surviving one-ULP derived-branch-length
+            // residual vs TS, refused by name rather than shipped approximately.
+            ("raser", [true, true, true], [true, true, true, true, true, true, true, true, false]),
             // mutsel: `slide_node`/`slide_node_align` are `true` by a DELIBERATE Cluster-I flip (the
             // "codon-model slideNode defect" was retracted and both movers gated byte-identical) — the one
             // row whose expectation is NOT the pre-Cluster-B predicate.  Everything else is verbatim.

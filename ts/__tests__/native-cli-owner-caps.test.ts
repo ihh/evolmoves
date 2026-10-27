@@ -218,18 +218,35 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) &
   });
 
   /**
-   * B2-a — the two RASER refusals were ATTEMPTED and kept.  The obs-table pair was NOT the only blocker:
-   * each mover hits a further base-A-vs-m·A gap (BMTR → the carried-CLV g-surrogate scorer; dated → the
-   * probspace peel).  Pin the refusal MESSAGE so that when the m·A plumbing is ported this test is the
-   * thing that has to be updated — and so the message keeps naming the real blocker.
+   * ★ B3 step 2 — RASER × batchReattach is LIFTED (it used to be refused here), and the reason corrects
+   * B2-a's conclusion: both of its panics were the SAME obs-table crossing at the two call sites Cluster D's
+   * newtype did not reach (`candidate_logits_for_host` / `score_dated_edge_exact` still took a loose
+   * `(q, pi, mix, &ObsTable)` and were handed the base-A proposal generator with the m·A target table), not
+   * a "further, independent" m·A plumbing gap.  Byte-identity + non-vacuity live in
+   * `native-cli-raser-bmtr.test.ts`; here we only pin that it RUNS, so a regression of the lift is loud.
    */
-  test('--sample-raser × batchReattach: refusal names the carried-CLV / probspace m·A blocker', () => {
+  test('--sample-raser × batchReattach now RUNS (B3 step 2 lifted the refusal)', () => {
     const r = runNative(['--input', protIn, '-m', LG, '--seed', '7', '--iterations', '40',
       '--sample-raser', '--weight-batch-reattach', '6', '-o', path.join(dir, 'raser-bmtr.sto')]);
+    if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[raser bmtr]', r.stderr); }
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toContain('panicked at');
+  });
+
+  /**
+   * The SURVIVING half of the pair: Mode-2 dated topology.  It no longer panics either, but native vs TS
+   * still differs by ONE ULP in a derived branch length — a canary for an unported path, not a float floor —
+   * so it is refused BY NAME rather than shipped approximately.  Pinned on the MESSAGE (not the exit code)
+   * so the refusal keeps naming the real, current blocker.
+   */
+  test('--sample-raser × Mode-2 dated topology: refusal names the surviving one-ULP residual', () => {
+    const r = runNative(['--input', protIn, '-m', LG, '--seed', '7', '--iterations', '40',
+      '--sample-raser', '--time-tree', '-o', path.join(dir, 'raser-dated.sto')]);
     expect(r.status).toBe(1);
     expect(r.stderr).not.toContain('panicked at');
-    expect(r.stderr).toContain('base-A-vs-m·A');
-    expect(r.stderr).toContain('carried-CLV g-surrogate scorer');
+    expect(r.stderr).toContain('one ULP in a derived branch length');
+    expect(r.stderr).toContain('batchReattach'); // the lifted half is named as supported
+    expect(r.stderr).toContain('IS supported');
   });
 
   /** RASER × the Mode-1 topology movers IS supported, and is the path the three rewritten

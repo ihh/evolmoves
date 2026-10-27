@@ -355,7 +355,10 @@ pub(crate) fn prune_graft_align_forward(
     // ts/mcmc-runner.ts:3068) but the accept under the override (`reattachTargetConfig`), so for a
     // substitution-OVERRIDE model (GY94) the two Qs DIFFER once ω/κ drift off the base.  For non-override
     // / +I/+Γ chains `scorer_q == q` ⇒ byte-identical.
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg,
+    // ★ B3 step 2 — `q`/`pi`/`scorer_q`/`scorer_pi`/`mix` are GONE as loose parameters; they arrive bound
+    // to the observation table each must be peeled with, inside `spaces` below, and are rebound to the
+    // same local names at the top of the body so every statement is byte-identical.
+    lambda: f64, mu: f64, r_frag: f64, caps: CapCfg,
     // When `Some`, the reattach WEIGHT's substitution term `logLHPrime` is scored via the carried-CLV
     // up-down peel (`score_external_hprime`) — the runner's `useFastLogSub` fast path — instead of the
     // exact full peel; the scorer is built ONCE per (j,x) prune (candidate-invariant) by the caller.
@@ -366,11 +369,12 @@ pub(crate) fn prune_graft_align_forward(
     // `log_split_and_align_prob`) is read from the edge peel of `(l,n)`/`(i,k)` at the split fraction —
     // matching runMCMC's `peelsFor` seam bit-for-bit.  false ⇒ exact `log_history_root_pswm` ⇒ byte-identical.
     use_edge_peel: bool,
-    // Cluster D: ONE `PeelTables` replaces the former two ADJACENT, mutually-assignable `&ObsTable`
-    // parameters (`table` = the m·A TARGET/weight table, `scorer_table` = the base-A PROPOSAL table).
-    // They are rebound to the same local names immediately below, so the body is byte-identical; what
-    // changed is that a caller can no longer pass the target table in the proposal slot by accident.
-    tables: PeelTables,
+    // ★ B3 step 2 — ONE `PeelSpaces` carries BOTH peel descriptions: the TARGET/weight space
+    // (`q`/`pi`/`mix` + the m·A table) and the PROPOSAL space (`scorer_q`/`scorer_pi`/`mix` + the base-A
+    // table).  Cluster D had already fused the two TABLES (`PeelTables`), which stopped them being
+    // swapped; folding the GENERATOR in as well is what stops a table being separated from the generator
+    // it must match in the first place.
+    spaces: PeelSpaces,
     // T2.6 (RASER × topology): the PROPOSAL-emission obs-table — base-A (`scorer_table`), the DUAL of the
     // weight's `table`.  `split_and_align`/`log_split_and_align_prob` peel the realign PROPOSAL over
     // `scorer_q`/`scorer_pi` (base-A for a sub factor-OVERRIDE like RASER/GY94/MutSel), so they MUST read the
@@ -400,9 +404,13 @@ pub(crate) fn prune_graft_align_forward(
     fwd_peel_cache: &mut Option<EdgePeelByContent>,
     rev_peel_cache: &mut Option<EdgePeelByContent>,
 ) -> PgaBreakdown {
-    // Cluster D: rebind the one `PeelTables` to the two local names the body already used, so every
-    // statement below is byte-identical to the pre-newtype version.
-    let (table, scorer_table) = (tables.target(), tables.proposal());
+    // B3 step 2: rebind the one `PeelSpaces` to the local names the body already used, so every statement
+    // below is byte-identical to the pre-fold version.  Both roles share one `mix` (the caller built them
+    // from the same `sub.mix`), so reading it off the target is the same value the loose param carried.
+    let (tsp, psp) = (spaces.target(), spaces.proposal());
+    let (q, pi, mix) = (tsp.q(), tsp.pi(), tsp.mix());
+    let (scorer_q, scorer_pi) = (psp.q(), psp.pi());
+    let (table, scorer_table) = (tsp.table(), psp.table());
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
         Some(&k) => k,
@@ -707,7 +715,8 @@ pub fn engine_prune_graft_align_forward(
     // twins: an empty table means the LEGACY `obs + c*bs` replication, i.e. no IUPAC expansion — see the
     // batch report.)
     let dflt = ObsTable::default();
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, PeelTables::same(&dflt), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
+    let sp = SubSpace::new(q, pi, MixtureCfg::trivial(), &dflt);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, lambda, mu, r_frag, CapCfg::UNCAPPED, None, false, PeelSpaces::same(sp), None, &idf, f64::INFINITY, false, 0, None, bllh, &mut None, &mut None);
     pga_breakdown_json(&bd)
 }
 
