@@ -922,6 +922,7 @@
     "displayName": "GTR",
     "category": "substitution",
     "description": "General time-reversible substitution.",
+    "factorComposition": "folded-composable",
     "flagKey": "gtr",
     "cliFlag": "--gtr",
     "exclusiveGroup": "substitution-factor",
@@ -969,6 +970,7 @@
     "displayName": "Site-class mixture",
     "category": "substitution",
     "description": "Data-informed site-class substitution mixture.",
+    "factorComposition": "folded-exclusive",
     "flagKey": "sampleCmixture",
     "cliFlag": "--sample-cmixture",
     "exclusiveGroup": "substitution-factor",
@@ -1027,6 +1029,7 @@
     "displayName": "Goldman-Yang M0 (Ka/Ks)",
     "category": "substitution",
     "description": "Codon dN/dS (ω) substitution.",
+    "factorComposition": "override-single-class",
     "flagKey": "sampleGyOmega",
     "cliFlag": "--sample-gy-omega",
     "exclusiveGroup": "substitution-factor",
@@ -1074,6 +1077,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 22,
     "doc": "**Goldman–Yang M0** codon model — a single genome-wide dN/dS ratio ω. [Goldman & Yang (1994)](https://pubmed.ncbi.nlm.nih.gov/7968486/).",
     "outputDocs": {
@@ -1084,6 +1090,7 @@
     "name": "codon-site-omega",
     "displayName": "Codon site-ω selection mixture",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).",
     "flagKey": "sampleSiteOmega",
     "cliFlag": "--sample-site-omega",
@@ -1119,6 +1126,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 21,
     "doc": "**Per-site** dN/dS: detect positively-selected sites (FUBAR-style empirical Bayes). [Murrell et al. (2013)](https://pubmed.ncbi.nlm.nih.gov/23420840/).",
     "outputDocs": {
@@ -1130,6 +1140,7 @@
     "name": "raser",
     "displayName": "RASER covarion (heterotachy)",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).",
     "flagKey": "sampleRaser",
     "cliFlag": "--sample-raser",
@@ -1171,6 +1182,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 18,
     "doc": "**Covarion / SSRV** heterotachy — a hidden rate class switches along branches at rate ν. [Tuffley & Steel (1998)](https://pubmed.ncbi.nlm.nih.gov/9401352/); [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
     "outputDocs": {
@@ -1181,6 +1195,7 @@
     "name": "raser-persite",
     "displayName": "RASER per-site rate shifts",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.",
     "flagKey": "sampleRaserPersite",
     "cliFlag": "--sample-raser-persite",
@@ -1211,6 +1226,13 @@
         "defaultWeight": 1
       }
     ],
+    "conflictsWith": [
+      "gamma-rate-mixture",
+      "invariable-sites"
+    ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 17,
     "doc": "**RASER per-site** rate-shift detection + a shift-branch report. [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
     "outputDocs": {
@@ -1224,6 +1246,7 @@
     "name": "branch-omega",
     "displayName": "Branch-site ω (lineage selection)",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).",
     "flagKey": "branchOmega",
     "cliFlag": "--branch-omega",
@@ -1262,6 +1285,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 20,
     "doc": "The PAML **two-ratio branch** model — a foreground clade with its own ω (lineage-specific selection). [Yang & Nielsen (1998)](https://pubmed.ncbi.nlm.nih.gov/9541535/).",
     "outputDocs": {
@@ -1273,6 +1299,7 @@
     "name": "branch-site-omega",
     "displayName": "Branch-site ω (Yang-Nielsen model A)",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).",
     "flagKey": "branchSiteOmega",
     "cliFlag": "--branch-site-omega",
@@ -1326,6 +1353,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 19,
     "doc": "**Branch-site model A** — site×branch positive selection on a foreground clade. [Zhang, Nielsen & Yang (2005)](https://pubmed.ncbi.nlm.nih.gov/16107592/).",
     "outputDocs": {
@@ -1338,6 +1368,7 @@
     "name": "mutsel",
     "displayName": "MutSel (mutation-selection codon model)",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.",
     "flagKey": "sampleMutsel",
     "cliFlag": "--sample-mutsel",
@@ -1390,12 +1421,16 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 0
   },
   {
     "name": "mutsel-sites",
     "displayName": "MutSel-CAT (site-heterogeneous fitness)",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.",
     "flagKey": "sampleMutselSites",
     "cliFlag": "--sample-mutsel-sites",
@@ -1450,6 +1485,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 0
   },
   {
@@ -1457,6 +1495,7 @@
     "displayName": "TKF-DP (Potts model)",
     "category": "substitution",
     "description": "Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).",
+    "factorComposition": "override-single-class",
     "flagKey": "sampleTkfdp",
     "cliFlag": "--sample-tkfdp",
     "exclusiveGroup": "substitution-factor",
@@ -1503,6 +1542,13 @@
         "defaultWeight": 1
       }
     ],
+    "conflictsWith": [
+      "gamma-rate-mixture",
+      "invariable-sites"
+    ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 16,
     "doc": "The EvolMoves **TKF-DP** correlated-substitution model — alignment columns cluster into co-evolving groups (pairwise coupling) over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
     "outputDocs": {
@@ -1514,6 +1560,7 @@
     "displayName": "TKF-DP (dynamic latent field)",
     "category": "substitution",
     "description": "Correlated-substitution model — co-evolving column groups via a latent field, capturing multi-column (not just pairwise) covariation.",
+    "factorComposition": "override-single-class",
     "flagKey": "sampleDynfield",
     "cliFlag": "--sample-dynfield",
     "exclusiveGroup": "substitution-factor",
@@ -1601,6 +1648,13 @@
         "defaultWeight": 0
       }
     ],
+    "conflictsWith": [
+      "gamma-rate-mixture",
+      "invariable-sites"
+    ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 15,
     "doc": "The EvolMoves **TKF-DP dynamic latent field** — an exact polynomial model of column co-evolution (multi-column groups, beyond pairwise) over the TKF92 process.",
     "outputDocs": {
@@ -1611,6 +1665,7 @@
     "name": "partition-rate",
     "displayName": "Partitioned relative rates",
     "category": "substitution",
+    "factorComposition": "override-single-class",
     "description": "Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model, OR (unlinked-gtr) its own full GTR model.",
     "flagKey": "partition",
     "cliFlag": "--partition",
@@ -1667,6 +1722,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 0
   },
   {
@@ -1674,6 +1732,7 @@
     "displayName": "CAT (PhyloBayes DP)",
     "category": "substitution",
     "description": "Dirichlet-process site-profile mixture.",
+    "factorComposition": "override-single-class",
     "flagKey": "sampleCat",
     "cliFlag": "--sample-cat",
     "exclusiveGroup": "substitution-factor",
@@ -1714,6 +1773,9 @@
         "defaultWeight": 1
       }
     ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 23,
     "doc": "**CAT** (PhyloBayes) — a Dirichlet-process mixture of site-specific equilibrium profiles. [Lartillot & Philippe (2004)](https://pubmed.ncbi.nlm.nih.gov/15014145/).",
     "outputDocs": {
@@ -1725,6 +1787,7 @@
     "displayName": "MixDom (mixture of TKF92 domains)",
     "category": "substitution",
     "description": "Domain-wise Phylo-HMM (owns substitution + indel).",
+    "factorComposition": "override-single-class",
     "flagKey": "mixdom",
     "cliFlag": "--mixdom",
     "exclusiveGroup": "substitution-factor",
@@ -1749,6 +1812,9 @@
     ],
     "parameters": [],
     "operators": [],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 14,
     "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",
     "outputDocs": {
@@ -1760,6 +1826,7 @@
     "displayName": "MixDom (sampled)",
     "category": "substitution",
     "description": "MixDom with resampled parameters.",
+    "factorComposition": "override-single-class",
     "variantOf": "mixdom",
     "flagKey": "sampleMixdom",
     "cliFlag": "--sample-mixdom",
@@ -1806,6 +1873,13 @@
         "defaultWeight": 1
       }
     ],
+    "conflictsWith": [
+      "gamma-rate-mixture",
+      "invariable-sites"
+    ],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 13,
     "doc": "Domain-wise phylo-HMM (as *MixDom*) with its per-domain parameters **co-sampled** during MCMC.",
     "outputDocs": {
@@ -1816,6 +1890,7 @@
     "name": "electric-monk",
     "displayName": "Fixed alignment",
     "category": "indel",
+    "factorComposition": "override-single-class",
     "description": "Hold the input alignment fixed and IGNORE the indel part of the likelihood: gaps are treated as missing data and the indel model is switched OFF, so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). The tree and substitution parameters are still sampled; the alignment is not. Composes with any substitution model.",
     "flagKey": "electricMonk",
     "cliFlag": "--electric-monk",
@@ -1846,6 +1921,7 @@
     "name": "summed-out",
     "displayName": "Marginalise indels; sample ancestral sequences",
     "category": "indel",
+    "factorComposition": "override-single-class",
     "description": "Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
     "experimental": true,
     "flagKey": "summedOutMsa",
@@ -1854,6 +1930,9 @@
     "ownsIndel": true,
     "parameters": [],
     "operators": [],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 10,
     "doc": "An **experimental / reference** indel scheme — the alignment (indels) is marginalised out, with ancestral sequences carried as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method."
   },
@@ -1862,6 +1941,7 @@
     "displayName": "MixFrag (TKF92 with geometric mixture on fragment lengths)",
     "category": "indel",
     "description": "Fragment-mixture indel model.",
+    "factorComposition": "override-single-class",
     "flagKey": "mixfrag",
     "cliFlag": "--mixfrag",
     "exclusiveGroup": "indel-factor",
@@ -1871,6 +1951,9 @@
     "sampledParamsLabel": "the fragtype mixture (extension, weights)",
     "parameters": [],
     "operators": [],
+    "disablesMoves": [
+      "sliceBranch"
+    ],
     "priority": 12,
     "doc": "**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments."
   },
@@ -1879,6 +1962,7 @@
     "displayName": "MixFrag (sampled)",
     "category": "indel",
     "description": "MixFrag with resampled parameters.",
+    "factorComposition": "override-single-class",
     "variantOf": "mixfrag",
     "flagKey": "sampleMixfrag",
     "cliFlag": "--sample-mixfrag",
@@ -1912,6 +1996,9 @@
         "name": "indelRSlide",
         "defaultWeight": 1
       }
+    ],
+    "disablesMoves": [
+      "sliceBranch"
     ],
     "priority": 11,
     "doc": "MixFrag with its fragment parameters (extension, fragtype weights) **co-sampled** during MCMC.",

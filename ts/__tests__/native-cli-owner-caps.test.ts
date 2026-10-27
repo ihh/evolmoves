@@ -72,17 +72,39 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) &
     expect(n.stderr).not.toContain('panicked at');
   });
 
-  // (2) The graceful-refusal fix.  TS does NOT zero these moves, so the native must refuse, not zero.
-  test('--sample-mutsel-sites with DEFAULT move weights: clean named refusal, not a panic', () => {
-    const r = runNative(['--input', codonIn, '-m', ECM, '--seed', '42', '--iterations', '20',
-      '--sample-mutsel-sites', '2', '-o', path.join(dir, 'mss.sto')]);
-    expect(r.status).toBe(1);                       // clean die(), not 101
-    expect(r.stderr).not.toContain('panicked at');
-    expect(r.stderr).toContain('--sample-mutsel-sites is FIXED-alignment');
-    expect(r.stderr).toContain('deferred-by-name');
+  // (2) ★ RE-BASELINED by Cluster H, from "clean named refusal" to the SAME byte-identity property as
+  // (1) above — which it can now assert, because the refusal it used to pin was standing in for a TS bug.
+  //
+  // The native used to `die()` here on the explicit premise that "TS has NO disable block for
+  // mutsel-sites, so silently zeroing would make the native produce a trajectory TS CANNOT produce".
+  // That premise WAS the defect: `mutsel-sites` carries a COLUMN-KEYED `site.mutselClass` latent and
+  // declares no `onHistoryProposed` repair hook, so the realign TS was running silently re-seated every
+  // born column to profile 0 — a wrong but FINITE likelihood, exit 0 (reproduced as an accepted
+  // "Subtree realignment 1 / 2 (50.0%)" under a log line claiming "FIXED alignment").
+  //
+  // TS now has the `FIXED_ALIGNMENT_DISABLED_MOVES` block that its structural sibling
+  // `--sample-site-omega` always had, and the native mirrors the zeroing instead of refusing.  So this
+  // owner joins (1)'s shape exactly: DEFAULT move weights, no `--weight-*` overrides, native == TS.
+  test('--sample-mutsel-sites with DEFAULT move weights: native == TS byte-for-byte (was a named refusal)', () => {
+    const flags = (o: string) => ['--input', codonIn, '-m', ECM, '--seed', '42', '--iterations', '20',
+      '--sample-mutsel-sites', '2', '-o', o];
+    const nOut = path.join(dir, 'mss-n.sto');
+    const tOut = path.join(dir, 'mss-t.sto');
+    const n = runNative(flags(nOut));
+    const t = runTS(flags(tOut));
+    if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[mutsel-sites native]', n.stderr); }
+    if (t.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[mutsel-sites TS]', t.stderr); }
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+    expect(n.stderr).not.toContain('panicked at');
+    // ...and BOTH tiers must say they disabled the realigning moves — a silent run here would mean the
+    // column-keyed latent was being re-seated again.
+    expect(n.stderr).toContain('disables the realigning moves');
+    expect(t.stderr).toContain('DISABLED alignment/topology move(s)');
   });
 
-  test('--sample-mutsel-sites with the align/topology moves zeroed: runs (the refusal is scoped to the moves)', () => {
+  test('--sample-mutsel-sites with the align/topology moves zeroed explicitly: still runs', () => {
     const zeroed = ['--weight-branch', '0', '--weight-node', '0', '--weight-align', '0',
       '--weight-spra-pendant-mtm', '0', '--weight-spr', '0', '--weight-spra', '0', '--weight-nni', '0',
       '--weight-nnia', '0', '--weight-slide-node', '0', '--weight-slide-node-align', '0',

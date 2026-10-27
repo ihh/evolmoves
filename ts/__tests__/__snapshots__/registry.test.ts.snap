@@ -1025,6 +1025,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "displayName": "GTR",
       "doc": "**General time-reversible** substitution — the standard nucleotide/amino-acid reversible model. Tavaré (1986); [Lanave et al. (1984)](https://doi.org/10.1007/BF02101990).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "folded-composable",
       "flagKey": "gtr",
       "name": "gtr",
       "operators": [
@@ -1077,6 +1078,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "displayName": "Site-class mixture",
       "doc": "A data-informed **site-class mixture** of reversible substitution matrices.",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "folded-exclusive",
       "flagKey": "sampleCmixture",
       "name": "c-mixture",
       "operators": [
@@ -1136,9 +1138,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Codon dN/dS (ω) substitution.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "Goldman-Yang M0 (Ka/Ks)",
       "doc": "**Goldman–Yang M0** codon model — a single genome-wide dN/dS ratio ω. [Goldman & Yang (1994)](https://pubmed.ncbi.nlm.nih.gov/7968486/).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleGyOmega",
       "name": "goldman-yang",
       "operators": [
@@ -1195,9 +1201,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "Codon site-ω selection mixture",
       "doc": "**Per-site** dN/dS: detect positively-selected sites (FUBAR-style empirical Bayes). [Murrell et al. (2013)](https://pubmed.ncbi.nlm.nih.gov/23420840/).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleSiteOmega",
       "name": "codon-site-omega",
       "operators": [
@@ -1239,9 +1249,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "RASER covarion (heterotachy)",
       "doc": "**Covarion / SSRV** heterotachy — a hidden rate class switches along branches at rate ν. [Tuffley & Steel (1998)](https://pubmed.ncbi.nlm.nih.gov/9401352/); [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleRaser",
       "name": "raser",
       "operators": [
@@ -1286,10 +1300,18 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-raser-persite",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "RASER per-site rate shifts",
       "doc": "**RASER per-site** rate-shift detection + a shift-branch report. [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleRaserPersite",
       "name": "raser-persite",
       "operators": [
@@ -1338,9 +1360,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "Branch-site ω (lineage selection)",
       "doc": "The PAML **two-ratio branch** model — a foreground clade with its own ω (lineage-specific selection). [Yang & Nielsen (1998)](https://pubmed.ncbi.nlm.nih.gov/9541535/).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "branchOmega",
       "name": "branch-omega",
       "operators": [
@@ -1388,9 +1414,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "Branch-site ω (Yang-Nielsen model A)",
       "doc": "**Branch-site model A** — site×branch positive selection on a foreground clade. [Zhang, Nielsen & Yang (2005)](https://pubmed.ncbi.nlm.nih.gov/16107592/).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "branchSiteOmega",
       "name": "branch-site-omega",
       "operators": [
@@ -1454,9 +1484,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "MutSel (mutation-selection codon model)",
       "doc": undefined,
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleMutsel",
       "name": "mutsel",
       "operators": [
@@ -1515,9 +1549,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "MutSel-CAT (site-heterogeneous fitness)",
       "doc": undefined,
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleMutselSites",
       "name": "mutsel-sites",
       "operators": [
@@ -1570,10 +1608,18 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-tkfdp",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "TKF-DP (Potts model)",
       "doc": "The EvolMoves **TKF-DP** correlated-substitution model — alignment columns cluster into co-evolving groups (pairwise coupling) over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleTkfdp",
       "intrinsicSampling": true,
       "name": "tkfdp",
@@ -1628,10 +1674,18 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-dynfield",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Correlated-substitution model — co-evolving column groups via a latent field, capturing multi-column (not just pairwise) covariation.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "TKF-DP (dynamic latent field)",
       "doc": "The EvolMoves **TKF-DP dynamic latent field** — an exact polynomial model of column co-evolution (multi-column groups, beyond pairwise) over the TKF92 process.",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleDynfield",
       "intrinsicSampling": true,
       "name": "dynfield",
@@ -1732,9 +1786,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model, OR (unlinked-gtr) its own full GTR model.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "Partitioned relative rates",
       "doc": undefined,
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "partition",
       "name": "partition-rate",
       "operators": [
@@ -1797,9 +1855,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Dirichlet-process site-profile mixture.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "CAT (PhyloBayes DP)",
       "doc": "**CAT** (PhyloBayes) — a Dirichlet-process mixture of site-specific equilibrium profiles. [Lartillot & Philippe (2004)](https://pubmed.ncbi.nlm.nih.gov/15014145/).",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleCat",
       "name": "cat",
       "operators": [
@@ -1849,9 +1911,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "invariable-sites",
       ],
       "description": "Domain-wise Phylo-HMM (owns substitution + indel).",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "MixDom (mixture of TKF92 domains)",
       "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "mixdom",
       "groupNotes": [
         {
@@ -1880,10 +1946,18 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-mixdom",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "MixDom with resampled parameters.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "MixDom (sampled)",
       "doc": "Domain-wise phylo-HMM (as *MixDom*) with its per-domain parameters **co-sampled** during MCMC.",
       "exclusiveGroup": "substitution-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleMixdom",
       "name": "mixdom-sampled",
       "operators": [
@@ -1957,6 +2031,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "displayName": "Fixed alignment",
       "doc": undefined,
       "exclusiveGroup": "indel-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "electricMonk",
       "ingestGapsAsMissing": true,
       "name": "electric-monk",
@@ -1972,10 +2047,14 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "indel",
       "cliFlag": "--summed-out-msa",
       "description": "Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "Marginalise indels; sample ancestral sequences",
       "doc": "An **experimental / reference** indel scheme — the alignment (indels) is marginalised out, with ancestral sequences carried as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
       "exclusiveGroup": "indel-factor",
       "experimental": true,
+      "factorComposition": "override-single-class",
       "flagKey": "summedOutMsa",
       "name": "summed-out",
       "operators": [],
@@ -1989,9 +2068,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "indel",
       "cliFlag": "--mixfrag",
       "description": "Fragment-mixture indel model.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "MixFrag (TKF92 with geometric mixture on fragment lengths)",
       "doc": "**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments.",
       "exclusiveGroup": "indel-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "mixfrag",
       "name": "mixfrag",
       "operators": [],
@@ -2008,9 +2091,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "indel",
       "cliFlag": "--sample-mixfrag",
       "description": "MixFrag with resampled parameters.",
+      "disablesMoves": [
+        "sliceBranch",
+      ],
       "displayName": "MixFrag (sampled)",
       "doc": "MixFrag with its fragment parameters (extension, fragtype weights) **co-sampled** during MCMC.",
       "exclusiveGroup": "indel-factor",
+      "factorComposition": "override-single-class",
       "flagKey": "sampleMixfrag",
       "name": "mixfrag-sampled",
       "operators": [

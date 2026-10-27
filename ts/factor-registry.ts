@@ -13,13 +13,75 @@ export interface FactorPluginDescriptor extends PluginDescriptor {
     cliFlag: string;
     ownsSubstitution?: boolean;   // owns the 'substitution-felsenstein' factor
     ownsIndel?: boolean;          // owns the 'indel-pairhmm' factor
+    /**
+     * HOW this owner supplies its factor — the one declarative bit two whole bug classes derive from
+     * (see {@link deriveFactorComposition}).  Mandatory for every factor owner (drift-guarded).
+     *
+     *  - `'folded-composable'` — the owner FOLDS its parameters into `params.sub` (via
+     *    `tkf92ParamsFromState`), and its structure leaves the rate axis free, so +Γ / +I compose on
+     *    top and every consumer that reads `params.sub` sees the current generator.  **GTR only.**
+     *  - `'folded-exclusive'` — folds into `params.sub` as above (so `params.sub` consumers are
+     *    correct), but the owner supplies its OWN per-class structure, so a rate mixture on top is
+     *    not expressible.  **C-mixture only.**
+     *  - `'override-single-class'` — the owner installs a `likelihoodFactorOverrides` entry
+     *    (`'substitution-felsenstein'` and/or `'indel-pairhmm'`) and computes that factor itself.
+     *    `params.sub` / the base TKF92 pair HMM are then NOT the live model, which has two
+     *    consequences every such owner shares, and which are therefore DERIVED, never hand-listed:
+     *      (a) a +Γ / +I rate mixture folded into `params.sub` is silently IGNORED by the override ⇒
+     *          `conflictsWith: ['gamma-rate-mixture','invariable-sites']`;
+     *      (b) `sliceBranch` is blind to overrides — `sliceBranchMoveProposal` takes no `TargetConfig`
+     *          at all and scores `makePeeledLogSub(history, params.sub, …) + computeLogIndel(…)`
+     *          directly, then returns `kind:'gibbs', logHR: 0` (accept with probability one) ⇒ a
+     *          WRONG STATIONARY LAW, not a rejected proposal ⇒ `disablesMoves: ['sliceBranch']`.
+     */
+    factorComposition?: 'folded-composable' | 'folded-exclusive' | 'override-single-class';
+}
+
+/**
+ * Derive the two consequences of {@link FactorPluginDescriptor.factorComposition} onto every factor
+ * descriptor, so neither is a hand-maintained per-plugin list that can drift.
+ *
+ * ★ THE BUG CLASS THIS CLOSES.  Both lists HAD drifted.  `conflictsWith` was declared by 10 of the 15
+ * substitution-override owners and silently missing from `raser-persite`, `tkfdp`, `dynfield` and
+ * `mixdom-sampled`, so e.g. `--sample-raser-persite --gamma 4` was ACCEPTED (exit 0) and ran with the
+ * +Γ mixture silently ignored by the override — plus a free-wandering α in the trace.  `sliceBranch`
+ * was zeroed only by the owners that happened to route through `FIXED_ALIGNMENT_DISABLED_MOVES`, so it
+ * stayed LIVE (and, being Gibbs, accepted 100%) under `--sample-gy-omega`, `--sample-raser`,
+ * `--sample-mutsel`, `--sample-mutsel-sites`, `--branch-omega`, `--mixdom`, `--sample-mixdom`,
+ * `--summed-out-msa`, `--mixfrag` and `--sample-mixfrag`.  Reproduced on all of them.
+ *
+ * Both are now consequences of ONE declared bit, so a NEW factor owner cannot forget either.
+ * Idempotent and union-based: a descriptor that already declares the value keeps it (so the 10
+ * pre-existing `conflictsWith` declarations and Electric Monk's 13-move `disablesMoves` are unchanged,
+ * byte-for-byte, in the dumped registry).
+ */
+function deriveFactorComposition(d: FactorPluginDescriptor): FactorPluginDescriptor {
+    const union = <T extends string>(have: readonly T[] | undefined, add: readonly T[]): T[] | undefined => {
+        const out: T[] = [...(have ?? [])];
+        for (const x of add) if (!out.includes(x)) out.push(x);
+        return out.length > 0 ? out : undefined;
+    };
+    const comp = d.factorComposition;
+    // (a) An override NEVER sees a folded rate mixture; `folded-exclusive` carries its own class
+    //     structure.  Only a SUBSTITUTION owner can clash with +Γ / +I (the rate mixture is a
+    //     substitution-axis modifier), so an indel-only owner is untouched.
+    const conflictsWith = d.ownsSubstitution && comp !== 'folded-composable'
+        ? union(d.conflictsWith, ['gamma-rate-mixture', 'invariable-sites'])
+        : d.conflictsWith;
+    // (b) `sliceBranch` reads the BASE generator + the base `computeLogIndel`, so it is wrong for an
+    //     override of EITHER factor (indel included: MixFrag's pair-HMM override is bypassed too).
+    const disablesMoves = comp === 'override-single-class'
+        ? union(d.disablesMoves, ['sliceBranch'])
+        : d.disablesMoves;
+    return { ...d, ...(conflictsWith ? { conflictsWith } : {}), ...(disablesMoves ? { disablesMoves } : {}) };
 }
 
 /** The likelihood-factor owners.  (GTR is the opt-in base substitution; the +Γ / +I modifiers
  *  compose with it and are NOT factor owners — see the CLI's cmixture-vs-gamma/invariable rule.) */
-export const factorPluginRegistry: FactorPluginDescriptor[] = [
+const factorPluginRegistryRaw: FactorPluginDescriptor[] = [
     {
         name: 'gtr', displayName: 'GTR', category: 'substitution', description: 'General time-reversible substitution.',
+        factorComposition: 'folded-composable',
         flagKey: 'gtr', cliFlag: '--gtr', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'gtrBlockGibbs',
         outputs: ['scalar-posterior'],
         optionKeys: ['weightGtrFreq', 'weightGtrExch'],
@@ -32,6 +94,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'c-mixture', displayName: 'Site-class mixture', category: 'substitution', description: 'Data-informed site-class substitution mixture.',
+        factorComposition: 'folded-exclusive',
         flagKey: 'sampleCmixture', cliFlag: '--sample-cmixture', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'cMixtureBlockGibbs',
         // (M2) The site-class mixture supplies its OWN per-class among-site rate structure, so it is
         // mutually exclusive with +Γ / +I (which carry no exclusive group; gtr is already caught by the
@@ -47,6 +110,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.',
+        factorComposition: 'override-single-class',
         flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'goldmanYangKaKs',
         // #90B — refuse +Γ/+I: this substitution factor single-classes a rate mixture in TS (its subOverride
         // ignores params.sub, where +Γ/+I fold as a blocky matrix), so engine_move_chain diverges (it folds
@@ -67,6 +131,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'codon-site-omega', displayName: 'Codon site-ω selection mixture', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).',
         flagKey: 'sampleSiteOmega', cliFlag: '--sample-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'codonSiteOmega',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
@@ -81,6 +146,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     // per-site ν (the full RASER rate-shift report ⇒ site-quantity + node-label) is a named later increment.
     {
         name: 'raser', displayName: 'RASER covarion (heterotachy)', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).',
         flagKey: 'sampleRaser', cliFlag: '--sample-raser', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raser',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (RASER's OWN --sample-raser-alpha is unaffected)
@@ -98,6 +164,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     // Nielsen-2002 stochastic-mapping count).
     {
         name: 'raser-persite', displayName: 'RASER per-site rate shifts', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.',
         flagKey: 'sampleRaserPersite', cliFlag: '--sample-raser-persite', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raserPerSite',
         outputs: ['site-quantity', 'node-label', 'node-quantity', 'scalar-posterior'],
@@ -110,6 +177,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     // with its own dN/dS ω, a background ω for the rest (positive selection on specific lineages).
     {
         name: 'branch-omega', displayName: 'Branch-site ω (lineage selection)', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).',
         flagKey: 'branchOmega', cliFlag: '--branch-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchOmega',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
@@ -123,6 +191,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'branch-site-omega', displayName: 'Branch-site ω (Yang-Nielsen model A)', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).',
         flagKey: 'branchSiteOmega', cliFlag: '--branch-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchSiteOmega',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
@@ -140,6 +209,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'mutsel', displayName: 'MutSel (mutation-selection codon model)', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.',
         flagKey: 'sampleMutsel', cliFlag: '--sample-mutsel', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'mutSel',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
@@ -155,6 +225,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'mutsel-sites', displayName: 'MutSel-CAT (site-heterogeneous fitness)', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.',
         flagKey: 'sampleMutselSites', cliFlag: '--sample-mutsel-sites', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'mutSelSites',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges
@@ -172,6 +243,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).',
+        factorComposition: 'override-single-class',
         flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnCRPCap2',
         intrinsicSampling: true,   // (M7) the reassign/Potts DP Gibbs sweeps are ALWAYS on — never "nothing sampled".
         // Structural hyperparameters (Potts prior σ_H, CRP α_z, reassign subsample) as sub-options;
@@ -190,6 +262,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Correlated-substitution model — co-evolving column groups via a latent field, capturing multi-column (not just pairwise) covariation.',
+        factorComposition: 'override-single-class',
         flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnDynfield',
         intrinsicSampling: true,   // (M7) the archetype/π/ρ DP Gibbs sweeps are ALWAYS on — never "nothing sampled".
         // Structural hyperparameters (grid sizes, concentrations, Γ+I rate-axis knobs) render as
@@ -220,6 +293,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'partition-rate', displayName: 'Partitioned relative rates', category: 'substitution',
+        factorComposition: 'override-single-class',
         description: 'Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model, OR (unlinked-gtr) its own full GTR model.',
         flagKey: 'partition', cliFlag: '--partition', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'partitionRate',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (partition carries its own per-category rate)
@@ -238,6 +312,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'cat', displayName: 'CAT (PhyloBayes DP)', category: 'substitution', description: 'Dirichlet-process site-profile mixture.',
+        factorComposition: 'override-single-class',
         flagKey: 'sampleCat', cliFlag: '--sample-cat', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'catPoisson',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (CAT-Γ is a named future enhancement)
         outputs: ['site-label'],
@@ -249,6 +324,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'mixdom', displayName: 'MixDom (mixture of TKF92 domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
+        factorComposition: 'override-single-class',
         flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdom',
         conflictsWith: ['gamma-rate-mixture', 'invariable-sites'], // #90B refuse override×(+Γ/+I): TS single-classes params.sub ⇒ engine diverges (MixDom owns both factors; per-domain rate structure)
         sampledFlagKey: 'sampleMixdom', sampledParamsLabel: 'the per-domain profiles (equilibria, exchangeabilities)',
@@ -264,6 +340,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'mixdom-sampled', displayName: 'MixDom (sampled)', category: 'substitution', description: 'MixDom with resampled parameters.',
+        factorComposition: 'override-single-class',
         variantOf: 'mixdom',   // the sampled sibling — folded into MixDom's "sample its parameters" toggle (hidden from UI radios)
         flagKey: 'sampleMixdom', cliFlag: '--sample-mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdomTrain',
         outputs: ['site-label'],
@@ -279,6 +356,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'electric-monk', displayName: 'Fixed alignment', category: 'indel',
+        factorComposition: 'override-single-class',
         description: 'Hold the input alignment fixed and IGNORE the indel part of the likelihood: gaps are treated as missing data and the indel model is switched OFF, so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). The tree and substitution parameters are still sampled; the alignment is not. Composes with any substitution model.',
         flagKey: 'electricMonk', cliFlag: '--electric-monk', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'electricMonk',
         // The two declarative descriptor seams (consumed generically — no per-plugin `if`):
@@ -299,6 +377,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'summed-out', displayName: 'Marginalise indels; sample ancestral sequences', category: 'indel',
+        factorComposition: 'override-single-class',
         description: 'Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.',
         experimental: true,   // (M11) a reference / research seam — surfaced behind the Advanced / experimental disclosure.
         flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'indel-factor', ownsIndel: true,
@@ -309,12 +388,14 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'mixfrag', displayName: 'MixFrag (TKF92 with geometric mixture on fragment lengths)', category: 'indel', description: 'Fragment-mixture indel model.',
+        factorComposition: 'override-single-class',
         flagKey: 'mixfrag', cliFlag: '--mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'mixfrag',
         sampledFlagKey: 'sampleMixfrag', sampledParamsLabel: 'the fragtype mixture (extension, weights)',
         parameters: [], operators: [],   // fixed-parameter fragment mixture; the sampled variant is folded in via sampledFlagKey
     },
     {
         name: 'mixfrag-sampled', displayName: 'MixFrag (sampled)', category: 'indel', description: 'MixFrag with resampled parameters.',
+        factorComposition: 'override-single-class',
         variantOf: 'mixfrag',   // the sampled sibling — folded into MixFrag's "sample its parameters" toggle (hidden from UI radios)
         flagKey: 'sampleMixfrag', cliFlag: '--sample-mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'mixfragSampling',
         parameters: [
@@ -324,6 +405,11 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         operators: [{ name: 'mixfragExtSlide', defaultWeight: 1 }, { name: 'mixfragWeightSlide', defaultWeight: 1 }, { name: 'indelRSlide', defaultWeight: 1 }],
     },
 ];
+
+/** The factor owners, with every {@link factorComposition} consequence derived (see
+ *  {@link deriveFactorComposition}).  This — not the raw literal — is what every consumer, the
+ *  `plugin_descriptors.json` dump and the EvolBrew UI read. */
+export const factorPluginRegistry: FactorPluginDescriptor[] = factorPluginRegistryRaw.map(deriveFactorComposition);
 
 /**
  * Back-compat alias: `--beast-mode` (the original name for the Electric Monk fixed-alignment

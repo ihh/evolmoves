@@ -362,6 +362,29 @@ export async function buildAnalysisConfig(
             }
         }
 
+        if (opts.sampleMutselSites) {
+            // Site-heterogeneous MutSel (MutSel-CAT, \secref{mutselsites}) is FIXED-ALIGNMENT for
+            // exactly the reason --sample-site-omega just above is: its latent `site.mutselClass`
+            // (a StringMap) is keyed by COLUMN COORDINATE, and — unlike `cat` / `branch-site-omega` —
+            // it declares NO `onHistoryProposed` repair hook and no `realignDecoupledFactors`.
+            //
+            // ★ THE BUG.  This block did not exist, so the alignment/topology moves stayed LIVE while
+            // the registration log claimed "FIXED alignment".  A realign changes the column coord keys,
+            // and `site.mutselClass` is seeded as an EMPTY Map whose missing keys read as class 0 — so
+            // every BORN column was silently re-seated to profile 0.  That is a wrong but FINITE
+            // likelihood: no throw, exit 0.  Reproduced: `--sample-mutsel-sites 2` on a codon fixture
+            // logged "FIXED alignment" and then "Subtree realignment 1 / 2 (50.0%)" — an accepted
+            // realign.  Same canonical disabled set + kept branch-length scaling as its siblings.
+            const mutselSitesDisabled: (keyof MCMCMoveWeights)[] = [
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
+            ];
+            const requested = mutselSitesDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of mutselSitesDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                log(`--sample-mutsel-sites (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site fitness-profile class is column-keyed and has no realign repair hook. Branch-length scaling stays.\n`);
+            }
+        }
+
         if (opts.partition) {
             // F2.6 given-label partition rates (\secref{partitionrate}) are FIXED-ALIGNMENT: the
             // per-column category label is column-index-keyed (the alignment column order IS the
@@ -470,6 +493,33 @@ export async function buildAnalysisConfig(
             for (const k of emDisabled) moveWeights[k] = 0;
             if (requested.length > 0 && !quiet) {
                 log(`--electric-monk (fixed alignment, gaps as missing data, indel model off): DISABLED re-aligning move(s) [${requested.join(', ')}]. Tree topology (SPR/NNI), branch-length, and substitution-parameter moves stay.\n`);
+            }
+        }
+        // ── The GENERIC descriptor-driven move disable ────────────────────────────────────────────
+        // The generalisation of the Electric-Monk block just above (which keeps its own bespoke log
+        // wording): apply `PluginDescriptor.disablesMoves` for EVERY active factor owner, so a move a
+        // plugin cannot score correctly is zeroed from the DECLARATION, not from a hand-written block.
+        //
+        // Today this is what zeroes `sliceBranch` for every `factorComposition: 'override-single-class'`
+        // owner — DERIVED in `ts/factor-registry.ts deriveFactorComposition`, see its doc comment for
+        // the bug.  In short: `sliceBranchMoveProposal` takes no `TargetConfig`, scores
+        // `makePeeledLogSub(history, params.sub, …) + computeLogIndel(…)` on the BASE model, and
+        // returns `kind:'gibbs', logHR: 0` — so under a factor override it accepted a wrongly-scored
+        // slice with probability one (a wrong stationary law).  Reproduced LIVE at 6/6 accepts under
+        // `--sample-raser`, `--mixfrag`, `--mixdom`, `--branch-omega` and `--summed-out-msa`.
+        // (`--weight-slice-branch` defaults to 0, so this bites only when the user opts in.)
+        //
+        // Idempotent: the owners that already zeroed `sliceBranch` via `FIXED_ALIGNMENT_DISABLED_MOVES`
+        // re-zero it here to no effect, and Electric Monk's moves are already 0 by this point, so its
+        // `requested` list is empty and it logs nothing twice.
+        for (const p of factorPluginRegistry) {
+            if (!p.disablesMoves?.length || !opts[p.flagKey]) continue;
+            const declared = p.disablesMoves as (keyof MCMCMoveWeights)[];
+            const requested = declared.filter((k) => (moveWeights[k] ?? 0) > 0);
+            if (requested.length === 0) continue;
+            for (const k of requested) moveWeights[k] = 0;
+            if (!quiet) {
+                log(`${p.cliFlag}: DISABLED move(s) [${requested.join(', ')}] — this plugin supplies its own likelihood factor, which those moves do not score.\n`);
             }
         }
         const expansionProb = cfg.expansionProb;

@@ -95,10 +95,18 @@ const CASES: OwnerCase[] = [
   { name: '--summed-out-msa', model: LG, input: 'prot', expect: 'parity', flags: ['--summed-out-msa'] },
   { name: '--branch-omega', model: ECM, input: 'codon', expect: 'parity',
     flags: ['--branch-omega', 'A,B'] },
-  // Owners with NO TS disable block that the native refuses BY NAME because TS cannot complete the run
-  // (the pre-existing codon-realign kernel bug) — the refusal must be the named one, on both tiers.
-  { name: '--sample-mutsel-sites', model: ECM, input: 'codon', expect: 'refuse',
-    nativeMsg: '--sample-mutsel-sites is FIXED-alignment', flags: ['--sample-mutsel-sites', '2'] },
+  // ★ RE-BASELINED from `refuse` to `parity` by the Cluster-H TS fix.  This case used to assert the
+  // native's bespoke `--sample-mutsel-sites is FIXED-alignment` refusal, whose stated reason was that
+  // TS had NO disable block for mutsel-sites, so zeroing natively "would make the native produce a
+  // trajectory TS CANNOT produce".  That was a TS DEFECT, not a native capability limit: `mutsel-sites`
+  // carries a COLUMN-KEYED `site.mutselClass` latent and declares no `onHistoryProposed` repair hook, so
+  // the realign TS was running silently re-seated every born column to profile 0 (a wrong but FINITE
+  // likelihood, exit 0 — reproduced as an accepted "Subtree realignment 1 / 2").  TS now has the
+  // `FIXED_ALIGNMENT_DISABLED_MOVES` block its structural sibling `--sample-site-omega` always had, and
+  // the native mirrors the zeroing instead of refusing — so the DEFAULT invocation is byte-identical on
+  // both tiers, which is what this table is for.
+  { name: '--sample-mutsel-sites', model: ECM, input: 'codon', expect: 'parity',
+    flags: ['--sample-mutsel-sites', '2'] },
   // ★ The three GENERATOR-MUTATING owners (`OWNER_CAPS` rows `mutsel` / `gy94` / `raser`), which TS does
   // NOT restrict and which therefore run reattachMtm at the DEFAULT `--weight-spra-pendant-mtm 4` ×
   // `C_topology 3`.  They were SUPPORTED-BUT-UNGATED: `native-cli-mutsel-topology.test.ts` isolates one
