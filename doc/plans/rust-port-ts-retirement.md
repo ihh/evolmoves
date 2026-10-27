@@ -154,6 +154,15 @@ corrected the batch's own two headline claims.  Detail in `CLAUDE.md` "★ B3 Ph
   `--sample-raser × --time-tree` stayed refused.  It reproduces with NO owner.  With the engine fixed,
   `--sample-raser × --time-tree` is byte-identical over 45+ non-vacuous configs, so the refusal is
   **LIFTED** and the `raser` row now refuses NOTHING (`TopoSet::ALL`).
+- **★ A separate PRE-EXISTING defect class, found reviewing the step-5 diff: `--summed-out-msa` × a
+  substitution owner.**  `summed-out` installs a substitution OVERRIDE but declares
+  `owns_substitution: false` (TS likewise leaves `ownsSubstitution` unset), so the owner
+  mutual-exclusion census does not separate it from a real substitution owner.  Measured, all
+  pre-existing: `--summed-out-msa --sample-cmixture` native ≠ TS (step 5 MOVED it ⇒ now **refused by
+  name**), `--summed-out-msa --gtr` native ≠ TS (unchanged), `--summed-out-msa --gamma 4` PANICS natively
+  while TS exits 0 (the open question Cluster H flagged), `-m lg.json --summed-out-msa` crashes TS.
+  **→ a named Tranche-0 increment**: decide whether `summed-out` declares `ownsSubstitution` (a TS-side
+  modelling call), then either compose correctly or refuse the whole class.
 - **Lesson:** a "known residual" attributed to an owner must be re-measured WITHOUT the owner before it is
   recorded as that owner's blocker.  Both of this batch's lifted refusals were held by a defect that had
   nothing to do with the owner named in the refusal message.

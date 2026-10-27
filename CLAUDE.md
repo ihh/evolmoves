@@ -1020,6 +1020,19 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
     200/300/600 iters; the dated MTM fires 39-246 times with 15-118 accepts and 2-67 topology changes), so
     the refusal is **LIFTED** and the `raser` row refuses NOTHING (`TopoSet::ALL`).
     `native-cli-owner-caps`'s refusal pin became a runs-clean pin.
+  - **★ A SEPARATE pre-existing defect CLASS found while reviewing the step-5 diff: `--summed-out-msa` ×
+    a substitution owner.** `summed-out` installs a substitution factor OVERRIDE but declares
+    `owns_substitution: false` (`OWNER_CAPS`; TS likewise leaves `ownsSubstitution` UNSET — the
+    `owner_caps_match_plugin_registry` guard exempts it), so the substitution-owner mutual-exclusion census
+    does NOT separate it from a real substitution owner and BOTH claim the factor. MEASURED (all
+    pre-existing, none caused by this batch): **`--summed-out-msa --sample-cmixture` native ≠ TS** (before
+    AND after step 5 — step 5 MOVED it, from one wrong answer to another, because the summed-out realign
+    arm's DECOUPLED BASE is the target space's generator) ⇒ now **REFUSED BY NAME**, since a composition
+    measured as wrong must not stay silently wrong; **`--summed-out-msa --gtr` native ≠ TS** (UNCHANGED by
+    step 5); **`--summed-out-msa --gamma 4` PANICS natively** (exit 101, `state.rs`) while TS exits 0 —
+    exactly the "whether `--summed-out-msa --gamma` should refuse is an OPEN question" Cluster H flagged;
+    and **`-m lg.json --summed-out-msa` CRASHES the TS tier**. The last three are DEFERRED-BY-NAME: whether
+    `summed-out` should declare `ownsSubstitution` is a TS-side modelling decision, not this batch's call.
   - **Lesson:** a "known residual" attributed to an owner must be RE-MEASURED WITHOUT that owner before it
     is recorded as the owner's blocker. BOTH refusals this batch lifted were held by defects that had
     nothing to do with the owner named in the refusal message — one was the obs-table crossing at two

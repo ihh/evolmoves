@@ -129,6 +129,33 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG_C10) && fs.existsSync(LG
       { tag: '× --bl-prior-rate', label: 'Subtree realignment', flags: ['--bl-prior-rate', '10'] },
     ];
 
+    /**
+     * ★ A MEASURED native-vs-TS divergence, refused BY NAME rather than left silently wrong — found while
+     * reviewing the step-5 wiring, which TOUCHES this composition (the summed-out realign arm's DECOUPLED
+     * BASE is the TARGET space's generator, which for a cmixture chain is now the profile mixture).
+     *
+     * It was ALREADY divergent before that change: `-m lg-c10.json --summed-out-msa --sample-cmixture`
+     * at 40 iterations is native != TS BOTH before and after, with a different wrong answer each time.
+     * So step 5 did not cause it — but a composition we have now measured as wrong must not stay silent.
+     *
+     * ROOT SHAPE (a class, not an instance): `summed-out` installs a substitution factor OVERRIDE but
+     * declares no OWNERSHIP (`owns_substitution: false` in `OWNER_CAPS`; TS likewise leaves
+     * `ownsSubstitution` unset), so the substitution-owner mutual-exclusion census does not separate it
+     * from a real substitution owner and both claim the factor.  ⚠ The sibling instances are PRE-EXISTING
+     * and deliberately NOT changed here — `--summed-out-msa --gtr` is native != TS, `--summed-out-msa
+     * --gamma 4` PANICS natively (exit 101) while TS exits 0, and `-m lg.json --summed-out-msa` crashes
+     * the TS tier; whether `summed-out` should declare `ownsSubstitution` is the open TS-side modelling
+     * question Cluster H already flagged.  Pinned on the MESSAGE, never the exit code.
+     */
+    test('--summed-out-msa × --sample-cmixture: refused by name (measured divergence, not a gap)', () => {
+      const r = runNative(['-m', LG_C10, '--input', stoIn, '--seed', '42', '--iterations', '10',
+        '--summed-out-msa', '--sample-cmixture', '-o', path.join(dir, 'so-cmix.sto')]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.stderr).toContain('--summed-out-msa × --sample-cmixture');
+      expect(r.stderr).toContain('both terms claim the substitution factor');
+    });
+
     for (const c of CASES) {
       test(`${c.tag}: native == TS byte-for-byte (non-vacuous)`, () => {
         const tag = c.tag.replace(/\W+/g, '_');

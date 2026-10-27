@@ -1408,6 +1408,29 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if summed_out_msa && weight_slice_branch > 0.0 {
         die("--summed-out-msa × --weight-slice-branch: sliceBranch is SINGLE-CLASS + FOLDED-generator in the native engine, but summed-out-MSA owns BOTH likelihood factors (the carried target is the ancestral-overlay ell), so the slice would sample from a different density than the chain's target. Deferred-by-name (§X5b). Pass --weight-slice-branch 0 and use treeScale/branchSlide for branch lengths.".to_string());
     }
+    // ★ B3 step 5 — `--summed-out-msa` × `--sample-cmixture`: a MEASURED native-vs-TS divergence, refused
+    // by name rather than left silently wrong.
+    //
+    // Found reviewing the step-5 profile-space wiring, which TOUCHES this composition (the summed-out
+    // realign arm's DECOUPLED BASE is the TARGET space's generator, which for a cmixture chain is now the
+    // profile mixture).  It was ALREADY divergent before that change — measured on BOTH sides, `-m
+    // lg-c10.json --summed-out-msa --sample-cmixture`, 40 iters: native != TS before AND after, with a
+    // different wrong answer each time.  So the change did not cause it, but it did move it, and a
+    // composition we have now measured as wrong must not stay silently wrong.
+    //
+    // ROOT SHAPE (a class, not an instance): `summed-out` installs a substitution factor override but
+    // declares `owns_substitution: false` (`OWNER_CAPS`; TS likewise leaves `ownsSubstitution` UNSET —
+    // the `owner_caps_match_plugin_registry` guard exempts it), so the substitution-owner mutual-exclusion
+    // census does NOT stop it co-residing with a real substitution owner, and BOTH then claim the factor.
+    // ⚠ The sibling instances are PRE-EXISTING and NOT fixed here (deliberately — whether `summed-out`
+    // should declare `ownsSubstitution` is the open TS-side modelling question CLAUDE.md's Cluster H
+    // already flagged, and it is not this batch's call): `--summed-out-msa --gtr` is native != TS
+    // (UNCHANGED by step 5), `--summed-out-msa --gamma 4` PANICS natively (exit 101, `state.rs`) while TS
+    // exits 0, and `-m lg.json --summed-out-msa` CRASHES the TS tier outright.  All measured, all
+    // reported.
+    if summed_out_msa && sample_cmixture {
+        die("--summed-out-msa × --sample-cmixture is refused by name: both terms claim the substitution factor (summed-out installs a substitution override but declares no ownership, so the owner mutual-exclusion census does not separate them), and the composition is a MEASURED native-vs-TS divergence rather than a capability gap. Run them separately.".to_string());
+    }
     // ★ B2-d — `--sample-tkfdp` × a folded rate mixture (`--gamma K≥2` / `--invariable`).  TKF-DP owns the
     // substitution factor and its cap-2 site classes ARE the mixture, so a composed +Γ/+I double-counts.
     // Measured: `--sample-tkfdp` alone completes, and adding `--gamma 4` DOES NOT TERMINATE (>90 s at 5
