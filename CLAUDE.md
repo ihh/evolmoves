@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-10-26)
+## Current state (last updated 2026-10-27)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **427 suites / ~4666 tests**, measured 2026-10-26 as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
@@ -96,7 +96,7 @@ plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `
 `_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
 **(3)** `npx jest native-cli- --runInBand` — **62 suites / 470 tests, ~14 min**.
-Rust: **166 cargo tests** (`cargo test --release --features cli`) + the CI det-math clippy gate
+Rust: **208 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 174) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -318,7 +318,7 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
 - A working native binary `rust/src/bin/evolmoves/main.rs` (clap, 13 subcommands; build with **`cargo build --release
   --features cli`** — the `[[bin]]` has `required-features=['cli']`, so a plain `cargo build --release` is
   lib-only and leaves the binary stale/absent, [[native-binary-build-features-cli]]) runs `evolmoves mcmc`
-  BYTE-IDENTICALLY to the TS CLI, gated by ~45 `native-cli-*.test.ts` suites. Closeout increments this session:
+  BYTE-IDENTICALLY to the TS CLI, gated by 66 `native-cli-*.test.ts` suite files. Closeout increments this session:
   CO-1 canary-hygiene; CO-2 RASER/branch-ω/MutSel × alignment co-sampling; CO-3 summed-out-msa; CO-4 burnIn>0
   σ/K/S adaptation + adapt-weights mixed/classWeights (§X4b/c); **CO-5** native single-chain flag wiring
   (branch-site-moving, beast-mode/indel-model, weights-file, summed-out-msa, **--adapt-weights** §X4c
@@ -2983,7 +2983,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by ~45 `native-cli-*.test.ts` suites: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  The `mcmc` FLAG SURFACE now covers every TS flag: `-q/--quiet` + TS's boolean `--gpu` are implemented, and the unported multi-chain/multi-family/front-door flags (`--families`, `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`) are refused BY NAME rather than aborting as "unexpected argument".  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
+| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by 66 `native-cli-*.test.ts` suite files: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  The `mcmc` FLAG SURFACE now covers every TS flag: `-q/--quiet` + TS's boolean `--gpu` are implemented, and the unported multi-chain/multi-family/front-door flags (`--families`, `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`) are refused BY NAME rather than aborting as "unexpected argument".  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 
