@@ -215,9 +215,33 @@ pub(crate) struct SubSpace<'a> {
     q: &'a [f64],
     pi: &'a [f64],
     mix: MixtureCfg,
-    /// PRIVATE — only [`SubSpace::new`] sets it, and it checks.  That is the whole point: a space and its
-    /// table cannot be assembled into disagreement.
+    /// PRIVATE — only the constructors set it.  That is the whole point: a space and its table cannot be
+    /// assembled into disagreement.
     table: &'a ObsTable,
+    /// ★ B3 step 3 — the PROFILE-mixture generator, when this space is one.
+    ///
+    /// `None` (the default) ⇒ the space is `q`/`pi` under the rate mixture `mix`, i.e. ONE shared
+    /// stationary with rate-scaled classes.  `Some` ⇒ per-class `(Q_c, π^(c), w_c)`, which a
+    /// [`MixtureCfg`] **cannot express**: it is strictly a RATE mixture (one shared π, scaled rates).
+    /// That inexpressibility is precisely what blocked the C-mixture align/topology widening — TS folds a
+    /// C-mixture into `params.sub` as a blocky per-class matrix, so its align/attachment PROPOSAL peels
+    /// per-class generators, while the engine's proposal could only ever peel one A×A matrix.
+    profile: Option<ProfileMix<'a>>,
+}
+
+/// ★ B3 step 3 — a PROFILE mixture (C-mixture / LG+C / CAT-GTR) as pure data: per-class generator,
+/// per-class stationary, mixing weights.  All borrows, so [`SubSpace`] stays `Copy` and `MoveCtx` stays
+/// an all-`Copy` bundle (the repo's no-stored-closures rule: every parameter is a readable field).
+///
+/// ⛔ `class_q` must be the RAW per-class matrices as the owner holds them.  Rebuilding them from
+/// `(ρ, π^(c))` via `build_gtr_q` round-trips **3.7e-7** off for `lg-c10` — not a ULP — so a "derive it
+/// again here" shortcut is a re-baseline, not a refactor.  Likewise `weights` must be the raw file/slot
+/// weights, NOT a renormalised `class_weight(c)`.
+#[derive(Clone, Copy)]
+pub(crate) struct ProfileMix<'a> {
+    pub(crate) class_q: &'a [Vec<f64>],
+    pub(crate) class_pi: &'a [Vec<f64>],
+    pub(crate) weights: &'a [f64],
 }
 
 impl<'a> SubSpace<'a> {
@@ -243,7 +267,59 @@ impl<'a> SubSpace<'a> {
     /// yet know which generator will do the peeling.
     #[inline]
     pub(crate) fn new(q: &'a [f64], pi: &'a [f64], mix: MixtureCfg, table: &'a ObsTable) -> Self {
-        SubSpace { q, pi, mix, table }
+        SubSpace { q, pi, mix, table, profile: None }
+    }
+    /// ★ B3 step 3 — a PROFILE-mixture space: per-class `(Q_c, π^(c), w_c)` instead of one shared
+    /// generator under a rate mixture.  `q`/`pi` are still carried (the owner's BASE matrix) because the
+    /// non-peel readers of a space — e.g. a weight fast-path's single-class guard — ask for them; the PEEL
+    /// recipe comes from [`Self::peel_spec`], which routes to [`PeelSpec::profile_mixture`].
+    ///
+    /// The mixture must be trivial: a profile mixture IS the model, so a folded +Γ on top would
+    /// double-count (and `OWNER_CAPS`'s `needs_trivial_mix` already refuses that composition upstream).
+    #[inline]
+    pub(crate) fn profile(q: &'a [f64], pi: &'a [f64], mix: MixtureCfg, table: &'a ObsTable, pm: ProfileMix<'a>) -> Self {
+        debug_assert!(mix.is_trivial(), "a profile mixture composes only with a trivial rate mixture");
+        SubSpace { q, pi, mix, table, profile: Some(pm) }
+    }
+    /// **THE peel recipe this space produces** — the one canonical `(q, pi, mix, profile) → PeelSpec`
+    /// derivation, so no call site re-decides it with its own `if mix.is_trivial()` ladder.  Three cases,
+    /// matching the three former `build_felsenstein_params*` wrappers exactly: profile mixture ⇒
+    /// [`PeelSpec::profile_mixture`]; trivial rate mixture ⇒ [`PeelSpec::single`] (⛔ `Base`, NOT
+    /// `Scaled(1.0)` — see [`PeelBlock`]); else [`PeelSpec::rate_mixture`].
+    pub(crate) fn peel_spec(&self) -> PeelSpec<'a> {
+        match self.profile {
+            Some(pm) => PeelSpec::profile_mixture(pm.class_q, pm.class_pi, pm.weights),
+            None if self.mix.is_trivial() => PeelSpec::single(self.q, self.pi),
+            None => PeelSpec::rate_mixture(self.q, self.pi, &self.mix.blocks()),
+        }
+    }
+    /// The per-class residue alphabet size `A` (the peel's `block_size`).
+    #[inline]
+    pub(crate) fn block_a(&self) -> usize {
+        match self.profile {
+            Some(pm) => pm.class_pi[0].len(),
+            None => self.pi.len(),
+        }
+    }
+    /// The canonical block count `C` of the peel this space produces (== `peel_spec().blocks.len()`).
+    #[inline]
+    pub(crate) fn peel_blocks(&self) -> usize {
+        match self.profile {
+            Some(pm) => pm.weights.len(),
+            None => self.mix.peel_blocks(),
+        }
+    }
+    /// The augmented CLV dimension `C·A` this space's peel allocates at.
+    #[inline]
+    pub(crate) fn aug(&self) -> usize {
+        self.peel_blocks() * self.block_a()
+    }
+    /// `true` iff the peel is a SINGLE class — the guard every substitution fast path needs (TS's
+    /// `params.sub.getConnectedComponents().length === 1`).  A profile mixture is never single-class
+    /// here even at C=1, because its one block is an `OwnQ`, not the base `Base` block.
+    #[inline]
+    pub(crate) fn is_single_class(&self) -> bool {
+        self.profile.is_none() && self.mix.is_trivial()
     }
     #[inline]
     pub(crate) fn q(&self) -> &'a [f64] {
@@ -282,6 +358,21 @@ pub(crate) struct TargetSpace<'a>(SubSpace<'a>);
 #[derive(Clone, Copy)]
 pub(crate) struct ProposalSpace<'a>(SubSpace<'a>);
 
+impl<'a> ProposalSpace<'a> {
+    /// ⛔ THE ONE legitimate way a TARGET space becomes a proposal space: the **DECOUPLED BASE** inside an
+    /// owner's realign fold (`align/moves.rs` mixdom / summed-out / CAT / branch-site arms).
+    ///
+    /// Those arms run with the owner RESIDENT and score the realign on the base `Folded` fold BY DESIGN —
+    /// the non-telescoped structure is load-bearing (telescoping was bit-exact for single-branch
+    /// alignBranch but left a ~1e-14 canary for multi-branch alignNode/alignSubtree).  Spelling it with a
+    /// named constructor keeps `PeelSpaces::proposal()` the only OTHER source of a proposal space, so the
+    /// base-A-vs-m·A crossing stays a compile error everywhere else, and makes each exception greppable.
+    #[inline]
+    pub(crate) fn decoupled_base(t: TargetSpace<'a>) -> Self {
+        ProposalSpace(t.sub())
+    }
+}
+
 macro_rules! roled_space {
     ($t:ident) => {
         impl<'a> $t<'a> {
@@ -306,6 +397,23 @@ macro_rules! roled_space {
             #[inline]
             pub(crate) fn table(self) -> &'a ObsTable {
                 self.0.table
+            }
+            /// ★ B3 step 3 — the peel recipe (see [`SubSpace::peel_spec`]).
+            #[inline]
+            pub(crate) fn peel_spec(self) -> PeelSpec<'a> {
+                self.0.peel_spec()
+            }
+            #[inline]
+            pub(crate) fn block_a(self) -> usize {
+                self.0.block_a()
+            }
+            #[inline]
+            pub(crate) fn aug(self) -> usize {
+                self.0.aug()
+            }
+            #[inline]
+            pub(crate) fn is_single_class(self) -> bool {
+                self.0.is_single_class()
             }
         }
     };
@@ -427,6 +535,36 @@ impl<'a> PeelSpec<'a> {
     pub(crate) fn profile_mixture(class_q: &'a [Vec<f64>], class_pi: &'a [Vec<f64>], weights: &[f64]) -> Self {
         let b = weights.iter().enumerate().map(|(c, &w)| (PeelBlock::OwnQ { class: c }, w)).collect();
         PeelSpec { blocks: b, base_q: &[], base_pi: &[], class_q, class_pi }
+    }
+    /// ★ B3 step 3 — the `a×a` row-major LOG transition for ONE block at branch length `ell`, i.e.
+    /// [`Self::block_rev`] evaluated (with the `None` ⇒ identity convention spelled once).
+    ///
+    /// This is the ONE mechanism; `align/kernels.rs block_log_exp_at` used to be a second, independent
+    /// copy that knew only `Invariant`/`Scaled` — so the align PROPOSAL emission could not express a
+    /// per-class generator at all, which is exactly why `--sample-cmixture` × alignNode/alignSubtree
+    /// diverged from TS (whose `params.sub` for a FOLDED profile mixture IS the blocky per-class matrix).
+    /// Byte-identical to that copy: `Scaled(s)` builds the same scaled generator and feeds the same
+    /// `reversible_exp_cached`; `Invariant` is the same identity log-transition.
+    pub(crate) fn block_log_exp_flat(&self, blk: &PeelBlock, a: usize, ell: f64) -> Vec<f64> {
+        match self.block_rev(blk, a) {
+            None => {
+                let mut m = vec![NEG_INF; a * a];
+                for i in 0..a {
+                    m[i * a + i] = 0.0;
+                }
+                m
+            }
+            Some(rev) => {
+                let le = rev.log_exp_at(ell);
+                let mut out = vec![0.0f64; a * a];
+                for i in 0..a {
+                    for j in 0..a {
+                        out[i * a + j] = le[(i, j)];
+                    }
+                }
+                out
+            }
+        }
     }
     /// The equilibrium a block's root prior + `ReversibleExp` are taken against.
     #[inline]
@@ -1376,5 +1514,227 @@ mod b3_obs_coherence_tests {
             .unwrap_or_default();
         assert!(msg.contains("incoherent with the generator"), "unexpected panic message: {msg}");
         assert!(msg.contains("28") && msg.contains('4'), "the message must name BOTH dimensions: {msg}");
+    }
+}
+
+// ============================================================================
+// ★ B3 step 3 — the PROFILE-mixture peel space.
+//
+// `SubSpace` gained an optional `ProfileMix` (per-class `(Q_c, π^(c), w_c)`), and the ONE canonical
+// `peel_spec()` derivation replaced the `if mix.is_trivial() { single } else { mixture }` ladder that each
+// proposal-side call site used to re-decide for itself.  These tests pin the two claims that rests on:
+//   (1) BYTE-NEUTRALITY of the generalisation — the unified per-block emission loop reproduces the former
+//       hand-written single-class and rate-mixture branches BIT-FOR-BIT (`to_bits()`, not an epsilon), so
+//       the pre-existing align/realign proposal is unchanged;
+//   (2) EXPRESSIVENESS — a profile-mixture space produces per-class generators AND per-class stationaries,
+//       which is precisely what a `MixtureCfg` cannot encode (one shared π, rate-scaled classes) and
+//       therefore what blocked the C-mixture align/topology widening.
+// ============================================================================
+#[cfg(test)]
+mod b3_profile_space_tests {
+    use super::*;
+
+    fn dna_alph() -> Vec<String> {
+        ["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect()
+    }
+    /// A reversible 4-state generator (JC-like with unequal π) + its stationary.
+    fn rev_q(pi: &[f64]) -> Vec<f64> {
+        let a = pi.len();
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            let mut d = 0.0;
+            for j in 0..a {
+                if i != j {
+                    q[i * a + j] = pi[j]; // π_i·π_j symmetric ⇒ reversible
+                    d -= pi[j];
+                }
+            }
+            q[i * a + i] = d;
+        }
+        q
+    }
+
+    /// (1) The unified per-block emission loop == the former SINGLE-CLASS branch, bit-for-bit.
+    ///
+    /// The old branch computed `log_pi[i] = if π_i > 0 { ln π_i } else { −∞ }`; the unified loop computes
+    /// `ln(w_c · π^(c)_i)` with `w_0 = 1.0`.  `1.0 * x` is exact in IEEE and `ln(0) == −∞`, so the two must
+    /// agree on EVERY bit — including a forced zero-π entry, which is the one input where the dropped
+    /// explicit guard could have mattered.
+    #[test]
+    fn smide_emission_single_class_is_bit_identical_to_the_legacy_branch() {
+        for pi in [vec![0.1, 0.2, 0.3, 0.4], vec![0.0, 0.25, 0.35, 0.4]] {
+            let (a, q) = (pi.len(), rev_q(&pi));
+            let table = ObsTable::default();
+            let space = SubSpace::new(&q, &pi, MixtureCfg::trivial(), &table);
+            let ell = 0.37;
+            let (ls, li, ld) = build_smide_emission_tables(space, ell);
+
+            // The legacy single-class branch, transcribed verbatim from the pre-B3-step-3 source.
+            let rev = reversible_exp_cached(&q, a, &pi);
+            let le = rev.log_exp_at(ell);
+            let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
+            let mut want = vec![0.0f64; a * a];
+            for i in 0..a {
+                for j in 0..a {
+                    let v = le[(i, j)];
+                    want[i * a + j] =
+                        if log_pi[i] == NEG_INF || v == NEG_INF { NEG_INF } else { log_pi[i] + v };
+                }
+            }
+            for k in 0..a * a {
+                assert_eq!(ls[k].to_bits(), want[k].to_bits(), "log_sub[{k}] drifted (pi={pi:?})");
+            }
+            for i in 0..a {
+                assert_eq!(li[i].to_bits(), log_pi[i].to_bits(), "log_ins[{i}] drifted");
+                assert_eq!(ld[i].to_bits(), log_pi[i].to_bits(), "log_del[{i}] drifted");
+            }
+        }
+    }
+
+    /// (1b) The unified loop == the former RATE-MIXTURE branch, bit-for-bit, over +Γ / +I / +I+Γ.
+    ///
+    /// The old branch obtained each block's `a×a` log-transition from a SECOND, independent builder
+    /// (`align/kernels.rs block_log_exp_at`) that knew only `Invariant`/`Scaled`.  That copy is deleted;
+    /// this pins that routing through `PeelSpec::block_log_exp_flat` moved no bit.
+    #[test]
+    fn smide_emission_rate_mixture_is_bit_identical_to_the_legacy_branch() {
+        let pi = vec![0.1, 0.2, 0.3, 0.4];
+        let (a, q) = (pi.len(), rev_q(&pi));
+        let table = ObsTable::default();
+        for mix in [
+            MixtureCfg { p_inv: 0.0, gamma_alpha: 0.5, gamma_k: 4, t_sub: 1.0, t_indel: 1.0 },
+            MixtureCfg { p_inv: 0.3, gamma_alpha: 0.0, gamma_k: 1, t_sub: 1.0, t_indel: 1.0 },
+            MixtureCfg { p_inv: 0.2, gamma_alpha: 0.8, gamma_k: 3, t_sub: 1.0, t_indel: 1.0 },
+        ] {
+            let space = SubSpace::new(&q, &pi, mix, &table);
+            let ell = 0.37;
+            let (ls, li, _ld) = build_smide_emission_tables(space, ell);
+
+            // The legacy mixture branch + the legacy `block_log_exp_at`, transcribed verbatim.
+            let blocks = mix.blocks();
+            let aug = blocks.len() * a;
+            let mut want_sub = vec![NEG_INF; aug * a];
+            let mut want_ins = vec![NEG_INF; aug];
+            for (bi, blk) in blocks.iter().enumerate() {
+                let le: Vec<f64> = match blk.kind {
+                    RateBlockKind::Invariant => {
+                        let mut m = vec![NEG_INF; a * a];
+                        for i in 0..a {
+                            m[i * a + i] = 0.0;
+                        }
+                        m
+                    }
+                    RateBlockKind::Scaled(s) => {
+                        let mut scaled = vec![0.0f64; a * a];
+                        for i in 0..a {
+                            let mut diag = 0.0f64;
+                            for jj in 0..a {
+                                if i != jj {
+                                    let v = q[i * a + jj] * s;
+                                    scaled[i * a + jj] = v;
+                                    diag -= v;
+                                }
+                            }
+                            scaled[i * a + i] = diag;
+                        }
+                        let r = reversible_exp_cached(&scaled, a, &pi);
+                        let l = r.log_exp_at(ell);
+                        let mut out = vec![0.0f64; a * a];
+                        for i in 0..a {
+                            for j in 0..a {
+                                out[i * a + j] = l[(i, j)];
+                            }
+                        }
+                        out
+                    }
+                };
+                for i in 0..a {
+                    let lpi = (blk.weight * pi[i]).dln();
+                    want_ins[bi * a + i] = lpi;
+                    for j in 0..a {
+                        let v = le[i * a + j];
+                        want_sub[bi * a * a + i * a + j] =
+                            if lpi == NEG_INF || v == NEG_INF { NEG_INF } else { lpi + v };
+                    }
+                }
+            }
+            assert_eq!(ls.len(), want_sub.len());
+            for k in 0..want_sub.len() {
+                assert_eq!(ls[k].to_bits(), want_sub[k].to_bits(), "log_sub[{k}] drifted");
+            }
+            for k in 0..want_ins.len() {
+                assert_eq!(li[k].to_bits(), want_ins[k].to_bits(), "log_ins[{k}] drifted");
+            }
+        }
+    }
+
+    /// (2) A PROFILE-mixture space emits per-class generators AND per-class stationaries.
+    ///
+    /// The discriminator against the old shape: `log_ins[c·A+i]` must be `ln(w_c · π^(c)_i)` — reading the
+    /// CLASS's π, not one shared π.  Two classes with DIFFERENT stationaries therefore give different
+    /// ins/del emissions, which no `MixtureCfg` can produce (it scales rates under one shared π).
+    #[test]
+    fn profile_space_emission_uses_per_class_q_and_pi() {
+        let pi0 = vec![0.4, 0.3, 0.2, 0.1];
+        let pi1 = vec![0.1, 0.2, 0.3, 0.4];
+        let (a, w) = (4usize, vec![0.6, 0.4]);
+        let class_q = vec![rev_q(&pi0), rev_q(&pi1)];
+        let class_pi = vec![pi0.clone(), pi1.clone()];
+        let base_q = rev_q(&pi0);
+        let table = ObsTable::default();
+        let space = SubSpace::profile(
+            &base_q,
+            &pi0,
+            MixtureCfg::trivial(),
+            &table,
+            ProfileMix { class_q: &class_q, class_pi: &class_pi, weights: &w },
+        );
+        assert_eq!(space.peel_blocks(), 2);
+        assert_eq!(space.block_a(), a);
+        assert_eq!(space.aug(), 8);
+        assert!(!space.is_single_class(), "a profile mixture is never the single-class fast path");
+
+        let (ls, li, _) = build_smide_emission_tables(space, 0.37);
+        assert_eq!(li.len(), 8);
+        assert_eq!(ls.len(), 8 * a);
+        for i in 0..a {
+            assert_eq!(li[i].to_bits(), (w[0] * pi0[i]).dln().to_bits(), "class-0 log_ins[{i}]");
+            assert_eq!(li[a + i].to_bits(), (w[1] * pi1[i]).dln().to_bits(), "class-1 log_ins[{i}]");
+        }
+        // The two classes' M-emission blocks must DIFFER (different Q_c AND different π^(c)).
+        let blk0 = &ls[0..a * a];
+        let blk1 = &ls[a * a..2 * a * a];
+        assert!(blk0.iter().zip(blk1).any(|(x, y)| x.to_bits() != y.to_bits()),
+                "per-class blocks are identical — the space collapsed to one shared generator");
+
+        // And the space's peel recipe must be the profile-mixture one (OwnQ blocks), per class.
+        let spec = space.peel_spec();
+        assert_eq!(spec.blocks.len(), 2);
+        assert!(matches!(spec.blocks[0].0, PeelBlock::OwnQ { class: 0 }));
+        assert!(matches!(spec.blocks[1].0, PeelBlock::OwnQ { class: 1 }));
+        assert_eq!(spec.block_pi(&spec.blocks[1].0), &pi1[..]);
+    }
+
+    /// (2b) `peel_spec()` is the ONE canonical derivation: single ⇒ `[Base]` (⛔ NOT `Scaled(1.0)`, whose
+    /// recomputed diagonal need not reproduce the loaded one), rate mixture ⇒ the `MixtureBlock` list,
+    /// profile ⇒ `OwnQ` per class.  And `aug()` always equals the spec's `blocks.len() · block_a`.
+    #[test]
+    fn peel_spec_is_the_one_canonical_derivation() {
+        let pi = vec![0.1, 0.2, 0.3, 0.4];
+        let q = rev_q(&pi);
+        let table = ObsTable::default();
+        let s0 = SubSpace::new(&q, &pi, MixtureCfg::trivial(), &table);
+        let sp0 = s0.peel_spec();
+        assert_eq!(sp0.blocks.len(), 1);
+        assert!(matches!(sp0.blocks[0].0, PeelBlock::Base), "single-class must be Base, never Scaled(1.0)");
+        assert_eq!(s0.aug(), 4);
+
+        let mix = MixtureCfg { p_inv: 0.2, gamma_alpha: 0.8, gamma_k: 3, t_sub: 1.0, t_indel: 1.0 };
+        let s1 = SubSpace::new(&q, &pi, mix, &table);
+        let sp1 = s1.peel_spec();
+        assert_eq!(sp1.blocks.len(), mix.block_count());
+        assert_eq!(s1.aug(), sp1.blocks.len() * 4);
+        assert!(matches!(sp1.blocks[0].0, PeelBlock::Invariant), "invariant block comes FIRST");
+        let _ = dna_alph();
     }
 }

@@ -1065,9 +1065,9 @@ fn midpoint_edge_peel_matches_root_pswm_under_mixture() {
     // Max abs delta between the ported edge-peel and the exact reference, per column × per C·A entry;
     // two −∞ treated as equal; any shape mismatch is a hard fail.
     let probe = |mix: MixtureCfg| -> f64 {
-        let got = midpoint_seqm_edge_peel(&contracted, 0, 1, 2, &h_m, u, &q, &pi, &table, mix, &mut None)
+        let got = midpoint_seqm_edge_peel(&contracted, 0, 1, 2, &h_m, u, SubSpace::new(&q, &pi, mix, &table), &mut None)
             .expect("edge-peel returned None on a valid frame");
-        let want = log_history_root_pswm(&h_m, 2, &q, &pi, mix, &table);
+        let want = log_history_root_pswm(&h_m, 2, SubSpace::new(&q, &pi, mix, &table));
         assert_eq!(got.len(), want.len(), "row (present-column) count mismatch: {} vs {}", got.len(), want.len());
         assert!(!got.is_empty(), "no rows produced — fixture is degenerate");
         let mut maxd = 0.0_f64;

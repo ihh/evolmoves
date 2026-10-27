@@ -2205,8 +2205,6 @@ impl EngineState {
         let ctx = MoveCtx {
             q: target_space.q(),
             pi: target_space.pi(),
-            scorer_q: prop_space.q(),
-            scorer_pi: prop_space.pi(),
             lambda: *lambda,
             mu: *mu,
             r_frag: *r,

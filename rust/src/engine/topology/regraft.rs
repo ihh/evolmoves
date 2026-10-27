@@ -407,10 +407,11 @@ pub(crate) fn prune_graft_align_forward(
     // B3 step 2: rebind the one `PeelSpaces` to the local names the body already used, so every statement
     // below is byte-identical to the pre-fold version.  Both roles share one `mix` (the caller built them
     // from the same `sub.mix`), so reading it off the target is the same value the loose param carried.
-    let (tsp, psp) = (spaces.target(), spaces.proposal());
+    // ★ B3 step 3 — the PROPOSAL side no longer needs a `(scorer_q, scorer_pi, mix, scorer_table)`
+    // rebinding: `split_and_align` / `log_split_and_align_prob` take `spaces.proposal()` whole.
+    let tsp = spaces.target();
     let (q, pi, mix) = (tsp.q(), tsp.pi(), tsp.mix());
-    let (scorer_q, scorer_pi) = (psp.q(), psp.pi());
-    let (table, scorer_table) = (tsp.table(), psp.table());
+    let table = tsp.table();
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
         Some(&k) => k,
@@ -498,7 +499,7 @@ pub(crate) fn prune_graft_align_forward(
         (None, Vec::new())
     };
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
-        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), scorer_table, relay_fwd, &guide_msa_fwd, band_width, &pin_cols, None, fwd_peel_cache);
+        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, spaces.proposal().sub(), lambda, mu, r_frag, use_edge_peel, mode2.map(|(l_mn, _)| l_mn), relay_fwd, &guide_msa_fwd, band_width, &pin_cols, None, fwd_peel_cache);
 
     // Reverse: phi_ik = compose(i→j, j→k); logSplitAndAlignProbDecomposed on the base history.
     let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
@@ -516,7 +517,7 @@ pub(crate) fn prune_graft_align_forward(
         (None, Vec::new())
     };
     let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
-        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, scorer_table, relay_rev, &guide_msa_rev, band_width, &pin_cols, None, rev_peel_cache);
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, spaces.proposal().sub(), lambda, mu, r_frag, use_edge_peel, relay_rev, &guide_msa_rev, band_width, &pin_cols, None, rev_peel_cache);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
     let dir_l = directed_topology(&h_prime.tree, l);

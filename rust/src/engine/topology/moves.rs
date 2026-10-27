@@ -884,7 +884,7 @@ pub fn engine_felsenstein_params_dbg(d: &HistoryData, root: Node, q_row_major: &
 /// Single-class; for cell-by-cell parity vs TS `logHistoryRootPSWM`.
 pub fn engine_log_history_root_pswm_dbg(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> String {
     fn jf(x: f64) -> String { if x.is_finite() { format!("{}", x) } else { "null".to_string() } }
-    let prof = log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default());
+    let prof = log_history_root_pswm(&History::from_data(d), root, SubSpace::new(q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default()));
     let rows: Vec<String> = prof.iter().map(|r| format!("[{}]", r.iter().map(|&x| jf(x)).collect::<Vec<_>>().join(","))).collect();
     format!("[{}]", rows.join(","))
 }
@@ -1275,7 +1275,8 @@ impl PeeledLogSub {
     }
 }
 
-pub(crate) fn make_peeled_log_sub(h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable, u: Node, v: Node, root: Node) -> PeeledLogSub {
+pub(crate) fn make_peeled_log_sub(h: &History, space: TargetSpace, u: Node, v: Node, root: Node) -> PeeledLogSub {
+    let (q, pi, mix, table) = (space.q(), space.pi(), space.mix(), space.table());
     // A REAL assert, not `debug_assert!`: this precondition is load-bearing for CORRECTNESS (the per-length
     // combine below is single-class, so a non-trivial mixture would silently mis-score every slice-sampler
     // shrink comparison — a ~1e-13-sensitive path, see the `PeeledLogSub` doc), and a guard compiled out of
@@ -1287,8 +1288,8 @@ pub(crate) fn make_peeled_log_sub(h: &History, q: &[f64], pi: &[f64], mix: Mixtu
     //     Rust `delete_branch(h,x,y).1` (=hx) is the component containing `y` ⇒ delete_branch(h,v,u).1 = u-side.
     let (_, u_side, _) = delete_branch(h, v, u);
     let (_, v_side, _) = delete_branch(h, u, v);
-    let wu = log_history_root_pswm(&u_side, u, q, pi, mix, table);
-    let wv = log_history_root_pswm(&v_side, v, q, pi, mix, table);
+    let wu = log_history_root_pswm(&u_side, u, space.sub());
+    let wv = log_history_root_pswm(&v_side, v, space.sub());
     // (2) split columns (BuildMSA order): dynamic = both u,v present (keep the two residue positions);
     //     static = u or v absent (summed once, length-independent).
     let msa_root = canonical_root(&h.tree);
@@ -1350,7 +1351,7 @@ pub(crate) fn slice_branch_move(
     ctx: &MoveCtx,
     slice_width: f64, slice_steps: usize,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, indel_factor, spaces, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, indel_factor, spaces, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 98;
     // 1. canonical-sorted branch pick — 1 CHAIN draw (content-determined, resume-safe; ts:2562).
@@ -1366,7 +1367,7 @@ pub(crate) fn slice_branch_move(
     }
     let (bu, bv) = parse_branch(bk);
     let root = canonical_root(&history.tree);
-    let peel = make_peeled_log_sub(history, q, pi, sub.mix, table, bu, bv, root);
+    let peel = make_peeled_log_sub(history, spaces.target(), bu, bv, root);
     let base = history.clone();
     let gtilde = |t: f64| -> f64 {
         let ell = t.dexp();

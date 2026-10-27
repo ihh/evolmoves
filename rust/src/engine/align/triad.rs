@@ -470,7 +470,8 @@ pub(crate) fn sample_subtree(rng: &mut MersenneTwister, tree: &Tree, p: f64) -> 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn split_and_align<R: FnMut() -> f64>(
     rng: &mut R, l: Node, m: Node, n: Node, x: Node, h_ln: &History, h_x: &History, phi_ln: &[u8],
-    l_lm: f64, l_mx: f64, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // ★ B3 step 3 — the PROPOSAL peel space (was `q`/`pi`/`mix` + a separate `table`).
+    l_lm: f64, l_mx: f64, space: SubSpace, lambda: f64, mu: f64, r_frag: f64,
     // The reattach usePeel fast path (ts/mcmc-runner.ts `peelsFor` → SplitAndAlign `edgePeel`/`uFwd`):
     // when true (single-class + K≥kStar), m's `seqm` is read from the edge peel of `(l,n)` on `h_ln`
     // (the contracted tree) at split `u = l_lm/ℓ_ln`, instead of the exact `log_history_root_pswm`.
@@ -481,7 +482,6 @@ pub(crate) fn split_and_align<R: FnMut() -> f64>(
     // total `t_ln = l_lm + l_mn` (⇒ `t_mn = t_ln − l_lm = l_mn`).  `None` ⇒ Mode-1 (byte-identical).
     // Dated always uses `use_edge_peel=false`, so the `l_lm/t_ln` edge-peel branch never reads this t_ln.
     l_mn_override: Option<f64>,
-    table: &ObsTable,
     // §X1 band (port of MakePairGuide): relay endpoint `k` (None ⇒ the legacy `bl(l,m)<bl(m,n)?l:n` pick),
     // the guide MSA (BuildMSA of the realign history, for GetPair(k,x)), and band_width (Infinity ⇒ full
     // ⇒ byte-identical; the guide is only built/used when finite, so callers may pass an empty guide_msa).
@@ -508,14 +508,14 @@ pub(crate) fn split_and_align<R: FnMut() -> f64>(
         None => *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0),
     };
     let t_mn = l_mn_override.unwrap_or(t_ln - l_lm);
-    let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, l_mn_override, mix.t_indel, rng);
+    let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, l_mn_override, space.mix().t_indel, rng);
     let a_lm = state_path_to_pair_align(&phi_lm); // l→m
     let a_mn = state_path_to_pair_align(&phi_mn); // m→n
     let h_m = split_branch(l, m, n, h_ln, l_lm, t_mn, seq_len_m, a_lm, a_mn);
     // usePeel fast path: m's seqm from the edge peel of (l,n) on the contracted `h_ln` at u=l_lm/ℓ_ln.
     // Degenerate frame (edge absent / t_ln=0) ⇒ None ⇒ align_nodes falls back to the exact peel.
     let seqm_fast = if use_edge_peel && t_ln > 0.0 {
-        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi, table, mix, peel_cache)
+        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, space, peel_cache)
     } else {
         None
     };
@@ -574,7 +574,7 @@ pub(crate) fn split_and_align<R: FnMut() -> f64>(
             _ => None,
         }
     });
-    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, guide.as_deref(), band_width, pins_resolved.as_deref(), box_coords, rng);
+    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, space, lambda, mu, r_frag, seqm_fast.as_deref(), guide.as_deref(), band_width, pins_resolved.as_deref(), box_coords, rng);
     let a_mx = state_path_to_pair_align(&phi_mx); // m→x
     let h_mx = add_branch(m, x, &h_m, h_x, l_mx, a_mx);
     (phi_lm, phi_mn, phi_mx, h_mx, log_mid + log_align, log_mid, log_align)
@@ -588,13 +588,13 @@ pub(crate) fn split_and_align<R: FnMut() -> f64>(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn log_split_and_align_prob(
     l: Node, m: Node, n: Node, x: Node, history_0: &History, psi_lm: &[u8], psi_mn: &[u8],
-    psi_mx: &[u8], q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // ★ B3 step 3 — the SAME PROPOSAL peel space the forward sampler is given (the DB firewall).
+    psi_mx: &[u8], space: SubSpace, lambda: f64, mu: f64, r_frag: f64,
     // The reattach usePeel fast path (reverse direction): when true, m's `seqm` for the reverse
     // density is read from the edge peel of the RE-SPLIT edge (l,n) on the contracted tree
     // (m merged out of `history_m`) at `u = t_lm/(t_lm+t_mn)` — matching TS
     // `logSplitAndAlignProbDecomposed(...,revPeel,uRev)`.  false ⇒ exact peel ⇒ byte-identical.
     use_edge_peel: bool,
-    table: &ObsTable,
     // §X1 band: SAME MakePairGuide relay recipe as the forward, on this (reverse) frame — see split_and_align.
     relay_k: Option<Node>,
     guide_msa: &[Vec<(Node, usize)>],
@@ -610,7 +610,7 @@ pub(crate) fn log_split_and_align_prob(
 ) -> (f64, f64, f64) {
     let t_lm = *history_0.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
     let t_mn = *history_0.branch_length.get(&make_branch_key(m, n)).unwrap_or(&0.0);
-    let log_mid = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, psi_lm, psi_mn, mix.t_indel);
+    let log_mid = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, psi_lm, psi_mn, space.mix().t_indel);
     let (hm, hx, l_mx) = delete_branch(history_0, m, x);
     // §X1/§X2 reverse relay k (shared by the band-centre guide + the pin resolution).
     let k_relay = relay_k.unwrap_or(if t_lm < t_mn { l } else { n });
@@ -667,14 +667,14 @@ pub(crate) fn log_split_and_align_prob(
         let t_ln = t_lm + t_mn;
         if t_ln > 0.0 {
             let contracted = merge_branches(l, m, n, &hm); // merge m out ⇒ edge (l,n), length t_lm+t_mn
-            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi, table, mix, peel_cache)
+            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, space, peel_cache)
         } else {
             None
         }
     } else {
         None
     };
-    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, guide.as_deref(), band_width, pins_resolved.as_deref(), box_coords);
+    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, space, lambda, mu, r_frag, seqm_fast.as_deref(), guide.as_deref(), band_width, pins_resolved.as_deref(), box_coords);
     (log_mid + log_align, log_mid, log_align)
 }
 

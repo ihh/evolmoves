@@ -19,17 +19,15 @@ use crate::engine::*;
 ///    profile at `root` — the SAME `column_log_profile_probspace_into` the WASM
 ///    `felsenstein_batch_columns_log_profile` calls, with the SAME per-column inputs
 ///    (all column nodes, all present residues incl. `root`, subtree_root = `root`).
-pub(crate) fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Vec<Vec<f64>> {
-    let a = pi.len();
-    // Mixture (+I/+Γ): the profile is over the C·A AUGMENTED alphabet (matching TS `logHistoryRootPSWM`
-    // on a BlockyRateMatrix — `ColumnLogProfile` returns the C·A CLV).  Reduces to the single-class path
-    // below when trivial (byte-identical — that path is validated by the gap-B gate).
-    let (aug, blocks): (usize, Option<Vec<MixtureBlock>>) = if mix.is_trivial() {
-        (a, None)
-    } else {
-        let b = mix.blocks();
-        (b.len() * a, Some(b))
-    };
+pub(crate) fn log_history_root_pswm(h: &History, root: Node, space: SubSpace) -> Vec<Vec<f64>> {
+    let table = space.table();
+    let a = space.block_a();
+    // Mixture (+I/+Γ, or ★ B3 step 3 a PROFILE mixture): the profile is over the C·A AUGMENTED alphabet
+    // (matching TS `logHistoryRootPSWM` on a BlockyRateMatrix — `ColumnLogProfile` returns the C·A CLV).
+    // Reduces to the single-class path when the space is single-class (byte-identical — that path is
+    // validated by the gap-B gate).
+    let aug = space.aug();
+    let spec = space.peel_spec();
     if h.tree.is_empty() {
         // Single-node history: the leaf CLV = one-hot per observed residue, expanded to the augmented
         // states via the CSR observation table (IUPAC/gaps-as-missing) and BROADCAST to every class block
@@ -51,13 +49,10 @@ pub(crate) fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64]
     let dir_msa = directed_topology(&h.tree, msa_root);
     let post_msa = postorder(&h.tree, msa_root);
     let msa = build_msa(h, msa_root, &dir_msa, &post_msa);
-    // Felsenstein params rooted at the PROFILE node `root` — single-class or the C-block augmented peel
-    // (the SAME `build_felsenstein_params_mixture` the mixture likelihood uses; the leaf-broadcast kernel
-    // handles the observed→augmented mapping).
-    let (params, _branch) = match &blocks {
-        None => build_felsenstein_params(h, root, q_row_major, pi, table),
-        Some(b) => build_felsenstein_params_mixture(h, root, q_row_major, pi, b, table),
-    };
+    // Felsenstein params rooted at the PROFILE node `root`, from the space's ONE peel recipe (the SAME
+    // `build_felsenstein_params_spec` the likelihood uses; the leaf-broadcast kernel handles the
+    // observed→augmented mapping).
+    let (params, _branch) = build_felsenstein_params_spec(h, root, &spec, a, table);
     let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, aug);
     let mut out: Vec<Vec<f64>> = Vec::new();
     for col in &msa {
@@ -83,7 +78,7 @@ pub(crate) fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64]
 /// WASM/native entry: the per-position log-profile (PSWM) at `root` for a serialized
 /// History, as a `Vec<Vec<f64>>` (row per `root` position, `A` symbols each).
 pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> Vec<Vec<f64>> {
-    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default())
+    log_history_root_pswm(&History::from_data(d), root, SubSpace::new(q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default()))
 }
 
 /// WASM/test entry: the C·A AUGMENTED per-position log-profile (PSWM) at `root` under a +Γ/+I mixture —
@@ -91,7 +86,7 @@ pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[
 /// `logHistoryRootPSWM(h, node, blockySub)`.
 pub fn engine_log_history_root_pswm_mix(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<Vec<f64>> {
     let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
-    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, mix, &ObsTable::default())
+    log_history_root_pswm(&History::from_data(d), root, SubSpace::new(q_row_major, pi, mix, &ObsTable::default()))
 }
 
 /// The observed-residue content key of a column, over the OBSERVED (`h.seqs`) nodes only — the
@@ -213,7 +208,8 @@ where
 
 pub(crate) fn midpoint_seqm_edge_peel(
     contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
-    q_row_major: &[f64], pi: &[f64], table: &ObsTable, mix: MixtureCfg,
+    // ★ B3 step 3 — the PROPOSAL peel space (was a loose `(q, pi, table, mix)`).
+    space: SubSpace,
     // INC-O2d reuse: `&mut None` ⇒ build the sweep here (byte-identical to the pre-cache path); the two
     // reattach K-loops pass ONE cell per direction so the (invariant) sweep is built once, not K times.
     peel_cache: &mut Option<EdgePeelByContent>,
@@ -222,16 +218,11 @@ pub(crate) fn midpoint_seqm_edge_peel(
     // alphabet, mirroring `log_history_root_pswm`.  `a` = augmented CLV dim (C·A, or A single-class);
     // `block_a` = per-class residue alphabet.  Single-class (mix.is_trivial): a==block_a, revs==[Some(raw-q)],
     // mixture_logexp_blockdiag == flatten_amat(rev.log_exp_at) ⇒ BYTE-IDENTICAL to the pre-port code.
-    let block_a = pi.len();
-    let (a, blocks): (usize, Option<Vec<MixtureBlock>>) = if mix.is_trivial() {
-        (block_a, None)
-    } else {
-        let b = mix.blocks();
-        (b.len() * block_a, Some(b))
-    };
+    let (table, block_a, a) = (space.table(), space.block_a(), space.aug());
+    let spec = space.peel_spec();
     let ell = *contracted.branch_length.get(&make_branch_key(l, n))?;
     // The two u-dependent half-edge BLOCK-DIAGONAL log-transition matrices (l→m over u·ℓ, m→n over (1−u)·ℓ).
-    let revs = build_scorer_revs(q_row_major, pi, mix, block_a);
+    let revs = build_scorer_revs(&spec, block_a);
     let half_l = mixture_logexp_blockdiag(&revs, u * ell, block_a, a); // l-side propagation
     let half_n = mixture_logexp_blockdiag(&revs, (1.0 - u) * ell, block_a, a); // n-side propagation
     let half_l_prob = exp_mat(&half_l, a); // INC-O2e: loop-invariant ⇒ exp ONCE (was C exps each per m-column)
@@ -265,10 +256,7 @@ pub(crate) fn midpoint_seqm_edge_peel(
         // c_root (its column CONTENT is root-invariant); only the peel's rooting + orientation change here.
         let wt_root = whole_tree_peel_root(&contracted.tree);
         let wt_dir = directed_topology(&contracted.tree, wt_root);
-        let (params, branch) = match &blocks {
-            None => build_felsenstein_params(contracted, wt_root, q_row_major, pi, table),
-            Some(b) => build_felsenstein_params_mixture(contracted, wt_root, q_row_major, pi, b, table),
-        };
+        let (params, branch) = build_felsenstein_params_spec(contracted, wt_root, &spec, block_a, table);
         let n_nodes = params.n_nodes;
         // The parent/child of edge (l,n) under the wt_root rooting: p = anc(l,n) toward wt_root; c = the other.
         let (e_lo, e_hi) = parse_branch(make_branch_key(l, n));
@@ -326,10 +314,7 @@ pub(crate) fn midpoint_seqm_edge_peel(
         }
     } else {
         // === l-rooted contentKeyedEdgePeel (reattachMtm / SPRA / nni / slideNodeAlign) ===
-        let (params, branch) = match &blocks {
-            None => build_felsenstein_params(contracted, l, q_row_major, pi, table),
-            Some(b) => build_felsenstein_params_mixture(contracted, l, q_row_major, pi, b, table),
-        };
+        let (params, branch) = build_felsenstein_params_spec(contracted, l, &spec, block_a, table);
         let n_nodes = params.n_nodes;
         let l_observed = contracted.seqs.contains_key(&l);
         let nb = (n as usize) * a;
@@ -419,12 +404,13 @@ pub(crate) fn midpoint_seqm_edge_peel(
 ///    times the substitution transition — the odds-emission convention's M block);
 ///  - `log_ins[i] = log_del[i] = logπ_i` (insert/delete emit the equilibrium).
 /// `log_sub` is row-major `A×A` (single class ⇒ one block).
-pub(crate) fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64, mix: MixtureCfg) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-    let a = pi.len();
-    let (mut log_sub, mut log_ins, mut log_del) = if mix.is_trivial() {
-        let rev = reversible_exp_cached(q_row_major, a, pi);
+pub(crate) fn build_smide_emission_tables(space: SubSpace, ell: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mix = space.mix();
+    let a = space.block_a();
+    let (mut log_sub, mut log_ins, mut log_del) = if space.is_single_class() {
+        let rev = reversible_exp_cached(space.q(), a, space.pi());
         let le = rev.log_exp_at(ell); // ln(max(exp(Q·ell), 0)), A×A
-        let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
+        let log_pi: Vec<f64> = space.pi().iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
         let mut log_sub = vec![0.0f64; a * a];
         for i in 0..a {
             for j in 0..a {
@@ -435,17 +421,21 @@ pub(crate) fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: 
         (log_sub, log_pi.clone(), log_pi)
     } else {
         // Mixture: block-packed `log_sub` (C blocks of A×A ⇒ len = aug·A, the `new_blocky` layout) with the
-        // AUGMENTED ancestor eqm `ln(w_c·π_i)`; `log_ins = log_del =` the augmented `log_pi` (len aug).  The
-        // per-block exp uses the SAME scaled-generator + ReversibleExp / identity-log-transition construction
-        // as `build_felsenstein_params_mixture` (⇒ byte-identical to the validated mixture likelihood's blocks).
-        let blocks = mix.blocks();
-        let aug = blocks.len() * a;
+        // AUGMENTED ancestor eqm `ln(w_c·π^(c)_i)`; `log_ins = log_del =` the augmented `log_pi` (len aug).
+        // The per-block exp + per-block π come from the space's [`PeelSpec`] — the SAME recipe
+        // `build_felsenstein_params_spec` peels the TARGET with ⇒ byte-identical to the validated mixture
+        // likelihood's blocks, and (★ B3 step 3) now expressive enough for a PROFILE mixture, whose block
+        // `c` carries its OWN generator `Q_c` AND its OWN stationary `π^(c)`.  That per-class π is the piece
+        // a `MixtureCfg` could not supply, and the reason this emission used to read one shared `pi`.
+        let spec = space.peel_spec();
+        let aug = spec.blocks.len() * a;
         let mut log_sub = vec![NEG_INF; aug * a];
         let mut log_ins = vec![NEG_INF; aug];
-        for (bi, blk) in blocks.iter().enumerate() {
-            let le = block_log_exp_at(blk, q_row_major, pi, a, ell); // a×a row-major
+        for (bi, (blk, w)) in spec.blocks.iter().enumerate() {
+            let le = spec.block_log_exp_flat(blk, a, ell); // a×a row-major
+            let bpi = spec.block_pi(blk);
             for i in 0..a {
-                let lpi = (blk.weight * pi[i]).dln();
+                let lpi = (w * bpi[i]).dln();
                 log_ins[bi * a + i] = lpi;
                 for j in 0..a {
                     let v = le[i * a + j];
@@ -470,45 +460,9 @@ pub(crate) fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: 
     (log_sub, log_ins, log_del)
 }
 
-/// The `a×a` row-major log-transition for ONE mixture block at branch length `ell` — the SAME block
-/// construction `build_felsenstein_params_mixture` uses (a `Scaled(s)` block builds `ReversibleExp` on
-/// the scaled generator `off-diag×s + diag=−Σ`, then `log_exp_at(ell)`; an `Invariant` block is the
-/// identity log-transition, 0 on the diagonal / −∞ off) — so the align emission tables are byte-identical
-/// to the mixture likelihood's per-branch matrices.
-pub(crate) fn block_log_exp_at(blk: &MixtureBlock, q_row_major: &[f64], pi: &[f64], a: usize, ell: f64) -> Vec<f64> {
-    match blk.kind {
-        RateBlockKind::Invariant => {
-            let mut m = vec![NEG_INF; a * a];
-            for i in 0..a {
-                m[i * a + i] = 0.0;
-            }
-            m
-        }
-        RateBlockKind::Scaled(s) => {
-            let mut scaled = vec![0.0f64; a * a];
-            for i in 0..a {
-                let mut diag = 0.0f64;
-                for jj in 0..a {
-                    if i != jj {
-                        let v = q_row_major[i * a + jj] * s;
-                        scaled[i * a + jj] = v;
-                        diag -= v;
-                    }
-                }
-                scaled[i * a + i] = diag;
-            }
-            let rev = reversible_exp_cached(&scaled, a, pi);
-            let le = rev.log_exp_at(ell);
-            let mut out = vec![0.0f64; a * a];
-            for i in 0..a {
-                for j in 0..a {
-                    out[i * a + j] = le[(i, j)];
-                }
-            }
-            out
-        }
-    }
-}
+// ★ B3 step 3 — `block_log_exp_at` (the SECOND, independent per-block log-transition builder, which knew
+// only `Invariant`/`Scaled` and therefore could not express a per-class generator) is DELETED in favour of
+// the one mechanism, `PeelSpec::block_log_exp_flat` — the same `block_rev` the TARGET peel uses.
 
 /// Stochastic Forward traceback over a full SMIDE matrix — the Rust port of
 /// `ts/smide.ts smideTraceback` (the walk `SmideForwardMatrix.traceback(rng)` runs at the
@@ -699,12 +653,15 @@ pub(crate) fn reverse_path_in_band(env: Option<&dyn Envelope>, phi_mx: &[u8]) ->
 
 pub(crate) fn align_nodes<R: FnMut() -> f64>(
     hm: &History, m: Node, hx: &History, x: Node, ell: f64,
-    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // ★ B3 step 3 — the PROPOSAL peel space (generator + its table + its mixture/profile), not a loose
+    // `(q, pi, mix, table)`: the realign emission must be able to express a PROFILE mixture's per-class
+    // `(Q_c, π^(c))`, which a `MixtureCfg` cannot.
+    space: SubSpace,
+    lambda: f64, mu: f64, r_frag: f64,
     // The reattach usePeel fast path: m's precomputed edge-peel `seqm` (SINGLE-CLASS only).  `Some`
     // ⇒ use it instead of the exact `log_history_root_pswm(hm, m)` — bit-identical to TS
     // `AlignNodes(...,edgePeel,u)`.  `None` ⇒ the exact peel (every non-reattach caller ⇒ byte-identical).
     seqm_override: Option<&[Vec<f64>]>,
-    table: &ObsTable,
     // §X1: the band center (m→x guide alignment, `[mPos,xPos]`) + `band_width` (Infinity ⇒ full envelope ⇒
     // byte-identical to pre-§X1).  `guide_pairs` must be `Some` whenever `band_width` is finite.
     guide_pairs: Option<&[[usize; 2]]>,
@@ -717,18 +674,17 @@ pub(crate) fn align_nodes<R: FnMut() -> f64>(
     box_coords: Option<[usize; 4]>,
     rng: &mut R,
 ) -> (Vec<u8>, f64, f64) {
-    let a = pi.len();
-    // Under a +I/+Γ mixture the profiles + emission tables are over the C·A AUGMENTED alphabet, run
-    // through the block-diagonal `new_blocky` Forward (block_size=A); trivial ⇒ aug=A ⇒ `new_blocky`
-    // == `new` (single block) ⇒ byte-identical to the pre-mixture align path.
-    let aug = if mix.is_trivial() { a } else { mix.block_count() * a };
+    let (a, aug, mix) = (space.block_a(), space.aug(), space.mix());
+    // Under a mixture the profiles + emission tables are over the C·A AUGMENTED alphabet, run through the
+    // block-diagonal `new_blocky` Forward (block_size=A); single-class ⇒ aug=A ⇒ `new_blocky` == `new`
+    // (single block) ⇒ byte-identical to the pre-mixture align path.
     let seqm = match seqm_override {
         Some(s) => s.to_vec(),
-        None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table), // Lm × aug
+        None => log_history_root_pswm(hm, m, space), // Lm × aug
     };
-    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table); // Lx × aug
+    let seqx = log_history_root_pswm(hx, x, space); // Lx × aug
     let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell, mix.t_indel);
-    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(space, ell);
     let lm = seqm.len();
     let lxx = seqx.len();
     // PROBSPACE Forward (rescaled, no per-cell logSumExp) — the production TS default
@@ -776,12 +732,14 @@ pub(crate) fn safe_log_sub(a: f64, b: f64) -> f64 {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn log_align_nodes_prob(
     hm: &History, m: Node, hx: &History, x: Node, ell: f64, phi_mx: &[u8],
-    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // ★ B3 step 3 — the SAME `SubSpace` the `align_nodes` sampler is given (the DB firewall: the reverse
+    // density's per-M emission must equal the sampler's to the bit, so they must read ONE space).
+    space: SubSpace,
+    lambda: f64, mu: f64, r_frag: f64,
     // The reattach usePeel fast path (reverse direction): m's precomputed edge-peel `seqm`
     // (SINGLE-CLASS only); `Some` ⇒ use it instead of the exact peel (bit-identical to TS
     // `logAlignNodesProb(...,edgePeel,u)`); `None` ⇒ exact peel (byte-identical).
     seqm_override: Option<&[Vec<f64>]>,
-    table: &ObsTable,
     // §X1: SAME band center + band_width as the `align_nodes` sampler (the DB firewall) — Infinity ⇒ full.
     guide_pairs: Option<&[[usize; 2]]>,
     band_width: f64,
@@ -790,19 +748,18 @@ pub(crate) fn log_align_nodes_prob(
     // §X3: SAME per-frame-resolved local-envelope box as the sampler (the DB firewall).
     box_coords: Option<[usize; 4]>,
 ) -> f64 {
-    let a = pi.len();
-    // Aug alphabet + block size (trivial ⇒ aug=A, bs=A ⇒ the dense single-class path).  The x_odds
-    // decomposition below is the BLOCK-CONFINED form of `SmideForwardMatrix::new_blocky` (smide.rs) —
-    // the DB firewall: this reverse-density scorer's per-M emission must equal the sampler's to the bit.
-    let aug = if mix.is_trivial() { a } else { mix.block_count() * a };
+    let (a, aug, mix) = (space.block_a(), space.aug(), space.mix());
+    // Aug alphabet + block size (single-class ⇒ aug=A, bs=A ⇒ the dense path).  The x_odds decomposition
+    // below is the BLOCK-CONFINED form of `SmideForwardMatrix::new_blocky` (smide.rs) — the DB firewall:
+    // this reverse-density scorer's per-M emission must equal the sampler's to the bit.
     let bs = a;
     let seqm = match seqm_override {
         Some(s) => s.to_vec(),
-        None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table),
+        None => log_history_root_pswm(hm, m, space),
     };
-    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table);
+    let seqx = log_history_root_pswm(hx, x, space);
     let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell, mix.t_indel);
-    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(space, ell);
     let lm = seqm.len();
     let lxx = seqx.len();
     let env = band_env(lm, lxx, guide_pairs, band_width, pins, box_coords);
@@ -1156,7 +1113,7 @@ pub fn engine_log_align_nodes_prob(
         Ok(d) => History::from_data(&d),
         Err(_) => return f64::NAN,
     };
-    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), None, f64::INFINITY, None, None)
+    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, SubSpace::new(q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default()), lambda, mu, r_frag, None, None, f64::INFINITY, None, None)
 }
 
 /// WASM/native entry: run `align_nodes` on two serialized sub-histories with a fresh
@@ -1177,7 +1134,7 @@ pub fn engine_align_nodes(
     };
     let mut rng = MersenneTwister::new(seed);
     let (path, log_prob, log_fwd) =
-        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), None, f64::INFINITY, None, None, &mut || rng.random());
+        align_nodes(&hm, m, &hx, x, ell, SubSpace::new(q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default()), lambda, mu, r_frag, None, None, f64::INFINITY, None, None, &mut || rng.random());
     #[derive(Serialize)]
     struct Out {
         path: Vec<u8>,

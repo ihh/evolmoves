@@ -409,25 +409,9 @@ pub(crate) fn flatten_amat(m: &nalgebra::DMatrix<f64>, a: usize) -> Vec<f64> {
     f
 }
 
-/// `ReversibleExp` on the SCALED generator `s·Q` (off-diagonals ×s, `diag_i = −Σ_{j≠i} s·Q_ij`
-/// with j ascending — byte-identical to TS `scaleDenseRateMatrix`/`setNegativeDiagonal`, the P0.3
-/// scale-then-exp discipline).  Shared by `build_felsenstein_params_mixture` and the carried-CLV
-/// scorer's per-class pendant/half matrices.
-pub(crate) fn scaled_rev(q_row_major: &[f64], pi: &[f64], s: f64, a: usize) -> ReversibleExp {
-    let mut scaled = vec![0.0f64; a * a];
-    for i in 0..a {
-        let mut diag = 0.0f64;
-        for jj in 0..a {
-            if i != jj {
-                let v = q_row_major[i * a + jj] * s;
-                scaled[i * a + jj] = v;
-                diag -= v;
-            }
-        }
-        scaled[i * a + i] = diag;
-    }
-    reversible_exp_cached(&scaled, a, pi)
-}
+// ★ B3 step 3 — `scaled_rev` is DELETED: it was a third copy of the scaled-generator construction,
+// now reached only through `PeelSpec::block_rev(Scaled(s))` (byte-identical — same scaled matrix, same
+// `reversible_exp_cached`).
 
 /// The per-class pendant/half branch matrix as a BLOCK-DIAGONAL `aug×aug` (row-major) LOG matrix:
 /// block `c` = `log exp(scaled_c·Q·len)` on `[c·A, c·A+A)`, off-block = −∞.  The block-diagonal −∞
@@ -459,22 +443,17 @@ pub(crate) fn mixture_logexp_blockdiag(revs: &[Option<ReversibleExp>], len: f64,
     out
 }
 
-/// Per-class `ReversibleExp` for the carried-CLV pendant/half matrices.  Gated so the SINGLE-CLASS
-/// (trivial-mix) path is byte-identical: it uses the RAW `q` (the exact matrix `build_felsenstein_params`
-/// / the former `self.rev` used), NOT the `scaled_rev(…, 1.0)` rebuild (whose recomputed diagonal could
-/// drift by a ULP).  The mixture path builds one `scaled_rev` per `Scaled` block (Invariant ⇒ None).
-pub(crate) fn build_scorer_revs(q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, a: usize) -> Vec<Option<ReversibleExp>> {
-    if mix.is_trivial() {
-        vec![Some(reversible_exp_cached(q_row_major, a, pi))]
-    } else {
-        mix.blocks()
-            .iter()
-            .map(|b| match b.kind {
-                RateBlockKind::Invariant => None,
-                RateBlockKind::Scaled(s) => Some(scaled_rev(q_row_major, pi, s, a)),
-            })
-            .collect()
-    }
+/// Per-class `ReversibleExp` for the carried-CLV pendant/half matrices — one per block of the space's
+/// [`PeelSpec`], i.e. the SAME per-block generators `build_felsenstein_params_spec` peels the target with.
+///
+/// ★ B3 step 3 — keyed by the spec rather than by `(q, pi, mix)`, which makes the carried-CLV attachment
+/// scorer expressible under a PROFILE mixture (block `c` = its own `Q_c`, reversible w.r.t. its own
+/// `π^(c)`).  Byte-neutral for the two pre-existing cases: the single-class spec is `[(Base, 1.0)]` and
+/// `PeelSpec::block_rev(Base)` is literally `reversible_exp_cached(q, a, pi)` on the RAW `q` (NOT a
+/// `scaled_rev(…, 1.0)` rebuild, whose recomputed diagonal could drift by a ULP), and
+/// `block_rev(Scaled(s))` builds the scaled generator exactly as [`scaled_rev`] does.
+pub(crate) fn build_scorer_revs(spec: &PeelSpec, a: usize) -> Vec<Option<ReversibleExp>> {
+    spec.blocks.iter().map(|(b, _)| spec.block_rev(b, a)).collect()
 }
 
 /// The reusable carried-CLV scorer for pruning `x` off `j` in `base` — shared setup
@@ -586,17 +565,22 @@ impl CarriedClvScorer {
     /// means (`spaces.proposal().sub()` / `spaces.target().sub()`) out loud.  What it can no longer be
     /// handed is a generator paired with a table that does not address its augmented space.
     pub(crate) fn new(base_rc: Rc<History>, j: Node, x: Node, space: SubSpace) -> Option<CarriedClvScorer> {
-        let (q, pi, mix, table) = (space.q(), space.pi(), space.mix(), space.table());
+        let table = space.table();
         // A1: the caller hands us an `Rc<History>` it already holds (shared across this move's selection +
         // weight scorers); we store that Rc instead of deep-cloning.  `base` is the `&History` the body reads
         // (unchanged — Rc derefs), so every line below is byte-identical to the pre-A1 code.
         let base: &History = &base_rc;
-        let block_a = pi.len();
-        let n_blocks = mix.block_count();
+        // ★ B3 step 3 — ONE peel recipe for this scorer's params AND its pendant/half matrices, derived from
+        // the space (so a PROFILE mixture's per-class `(Q_c, π^(c))` flows through both).  Byte-neutral for
+        // the pre-existing cases: `block_a == pi.len()`, `peel_blocks() == mix.block_count()` (they coincide
+        // — a trivial mix has `block_count() == 1`), and the spec IS what the two former
+        // `build_felsenstein_params{,_mixture}` wrappers built.
+        let spec = space.peel_spec();
+        let block_a = space.block_a();
+        let n_blocks = space.peel_blocks();
         let a = n_blocks * block_a; // CLV dimension (augmented under a mixture)
-        let blocks = mix.blocks();
-        // Per-class scaled generators for the pendant/half block-diagonal exp matrices (raw-q when trivial).
-        let revs = build_scorer_revs(q, pi, mix, block_a);
+        // Per-class generators for the pendant/half block-diagonal exp matrices (raw-q when single-class).
+        let revs = build_scorer_revs(&spec, block_a);
         let (history_j, history_x, l_jx) = delete_branch(base, j, x);
         let nbrs: Vec<Node> =
             neighbours_of(j, &base.tree).into_iter().filter(|&v| v != x).collect();
@@ -615,13 +599,8 @@ impl CarriedClvScorer {
             .copied()
             .find(|&v| degree(v, tp) >= 2)
             .unwrap_or_else(|| canonical_root(tp));
-        // Params: single-class build for the trivial mix (UNTOUCHED ⇒ byte-identical); the C-block
-        // augmented build otherwise (block_size stays A, alphabet C·A, block-diagonal transitions).
-        let (tp_params, tp_branch) = if mix.is_trivial() {
-            build_felsenstein_params(&contracted, tp_root, q, pi, table)
-        } else {
-            build_felsenstein_params_mixture(&contracted, tp_root, q, pi, &blocks, table)
-        };
+        // Params from the ONE spec (block_size stays A, alphabet C·A, block-diagonal transitions).
+        let (tp_params, tp_branch) = build_felsenstein_params_spec(&contracted, tp_root, &spec, block_a, table);
         let tp_dir = directed_topology(tp, tp_root);
         let tp_parent = tp_dir.parent.clone();
         let log_pi = tp_params.log_pi.clone();
@@ -632,11 +611,7 @@ impl CarriedClvScorer {
         let (x_params, x_branch, x_dir, x_postorder_set) = if history_x.tree.is_empty() {
             (None, None, None, None)
         } else {
-            let (xp, xb) = if mix.is_trivial() {
-                build_felsenstein_params(&history_x, x, q, pi, table)
-            } else {
-                build_felsenstein_params_mixture(&history_x, x, q, pi, &blocks, table)
-            };
+            let (xp, xb) = build_felsenstein_params_spec(&history_x, x, &spec, block_a, table);
             let xd = directed_topology(&history_x.tree, x);
             let xset: FxHashSet<Node> = xp.postorder.iter().copied().collect();
             (Some(xp), Some(xb), Some(xd), Some(xset))

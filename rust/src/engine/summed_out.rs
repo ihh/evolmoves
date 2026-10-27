@@ -36,7 +36,7 @@ pub(crate) fn summed_out_pair_forward(x: &[u32], y: &[u32], t: f64, q: &[f64], p
     let px = summed_out_delta_profile(x, a);
     let py = summed_out_delta_profile(y, a);
     let log_trans = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
-    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q, pi, t, MixtureCfg::trivial());
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(SubSpace::new(q, pi, MixtureCfg::trivial(), &ObsTable::default()), t);
     build_fwd_matrix(&log_trans, &log_sub, &log_ins, &log_del, &px, &py, a, a, None).get_log_forward()
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn summed_out_pair_forward(x: &[u32], y: &[u32], t: f64, q: &[f64], p
 pub(crate) fn summed_out_pair_align_prob(pairs: &[[usize; 2]], x: &[u32], y: &[u32], t: f64, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
     let a = pi.len();
     let log_trans = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
-    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q, pi, t, MixtureCfg::trivial());
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(SubSpace::new(q, pi, MixtureCfg::trivial(), &ObsTable::default()), t);
     let mut visited_x = vec![false; x.len()];
     let mut visited_y = vec![false; y.len()];
     let mut log_prob = 0.0;
