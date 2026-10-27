@@ -1,0 +1,205 @@
+/**
+ * Native-CLI refusals for configurations whose LATENT STATE the native binary cannot carry — the three
+ * findings of this batch, each previously a SILENT mis-score rather than a refusal:
+ *
+ *  1. A C-mixture PROFILE-MIXTURE `-m` model (`lg-c10.json`: a `mixture` array) with NO owner that builds a
+ *     real `CMixtureResident`.  `model.rs model_spec` can only return a PLACEHOLDER zero generator there —
+ *     the engine's `(alphabet, q, pi)` triple holds ONE A×A matrix while a profile mixture is C per-class
+ *     `(Q_c, π_c)` pairs — so with no resident installed that zero `q` became BOTH the target generator and
+ *     the align-proposal base (`exp(0·ℓ) = I`), and `pi` was class-0-only.  MEASURED: a plain
+ *     `-m lg-c10.json` run exited 0 and produced a completely different tree from the TS CLI (which loads
+ *     the file as a 200-state `BlockyRateMatrix`); `--gtr` additionally PANICKED in
+ *     `gtr_params_from_rate_matrix`; `marginal-likelihood` printed `log p(D) = -inf ± NaN` and exited 0.
+ *     The real-generator fix is blocked on the per-class `(Q_c, π_c)` PROPOSAL seam (`MixtureCfg` is a RATE
+ *     mixture — one shared π), i.e. the same gap pinned as the `--sample-cmixture` `known-divergence` case
+ *     in `native-cli-default-weights-parity.test.ts`; so a named refusal is the faithful minimum.
+ *
+ *  2. `--replica` with an owner whose latent state is not in `replica.rs RungCarry` — each inter-swap block
+ *     rebuilds the run config from the template, so the owner's state silently RESETS every swap interval.
+ *  3. `--checkpoint`/`--resume` with an owner that has no `resume_*` restore path — the resume continues the
+ *     rng stream from a RE-INITIALISED latent state, i.e. a different chain than the one saved.
+ *
+ * (2) and (3) were hand-maintained lists of owner names in `commands/mcmc.rs` and had drifted: both omitted
+ * `--sample-raser-persite`, `--sample-tkfdp` and `--summed-out-msa`.  They are now DERIVED from
+ * `engine/move_classes.rs OWNER_CAPS.{carried_across_replica_blocks, captured_in_snapshot}`, so a new owner
+ * must declare its carry bits and the CLI call sites need no edit.
+ *
+ * Pattern (per `native-cli-owner-caps.test.ts`): pin the MESSAGE and a CLEAN exit 1 — never `status !== 0`
+ * alone, since an exit code cannot say which guard fired — plus the paired SCOPING test proving the refusal
+ * did not swallow a configuration that must still run.  Native is spawned with `--reproducible` (the Audit
+ * tier).  Skips if the binary isn't built.
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const LG = path.join(__dirname, '__data__', 'lg.json');
+const LG_C10 = path.join(__dirname, '__data__', 'lg-c10.json');
+
+const runNative = (a: string[]) =>
+  spawnSync(NATIVE, ['--reproducible', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+
+// A lowercase-20-aa fixture matching lg-c10's alphabet (`arndcqeghilkmfpstwyv`), plus an uppercase one for
+// the plain lg.json cases.
+const MIX_NWK = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
+const MIX_ROWS = ['A arndcqeghi', 'B ar-dcqeghi', 'C arnd-qeghi', 'D arndcqe-hi'].join('\n');
+const PROT_ROWS = ['A ACDEFG-HIKL', 'B AD-EFGAIKL-', 'C ACDEWGHI-KM', 'D ACNEFG-HIKL'].join('\n');
+
+const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10);
+
+(ready ? describe : describe.skip)(
+  `native-CLI latent-state refusals [bin ${ready ? 'ok' : 'MISSING'}]`,
+  () => {
+    let dir: string;
+    let mixIn: string;
+    let protIn: string;
+    beforeAll(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-latent-'));
+      mixIn = path.join(dir, 'mix.sto');
+      protIn = path.join(dir, 'prot.sto');
+      fs.writeFileSync(mixIn, `# STOCKHOLM 1.0\n#=GF NH ${MIX_NWK}\n${MIX_ROWS}\n//\n`);
+      fs.writeFileSync(protIn, `# STOCKHOLM 1.0\n#=GF NH ${MIX_NWK}\n${PROT_ROWS}\n//\n`);
+    });
+    afterAll(() => {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
+    });
+
+    // ── 1. the profile-mixture placeholder generator ────────────────────────────────────────────────
+    const MIX_MSG = 'is a C-mixture profile-mixture model';
+
+    const mixCases: Array<{ tag: string; args: string[] }> = [
+      { tag: 'plain (no owner flag) — was a silent mis-score, exit 0', args: [] },
+      // Was a Rust PANIC: `gtr_params_from_rate_matrix: non-positive exchangeability sum` after seeding
+      // GTR from the zero matrix.  (TS also fails here — a WASM `unreachable` — so both tiers exit 1.)
+      { tag: '--gtr — was a panic in gtr_params_from_rate_matrix', args: ['--gtr'] },
+      // TS REFUSES +Γ over a blocky `params.sub` ("composition over an existing BlockyRateMatrix is not
+      // yet supported"); native used to run it to `-inf` and exit 0.
+      { tag: '--gamma — TS refuses; native used to print -inf and exit 0', args: ['--gamma', '4'] },
+      { tag: '--sample-cat — a DIFFERENT owner, still no CMixtureResident', args: ['--sample-cat'] },
+      { tag: '--sample-raser — ditto', args: ['--sample-raser'] },
+    ];
+    for (const c of mixCases) {
+      test(`-m <profile-mixture> ${c.tag}: named refusal`, () => {
+        const r = runNative(['mcmc', '--input', mixIn, '-m', LG_C10, '--seed', '1', '--iterations', '5',
+          '-o', path.join(dir, 'x.sto'), ...c.args]);
+        expect(r.status).toBe(1); // a clean die(), not the engine's 101
+        expect(r.stderr).not.toContain('panicked at');
+        expect(r.stderr).toContain(MIX_MSG);
+        expect(r.stderr).toContain('Deferred-by-name');
+      });
+    }
+
+    // The same placeholder leaks through two OTHER entry points, both guarded by the one shared helper.
+    test('--final-target <profile-mixture>: named refusal (the swap target would be the zero matrix)', () => {
+      const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '5',
+        '--final-target', LG_C10, '-o', path.join(dir, 'ft.sto')]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.stderr).toContain(MIX_MSG);
+    });
+
+    test('marginal-likelihood -m <profile-mixture>: named refusal (was `log p(D) = -inf ± NaN`, exit 0)', () => {
+      const r = runNative(['marginal-likelihood', '--input', mixIn, '-m', LG_C10,
+        '--bl-prior-rate', '10', '--mcmc-k', '2', '--iters-per-rung', '5']);
+      expect(r.status).toBe(1);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.stderr).toContain(MIX_MSG);
+    });
+
+    // SCOPING: the two owners that DO build a real `CMixtureResident` from the file must still run.
+    test('--sample-cmixture on the SAME model still runs (the refusal is scoped to the owner-less configs)', () => {
+      const out = path.join(dir, 'cmix.sto');
+      const r = runNative(['mcmc', '--input', mixIn, '-m', LG_C10, '--seed', '1', '--iterations', '5',
+        '--sample-cmixture', '--weight-cmixture-weights', '1', '--weight-cmixture-profiles', '1', '-o', out]);
+      expect(r.stderr).not.toContain(MIX_MSG);
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+    });
+
+    test('--sample-tkfdp on the SAME model still runs', () => {
+      const out = path.join(dir, 'tkfdp.sto');
+      const r = runNative(['mcmc', '--input', mixIn, '-m', LG_C10, '--seed', '1', '--iterations', '2',
+        '--sample-tkfdp', '-o', out]);
+      expect(r.stderr).not.toContain(MIX_MSG);
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+    });
+
+    // ── 2 + 3. the derived latent-state-carry refusals ──────────────────────────────────────────────
+    // The three owners BOTH hand lists had omitted.  `--sample-tkfdp` needs the profile-mixture model;
+    // the other two take plain lg.json.
+    const carryCases: Array<{ flag: string; model: string; input: 'mix' | 'prot'; extra?: string[] }> = [
+      { flag: '--sample-raser-persite', model: LG, input: 'prot' },
+      { flag: '--summed-out-msa', model: LG, input: 'prot' },
+      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix' },
+    ];
+
+    for (const c of carryCases) {
+      test(`--replica × ${c.flag}: refused BY NAME (state not carried across a block boundary)`, () => {
+        const r = runNative(['mcmc', '--input', c.input === 'mix' ? mixIn : protIn, '-m', c.model,
+          '--seed', '1', '--iterations', '10', '--replica', '--rungs', '2', c.flag,
+          '-o', path.join(dir, 'rep.sto'), ...(c.extra ?? [])]);
+        expect(r.status).toBe(1);
+        expect(r.stderr).not.toContain('panicked at');
+        expect(r.stderr).toContain('--replica (C2b) supports base TKF92');
+        expect(r.stderr).toContain(`refused here: ${c.flag}`);
+        expect(r.stderr).toContain('not carried across an inter-swap block boundary');
+      });
+
+      test(`--checkpoint × ${c.flag}: refused BY NAME (state not in the snapshot)`, () => {
+        const r = runNative(['mcmc', '--input', c.input === 'mix' ? mixIn : protIn, '-m', c.model,
+          '--seed', '1', '--iterations', '10', '--checkpoint', path.join(dir, 'ck.json'), c.flag,
+          '-o', path.join(dir, 'ck.sto'), ...(c.extra ?? [])]);
+        expect(r.status).toBe(1);
+        expect(r.stderr).not.toContain('panicked at');
+        expect(r.stderr).toContain('--checkpoint/--resume: supports base TKF92');
+        expect(r.stderr).toContain(`refused here: ${c.flag}`);
+        expect(r.stderr).toContain('not captured in the checkpoint snapshot');
+      });
+    }
+
+    // REGRESSION: the families the hand lists ALREADY refused must still be refused, with the original
+    // message — the derived predicate is a WIDENING, not a replacement.
+    test('--replica × --time-tree still refused with the original message (no owner named)', () => {
+      const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
+        '--replica', '--rungs', '2', '--time-tree', '-o', path.join(dir, 'rep2.sto')]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('deferred-by-name');
+      expect(r.stderr).not.toContain('refused here:'); // a non-owner conjunct fired
+    });
+
+    test('--replica × --sample-cat still refused, now naming the owner', () => {
+      const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
+        '--replica', '--rungs', '2', '--sample-cat', '-o', path.join(dir, 'rep3.sto')]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('refused here: --sample-cat');
+    });
+
+    // SCOPING: a carried owner must still replica/resume.  `--sample-raser` IS in `RungCarry` and has a
+    // `resume_raser`, so it is the positive control for both predicates.
+    test('--replica × --sample-raser still runs (RungCarry.raser) — the refusal is not blanket', () => {
+      const out = path.join(dir, 'rep-raser.sto');
+      const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
+        '--replica', '--rungs', '2', '--sample-raser', '-o', out]);
+      expect(r.stderr).not.toContain('refused here:');
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+    });
+
+    test('--checkpoint × --sample-raser still runs (resume_raser)', () => {
+      const out = path.join(dir, 'ck-raser.sto');
+      const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
+        '--checkpoint', path.join(dir, 'ck-raser.json'), '--sample-raser', '-o', out]);
+      expect(r.stderr).not.toContain('refused here:');
+      expect(r.status).toBe(0);
+      expect(fs.existsSync(path.join(dir, 'ck-raser.json'))).toBe(true);
+    });
+  },
+);

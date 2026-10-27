@@ -32,8 +32,18 @@ pub(crate) fn model_spec(name: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>)
             Ok((alphabet, q, pi))
         }
         // A model FILE: either a C-mixture profile model (has a `mixture` array, e.g. lg-c10.json — for
-        // --sample-cmixture) or a codon model JSON (rootprob only, for GY94).  For a C-mixture we return its
-        // single-char alphabet + a DUMMY q (unused under the CMixture override) + class-0 rootprob as π.
+        // --sample-cmixture / --sample-tkfdp) or a codon model JSON (rootprob only, for GY94).
+        //
+        // ★ For a C-mixture this returns a PLACEHOLDER zero q + class-0 π, because the engine's
+        // `(alphabet, q, pi)` triple is a SINGLE A×A generator and a profile mixture is C per-class
+        // `(Q_c, π_c)` pairs — representable ONLY behind `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`,
+        // i.e. only via a `CMixtureResident`.  (`MixtureCfg` is strictly a RATE mixture: one shared π,
+        // scaled rates.)  So the placeholder is only ever INERT when an owner that actually builds that
+        // resident from this file is active — `--sample-cmixture` or `--sample-tkfdp`.  Every OTHER caller
+        // must be refused BY NAME before it reaches a peel: [`require_profile_mixture_owner`] is that
+        // guard, and all three callers of this fn invoke it.  (This is the sibling of the codon branch's
+        // fix below, which replaced its own dummy zero Q with the real matrix; here the real generator is
+        // not expressible in the return TYPE, so the resolution is a refusal rather than a value.)
         _ if std::path::Path::new(name).is_file() => {
             let text = fs::read_to_string(name).map_err(|e| format!("read model {name}: {e}"))?;
             let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("parse model {name}: {e}"))?;
@@ -390,6 +400,54 @@ pub(crate) fn load_cmixture_model_file(path: &str) -> Result<CMixtureLoaded, Str
     }
     let (exchangeabilities, _freq0) = gtr_params_from_rate_matrix(&q0, &frequencies[0]);
     Ok(CMixtureLoaded { alphabet: alph, a, weights, frequencies, exchangeabilities })
+}
+
+/// Is `name` a C-mixture PROFILE-MIXTURE model file (a JSON with a `mixture` array, e.g. `lg-c10.json`)?
+/// A non-file / unparseable / non-mixture `-m` is `false` (the ordinary built-in / dense / codon paths).
+pub(crate) fn is_profile_mixture_model(name: &str) -> bool {
+    if !std::path::Path::new(name).is_file() {
+        return false;
+    }
+    fs::read_to_string(name)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .map(|v| v.get("mixture").is_some())
+        .unwrap_or(false)
+}
+
+/// Refuse a C-mixture profile-mixture `-m` model unless an owner that actually builds a real
+/// `CMixtureResident` from it is active (`--sample-cmixture` or `--sample-tkfdp`).
+///
+/// ★ THE BUG THIS CLOSES.  `model_spec`'s C-mixture branch can only return a PLACEHOLDER zero `q` (see its
+/// comment: a profile mixture is C per-class `(Q_c, π_c)` pairs and the triple holds one A×A generator).
+/// With no mixture owner active nothing installs a `CMixtureResident`, so that zero `q` became BOTH the
+/// target generator (`SubFactor::Folded`) AND the align-proposal base (`scorer_q`) — `exp(0·ℓ) = I`, an
+/// identity emission — and `pi` was class-0-only rather than the mixture equilibrium.  Measured: a plain
+/// `-m lg-c10.json` run exits 0 and produces a COMPLETELY different chain from the TS CLI (which loads the
+/// file as a 200-state `BlockyRateMatrix`); `--gtr` additionally panicked in
+/// `gtr_params_from_rate_matrix` ("non-positive exchangeability sum") after seeding from the zeros.
+///
+/// Why REFUSE rather than build the real generator: the proposal half is not expressible.
+/// `MixtureCfg` (the only mixture the align/topology PROPOSAL machinery can carry) is strictly a RATE
+/// mixture — one shared π, scaled rates — and `build_smide_emission_tables` reads that single shared `pi`.
+/// Per-class π lives only behind `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`, which the proposal path
+/// cannot reach.  A plain run has `alignNode` / `alignSubtree` / `reattachMtm` at nonzero DEFAULT weight,
+/// so installing a fixed resident would fix the TARGET and leave those three proposals wrong — and zeroing
+/// them would silently NARROW what TS runs at default weights.  That is the same seam already pinned as the
+/// `--sample-cmixture` known divergence in `ts/__tests__/native-cli-default-weights-parity.test.ts`, whose
+/// comment warns that widening before the per-class `(Q_c, π_c)` proposal seam lands "would turn a
+/// silently-narrowed run into a silently-WRONG one".  So a named refusal is the faithful minimum here, and
+/// the real-generator fix is blocked on that seam (deferred-by-name, NOT dropped).
+pub(crate) fn require_profile_mixture_owner(model: &str, mixture_owner_active: bool, what: &str) {
+    if is_profile_mixture_model(model) && !mixture_owner_active {
+        die(format!(
+            "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array), which requires a \
+             profile-mixture substitution factor (--sample-cmixture or --sample-tkfdp); the plain \
+             fixed-profile-mixture native path is not ported — the align/topology proposal emission needs \
+             per-class (Q_c, pi_c), which MixtureCfg cannot carry (see the --sample-cmixture known \
+             divergence). Deferred-by-name."
+        ));
+    }
 }
 
 /// Load a codon model JSON (`{alphabet:[61], rootprob:{codon→f64}, ...}`, e.g. ECMrest) → (alphabet,

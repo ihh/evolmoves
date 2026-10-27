@@ -221,6 +221,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // A3 modelless path (port of TS buildModellessParams): `--alphabet <spec>` with `-m` NOT an explicit
     // FILE routes to the auto-picked built-in matrix + modelless indel {0.01,0.011,0.5} (TS precedence:
     // a `-m` FILE wins; otherwise `--alphabet` wins over a `-m` built-in NAME).
+    // ★ A C-mixture profile-mixture `-m` model resolves to a PLACEHOLDER zero generator (see
+    // `model.rs require_profile_mixture_owner` for why the real one is not expressible in the triple), so
+    // it is INERT only when an owner that builds a real `CMixtureResident` from the file is active.  Refuse
+    // every other config BY NAME before anything peels — this is the guard the silent zero-Q mis-score
+    // (plain `-m lg-c10.json`, and `--gtr`'s panic) needed.
+    require_profile_mixture_owner(&model, sample_cmixture || sample_tkfdp, "-m");
     let (alphabet, q, pi, model_indel) =
         if alphabet_spec.is_some() && !std::path::Path::new(&model).is_file() {
             let (a, q, pi, ind) = build_modelless_params(alphabet_spec.as_deref().unwrap()).unwrap_or_else(|e| die(e));
@@ -372,6 +378,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if gtr || has_gamma || invariable {
             die("--final-target with --gtr / --gamma / --invariable is deferred-by-name in the native binary (the resident substitution generator + rate mixture are shared by the proposal and target). Run --final-target against a fixed base -m model.".into());
         }
+        // Same placeholder-generator hazard as `-m`: the swap target would be the zero matrix.  (The
+        // owner-plugin refusal above already excludes --sample-cmixture/--sample-tkfdp here, so there is no
+        // mixture owner that could make it inert ⇒ `false`.)
+        require_profile_mixture_owner(ft, false, "--final-target");
         let (swap_alph, swap_q, swap_pi, _swap_indel) = resolve_model_with_rates(ft).unwrap_or_else(|e| die(e));
         if swap_alph != alphabet {
             die(format!("--final-target alphabet '{}' must match -m alphabet '{}'.", swap_alph.join(""), alphabet.join("")));
@@ -1674,22 +1684,33 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // trait/electric-monk) stays refused (I3b, DEFERRED-BY-NAME — each needs its own resident-slot +
     // per-op moveState codec).  The folded derived-q owners (GTR/GY94/RASER/MutSel), the growable DP
     // (CAT), the folded rate mixture (+Γ/+I), and the per-column owners (site-ω/branch-ω/branch-site-ω/
-    // mutsel-sites via recompute_cur_ll_owner) are all resumable.  Still refused: partition / C-mixture /
-    // MixDom / Mode-2 / trait / electric-monk.
+    // mutsel-sites via recompute_cur_ll) + MixDom (resume_mixdom) are all resumable.  Still refused:
+    // partition / C-mixture / MixFrag / trait / electric-monk, plus (Batch C) the three owners with NO
+    // restore path at all — RASER-per-site / TKF-DP / summed-out-MSA.
     // Mode-2 (--time-tree) is resumable for the SIMPLE tree priors (coalescent / yule / birth-death /
     // growth / FBD / BDSKY / BDSIR / PhyDyn / EpiInf): `Mode2ResumeState` round-trips their drifted,
     // all-finite state (ages + clock rates + root + FBD-SA set + sampled scalars/vectors), and their
     // slides carry an isBurnIn guard ⇒ no σ-adaptation at burnIn=0 to carry.  Still refused: --partition
-    // / C-mixture / MixFrag / trait / electric-monk, AND the STRUCTURED Mode-2 priors --bdmm / --masco /
-    // --seir-phydyn (whose per-deme sampled params are NOT captured and whose slides DO adapt at iter 99
+    // / C-mixture / MixFrag / trait / electric-monk / --sample-raser-persite / --sample-tkfdp /
+    // --summed-out-msa, AND the STRUCTURED Mode-2 priors --bdmm / --masco / --seir-phydyn (whose per-deme sampled params are NOT captured and whose slides DO adapt at iter 99
     // — deferred-by-name).  (Mode-2 × a substitution OWNER or trait mis-scores under the folded/owner
     // rescore and stays refused via those terms.)
-    let is_resumable = cfg.partition.is_none()
-        && cfg.cmixture.is_none() && cfg.mixfrag.is_none()
+    // ★ The OWNER half of this predicate is DERIVED from the engine's declarative capability table
+    // (`OWNER_CAPS.captured_in_snapshot`) instead of being a hand-maintained list of owner names.  The
+    // hand list had drifted: it ADMITTED `--sample-raser-persite`, `--sample-tkfdp` and `--summed-out-msa`,
+    // none of which has a `resume_*` restore path at all — so a resume silently re-initialised the ν-class
+    // z-map + weights / the cap-2 partition + Potts H + α_Z / the ancestral overlay while continuing the
+    // rng stream, i.e. continued a DIFFERENT chain than the one checkpointed (and the run-identity
+    // fingerprint below does not mention those flags either, so the mismatch was invisible).  Adding an
+    // owner now forces an answer on its row; this site needs no edit.
+    let uncarried_resume_owner = evolmoves::engine::resume_uncarried_owner(&cfg);
+    let is_resumable = cfg.mixfrag.is_none()
         && cfg.trait_json.is_empty() && !cfg.indel_off
-        && !bdmm && !masco && !seir_phydyn;
+        && !bdmm && !masco && !seir_phydyn
+        && uncarried_resume_owner.is_none();
     if (checkpoint.is_some() || resume.is_some()) && !is_resumable {
-        die("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + --mixdom/--sample-mixdom + --time-tree (dated, SIMPLE tree priors) only (no --partition / C-mixture / MixFrag / trait / electric-monk / --bdmm / --masco / --seir-phydyn); those resumes are I3b, deferred-by-name".into());
+        die(format!("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + --mixdom/--sample-mixdom + --time-tree (dated, SIMPLE tree priors) only (no --partition / C-mixture / MixFrag / trait / electric-monk / --bdmm / --masco / --seir-phydyn); those resumes are I3b, deferred-by-name{}",
+            uncarried_resume_owner.map(|f| format!(" (refused here: {f} — its latent state is not captured in the checkpoint snapshot, so a resume would silently restart it from the initial value)")).unwrap_or_default()));
     }
     // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
     // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
@@ -1732,7 +1753,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // §I3b `--sample-raser` / `--sample-mutsel` resume: restore the drifted (ν,α) / (fitness,κ).
         cfg.resume_raser = snap.raser;
         cfg.resume_mutsel = snap.mutsel.clone();
-        // §I3b per-column OWNER resumes (run_mcmc_native re-scores via recompute_cur_ll_owner).
+        // §I3b per-column OWNER resumes (run_mcmc_native re-scores via recompute_cur_ll).
         cfg.resume_site_omega = snap.site_omega.clone();
         cfg.resume_branch_omega = snap.branch_omega.clone();
         cfg.resume_branch_site_omega = snap.branch_site_omega.clone();
@@ -1773,13 +1794,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // rung's mixture carries across blocks/swaps bit-identically).  STILL DEFERRED-BY-NAME:
         // --time-tree (Mode-2 — the tree-prior sampleInitial draws + the dated carry), the per-column
         // OWNER models (result-level T_sub owner tempering is deferred), electric-monk, MixFrag, trait.
+        // ★ The OWNER half is DERIVED from the engine's declarative capability table
+        // (`OWNER_CAPS.carried_across_replica_blocks`) instead of a hand-maintained list of owner names.
+        // The hand list had drifted: it OMITTED `--sample-raser-persite`, `--sample-tkfdp` and
+        // `--summed-out-msa`, whose latent state is not in `RungCarry` — each inter-swap block rebuilds the
+        // run config from the template, so the ν-class z-map + weights / the cap-2 partition + Potts H +
+        // α_Z / the ancestral overlay silently RESET to their initial values at every swap interval (and the
+        // summed-out overlay is re-DRAWN from the block's fresh rng, which TS does not do ⇒ a full
+        // move-SELECTION desync from block 2 onward).  Adding an owner now forces an answer on its row.
+        let uncarried_replica_owner = evolmoves::engine::replica_uncarried_owner(&cfg);
         let replica_unsupported = time_tree
-            || cfg.site_omega.is_some() || cfg.mutsel_sites.is_some() || cfg.branch_omega.is_some()
-            || cfg.branch_site_omega.is_some() || cfg.partition.is_some() || cfg.cat.is_some()
-            || cfg.cmixture.is_some() || cfg.indel_off || cfg.mixfrag.is_some()
-            || cfg.mixdom_term.is_some() || !cfg.trait_json.is_empty();
+            || cfg.indel_off || cfg.mixfrag.is_some() || !cfg.trait_json.is_empty()
+            || uncarried_replica_owner.is_some();
         if replica_unsupported {
-            die("--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) + the folded rate mixture (--gamma / --invariable) only; --time-tree (Mode-2), the per-column owner models (--sample-cat / --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and trait-ctmc replica rungs are deferred-by-name".into());
+            die(format!("--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) + the folded rate mixture (--gamma / --invariable) only; --time-tree (Mode-2), the per-column owner models (--sample-cat / --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and trait-ctmc replica rungs are deferred-by-name{}",
+                uncarried_replica_owner.map(|f| format!(" (refused here: {f} — its latent state is not carried across an inter-swap block boundary, so it would silently reset at every swap interval)")).unwrap_or_default()));
         }
         // ★ The TS `replicaConfig` (ts/cli/evolmoves.ts) does NOT pass `reattachAttach`/`reattachAttachBeta`,
         // so each rung's `runMCMC` falls to the kernel DEFAULT = UNIFORM attach (mcmc-runner.ts:4123 needs

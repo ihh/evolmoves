@@ -34,6 +34,10 @@
 //! seven owners here hand-roll their disables in `ts/run-analysis.ts` (adding `disablesMoves` to those
 //! descriptors is a separate TS-side change).
 
+// The derived latent-state-carry predicates at the bottom read the native run CONFIG (upstream of
+// `EngineState`), which is where the CLI must refuse — hence this one import in an otherwise data-only module.
+use crate::engine::NativeRunConfig;
+
 /// Which re-aligning moves an owner permits.  `false` ⇒ the engine refuses a nonzero weight (loud).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AlignSet {
@@ -170,6 +174,25 @@ pub(crate) struct OwnerCaps {
     /// loud deferred-by-name refusal every other override owner gets (cf. `gy94`, whose TS side likewise
     /// has no disable block).
     pub(crate) allows_slice_branch: bool,
+    /// Does this owner's LATENT STATE survive an inter-swap `--replica` BLOCK boundary?
+    ///
+    /// The serial MC³ driver (`rust/src/bin/evolmoves/replica.rs`) rebuilds each rung's run config from
+    /// the template every block and carries only the six `RungCarry` families (indel λ/μ/r + slide σ/window,
+    /// `sub_mix`, `gtr`, `gy94`, `raser`, `mutsel`).  Anything else — a column→class `z`-map, mixture
+    /// weights, a cap-2 partition + Potts `H` + α_Z, an ancestral overlay — is RE-INITIALISED from the
+    /// template at every swap interval, silently.  `false` ⇒ the native CLI must refuse `--replica` for this
+    /// owner BY NAME (`replica_uncarried_owner`).
+    pub(crate) carried_across_replica_blocks: bool,
+    /// Is this owner's LATENT STATE captured in, and restored from, a `--checkpoint` `Snapshot`?
+    ///
+    /// Distinct from [`OwnerCaps::carried_across_replica_blocks`] — the two carries are DIFFERENT
+    /// mechanisms with different coverage (the snapshot restores thirteen families via the
+    /// `NativeRunConfig::resume_*` fields; the replica `RungCarry` only six), so `cat` / `site_omega` /
+    /// `branch_omega` / `branch_site_omega` / `mutsel_sites` / `mixdom` are resumable but NOT
+    /// replica-carried.  `false` ⇒ the native CLI must refuse `--checkpoint`/`--resume` for this owner BY
+    /// NAME (`resume_uncarried_owner`): without a restore path the owner's latent state resets to its
+    /// initial value on resume while the rng stream continues, so the chain is not the one that was saved.
+    pub(crate) captured_in_snapshot: bool,
     /// The align/topology refusal message (verbatim from the assert this row replaced).
     pub(crate) msg: &'static str,
     /// The `sub.mix.is_trivial()` refusal message.
@@ -198,6 +221,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: false,
         msg: "engine: RASER per-site ν is FIXED-alignment (column-keyed z-map) — align/topology moves not wired. Use treeScale/branchSlide + siteNu.reassignGibbs/weightGibbs.",
         mix_msg: "engine: RASER per-site ν owns the substitution factor — sub.mix must be trivial (the m rate classes are the compound rate-class axis, not a folded +Γ)",
         indel_msg: NO_MSG,
@@ -217,6 +242,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: true,
         msg: "engine: branch-site-ω moving-align supports alignBranch + alignNode only; alignSubtree (gapped-codon rewind) + topology (re-keys the topology-keyed fg_set) are not wired — deferred-by-name (rust-port-branch-site-omega.md).",
         mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -235,6 +262,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: true,
         msg: "engine: branch-site-ω × align/topology moves not wired without --branch-site-omega-moving (column-keyed z + topology-keyed fg_set) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides.",
         mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -253,6 +282,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: true,
         msg: "engine: branch-ω × topology moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) not wired — they re-key the topology-keyed foreground set — deferred-by-name (rust-port-branch-omega.md). align moves + treeScale/branchSlide + the ω-class slides ARE supported.",
         mix_msg: "engine: branch-ω owns the substitution factor — sub.mix must be trivial (the classes are per-branch ω's, not +Γ)",
         indel_msg: NO_MSG,
@@ -270,6 +301,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: true,
         msg: "engine: codon-site-ω is FIXED-alignment — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteOmega.reassignGibbs/weightGibbs.",
         mix_msg: "engine: codon-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the per-column ω-grid, not +Γ)",
         indel_msg: NO_MSG,
@@ -319,6 +352,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: true,
+        captured_in_snapshot: true,
         msg: "engine: RASER × {batchReattach, Mode-2 dated-topology} not yet wired — each hits a base-A-vs-m·A confusion in the compound plumbing BEYOND the obs-table pair (BMTR: the carried-CLV g-surrogate scorer; dated: the probspace peel) — deferred-by-name. reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported.",
         mix_msg: "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)",
         indel_msg: NO_MSG,
@@ -361,6 +396,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: true,
+        captured_in_snapshot: true,
         msg: "engine: MutSel × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm — the dated-mover Class-E owner-prior fold) is not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA/slideNode/slideNodeAlign + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation).",
         mix_msg: "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)",
         indel_msg: NO_MSG,
@@ -378,6 +415,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: true,
         msg: "engine: MutSel-sites is FIXED-alignment (per-column z-map) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteMutsel.reassignGibbs/weightGibbs/fitnessSlide.",
         mix_msg: "engine: MutSel-sites owns the substitution factor — sub.mix must be trivial (the mixture is the per-column fitness-profile classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -396,6 +435,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: true,
         msg: "engine: CAT TOPOLOGY moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) are not yet wired (deferred-by-name). alignBranch/alignNode/alignSubtree ARE wired via the moving-alignment column repair. Use treeScale/branchSlide/alignBranch/alignNode/alignSubtree + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide).",
         mix_msg: "engine: CAT owns the substitution factor — sub.mix must be trivial (the mixture is the per-column DP profile classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -413,6 +454,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: false,
         msg: "engine: partitions are FIXED-alignment (per-column labels) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + partition.rateSlide (+ unlinked-gtr freq/exch slides).",
         mix_msg: "engine: partitions own the substitution factor — sub.mix must be trivial (the per-column dispatch is the model, not a folded +Γ)",
         indel_msg: NO_MSG,
@@ -431,6 +474,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: false,
         msg: "engine: C-mixture × align/topology moves not yet wired (the profile-mixture proposal-emission seam) — deferred-by-name. Use treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs.",
         mix_msg: "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)",
         indel_msg: NO_MSG,
@@ -449,6 +494,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: true,
         msg: "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering.",
         mix_msg: "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).",
         indel_msg: "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).",
@@ -467,6 +514,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: false,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: false,
         msg: "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral.",
         mix_msg: "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).",
         indel_msg: "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.",
@@ -505,6 +554,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: false,
+        captured_in_snapshot: false,
         msg: "engine: TKF-DP is FIXED-alignment / FIXED-topology in the engine — align/topology moves (incl. Mode-2 dated-topology) are not wired, and the base align arm would score the FOLDED substitution factor while the carried target is the TkfDp factor. Deferred-by-name: TS keeps only the --tkfdp-realign PINNED-PAIR realign live, which is a distinct kernel (not ported). Use treeScale/branchSlide + tkfdp.reassignGibbs/pottsSlide/alphaZ.",
         mix_msg: "engine: TKF-DP owns the substitution factor — sub.mix must be trivial (the cap-2 site classes ARE the mixture; a folded +Γ/+I does not terminate)",
         indel_msg: NO_MSG,
@@ -523,6 +574,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        carried_across_replica_blocks: true,
+        captured_in_snapshot: true,
         msg: NO_MSG,
         mix_msg: "engine: GY94 owns the substitution factor — sub.mix must be trivial (the CLI refuses --sample-gy-omega × +Γ/+I; a folded mixture would double-score the GY94 Q)",
         indel_msg: NO_MSG,
@@ -597,9 +650,174 @@ pub(crate) fn check_owner_caps(caps: &OwnerCaps, w: &MoveWeights) -> Result<(), 
     }
 }
 
+/// Which owners a `NativeRunConfig` activates — the ONE config→owner mapping, so the carry predicates
+/// below cannot drift from the engine's own census (`EngineState::new` builds the same struct from the
+/// RESIDENTS; this builds it from the WIRE, upstream of construction, which is where the CLI must refuse).
+pub(crate) fn owner_presence_from_config(cfg: &NativeRunConfig) -> OwnerPresence {
+    OwnerPresence {
+        site_nu: cfg.site_nu.is_some(),
+        branch_site_omega_moving: cfg.branch_site_omega.as_ref().map(|w| w.moving),
+        branch_omega: cfg.branch_omega.is_some(),
+        site_omega: cfg.site_omega.is_some(),
+        raser: cfg.raser.is_some(),
+        mutsel: cfg.mutsel.is_some(),
+        mutsel_sites: cfg.mutsel_sites.is_some(),
+        cat: cfg.cat.is_some(),
+        partition: cfg.partition.is_some(),
+        cmixture: cfg.cmixture.is_some(),
+        tkfdp: cfg.tkfdp_json.is_some(),
+        mixdom: cfg.mixdom_term.is_some(),
+        summed_out: cfg.summed_out_model.is_some(),
+        gy94: cfg.gy94.is_some(),
+    }
+}
+
+/// The CLI flag of the first ACTIVE owner whose latent state is NOT carried across an inter-swap
+/// `--replica` block boundary ([`OwnerCaps::carried_across_replica_blocks`]), or `None` if every active
+/// owner's state IS carried.
+///
+/// ★ This replaces a HAND-MAINTAINED list of owner names in the native CLI's `replica_unsupported`
+/// predicate.  The list had drifted: it omitted `--sample-raser-persite`, `--sample-tkfdp` and
+/// `--summed-out-msa`, whose latent state (the ν-class z-map + weights / the cap-2 partition + Potts H +
+/// α_Z / the ancestral overlay) was therefore silently RE-INITIALISED from the template at every swap
+/// interval.  Declaring the carry bit on the owner's ROW means a NEW owner has to answer the question and
+/// the CLI call site never needs editing again.
+pub fn replica_uncarried_owner(cfg: &NativeRunConfig) -> Option<&'static str> {
+    uncarried_owner(&owner_presence_from_config(cfg), CarryKind::ReplicaBlock)
+}
+
+/// Which of the two latent-state carry mechanisms a query is about (they cover different owner sets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CarryKind {
+    /// `replica.rs RungCarry` — the inter-swap `--replica` block boundary.
+    ReplicaBlock,
+    /// `snapshot.rs Snapshot` + the `NativeRunConfig::resume_*` fields — `--checkpoint`/`--resume`.
+    Snapshot,
+}
+
+/// The shared find: the first ACTIVE owner whose row says `kind` does NOT carry its latent state.  A tag
+/// dispatch on plain data — no closure over the selected bit (repo HARD RULE).
+pub(crate) fn uncarried_owner(p: &OwnerPresence, kind: CarryKind) -> Option<&'static str> {
+    OWNER_CAPS
+        .iter()
+        .find(|c| {
+            let carried = match kind {
+                CarryKind::ReplicaBlock => c.carried_across_replica_blocks,
+                CarryKind::Snapshot => c.captured_in_snapshot,
+            };
+            !carried && owner_active(c.tag, p)
+        })
+        .map(|c| c.flag)
+}
+
+/// The CLI flag of the first ACTIVE owner whose latent state is NOT captured in / restored from a
+/// `--checkpoint` `Snapshot` ([`OwnerCaps::captured_in_snapshot`]), or `None` if every active owner is
+/// snapshot-complete.  The replica twin of [`replica_uncarried_owner`]; the two bits are DISTINCT because
+/// the two carry mechanisms cover different owner sets.
+pub fn resume_uncarried_owner(cfg: &NativeRunConfig) -> Option<&'static str> {
+    uncarried_owner(&owner_presence_from_config(cfg), CarryKind::Snapshot)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The CARRY guard: the two latent-state-carry bits, pinned per row against the actual plumbing, so a
+    /// flip is deliberate rather than accidental.  The authorities are:
+    ///  * `carried_across_replica_blocks` ⟷ `rust/src/bin/evolmoves/replica.rs` `RungCarry` — the SIX
+    ///    families the inter-swap block loop re-seeds (indel λ/μ/r + slide σ/window, `sub_mix`, `gtr`,
+    ///    `gy94`, `raser`, `mutsel`).  Of the owners, only `raser` / `mutsel` / `gy94` are in it.
+    ///  * `captured_in_snapshot` ⟷ `rust/src/bin/evolmoves/snapshot.rs` `Snapshot` + the
+    ///    `NativeRunConfig::resume_*` restore fields — which cover `cat`, `site_omega`, `branch_omega`,
+    ///    `branch_site_omega`, `mutsel_sites` and `mixdom` as well, hence TWO bits rather than one.
+    /// A row with `captured_in_snapshot: true` must have a `resume_<owner>` field feeding it; a row with
+    /// `false` must be refused BY NAME by `resume_uncarried_owner` (and likewise for replica).
+    #[test]
+    fn declared_latent_state_carries_match_the_plumbing() {
+        // (tag, carried_across_replica_blocks, captured_in_snapshot)
+        let expected: &[(&str, bool, bool)] = &[
+            ("site-nu", false, false),                  // no RungCarry, no resume_site_nu
+            ("branch-site-omega-moving", false, true),   // resume_branch_site_omega
+            ("branch-site-omega", false, true),          // resume_branch_site_omega
+            ("branch-omega", false, true),               // resume_branch_omega
+            ("site-omega", false, true),                 // resume_site_omega
+            ("raser", true, true),                       // RungCarry.raser + resume_raser
+            ("mutsel", true, true),                      // RungCarry.mutsel + resume_mutsel
+            ("mutsel-sites", false, true),               // resume_mutsel_sites
+            ("cat", false, true),                        // resume_cat
+            ("partition", false, false),
+            ("cmixture", false, false),
+            ("mixdom", false, true),                     // resume_mixdom
+            ("summed-out", false, false),                // no resume_summed_out (the anc overlay is re-DRAWN)
+            ("tkfdp", false, false),                     // no resume_tkfdp
+            ("gy94", true, true),                        // RungCarry.gy94 + resume_gy94
+        ];
+        assert_eq!(expected.len(), OWNER_CAPS.len(), "every owner row needs a carry expectation");
+        for (i, (tag, replica, snap)) in expected.iter().enumerate() {
+            let c = &OWNER_CAPS[i];
+            assert_eq!(c.tag, *tag, "OWNER_CAPS order changed");
+            assert_eq!(c.carried_across_replica_blocks, *replica, "{tag}: replica-block carry drifted");
+            assert_eq!(c.captured_in_snapshot, *snap, "{tag}: snapshot carry drifted");
+        }
+    }
+
+    /// The two derived predicates must name an owner EXACTLY when its row says the state is not carried —
+    /// the property the native CLI's `--replica` / `--checkpoint` refusals now rest on.
+    #[test]
+    fn uncarried_owner_predicates_follow_the_rows() {
+        // Drive the shared FIND over a presence struct (the wires have no `Default`, and the point here is
+        // the predicate, not the wire shapes): every row, both mechanisms, exactly as declared.
+        for c in OWNER_CAPS.iter() {
+            let mut p = OwnerPresence::default();
+            match c.tag {
+                "site-nu" => p.site_nu = true,
+                "branch-site-omega-moving" => p.branch_site_omega_moving = Some(true),
+                "branch-site-omega" => p.branch_site_omega_moving = Some(false),
+                "branch-omega" => p.branch_omega = true,
+                "site-omega" => p.site_omega = true,
+                "raser" => p.raser = true,
+                "mutsel" => p.mutsel = true,
+                "mutsel-sites" => p.mutsel_sites = true,
+                "cat" => p.cat = true,
+                "partition" => p.partition = true,
+                "cmixture" => p.cmixture = true,
+                "mixdom" => p.mixdom = true,
+                "summed-out" => p.summed_out = true,
+                "tkfdp" => p.tkfdp = true,
+                "gy94" => p.gy94 = true,
+                t => panic!("unmapped OWNER_CAPS tag '{t}' — add it here"),
+            }
+            assert!(owner_active(c.tag, &p), "{}: presence mapping failed", c.tag);
+            assert_eq!(
+                uncarried_owner(&p, CarryKind::ReplicaBlock).is_some(),
+                !c.carried_across_replica_blocks,
+                "{}: replica predicate disagrees with its row",
+                c.tag
+            );
+            assert_eq!(
+                uncarried_owner(&p, CarryKind::Snapshot).is_some(),
+                !c.captured_in_snapshot,
+                "{}: resume predicate disagrees with its row",
+                c.tag
+            );
+        }
+        // A chain with NO owner is carried by both mechanisms.
+        let bare = OwnerPresence::default();
+        assert!(uncarried_owner(&bare, CarryKind::ReplicaBlock).is_none());
+        assert!(uncarried_owner(&bare, CarryKind::Snapshot).is_none());
+        // And the CONFIG→presence mapping reaches the three families the hand lists had omitted.
+        let mut cfg = NativeRunConfig::default();
+        cfg.tkfdp_json = Some(String::new());
+        assert_eq!(replica_uncarried_owner(&cfg), Some("--sample-tkfdp"));
+        assert_eq!(resume_uncarried_owner(&cfg), Some("--sample-tkfdp"));
+        let mut cfg = NativeRunConfig::default();
+        cfg.summed_out_model = Some(0);
+        assert_eq!(replica_uncarried_owner(&cfg), Some("--summed-out-msa"));
+        assert_eq!(resume_uncarried_owner(&cfg), Some("--summed-out-msa"));
+        let bare_cfg = NativeRunConfig::default();
+        assert!(replica_uncarried_owner(&bare_cfg).is_none());
+        assert!(resume_uncarried_owner(&bare_cfg).is_none());
+    }
 
     /// The MIGRATION guard: for every owner row, the declared capability set must refuse EXACTLY the
     /// weights the hand-rolled conjunction refused.  Each expectation below is transcribed from the
