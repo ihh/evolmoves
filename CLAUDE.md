@@ -767,6 +767,76 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   (incl. the native binary) + the main-merge close-out; numerics reordering goes behind `ExecMode::throughput` so
   the audit build stays 0.00e+0.
 
+### Batch G — the GATE-BLINDNESS AUDIT: which gates are blind BY CONSTRUCTION? (2026-10-27)
+Canonical: **`doc/findings/gate-blindness-audit-2026-10-27.md`** (the reusable map — every gate classified by
+WHICH TWO TIERS it compares). Three consecutive batches shipped defects no gate could see; this enumerates the
+uncovered cells instead of rediscovering them one defect at a time.
+- **Four blindness mechanisms, with counts.** **TWO-HOP** — `native-cli-parity.test.ts` (**71 tests, the
+  largest native gate**) compares the binary to `engine_run_mcmc_native`: *both sides the same Rust fn*, so it
+  validates CLI→config wiring and says NOTHING about TS — and it was the ONLY coverage of the 14 Mode-2 tree
+  priors. **ZERO-HOP** — the **entire resume family (10 files / 33 tests)** compares native-straight to
+  native-resume, so a systematic native-vs-TS divergence appears identically on both sides and PASSES; 16 files
+  total are native-only. **NON-DEFAULT WEIGHTS** — only ~8 tests anywhere compared the tiers at genuinely
+  default move weights (`--class-weight-topology 1` also *neutralises* the CLI default of 3).
+  **INTERACTION-ZEROING** — in `engine-logsub-parity`, **73 describes run `treeScale+branchSlide` only**, 38
+  zero every Mode-1 builtin, 50 run no chain, and exactly ONE runs ≥9 builtins together. Also: the **179 cargo
+  tests contain ZERO numeric comparisons against TS** (every TS reference there is a static fixture or a
+  registry dump). ★ The batch-brief's framing "every native-cli owner gate is two-hop" is TOO STRONG — 44 of 66
+  do put TS on one side; the accurate statement is narrower and worse (the *largest* gate is two-hop, the
+  *whole resume family* is zero-hop).
+- **Probed by MEASUREMENT, all byte-identical native==TS** (previously ungated): the **14 Mode-2 tree priors**
+  at default weights with realign LIVE (+4 × `--strict-clock`); the 3 owners absent from the 12-owner sweep
+  (`--mixdom`, `--branch-site-omega`, `--branch-site-omega-moving`); **gy94 × dated topology × realign** (the
+  B3 shape generalised — `TopoSet::ALL` permits it, nothing gated it); `--trait-ctmc`; gy94/mutsel × BMTR(w6);
+  `--sample-cat --time-tree`; MixFrag; `--partition-model unlinked-gtr`; and **cross-tier resume** for 7 families.
+- **★ `--summed-out-msa` × every composition was broken, and its own gate passes.** `native-cli-summed-out`
+  runs the owner ALONE (byte-identical); measured native-vs-TS: `--gtr` and `--invariable` were **SILENT
+  WRONG ANSWERS** (both tiers exit 0, outputs differ at byte 31); `--gamma 4` / `--sample-indel` /
+  `--sample-raser` **PANICKED (exit 101)**; `--sample-cat` **RAN natively while TS refuses**. All six now
+  refused by name from one shared `owner_flags` array. `--invariable` is keyed on the FLAG not the engine's
+  runtime `is_trivial()` — `--invariable` seeds `p_inv=0` (reports trivial, assert never fires) and p_inv then
+  slides off zero, the **live manifestation of Batch-C note ⑧**.
+- **★ `--weight-slice-branch` × owner: B2-e's premise went STALE and the native was refusing what TS runs.**
+  B2-e die()'d on "TS deliberately KEEPS sliceBranch live" for summed-out; Cluster H then gave every
+  `override-single-class` owner a DERIVED `disablesMoves:['sliceBranch']` + the generic applicator. Measured:
+  TS prints `DISABLED move(s) [sliceBranch]` and is byte-identical to the no-flag run. The hole was wider —
+  `eff_slice_branch` consulted only `fixed_alignment`, so the owners that keep the alignment LIVE hit the
+  engine assert as a raw **exit-101 PANIC** (`--sample-cat`, `--sample-raser`, `--mixdom`). Fixed by ONE
+  derived predicate (every `OWNER_CAPS` row declares `allows_slice_branch:false` ⇒ "an owner is resident" IS
+  "sliceBranch must be zero"); all four now byte-identical. `native-cli-owner-caps` re-baselined refuse→parity.
+- **NEW GATES.** `ts/__tests__/native-cli-combination-matrix.test.ts` (#174, 37 cells) — the
+  (owner × move-class × mode) sweep at DEFAULT weights, non-vacuity read off the TS acceptance report, with a
+  `SKIPPED` list that is **part of the gate** (asserted non-empty, one reason per entry).
+  `ts/__tests__/native-cli-resume-cross-tier.test.ts` (10) — **needs NO checkpoint interop**: each tier resumes
+  its OWN checkpoint and all four legs are asserted separately, incl. **`native-resume == TS-resume`**, the leg
+  nothing gated before. Plus the cargo guard `owner_caps_slice_branch_matches_registry` (the FIRST cross-check
+  of an `OWNER_CAPS` *move* flag against the TS registry, enabled by deserializing `disablesMoves` /
+  `factorComposition`; one-directional — TS disables ⇒ engine must refuse; engine-stricter must be NAMED). It
+  caught the stale `summed-out` record on its first run.
+- **THREE TS-side defects found, pinned not fixed:** `--sample-gy-omega`/`--sample-site-omega` + `--resume` →
+  TS writes a checkpoint (exit 0) then **dies** `Symbol 'T' not in alphabet` (codon seqs decoded against the
+  nucleotide alphabet; the native resumes fine); `--summed-out-msa --checkpoint` → TS writes an **unresumable**
+  checkpoint then dies `unknown StateSlot kind: 'AncestralSeqs'`; `-m lg-c10.json --gtr` → TS dies with a raw
+  wasm `RuntimeError: unreachable` instead of refusing at config time (the native refuses cleanly).
+- **PLAN CORRECTIONS.** (a) `--sample-cmixture --gamma 4` "panics natively while TS exits 0" **does not
+  reproduce** — both tiers refuse with the identical message (Cluster H closed it). (b) "`-m lg.json`
+  crashes TS under a cmixture path" **does not reproduce**; nor does the variant the code comment asserted
+  (`-m lg.json --summed-out-msa` is byte-identical). Both RETRACTED. (c) The `summed-out` `ownsSubstitution`
+  question is **settled the opposite way** from its framing as drift: flipping it would make
+  `checkFactorExclusivity` newly refuse `--summed-out-msa --gtr`, and `ancestral-target.ts`'s `seqOverride`
+  **READS `p.sub`**, so a folded generator composes by construction; TS's override-collision check
+  (`validateLikelihoodOverrideOwnership`) operates on the override MAPS, not the boolean. The declaration is
+  correct; the missing guard was native-side. (d) **The `TERM_OPS` descriptor table is DECLINED as measured** —
+  `run_move` has 81 arms, 63 drawing `sample_normal`, but three nominally-similar slides differ in rng draw
+  count/order, mutate-in-place vs clone, whether the likelihood is recomputed at all, and — the binding
+  constraint — the **float association of the prior fold** (`full_prior_from_param(e_prior+trait_prior)` vs
+  `mode2_log_prior_onto(param_prior_const+log_bl_prior)` vs a **telescoped** `owner_prior−cur+new`). A table
+  would need either a stored per-op fold closure (FORBIDDEN) or ~one enum variant per arm: no dedup, large
+  byte-risk, no gain.
+- **Gate discipline:** engine numerics UNTOUCHED — the only `rust/src/engine/` hunk is inside `#[cfg(test)]`
+  and the **wasm artifact is byte-identical after a full rebuild** (sha256 `3d70196903cbc74d…` before and
+  after), which is a stronger proof than the 95-min backstop it makes a formality.
+
 ### Cluster H — the TS side of the override-owner mis-score class, killed by ONE declarative bit (2026-10-27)
 - **`FactorPluginDescriptor.factorComposition`** (`ts/factor-registry.ts`) — `'folded-composable'` (GTR
   only) | `'folded-exclusive'` (C-mixture only) | `'override-single-class'` (the other 18 factor owners)
