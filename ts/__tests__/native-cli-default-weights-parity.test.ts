@@ -99,6 +99,21 @@ const CASES: OwnerCase[] = [
   // (the pre-existing codon-realign kernel bug) — the refusal must be the named one, on both tiers.
   { name: '--sample-mutsel-sites', model: ECM, input: 'codon', expect: 'refuse',
     nativeMsg: '--sample-mutsel-sites is FIXED-alignment', flags: ['--sample-mutsel-sites', '2'] },
+  // ★ The three GENERATOR-MUTATING owners (`OWNER_CAPS` rows `mutsel` / `gy94` / `raser`), which TS does
+  // NOT restrict and which therefore run reattachMtm at the DEFAULT `--weight-spra-pendant-mtm 4` ×
+  // `C_topology 3`.  They were SUPPORTED-BUT-UNGATED: `native-cli-mutsel-topology.test.ts` isolates one
+  // K=1 mover per variant and ZEROES reattachMtm by construction, so the default invocation — the one the
+  // help text documents — was covered by no gate on either tier.  (That is the exact circularity the
+  // retracted "codon-model slideNode defect" came from: an isolated-mover gate plus an exit code.)
+  // MEASURED byte-identical here and at seeds 7/11/42 × 60/80 iters, non-vacuous (reattachMtm proposes
+  // 7-32 and changes the topology 4-15 times), which also RETIRES the "known native-vs-TS K=4-MTM
+  // divergence under investigation" note those two files carried.
+  { name: '--sample-mutsel (DEFAULT weights ⇒ reattachMtm live)', model: ECM, input: 'codon',
+    expect: 'parity', flags: ['--sample-mutsel'] },
+  { name: '--sample-gy-omega (DEFAULT weights ⇒ reattachMtm live)', model: ECM, input: 'codon',
+    expect: 'parity', flags: ['--sample-gy-omega'] },
+  { name: '--sample-raser (DEFAULT weights ⇒ reattachMtm live)', model: LG, input: 'prot',
+    expect: 'parity', flags: ['--sample-raser'] },
 ];
 
 const ready = fs.existsSync(NATIVE) && [LG, LG_C10, ECM].every((f) => fs.existsSync(f));

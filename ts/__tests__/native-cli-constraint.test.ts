@@ -94,6 +94,36 @@ const ready = fs.existsSync(NATIVE);
     });
   }
 
+  /**
+   * Batch C ② — the dated REJECT contract, exercised across a CHECKPOINT boundary.
+   *
+   * The tip-date slide (axis 34) used to RE-DERIVE `history.branch_length` on reject instead of restoring
+   * the pre-move cache; the two producers (whatever last wrote the cache vs a fresh `B = ρ·(t_p − t_n)`)
+   * need not agree bit-for-bit, and TS discards the proposed state on reject.  A RESUME is the sharpest
+   * end-to-end probe available, because there the resident cache arrives from the snapshot's cigartree
+   * round-trip rather than from a derive — exactly the "cache differs from a fresh derive" condition.
+   *
+   * NOTE (honest scope): this is a BACKSTOP, not the discriminating gate.  On every `--date-uncertainty`
+   * fixture tried (4 seeds × {200, 600} iters) the re-derived value happened to equal the cached one
+   * bit-for-bit, so native==TS held with AND without the fix.  The discriminating gate is the cargo
+   * contract test `mode2_bl_proposal_restores_verbatim_on_reject` (verified to FAIL against the pre-fix
+   * shape), which plants a 1-ULP cache entry a fresh derive would not reproduce.
+   */
+  test('date-uncertainty: straight-200 == 100 + resume-100, byte-for-byte (the dated reject/restore path)', () => {
+    const datesF = path.join(dir, 'dates-resume.tsv'); fs.writeFileSync(datesF, DATES);
+    const flags = (o: string, extra: string[]) => ['--input', stoIn, '--alphabet', 'dna', '--seed', '11',
+      '--time-tree', '--dates', datesF, '--date-uncertainty', 'A:uniform:0.5|C:normal:0.4',
+      '--weight-tip-date', '2', '-o', o, ...extra];
+    const straight = path.join(dir, 'tdres-straight.sto');
+    const half1 = path.join(dir, 'tdres-h1.sto');
+    const half2 = path.join(dir, 'tdres-h2.sto');
+    const ck = path.join(dir, 'tdres.json');
+    expect(runNative(flags(straight, ['--iterations', '200'])).status).toBe(0);
+    expect(runNative(flags(half1, ['--iterations', '100', '--checkpoint', ck])).status).toBe(0);
+    expect(runNative(flags(half2, ['--iterations', '100', '--resume', ck])).status).toBe(0);
+    expect(fs.readFileSync(half2, 'utf-8')).toBe(fs.readFileSync(straight, 'utf-8'));
+  });
+
   // T2.1 wired `--calibrate-correction` (the Heled-Drummond correction) for the DEFAULT constant-size
   // coalescent, so this assertion's old "refused (deferred-by-name)" expectation went stale (it was
   // already failing before this batch — verified against the pre-change binary).  Byte-identity vs TS for
