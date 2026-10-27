@@ -95,7 +95,10 @@ plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `
 7 skipped of 3191 tests, ~4.5 min** (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
 `_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
-**(3)** `npx jest native-cli- --runInBand` — **62 suites / 470 tests, ~14 min**.
+**(3)** `npx jest native-cli- --runInBand` — **68 suites / 569 tests, ~45 min** (re-measured 2026-10-27 to completion, 0 failures;
+the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
+`native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
+`native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
 Rust: **208 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 174) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
