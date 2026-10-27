@@ -17,8 +17,7 @@ pub fn raser_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], 
     let rates = crate::numerics::gamma::yang_gamma_rates(m, alpha);
     let sw = vec![1.0 / m as f64; m];
     let (cq, cpi) = crate::models::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw);
-    let (offsets, flat) = crate::models::raser::raser_obs_expansion_csr(m, base_pi.len());
-    let obs = ObsTable { offsets, flat };
+    let obs = ObsTable::compound(m, base_pi.len());
     log_sub_history_mix(&History::from_data(d), &cq, &cpi, MixtureCfg::trivial(), &obs)
 }
 
@@ -523,8 +522,7 @@ pub fn site_nu_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64]
     let rates = crate::numerics::gamma::yang_gamma_rates(m, alpha);
     let sw = vec![1.0 / m as f64; m];
     let grid_q: Vec<(Vec<f64>, Vec<f64>)> = nu_grid.iter().map(|&nu| crate::models::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw)).collect();
-    let (offsets, flat) = crate::models::raser::raser_obs_expansion_csr(m, base_pi.len());
-    let obs = ObsTable { offsets, flat };
+    let obs = ObsTable::compound(m, base_pi.len());
     site_nu_log_sub_h(&History::from_data(d), &grid_q, None, None, Some(z_classes), &obs)
 }
 

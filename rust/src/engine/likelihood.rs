@@ -74,16 +74,128 @@ pub fn engine_log_sub(d: &HistoryData, q_row_major: &[f64], pi: &[f64], table: &
     log_sub_history(&History::from_data(d), q_row_major, pi, table)
 }
 
+/// B3 step 1 — the DERIVATION of an [`ObsTable`], as PURE DATA (never a closure: repo HARD RULE).
+///
+/// `ObsTable`'s CSR is not one formula but one of four structurally different FAMILIES, and only the first
+/// is a function of the base alphabet — which is why "derive the CSR from `base_alph`" cannot be the whole
+/// answer (see the [`ObsTable`] doc).  Recording which family built a table is what lets the table be
+/// RE-DERIVED at a different canonical block count (see [`MixtureCfg::peel_blocks`]) instead of being
+/// silently reused at a block count it does not address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ObsSource {
+    /// Empty CSR ⇒ the legacy `obs + c·bs` block-replication fallback.  Addresses no particular space.
+    #[default]
+    Legacy,
+    /// `iupac::obs_expansion_table_csr_mixture(base_alph, C)` — the §27b extended-alphabet expansion,
+    /// replicated over `C` rate-mixture blocks.  THE one family whose block count follows the live rate
+    /// mixture, so it is the only one [`ObsTable::rederive_blocks`] acts on.
+    Iupac { base_alph: Vec<String> },
+    /// `models::raser::raser_obs_expansion_csr(m, a)` — the RASER / RASER-per-site m·A leaf broadcast
+    /// (canonical residues only, no IUPAC rows).  `m` is a COMPOUND-generator axis, NOT a rate mixture:
+    /// the resident `q`/`pi` already ARE the m·A compound, so the peel's `aug` is `m·a` at ONE block.
+    Compound { m: usize, a: usize },
+    /// A CSR built by the HOST and threaded across the wasm boundary.  There the deriving authority is
+    /// TS itself (`RateMatrix.getAlphabetMapping()` → `buildObservationMap`), which cannot disagree with
+    /// the matrix it came from, so the engine records "host-authoritative" and asserts nothing.
+    Supplied,
+}
+
 /// The CSR observed→augmented expansion table (§27 IUPAC): `flat[offsets[o]..offsets[o+1]]` is the set
-/// of augmented (C·A) states an observed symbol `o` lights up.  Built HOST-side by TS `buildObservationMap`
-/// (`ts/wasm/felsenstein-wasm.ts obsExpansionTableCSR`) — the SINGLE source of truth shared by all tiers —
-/// and threaded in verbatim; the engine NEVER reconstructs it (that would need alphabet info + risk
-/// divergence).  EMPTY ⇒ the legacy `obs + c·bs` block-replication fallback (bit-identical for canonical
-/// residues, where table == legacy).  NOT `Copy` (held separately from `SubModel`).
+/// of augmented (C·A) states an observed symbol `o` lights up.  Byte-equal to TS `buildObservationMap`
+/// (`ts/wasm/felsenstein-wasm.ts obsExpansionTableCSR`).  EMPTY ⇒ the legacy `obs + c·bs`
+/// block-replication fallback (bit-identical for canonical residues, where table == legacy).  NOT `Copy`
+/// (held separately from `SubModel`).
+///
+/// ── B3 step 1: the table CARRIES THE DIMENSION IT DESCRIBES.
+///
+/// TS cannot have the "table disagrees with its generator" bug class because its table is a DERIVED
+/// FUNCTION of the rate matrix: `RateMatrix.getAlphabetMapping()` (`ts/submat.ts`) means the matrix OWNS
+/// its `AlphabetMapping`, and `buildObservationMap(alphabetMapping)` (`ts/felsenstein.ts`) derives the CSR
+/// from it — so a space and its table cannot disagree.  Rust instead threaded raw `(q, pi, mix)` numbers
+/// with the table as an INDEPENDENT 4th parameter, and the two measured RASER panics
+/// (`carried_clv.rs` "len is 20 but the index is 20"; `felsenstein_probspace.rs` "len is 140 but the index
+/// is 140") were both exactly that disagreement, surfacing deep in a kernel with an index that names
+/// neither the model nor the move.
+///
+/// The missing piece is NOT the base alphabet (three of the four [`ObsSource`] families are not functions
+/// of it) — it is `aug`, the augmented dimension the CSR addresses, which every construction site already
+/// knows because it is building for a specific generator.  `aug` is PRIVATE and can only be set by a
+/// constructor that computes it TOGETHER with the CSR, so "`max(flat) < aug`" is a theorem of construction
+/// rather than a check, and `build_felsenstein_params_spec` can assert plain EQUALITY against the space it
+/// is building (closing the "table wider than the spec" direction that used to reach the kernel).
+///
+/// `aug == 0` means "addresses no particular space" — [`ObsSource::Legacy`] (empty, the broadcast
+/// fallback) and [`ObsSource::Supplied`] (host-authoritative).
 #[derive(Clone, Default)]
 pub struct ObsTable {
     pub offsets: Vec<u32>,
     pub flat: Vec<u32>,
+    /// The augmented dimension this CSR addresses (`> max(flat)`), or 0 for "no particular space".
+    /// PRIVATE: only the deriving constructors below may set it, which is what makes the coherence of
+    /// `(CSR, aug)` unrepresentable-if-wrong rather than merely conventional.
+    aug: usize,
+    /// Which family derived the CSR — kept so it can be re-derived at another block count.  PRIVATE for
+    /// the same reason as `aug`: the pair must move together.
+    src: ObsSource,
+}
+
+impl ObsTable {
+    /// The empty table ⇒ the legacy `obs + c·bs` broadcast fallback.  Identical to `ObsTable::default()`
+    /// (kept so the ~48 existing `::default()` sites need no edit), spelled out where the intent is
+    /// "deliberately no table" rather than "a default value".
+    pub fn legacy() -> Self {
+        ObsTable { offsets: Vec::new(), flat: Vec::new(), aug: 0, src: ObsSource::Legacy }
+    }
+
+    /// The §27b extended-alphabet (IUPAC / gaps-as-missing) CSR over `base_alph`, replicated over `c`
+    /// rate-mixture blocks.  `aug = c · base_alph.len()` BY CONSTRUCTION (the mixture expansion emits
+    /// exactly `k·A + s` for `k < c`, `s < A`).  `c <= 1` ⇒ the single-class table.
+    pub fn iupac_blocks(base_alph: &[String], c: usize) -> Self {
+        let (offsets, flat) = crate::iupac::obs_expansion_table_csr_mixture(base_alph, c);
+        ObsTable { offsets, flat, aug: c.max(1) * base_alph.len(), src: ObsSource::Iupac { base_alph: base_alph.to_vec() } }
+    }
+
+    /// [`Self::iupac_blocks`] at one block — the single-class extended-alphabet CSR.
+    pub fn iupac(base_alph: &[String]) -> Self {
+        Self::iupac_blocks(base_alph, 1)
+    }
+
+    /// The RASER / RASER-per-site m·A leaf-broadcast CSR (residue `x` lights `{k·a + x}`).  `aug = m · a`.
+    pub fn compound(m: usize, a: usize) -> Self {
+        let (offsets, flat) = crate::models::raser::raser_obs_expansion_csr(m, a);
+        ObsTable { offsets, flat, aug: m * a, src: ObsSource::Compound { m, a } }
+    }
+
+    /// A host-built CSR crossing the wasm boundary.  `aug = 0` (host-authoritative, see [`ObsSource::Supplied`]):
+    /// the host derived the CSR from the very matrix it is about to peel with, and — unlike the native
+    /// path, where `--electric-monk` disables the align moves so one table serves exactly one `aug` — a
+    /// host chain may legitimately serve peels at SEVERAL `aug`s (a base-A align proposal AND a C·A mixture
+    /// target) from one CSR, so a single declared `aug` would be a FALSE invariant.
+    pub fn supplied(offsets: Vec<u32>, flat: Vec<u32>) -> Self {
+        ObsTable { offsets, flat, aug: 0, src: ObsSource::Supplied }
+    }
+
+    /// The augmented dimension this table addresses, or 0 for "no particular space".
+    #[inline]
+    pub(crate) fn aug(&self) -> usize {
+        self.aug
+    }
+
+    /// Re-derive this table at `c` blocks, or `None` when nothing needs to change.
+    ///
+    /// This is the mechanism that keeps the table and the peel space on ONE canonical block count (see
+    /// [`MixtureCfg::peel_blocks`]).  `None` for every family but [`ObsSource::Iupac`] — `Compound`'s `m`
+    /// is a compound-generator axis (and RASER's `OwnerCaps::needs_trivial_mix` means it never coexists
+    /// with a rate mixture), `Legacy` addresses no space, and `Supplied` is host-authoritative — and also
+    /// `None` when the table ALREADY addresses `c` blocks, so the steady state allocates nothing.
+    pub(crate) fn rederive_blocks(&self, c: usize) -> Option<Self> {
+        match &self.src {
+            ObsSource::Iupac { base_alph } if self.aug != c.max(1) * base_alph.len() => {
+                Some(Self::iupac_blocks(base_alph, c))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Cluster D — the TARGET/weight observation table, as a distinct TYPE.
@@ -376,41 +488,34 @@ pub(crate) fn build_felsenstein_params_spec(
             table.offsets.last(),
             table.flat.len()
         );
-        // ★ PLAN CORRECTION — `max(table.flat) < alphabet_size` is NOT an invariant of this engine, so it
-        // cannot be asserted as such.  A shipped, byte-identical config violates it benignly:
-        // `--electric-monk --invariable` builds the gaps-as-missing CSR with `C = block_count` from the
-        // STRUCTURE flags (`run.rs`: 2 for +I), but `MixtureCfg::is_trivial()` is `p_inv <= 0 && gamma_k <= 1`
-        // and `--invariable` SEEDS `p_inv = 0`, so `EngineState::new`'s initial `cur_ll` takes the
-        // SINGLE-class peel (`aug = 1·4`) against that 2-block (max state 7) table.  The window is benign —
-        // that `cur_ll` is always replaced by `recompute_cur_ll()` right after `sample_initial_pinv` (or the
-        // resume restore) — and the trivial collapse is itself a PINNED reduction
-        // (`engine_log_sub_invariable(p_inv=0) == engine_log_sub`), so neither side can simply be changed.
+        // ★ B3 step 1 — now an EXACT equality, in BOTH directions, because the table carries the dimension
+        // it describes ([`ObsTable::aug`], set only by a deriving constructor).  This closes the direction
+        // the predecessor guard had to leave open: a table WIDER than the spec, whose leaf fill writes past
+        // the leaf's own CLV slice and surfaces as the confusing deep-kernel "len is 20 but the index is 20"
+        // / "len is 140 but the index is 140" RASER panics (both = a base-A peel fed the m·A compound table).
         //
-        // No predicate over `(table, a, aug)` alone can separate that benign widening from the RASER
-        // base-A-vs-m·A WIRING mistake: `m·A` is also a whole-block widening of `A`.  So what is asserted
-        // here is the part that IS invariant:
-        //  (i) the table addresses a whole number of `a`-wide blocks — i.e. it was built over the SAME base
-        //      alphabet as this spec.  A table built over a DIFFERENT base (a 61-codon table against a
-        //      20-aa spec, an off-by-one in the CSR build) breaks the modulo.
-        //  (ii) the table provides AT LEAST the spec's `c` blocks.  Fewer ⇒ the leaf `light_up` under-lights
-        //      the augmented CLV (a silently too-narrow support) — the ProposalTable-into-m·A-spec direction.
-        // The remaining direction (table WIDER than the spec) stays unasserted-by-necessity: the leaf fill
-        // then writes past the leaf's own slice, which is what produced the confusing deep-kernel
-        // "len is 20 but the index is 20" / "len is 140 but the index is 140" RASER panics.  Closing it
-        // needs `ObsTable` to carry its own `block_count` (17 construction sites, incl. wasm entries fed
-        // from JS arrays that do not know it) plus a coherent fix for the +I p_inv=0 window — DEFERRED-BY-NAME.
-        let max_state = table.flat.iter().copied().max().unwrap_or(0) as usize;
-        let table_blocks = (max_state + 1).div_ceil(a);
+        // The predecessor could only check `(max_state+1) % a == 0 && blocks >= c`, because no predicate
+        // over `(table, a, aug)` alone separates the RASER base-A-vs-m·A WIRING mistake (m·A is a
+        // whole-block widening of A) from the one BENIGN widening a shipped config produced: a `+I` chain's
+        // pre-`sampleInitial` window, where the gaps-as-missing CSR was sized from the STRUCTURE flags
+        // (C=2) while `is_trivial()` (p_inv still the 0.0 placeholder) routed that transient `cur_ll` through
+        // the SINGLE-class peel.  That is now gone at the source: the table is DERIVED at
+        // `MixtureCfg::peel_blocks()` — the one canonical C, see its doc — so both sides of this equality
+        // come from the same provenance and agreeing is a property of construction, not luck.
+        //
+        // `aug == 0` opts out (empty/legacy, or a host-authoritative wasm CSR — see `ObsSource::Supplied`).
+        //
+        // A real `assert!` (not `debug_assert!`): this runs once per params BUILD, never per column, so it
+        // is off the hot path — and a guard compiled out of release does not protect the shipped binary.
+        let declared = table.aug();
         assert!(
-            (max_state + 1) % a == 0 && table_blocks >= c,
-            "engine Felsenstein params: observation table is incoherent with the generator — it addresses \
-             augmented states 0..={max_state} ({} whole blocks of {a}) but the spec is {c} block(s) × {a} \
-             base symbols (={aug} states).  The table must cover a WHOLE number of `a`-wide blocks over the \
-             SAME base alphabet, and at least as many blocks as the spec: a different base alphabet breaks \
-             the modulo, and too few blocks means the leaf light-up under-lights the augmented CLV (the \
-             base-A-table-against-an-m·A-generator mismatch, e.g. a ProposalTable fed where RASER's m·A \
-             TargetTable belongs).",
-            (max_state + 1) as f64 / a as f64,
+            declared == 0 || declared == aug,
+            "engine Felsenstein params: observation table is incoherent with the generator — the table was \
+             DERIVED for an augmented space of {declared} states, but this spec is {c} block(s) × {a} base \
+             symbols (= {aug} states).  The two must be equal.  Too WIDE ⇒ the leaf light-up writes past the \
+             leaf's own CLV slice (the deep-kernel \"len is N but the index is N\" panics); too NARROW ⇒ it \
+             silently under-lights the augmented CLV.  The usual cause is a base-A proposal space handed \
+             RASER's m·A compound TARGET table, or vice versa."
         );
     }
     let params = FelsensteinParams {
@@ -595,8 +700,46 @@ impl MixtureCfg {
     pub(crate) fn is_trivial(&self) -> bool {
         self.p_inv <= 0.0 && self.gamma_k <= 1
     }
+    /// ★ B3 step 1 — **THE canonical block count `C` of the substitution peel this mixture produces.**
+    ///
+    /// There were TWO notions of `C` in the engine and they disagreed, which is the root of the
+    /// table-vs-generator bug class:
+    ///  1. the STRUCTURE flags (`engine/run.rs`: `(has_gamma ? gamma_k : 1) + has_invariable`), a
+    ///     config-time constant, used to size the gaps-as-missing obs-table; and
+    ///  2. this one — what the PEEL actually does, which is `1` when [`Self::is_trivial`] routes
+    ///     `log_sub_history_mix` to the single-class peel and [`Self::block_count`] (== `blocks().len()`,
+    ///     == `PeelSpec::blocks.len()`) otherwise.
+    ///
+    /// **(2) is canonical.**  It is the dimension the CLV is actually allocated at
+    /// (`FelsensteinParams::alphabet_size`), hence the dimension an obs-table entry is indexed against;
+    /// anything else leaves a gap that must be CHECKED rather than DERIVED.  It is also TS's choice — TS's
+    /// table comes from `params.sub.getAlphabetMapping()`, and under a mixture `params.sub` IS the blocky
+    /// matrix `tkf92ParamsFromState` built from the LIVE mixture state, not from a flag set.  And it is the
+    /// only notion that can be single: the structure flags are blind to the RASER / RASER-per-site compound
+    /// axis (which widens `aug` to `m·A` with no rate mixture at all), so they could never be the one
+    /// provenance for both.
+    ///
+    /// The structure-flags expression is therefore DEMOTED to a prediction of this, and the one config
+    /// where the two disagreed — a `+I` chain's pre-`sampleInitial` window, where `p_inv` is still the
+    /// `0.0` placeholder so `is_trivial()` is true (C=1) while the flags claim 2 — is closed by DERIVING
+    /// the table from this (`ObsTable::rederive_blocks` at `EngineState::new` and in `recompute_cur_ll`),
+    /// NOT by changing any mixture semantics.  That choice is byte-neutral where the alternatives are not:
+    /// seeding the placeholder (or making the invariant block structural) would flip `is_trivial()` at
+    /// construction time, and `is_trivial()` is load-bearing for the `OWNER_CAPS needs_trivial_mix` and
+    /// `sliceBranch` asserts in `EngineState::new` — it can turn a currently-constructing config into a
+    /// panic.  Re-deriving touches exactly one value, the window's `cur_ll`, which both the `p_inv` draw
+    /// and the `resume_sub_mix` restore unconditionally replace via `recompute_cur_ll()`.
+    pub(crate) fn peel_blocks(&self) -> usize {
+        if self.is_trivial() {
+            1
+        } else {
+            self.block_count()
+        }
+    }
+
     /// The number of mixture blocks (== `blocks().len()`) without recomputing the Yang rates — the
-    /// invariant block (if `p_inv>0`) plus `max(1, gamma_k)` scaled blocks.
+    /// invariant block (if `p_inv>0`) plus `max(1, gamma_k)` scaled blocks.  NOT the peel's block count
+    /// when the mixture is trivial — use [`Self::peel_blocks`] for that.
     pub(crate) fn block_count(&self) -> usize {
         let k = self.gamma_k.max(1);
         if self.p_inv > 0.0 {
@@ -1003,4 +1146,142 @@ pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f6
         total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
     }
     total
+}
+
+// ============================================================================
+// B3 step 1 — the obs-table/generator COHERENCE guards.
+//
+// `ObsTable` now carries the augmented dimension it describes (`aug`, PRIVATE, settable only by a
+// deriving constructor), and `build_felsenstein_params_spec` asserts plain equality against the space it
+// is building.  These tests pin the three claims that makes:
+//   (1) `aug` is a theorem of construction (`max(flat) < aug`, and `aug` is exactly `C·A` / `m·a`);
+//   (2) re-derivation at the canonical `MixtureCfg::peel_blocks()` reproduces the structure-flag table
+//       BYTE-FOR-BYTE (the byte-neutrality of the canonical-C settlement) and is a no-op otherwise;
+//   (3) the two measured RASER crossings — a base-A peel handed the m·A compound table, and the reverse —
+//       are now LOCATED construction failures instead of deep-kernel index panics.
+// ============================================================================
+#[cfg(test)]
+mod b3_obs_coherence_tests {
+    use super::*;
+
+    fn dna() -> Vec<String> {
+        ["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect()
+    }
+
+    /// (1) Every deriving constructor leaves `max(flat) < aug`, with `aug` exactly the space it claims.
+    /// This is what lets the chokepoint assert be an equality rather than a modulo/≥ pair.
+    #[test]
+    fn derived_aug_bounds_the_csr() {
+        for c in 1..=5usize {
+            let t = ObsTable::iupac_blocks(&dna(), c);
+            assert_eq!(t.aug(), c * 4, "iupac_blocks aug must be C·A");
+            let mx = t.flat.iter().copied().max().unwrap() as usize;
+            assert!(mx < t.aug(), "C={c}: max flat state {mx} must be < aug {}", t.aug());
+        }
+        for (m, a) in [(1usize, 4usize), (4, 20), (7, 20), (3, 61)] {
+            let t = ObsTable::compound(m, a);
+            assert_eq!(t.aug(), m * a, "compound aug must be m·a");
+            let mx = t.flat.iter().copied().max().unwrap() as usize;
+            assert!(mx < t.aug(), "m={m},a={a}: max flat state {mx} must be < aug {}", t.aug());
+        }
+        // The two "addresses no particular space" families opt out of the check.
+        assert_eq!(ObsTable::legacy().aug(), 0);
+        assert_eq!(ObsTable::default().aug(), 0, "::default() must stay == ::legacy()");
+        assert_eq!(ObsTable::supplied(vec![0, 1], vec![0]).aug(), 0);
+    }
+
+    /// (2) BYTE-NEUTRALITY of the canonical-C settlement: deriving the one-block table up to `C` blocks
+    /// reproduces exactly the CSR the demoted structure-flags expression used to build directly
+    /// (`obs_expansion_table_csr_mixture(alphabet, C)`), and re-deriving at the count a table already
+    /// addresses is a no-op (so the steady state allocates nothing).
+    #[test]
+    fn rederive_reproduces_the_direct_build_and_is_idempotent() {
+        for c in 1..=5usize {
+            let direct = crate::iupac::obs_expansion_table_csr_mixture(&dna(), c);
+            let derived = ObsTable::iupac(&dna()).rederive_blocks(c).unwrap_or_else(ObsTable::legacy);
+            if c == 1 {
+                // already at one block ⇒ no-op ⇒ `rederive_blocks` must decline
+                assert!(ObsTable::iupac(&dna()).rederive_blocks(1).is_none(), "C=1 must be a no-op");
+                continue;
+            }
+            assert_eq!(derived.offsets, direct.0, "C={c}: offsets must match the direct build");
+            assert_eq!(derived.flat, direct.1, "C={c}: flat must match the direct build");
+            assert_eq!(derived.aug(), c * 4);
+            assert!(derived.rederive_blocks(c).is_none(), "C={c}: re-deriving at the same count is a no-op");
+            // and it can come back down (the window direction: C=2 settled ⇒ nothing; a fresh C=1 ask)
+            assert_eq!(derived.rederive_blocks(1).map(|t| t.aug()), Some(4));
+        }
+        // Families whose block count is NOT the rate mixture are never re-derived.
+        for t in [ObsTable::legacy(), ObsTable::compound(4, 20), ObsTable::supplied(vec![0, 1], vec![0])] {
+            for c in 1..=4usize {
+                assert!(t.rederive_blocks(c).is_none(), "only ObsSource::Iupac may be re-derived");
+            }
+        }
+    }
+
+    /// The canonical C itself: `peel_blocks()` must equal what the peel does — `1` where `is_trivial()`
+    /// routes to the single-class peel, `blocks().len()` otherwise.  (The structure-flags expression
+    /// `(has_gamma ? gamma_k : 1) + has_invariable` is NOT this at `p_inv == 0`, which was the disagreement.)
+    #[test]
+    fn peel_blocks_is_the_peel_spec_block_count() {
+        let cases = [
+            (0.0, 0usize), (0.0, 1), (0.0, 4),   // +Γ only (p_inv == 0)
+            (0.3, 0), (0.3, 1), (0.3, 4),        // +I and +I+Γ
+        ];
+        for (p_inv, gamma_k) in cases {
+            let mix = MixtureCfg { p_inv, gamma_alpha: 0.7, gamma_k, t_sub: 1.0, t_indel: 1.0 };
+            let want = if mix.is_trivial() { 1 } else { mix.blocks().len() };
+            assert_eq!(mix.peel_blocks(), want, "peel_blocks must equal the PeelSpec block count ({p_inv}, {gamma_k})");
+        }
+        // The disagreement this settlement removed, stated explicitly.
+        let window = MixtureCfg { p_inv: 0.0, gamma_alpha: 1.0, gamma_k: 1, t_sub: 1.0, t_indel: 1.0 };
+        assert_eq!(window.peel_blocks(), 1, "a +I chain's p_inv=0 placeholder window peels at ONE block");
+        let settled = MixtureCfg { p_inv: 0.2, ..window };
+        assert_eq!(settled.peel_blocks(), 2, "once p_inv is drawn the peel is two blocks");
+    }
+
+    /// (3) ★ The make-or-break: the m·A-compound-table-into-a-base-A-peel crossing — the exact wiring
+    /// behind the two measured RASER panics (`carried_clv.rs` "len is 20 but the index is 20" and
+    /// `felsenstein_probspace.rs` "len is 140 but the index is 140") — now fails at the params BUILD with
+    /// a message naming both dimensions, instead of deep inside a kernel with an index that names neither
+    /// the model nor the move.
+    #[test]
+    fn compound_table_against_a_base_peel_is_a_located_failure() {
+        // Smallest well-formed history the params builder needs: one branch, root = 1.
+        let d = HistoryData {
+            edges: vec![[0, 1]],
+            branch_length: vec![(0, 1, 0.1)],
+            seq_len: vec![(0, 1), (1, 1)],
+            seqs: vec![(0, vec![0]), (1, vec![0])],
+            pairwise: vec![PairwiseData { lo: 0, hi: 1, pairs: vec![[0, 0]] }],
+        };
+        let h = History::from_data(&d);
+        // JC69 on DNA (reversible w.r.t. uniform π — the builder debug-asserts reversibility).
+        let a = 4usize;
+        let mut q = vec![1.0 / 3.0; a * a];
+        for i in 0..a {
+            q[i * a + i] = -1.0;
+        }
+        let pi = vec![0.25f64; a];
+
+        // POSITIVE control: the base-A table against the base-A generator builds.
+        let _ = build_felsenstein_params(&h, 1, &q, &pi, &ObsTable::iupac(&dna()));
+
+        // NEGATIVE: RASER's m=7 compound table (aug 28) against that same base-A (4) generator.
+        let compound = ObsTable::compound(7, a);
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {})); // the panic IS the assertion — keep the test output clean
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            build_felsenstein_params(&h, 1, &q, &pi, &compound);
+        }))
+        .expect_err("a base-A peel fed the m·A compound table must fail at the builder");
+        std::panic::set_hook(prev);
+        let msg = err
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(msg.contains("incoherent with the generator"), "unexpected panic message: {msg}");
+        assert!(msg.contains("28") && msg.contains('4'), "the message must name BOTH dimensions: {msg}");
+    }
 }

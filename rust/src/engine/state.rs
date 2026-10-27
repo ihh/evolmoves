@@ -602,18 +602,27 @@ impl EngineState {
         if let Some(m2) = &mode2 {
             derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, m2.root, &mut history.branch_length);
         }
+        // ★ B3 step 1 — DERIVE the obs-table at the canonical block count (`MixtureCfg::peel_blocks`, the
+        // ONE provenance of C; see its doc).  A no-op for every family but `ObsSource::Iupac`, and a no-op
+        // there too once the table already addresses `peel_blocks()` blocks — so the only value this can
+        // move is a `+I` chain's pre-`sampleInitial` `cur_ll`, which `sample_initial_pinv` / the
+        // `resume_sub_mix` restore unconditionally replace.  Done BEFORE `scorer_table` is captured so BOTH
+        // roles get the same (mixture-folded) expansion the structure-flag expression used to hand them —
+        // the proposal peel also folds `mix` (e.g. `candidate_logits_for_host(…, scorer_q, scorer_pi, mix, …)`
+        // peels at `peel_blocks·A` over the BASE q), so a C=1 proposal table would be the wrong width.
+        let obs_table = obs_table.rederive_blocks(sub.mix.peel_blocks()).unwrap_or(obs_table);
         // CO-2: capture the BASE-A table for the align PROPOSAL peel BEFORE the m·A shadowing below
         // (scorer_table == obs_table for every non-RASER/site_nu chain ⇒ byte-neutral).
         let scorer_table = obs_table.clone();
         // A RASER chain replaces the observation table with the m·A leaf-broadcast CSR (residue x lights
         // {k·A+x}) so the LIKELIHOOD peel runs over the compound alphabet; non-RASER keeps the input table.
+        // (`ObsTable::compound` records `aug = m·a` + `ObsSource::Compound`, so the m·A table can no longer
+        // be mistaken for a base-A one at a peel-params build.)
         let obs_table = if let Some(rs) = &raser {
-            let (o, f) = crate::models::raser::raser_obs_expansion_csr(rs.m, rs.base_pi.len());
-            ObsTable { offsets: o, flat: f }
+            ObsTable::compound(rs.m, rs.base_pi.len())
         } else if let Some(rs) = &site_nu {
             // RASER per-site ν peels over the SAME m·A compound alphabet ⇒ the SAME m·A leaf-broadcast CSR.
-            let (o, f) = crate::models::raser::raser_obs_expansion_csr(rs.m, rs.a);
-            ObsTable { offsets: o, flat: f }
+            ObsTable::compound(rs.m, rs.a)
         } else {
             obs_table
         };
@@ -1339,6 +1348,7 @@ impl EngineState {
     /// the folded case is the no-owner case of this one function — byte-identical wherever the old folded
     /// variant was correct, and correct-instead-of-silently-wrong wherever it was not.
     pub(crate) fn recompute_cur_ll(&mut self) {
+        self.resync_obs_tables();
         self.cur_ll = engine_likelihood(
             &self.history,
             &self.sub_owner().sub_factor(self.q.as_slice(), self.pi.as_slice(), self.sub.mix),
@@ -1346,6 +1356,31 @@ impl EngineState {
             &self.obs_table,
             self.trait_model.as_ref(),
         );
+    }
+
+    /// ★ B3 step 1 — keep the observation tables DERIVED at the canonical block count
+    /// (`MixtureCfg::peel_blocks`, the ONE provenance of `C`) whenever the resident substitution state may
+    /// have moved.  Called from [`Self::recompute_cur_ll`], which is exactly the "the substitution state
+    /// changed, re-score" chokepoint — so the table cannot be left addressing a space the peel has left.
+    ///
+    /// For a folded rate mixture the block count can only move at `sample_initial_pinv` (`p_inv` 0 → >0;
+    /// the logit-RW `pInvSlide` keeps it strictly inside (0,1) thereafter, and `gamma_k` is fixed for the
+    /// run) and at the `resume_sub_mix` restore — both of which call `recompute_cur_ll`.  Every other
+    /// family ([`ObsSource::Legacy`] / [`ObsSource::Compound`] / [`ObsSource::Supplied`]) and every
+    /// already-correct `Iupac` table short-circuit inside `rederive_blocks`, so the steady state is an
+    /// integer compare and allocates nothing.
+    ///
+    /// NOTE the m·A shadow: a RASER / RASER-per-site chain's `obs_table` is `ObsSource::Compound`, whose
+    /// `m` is a compound-GENERATOR axis rather than a rate mixture (and `OwnerCaps::needs_trivial_mix`
+    /// keeps RASER out of a mixture entirely), so it is deliberately left alone here.
+    fn resync_obs_tables(&mut self) {
+        let c = self.sub.mix.peel_blocks();
+        if let Some(t) = self.obs_table.rederive_blocks(c) {
+            self.obs_table = t;
+        }
+        if let Some(t) = self.scorer_table.rederive_blocks(c) {
+            self.scorer_table = t;
+        }
     }
 
     /// The current resident state's full target log-density = the carried LIKELIHOOD (`cur_ll`) plus the

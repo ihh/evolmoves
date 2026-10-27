@@ -1516,7 +1516,7 @@ pub fn felsenstein_batch_updown(
 /// leaf kernels) into Rust so a whole likelihood/move crosses the boundary once.
 #[wasm_bindgen]
 pub fn engine_log_sub(history_json: &str, q_row_major: &[f64], pi: &[f64], obs_offsets: &[u32], obs_flat: &[u32]) -> f64 {
-    let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
+    let table = crate::engine::ObsTable::supplied(obs_offsets.to_vec(), obs_flat.to_vec());
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => crate::engine::engine_log_sub(&d, q_row_major, pi, &table),
         Err(_) => f64::NAN,
@@ -1872,7 +1872,7 @@ pub fn engine_branch_site_repair_probe(
 /// `rates.invariantFraction = p_inv`.  Returns `NaN` on a malformed payload.
 #[wasm_bindgen]
 pub fn engine_log_sub_invariable(history_json: &str, q_row_major: &[f64], pi: &[f64], p_inv: f64, obs_offsets: &[u32], obs_flat: &[u32]) -> f64 {
-    let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
+    let table = crate::engine::ObsTable::supplied(obs_offsets.to_vec(), obs_flat.to_vec());
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => crate::engine::engine_log_sub_invariable(&d, q_row_major, pi, p_inv, &table),
         Err(_) => f64::NAN,
@@ -1885,7 +1885,7 @@ pub fn engine_log_sub_invariable(history_json: &str, q_row_major: &[f64], pi: &[
 /// malformed payload.
 #[wasm_bindgen]
 pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64, obs_offsets: &[u32], obs_flat: &[u32]) -> f64 {
-    let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
+    let table = crate::engine::ObsTable::supplied(obs_offsets.to_vec(), obs_flat.to_vec());
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => crate::engine::engine_log_sub_gamma(&d, q_row_major, pi, alpha, k, p_inv, &table),
         Err(_) => f64::NAN,
@@ -2283,7 +2283,7 @@ pub fn engine_move_chain(
             let sub = crate::engine::parse_sub_model_json(sub_model_json);
             let gtr = crate::engine::parse_gtr_model_json(gtr_model_json);
             let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
-            let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
+            let obs_table = crate::engine::ObsTable::supplied(obs_offsets.to_vec(), obs_flat.to_vec());
             let mode2 = crate::engine::parse_mode2_json(mode2_json);
             let (mixfrag, mixfrag_sample) = match crate::engine::parse_mixfrag_json(mixfrag_json) { Some((m, s)) => (Some(m), s), None => (None, None) };
             let raser = crate::engine::parse_raser_model_json(raser_json);
@@ -2469,7 +2469,7 @@ pub fn engine_tkfdp_log_prior(history_json: &str, tkfdp_json: &str) -> f64 {
 pub fn engine_rate4site(history_json: &str, q_row_major: &[f64], pi: &[f64], gamma_k: usize, gamma_alpha: f64, obs_offsets: &[u32], obs_flat: &[u32]) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
-            let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
+            let table = crate::engine::ObsTable::supplied(obs_offsets.to_vec(), obs_flat.to_vec());
             let out = crate::engine::engine_rate4site(&d, q_row_major, pi, gamma_k, gamma_alpha, &table);
             let triples: Vec<[f64; 3]> = out.into_iter().map(|(m, lo, hi)| [m, lo, hi]).collect();
             serde_json::to_string(&triples).unwrap_or_else(|_| "null".to_string())
@@ -3126,7 +3126,7 @@ pub fn engine_handle_new(
     let sub = crate::engine::parse_sub_model_json(sub_model_json);
     let gtr = crate::engine::parse_gtr_model_json(gtr_model_json);
     let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
-    let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
+    let obs_table = crate::engine::ObsTable::supplied(obs_offsets.to_vec(), obs_flat.to_vec());
     let mode2 = crate::engine::parse_mode2_json(mode2_json);
     let (mixfrag, mixfrag_sample) = match crate::engine::parse_mixfrag_json(mixfrag_json) { Some((m, s)) => (Some(m), s), None => (None, None) };
     let raser = crate::engine::parse_raser_model_json(raser_json);

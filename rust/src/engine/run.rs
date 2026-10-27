@@ -588,18 +588,17 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     // residue (= ext.wildcard_index, e.g. DNA 'N' = 14) lights ALL base states (missing data = flat CLV).
     // Built from the BASE alphabet (threaded in `cfg.alphabet`).  Off ⇒ empty ⇒ the legacy identity fallback
     // (byte-identical to the pre-EM native path).
-    let obs_table = if cfg.gaps_as_missing {
-        // Under a folded rate MIXTURE (+Γ/+I/+I+Γ) the gaps-as-missing CSR must be C·A-expanded (the
-        // `light_up` table branch uses `flat` VERBATIM, no broadcast — unlike the no-table legacy branch).
-        // C = the mixture block_count (`MixtureCfg::block_count`): `(has_gamma ? gamma_k : 1) +
-        // (has_invariable ? 1 : 0)`, from the STRUCTURE flags (p_inv ∈ (0,1) always once seeded ⇒ matches
-        // the runtime block_count throughout).  C==1 (no mixture) ⇒ the single-class table (byte-identical).
-        let c = (if cfg.has_gamma { cfg.gamma_k } else { 1 }) + usize::from(cfg.has_invariable);
-        let (offsets, flat) = crate::iupac::obs_expansion_table_csr_mixture(&cfg.alphabet, c);
-        ObsTable { offsets, flat }
-    } else {
-        ObsTable { offsets: Vec::new(), flat: Vec::new() }
-    };
+    // ★ B3 step 1 — the C·A expansion a folded rate MIXTURE needs (the `light_up` table branch uses `flat`
+    // VERBATIM, no broadcast — unlike the no-table legacy branch) is NO LONGER sized here from the
+    // STRUCTURE flags.  That expression — `(has_gamma ? gamma_k : 1) + has_invariable` — was a SECOND,
+    // config-time notion of `C` that disagreed with the peel's own `MixtureCfg::peel_blocks()` in a `+I`
+    // chain's pre-`sampleInitial` window (p_inv still the 0.0 placeholder ⇒ `is_trivial()` ⇒ the peel takes
+    // C=1 against this 2-block table).  The table is now built at ONE block and DERIVED up to the canonical
+    // `peel_blocks()` by `EngineState::new` / `recompute_cur_ll` — so there is a single provenance for `C`
+    // and the obs-table can no longer address a space the peel is not in.  Byte-identical for every config
+    // whose settled `peel_blocks()` equals the old flag expression (i.e. all of them: the flags are an exact
+    // prediction once `p_inv` is drawn).
+    let obs_table = if cfg.gaps_as_missing { ObsTable::iupac(&cfg.alphabet) } else { ObsTable::legacy() };
     let indel = if cfg.indel_prior_h > 0.0 {
         // `<= 0.0 ⇒ 1.0`: an unset indel_kappa_max (serde/Default 0.0, or a legacy wrapper) is the full
         // natural support U(0,1) ⇒ byte-identical; the native mcmc command sets the validated 0<k≤1 value.

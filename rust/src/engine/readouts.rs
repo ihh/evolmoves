@@ -87,10 +87,9 @@ pub fn engine_rate4site_report(
     let leaf_names: FxHashMap<Node, String> = leaf_names_pairs.iter().cloned().collect();
     // The ObsTable matches run_mcmc_native's: the IUPAC wildcard CSR for gaps-as-missing, else empty.
     let table = if gaps_as_missing {
-        let (offsets, flat) = crate::iupac::obs_expansion_table_csr(alphabet);
-        ObsTable { offsets, flat }
+        ObsTable::iupac(alphabet)
     } else {
-        ObsTable { offsets: Vec::new(), flat: Vec::new() }
+        ObsTable::legacy()
     };
     let mut order: Vec<String> = Vec::new();
     let mut idx: FxHashMap<String, usize> = FxHashMap::default();
