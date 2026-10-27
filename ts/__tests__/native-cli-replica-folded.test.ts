@@ -115,24 +115,34 @@ const REPLICA = ['--replica', '--rungs', '3', '--hot-temp', '3', '--swap-interva
   });
 
   // T2.6 ENABLED --sample-raser × Mode-1 topology (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode),
-  // so the DEFAULT move set now RUNS (this assertion used to expect the pre-T2.6 refusal).  What stays
-  // refused is the named residual: batchReattach (the BMTR K-trial dual obs-table) and Mode-2
-  // (--time-tree) dated topology (the dated-mover owner-const fold) — still a graceful die, never a panic.
+  // so the DEFAULT move set now RUNS (this assertion used to expect the pre-T2.6 refusal).
   test('--sample-raser × Mode-1 topology (default moves) RUNS (post-T2.6)', () => {
     const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20', '--sample-raser', '-o', path.join(dir, 'y.sto')]);
     expect(r.status).toBe(0);
   });
 
-  for (const c of [
-    { tag: 'batchReattach', flags: ['--weight-batch-reattach', '1'] },
-    { tag: 'Mode-2 dated topology', flags: ['--time-tree'] },
-  ]) {
-    test(`--sample-raser × ${c.tag} is a graceful die, NOT an engine panic (exit 1, not 101)`, () => {
-      const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20',
-        '--sample-raser', ...c.flags, '-o', path.join(dir, `y-${c.tag.replace(/\W+/g, '_')}.sto`)]);
-      expect(r.status).toBe(1);                         // graceful die, NOT 101 (Rust panic)
-      expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
-      expect(r.stderr.toLowerCase()).toContain('raser');
-    });
-  }
+  // ★ B3 step 2 — batchReattach is LIFTED (it used to be pinned here as a graceful die).  Both of the
+  // panics that justified the refusal were the SAME obs-table crossing, at the two call sites Cluster D's
+  // `PeelTables` newtype did not reach; giving `candidate_logits_for_host` / `score_dated_edge_exact` a
+  // `ProposalSpace` made that a compile error.  Byte-identity + non-vacuity for the pair live in
+  // `native-cli-raser-bmtr.test.ts`; here we only pin that it RUNS clean.
+  test('--sample-raser × batchReattach RUNS (B3 step 2 lifted the refusal)', () => {
+    const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20',
+      '--sample-raser', '--weight-batch-reattach', '1', '-o', path.join(dir, 'y-bmtr.sto')]);
+    if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[raser bmtr]', r.stderr); }
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toContain('panicked at');
+  });
+
+  // The SURVIVING half: Mode-2 dated topology no longer panics either, but native vs TS still differs by
+  // ONE ULP in a derived branch length, so it is refused BY NAME rather than shipped approximately.
+  test('--sample-raser × Mode-2 dated topology is a graceful die, NOT an engine panic (exit 1, not 101)', () => {
+    const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20',
+      '--sample-raser', '--time-tree', '-o', path.join(dir, 'y-dated.sto')]);
+    expect(r.status).toBe(1);                         // graceful die, NOT 101 (Rust panic)
+    expect(r.stderr).not.toContain('panicked at');
+    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
+    expect(r.stderr.toLowerCase()).toContain('raser');
+    expect(r.stderr).toContain('one ULP in a derived branch length');
+  });
 });

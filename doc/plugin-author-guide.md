@@ -497,8 +497,16 @@ Three rules that are easy to get wrong:
 1. **`false` means "refused", `true` means "this row does not constrain that weight"** — which is sometimes
    "wired + validated" and sometimes "never checked". Those are different claims; say which in the row's
    comment. The table deliberately preserves two pre-existing asymmetries (only the RASER row constrains
-   `batchReattach`; only `summed-out` is absent from the sliceBranch refusal set) rather than quietly
-   "tidying" them, because closing either is a behaviour change that needs its own refusal gate.
+   `batchReattach` — its `dated` half only, since the `batchReattach` half was LIFTED by Batch B3 once the
+   proposal-space seam made the obs-table crossing a type error; only `summed-out` is absent from the
+   sliceBranch refusal set) rather than quietly "tidying" them, because closing either is a behaviour change
+   that needs its own refusal gate.
+   ⚠ And a LIFT needs a gate that cannot pass vacuously. Lifting RASER × `batchReattach` to `true` and
+   asserting only `exit == 0` would have proved nothing: at `--weight-batch-reattach 1` the move is proposed
+   ONCE, rejected, and native == TS byte-identically. The gate
+   (`ts/__tests__/native-cli-raser-bmtr.test.ts`) forces real traffic (weight 6, 40 iters) and asserts from
+   the TS acceptance table that the move was PROPOSED, ACCEPTED, and changed the topology — because the
+   native binary prints nothing on success, so the counts have to come from the TS side.
 2. **Pin the row against the behaviour it encodes, and pin a refusal on its MESSAGE.** `move_classes.rs`
    carries a migration test asserting each row's declared set equals the predicate it replaced, plus a
    per-weight exactness test. CLI refusal tests must assert on the stderr text, never on `status !== 0`:
