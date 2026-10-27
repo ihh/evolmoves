@@ -1395,41 +1395,131 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // likelihood; reproduced as an accepted "Subtree realignment 1 / 2").  With TS zeroing them, keeping
     // the refusal here would make the NATIVE refuse a configuration TS runs cleanly, so the faithful
     // behaviour is now to mirror the zeroing.
-    // ★ B2-e — `--summed-out-msa --weight-slice-branch > 0`.  A GRACEFUL deferred-by-name refusal
-    // replacing what was, until this batch, a SILENT MIS-SCORE: the engine ran the move and produced a
-    // trajectory that DIFFERS from TS (measured native≠TS at 20 iters, byte-identical without the flag, so
-    // sliceBranch is exactly the culprit).  `slice_branch_move`'s slice density `g̃` is the single-class
-    // FOLDED peel over the resident `q` + `indel_factor`, but a summed-out chain's carried target is
-    // `summed_out_ell` (the both-factors ancestral overlay) — two different formulae, i.e. the wrong
-    // stationary law.  The engine now refuses it via `OWNER_CAPS` (`summed-out.allows_slice_branch: false`);
-    // this converts that `assert!` (exit 101) into the CLI's clean exit 1, like the mutsel-sites case above.
-    // NOTE TS deliberately KEEPS sliceBranch live here (`summedOutDisabled = FIXED_TOPOLOGY_DISABLED_MOVES`
-    // excludes it), so this is an ENGINE capability limit, not a TS move-weight mirror.
-    if summed_out_msa && weight_slice_branch > 0.0 {
-        die("--summed-out-msa × --weight-slice-branch: sliceBranch is SINGLE-CLASS + FOLDED-generator in the native engine, but summed-out-MSA owns BOTH likelihood factors (the carried target is the ancestral-overlay ell), so the slice would sample from a different density than the chain's target. Deferred-by-name (§X5b). Pass --weight-slice-branch 0 and use treeScale/branchSlide for branch lengths.".to_string());
+    // ★ BATCH G — `--weight-slice-branch > 0` × ANY factor owner: MIRROR TS's ZEROING, do not refuse
+    // and do not panic.
+    //
+    // ★ PLAN CORRECTION to B2-e, which put a `die()` here on the premise that "TS deliberately KEEPS
+    // sliceBranch live" for `summed-out`.  That premise was true when it was written and is now STALE:
+    // Cluster H gave every `override-single-class` factor owner a DERIVED `disablesMoves:
+    // ['sliceBranch']` (`ts/factor-registry.ts deriveFactorComposition`, consequence (b)) and
+    // `ts/run-analysis.ts` gained the GENERIC descriptor-driven applicator that acts on it.  MEASURED:
+    // `--summed-out-msa --weight-slice-branch 1` on TS prints "--summed-out-msa: DISABLED move(s)
+    // [sliceBranch]" and its output is BYTE-IDENTICAL to the same run without the flag — i.e. TS zeroes
+    // it and continues at exit 0.  Refusing is therefore the native refusing a configuration the
+    // reference runs cleanly.
+    //
+    // And the hole was much wider than `summed-out`.  MEASURED native-vs-TS at `--weight-slice-branch 1`:
+    //   --sample-cat     native PANIC 101 / TS exit 0      --mixdom              native PANIC 101 / TS exit 0
+    //   --sample-raser   native PANIC 101 / TS exit 0      --sample-raser-persite native 0 / TS 0 (ok)
+    // Only the owners that happen to route through `fixed_alignment` were safe, because that is the only
+    // thing `eff_slice_branch` consulted.  The three that keep the alignment live hit the engine's
+    // `OWNER_CAPS` assert as a raw panic.
+    //
+    // THE FIX IS ONE DERIVED PREDICATE, not another per-owner conjunction: every row in `OWNER_CAPS`
+    // declares `allows_slice_branch: false`, so "an owner is resident" is exactly "sliceBranch must be
+    // zero".  `owner_flags` below is the single place the owner booleans are enumerated, and it is shared
+    // with the `--summed-out-msa` substitution-claimant refusal — so adding an owner means adding one row
+    // there, not remembering two sites.  The note mirrors TS's wording closely enough to be recognisable
+    // while staying in the native's own "note:" idiom (the refusal-message pins are unaffected).
+    //
+    // The ENGINE assert stays as the backstop for direct-engine / wasm callers, which have no CLI to
+    // zero the weight for them.
+    let owner_flags: [(&str, bool); 14] = [
+        ("--sample-cmixture", sample_cmixture),
+        ("--sample-cat", sample_cat),
+        ("--sample-raser", sample_raser),
+        ("--sample-raser-persite", sample_raser_persite),
+        ("--sample-site-omega", sample_site_omega),
+        ("--sample-mutsel", mutsel_wire.is_some()),
+        ("--sample-mutsel-sites", mss_on),
+        ("--sample-gy-omega", gy94_wire.is_some()),
+        ("--branch-omega", branch_omega_on),
+        ("--branch-site-omega", bso_on),
+        ("--partition", partition_on),
+        ("--sample-tkfdp", sample_tkfdp),
+        ("--mixdom", mixdom || sample_mixdom),
+        ("--summed-out-msa", summed_out_msa),
+    ];
+    let slice_branch_owner: Option<&str> = owner_flags.iter().find(|(_, on)| *on).map(|(f, _)| *f);
+    if weight_slice_branch > 0.0 {
+        if let Some(f) = slice_branch_owner {
+            eprintln!(
+                "note: {f}: DISABLED move(s) [sliceBranch] — this plugin supplies its own likelihood factor, which that move does not score."
+            );
+        }
     }
-    // ★ B3 step 5 — `--summed-out-msa` × `--sample-cmixture`: a MEASURED native-vs-TS divergence, refused
-    // by name rather than left silently wrong.
+    // ★ BATCH G — `--summed-out-msa` × ANY OTHER CLAIMANT OF THE SUBSTITUTION FACTOR.  One refusal for
+    // what used to be one instance (`--sample-cmixture`, B3 step 5) plus five unfixed siblings the B3
+    // comment here listed as "reported, not fixed".  Batch G measured every one of them native-vs-TS; the
+    // table below is the evidence, and TWO of the six were SILENT WRONG ANSWERS (both tiers exit 0 and the
+    // output Stockholms differ), which is strictly worse than a panic:
     //
-    // Found reviewing the step-5 profile-space wiring, which TOUCHES this composition (the summed-out
-    // realign arm's DECOUPLED BASE is the TARGET space's generator, which for a cmixture chain is now the
-    // profile mixture).  It was ALREADY divergent before that change — measured on BOTH sides, `-m
-    // lg-c10.json --summed-out-msa --sample-cmixture`, 40 iters: native != TS before AND after, with a
-    // different wrong answer each time.  So the change did not cause it, but it did move it, and a
-    // composition we have now measured as wrong must not stay silently wrong.
+    //   composition                        native      TS        verdict
+    //   --summed-out-msa --sample-cmixture  refused     —         (already refused, B3 step 5)
+    //   --summed-out-msa --gtr              exit 0      exit 0    ★ SILENT DIVERGE (byte 31, line 2)
+    //   --summed-out-msa --invariable       exit 0      exit 0    ★ SILENT DIVERGE (byte 31, line 2)
+    //   --summed-out-msa --gamma 4          PANIC 101   exit 0    state.rs:594 assert, no CLI mirror
+    //   --summed-out-msa --sample-indel     PANIC 101   exit 0    state.rs:595 assert, no CLI mirror
+    //   --summed-out-msa --sample-cat       exit 0 RUNS exit 1    native emits a trajectory TS REFUSES
+    //   --summed-out-msa --sample-raser     PANIC 101   exit 1    native panics where TS refuses cleanly
     //
-    // ROOT SHAPE (a class, not an instance): `summed-out` installs a substitution factor override but
-    // declares `owns_substitution: false` (`OWNER_CAPS`; TS likewise leaves `ownsSubstitution` UNSET —
-    // the `owner_caps_match_plugin_registry` guard exempts it), so the substitution-owner mutual-exclusion
-    // census does NOT stop it co-residing with a real substitution owner, and BOTH then claim the factor.
-    // ⚠ The sibling instances are PRE-EXISTING and NOT fixed here (deliberately — whether `summed-out`
-    // should declare `ownsSubstitution` is the open TS-side modelling question CLAUDE.md's Cluster H
-    // already flagged, and it is not this batch's call): `--summed-out-msa --gtr` is native != TS
-    // (UNCHANGED by step 5), `--summed-out-msa --gamma 4` PANICS natively (exit 101, `state.rs`) while TS
-    // exits 0, and `-m lg.json --summed-out-msa` CRASHES the TS tier outright.  All measured, all
-    // reported.
-    if summed_out_msa && sample_cmixture {
-        die("--summed-out-msa × --sample-cmixture is refused by name: both terms claim the substitution factor (summed-out installs a substitution override but declares no ownership, so the owner mutual-exclusion census does not separate them), and the composition is a MEASURED native-vs-TS divergence rather than a capability gap. Run them separately.".to_string());
+    // ★ TWO PLAN CORRECTIONS to the B3 comment this replaces.  (1) It claimed "`-m lg.json
+    // --summed-out-msa` CRASHES the TS tier outright".  It DOES NOT: measured byte-identical native == TS
+    // (lg.json, protein-4, 20 iters).  That claim is RETRACTED.  (2) It deferred the fix on the premise
+    // that "whether `summed-out` should declare `ownsSubstitution` is the open TS-side modelling
+    // question".  Measurement settles it the other way: flipping TS `ownsSubstitution: true` would make
+    // `checkFactorExclusivity` newly refuse `--summed-out-msa --gtr`, and `ts/ancestral-target.ts`'s
+    // `seqOverride` READS `p.sub` (`ell` → `logServiceA(full, p, …)`; `drawAncestralSeqs(…, p.sub, …)`),
+    // so a FOLDED generator composes correctly by construction and must keep composing.  TS's own
+    // override-collision check (`validateLikelihoodOverrideOwnership`, which is what refuses cat/raser
+    // above) operates on the override MAPS, not on the registry boolean — so `ownsSubstitution` is NOT
+    // drift, and the Cluster-H derivation deliberately must not reach summed-out through it.
+    //
+    // ROOT SHAPE (a class, not an instance): `summed-out` installs a `'substitution-felsenstein'` override
+    // (`ancestral-target.ts:167`) while declaring `owns_substitution: false` in `OWNER_CAPS`, so the
+    // substitution-owner mutual-exclusion census does not separate it from a real owner, and BOTH claim
+    // the factor.  The engine's own `summed-out` asserts (`needs_trivial_mix` + `owns_indel`) DO fire for
+    // the mixture / base-indel cases, but only as a raw `assert!` — exit 101 — because, unlike
+    // `mutsel-sites` and `summed-out × sliceBranch`, they had no CLI mirror.  All of it is one refusal now.
+    //
+    // The claimant list is kept as ONE array rather than seven conjunctions so adding a substitution owner
+    // means adding a row, not remembering this site.  It covers the three distinct claimant kinds: a
+    // declared OWNER (`OWNER_CAPS.owns_substitution` rows), a FOLDED generator (`--gtr` — not an owner row,
+    // folds into `params.sub`), and a FOLDED RATE MIXTURE (`--gamma`/`--invariable`).
+    //
+    // ⚠ `--invariable` is keyed on the FLAG, not on the engine's runtime `sub.mix.is_trivial()`: the
+    // `--invariable` seed is `p_inv = 0`, which `MixtureCfg::is_trivial()` reports as trivial, so the
+    // engine assert does NOT fire at construction and p_inv then slides off zero mid-run — the live
+    // manifestation of the named-latent gap recorded in CLAUDE.md's Batch-C note ⑧.  That is exactly why
+    // it showed up as a SILENT divergence rather than a panic, and why the flag is the right key.
+    if summed_out_msa {
+        const SUB_CLAIMANT_FIX: &str =
+            "Run them separately: --summed-out-msa alone (or composed with a NON-substitution option) is byte-identical native == TS.";
+        for (flag, active, why) in [
+            ("--sample-cmixture", sample_cmixture, "both claim the substitution factor; MEASURED native-vs-TS divergence"),
+            ("--sample-cat", sample_cat, "both claim the substitution factor; TS REFUSES this composition (validateLikelihoodOverrideOwnership) while the native ran it, so the native was emitting a trajectory the reference cannot produce"),
+            ("--sample-raser", sample_raser, "both claim the substitution factor; TS REFUSES this composition (validateLikelihoodOverrideOwnership) while the native panicked"),
+            ("--sample-raser-persite", sample_raser_persite, "both claim the substitution factor"),
+            ("--sample-site-omega", sample_site_omega, "both claim the substitution factor"),
+            ("--sample-mutsel", mutsel_wire.is_some(), "both claim the substitution factor"),
+            ("--sample-mutsel-sites", mss_on, "both claim the substitution factor"),
+            ("--sample-gy-omega", gy94_wire.is_some(), "both claim the substitution factor"),
+            ("--branch-omega", branch_omega_on, "both claim the substitution factor"),
+            ("--branch-site-omega", bso_on, "both claim the substitution factor"),
+            ("--partition", partition_on, "both claim the substitution factor"),
+            ("--sample-tkfdp", sample_tkfdp, "both claim the substitution factor"),
+            ("--mixdom", mixdom || sample_mixdom, "both claim the substitution AND indel factors"),
+            ("--gtr", gtr, "the summed-out ancestral density reads the FOLDED generator params.sub, and the composition is a MEASURED SILENT native-vs-TS divergence (both tiers exit 0, outputs differ at byte 31)"),
+            ("--gamma", has_gamma, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine asserts this, previously as exit 101)"),
+            ("--invariable", invariable, "the summed-out per-branch pairwise factorisation is single-class v1; MEASURED SILENT native-vs-TS divergence (p_inv seeds at 0, so the engine's trivial-mixture guard does not fire at construction and p_inv then slides off zero)"),
+            ("--sample-indel", sample_indel, "summed-out OWNS the indel factor (it overrides it to a constant 0), so there are no base TKF92 indel rates to sample (the engine asserts this, previously as exit 101)"),
+        ] {
+            if active {
+                die(format!(
+                    "--summed-out-msa × {flag} is refused by name: {why}. Deferred-by-name. {SUB_CLAIMANT_FIX}"
+                ));
+            }
+        }
     }
     // ★ B2-d — `--sample-tkfdp` × a folded rate mixture (`--gamma K≥2` / `--invariable`).  TKF-DP owns the
     // substitution factor and its cap-2 site classes ARE the mixture, so a composed +Γ/+I double-counts.
@@ -1531,7 +1621,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let eff_nnia = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_nnia };
     let eff_spra = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
     let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
-    let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
+    // ★ BATCH G: `slice_branch_owner.is_some()` is the DERIVED owner-zeroing (see the long note above
+    // the `owner_flags` table).  It subsumes the `fixed_alignment` term for every owner and additionally
+    // covers the three that keep the alignment live (cat / raser / mixdom), which used to reach the
+    // engine's `OWNER_CAPS` assert as a raw exit-101 panic while TS zeroed the move and ran.
+    let eff_slice_branch = c_bl
+        * if time_tree || fixed_alignment || slice_branch_owner.is_some() { 0.0 } else { weight_slice_branch };
     // T2.6 / B3: RASER (global ν/α) × EVERY topology mover (Mode-1 reattachMtm / pruneGraft / nni /
     // nniAlign / SPRA / slideNode / slideNodeAlign / batchReattach AND Mode-2 dated topology) is wired.
     // The realign proposal peels the base-A `scorer_table` — the DUAL of the m·A weight table — plus the

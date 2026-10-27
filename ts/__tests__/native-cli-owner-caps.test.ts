@@ -152,23 +152,63 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) &
   // ────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * B2-e — `--summed-out-msa` × `sliceBranch` was a SILENT MIS-SCORE, now a named refusal.
-   * `summed-out.allows_slice_branch` was `true`, recorded as "a named latent gap"; measuring showed it is
-   * CLI-reachable and WRONG: the slice density `g̃` is the single-class FOLDED peel over the resident `q` +
-   * `indel_factor`, while a summed-out chain's carried target is `summed_out_ell` (the both-factors
-   * ancestral overlay) — two different formulae, i.e. the wrong stationary law.
-   * NOT a TS move-weight mirror: TS deliberately KEEPS sliceBranch live here
-   * (`summedOutDisabled = FIXED_TOPOLOGY_DISABLED_MOVES` excludes it), so this is an engine capability
-   * limit, refused like every other override owner (cf. gy94, also absent from TS's disable blocks).
+   * ★ RE-BASELINED `refuse` → `parity` by BATCH G, because B2-e's PREMISE WENT STALE.
+   *
+   * B2-e put a named refusal here, having measured `--summed-out-msa --weight-slice-branch 1` as a
+   * native-vs-TS divergence.  Its stated reason was that this is "NOT a TS move-weight mirror: TS
+   * deliberately KEEPS sliceBranch live here (`summedOutDisabled = FIXED_TOPOLOGY_DISABLED_MOVES`
+   * excludes it)".  That was true when written.  Cluster H then (a) gave every `override-single-class`
+   * factor owner a DERIVED `disablesMoves: ['sliceBranch']` (`deriveFactorComposition` consequence (b))
+   * and (b) added the GENERIC descriptor-driven move-disable applicator in `ts/run-analysis.ts` that
+   * acts on it.  MEASURED on the live TS CLI: it prints
+   *   `--summed-out-msa: DISABLED move(s) [sliceBranch] — this plugin supplies its own likelihood factor…`
+   * and its output is BYTE-IDENTICAL to the same run without the flag.  So TS now ZEROES the move and
+   * continues at exit 0, and a native refusal would be the native refusing what the reference runs.
+   *
+   * The hole was also far wider than `summed-out`: `eff_slice_branch` consulted only `fixed_alignment`,
+   * so the owners that keep the alignment LIVE reached the engine's `OWNER_CAPS` assert as a raw
+   * exit-101 PANIC — measured for `--sample-cat`, `--sample-raser` and `--mixdom`, all three against a
+   * TS that exits 0.  The native now mirrors TS's zeroing from ONE derived predicate (every `OWNER_CAPS`
+   * row declares `allows_slice_branch: false`, so "an owner is resident" IS "sliceBranch must be zero"),
+   * and all four compositions are byte-identical.  The ENGINE assert stays as the backstop for
+   * direct-engine / wasm callers, which have no CLI to zero the weight for them.
+   *
+   * Cross-checked from the other side by the cargo test
+   * `engine::move_classes::tests::owner_caps_slice_branch_matches_registry`, which asserts
+   * "TS disables sliceBranch ⇒ the engine must refuse it" against the embedded registry — and which
+   * caught the stale `summed-out` record on its first run.
    */
-  test('--summed-out-msa × --weight-slice-branch: named refusal (was a silent native-vs-TS mis-score)', () => {
-    const r = runNative(['--input', protIn, '-m', LG, '--seed', '42', '--iterations', '20',
-      '--summed-out-msa', '--weight-slice-branch', '1', '-o', path.join(dir, 'so-slice.sto')]);
-    expect(r.status).toBe(1);                        // clean die(), not the engine's 101
-    expect(r.stderr).not.toContain('panicked at');
-    expect(r.stderr).toContain('--summed-out-msa × --weight-slice-branch');
-    expect(r.stderr).toContain('Deferred-by-name');
+  test('--summed-out-msa × --weight-slice-branch: native MIRRORS TS\'s zeroing, byte-for-byte', () => {
+    const flags = (o: string) => ['--input', protIn, '-m', LG, '--seed', '42', '--iterations', '20',
+      '--summed-out-msa', '--weight-slice-branch', '1', '-o', o];
+    const nOut = path.join(dir, 'so-slice-n.sto');
+    const tOut = path.join(dir, 'so-slice-t.sto');
+    const r = runNative(flags(nOut));
+    expect(r.stderr).not.toContain('panicked at');   // was exit 101 for cat/raser/mixdom
+    expect(r.status).toBe(0);                        // TS exits 0 here, so the native must too
+    expect(r.stderr).toContain('DISABLED move(s) [sliceBranch]');   // the note mirrors TS's
+    const t = runTS(flags(tOut));
+    expect(t.status).toBe(0);
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
   });
+
+  /** The same mirror for the three owners that KEEP the alignment live, and so used to reach the
+   *  engine's `OWNER_CAPS` assert as a raw exit-101 panic while TS zeroed the move and ran. */
+  for (const owner of ['--sample-cat', '--sample-raser', '--mixdom']) {
+    test(`${owner} × --weight-slice-branch: native == TS byte-for-byte (was an exit-101 PANIC)`, () => {
+      const tag = owner.replace(/\W+/g, '_');
+      const flags = (o: string) => ['--input', protIn, '-m', LG, '--seed', '42', '--iterations', '20',
+        owner, '--weight-slice-branch', '1', '-o', o];
+      const nOut = path.join(dir, `sb-${tag}-n.sto`);
+      const tOut = path.join(dir, `sb-${tag}-t.sto`);
+      const n = runNative(flags(nOut));
+      expect(n.stderr).not.toContain('panicked at');
+      expect(n.status).toBe(0);
+      const t = runTS(flags(tOut));
+      expect(t.status).toBe(0);
+      expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+    });
+  }
 
   /** The BISECTION that proved it: the SAME run WITHOUT the flag is byte-identical, so sliceBranch is
    *  exactly the culprit — and this also pins that the refusal is scoped to the one move. */
