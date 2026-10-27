@@ -1424,6 +1424,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     //
     // The ENGINE assert stays as the backstop for direct-engine / wasm callers, which have no CLI to
     // zero the weight for them.
+    // 14 entries for the 15 `OWNER_CAPS` rows: `branch-site-omega` and `branch-site-omega-moving` are
+    // two capability rows reached through the SAME flag pair, so `bso_on` covers both (VERIFIED: the
+    // moving variant × `--weight-slice-branch 1` exits 0, emits the note, and does not panic).
     let owner_flags: [(&str, bool); 14] = [
         ("--sample-cmixture", sample_cmixture),
         ("--sample-cat", sample_cat),

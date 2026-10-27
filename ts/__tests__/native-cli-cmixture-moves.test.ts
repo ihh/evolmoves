@@ -141,11 +141,21 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG_C10) && fs.existsSync(LG
      * ROOT SHAPE (a class, not an instance): `summed-out` installs a substitution factor OVERRIDE but
      * declares no OWNERSHIP (`owns_substitution: false` in `OWNER_CAPS`; TS likewise leaves
      * `ownsSubstitution` unset), so the substitution-owner mutual-exclusion census does not separate it
-     * from a real substitution owner and both claim the factor.  ⚠ The sibling instances are PRE-EXISTING
-     * and deliberately NOT changed here — `--summed-out-msa --gtr` is native != TS, `--summed-out-msa
-     * --gamma 4` PANICS natively (exit 101) while TS exits 0, and `-m lg.json --summed-out-msa` crashes
-     * the TS tier; whether `summed-out` should declare `ownsSubstitution` is the open TS-side modelling
-     * question Cluster H already flagged.  Pinned on the MESSAGE, never the exit code.
+     * from a real substitution owner and both claim the factor.
+     *
+     * ★ BATCH G generalised this refusal from the one instance to the CLASS, so the message is now the
+     * shared one ("both claim the substitution factor") emitted by `commands/mcmc.rs`'s `owner_flags`
+     * sweep.  The five siblings this test's header previously listed as "PRE-EXISTING and deliberately
+     * NOT changed here" were all measured and are all refused now: `--gtr` and `--invariable` were
+     * SILENT WRONG ANSWERS (both tiers exit 0 and the outputs differ at byte 31), `--gamma 4` and
+     * `--sample-indel` PANICKED at exit 101, and `--sample-cat` RAN natively while TS refuses.
+     * ⚠ TWO claims in that header are RETRACTED as non-reproducing: `-m lg.json --summed-out-msa` does
+     * NOT crash the TS tier (byte-identical native == TS), and the `ownsSubstitution` question is settled
+     * — flipping it would newly refuse `--summed-out-msa --gtr`, which composes correctly because
+     * `ancestral-target.ts`'s `seqOverride` reads `p.sub`.  See
+     * `doc/findings/gate-blindness-audit-2026-10-27.md`.
+     *
+     * Pinned on the MESSAGE, never the exit code.
      */
     test('--summed-out-msa × --sample-cmixture: refused by name (measured divergence, not a gap)', () => {
       const r = runNative(['-m', LG_C10, '--input', stoIn, '--seed', '42', '--iterations', '10',
@@ -153,7 +163,7 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG_C10) && fs.existsSync(LG
       expect(r.status).toBe(1);
       expect(r.stderr).not.toContain('panicked at');
       expect(r.stderr).toContain('--summed-out-msa × --sample-cmixture');
-      expect(r.stderr).toContain('both terms claim the substitution factor');
+      expect(r.stderr).toContain('both claim the substitution factor');
     });
 
     for (const c of CASES) {
