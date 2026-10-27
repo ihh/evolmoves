@@ -2195,11 +2195,18 @@ impl EngineState {
         // sites passed individually (scorer_q/pi = the base-vs-current prop_q/pi; beta_power = bp), so this is
         // bit-neutral.  `ctx`'s borrows mirror the existing `ga`/`prop_q`/`&indel_factor` whole-arm borrows;
         // NLL ends `ctx` at the last builtin-move arm, before the term-op/param arms that take `gtr.as_mut()`.
+        // ★ B3 step 2 — build the two peel SPACES first, then read `MoveCtx`'s generator fields OFF them.
+        // The first cut of this wrote `scorer_q: prop_q` next to `SubSpace::new(scorer_q, …)` and the two
+        // silently disagreed (see the `spaces` comment below).  Deriving the fields from the spaces makes
+        // that divergence unrepresentable — the same "derive, don't validate" discipline this whole seam is
+        // about, applied to its own assembly site.
+        let target_space = SubSpace::new(q, pi, sub_snap.mix, obs_table);
+        let prop_space = SubSpace::new(prop_q, prop_pi, sub_snap.mix, scorer_table);
         let ctx = MoveCtx {
-            q,
-            pi,
-            scorer_q: prop_q,
-            scorer_pi: prop_pi,
+            q: target_space.q(),
+            pi: target_space.pi(),
+            scorer_q: prop_space.q(),
+            scorer_pi: prop_space.pi(),
             lambda: *lambda,
             mu: *mu,
             r_frag: *r,
@@ -2213,18 +2220,20 @@ impl EngineState {
             // ★ B3 step 2 — the ONE place the target/proposal peel SPACES are assembled, each binding a
             // generator to the observation table that addresses ITS augmented space.  The TARGET space is
             // the resident generator (`q`/`pi` — the m·A compound for a RASER / site_nu chain) with
-            // `obs_table` (the m·A leaf-broadcast CSR there, base-A otherwise); the PROPOSAL space is the
-            // base generator (`scorer_q`/`scorer_pi`) with the base-A `scorer_table` the align/realign and
-            // attachment proposals peel against.  Cluster D assigned the two TABLE roles here; folding the
-            // generator in means a downstream call cannot take a correctly-roled table and re-pair it with
-            // the wrong `q`/`pi` — which is exactly what the three fixed crossings did.
+            // `obs_table` (the m·A leaf-broadcast CSR there, base-A otherwise); the PROPOSAL space is
+            // `prop_q`/`prop_pi` — the base-vs-current SELECTION decided just above, NOT the raw
+            // `scorer_q` — with the base-A `scorer_table` the align/realign and attachment proposals peel
+            // against.  Cluster D assigned the two TABLE roles here; folding the generator in means a
+            // downstream call cannot take a correctly-roled table and re-pair it with the wrong `q`/`pi` —
+            // which is exactly what the three fixed crossings did.
             //
-            // `SubSpace::new` checks each pairing (`aug == mix.peel_blocks() · pi.len()`) at this one site,
-            // so a mis-assembly is reported HERE rather than several frames into a peel.
-            spaces: PeelSpaces::new(
-                SubSpace::new(q, pi, sub_snap.mix, obs_table),
-                SubSpace::new(scorer_q, scorer_pi, sub_snap.mix, scorer_table),
-            ),
+            // ⛔ `prop_q`/`prop_pi`, NOT `scorer_q`/`scorer_pi`.  `MoveCtx.scorer_q` IS `prop_q` (the field
+            // keeps the old name), so every move fn's destructured `scorer_q` / `scorer_pi: prop_pi` has
+            // always been the SELECTION.  Building the proposal space from the raw `scorer_q` instead would
+            // silently peel the `-m` BASE generator wherever the selection says CURRENT (any non-override,
+            // non-final-target chain) — a real numeric change for `--gtr`, whose resident `q` is rebuilt
+            // from the sampled exch/freq while `scorer_q` stays the input base.
+            spaces: PeelSpaces::new(target_space, prop_space),
             indel_factor: &indel_factor,
             band_width,
             param_prior_const,

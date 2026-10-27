@@ -875,16 +875,85 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   (`topology/carried_clv.rs`; the latter is ALREADY generic over `&[Option<ReversibleExp>]`, so only its
   rate-mixture-only BUILDER needs a `PeelSpec`). The native narrowing STAYS until then — removing it first
   would turn a silently-narrowed run into a silently-WRONG one.
-- **Cluster D `PeelTables` newtypes** (`TargetTable`/`ProposalTable`/`PeelTables`, threaded as ONE field on
-  `MoveCtx`): `prune_graft_align_forward` took the m·A TARGET table and the base-A PROPOSAL table as two
-  ADJACENT, mutually-assignable `&ObsTable` params, and 3 call sites passed `table, table` with a
+- **Cluster D `PeelTables` newtypes** (`TargetTable`/`ProposalTable`, threaded as ONE field on `MoveCtx`):
+  `prune_graft_align_forward` took the m·A TARGET table and the base-A PROPOSAL table as two ADJACENT,
+  mutually-assignable `&ObsTable` params, and 3 call sites passed `table, table` with a
   `/*deferred for RASER*/` comment standing in for a type. Now a compile error; the 3 sites pass the ctx's
-  distinct pair. **The 2 RASER refusals were ATTEMPTED and KEPT**: the table was NOT the only blocker — BMTR
-  panics in the carried-CLV `g`-surrogate scorer ("len is 20 but the index is 20" at A=20), dated panics in
-  the probspace peel ("len is 140 but the index is 140" = 7·20 = m·A). ⚠ **The vacuity trap**: at
-  `--weight-batch-reattach 1` BMTR is proposed ONCE, rejected, and native==TS byte-identically; only at
-  weight 6 / 40 iters (TS 21 proposed / 6 accepted) does it panic. A refusal-lift gate that does not force
-  accepts proves nothing.
+  distinct pair. Cluster D's conclusion that "the 2 RASER refusals were ATTEMPTED and KEPT because the table
+  was NOT the only blocker" was **CORRECTED by B3 below** — both panics WERE the table, at 2 call sites the
+  newtype did not reach. ⚠ **The vacuity trap (still live advice)**: at `--weight-batch-reattach 1` BMTR is
+  proposed ONCE, rejected, and native==TS byte-identically; only at weight 6 / 40 iters (TS 21 proposed /
+  6 accepted) does it exercise anything. A refusal-lift gate that does not force accepts proves nothing.
+- **★ B3 — the PROPOSAL-SPACE seam: `ObsTable` carries its own `aug`, and `SubSpace`/`TargetSpace`/
+  `ProposalSpace` make the base-A-vs-m·A crossing a COMPILE ERROR (2026-10-27).** TS cannot have this bug
+  class because its table is a DERIVED FUNCTION of the rate matrix (`RateMatrix.getAlphabetMapping()` →
+  `buildObservationMap`) ⇒ a space and its table cannot disagree; Rust threaded raw `(q, pi, mix)` with the
+  table as an INDEPENDENT 4th param.
+  - **Step 1 — the canonical `C`.** There were TWO notions of the block count: the STRUCTURE flags
+    (`run.rs`: `(has_gamma ? gamma_k : 1) + has_invariable`, a config-time constant sizing the
+    gaps-as-missing obs-table) and what the PEEL does. **The peel's is canonical**, now spelled
+    `MixtureCfg::peel_blocks()` (`1` where `is_trivial()` routes to the single-class peel, `block_count()`
+    else — `== PeelSpec::blocks.len()`): it is the dimension the CLV is allocated at, it is TS's choice, and
+    it is the ONLY notion that can be single, since the structure flags are blind to the RASER/site_nu
+    COMPOUND axis (which widens `aug` to m·A with no rate mixture at all). The flag expression is demoted to
+    a prediction of it and DELETED; the table is DERIVED at `peel_blocks()` (`ObsTable::rederive_blocks` at
+    `EngineState::new` + a `resync_obs_tables()` hook on `recompute_cur_ll`, the "substitution state
+    changed, re-score" chokepoint). The one config where the two disagreed is a `+I` chain's
+    pre-`sampleInitial` window (`p_inv` still the `0.0` placeholder ⇒ peel C=1 while the flags claim 2 ⇒ that
+    transient peel wrote m·A states past a base-A CLV slice). ⛔ **Why re-deriving and NOT seeding the
+    placeholder / making the invariant block structural:** either of those flips `is_trivial()` at
+    construction time, and `is_trivial()` is load-bearing for the `OWNER_CAPS needs_trivial_mix` + the
+    `sliceBranch` asserts in `EngineState::new` ⇒ could turn a currently-constructing config into a panic.
+    Re-deriving moves exactly ONE value, the window's `cur_ll`, which both the `p_inv` draw and the
+    `resume_sub_mix` restore unconditionally replace.
+  - **`ObsTable` now carries a PRIVATE `aug` + `src: ObsSource`** (`Legacy` / `Iupac{base_alph}` /
+    `Compound{m,a}` / `Supplied`; pure data, no closures), settable only by a deriving ctor
+    (`legacy`/`iupac`/`iupac_blocks`/`compound`/`supplied`) ⇒ `max(flat) < aug` is a THEOREM of
+    construction. `build_felsenstein_params_spec`'s guard is therefore plain EQUALITY in BOTH directions,
+    replacing the modulo/≥ pair that had to leave the "table wider than the spec" direction (the one that
+    reached the kernel) open. ★ **PLAN CORRECTION:** the missing piece was NOT `base_alph` — only 1 of the 4
+    families is a function of it, so no single "derive the CSR from base_alph" ctor exists; what IS derivable
+    one level up is `aug`. `Supplied` (the wasm boundary) declares `aug = 0`: TS is the deriving authority
+    there, and one host CSR may legitimately serve peels at SEVERAL `aug`s, so a declared `aug` would be a
+    FALSE invariant.
+  - **Step 2 — `SubSpace{q,pi,mix,table(private)}` + the `TargetSpace`/`ProposalSpace` role newtypes +
+    `PeelSpaces`** (Cluster D's `PeelTables` folded in and deleted). `prune_graft_align_forward` LOSES its
+    `q`/`pi`/`scorer_q`/`scorer_pi`/`mix` params (rebound from `spaces` at the top of the body ⇒ byte-identical);
+    `MoveCtx.tables` → `MoveCtx.spaces`, assembled at the one site in `run_move`. `candidate_logits_for_host` /
+    `propose_attachment_point_likelihood` / `attach_log_hr_likelihood` / `score_dated_edge_exact` take a
+    `ProposalSpace`; `CarriedClvScorer::new` takes a role-agnostic `SubSpace` (callers unwrap the role out loud).
+  - **★ 3 crossings became compile errors** (verified adversarially by re-introducing them): `batch_reattach_move`'s
+    `candidate_logits_for_host` and `time_valid_slide_move`'s 2 `score_dated_edge_exact` calls all passed
+    `scorer_q/scorer_pi` with `tables.target()`. ★ **CORRECTION to Cluster D:** BOTH of its measured panics were
+    THIS crossing, at the 2 sites that still took a loose `&ObsTable` — the arithmetic proves it
+    (`len 20 index 20` = a `block_a = scorer_pi.len() = 20` scorer lit at state 20 by the m·A table;
+    `len 140 index 140` = `6·20 + 20`, the last of 7 nodes' 20-wide CLV slices, **NOT** m·A at 7 classes).
+  - **★ `--sample-raser × batchReattach` REFUSAL LIFTED** — byte-identical to TS across 9 NON-VACUOUS configs
+    (protein-6 + DNA-4 × seeds 3/7/42 × realign / `--bmtr-no-realign` / subsampled `--bmtr-candidates 2` /
+    `--bmtr-external uniform` × m = 2/3/7; 1-5 accepts of 6-9 proposals, 1-5 topology changes).
+    Gate `native-cli-raser-bmtr.test.ts` asserts proposed>1 ∧ accepted>0 ∧ topo-Δ>0, so the vacuity trap is
+    excluded. **`--sample-raser × Mode-2 dated topology` STAYS REFUSED**: no panic any more, but native vs TS
+    still differs by ONE ULP in a derived branch length (seed 11, 200 iters,
+    `--weight-timevalid-slide-mtm 4`: `D:0.1815746031127476` vs `…753`; the dated MTM fires 9/33 with 2
+    topo-Δ ⇒ a gate would be non-vacuous). Per the canary rule that is an unported path, not a float floor;
+    the refusal now names it. First suspect: the same class as the fixed Mode-2 "rejected slide RE-DERIVES
+    `branch_length` 1 ULP off the align-left cache", on the RASER path.
+  - **★ PLAN CORRECTION #2 — `SubSpace::new` deliberately does NOT check its pairing.** The design had it
+    assert `table.aug == mix.peel_blocks()·pi.len()`, making disagreement unrepresentable. That does NOT hold
+    at the `MoveCtx` level: for a per-column substitution OWNER the ctx's `q`/`pi` are not the generator the
+    target peel uses (the owner's `SubFactor` builds its own per-class generators).
+    `--sample-raser-persite` is the counterexample — a `site_nu` chain gets the m·A compound obs-table
+    (`aug = 16` on DNA) while `q`/`pi` stay BASE (4), since `site_nu` is absent from the `q_res`/`pi_res`
+    owner list; asserting there turned all 6 `native-cli-raser-persite` byte-identity cases into exit-101.
+    So: the TYPE makes the pairing inseparable + non-interchangeable (what closes the crossing), and the
+    CHECK lives at `build_felsenstein_params_spec`, the one chokepoint holding the real `PeelSpec`.
+  - Gates: 4 new `b3_obs_coherence_tests` (aug bounds every derived CSR; re-deriving reproduces the demoted
+    structure-flag build BYTE-FOR-BYTE and is idempotent ⇒ no steady-state alloc; `peel_blocks()` == the
+    `PeelSpec` block count over +Γ/+I/+I+Γ; the compound-table-into-a-base-A-peel crossing is a LOCATED
+    failure naming both dims). **Steps 3-5 are NOT done and are Phase 2 by directive** (the
+    `MixtureBlock`→`PeelBlock` proposal-builder change that would make the C-mixture proposal expressible —
+    where an approved BEHAVIOUR change lands — the `state.rs` inline-owner-list replacement, and giving
+    `prune_graft{,_align}_forward` a `SubFactor`).
 - **Cluster C `PeelSpec`** — ONE `build_felsenstein_params_spec` keyed by
   `PeelBlock{Base,Scaled(s),Invariant,OwnQ{class}}` replaces the 3 near-identical builders (the 3 old names
   survive as thin wrappers ⇒ no call-site churn); the 2 byte-identical per-column loops
