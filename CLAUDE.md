@@ -761,6 +761,43 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   (incl. the native binary) + the main-merge close-out; numerics reordering goes behind `ExecMode::throughput` so
   the audit build stays 0.00e+0.
 
+### Cluster H — the TS side of the override-owner mis-score class, killed by ONE declarative bit (2026-10-27)
+- **`FactorPluginDescriptor.factorComposition`** (`ts/factor-registry.ts`) — `'folded-composable'` (GTR
+  only) | `'folded-exclusive'` (C-mixture only) | `'override-single-class'` (the other 18 factor owners)
+  — is now declared by every factor owner, and `deriveFactorComposition` DERIVES the two consequences
+  every override owner shares, so neither can drift again: **(a)** `conflictsWith:
+  ['gamma-rate-mixture','invariable-sites']` for a substitution owner that is not folded-composable (an
+  override never sees a +Γ/+I mixture folded into `params.sub`); **(b)** `disablesMoves: ['sliceBranch']`
+  for every `override-single-class` owner. Union-based ⇒ the 10 pre-existing `conflictsWith` declarations
+  and Electric Monk's 13-move `disablesMoves` are reproduced byte-for-byte. Drift guard
+  `ts/__tests__/factor-composition.test.ts`.
+- **Both hand-maintained lists HAD drifted (all reproduced before fixing).** `conflictsWith` was missing
+  from `raser-persite`/`tkfdp`/`dynfield`/`mixdom-sampled` ⇒ `--sample-raser-persite --gamma 4` exited 0
+  with +Γ silently ignored. `sliceBranch` stayed LIVE under **ten** owners (not the seven first suspected:
+  + `--sample-mixdom`, `--summed-out-msa`, and both MixFrag owners, since `gtilde` calls `computeLogIndel`
+  directly and so bypasses an INDEL override too) — and `sliceBranchMoveProposal` takes **no `TargetConfig`
+  parameter at all**, scores `makePeeledLogSub(history, params.sub, …)` on the BASE model, and returns
+  `kind:'gibbs', logHR: 0`, i.e. it ACCEPTED a wrongly-scored slice with probability one (a wrong
+  stationary law, not a rejected proposal). Measured 6/6 accepts before, 0 after. `--weight-slice-branch`
+  defaults to 0, so it bit only on explicit opt-in.
+- **`--sample-mutsel-sites` gained the `FIXED_ALIGNMENT_DISABLED_MOVES` block** its structural sibling
+  `--sample-site-omega` always had: its `site.mutselClass` latent is COLUMN-KEYED and it declares no
+  `onHistoryProposed` repair hook, so a realign silently re-seated every born column to profile 0 (a wrong
+  but FINITE likelihood). It logged "FIXED alignment" and then "Subtree realignment 1 / 2 (50.0%)".
+- **`ts/run-analysis.ts` gained the GENERIC descriptor-driven move-disable applicator** — the Electric-Monk
+  block was hard-coded to `find(p => p.name === 'electric-monk')` and so ignored `disablesMoves` on every
+  other plugin. Electric Monk keeps its bespoke log wording (pinned by `cli-beast-import.test.ts`).
+- **Native follow-through** (`commands/mcmc.rs`): the binary refused `--sample-mutsel-sites` at DEFAULT
+  weights *because* TS had no disable block; that premise was the TS defect, so mutsel-sites now joins
+  `fixed_alignment`/`fixed_topology` and mirrors the zeroing like site-omega. `mcmc --sample-mutsel-sites 2`
+  at default weights is now **byte-identical native == TS** (`native-cli-default-weights-parity.test.ts`
+  re-baselined `refuse` → `parity`).
+- **FLAGGED, not fixed:** `sliceBranch` pins `temperature = 1` for its `computeLogIndel` while
+  `priorLogProb` is tempered via `sumTermLogProbsTempered` — a latent MC³ inconsistency (inert today).
+  Also: `summed-out` installs a substitution override but leaves `ownsSubstitution` UNSET in TS (the Rust
+  `owner_caps_match_plugin_registry` guard exempts it), so derivation (a) does not reach it — whether
+  `--summed-out-msa --gamma` should refuse is an OPEN question, deliberately not changed here.
+
 ### Rust-port CO-10 — origin/main (+ PRs #64/#58, issue #65) MERGED + integrated into the port branch (2026-10-21)
 - `origin/main` (27 behind) merged into `rust-port-p0-kernel-gaps`; issue #65 (child-order determinism) was
   ALREADY fixed on-branch by task #12 (`computeDirectedTopology` canonical sort). Three integration gaps found
