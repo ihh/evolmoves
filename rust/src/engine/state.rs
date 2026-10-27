@@ -2217,8 +2217,20 @@ impl EngineState {
         //
         // Owned locals so `ctx`'s borrows outlive the `MoveCtx`; `None` for every non-cmixture chain ⇒
         // `SubSpace::new` ⇒ byte-identical.
-        let cmix_classes: Option<(Vec<Vec<f64>>, &[Vec<f64>], &[f64])> =
-            cmixture.as_ref().map(|rs| (rs.class_qs(), rs.frequencies.as_slice(), rs.weights.as_slice()));
+        //
+        // ⛔ `tkfdp.is_none()` is LOAD-BEARING, not defensive.  A `--sample-tkfdp` chain ALSO carries a
+        // `CMixtureResident` (`commands/mcmc.rs` reuses the C-mixture loader to seed TKF-DP's base profile
+        // VOCABULARY, with the cmixture move weights zeroed), but there the profile mixture is NOT the
+        // substitution generator — TKF-DP's own `SubFactor::TkfDp` combines that vocabulary with the
+        // column partition + Potts field.  Building profile spaces for it would silently hand a
+        // profile-mixture peel to a chain whose target is a different factor.  Today that is unreachable
+        // (TKF-DP's `OWNER_CAPS` row is FIXED-alignment + FIXED-topology, so no consumer of these spaces
+        // runs) — but "safe by refusal" is the fragile kind of safe, so the distinction is made here where
+        // it is a property of the code rather than of a guard somewhere else.
+        let cmix_classes: Option<(Vec<Vec<f64>>, &[Vec<f64>], &[f64])> = cmixture
+            .as_ref()
+            .filter(|_| tkfdp.is_none())
+            .map(|rs| (rs.class_qs(), rs.frequencies.as_slice(), rs.weights.as_slice()));
         let cmix_profile: Option<ProfileMix> = cmix_classes
             .as_ref()
             .map(|(cq, cpi, w)| ProfileMix { class_q: cq.as_slice(), class_pi: cpi, weights: w });
