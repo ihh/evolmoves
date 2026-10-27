@@ -134,15 +134,19 @@ const REPLICA = ['--replica', '--rungs', '3', '--hot-temp', '3', '--swap-interva
     expect(r.stderr).not.toContain('panicked at');
   });
 
-  // The SURVIVING half: Mode-2 dated topology no longer panics either, but native vs TS still differs by
-  // ONE ULP in a derived branch length, so it is refused BY NAME rather than shipped approximately.
-  test('--sample-raser × Mode-2 dated topology is a graceful die, NOT an engine panic (exit 1, not 101)', () => {
+  // ★ RE-BASELINED from a refusal pin to a RUNS-CLEAN pin (B3 step 5) — the SECOND stale copy of this
+  // pin (its sibling lives in `native-cli-owner-caps.test.ts`).  Mode-2 dated topology used to be refused
+  // on a MEASURED one-ULP derived-branch-length difference vs TS; that residual was NOT RASER's — it
+  // reproduces on a PLAIN `--time-tree` chain with no owner, because `time_valid_slide_move`'s accept arm
+  // re-derived EVERY branch length from (times, rates) while TS re-derives none in Mode-2.  Fixed in the
+  // engine, so NOTHING is refused for this owner any more.  Byte-identity + non-vacuity for the pair live
+  // in `native-cli-dated-bl-derive.test.ts`; here we only pin that it RUNS clean.
+  test('--sample-raser × Mode-2 dated topology RUNS (B3 step 5 lifted the refusal)', () => {
     const r = runNative(['--input', dnaSto, '-m', dnaModel, '--seed', '42', '--iterations', '20',
       '--sample-raser', '--time-tree', '-o', path.join(dir, 'y-dated.sto')]);
-    expect(r.status).toBe(1);                         // graceful die, NOT 101 (Rust panic)
+    if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[raser dated]', r.stderr); }
+    expect(r.status).toBe(0);
     expect(r.stderr).not.toContain('panicked at');
-    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
-    expect(r.stderr.toLowerCase()).toContain('raser');
-    expect(r.stderr).toContain('one ULP in a derived branch length');
+    expect(r.stderr).not.toContain('deferred-by-name');
   });
 });
