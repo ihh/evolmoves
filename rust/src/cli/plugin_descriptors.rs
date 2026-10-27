@@ -43,6 +43,26 @@ pub struct PluginDescriptor {
     pub owns_substitution: bool,
     #[serde(rename = "ownsIndel", default)]
     pub owns_indel: bool,
+    /// The MCMC moves this plugin forces to weight 0 (`PluginDescriptor.disablesMoves`).
+    ///
+    /// ★ Batch G added this field.  The Rust side previously deserialized only the OWNERSHIP booleans,
+    /// so `engine::move_classes::owner_caps_match_plugin_registry` could cross-check
+    /// `owns_substitution` / `owns_indel` and NOTHING ELSE — every MOVE-capability flag in
+    /// `OWNER_CAPS` stayed hand-maintained, which is the drift class that produced both the
+    /// `summed-out.allows_slice_branch` mis-score and the `TopoSet::NONE.batch_reattach` omission.
+    ///
+    /// Cluster H made this field DERIVED on the TS side (`deriveFactorComposition` unions
+    /// `['sliceBranch']` onto every `override-single-class` owner), so it is now a reliable
+    /// single-source signal rather than a hand list — which is what makes cross-checking it worthwhile.
+    /// `engine::move_classes::owner_caps_slice_branch_matches_registry` consumes it.
+    #[serde(rename = "disablesMoves", default)]
+    pub disables_moves: Option<Vec<String>>,
+    /// How this owner composes with `params.sub` (`'folded-composable'` | `'folded-exclusive'` |
+    /// `'override-single-class'`) — the one declared bit Cluster H derives `conflictsWith` and
+    /// `disablesMoves` from.  Carried so the Rust guard can tell a FOLDED owner (whose sliceBranch TS
+    /// deliberately keeps live) from an OVERRIDE owner (where TS disables it).
+    #[serde(rename = "factorComposition", default)]
+    pub factor_composition: Option<String>,
     #[serde(default)]
     pub priority: Option<f64>,
 }

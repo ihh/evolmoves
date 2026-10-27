@@ -966,4 +966,99 @@ mod tests {
             }
         }
     }
+
+    /// ★ BATCH G — the FIRST cross-check of an `OWNER_CAPS` **move** flag against the TS registry.
+    ///
+    /// Until now `owner_caps_match_plugin_registry` could only compare the two OWNERSHIP booleans:
+    /// the Rust `PluginDescriptor` did not deserialize `disablesMoves`, so every move-capability flag
+    /// in this table was hand-maintained with nothing to check it against.  That is precisely the
+    /// drift class that produced `summed-out.allows_slice_branch: true` (a measured, CLI-reachable
+    /// MIS-SCORE: `sliceBranch` is `kind:'gibbs', logHR: 0`, so it ACCEPTED a wrongly-scored slice with
+    /// probability one) and `TopoSet::NONE.batch_reattach: true`.  Cluster H then made TS's
+    /// `disablesMoves` DERIVED from one declared bit (`factorComposition`), so it became a reliable
+    /// single source worth checking against — which this test now does.
+    ///
+    /// THE GUARD IS ONE-DIRECTIONAL, and deliberately so:
+    ///   * TS disables `sliceBranch` ⇒ the engine MUST refuse it.  The other way round is a silent
+    ///     mis-score (the engine would score a slice the reference never takes).  ASSERTED.
+    ///   * The engine refuses `sliceBranch` where TS keeps it live ⇒ permitted, but only as a NAMED
+    ///     engine-capability limit, because it NARROWS what the reference runs.  Both current
+    ///     exceptions are listed below with their reason; an unlisted one fails the test.
+    ///
+    /// ⚠ SCOPE — the align/topology flags still cannot be cross-checked, and this is not an omission
+    /// I can close here: `electric-monk` is the ONLY TS plugin that declares align/topology moves in
+    /// `disablesMoves`, and it is not an `OWNER_CAPS` row (it owns the INDEL factor and has no engine
+    /// owner residency).  The seven owners that restrict align/topology hand-roll their disables in
+    /// `ts/run-analysis.ts` as `FIXED_ALIGNMENT_DISABLED_MOVES` / `FIXED_TOPOLOGY_DISABLED_MOVES`
+    /// applied imperatively, NOT as descriptor data — so there is no registry field to compare to.
+    /// Closing that needs those seven `disablesMoves` declarations added TS-side first (a TS change
+    /// with its own behaviour surface); DEFERRED-BY-NAME.
+    #[test]
+    fn owner_caps_slice_branch_matches_registry() {
+        /// Rows where the ENGINE is stricter than TS: TS keeps `sliceBranch` live, the engine cannot
+        /// score it.  Each entry must state why — these NARROW what the reference runs.
+        const ENGINE_STRICTER: &[(&str, &str)] = &[
+            ("c-mixture", "folded-exclusive, so Cluster H's derivation does not union sliceBranch onto it; the engine cannot score a slice under a profile mixture (MixtureCfg carries one shared pi, not per-class (Q_c, pi_c))."),
+        ];
+
+        let plugins = crate::cli::plugin_descriptors::all_plugins();
+        for c in OWNER_CAPS.iter() {
+            let d = crate::cli::plugin_descriptors::plugin_by_name(&plugins, c.plugin)
+                .unwrap_or_else(|| panic!("{}: plugin '{}' missing from plugin_descriptors.json", c.tag, c.plugin));
+            let ts_disables_slice = d
+                .disables_moves
+                .as_ref()
+                .is_some_and(|m| m.iter().any(|x| x == "sliceBranch"));
+
+            if ts_disables_slice {
+                assert!(
+                    !c.allows_slice_branch,
+                    "{}: TS declares disablesMoves ∋ 'sliceBranch' but OWNER_CAPS still allows it — \
+                     sliceBranch is kind:'gibbs' with logHR 0, so a wrongly-scored slice is ACCEPTED \
+                     with probability one (a wrong stationary law, not a rejected proposal)",
+                    c.tag
+                );
+            } else {
+                // The engine is stricter than the reference here — allowed, but it must be NAMED.
+                assert!(
+                    c.allows_slice_branch || ENGINE_STRICTER.iter().any(|(t, _)| *t == c.plugin),
+                    "{}: the engine refuses sliceBranch but TS keeps it live, and the row is not in \
+                     ENGINE_STRICTER. Either allow it, or add it there WITH the capability reason — \
+                     an unnamed narrowing silently shrinks what the reference runs",
+                    c.tag
+                );
+            }
+        }
+
+        // Every declared exception must still BE an exception (so a TS fix retires it rather than
+        // leaving a stale entry that masks a future regression).
+        for (tag, reason) in ENGINE_STRICTER {
+            assert!(reason.len() > 40, "{tag}: ENGINE_STRICTER needs a real reason, not a placeholder");
+            let d = crate::cli::plugin_descriptors::plugin_by_name(&plugins, tag)
+                .unwrap_or_else(|| panic!("ENGINE_STRICTER names '{tag}', absent from the registry"));
+            assert!(
+                !d.disables_moves.as_ref().is_some_and(|m| m.iter().any(|x| x == "sliceBranch")),
+                "{tag}: TS now DISABLES sliceBranch, so this is no longer an engine-stricter exception \
+                 — drop it from ENGINE_STRICTER (the ts_disables_slice branch above now covers it)"
+            );
+        }
+    }
+
+    /// The `factorComposition` bit Cluster H introduced must reach every `OWNER_CAPS` row, so the
+    /// derivation above has something to key on.  A row whose plugin declares no composition would
+    /// silently fall into the `else` branch of the guard.
+    #[test]
+    fn every_owner_caps_row_declares_a_factor_composition() {
+        let plugins = crate::cli::plugin_descriptors::all_plugins();
+        for c in OWNER_CAPS.iter() {
+            let d = crate::cli::plugin_descriptors::plugin_by_name(&plugins, c.plugin).unwrap();
+            let comp = d.factor_composition.as_deref().unwrap_or("");
+            assert!(
+                matches!(comp, "folded-composable" | "folded-exclusive" | "override-single-class"),
+                "{}: plugin '{}' declares factorComposition '{}' — every factor owner must declare one \
+                 (ts/factor-registry.ts drift-guards this); regenerate the dump if TS is ahead",
+                c.tag, c.plugin, comp
+            );
+        }
+    }
 }
