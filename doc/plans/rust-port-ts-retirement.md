@@ -22,7 +22,8 @@ byte-identity gate green under `--reproducible`) plus the fixes the restructurin
   `m2_dated_topo` copies, 13 `is_trivial()` copies, the 13-conjunct sliceBranch chain, the `[bool;13]`
   census). Migration test pins each row against the predicate it replaced; messages verbatim. The table
   surfaces two ASYMMETRIES, transcribed as-is (each flip needs its own gate): only RASER constrains
-  `batchReattach`; only `summed-out` is absent from the sliceBranch refusal set.
+  `batchReattach`; only `summed-out` is absent from the sliceBranch refusal set.  (The RASER
+  `batchReattach` half of that first asymmetry was LIFTED in Batch B3 below.)
 - **Cluster A** `SubOwnerRef` + `owner_log_prior` (`engine/target.rs`) — one factor dispatch (16
   `sub_factor_core` sites collapsed; `MoveCtx::sub_factor()` replaces the hardcoded `Folded` literals at the
   8 topology + 3 align owner-dispatch sites) and one owner-prior tag dispatch (the two 13-arm "KEEP IN SYNC"
@@ -82,6 +83,35 @@ list or a per-call-site human choice that had drifted**, so each fix replaces th
 - **★ A pre-existing cross-test race on the process-global `ExecMode` was found and fixed** (the
   `EXEC_MODE_TEST_LOCK` comment-discipline had drifted; `ExecModeGuard` makes it RAII).  Relevant to the
   INC-O3 numerics-reordering work, which will add more mode-sensitive tests.
+
+## Batch B3 — the PROPOSAL-SPACE seam: ObsTable carries its `aug`; the base-A-vs-m·A crossing is a type error (SHIPPED 2026-10-27)
+Two byte-neutral restructurings that finish what Cluster D started, plus the refusal its measurement
+unblocked.  Detail in `CLAUDE.md` "★ B3 — the PROPOSAL-SPACE seam".
+- **Step 1 — ONE canonical `C`.** `MixtureCfg::peel_blocks()` (== `PeelSpec::blocks.len()`) is now the sole
+  provenance of the block count; the config-time STRUCTURE-flag expression in `run.rs` is DELETED.  The
+  gaps-as-missing table is DERIVED at `peel_blocks()` (`ObsTable::rederive_blocks`, hooked on
+  `recompute_cur_ll`).  `ObsTable` gains a PRIVATE `aug` + `src: ObsSource` (`Legacy`/`Iupac`/`Compound`/
+  `Supplied`), settable only by a deriving ctor, so `build_felsenstein_params_spec` asserts plain EQUALITY
+  — closing the "table wider than the spec" direction that used to reach the kernel.
+- **Step 2 — `SubSpace` + `TargetSpace`/`ProposalSpace`/`PeelSpaces`** (Cluster D's `PeelTables` folded in
+  and deleted).  `prune_graft_align_forward` loses its `q`/`pi`/`scorer_q`/`scorer_pi`/`mix` params;
+  `MoveCtx.tables` → `MoveCtx.spaces`.  Three crossings became compile errors (verified adversarially).
+- **★ Corrects Batch B / Cluster D's conclusion and its ASYMMETRY note** ("only RASER constrains
+  `batchReattach`").  Both of Cluster D's measured panics were the SAME obs-table crossing at the two call
+  sites its newtype did not reach (`candidate_logits_for_host`, `score_dated_edge_exact` — both still took a
+  loose `&ObsTable`), NOT a "further, independent" m·A plumbing gap.  **`--sample-raser × batchReattach`
+  is LIFTED** (byte-identical to TS over 9 non-vacuous configs; gate `native-cli-raser-bmtr.test.ts`).
+  **`--sample-raser × Mode-2 dated topology` STAYS REFUSED** — it no longer panics, but a surviving ONE-ULP
+  derived-branch-length residual vs TS (seed 11, `--weight-timevalid-slide-mtm 4`:
+  `D:0.1815746031127476` vs `…753`) is a canary for an unported path.  **→ a named Tranche-2 increment**:
+  first suspect is the same class as the fixed Mode-2 "rejected slide RE-DERIVES `branch_length` 1 ULP off
+  the align-left cache", on the RASER path.
+- **Lesson for future seam work:** a newtype closes a crossing only at the call sites that TAKE the newtype.
+  Audit the sites still taking the raw type before concluding "the table was not the only blocker".
+- **NOT done, Phase 2 by directive:** steps 3-5 of the seam ladder — the `MixtureBlock`→`PeelBlock`
+  proposal-builder change (which would make the C-mixture proposal expressible, i.e. unblock Batch C ① and
+  the `--sample-cmixture` known divergence — an approved BEHAVIOUR change needing its own batch + backstop),
+  the `state.rs` inline-owner-list replacement, and giving `prune_graft{,_align}_forward` a `SubFactor`.
 
 ## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
 - **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`
