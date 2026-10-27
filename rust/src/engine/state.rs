@@ -2200,8 +2200,38 @@ impl EngineState {
         // silently disagreed (see the `spaces` comment below).  Deriving the fields from the spaces makes
         // that divergence unrepresentable — the same "derive, don't validate" discipline this whole seam is
         // about, applied to its own assembly site.
-        let target_space = SubSpace::new(q, pi, sub_snap.mix, obs_table);
-        let prop_space = SubSpace::new(prop_q, prop_pi, sub_snap.mix, scorer_table);
+        // ★ B3 step 5 — a FOLDED PROFILE MIXTURE (C-mixture / LG+C) is a THIRD kind of space.
+        //
+        // TS folds a C-mixture into `params.sub` as a blocky per-class matrix (`factorComposition:
+        // 'folded-exclusive'`), so BOTH of TS's peels see per-class `(Q_c, π^(c))`: the align/attachment
+        // PROPOSAL and the reattach/SPR/nni WEIGHT.  The engine's resident `q`/`pi` stay at the BASE here
+        // (a profile mixture is not expressible as one A×A matrix — that inexpressibility is what made the
+        // native CLI narrow `--sample-cmixture` to fixed topology + fixed alignment), and only the ACCEPT
+        // target was correct, via `SubFactor::CMixture`.  Binding the profile onto the SPACES puts the
+        // per-class generators into the proposal and the weight too, which is what the widening needs.
+        //
+        // ⛔ The wire recipe is MEASURED, not derived: RAW per-class `class_q` (`class_qs()` — which
+        // returns the loaded raw Q when present and otherwise rebuilds `build_gtr_q(ρ, π^(c))`, exactly as
+        // TS does on each tier) and the RAW slot `weights` (NOT a renormalised `class_weight(c)`).  The
+        // `build_gtr_q` round-trip on a LOADED lg-c10 is ~3.7e-7 off, not a ULP.
+        //
+        // Owned locals so `ctx`'s borrows outlive the `MoveCtx`; `None` for every non-cmixture chain ⇒
+        // `SubSpace::new` ⇒ byte-identical.
+        let cmix_classes: Option<(Vec<Vec<f64>>, &[Vec<f64>], &[f64])> =
+            cmixture.as_ref().map(|rs| (rs.class_qs(), rs.frequencies.as_slice(), rs.weights.as_slice()));
+        let cmix_profile: Option<ProfileMix> = cmix_classes
+            .as_ref()
+            .map(|(cq, cpi, w)| ProfileMix { class_q: cq.as_slice(), class_pi: cpi, weights: w });
+        let (target_space, prop_space) = match cmix_profile {
+            Some(pm) => (
+                SubSpace::profile(q, pi, sub_snap.mix, obs_table, pm),
+                SubSpace::profile(prop_q, prop_pi, sub_snap.mix, scorer_table, pm),
+            ),
+            None => (
+                SubSpace::new(q, pi, sub_snap.mix, obs_table),
+                SubSpace::new(prop_q, prop_pi, sub_snap.mix, scorer_table),
+            ),
+        };
         let ctx = MoveCtx {
             q: target_space.q(),
             pi: target_space.pi(),

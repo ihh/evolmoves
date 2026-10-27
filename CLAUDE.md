@@ -127,6 +127,12 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   the exact seam already pinned as the `--sample-cmixture` `known-divergence` case. So: ONE shared
   `require_profile_mixture_owner` guard (allow-list `--sample-cmixture` | `--sample-tkfdp`) at `-m`,
   `--final-target` and `marginal-likelihood -m`; the real generator is DEFERRED-BY-NAME on that seam.
+  **★ B3 Phase 2 UNBLOCKED that seam** (`SubSpace::profile` carries per-class `(Q_c, π^(c))` through both
+  the proposal AND the weight), but the plain-model path still needs its OWN increment, deferred by name
+  here: a cmixture resident must be installed where there is no OWNER (with `class_q_raw`, the LOADED raw
+  per-class Q — the `build_gtr_q` round-trip is 3.7e-7 off for lg-c10), and the cmixture owner PRIOR must
+  be SUPPRESSED (TS's plain path registers no term, and the prior does not cancel through a K-trial
+  `logSumExp` — the Class-E pattern). The refusal stays until that is built + gated.
   Also caught 2 extra silent mis-scores of the same class (`--sample-cat` / `--sample-raser` with a mixture
   model: native -81.0/-151.9 vs TS -65.9/-63.4) and TS's own `--gamma` refusal.
 - **② A THIRD instance of the Mode-2 reject-rederive bug (the `adf6c0a1` fix was INCOMPLETE) — now
@@ -862,19 +868,19 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   a true native-vs-TS default-weights gate for site-omega — so "every gate is two-hop" was too strong — but
   there was no systematic sweep.) Includes a **non-vacuity backstop** read off the TS acceptance table (the
   NATIVE binary prints NOTHING on a successful run — 0 bytes both streams).
-- **`--sample-cmixture` × align/topology is a PINNED KNOWN DIVERGENCE, not shipped.** TS has NO cmixture
-  disable block (`ts/run-analysis.ts` never touches `moveWeights` for it) so TS runs alignSubtree/alignBranch/
-  alignNode/reattachMtm at default weights 5/3/3/4, while the native lists `sample_cmixture` in BOTH
-  `fixed_topology` and `fixed_alignment`. The widening is APPROVED but needs the profile-mixture
-  proposal-emission seam PORTED. Measured shape: the engine does NOT crash when widened (exit 0); per-move
-  isolation vs TS gives treeScale+branchSlide **and alignBranch IDENTICAL** (alignBranch already works under
-  a profile mixture), while **alignNode / alignSubtree** (triad / SampleMidpoint emission) and
-  **reattachMtm** (carried-CLV edge peel) diverge — they need per-class `(Q_c,π_c)` via
-  `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`. The two named functions are `block_log_exp_at`
-  (`align/kernels.rs`) and `build_scorer_revs` feeding `mixture_logexp_blockdiag`
-  (`topology/carried_clv.rs`; the latter is ALREADY generic over `&[Option<ReversibleExp>]`, so only its
-  rate-mixture-only BUILDER needs a `PeelSpec`). The native narrowing STAYS until then — removing it first
-  would turn a silently-narrowed run into a silently-WRONG one.
+- **`--sample-cmixture` × align/topology was a PINNED KNOWN DIVERGENCE — ★ SHIPPED by B3 Phase 2 (see
+  below); this entry is kept only for the diagnosis trail.** TS has NO cmixture disable block
+  (`ts/run-analysis.ts` never touches `moveWeights` for it) so TS runs alignSubtree/alignBranch/alignNode/
+  reattachMtm at default weights 5/3/3/4, while the native listed `sample_cmixture` in BOTH
+  `fixed_topology` and `fixed_alignment`. Measured shape at the time: the engine did NOT crash when widened
+  (exit 0); per-move isolation vs TS gave treeScale+branchSlide **and alignBranch IDENTICAL**, while
+  **alignNode / alignSubtree** (triad / SampleMidpoint emission) and **reattachMtm** (carried-CLV edge peel)
+  diverged — all three needing per-class `(Q_c,π_c)`. The two named functions (`block_log_exp_at` in
+  `align/kernels.rs`; `build_scorer_revs` feeding `mixture_logexp_blockdiag` in `topology/carried_clv.rs`)
+  are both DELETED now, folded onto `PeelSpec::block_rev`. ⚠ The diagnosis was INCOMPLETE in one respect
+  that only showed up on the fix: the **WEIGHT** side (`history_weight_target` / `prune_graft_forward` /
+  `log_lh_prime`) had the identical defect and is NOT reachable from the three proposal-side names — it
+  peeled the BASE matrix where TS's weight is the full folded blocky `params.sub`.
 - **Cluster D `PeelTables` newtypes** (`TargetTable`/`ProposalTable`, threaded as ONE field on `MoveCtx`):
   `prune_graft_align_forward` took the m·A TARGET table and the base-A PROPOSAL table as two ADJACENT,
   mutually-assignable `&ObsTable` params, and 3 call sites passed `table, table` with a
@@ -932,12 +938,9 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
     (protein-6 + DNA-4 × seeds 3/7/42 × realign / `--bmtr-no-realign` / subsampled `--bmtr-candidates 2` /
     `--bmtr-external uniform` × m = 2/3/7; 1-5 accepts of 6-9 proposals, 1-5 topology changes).
     Gate `native-cli-raser-bmtr.test.ts` asserts proposed>1 ∧ accepted>0 ∧ topo-Δ>0, so the vacuity trap is
-    excluded. **`--sample-raser × Mode-2 dated topology` STAYS REFUSED**: no panic any more, but native vs TS
-    still differs by ONE ULP in a derived branch length (seed 11, 200 iters,
-    `--weight-timevalid-slide-mtm 4`: `D:0.1815746031127476` vs `…753`; the dated MTM fires 9/33 with 2
-    topo-Δ ⇒ a gate would be non-vacuous). Per the canary rule that is an unported path, not a float floor;
-    the refusal now names it. First suspect: the same class as the fixed Mode-2 "rejected slide RE-DERIVES
-    `branch_length` 1 ULP off the align-left cache", on the RASER path.
+    excluded. `--sample-raser × Mode-2 dated topology` stayed refused on a surviving ONE-ULP
+    derived-branch-length difference — **★ CORRECTED + LIFTED in Phase 2 below: that residual was NOT
+    RASER's**, it reproduces with no owner at all.
   - **★ PLAN CORRECTION #2 — `SubSpace::new` deliberately does NOT check its pairing.** The design had it
     assert `table.aug == mix.peel_blocks()·pi.len()`, making disagreement unrepresentable. That does NOT hold
     at the `MoveCtx` level: for a per-column substitution OWNER the ctx's `q`/`pi` are not the generator the
@@ -950,10 +953,82 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   - Gates: 4 new `b3_obs_coherence_tests` (aug bounds every derived CSR; re-deriving reproduces the demoted
     structure-flag build BYTE-FOR-BYTE and is idempotent ⇒ no steady-state alloc; `peel_blocks()` == the
     `PeelSpec` block count over +Γ/+I/+I+Γ; the compound-table-into-a-base-A-peel crossing is a LOCATED
-    failure naming both dims). **Steps 3-5 are NOT done and are Phase 2 by directive** (the
-    `MixtureBlock`→`PeelBlock` proposal-builder change that would make the C-mixture proposal expressible —
-    where an approved BEHAVIOUR change lands — the `state.rs` inline-owner-list replacement, and giving
-    `prune_graft{,_align}_forward` a `SubFactor`).
+    failure naming both dims). Steps 3-5 shipped in Phase 2, next.
+- **★ B3 Phase 2 — steps 3-5: the proposal space can be a PROFILE MIXTURE; `--sample-cmixture` × align/
+  topology WIDENED; and a LIVE dated branch-length-derive defect found + fixed (2026-10-27).**
+  - **Step 3 — `SubSpace` gains `profile: Option<ProfileMix>` + ONE canonical `peel_spec()`.** The other
+    half of the C-mixture blocker: a `SubSpace` could describe only ONE A×A generator under a rate mixture,
+    because **`MixtureCfg` is strictly a RATE mixture — one shared π, rate-scaled classes**. A PROFILE
+    mixture is C per-class `(Q_c, π^(c))`, and per-class π existed ONLY behind `PeelSpec::profile_mixture` /
+    `PeelBlock::OwnQ`, which the align/topology PROPOSAL could not reach. TS has no such split: a FOLDED
+    C-mixture IS `params.sub` as a blocky per-class matrix (`factorComposition: 'folded-exclusive'`), so
+    TS's realign emission, its triad/SampleMidpoint emission AND its carried-CLV attach peel all see
+    per-class generators. `SubSpace::peel_spec()` is now the SOLE `(q,pi,mix,profile) → PeelSpec`
+    derivation — nine call sites had each re-decided it with their own `if mix.is_trivial() { single } else
+    { mixture }` ladder. `ProfileMix` is pure data (all borrows ⇒ `SubSpace` stays `Copy`, `MoveCtx` stays
+    an all-`Copy` bundle). ⛔ **The wire recipe is MEASURED**: RAW per-class `class_q` (via `class_qs()`,
+    which returns the loaded raw Q when present and otherwise rebuilds `build_gtr_q(ρ,π^(c))` exactly as TS
+    does per tier — the round-trip on a LOADED lg-c10 is **3.7e-7** off, not a ULP) + the RAW slot
+    `weights` (NOT a renormalised `class_weight(c)`).
+  - **TWO duplicate per-block generator builders DELETED**, both structurally incapable of a per-class
+    generator (they knew only `Invariant`/`Scaled`): `align/kernels.rs block_log_exp_at` and
+    `carried_clv.rs scaled_rev`. The one mechanism is `PeelSpec::block_rev` (+ a `block_log_exp_flat`
+    evaluator spelling the `None` ⇒ identity convention once) ⇒ the align PROPOSAL emission and the TARGET
+    peel build each block the SAME way by construction. Every proposal-side entry point takes a space:
+    `build_smide_emission_tables`, `log_history_root_pswm`, `build_scorer_revs`,
+    `midpoint_seqm_edge_peel`, `align_nodes`, `log_align_nodes_prob`, `split_and_align`,
+    `log_split_and_align_prob`, `align_branch_core`, `align_subtree_rewind_splits`,
+    `CarriedClvScorer::new`.
+  - **Step 4 — `MoveCtx.scorer_q`/`scorer_pi` are GONE.** They held the base-vs-current PROPOSAL selection
+    under a name that said "the `-m` base", and that lie is exactly how `605c761e`'s bug happened. One
+    spelling now: `spaces.proposal()`.
+  - **Step 5 — the WEIGHT side had the IDENTICAL defect**, so `history_weight_target`,
+    `prune_graft_forward`, `log_lh_prime` and `make_peeled_log_sub` take the `TargetSpace` and peel via a
+    new `log_sub_history_space`. Without this the reattach/SPR/nni WEIGHT peeled the BASE matrix while TS's
+    weight is the full folded blocky `params.sub`.
+  - ⛔ **The INTENTIONAL duality is preserved and now NAMED**: the mixdom / summed-out / CAT / branch-site
+    align arms score the DECOUPLED BASE, which IS the target space's generator, via
+    `ProposalSpace::decoupled_base(TargetSpace)` — the only other way to mint a proposal space, so the
+    crossing stays a compile error everywhere else and each exception is greppable.
+  - **★ `--sample-cmixture` × align/topology WIDENED** (the approved widening). TS has NO disable block
+    for cmixture, so TS runs alignSubtree/alignBranch/alignNode at 5/3/3 and reattachMtm at 4 BY DEFAULT
+    while the native listed `sample_cmixture` in BOTH `fixed_topology` and `fixed_alignment` and zeroed all
+    four — the documented default invocation ran a silently NARROWED sampler on one tier. Now
+    **byte-identical to the TS CLI across 29 non-vacuous configs** (C10 × seeds 3/7/11/42/99 × 40/80/150
+    iters, C20, DNA, exch block-Gibbs, BMTR, the non-default movers, bl-prior, `--sample-indel`) PLUS
+    per-move isolation — and the three moves that USED to diverge (alignNode, alignSubtree, reattachMtm)
+    are among them. Gate `native-cli-cmixture-moves.test.ts`; `native-cli-default-weights-parity`'s
+    cmixture row re-baselined `known-divergence` → `parity`.
+  - **★ A LIVE faithfulness defect in an ALREADY-SHIPPED config, found by chasing the dated canary.**
+    `time_valid_slide_move`'s accept arm re-derived EVERY branch length (`B = ρ·(t_p−t_n)`); **TS
+    re-derives NONE in Mode-2** — its dated reattach returns `proposedExtra: star.extra` + `hPrime` and the
+    runner's `tree.branchLengths` mirror refresh is gated to `treeMode === 'mode1'`; only the time-tree
+    TERM-OPS re-derive, which `with_mode2_bl_proposal` already mirrors exactly. An ALIGN move in Mode-2
+    rewrites the edges it re-splits as `(l_a + l_b) − l_a`, a few ULP off the exact product; TS keeps that,
+    and the blanket re-derive silently "repaired" it. Symptom: a **TRANSIENT** ~1-ULP difference in ONE
+    leaf's output branch length that HEALS at the next Mode-2 term-op accept — bisected to the iteration
+    (seed 11, `--weight-timevalid-slide-mtm 1`: the dated MTM accepts at 150 ⇒ divergence; alignNode at 151
+    ⇒ still divergent; upDown accepts at 152 ⇒ gone). It needs dated-topology accepts AND realign traffic
+    together. `native-cli-timevalid-slide.test.ts` passed only because 80 iterations falls outside a
+    window. Gate `native-cli-dated-bl-derive.test.ts` pins the bisected window edges and forces both
+    ingredients.
+  - **★ PLAN CORRECTION — the dated residual was NOT RASER's**, and that was the SOLE stated reason
+    `--sample-raser × --time-tree` stayed refused. It reproduces on a PLAIN `--time-tree` chain with no
+    owner (seed 11 @150 iters, seed 42 @240). With the engine fixed, `--sample-raser × --time-tree` is
+    byte-identical over **45+ non-vacuous configs** (DNA-4/protein-6/protein-8 × 11 seeds × dated weights
+    1/2/4 × m=2/4/7 × single-try/MTM/both × contemporaneous/`--dates` × uniform/likelihood attach ×
+    200/300/600 iters; the dated MTM fires 39-246 times with 15-118 accepts and 2-67 topology changes), so
+    the refusal is **LIFTED** and the `raser` row refuses NOTHING (`TopoSet::ALL`).
+    `native-cli-owner-caps`'s refusal pin became a runs-clean pin.
+  - **Lesson:** a "known residual" attributed to an owner must be RE-MEASURED WITHOUT that owner before it
+    is recorded as the owner's blocker. BOTH refusals this batch lifted were held by defects that had
+    nothing to do with the owner named in the refusal message — one was the obs-table crossing at two
+    unconverted call sites, the other a general dated bl-derive bug.
+  - Byte-neutrality MEASURED not argued: the refactor binary vs the pre-refactor binary across **28 + 31
+    native configs, all BYTE-IDENTICAL** in `-o`/stdout/stderr; plus 4 new cargo tests that make the claim
+    a THEOREM — the unified per-block emission loop reproduces the former single-class branch and the
+    former rate-mixture branch `to_bits()`-exactly (including a forced zero-π entry, the one input where
+    the dropped explicit guard could have mattered).
 - **Cluster C `PeelSpec`** — ONE `build_felsenstein_params_spec` keyed by
   `PeelBlock{Base,Scaled(s),Invariant,OwnQ{class}}` replaces the 3 near-identical builders (the 3 old names
   survive as thin wrappers ⇒ no call-site churn); the 2 byte-identical per-column loops

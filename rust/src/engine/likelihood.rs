@@ -337,6 +337,10 @@ impl<'a> SubSpace<'a> {
     pub(crate) fn table(&self) -> &'a ObsTable {
         self.table
     }
+    #[inline]
+    pub(crate) fn profile_mix(&self) -> Option<ProfileMix<'a>> {
+        self.profile
+    }
 }
 
 /// The TARGET / weight peel space.
@@ -378,39 +382,51 @@ macro_rules! roled_space {
         impl<'a> $t<'a> {
             /// Drop the ROLE to reach the shared numeric kernels.  Deliberately explicit: a kernel that
             /// serves both roles should be handed a space whose role the CALLER has decided out loud.
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn sub(self) -> SubSpace<'a> {
                 self.0
             }
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn q(self) -> &'a [f64] {
                 self.0.q
             }
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn pi(self) -> &'a [f64] {
                 self.0.pi
             }
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn mix(self) -> MixtureCfg {
                 self.0.mix
             }
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn table(self) -> &'a ObsTable {
                 self.0.table
             }
-            /// ★ B3 step 3 — the peel recipe (see [`SubSpace::peel_spec`]).
+            /// ★ B3 step 3 — the peel recipe (see [`SubSpace::peel_spec`]).  `allow(dead_code)`: the
+            /// macro generates the full accessor set for BOTH roles, and each role only needs some of
+            /// them — dropping the unused ones would make the two roles structurally asymmetric for no
+            /// reason, and the next consumer would have to re-add them.
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn peel_spec(self) -> PeelSpec<'a> {
                 self.0.peel_spec()
             }
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn block_a(self) -> usize {
                 self.0.block_a()
             }
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn aug(self) -> usize {
                 self.0.aug()
             }
+            #[allow(dead_code)]
             #[inline]
             pub(crate) fn is_single_class(self) -> bool {
                 self.0.is_single_class()
@@ -1006,6 +1022,39 @@ pub(crate) fn log_sub_history_mix(h: &(impl HistoryRead + ?Sized), q_row_major: 
         log_sub_history(h, q_row_major, pi, table)
     } else {
         log_sub_history_mixture(h, q_row_major, pi, &mix.blocks(), table)
+    }
+}
+
+/// ★ B3 step 5 — `logSub` for a whole peel SPACE: the space's [`SubSpace::peel_spec`] recipe, which is
+/// the single-class `Q`, a rate mixture, or (new) a PROFILE mixture.
+///
+/// This is the TARGET/WEIGHT-side counterpart of the proposal-side generalisation.  The reattach/SPR/nni
+/// WEIGHT (`history_weight_target` → `log_lh_prime`) used to peel a loose `(q, pi, mix, table)`, i.e. ONE
+/// A×A generator — so for a FOLDED profile mixture (C-mixture) it scored the BASE matrix while TS's weight
+/// is the full folded blocky `params.sub`.  Routing it through the space closes that half.
+///
+/// ⛔ Byte-neutral for every pre-existing config BY CONSTRUCTION: with no profile this is exactly
+/// `log_sub_history_mix`, whose single-class arm is the untouched `log_sub_history` (⛔ `Base`, not
+/// `Scaled(1.0)`).  The profile arm reproduces `cmixture_log_sub_h`'s assembly
+/// (canonical_root → directed_topology → postorder → BuildMSA → spec params → `peel_columns_sum`).
+pub(crate) fn log_sub_history_space(h: &(impl HistoryRead + ?Sized), space: SubSpace) -> f64 {
+    match space.profile_mix() {
+        None => log_sub_history_mix(h, space.q(), space.pi(), space.mix(), space.table()),
+        Some(_) => {
+            let tree = h.edges();
+            if tree.is_empty() {
+                return 0.0;
+            }
+            let root = canonical_root(&tree);
+            let dir = directed_topology(&tree, root);
+            let post = crate::tree::postorder_from_dir(&dir, root);
+            let msa = build_msa(h, root, &dir, &post);
+            let spec = space.peel_spec();
+            let (params, branch) =
+                build_felsenstein_params_spec(h, root, &spec, space.block_a(), space.table());
+            debug_assert_eq!(params.alphabet_size, space.aug());
+            peel_columns_sum(h, root, &dir, &msa, &params, &branch)
+        }
     }
 }
 

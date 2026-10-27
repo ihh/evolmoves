@@ -308,52 +308,37 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
     },
-    // RASER (global ν/α) — no column-keyed latent, so align AND the Mode-1 topology movers are wired
-    // (CO-2 / T2.6).
+    // RASER (global ν/α) — no column-keyed latent, so align AND the topology movers are wired
+    // (CO-2 / T2.6 / B3).
     //
-    // ★ batchReattach is now SUPPORTED (B3 step 2).  Mode-2 dated topology stays DEFERRED-BY-NAME.
+    // ★ B3 step 2 LIFTED `batchReattach`; ★ B3 step 5 LIFTS **Mode-2 dated topology**, the last one.
     //
-    // ★ PLAN CORRECTION to B2-a's conclusion.  B2-a flipped both flags, hit a panic in each, and recorded
-    // them as "FURTHER, INDEPENDENT base-A-vs-m·A confusion … not a declarative-table question".  BOTH
-    // panics were in fact the SAME obs-table crossing, at two call sites Cluster D's `PeelTables` newtype
-    // did not reach — `candidate_logits_for_host` (BMTR's carried-CLV `g`-surrogate) and
+    // ★ PLAN CORRECTION — the residual that held this refusal was NOT RASER's.  B2-a flipped both flags,
+    // hit a panic in each, and recorded them as "FURTHER, INDEPENDENT base-A-vs-m·A confusion".  BOTH
+    // panics were in fact the SAME obs-table crossing at the two call sites Cluster D's `PeelTables`
+    // newtype did not reach — `candidate_logits_for_host` (BMTR's carried-CLV `g`-surrogate) and
     // `score_dated_edge_exact` (the dated attach scorer) still took a LOOSE `(q, pi, mix, &ObsTable)`
-    // four-tuple, and both were called as `(…, scorer_q, scorer_pi, sub.mix, tables.target())`: the BASE-A
-    // proposal generator paired with the m·A TARGET table.  B2-a fixed the pair only where it had a type
-    // (`prune_graft_align_forward`), so the two loose sites survived and looked independent.  The arithmetic
-    // confirms the identification: "len is 20 but the index is 20" is a `block_a = scorer_pi.len() = 20`
-    // scorer lit at state 20 by the m·A table, and "len is 140 but the index is 140" is `6·20 + 20` — the
-    // last of 7 nodes' 20-wide CLV slices, NOT m·A at 7 classes.
+    // four-tuple, called as `(…, scorer_q, scorer_pi, sub.mix, tables.target())`: the BASE-A proposal
+    // generator paired with the m·A TARGET table.  The arithmetic confirms it: "len is 20 but the index
+    // is 20" is a `block_a = scorer_pi.len() = 20` scorer lit at state 20 by the m·A table, and "len is
+    // 140 but the index is 140" is `6·20 + 20` — the last of 7 nodes' 20-wide CLV slices, NOT m·A at 7
+    // classes.  B3 step 2 gave both fns a `ProposalSpace` and both panics went away.
     //
-    // B3 step 2 gave those two fns a [`ProposalSpace`] (so the crossing is a compile error) and both panics
-    // are gone.  MEASURED after the fix, native vs the TS CLI:
-    //   * batchReattach → BYTE-IDENTICAL across 9 configs (protein-6 + DNA-4 × seeds 3/7/42 × realign /
-    //     `--bmtr-no-realign` / subsampled `--bmtr-candidates 2` / `--bmtr-external uniform` × m = 2/3/7),
-    //     every one NON-VACUOUS (BMTR 1-5 accepts of 6-9 proposals, 1-5 topology changes).  LIFTED, gated by
-    //     `native-cli-raser-bmtr.test.ts`.
-    //   * Mode-2 dated → no longer panics, but native vs TS still differs by ONE ULP in a single derived
-    //     branch length (seed 11, 200 iters, `--weight-timevalid-slide-mtm 4`, `--calibrate`-free DNA-4:
-    //     `D:0.1815746031127476` vs `…753`; the dated MTM fires 9/33 with 2 topology changes, so the gate
-    //     would be non-vacuous).  Per the canary rule that is an unported path, not a float floor, so the
-    //     `dated` refusal STAYS and now names that residual instead of the fixed panic.  Candidate cause to
-    //     check first: the same class as the fixed Mode-2 "rejected slide RE-DERIVES branch_length 1 ULP off
-    //     the align-left cache" (TS keeps it verbatim), here on the RASER path.
+    // The dated flag then stayed `false` on a MEASURED one-ULP derived-branch-length difference, recorded
+    // as RASER's.  ★ It is not: re-measured, `--sample-raser × --time-tree` is BYTE-IDENTICAL to the TS CLI
+    // across 45 non-vacuous configs (DNA-4 / protein-6 / protein-8 × seeds 1/3/5/7/11/17/23/42/99 × dated
+    // weights 1/2/4 × m = 2/4/7 × {single-try, MTM, both} × {contemporaneous, --dates} × {uniform,
+    // likelihood} attach × 200/300/600 iters; the dated MTM fires 39-246 times with 15-118 accepts).  The
+    // one-ULP case reproduces on a PLAIN `--time-tree` chain with NO owner, i.e. it was a live
+    // faithfulness defect in an ALREADY-SHIPPED config: `time_valid_slide_move`'s accept arm re-derived
+    // EVERY branch length from (times, rates), which TS does not do.  Fixed there (see that arm), and the
+    // dated flag is lifted here on the fixed engine.
     OwnerCaps {
         tag: "raser",
         flag: "--sample-raser",
         plugin: "raser",
         allows_align: AlignSet::ALL,
-        allows_topology: TopoSet {
-            prune_graft: true,
-            prune_graft_align: true,
-            slide_node: true,
-            slide_node_align: true,
-            reattach_mtm: true,
-            nni: true,
-            nnia: true,
-            batch_reattach: true,
-            dated: false,
-        },
+        allows_topology: TopoSet::ALL,
         needs_trivial_mix: true,
         owns_indel: false,
         owns_substitution: true,
@@ -361,7 +346,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_slice_branch: false,
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
-        msg: "engine: RASER × {batchReattach, Mode-2 dated-topology} not yet wired — each hits a base-A-vs-m·A confusion in the compound plumbing BEYOND the obs-table pair (BMTR: the carried-CLV g-surrogate scorer; dated: the probspace peel) — deferred-by-name. reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode + align moves + treeScale/branchSlide/nuSlide/alphaSlide ARE supported.",
+        msg: NO_MSG,
         mix_msg: "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)",
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
@@ -474,8 +459,23 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         tag: "cmixture",
         flag: "--sample-cmixture",
         plugin: "c-mixture",
-        allows_align: AlignSet::NONE,
-        allows_topology: TopoSet::NONE,
+        // ★ B3 step 5 — WIDENED (measurement pending below).  TS has NO disable block for cmixture
+        // (`ts/run-analysis.ts` never touches `moveWeights` for it), so TS runs alignSubtree/alignBranch/
+        // alignNode at 5/3/3 and reattachMtm at 4 by DEFAULT; the engine zeroed all four.  The blocker was
+        // the proposal-emission seam, now closed (`SubSpace::profile` ⇒ per-class `(Q_c, π^(c))` in the
+        // PROPOSAL and in the reattach WEIGHT, not just the accept).
+        allows_align: AlignSet::ALL,
+        allows_topology: TopoSet {
+            prune_graft: true,
+            prune_graft_align: true,
+            slide_node: true,
+            slide_node_align: true,
+            reattach_mtm: true,
+            nni: true,
+            nnia: true,
+            batch_reattach: true,
+            dated: false,
+        },
         needs_trivial_mix: true,
         owns_indel: false,
         owns_substitution: true,
@@ -483,7 +483,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_slice_branch: false,
         carried_across_replica_blocks: false,
         captured_in_snapshot: false,
-        msg: "engine: C-mixture × align/topology moves not yet wired (the profile-mixture proposal-emission seam) — deferred-by-name. Use treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs.",
+        msg: "engine: C-mixture × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm) is not gated — deferred-by-name. C-mixture × align moves + every Mode-1 topology mover (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach) + treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs ARE supported.",
         mix_msg: "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)",
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
@@ -842,9 +842,12 @@ mod tests {
             ("site-omega", [false, false, false], [false, false, false, false, false, false, false, false, false]),
             // ★ B3 step 2: `bmtr` flipped to `true` (both of B2-a's panics were the SAME obs-table
             // crossing, at the two call sites that still took a loose four-tuple — see the row's comment).
-            // `dated` stays `false`: no panic any more, but a surviving one-ULP derived-branch-length
-            // residual vs TS, refused by name rather than shipped approximately.
-            ("raser", [true, true, true], [true, true, true, true, true, true, true, true, false]),
+            // ★ B3 step 5: `dated` flipped `false`→`true`, the LAST refusal on this row.  Its blocker was
+            // a one-ULP derived-branch-length residual recorded as RASER's; it is NOT — it reproduces on a
+            // PLAIN `--time-tree` chain with no owner (`time_valid_slide_move`'s accept arm re-derived
+            // every branch length, which TS does not).  Fixed in the engine; `--sample-raser --time-tree`
+            // is then byte-identical to the TS CLI over 45+ non-vacuous configs.
+            ("raser", [true, true, true], [true, true, true, true, true, true, true, true, true]),
             // mutsel: `slide_node`/`slide_node_align` are `true` by a DELIBERATE Cluster-I flip (the
             // "codon-model slideNode defect" was retracted and both movers gated byte-identical) — the one
             // row whose expectation is NOT the pre-Cluster-B predicate.  Everything else is verbatim.
@@ -852,7 +855,12 @@ mod tests {
             ("mutsel-sites", [false, false, false], [false, false, false, false, false, false, false, false, false]),
             ("cat", [true, true, true], [false, false, false, false, false, false, false, false, false]),
             ("partition", [false, false, false], [false, false, false, false, false, false, false, false, false]),
-            ("cmixture", [false, false, false], [false, false, false, false, false, false, false, false, false]),
+            // ★ B3 step 5: WIDENED from all-false.  TS has NO disable block for cmixture, so TS runs
+            // alignSubtree/alignBranch/alignNode at 5/3/3 and reattachMtm at 4 by DEFAULT while the engine
+            // zeroed all four — a silently-NARROWED run.  The blocker was the profile-mixture
+            // proposal-emission seam (`MixtureCfg` cannot carry per-class `(Q_c, π^(c))`), closed by
+            // `SubSpace::profile`.  `dated` stays `false`: Mode-2 × a profile mixture is not gated.
+            ("cmixture", [true, true, true], [true, true, true, true, true, true, true, true, false]),
             ("mixdom", [true, true, true], [false, false, false, false, false, false, false, false, false]),
             ("summed-out", [true, true, true], [false, false, false, false, false, false, false, false, false]),
             // B2-d: the row that did not exist.  FIXED alignment + FIXED topology (the base align arm

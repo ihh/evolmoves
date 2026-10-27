@@ -234,19 +234,23 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) &
   });
 
   /**
-   * The SURVIVING half of the pair: Mode-2 dated topology.  It no longer panics either, but native vs TS
-   * still differs by ONE ULP in a derived branch length — a canary for an unported path, not a float floor —
-   * so it is refused BY NAME rather than shipped approximately.  Pinned on the MESSAGE (not the exit code)
-   * so the refusal keeps naming the real, current blocker.
+   * ★ RE-BASELINED from a refusal pin to a RUNS-CLEAN pin (B3 step 5).  The OTHER half of the pair,
+   * Mode-2 dated topology, used to be refused by name on a MEASURED one-ULP derived-branch-length
+   * difference vs TS.  That residual was NOT RASER's: it reproduces on a PLAIN `--time-tree` chain with
+   * no owner, because `time_valid_slide_move`'s accept arm re-derived EVERY branch length from
+   * (times, rates) while TS re-derives none in Mode-2 (only its time-tree term-ops do).  Fixed in the
+   * engine; the refusal is lifted, and NOTHING is refused for this owner any more.
+   *
+   * The byte-identity gate lives in `native-cli-dated-bl-derive.test.ts` (which also pins the plain-Mode-2
+   * regression and forces dated accepts + topology changes + realign traffic).  This stays here as the
+   * cheap "the guard is gone and the engine does not panic" pin next to its lifted sibling.
    */
-  test('--sample-raser × Mode-2 dated topology: refusal names the surviving one-ULP residual', () => {
+  test('--sample-raser × Mode-2 dated topology: runs clean (refusal LIFTED)', () => {
     const r = runNative(['--input', protIn, '-m', LG, '--seed', '7', '--iterations', '40',
       '--sample-raser', '--time-tree', '-o', path.join(dir, 'raser-dated.sto')]);
-    expect(r.status).toBe(1);
+    expect(r.status).toBe(0);
     expect(r.stderr).not.toContain('panicked at');
-    expect(r.stderr).toContain('one ULP in a derived branch length');
-    expect(r.stderr).toContain('batchReattach'); // the lifted half is named as supported
-    expect(r.stderr).toContain('IS supported');
+    expect(r.stderr).not.toContain('deferred-by-name');
   });
 
   /** RASER × the Mode-1 topology movers IS supported, and is the path the three rewritten

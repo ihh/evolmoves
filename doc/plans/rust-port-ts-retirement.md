@@ -58,6 +58,9 @@ list or a per-call-site human choice that had drifted**, so each fix replaces th
   `-m lg-c10.json` ⇒ a different tree from TS, exit 0; `--gtr` ⇒ a Rust panic; `marginal-likelihood` ⇒
   `-inf ± NaN`, exit 0).  It is now refused by name at all three leak sites via one shared
   `require_profile_mixture_owner` (allow-list `--sample-cmixture` | `--sample-tkfdp`).
+  **★ B3 Phase 2 UNBLOCKED the seam** (`SubSpace::profile`), but this plain-model path still needs its own
+  increment (install a cmixture resident with NO owner, using the LOADED raw `class_q_raw`, and SUPPRESS the
+  owner prior) — deferred by name.  Original note:
   **Building the real generator is blocked on the SAME seam as the `--sample-cmixture` known divergence:**
   the engine's `(alphabet,q,pi)` triple holds ONE A×A matrix, `MixtureCfg` is strictly a RATE mixture (one
   shared π — `build_smide_emission_tables` reads it), and per-class `(Q_c,π_c)` lives only behind
@@ -101,17 +104,59 @@ unblocked.  Detail in `CLAUDE.md` "★ B3 — the PROPOSAL-SPACE seam".
   sites its newtype did not reach (`candidate_logits_for_host`, `score_dated_edge_exact` — both still took a
   loose `&ObsTable`), NOT a "further, independent" m·A plumbing gap.  **`--sample-raser × batchReattach`
   is LIFTED** (byte-identical to TS over 9 non-vacuous configs; gate `native-cli-raser-bmtr.test.ts`).
-  **`--sample-raser × Mode-2 dated topology` STAYS REFUSED** — it no longer panics, but a surviving ONE-ULP
-  derived-branch-length residual vs TS (seed 11, `--weight-timevalid-slide-mtm 4`:
-  `D:0.1815746031127476` vs `…753`) is a canary for an unported path.  **→ a named Tranche-2 increment**:
-  first suspect is the same class as the fixed Mode-2 "rejected slide RE-DERIVES `branch_length` 1 ULP off
-  the align-left cache", on the RASER path.
+  **`--sample-raser × Mode-2 dated topology` stayed refused** on a surviving ONE-ULP
+  derived-branch-length residual vs TS — **★ CORRECTED and LIFTED by B3 steps 3-5 below: that residual was
+  NOT RASER's.**
 - **Lesson for future seam work:** a newtype closes a crossing only at the call sites that TAKE the newtype.
   Audit the sites still taking the raw type before concluding "the table was not the only blocker".
-- **NOT done, Phase 2 by directive:** steps 3-5 of the seam ladder — the `MixtureBlock`→`PeelBlock`
+- **Steps 3-5 SHIPPED in the follow-up batch below.**  (Original note: "NOT done, Phase 2 by directive" —
+  steps 3-5 of the seam ladder, the `MixtureBlock`→`PeelBlock`
   proposal-builder change (which would make the C-mixture proposal expressible, i.e. unblock Batch C ① and
   the `--sample-cmixture` known divergence — an approved BEHAVIOUR change needing its own batch + backstop),
   the `state.rs` inline-owner-list replacement, and giving `prune_graft{,_align}_forward` a `SubFactor`.
+
+
+## Batch B3 Phase 2 — steps 3-5: the proposal space can be a PROFILE mixture; C-mixture WIDENED; a live dated bl-derive defect FIXED (SHIPPED 2026-10-27)
+Phase 1 bound each generator to its obs-table.  Phase 2 finishes the ladder, and the measurement it forced
+corrected the batch's own two headline claims.  Detail in `CLAUDE.md` "★ B3 Phase 2".
+- **Step 3 — `SubSpace` gains `ProfileMix` + ONE canonical `peel_spec()`.**  `MixtureCfg` is strictly a RATE
+  mixture (one shared π, rate-scaled classes), so a `SubSpace` could not describe a PROFILE mixture's
+  per-class `(Q_c, π_c)` at all; per-class π lived only behind `PeelSpec::profile_mixture` /
+  `PeelBlock::OwnQ`, unreachable from the proposal.  `SubSpace::peel_spec()` is now the SOLE
+  `(q, pi, mix, profile) → PeelSpec` derivation (nine call sites had each re-decided it with their own
+  `if mix.is_trivial()` ladder), and **two duplicate per-block generator builders are DELETED** —
+  `align/kernels.rs block_log_exp_at` and `carried_clv.rs scaled_rev`, both of which knew only
+  `Invariant`/`Scaled` and so were structurally incapable of a per-class generator.  Every proposal-side
+  entry point now takes a space.
+- **Step 4 — `MoveCtx.scorer_q`/`scorer_pi` DELETED.**  They held the base-vs-current PROPOSAL selection
+  under a name that said "the `-m` base", which is exactly how `605c761e`'s bug happened.  One spelling
+  now: `spaces.proposal()`.
+- **Step 5 — the WEIGHT side had the identical defect**, so `history_weight_target`,
+  `prune_graft_forward` and `log_lh_prime` take the `TargetSpace` and peel via a new
+  `log_sub_history_space`.  `make_peeled_log_sub` likewise.
+- **★ `--sample-cmixture` × align/topology WIDENED** (the approved widening).  TS has no cmixture disable
+  block, so TS runs alignSubtree/alignBranch/alignNode/reattachMtm at the DEFAULT 5/3/3/4 while the native
+  zeroed all four.  Now byte-identical to the TS CLI across **29 non-vacuous configs** + per-move isolation
+  (the three that used to diverge — alignNode, alignSubtree, reattachMtm — included) + C=20 + the
+  non-default movers + BMTR.  Gate `native-cli-cmixture-moves.test.ts`;
+  `native-cli-default-weights-parity`'s cmixture row re-baselined `known-divergence` → `parity`.
+- **★ A LIVE faithfulness defect found and fixed in an ALREADY-SHIPPED config.**
+  `time_valid_slide_move`'s accept arm re-derived EVERY branch length from (times, rates); TS re-derives
+  none in Mode-2 (only its time-tree term-ops do, which `with_mode2_bl_proposal` already mirrors).  An
+  ALIGN move in Mode-2 rewrites the edges it re-splits as `(l_a+l_b)−l_a`, a few ULP off the exact product;
+  TS keeps that, the blanket re-derive silently "repaired" it.  Symptom: a TRANSIENT ~1-ULP difference in
+  ONE leaf's output branch length that HEALS at the next Mode-2 term-op accept — bisected to the iteration
+  (seed 11: dated MTM accepts at 150 ⇒ divergence; upDown accepts at 152 ⇒ gone).  Affects **plain
+  `--time-tree` + dated topology**, which is shipped and was gated only at 80 iterations — outside the
+  window.  Gate `native-cli-dated-bl-derive.test.ts` (forces dated accepts + topology changes + realign
+  traffic, and pins the bisected window edges).
+- **★ PLAN CORRECTION — the dated residual was NOT RASER's**, which was the sole stated reason
+  `--sample-raser × --time-tree` stayed refused.  It reproduces with NO owner.  With the engine fixed,
+  `--sample-raser × --time-tree` is byte-identical over 45+ non-vacuous configs, so the refusal is
+  **LIFTED** and the `raser` row now refuses NOTHING (`TopoSet::ALL`).
+- **Lesson:** a "known residual" attributed to an owner must be re-measured WITHOUT the owner before it is
+  recorded as that owner's blocker.  Both of this batch's lifted refusals were held by a defect that had
+  nothing to do with the owner named in the refusal message.
 
 ## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
 - **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`

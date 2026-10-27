@@ -140,10 +140,14 @@ pub(crate) fn prune_graft_forward(
     rng: &mut MersenneTwister,
     i: Node, j: Node, x: Node, l: Node, n: Node,
     history: &History, l_lm: f64, l_mx: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg, table: &ObsTable,
+    // ★ B3 step 5 — the TARGET peel space (was `q`/`pi`/`mix` + a separate `table`).  The non-realigning
+    // SPR/NNI WEIGHT must peel the SAME generator the accept target does, folded profile mixture included.
+    tsp: TargetSpace,
+    lambda: f64, mu: f64, r_frag: f64, caps: CapCfg,
     indel_factor: &IndelFactor,
     trait_ref: Option<&TraitModel>,
 ) -> PgaBreakdown {
+    let mix = tsp.mix();
     let m = j;
     // k = j's neighbour other than i and x (binary tree ⇒ unique; = Children(j,tree,i).find(≠x)).
     // propose_attachment_point guarantees j has 3 neighbours {i,x,k}, so this is unreachable for the
@@ -279,9 +283,9 @@ pub(crate) fn prune_graft_forward(
     // §A5: the trait-CTMC DATA factor is part of TS's full target (makeTargetLogLikelihood =
     // logSub+logIndel+logTrait), so the reattach/SPR/NNI WEIGHT must add it too (same `(sub+indel)+trait`
     // association) — else the candidate selection + the weight-based logHR diverge by the trait-LL (nats).
-    let log_lh_prime = temper_logsub(log_sub_history_mix(&h_prime, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(&h_prime)
+    let log_lh_prime = temper_logsub(log_sub_history_space(&h_prime, tsp.sub()), mix.t_sub) + indel_factor.log_indel(&h_prime)
         + trait_ref.map_or(0.0, |tm| trait_log_likelihood(&h_prime, tm));
-    let log_lh_history = temper_logsub(log_sub_history_mix(history, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(history)
+    let log_lh_history = temper_logsub(log_sub_history_space(history, tsp.sub()), mix.t_sub) + indel_factor.log_indel(history)
         + trait_ref.map_or(0.0, |tm| trait_log_likelihood(history, tm));
     let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
 
@@ -335,10 +339,13 @@ pub(crate) fn k_star(b: usize) -> usize {
 /// to the former per-try recompute (same `log_sub_history_mix`), only the COUNT changes.
 #[inline]
 pub(crate) fn history_weight_target(
-    h: &History, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
+    // ★ B3 step 5 — the TARGET peel space (was a loose `(q, pi, mix, table)`), so a FOLDED profile
+    // mixture's per-class generators reach the reattach/SPR/nni WEIGHT, not just the accept.
+    h: &History, space: TargetSpace,
     indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>,
 ) -> f64 {
-    temper_logsub(log_sub_history_mix(h, q, pi, mix, table), mix.t_sub)
+    let mix = space.mix();
+    temper_logsub(log_sub_history_space(h, space.sub()), mix.t_sub)
         + indel_factor.log_indel(h)
         + trait_ref.map_or(0.0, |tm| trait_log_likelihood(h, tm))
 }
@@ -396,7 +403,7 @@ pub(crate) fn prune_graft_align_forward(
     trait_ref: Option<&TraitModel>,
     // INC-O2b: the base-history target `logLHHistory`, computed ONCE per direction by the caller (port of
     // TS `precomputedLogLHistory`) instead of a full whole-tree peel per length-try.  Must equal
-    // `history_weight_target(history, q, pi, mix, table, indel_factor, trait_ref)` — bit-neutral (same value).
+    // `history_weight_target(history, spaces.target(), indel_factor, trait_ref)` — bit-neutral (same value).
     base_log_lh_history: f64,
     // INC-O2d: forward/reverse edge-peel sweep caches (the ~80% up-down sweep, invariant across a reattach
     // direction's K tries).  `&mut None, &mut None` ⇒ build-each-call (byte-identical to the pre-cache path);
@@ -410,8 +417,7 @@ pub(crate) fn prune_graft_align_forward(
     // ★ B3 step 3 — the PROPOSAL side no longer needs a `(scorer_q, scorer_pi, mix, scorer_table)`
     // rebinding: `split_and_align` / `log_split_and_align_prob` take `spaces.proposal()` whole.
     let tsp = spaces.target();
-    let (q, pi, mix) = (tsp.q(), tsp.pi(), tsp.mix());
-    let table = tsp.table();
+    let mix = tsp.mix();
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
         Some(&k) => k,
@@ -573,14 +579,14 @@ pub(crate) fn prune_graft_align_forward(
     // way — TS's `substLogSubFast` is scored at the rung temperature.)
     let log_lh_prime = match scorer {
         Some(sc) => temper_logsub(sc.score_external_hprime(&h_prime, m, l, n), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
-        None => temper_logsub(log_sub_history_mix(&h_prime, q, pi, mix, table), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
+        None => temper_logsub(log_sub_history_space(&h_prime, tsp.sub()), mix.t_sub) + indel_factor.log_indel(&h_prime) + trait_prime,
     };
     // INC-O2b: the caller passes `base_log_lh_history` (= history_weight_target(history, …)), hoisted once
     // per direction (was a full whole-tree peel here on EVERY length-try).  debug_assert pins the bit-identity
     // in debug builds (any drift = a canary the caller's hoist diverged from the per-try value).
     debug_assert_eq!(
         base_log_lh_history.to_bits(),
-        history_weight_target(history, q, pi, mix, table, indel_factor, trait_ref).to_bits(),
+        history_weight_target(history, spaces.target(), indel_factor, trait_ref).to_bits(),
         "base_log_lh_history must equal history_weight_target(history, …) exactly"
     );
     let log_lh_history = base_log_lh_history;
@@ -695,7 +701,7 @@ pub fn engine_prune_graft_forward(
     let mut rng = MersenneTwister::new(seed);
     // The isolation entry validates the forward algebra uncapped; the length cap is exercised
     // end-to-end through the full move at the default ratio (engine_move_chain).
-    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, &ObsTable::default(), &IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 }, None);
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, PeelSpaces::same(SubSpace::new(q, pi, MixtureCfg::trivial(), &ObsTable::default())).target(), lambda, mu, r_frag, CapCfg::UNCAPPED, &IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 }, None);
     pga_breakdown_json(&bd)
 }
 
@@ -709,7 +715,7 @@ pub fn engine_prune_graft_align_forward(
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
     let idf = IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 };
-    let bllh = history_weight_target(&h, q, pi, MixtureCfg::trivial(), &ObsTable::default(), &idf, None);
+    let bllh = history_weight_target(&h, PeelSpaces::same(SubSpace::new(q, pi, MixtureCfg::trivial(), &ObsTable::default())).target(), &idf, None);
     // Cluster D: this wasm/test twin has no m*A compound shadow (single-class `q`), so ONE table serves
     // both roles — now SPELLED via `PeelTables::same` instead of two identical positional arguments.
     // (NB the `ObsTable::default()` here is one of the ~48 empty-table back-doors across the `*_from_data`

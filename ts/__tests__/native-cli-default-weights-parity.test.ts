@@ -68,19 +68,21 @@ interface OwnerCase {
 }
 
 const CASES: OwnerCase[] = [
-  // ★ The B2-c find, PINNED as a known divergence.  TS has NO disable block for cmixture
+  // ★ RE-BASELINED `known-divergence` → `parity` by B3 step 5.  TS has NO disable block for cmixture
   // (`ts/run-analysis.ts` never touches `moveWeights` for it), so TS runs alignSubtree/alignBranch/
-  // alignNode/reattachMtm at the default weights 5/3/3/4 — while the native lists `sample_cmixture` in
-  // BOTH `fixed_topology` and `fixed_alignment` and zeroes all four.
+  // alignNode/reattachMtm at the default weights 5/3/3/4 — while the native used to list
+  // `sample_cmixture` in BOTH `fixed_topology` and `fixed_alignment` and zero all four, i.e. the
+  // documented DEFAULT invocation ran a silently NARROWED sampler on one tier.
   //
-  // The widening is APPROVED but needs the profile-mixture proposal-emission seam ported, which is NOT
-  // in this batch.  Measured shape of the remaining work (per-move isolation vs TS, 20 iters): the engine
-  // does not crash when widened; treeScale+branchSlide and **alignBranch** are already IDENTICAL under a
-  // profile mixture; alignNode / alignSubtree (the triad / SampleMidpoint emission) and reattachMtm (the
-  // carried-CLV edge peel) are the three that diverge, and they need per-class `(Q_c, π_c)` via
-  // `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`.  Removing the native narrowing BEFORE that port would
-  // turn a silently-narrowed run into a silently-WRONG one.
-  { name: '--sample-cmixture', model: LG_C10, input: 'prot', expect: 'known-divergence',
+  // The blocker was the profile-mixture proposal-emission seam: TS folds a C-mixture into `params.sub` as
+  // a BLOCKY per-class matrix, so its realign / triad / attachment peels see per-class `(Q_c, π_c)`,
+  // which a `MixtureCfg` (strictly a RATE mixture — one shared π, rate-scaled classes) cannot express.
+  // `SubSpace::profile` + the one `SubSpace::peel_spec()` derivation closed it on the PROPOSAL side, and
+  // `history_weight_target` / `prune_graft_forward` / `log_lh_prime` on the WEIGHT side (which had the
+  // identical defect on the target).  Measured before the fix: treeScale+branchSlide and alignBranch
+  // already matched; alignNode, alignSubtree and reattachMtm each diverged.  All now match; the per-move
+  // isolation + C=20 + the non-default movers live in `native-cli-cmixture-moves.test.ts`.
+  { name: '--sample-cmixture', model: LG_C10, input: 'prot', expect: 'parity',
     flags: ['--sample-cmixture', '--weight-cmixture-weights', '1', '--weight-cmixture-profiles', '1'] },
   // Owners TS DOES zero (FIXED_ALIGNMENT_DISABLED_MOVES): the native must zero identically, so default
   // weights are already a true parity case.  `--sample-site-omega` is covered in native-cli-owner-caps

@@ -27,7 +27,7 @@ pub(crate) fn prune_graft_move(
     // prior is threaded (`gy94`) for the SAME reason (GY94 × topology gate). GTR-prior is still None here (a
     // GTR+reattach chain's gtr-prior would also need threading — deferred, no regression: GTR × topology
     // is not yet gated, unlike GY94 × topology which is).
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
@@ -58,7 +58,7 @@ pub(crate) fn prune_graft_move(
     let log_q = -(len_ln.dln());
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown (SamplePaths + SampleMidpoint draws; includes the over-length guard).
-    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref);
+    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref);
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
     // − midFwd − logQ; W̃ = (logLHistory − alignRev) + prior(H) + srcLiftSum − midRev − logQTilde.
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
@@ -279,7 +279,7 @@ pub(crate) fn reattach_mtm_move(
     // INC-O2b: the base-history weight target is invariant across the K tries → hoist it (one whole-tree
     // peel instead of K).  INC-O2d: ditto the fwd-split + reverse-density edge-peel SWEEPS (the ~80% cost) —
     // ONE cell pair for the whole forward loop (the sweeps depend only on the fixed base + prune, not u).
-    let base_llh_fwd = history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let base_llh_fwd = history_weight_target(history, spaces.target(), indel_factor, trait_ref);
     let (mut rfwd_pc0, mut rfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
@@ -354,7 +354,7 @@ pub(crate) fn reattach_mtm_move(
     } else { None };
     // INC-O2b: the reverse base is h_prime, invariant across the (K−1) reverse tries → hoist its weight target.
     // INC-O2d: + the fwd-split (on h_prime) + reverse-density edge-peel sweeps — ONE cell pair per reverse loop.
-    let base_llh_rev = history_weight_target(&h_prime, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let base_llh_rev = history_weight_target(&h_prime, spaces.target(), indel_factor, trait_ref);
     let (mut rrev_pc0, mut rrev_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
@@ -423,7 +423,7 @@ pub(crate) fn batch_reattach_move(
     // hole — the shared `weight_fast_logsub_allowed` then sees the truth with no signature change.
     raser: Option<&RaserModel>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 116; // batchReattach move-type code
     // ★ #114: BMTR's realign seqm must use the MAX-rooted whole-tree `forEdge` peel (TS usePeelBatch), not
@@ -535,9 +535,9 @@ pub(crate) fn batch_reattach_move(
             // INC-O2b: BMTR's do_candidate is called per-candidate over a per-direction `base`; the base
             // weight target is computed inline here (bit-identical, no regression vs the former per-call peel).
             // Hoisting it per-direction for BMTR is a follow-up (BMTR is not the measured default bottleneck).
-            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, lambda, mu, r_frag, caps, scorer, use_edge_peel, spaces, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(base, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+            prune_graft_align_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, lambda, mu, r_frag, caps, scorer, use_edge_peel, spaces, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(base, spaces.target(), indel_factor, trait_ref), &mut None, &mut None)
         } else {
-            prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
+            prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
         };
         let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_base, log_q, log_q_tilde);
@@ -666,7 +666,7 @@ pub(crate) fn dated_wrapper(times: &FxHashMap<Node, f64>, rates: &FxHashMap<Bran
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, ctx: &MoveCtx, k_tries: usize, reach: f64, mt: u8) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, sub, caps, attach_likelihood, spaces, indel_factor, param_prior_const, bl_prior_rate: bl_rate, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, caps, attach_likelihood, spaces, indel_factor, param_prior_const, bl_prior_rate: bl_rate, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let base = mode2.clone(); // snapshot for reads (times/rates/root/clock hyper); mutate `mode2` on accept only
     let root = base.root;
@@ -726,7 +726,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     // (4) K forward trials via the dated wrapper.
     let prior_hist = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), &base, &history.tree);
     // INC-O2b: hoist the dated-forward base weight target (invariant across the K dated tries).  INC-O2d: + edge-peel sweeps.
-    let base_llh_fwd = history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let base_llh_fwd = history_weight_target(history, spaces.target(), indel_factor, trait_ref);
     let (mut dfwd_pc0, mut dfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     let mut fwd_extras: Vec<(FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>)> = Vec::with_capacity(k_tries);
@@ -802,7 +802,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     prior_hp.clock_rates = new_rates.clone();
     let prior_hist_hp = mode2_log_prior_onto(param_prior_const + log_bl_prior(&h_prime, bl_rate), &prior_hp, &h_prime.tree);
     // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).  INC-O2d: + sweeps.
-    let base_llh_rev = history_weight_target(&h_prime, q, pi, sub.mix, table, indel_factor, trait_ref);
+    let base_llh_rev = history_weight_target(&h_prime, spaces.target(), indel_factor, trait_ref);
     let (mut drev_pc0, mut drev_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
@@ -830,7 +830,25 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
         *history = h_prime;
         mode2.node_times = new_times;
         mode2.clock_rates = new_rates;
-        derive_branch_lengths_into(&mode2.node_times, &mode2.clock_rates, &history.tree, root, &mut history.branch_length);
+        // ⛔ NO blanket `derive_branch_lengths_into` here — and that absence is LOAD-BEARING, not an
+        // omission.  This arm used to re-derive EVERY branch from (times, rates) on accept; TS does NOT.
+        // TS's dated reattach returns `proposedExtra: star.extra` + `hPrime`, and the runner's accept path
+        // re-derives nothing in Mode-2 (`ts/mcmc-runner.ts`: the `tree.branchLengths` mirror refresh is
+        // gated to `treeMode === 'mode1'`); only the time-tree TERM-OPS re-derive, "on every proposal",
+        // which `with_mode2_bl_proposal` already mirrors exactly.  So `h_prime` carries the FOUR changed
+        // edges at the dated wrapper's own `l_lm`/`l_mx`/`l_mn`/`l_ik` products, and every unchanged edge
+        // keeps the value its last writer left.
+        //
+        // ★ MEASURED CANARY this closes (the surviving 1-ULP dated residual, finally localised): an
+        // ALIGN move in Mode-2 rewrites the lengths it re-splits as `(l_a + l_b) − l_a`, which is up to a
+        // few ULP off the exact product; TS keeps that, while the blanket re-derive silently "repaired" it
+        // on the next dated-topology accept.  The visible symptom was a transient ~1-ULP difference in ONE
+        // leaf's output branch length that HEALED at the next Mode-2 term-op accept (bisected to the
+        // iteration: seed 11, dated MTM accepts at 150 ⇒ divergence, upDown accepts at 152 ⇒ gone).
+        // ★ PLAN CORRECTION: this was recorded as a RASER-specific blocker.  It is NOT — it reproduces on
+        // a PLAIN `--time-tree` chain with no owner at all (seed 11 @150 iters, seed 42 @240), i.e. it was
+        // a live faithfulness defect in an ALREADY-SHIPPED config, and `native-cli-timevalid-slide.test.ts`
+        // passed only because 80 iterations happens to fall outside a transient window.
         *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
     }
     (mt, log_a, accepted)
@@ -850,11 +868,10 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
 /// 20 into a base-A peel).
 pub(crate) fn score_dated_edge_exact(host: &History, beta: f64, j: Node, x: Node, ci: Node, cl: Node, cn: Node,
     space: ProposalSpace) -> f64 {
-    let (q, pi, mix, table) = (space.q(), space.pi(), space.mix(), space.table());
     let l_ln = match host.branch_length.get(&make_branch_key(cl, cn)) { Some(&v) => v, None => return f64::NEG_INFINITY };
     let l_jx = match host.branch_length.get(&make_branch_key(j, x)) { Some(&v) => v, None => return f64::NEG_INFINITY };
     match build_carried_hprime(ci, j, x, cl, cn, host, 0.5 * l_ln, l_jx) {
-        Some(hp) => { let s = log_sub_history_mix(&hp, q, pi, mix, table); if s.is_finite() { beta * s } else { f64::NEG_INFINITY } }
+        Some(hp) => { let s = log_sub_history_space(&hp, space.sub()); if s.is_finite() { beta * s } else { f64::NEG_INFINITY } }
         None => f64::NEG_INFINITY,
     }
 }
@@ -1002,7 +1019,7 @@ pub(crate) fn nni_move_impl(
     // caller can diverge); reattach_mtm_move keeps the live global.
     _minimal_env_flank_erode: usize,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
@@ -1026,9 +1043,9 @@ pub(crate) fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, None, false, spaces, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, None, false, spaces, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, spaces.target(), indel_factor, trait_ref), &mut None, &mut None)
     } else {
-        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
@@ -1087,7 +1104,7 @@ pub(crate) fn prune_graft_align_move(
     ctx: &MoveCtx,
     realign_only_when_necessary: bool, minimal_realign_envelope: bool,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 95; // pruneGraftAlign (SPRA) move-type code
     // 1. attachment — cfgAttach (uniform 3 draws, likelihood 2 + reject-if-unscorable).  null ⇒ reject.
@@ -1121,9 +1138,9 @@ pub(crate) fn prune_graft_align_move(
     //    useFastLogSub off ⇒ exact peel (scorer None, use_edge_peel false); minimalRealignEnvelope threaded,
     //    flank_erode 0 (TS SPRA never threads minimalEnvFlankErode).
     let bd = if use_realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, None, false, spaces, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, None, false, spaces, None, indel_factor, band_width, minimal_realign_envelope, 0, trait_ref, history_weight_target(history, spaces.target(), indel_factor, trait_ref), &mut None, &mut None)
     } else {
-        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
@@ -1174,7 +1191,7 @@ pub(crate) fn slide_node_move(
     ctx: &MoveCtx,
     realign: bool, slide_reach: f64, slide_decay: f64,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let mt: u8 = if realign { 97 } else { 96 };
     // 1. distance-weighted attachment — j(1)+x(1)+target(1).  null ⇒ reject.
@@ -1194,9 +1211,9 @@ pub(crate) fn slide_node_move(
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown — slideNodeAlign (realign, full envelope, no downgrade / minimal-env) vs slideNode.
     let bd = if realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, None, false, spaces, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(history, q, pi, sub.mix, table, indel_factor, trait_ref), &mut None, &mut None)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, None, false, spaces, None, indel_factor, band_width, false, 0, trait_ref, history_weight_target(history, spaces.target(), indel_factor, trait_ref), &mut None, &mut None)
     } else {
-        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor, trait_ref)
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.

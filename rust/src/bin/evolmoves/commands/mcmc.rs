@@ -1430,7 +1430,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     }
     // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
     // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
-    let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || mixdom || sample_mixdom || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp || summed_out_msa;
+    let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || mixdom || sample_mixdom || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp || summed_out_msa;
     // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
     // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
     // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
@@ -1479,7 +1479,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // `--sample-mutsel-sites` JOINS both lists as of Cluster H (see the comment where its old refusal
     // stood): TS gained the matching `FIXED_ALIGNMENT_DISABLED_MOVES` block, so mirroring the zeroing is
     // now the faithful behaviour and the bespoke refusal would wrongly reject a config TS runs.
-    let fixed_alignment = bso_on || partition_on || sample_cmixture || electric_monk || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp;
+    let fixed_alignment = bso_on || partition_on || electric_monk || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp;
     // S38 (--branch-site-omega-moving): co-sample the alignment via alignBranch + alignNode (the born-only
     // column repair) — matches TS `bsKeepAlign = {alignBranch, alignNode}` (run-analysis.ts:394).  alignSubtree
     // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard in engine/state.rs `EngineState` setup,
@@ -1509,25 +1509,16 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let eff_spra = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_spra };
     let eff_slide_node_align = c_topo * if fixed_topology || time_tree || fixed_alignment { 0.0 } else { weight_slide_node_align };
     let eff_slice_branch = c_bl * if time_tree || fixed_alignment { 0.0 } else { weight_slice_branch };
-    // T2.6: RASER (global ν/α) × the Mode-1 TOPOLOGY movers (reattachMtm/pruneGraft/nni/nniAlign/SPRA/
-    // slideNode/slideNodeAlign) IS wired in the engine (the realign proposal peels the base-A scorer_table
-    // — the DUAL of the m·A weight table — + the Class-E RASER owner-prior fold).  STILL DEFERRED-BY-NAME:
-    // batchReattach + Mode-2 (--time-tree) dated-topology.
-    //
-    // ★ batchReattach LIFTED in B3 step 2.  Both of B2-a's panics ("len is 20 but the index is 20" in the
-    // carried-CLV `g`-surrogate; "len is 140 but the index is 140" in the probspace peel) were the SAME
-    // obs-table crossing at the two call sites Cluster D's newtype did not reach — `candidate_logits_for_host`
-    // and `score_dated_edge_exact` still took a loose `(q, pi, mix, &ObsTable)` and were handed the BASE-A
-    // proposal generator with the m·A TARGET table.  Giving both a `ProposalSpace` made that a compile error
-    // and removed both panics (see `engine/move_classes.rs`, the raser `OwnerCaps`, for the measurements).
-    //
-    // RASER × batchReattach is now byte-identical to TS across 9 non-vacuous configs.  Mode-2 dated topology
-    // stays refused: it no longer panics, but native vs TS still differs by ONE ULP in a derived branch
-    // length — a canary for an unported path, not a float floor — so it is refused by name rather than
-    // shipped approximately.
-    if sample_raser && time_tree {
-        die("--sample-raser × Mode-2 (--time-tree) dated-topology is deferred-by-name in the native engine: the obs-table crossing that used to panic here is fixed, but native vs TS still differs by one ULP in a derived branch length, so the pair is withheld rather than shipped approximately. RASER × reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach + align + branch-length + ν/α slides IS supported; drop --time-tree to run them.".into());
-    }
+    // T2.6 / B3: RASER (global ν/α) × EVERY topology mover (Mode-1 reattachMtm / pruneGraft / nni /
+    // nniAlign / SPRA / slideNode / slideNodeAlign / batchReattach AND Mode-2 dated topology) is wired.
+    // The realign proposal peels the base-A `scorer_table` — the DUAL of the m·A weight table — plus the
+    // Class-E RASER owner-prior fold.  NOTHING is refused for this owner any more:
+    //   * `batchReattach` was lifted in B3 step 2 (both of B2-a's panics were ONE obs-table crossing at the
+    //     two call sites Cluster D's newtype did not reach; a `ProposalSpace` made it a compile error);
+    //   * Mode-2 dated topology is lifted in B3 step 5.  Its blocker was a one-ULP derived-branch-length
+    //     difference recorded as RASER's, which it is NOT — it reproduces on a PLAIN `--time-tree` chain
+    //     with no owner (`time_valid_slide_move`'s accept arm re-derived every branch length from
+    //     (times, rates), which TS does not do).  Fixed in the engine; see that arm.
     // CO-5 S37 --adapt-weights: build the §X4c adapt_json (AdaptCfg).  Emit the RAW m_i + per-move
     // C_class separately (NOT the pre-multiplied effective weight — the L6 non-associativity landmine:
     // reweighting effective weights within a class ULP-desyncs selection).  Emit ONLY the ACTIVE
