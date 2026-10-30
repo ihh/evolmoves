@@ -5314,60 +5314,115 @@ mod factor_source_guards {
     //!
     //! A SOURCE-TEXT test on purpose: it is the only form that catches a NEW arm written the old way,
     //! which is exactly how the six drifted in.
+    //!
+    //! ★ 2026-10-29 — the guard scans BOTH producers of `engine_likelihood` move sites.  As first
+    //! written it scanned `state.rs` only, yet the SAME class had also bitten `align/moves.rs` (the
+    //! trailing-`None` trait argument in the cat + branch-site realign folds), so the file that
+    //! actually drifted was outside the guard.  A guard that covers one of two producers is a guard
+    //! a new arm can be written around.  The four remaining literal `None` trait arguments in
+    //! `align/moves.rs` are SOUND and are opted out BY ENCLOSING FUNCTION NAME in
+    //! `TRAIT_NONE_ALLOWED_FNS` below (an allow-list, not a pattern: a NEW arm written the old way is
+    //! in a NEW function and therefore still fails).
 
-    /// `state.rs` up to (not including) this guard module, so the module's own prose/code is not scanned.
-    fn scanned_source() -> &'static str {
-        const SRC: &str = include_str!("state.rs");
+    /// A scanned source file, as `(label, text)`.  `state.rs` is truncated at this guard module so the
+    /// module's own prose/code is not scanned; `align/moves.rs` has no such module and is scanned whole.
+    fn scanned_sources() -> Vec<(&'static str, &'static str)> {
+        const STATE: &str = include_str!("state.rs");
+        const MOVES: &str = include_str!("align/moves.rs");
         let marker = "mod factor_source_guards {";
-        &SRC[..SRC.find(marker).expect("the guard module marks the end of the scanned region")]
+        let state = &STATE[..STATE.find(marker).expect("the guard module marks the end of the scanned region")];
+        vec![("state.rs", state), ("align/moves.rs", MOVES)]
     }
 
-    /// The argument text of every `engine_likelihood(...)` call: the call line plus, when the call is
-    /// wrapped, the following lines up to its closing `);`.
-    fn engine_likelihood_calls() -> Vec<(usize, String)> {
-        let src = scanned_source();
-        let lines: Vec<&str> = src.lines().collect();
+    /// Enclosing functions permitted to pass a literal `None` TRAIT argument.  Both are the DECOUPLED
+    /// BASE evaluation inside an owner realign fold, whose owner carries its OWN target
+    /// (`mixdom_forward_logz_ordered` / `summed_out_ell`) with no additive trait term — so
+    /// `OwnerCaps::composes_with_trait = false` REFUSES `--trait-ctmc` for that owner by name and there
+    /// is no reachable configuration in which a trait factor belongs at these sites.  Contrast the cat /
+    /// branch-site folds, whose owners DO compose with trait and which were the actual drift.
+    const TRAIT_NONE_ALLOWED_FNS: &[&str] = &["mixdom_realign_fold", "summed_out_realign_fold"];
+
+    /// One `engine_likelihood(...)` call site: `(file, line, argument text, enclosing fn name)`.
+    struct Call {
+        file: &'static str,
+        line: usize,
+        text: String,
+        in_fn: String,
+    }
+
+    impl Call {
+        fn site(&self) -> String {
+            format!("{}:{} (fn {}): {}", self.file, self.line, self.in_fn, self.text.trim())
+        }
+    }
+
+    /// Every `engine_likelihood(...)` call in every scanned source: the call line plus, when the call is
+    /// wrapped, the following lines up to its closing `);`, tagged with its enclosing function.
+    fn engine_likelihood_calls() -> Vec<Call> {
         let mut out = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
-            if !line.contains("engine_likelihood(") {
-                continue;
-            }
-            let mut text = line.to_string();
-            if !line.contains(");") {
-                for extra in lines.iter().skip(i + 1).take(8) {
-                    text.push(' ');
-                    text.push_str(extra.trim());
-                    if extra.contains(");") {
-                        break;
+        for (file, src) in scanned_sources() {
+            let lines: Vec<&str> = src.lines().collect();
+            let mut in_fn = String::from("<file scope>");
+            for (i, line) in lines.iter().enumerate() {
+                // Track the enclosing function: every item in these files declares at column 0.
+                if let Some(rest) = line
+                    .strip_prefix("pub(crate) fn ")
+                    .or_else(|| line.strip_prefix("pub fn "))
+                    .or_else(|| line.strip_prefix("fn "))
+                {
+                    in_fn = rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string();
+                }
+                if !line.contains("engine_likelihood(") {
+                    continue;
+                }
+                let mut text = line.to_string();
+                if !line.contains(");") {
+                    for extra in lines.iter().skip(i + 1).take(8) {
+                        text.push(' ');
+                        text.push_str(extra.trim());
+                        if extra.contains(");") {
+                            break;
+                        }
                     }
                 }
+                out.push(Call { file, line: i + 1, text, in_fn: in_fn.clone() });
             }
-            out.push((i + 1, text));
         }
         out
     }
 
     #[test]
     fn engine_likelihood_calls_are_found() {
-        // A tripwire on the scanner itself: if the dispatcher is restructured so no call matches, the
-        // two guards below would pass VACUOUSLY.
-        assert!(engine_likelihood_calls().len() > 20, "the engine_likelihood scanner found too few calls");
+        // A tripwire on the scanner itself: if either producer is restructured so no call matches, the
+        // guards below would pass VACUOUSLY for that file.  Per-file, so neither can go dark alone.
+        for (file, min) in [("state.rs", 20usize), ("align/moves.rs", 8usize)] {
+            let n = engine_likelihood_calls().iter().filter(|c| c.file == file).count();
+            assert!(n >= min, "the engine_likelihood scanner found only {n} calls in {file} (expected >= {min})");
+        }
+        // And the enclosing-fn tracker must actually resolve names, or the allow-list silently matches
+        // nothing and every `None` site would be reported (or, if inverted, permitted).
+        assert!(
+            engine_likelihood_calls().iter().any(|c| c.in_fn == "mixdom_realign_fold"),
+            "the enclosing-fn tracker failed to resolve a known call site"
+        );
     }
 
     /// Every `engine_likelihood(` call reads its INDEL factor from the resident value.
     #[test]
     fn engine_likelihood_sites_read_the_resident_indel_factor() {
         let bad: Vec<String> = engine_likelihood_calls()
-            .into_iter()
+            .iter()
             // Permitted spellings of the indel argument.  `init_indel` is `EngineState::new`'s own
-            // resident-derived local — the construction site the accessor was extracted from.
-            .filter(|(_, t)| {
-                !(t.contains("&indel_factor")
-                    || t.contains("&new_indel")
-                    || t.contains("&self.indel_factor()")
-                    || t.contains("&init_indel"))
+            // resident-derived local — the construction site the accessor was extracted from; in
+            // `align/moves.rs` it is the `indel_factor` parameter threaded down from `run_move`.
+            .filter(|c| {
+                !(c.text.contains("&indel_factor")
+                    || c.text.contains("indel_factor,")
+                    || c.text.contains("&new_indel")
+                    || c.text.contains("&self.indel_factor()")
+                    || c.text.contains("&init_indel"))
             })
-            .map(|(n, t)| format!("state.rs:{n}: {}", t.trim()))
+            .map(Call::site)
             .collect();
         assert!(
             bad.is_empty(),
@@ -5382,15 +5437,21 @@ mod factor_source_guards {
     #[test]
     fn engine_likelihood_sites_read_the_resident_trait_factor() {
         let bad: Vec<String> = engine_likelihood_calls()
-            .into_iter()
-            .filter(|(_, t)| {
-                !(t.contains("trait_model.as_ref()") || t.contains("Some(tm)") || t.contains("trait_ref"))
+            .iter()
+            .filter(|c| {
+                !(c.text.contains("trait_model.as_ref()")
+                    || c.text.contains("Some(tm)")
+                    || c.text.contains("trait_ref")
+                    || TRAIT_NONE_ALLOWED_FNS.contains(&c.in_fn.as_str()))
             })
-            .map(|(n, t)| format!("state.rs:{n}: {}", t.trim()))
+            .map(Call::site)
             .collect();
         assert!(
             bad.is_empty(),
-            "an engine_likelihood call passes a literal trait factor instead of the resident one:\n{}",
+            "an engine_likelihood call passes a literal trait factor instead of the resident one \
+             (thread `ctx.trait_ref` / the `trait_ref` parameter; if the site is genuinely trait-free \
+             because its owner REFUSES --trait-ctmc by name, add its fn to TRAIT_NONE_ALLOWED_FNS with \
+             that reason):\n{}",
             bad.join("\n")
         );
     }
@@ -5399,7 +5460,10 @@ mod factor_source_guards {
     /// literal in exactly ONE place (the `run_move` local); every consumer reads that local.
     #[test]
     fn the_indel_factor_literal_survives_only_at_its_construction_site() {
-        let n = scanned_source().matches("IndelFactor::Rates { lambda: *lambda").count();
+        let n: usize = scanned_sources()
+            .iter()
+            .map(|(_, src)| src.matches("IndelFactor::Rates { lambda: *lambda").count())
+            .sum();
         assert_eq!(n, 1, "the `run_move` resident `indel_factor` must be assembled exactly once");
     }
 }
