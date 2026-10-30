@@ -338,7 +338,9 @@ pub(crate) fn build_treeless_bionj_parsed(
         seed,
     };
     let out = initial_alignment_pipeline(&input);
-    evolmoves::io::ParsedTreeMsa { history: out.history, node_names: out.names }
+    // The warm-start pipeline decodes residues itself (canonical indices only — a degenerate code is
+    // collapsed to a representative base for the BioNJ guide), so no extended obs-table is needed.
+    evolmoves::io::ParsedTreeMsa { history: out.history, node_names: out.names, uses_extended: false }
 }
 
 /// The seed extracted from a C-mixture profile model file (LG+C-style, e.g. lg-c10.json) for the native

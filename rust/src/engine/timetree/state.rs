@@ -487,7 +487,7 @@ pub(crate) fn collect_subtree_nodes(node: Node, dir: &Directed, out: &mut FxHash
 }
 
 /// Port of `isMonophyletic(S, T, root)`: the MRCA's leaf-descendant set equals `taxa` exactly.
-pub(crate) fn is_monophyletic_clade(taxa: &[Node], dir: &Directed, tree: &Tree) -> bool {
+pub fn is_monophyletic_clade(taxa: &[Node], dir: &Directed, tree: &Tree) -> bool {
     if taxa.is_empty() {
         return true;
     }

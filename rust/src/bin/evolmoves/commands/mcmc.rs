@@ -11,6 +11,11 @@ pub(crate) fn run(cmd: Cmd) {
         input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
         seed, model, final_target, alphabet_spec, quiet, target_ess, ess_metric, diagnostic_interval,
         families, family_workers, shared_tree, auto, chains, asdsf, subst_model, nn_log_trajectories,
+        strict_input, max_seconds, ledger_tier, manifest, diagnostics_json, trace_dashboard,
+        shared_topology_moves, shared_topology_beta, shared_topology_mtm, allow_ts_fallback,
+        rung_concurrency, adapt_ladder, s_coup, ladder_coup, leaf_annotations, tabulate_time_grid,
+        trait_kind,
+        dyn_sample_dynfield, dyn_dynfield_classes, dyn_dynfield_fields, dyn_dynfield_rho_chain, dyn_dynfield_alphaz, dyn_dynfield_arch_conc, dyn_weight_dynfield_reassign, dyn_dynfield_reassign_subsample, dyn_weight_dynfield_siteclass, dyn_dynfield_siteclass_subsample, dyn_weight_dynfield_piclass, dyn_weight_dynfield_pifield, dyn_weight_dynfield_rho, dyn_weight_dynfield_rhochain, dyn_dynfield_field_rate_bins, dyn_dynfield_field_rate_alpha, dyn_dynfield_field_rate_pinv, dyn_weight_dynfield_field_rate, dyn_dynfield_site_rate_bins, dyn_dynfield_site_rate_alpha, dyn_dynfield_site_rate_pinv, dyn_weight_dynfield_site_rate, dyn_weight_dynfield_split_merge, dyn_dynfield_split_merge_row_temper, dyn_dynfield_split_merge_target, dyn_dynfield_split_merge_select_beta,
         trace, thinning, burn_in,
         checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories, samples, auto_burn_in,
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
@@ -123,6 +128,87 @@ pub(crate) fn run(cmd: Cmd) {
     if nn_log_trajectories.is_some() {
         die("--nn-log-trajectories (the per-move attachment-selection JSONL sink) is not ported — deferred-by-name. It is a pure sink in TS, so a native run without it samples the identical chain; use the TypeScript CLI to collect the trajectories.".to_string());
     }
+    // ★ 2026-10-28 sweep — five more TS `mcmc` flags were UNDEFINED here, so a copied TS command line
+    // died with clap's `unexpected argument` (exit 2, and `--max-seconds` helpfully suggested
+    // `--masco`) instead of NAMING the gap.  Same class the CO closeout already fixed by name for the
+    // eight flags above; CLAUDE.md's "the mcmc FLAG SURFACE now covers every TS flag" was stale.
+    if max_seconds.is_some() {
+        die("--max-seconds (wall-clock budget stop) is not ported — deferred-by-name. The native binary stops on -n iterations, --target-ess, or --auto-burn-in.".to_string());
+    }
+    if ledger_tier.is_some() {
+        die("--ledger-tier (the declared reproducibility tier recorded for the ledger) is not ported — deferred-by-name. The native binary selects its tier with --reproducible (the bit-identical audit tier) vs the fast default.".to_string());
+    }
+    if manifest.is_some() {
+        die("--manifest (write the run manifest JSON) is not ported for `mcmc` — deferred-by-name (the TS-exact manifestDigest is a named deferral). Use the TypeScript CLI, or `evolmoves import` for a manifest you can `launch`.".to_string());
+    }
+    if diagnostics_json.is_some() {
+        die("--diagnostics-json (write the convergence-diagnostics JSON) is not ported — deferred-by-name. The native binary prints no diagnostics block; use --trace and `evolmoves trace-diag`.".to_string());
+    }
+    if trace_dashboard.is_some() {
+        die("--trace-dashboard (write the standalone HTML trace dashboard) is not ported — deferred-by-name. Use --trace and render the dashboard with the TypeScript CLI.".to_string());
+    }
+    // ★ 2026-10-28 sweep, continued — a FULL diff of the TS `mcmc` option spec against the native clap
+    // set (366 vs 352 long flags) found ELEVEN more undefined flags beyond the five above, i.e. the
+    // "covers every TS flag" claim was stale by SIXTEEN, not five.  Each is now defined + refused BY NAME
+    // so a copied TS command line names the gap instead of dying as clap's "unexpected argument" (exit 2).
+    // (The remaining 26 undefined TS flags are the `--sample-dynfield` / `--dynfield-*` /
+    // `--weight-dynfield-*` family, OMITTED FROM THE PORT BY STANDING DIRECTIVE — see the dynfield refusal
+    // below, which names the whole family in one place.)
+    if shared_topology_moves.is_some() || shared_topology_beta.is_some() || shared_topology_mtm.is_some() {
+        die("--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the MULTI-FAMILY shared-tree topology sampler, which the native binary does not support (it is single-family, like --families) — deferred-by-name.".to_string());
+    }
+    if allow_ts_fallback {
+        die("--allow-ts-fallback permits the TypeScript kernel fallback when the WASM kernel fails to load; the native binary HAS no TypeScript tier, so the flag has no meaning here — refused rather than silently ignored. Drop it.".to_string());
+    }
+    if rung_concurrency.is_some() {
+        die("--rung-concurrency runs replica rungs in PARALLEL worker threads; the native --replica driver is the SERIAL rung path (--rung-concurrency 1) only — deferred-by-name.".to_string());
+    }
+    if adapt_ladder {
+        die("--adapt-ladder (adapt the replica temperature ladder during the run) is not ported — deferred-by-name. Pass an explicit ladder via --hot-temp / --rungs.".to_string());
+    }
+    if s_coup.is_some() || ladder_coup.is_some() {
+        die("--s-coup / --ladder-coup configure the replica COUPLING tempering axis (T_coup), which the native --replica driver does not temper — deferred-by-name.".to_string());
+    }
+    if leaf_annotations.is_some() {
+        die("--leaf-annotations (per-leaf annotation sidecars, `feature=file`) is not ported — deferred-by-name. The native structured tree priors + trait CTMC take their own sidecars (--masco-deme-data / --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --dates).".to_string());
+    }
+    if tabulate_time_grid.is_some() {
+        die("--tabulate-time-grid (the tabulated-transition time grid) is not ported — deferred-by-name.".to_string());
+    }
+    // The cap>2 dynfield family: ONE named refusal for all 26 flags (see `args.rs`).  Declared-and-refused
+    // rather than undefined so the user is told it is a DIRECTIVE omission, not a missing port.
+    if dyn_sample_dynfield
+        || dyn_dynfield_classes.is_some()
+        || dyn_dynfield_fields.is_some()
+        || dyn_dynfield_rho_chain.is_some()
+        || dyn_dynfield_alphaz.is_some()
+        || dyn_dynfield_arch_conc.is_some()
+        || dyn_weight_dynfield_reassign.is_some()
+        || dyn_dynfield_reassign_subsample.is_some()
+        || dyn_weight_dynfield_siteclass.is_some()
+        || dyn_dynfield_siteclass_subsample.is_some()
+        || dyn_weight_dynfield_piclass.is_some()
+        || dyn_weight_dynfield_pifield.is_some()
+        || dyn_weight_dynfield_rho.is_some()
+        || dyn_weight_dynfield_rhochain.is_some()
+        || dyn_dynfield_field_rate_bins.is_some()
+        || dyn_dynfield_field_rate_alpha.is_some()
+        || dyn_dynfield_field_rate_pinv.is_some()
+        || dyn_weight_dynfield_field_rate.is_some()
+        || dyn_dynfield_site_rate_bins.is_some()
+        || dyn_dynfield_site_rate_alpha.is_some()
+        || dyn_dynfield_site_rate_pinv.is_some()
+        || dyn_weight_dynfield_site_rate.is_some()
+        || dyn_weight_dynfield_split_merge.is_some()
+        || dyn_dynfield_split_merge_row_temper.is_some()
+        || dyn_dynfield_split_merge_target
+        || dyn_dynfield_split_merge_select_beta.is_some()
+    {
+        die("the cap>2 TKF-DP dynamic latent field (--sample-dynfield and its --dynfield-* / --weight-dynfield-* companions) is deliberately NOT part of the native port — it is an intentional omission, not a missing feature. Use the TypeScript CLI for dynfield; --sample-tkfdp (the cap-2 Potts column clustering) IS ported.".to_string());
+    }
+    if trait_kind != "phylogeography.deme" {
+        die(format!("--trait-kind {trait_kind}: the native binary reads the trait under the DEFAULT leaf-annotation kind 'phylogeography.deme' only; a custom kind is deferred-by-name (refused rather than silently ignored)."));
+    }
     // S40 --weights: load calibrated cross-class shares from a `calibrate-weights --emit-weights` JSON
     // ({"classWeights":{topology,alignment,branchLength,param}}), then resolve each class share as
     // EXPLICIT flag > file > default (TS cli/evolmoves.ts:640-657 — file fills only shares you did NOT
@@ -214,6 +300,13 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // B1: tree-TOLERANT parse — a Stockholm with NO `#=GF NH` tree line is a TREE-LESS input (the
     // native `mcmc` BioNJ-warm-starts a tree from the aligned rows, port of TS historyFromTreelessInput).
     let (newick_opt, rows) = evolmoves::io::parse_stockholm_min_opt(&text).unwrap_or_else(|e| die(e));
+    // TS `--strict-input`: reject an unknown input character instead of decoding it leniently to the
+    // full wildcard (`build-run.ts tolerantInput(alphabet, strictInput, …)`).
+    let tolerance = if strict_input {
+        evolmoves::iupac::InputTolerance::Strict
+    } else {
+        evolmoves::iupac::InputTolerance::Lenient
+    };
     // loadModel (TS build-run.ts): a dense model FILE carries its own indel rates (λ/μ/r) + a #163
     // unit-rate-rescaled Q; `model_indel` is Some for a dense single-char FILE or a C-mixture FILE
     // (both carry insrate/delrate/insextprob — read via read_model_indel_fields), None for a built-in
@@ -226,9 +319,33 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // it is INERT only when an owner that builds a real `CMixtureResident` from the file is active.  Refuse
     // every other config BY NAME before anything peels — this is the guard the silent zero-Q mis-score
     // (plain `-m lg-c10.json`, and `--gtr`'s panic) needed.
+    // ★ 2026-10-28 sweep — `-m` is OPTIONAL (it used to carry `default_value = "jc69"`), so "the user
+    // asked for jc69" is now distinguishable from "the user gave no model".  TS's precedence is
+    // `if (modelPath) loadModel(modelPath) else buildModellessParams(--alphabet ?? detectAlphabet(input))`,
+    // so with NO `-m` the native must auto-detect the alphabet from the input residues and take the
+    // MODELLESS path (built-in auto-picked matrix + modelless indel 0.01/0.011/0.5).  With `-m` given the
+    // pre-existing resolution (incl. the `--alphabet`-beats-a-built-in-NAME rule) is unchanged.
+    let modelless_spec: Option<String> = if model.is_none() {
+        Some(match &alphabet_spec {
+            Some(spec) => spec.clone(),
+            None => {
+                let d = evolmoves::io::detect_alphabet_spec(&text).to_string();
+                if !quiet {
+                    eprintln!("Auto-detected alphabet: {d}");
+                }
+                d
+            }
+        })
+    } else {
+        None
+    };
+    let model = model.unwrap_or_else(|| "jc69".to_string());
     require_profile_mixture_owner(&model, sample_cmixture || sample_tkfdp, "-m");
     let (alphabet, q, pi, model_indel) =
-        if alphabet_spec.is_some() && !std::path::Path::new(&model).is_file() {
+        if let Some(spec) = &modelless_spec {
+            let (a, q, pi, ind) = build_modelless_params(spec).unwrap_or_else(|e| die(e));
+            (a, q, pi, Some(ind))
+        } else if alphabet_spec.is_some() && !std::path::Path::new(&model).is_file() {
             let (a, q, pi, ind) = build_modelless_params(alphabet_spec.as_deref().unwrap()).unwrap_or_else(|e| die(e));
             (a, q, pi, Some(ind))
         } else {
@@ -246,7 +363,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             if electric_monk {
                 parse_tree_and_msa_fixed_gaps_as_missing(nwk, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
             } else {
-                parse_tree_and_msa(nwk, &rows, &alphabet, '-').unwrap_or_else(|e| die(e))
+                evolmoves::io::parse_tree_and_msa_tol(nwk, &rows, &alphabet, '-', tolerance).unwrap_or_else(|e| die(e))
             }
         }
         None => {
@@ -292,6 +409,71 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // p_inv ~ Beta(1,1), slide σ 0.5) — both drawn in a sampleInitial phase, in CLI registration
     // order (gamma BEFORE invariable).  Per-flag α-prior/σ/Beta overrides are a later N5 slice.
     let has_gamma = gamma >= 2;
+    // ★ 2026-10-28 sweep, Pattern 3 — the composition CENSUS now runs BEFORE any model-/alphabet-DERIVED
+    // seed or precondition.  It used to run ~130 lines further down, AFTER the `--gtr` exch/freq seed and
+    // the codon-alphabet checks, which produced two defects of the SAME ordering mistake:
+    //   * `--gtr --sample-cmixture` seeded GTR from the C-mixture loader's PLACEHOLDER ZERO Q and PANICKED
+    //     (exit 101, `block_gibbs.rs gtr_params_from_rate_matrix: non-positive exchangeability sum`) where
+    //     the correct named refusal — already implemented, and correct for ten other owner pairs — was
+    //     waiting below.  (The model-load guard cannot cover it: WITH the owner present the C-mixture model
+    //     IS legal, so execution legitimately proceeds past `require_profile_mixture_owner`.)
+    //   * `--sample-cmixture --sample-gy-omega` reported "requires a codon model" instead of TS's
+    //     "each own the substitution-felsenstein likelihood factor; choose one."
+    // The census reads ONLY flags, so hoisting it is behaviour-neutral for every config it already
+    // accepted, and turns both of those into the TS-identical refusal.
+    let mss_on = sample_mutsel_sites >= 1;
+    let branch_omega_on = branch_omega.is_some();
+    let bso_on = branch_site_omega.is_some();
+    let partition_on = partition.is_some();
+    // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
+    // (rust/src/cli/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
+    // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
+    // electric-monk×sample-indel) + findDeclaredOptsConflict (owner × --gamma/--invariable) —
+    // with BYTE-IDENTICAL message CONTENT (the Error:/evolmoves: prefix differs by tier).
+    // Replaces the earlier ad-hoc per-flag refusals (whose messages diverged from TS).  The
+    // full manifest-builder validateComposition (alphabet-mismatch / requiresGroup clock-needs-
+    // dated / requiresInput dates) is the launch/import path — DEFERRED-BY-NAME to that port.
+    {
+        use evolmoves::cli::validate_composition::ActiveComposition;
+        let mut c = ActiveComposition::default();
+        if gtr { c.sub_owners.push("--gtr"); }
+        if sample_cmixture { c.sub_owners.push("--sample-cmixture"); }
+        if sample_tkfdp { c.sub_owners.push("--sample-tkfdp"); }
+        if sample_gy_omega { c.sub_owners.push("--sample-gy-omega"); }
+        if sample_site_omega { c.sub_owners.push("--sample-site-omega"); }
+        if sample_raser { c.sub_owners.push("--sample-raser"); }
+        if sample_raser_persite { c.sub_owners.push("--sample-raser-persite"); }
+        if branch_omega_on { c.sub_owners.push("--branch-omega"); }
+        if bso_on { c.sub_owners.push("--branch-site-omega"); }
+        if sample_mutsel { c.sub_owners.push("--sample-mutsel"); }
+        if mss_on { c.sub_owners.push("--sample-mutsel-sites"); }
+        if partition_on { c.sub_owners.push("--partition"); }
+        if sample_cat { c.sub_owners.push("--sample-cat"); }
+        if mixdom { c.sub_owners.push("--mixdom"); }
+        if sample_mixdom { c.sub_owners.push("--sample-mixdom"); }
+        if mixdom { c.indel_owners.push("--mixdom"); }
+        if sample_mixdom { c.indel_owners.push("--sample-mixdom"); }
+        if electric_monk { c.indel_owners.push("--electric-monk"); }
+        if mixfrag.is_some() { c.indel_owners.push("--mixfrag"); }
+        if sample_mixfrag.is_some() { c.indel_owners.push("--sample-mixfrag"); }
+        if yule { c.tree_priors.push("--yule"); }
+        if birth_death { c.tree_priors.push("--birth-death"); }
+        if growth_coalescent_exp { c.tree_priors.push("--growth-coalescent-exp"); }
+        if growth_coalescent_logistic { c.tree_priors.push("--growth-coalescent-logistic"); }
+        if fbd { c.tree_priors.push("--fbd"); }
+        if bdsky { c.tree_priors.push("--bdsky"); }
+        if bdsir { c.tree_priors.push("--bdsir"); }
+        if phydyn { c.tree_priors.push("--phydyn"); }
+        if epiinf { c.tree_priors.push("--epiinf"); }
+        if bdmm { c.tree_priors.push("--bdmm"); }
+        if masco { c.tree_priors.push("--masco"); }
+        if seir_phydyn { c.tree_priors.push("--seir-phydyn"); }
+        c.gamma = has_gamma;
+        c.invariable = invariable;
+        c.electric_monk = electric_monk;
+        c.sample_indel = sample_indel;
+        c.check().unwrap_or_else(|e| die(e));
+    }
     // GTR (--gtr): seed exch/freq (fixed init, NO rng draw) from the -m model Q via
     // gtr_params_from_rate_matrix; the TS-default block-Gibbs config (freq_k=4, freq_s=80, a_pi=1,
     // exch_k=--gtr-block-size, a_rho=b_rho=1).  `--no-gtr-normalize` disables the unit-rate Q normalize.
@@ -355,10 +537,6 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     } else {
         None
     };
-    let mss_on = sample_mutsel_sites >= 1;
-    let branch_omega_on = branch_omega.is_some();
-    let bso_on = branch_site_omega.is_some();
-    let partition_on = partition.is_some();
     // T2.2 --final-target: PROPOSE with -m, ACCEPT against a swapped DENSE single-class substitution model
     // (TS makeSubstitutionSwapTarget — only the swap's .sub is used; the indel pair-HMM stays -m's).  The
     // engine sets the TARGET generator q/pi to the swap while the PROPOSAL scorer_q/scorer_pi stay -m (the
@@ -390,55 +568,6 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     } else {
         None
     };
-    // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
-    // (rust/src/cli/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
-    // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
-    // electric-monk×sample-indel) + findDeclaredOptsConflict (owner × --gamma/--invariable) —
-    // with BYTE-IDENTICAL message CONTENT (the Error:/evolmoves: prefix differs by tier).
-    // Replaces the earlier ad-hoc per-flag refusals (whose messages diverged from TS).  The
-    // full manifest-builder validateComposition (alphabet-mismatch / requiresGroup clock-needs-
-    // dated / requiresInput dates) is the launch/import path — DEFERRED-BY-NAME to that port.
-    {
-        use evolmoves::cli::validate_composition::ActiveComposition;
-        let mut c = ActiveComposition::default();
-        if gtr { c.sub_owners.push("--gtr"); }
-        if sample_cmixture { c.sub_owners.push("--sample-cmixture"); }
-        if sample_tkfdp { c.sub_owners.push("--sample-tkfdp"); }
-        if sample_gy_omega { c.sub_owners.push("--sample-gy-omega"); }
-        if sample_site_omega { c.sub_owners.push("--sample-site-omega"); }
-        if sample_raser { c.sub_owners.push("--sample-raser"); }
-        if sample_raser_persite { c.sub_owners.push("--sample-raser-persite"); }
-        if branch_omega_on { c.sub_owners.push("--branch-omega"); }
-        if bso_on { c.sub_owners.push("--branch-site-omega"); }
-        if sample_mutsel { c.sub_owners.push("--sample-mutsel"); }
-        if mss_on { c.sub_owners.push("--sample-mutsel-sites"); }
-        if partition_on { c.sub_owners.push("--partition"); }
-        if sample_cat { c.sub_owners.push("--sample-cat"); }
-        if mixdom { c.sub_owners.push("--mixdom"); }
-        if sample_mixdom { c.sub_owners.push("--sample-mixdom"); }
-        if mixdom { c.indel_owners.push("--mixdom"); }
-        if sample_mixdom { c.indel_owners.push("--sample-mixdom"); }
-        if electric_monk { c.indel_owners.push("--electric-monk"); }
-        if mixfrag.is_some() { c.indel_owners.push("--mixfrag"); }
-        if sample_mixfrag.is_some() { c.indel_owners.push("--sample-mixfrag"); }
-        if yule { c.tree_priors.push("--yule"); }
-        if birth_death { c.tree_priors.push("--birth-death"); }
-        if growth_coalescent_exp { c.tree_priors.push("--growth-coalescent-exp"); }
-        if growth_coalescent_logistic { c.tree_priors.push("--growth-coalescent-logistic"); }
-        if fbd { c.tree_priors.push("--fbd"); }
-        if bdsky { c.tree_priors.push("--bdsky"); }
-        if bdsir { c.tree_priors.push("--bdsir"); }
-        if phydyn { c.tree_priors.push("--phydyn"); }
-        if epiinf { c.tree_priors.push("--epiinf"); }
-        if bdmm { c.tree_priors.push("--bdmm"); }
-        if masco { c.tree_priors.push("--masco"); }
-        if seir_phydyn { c.tree_priors.push("--seir-phydyn"); }
-        c.gamma = has_gamma;
-        c.invariable = invariable;
-        c.electric_monk = electric_monk;
-        c.sample_indel = sample_indel;
-        c.check().unwrap_or_else(|e| die(e));
-    }
     // CO-5c --rate4site: a per-site evolutionary-rate readout (trace-averaged, DB-neutral) over the
     // thinned sampled-History trace.  Native scope = a PLAIN single-class dense Q (base model, incl.
     // --gtr / --sample-gy-omega / --sample-mutsel — all single dense): the engine's base q_row_major
@@ -510,14 +639,20 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if electric_monk && (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom) {
         die("--electric-monk gaps-as-missing composes with a single-class model, --gtr, and the folded rate mixture (--gamma / --invariable) in the native binary; the per-column & profile-mixture substitution owners need their own C·A wildcard expansion (deferred-by-name).".into());
     }
-    // +Γ AND +I TOGETHER (+I+Γ): the two folded mixtures each compose BYTE-IDENTICALLY with electric-monk
-    // (the C·A gaps-as-missing obs-table), but the COMBINED (K+1)-block (invariant + K gamma) missing-leaf
-    // peel has a residual native-vs-TS divergence — a knife-edge accept-flip (iters 1-3 byte-identical, a
-    // ULP flips an accept at ~iter 4).  Refused by-name until that canary is chased to 0.00e+0; --gamma OR
-    // --invariable alone each work.  (electric-monk is a fixed-alignment pure-Felsenstein profile.)
-    if electric_monk && has_gamma && invariable {
-        die("--electric-monk + BOTH --gamma and --invariable (+I+Γ) is deferred-by-name: +Γ and +I each compose byte-identically with electric-monk, but the combined +I+Γ C·A missing-leaf peel has a residual native-vs-TS divergence. Use --electric-monk with --gamma OR --invariable alone.".into());
-    }
+    // ★ 2026-10-28 sweep — `--electric-monk` + BOTH `--gamma` and `--invariable` (+I+Γ) was REFUSED here
+    // with a message asserting "+Γ and +I each compose byte-identically with electric-monk, but the
+    // combined +I+Γ C·A missing-leaf peel has a residual native-vs-TS divergence — a knife-edge
+    // accept-flip at ~iter 4".  The sweep showed BOTH halves of that claim were wrong, in the SAME
+    // direction: the single-axis neighbours were NOT byte-identical either (they diverged from TRACE
+    // iteration 5), and the cause was not the C·A peel at all — it was the hardcoded
+    // `IndelFactor::Rates` literal in the pInvSlide/alphaSlide term-op arms, which ignored electric
+    // monk's resident `ConstantZero` indel factor (see `EngineState::indel_factor`).  With that fixed,
+    // +I+Γ is MEASURED byte-identical to the TS CLI: `-o` equal over 150 iterations at seeds 42/7/99,
+    // with only the PRE-EXISTING, owner-INDEPENDENT 1-ULP `--invariable` trace-logL canary remaining
+    // (it reproduces on a plain `--invariable` chain with no owner, flips no accept, and leaves every
+    // state column identical).  So the refusal is LIFTED.  Lesson encoded by the gate that replaces it
+    // (`native-cli-combination-matrix.test.ts`): a deferral message that ASSERTS a measured parity fact
+    // must be gated by a test that fails when the fact stops holding.
     // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
     // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
     let raser_wire = if sample_raser {
@@ -1250,8 +1385,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             };
             let num = |s: &str| -> f64 { let t = s.trim(); if t.is_empty() { 0.0 } else { t.parse::<f64>().unwrap_or(f64::NAN) } };
             let mut monophyly: Vec<Vec<evolmoves::tree::Node>> = Vec::new();
+            // ★ 2026-10-28 sweep — the NAMED clades, for the start-of-run conformity check ported below
+            // (TS `firstNonConformingClade`, run-analysis.ts:1533).  The native had NO such check, so
+            // `--constraint A,C` on a tree where {A,C} is not monophyletic exited 0 and wrote a
+            // plausible-looking output from a run in which the unsatisfiable constraint rejected
+            // everything, while TS refuses up front.
+            let mut conform: Vec<(String, Vec<evolmoves::tree::Node>)> = Vec::new();
             if let Some(spec) = &constraint {
-                for grp in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) { monophyly.push(resolve(grp)); }
+                for grp in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    monophyly.push(resolve(grp));
+                    conform.push((grp.to_string(), resolve(grp)));
+                }
             }
             let mut cal_specs: Vec<serde_json::Value> = Vec::new();
             if let Some(spec) = &calibrate {
@@ -1294,6 +1438,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                         _ => die(format!("--calibrate '{one}': unknown family '{fam}' (lognormal|exponential|gamma|uniform|normal)")),
                     }
                     cal_specs.push(cw);
+                    conform.push((one.to_string(), taxa.clone())); // a calibration implies monophyly of its taxa
                     monophyly.push(taxa); // calibration binds the clade monophyletic (the candidate filter reads monophyly_clades)
                 }
             }
@@ -1356,6 +1501,22 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 v["tip_date_specs"] = serde_json::json!(tip_specs);
                 v["tip_date_window_scale"] = serde_json::json!(tip_date_window);
                 v["w_tip_date_slide"] = serde_json::json!(weight_tip_date);
+            }
+            // Start-of-run conformity (TS `firstNonConformingClade` + its refusal, verbatim message
+            // content): a constrained/calibrated clade that is NOT monophyletic in the STARTING tree makes
+            // the constraint unsatisfiable, so the chain would reject every topology proposal and emit a
+            // never-moved "result".  Checked under the DATED root (the Mode-2 root, read off the derived
+            // wire — NOT the max-id root, which can differ).
+            if !conform.is_empty() {
+                let root = v["root"].as_u64().unwrap_or(0) as evolmoves::tree::Node;
+                let tree: evolmoves::tree::Tree = parsed.history.edges.iter()
+                    .map(|e| evolmoves::tree::make_branch_key(e[0], e[1])).collect();
+                let dir = evolmoves::tree::directed_topology(&tree, root);
+                for (name, taxa) in &conform {
+                    if !evolmoves::engine::is_monophyletic_clade(taxa, &dir, &tree) {
+                        die(format!("the initial tree does not make constrained/calibrated clade '{name}' monophyletic; supply a conforming starting tree."));
+                    }
+                }
             }
             serde_json::to_string(&v).expect("re-serialize mode2_json")
         }
@@ -1755,6 +1916,11 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         ess_min_samples: 50, // TS runMCMC essMinSamples ?? 50 (run-analysis exposes no flag)
         // §A2 Electric-Monk gaps-as-missing ⇒ run_mcmc_native builds the IUPAC obs-table from `alphabet`.
         gaps_as_missing: electric_monk,
+        // ★ 2026-10-28 sweep — an IUPAC degenerate code (or a leniently-decoded unknown character) in the
+        // input now decodes to an EXTENDED-alphabet index (it used to drop the whole row ⇒ a silent
+        // zero-homology MSA), so the peel needs the matching CSR expansion table.  False for
+        // canonical-residue input ⇒ the legacy empty table ⇒ byte-identical.
+        extended_obs: parsed.uses_extended,
         alphabet: alphabet.clone(),
         // §I3 — set by the resume path below; None/0 ⇒ a fresh run (byte-identical).
         resume_rng_hex: None,
@@ -1806,7 +1972,44 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // rng stream, i.e. continued a DIFFERENT chain than the one checkpointed (and the run-identity
     // fingerprint below does not mention those flags either, so the mismatch was invisible).  Adding an
     // owner now forces an answer on its row; this site needs no edit.
+    // ★ 2026-10-28 sweep — the OWNER-CAPABILITY refusals the engine asserts on, MIRRORED here as a
+    // graceful `die()` (exit 1 with the row's own message) instead of an engine `panic!` (exit 101).
+    // DERIVED from `OWNER_CAPS` (the same table `EngineState::new` checks), so a `false` capability bit
+    // cannot exist without its CLI mirror.  Measured instance: `--sample-cmixture --time-tree
+    // --weight-timevalid-slide 5` exited 101 carrying an already-correctly-worded deferral.
+    if let Some(msg) = evolmoves::engine::owner_caps_refusal(&cfg) {
+        die(msg.to_string());
+    }
+    // ★ Likewise the §A5 trait composition: the two BOTH-FACTOR owners carry their own target, which has
+    // no additive trait term, so a `--trait-ctmc` chain there would silently drop the trait contribution
+    // from `cur_ll` and then have the trait term-ops clobber the owner target (MEASURED: `--sample-mixdom
+    // --trait-ctmc` ran a trace a CONSTANT 14.9491 nat above TS; `--summed-out-msa --trait-ctmc` ~100 nat).
+    if !cfg.trait_json.is_empty() {
+        if let Some(flag) = evolmoves::engine::trait_uncomposed_owner(&cfg) {
+            die(format!(
+                "--trait-ctmc composed with {flag} is deferred-by-name: that owner's likelihood target is not the additive logSub+logIndel+logTrait sum, so the trait factor cannot be folded into it (it would be silently dropped from the carried likelihood and then overwritten by the trait parameter moves). Run --trait-ctmc without a both-factor owner."
+            ));
+        }
+    }
     let uncarried_resume_owner = evolmoves::engine::resume_uncarried_owner(&cfg);
+    // ★ 2026-10-28 sweep — `--checkpoint/--resume × --adapt-weights` was UNFAITHFUL IN THE PERMISSIVE
+    // DIRECTION: the native exited 0 with EMPTY stderr where the TS CLI refuses BY NAME.  And the refusal
+    // is substantively RIGHT, not merely mirrored: `snapshot.rs Snapshot` has NO adapt field and
+    // `NativeRunConfig` has no `resume_adapt`, so a resumed `--adapt-weights` chain would restart from the
+    // TEMPLATE weights while the rng stream continues — i.e. not the chain that was checkpointed, exactly
+    // the failure mode TS names.  Message is TS's verbatim.
+    //
+    // ⛔ PLAN CORRECTION (2026-10-29): the sibling item "`--checkpoint × --time-tree` is unfaithful-permissive,
+    // mirror the TS refusal" is WRONG TO ACT ON.  The native Mode-2 checkpoint/resume is a SHIPPED,
+    // DELIBERATELY GATED capability — `ts/__tests__/native-cli-resume-mode2.test.ts` ("C1 (I3b slice)")
+    // proves straight == resume byte-identically for the constant coalescent AND the Yule prior, because
+    // `Snapshot.mode2` captures the WHOLE drifted `Mode2State` (ages + clock rates + root + sampled prior
+    // params).  Adding a refusal here would DELETE shipped, tested functionality to match a TS limitation —
+    // a silent scope reduction.  The faithful-direction question is "should TS lift ITS refusal?", not
+    // "should the native add one".  Recorded as a deliberate native SUPERSET.
+    if (checkpoint.is_some() || resume.is_some()) && adapt_weights {
+        die("--checkpoint / --resume is not compatible with --adapt-weights (move-weight adaptation is iteration-index-dependent, so a resumed run would not be bit-identical). This is a named deferred extension.".to_string());
+    }
     let is_resumable = cfg.mixfrag.is_none()
         && cfg.trait_json.is_empty() && !cfg.indel_off
         && !bdmm && !masco && !seir_phydyn
@@ -1867,9 +2070,31 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // params) into the EngineState::new-built Mode2State; run_mcmc_native then re-derives branch lengths
         // from the restored ages/rates + re-scores (the Inf config fields come from the fresh construction).
         cfg.resume_mode2 = snap.mode2.clone();
-        ParsedTreeMsa { history: snap.history, node_names: snap.node_names }
+        // A resumed History carries already-DECODED residue indices; `extended_obs` is set from the
+        // original parse above (cfg is built before this branch), so the obs-table is unchanged.
+        ParsedTreeMsa { history: snap.history, node_names: snap.node_names, uses_extended: parsed.uses_extended }
     } else {
         parsed
+    };
+    // ── OUTPUT RENDERING (TS `historyToStockholm(outputHistory, ext.alphabet)` + the
+    // `--electric-monk` `restoreFixedLeafRows` fix-up).  TS ALWAYS renders against the EXTENDED observed
+    // alphabet (base ++ IUPAC degenerate codes ++ wildcard), whose base prefix IS `alphabet` — so for
+    // canonical-residue input this is byte-identical, and for degenerate input a decoded `N`/`X` prints as
+    // `N`/`X` instead of the generic `*`.  Under gaps-as-missing every leaf row is then REPLACED by its
+    // original input row (a fixed gap is a wildcard OBSERVATION internally and would otherwise print as a
+    // residue, in the model alphabet's case).  ★ 2026-10-28 sweep: the native tier had neither half.
+    let out_alphabet: Vec<String> = evolmoves::iupac::extended_observed_alphabet(&alphabet).alphabet;
+    let fixed_leaf_rows: Option<rustc_hash::FxHashMap<String, String>> = if electric_monk {
+        Some(rows.iter().map(|(n, r)| (n.clone(), r.clone())).collect())
+    } else {
+        None
+    };
+    let render = |data: &evolmoves::engine::HistoryData, gf: &[(String, String)]| -> String {
+        let s = history_to_stockholm(data, &out_alphabet, &parsed.node_names, '-', '*', gf);
+        match &fixed_leaf_rows {
+            Some(m) => evolmoves::io::restore_fixed_leaf_rows(&s, m),
+            None => s,
+        }
     };
     // C2b: replica exchange (MC³) — intercept BEFORE the single-chain run.  Base-TKF92 v1 only;
     // the driver borrows `cfg` as the per-rung TEMPLATE (cloned per rung-block), so return early
@@ -1918,10 +2143,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // an explicit `'likelihood'`).  The single-chain CLI cfg this `cfg` was built as DOES set the A1
         // default likelihood β=0.1 — so for the replica rungs reset it to uniform to match TS.
         cfg.reattach_attach_beta = 0.0;
+        // ★ 2026-10-28 sweep — TS NORMALISES the swap interval up to the thinning stride (a block shorter
+        // than the stride records no samples), and prints a note; the native did neither, so a copied TS
+        // `--replica --swap-interval N --thinning M>N` command line ran a DIFFERENT chain while both tiers
+        // exited 0.  PROVEN by md5: TS(swap5) == TS(swap10) == native(swap10) ≠ native(swap5).  Reproduces
+        // with no owner ⇒ a flag-normalisation gap, not a tempering/carry defect.
+        let swap_interval = if swap_interval < thinning {
+            if !quiet {
+                eprintln!("Note: --swap-interval {swap_interval} < --thinning {thinning}; bumping swap interval to {thinning} (blocks shorter than the thinning stride record no samples).");
+            }
+            thinning
+        } else {
+            swap_interval
+        };
         let cold = run_replica_native(
             &parsed.history, &q, &pi, &cfg, rungs, hot_temp, swap_interval, indel_temper_fraction, iterations, seed,
         );
-        let sto = history_to_stockholm(&cold, &alphabet, &parsed.node_names, '-', '*', &[]);
+        let sto = render(&cold, &[]);
         fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
         return;
     }
@@ -1935,7 +2173,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         fs::write(th_path, hex).unwrap_or_else(|e| die(format!("write {th_path}: {e}")));
     }
     let final_data = out.final_history.to_history_data();
-    let sto = history_to_stockholm(&final_data, &alphabet, &parsed.node_names, '-', '*', &[]);
+    let sto = render(&final_data, &[]);
     fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
     // INC-O0d-3 --sample-histories: concatenate every thinned post-burn-in sampled History as
     // a multi-record Stockholm (one `//`-terminated block per draw).  record_trace was forced
@@ -1944,7 +2182,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let mut blob = String::new();
         for rec in &out.sampled_histories {
             let data = rec.to_history_data();
-            blob.push_str(&history_to_stockholm(&data, &alphabet, &parsed.node_names, '-', '*', &[]));
+            blob.push_str(&render(&data, &[]));
             if !blob.ends_with('\n') { blob.push('\n'); }
         }
         fs::write(sh_path, &blob).unwrap_or_else(|e| die(format!("write {sh_path}: {e}")));
@@ -1980,7 +2218,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let data = rec.to_history_data();
             let ll = out.log_likelihood_thinned.get(i).copied().unwrap_or(f64::NAN);
             let gf = [("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
-            blob.push_str(&history_to_stockholm(&data, &alphabet, &parsed.node_names, '-', '*', &gf));
+            blob.push_str(&render(&data, &gf));
             if !blob.ends_with('\n') { blob.push('\n'); }
         }
         fs::write(s_path, &blob).unwrap_or_else(|e| die(format!("write {s_path}: {e}")));

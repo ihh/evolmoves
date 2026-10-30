@@ -23,7 +23,6 @@ pub mod decimal_year;
 
 use crate::engine::{HistoryData, PairwiseData};
 use crate::io::newick::parse_newick;
-use crate::sequence::index_of_residue;
 use crate::tree::{degree, get_tree_nodes, parse_branch, Node, Tree};
 
 /// B6 (Ian 2026-10-17): reject a MULTIFURCATING tree (any node of degree > 3) cleanly — on BOTH
@@ -53,6 +52,13 @@ use rustc_hash::FxHashMap;
 pub struct ParsedTreeMsa {
     pub history: HistoryData,
     pub node_names: Vec<String>,
+    /// `true` iff at least one decoded leaf residue is an EXTENDED-alphabet index (`>= alphabet.len()`):
+    /// an IUPAC degenerate code (`N`/`R`/`X`/…), an unrecognised character decoded leniently to the
+    /// wildcard, or (in the gaps-as-missing parser) a gap.  The caller MUST then install the matching
+    /// `ObsTable::iupac(alphabet)` so the peel knows which base states each extended index lights — the
+    /// legacy identity broadcast would address a symbol it has no row for.  `false` ⇒ canonical residues
+    /// only ⇒ the legacy empty table is correct (and bit-identical).
+    pub uses_extended: bool,
 }
 
 /// Port of `parseTreeAndMSA` (single-char-alphabet base case).
@@ -105,15 +111,57 @@ fn tokenize_fixed_width(row: &str, tw: usize, gap_char: char) -> Result<Vec<Stri
     Ok(toks)
 }
 
-/// Whether a token is a GAP — port of TS `parseMSA`'s `isGap(c) = c === gapChar` (msa.ts:164, the
-/// no-`decodeChar` path): the token must EQUAL the single gap char.  So `-` ⇒ gap, but a codon `---` ⇒
-/// NOT a gap (a 3-char token ≠ `-`): like the `*`/`***` placeholder it is column-PRESENT but undecodable
-/// (`index_of_residue('---') = -1` drops the row from `seqs` while the column scan still counts it).  A
-/// full-gap codon column is thus a present-unobserved node, matching TS exactly (the default codon parser
-/// has no decodeChar, so real `-1` gaps need the IUPAC `decodeResidue` path — a later increment).
+/// Whether a token is a GAP: ALL of its chars are the gap char.  `-` ⇒ gap, and a CODON `---` ⇒ gap too.
+///
+/// ★ 2026-10-28 owner-composition sweep — this used to be `it.next() == Some(gap_char) &&
+/// it.next().is_none()`, i.e. single-char tokens ONLY, contradicting its own doc comment ("a token is a
+/// gap iff ALL its chars are the gap char (`---`)", still above [`tokenize_fixed_width`]).  A codon gap
+/// `"---"` therefore fell through to `index_of_residue`, returned −1, and DROPPED THE WHOLE ROW from
+/// `seqs` — so the native emitted disjoint per-leaf column blocks with ZERO homology while TS produced
+/// the correct MSA, BOTH TIERS EXIT 0.  A silent wrong answer for every codon owner on any gapped
+/// alignment, diverging at n=1 with identical branch lengths (so it is an INGEST defect, not a chain
+/// divergence).  [`tokenize_fixed_width`] already rejects a token that MIXES gap and non-gap chars, so
+/// "any gap char" and "all gap chars" coincide for every token that reaches here — the `all` spelling is
+/// the one that states the rule.
 fn is_gap_token(t: &str, gap_char: char) -> bool {
-    let mut it = t.chars();
-    it.next() == Some(gap_char) && it.next().is_none()
+    !t.is_empty() && t.chars().all(|c| c == gap_char)
+}
+
+/// Fixed-alignment output fix-up — port of `ts/evolbrew/build-run.ts restoreFixedLeafRows`: replace each
+/// LEAF row of a Stockholm record (one `name row` line per node, as written by
+/// [`crate::engine::history_to_stockholm`]) with that taxon's ORIGINAL input row.
+///
+/// Under gaps-as-missing ingest (`--electric-monk`) a fixed gap is stored as a WILDCARD observation,
+/// which the generic writer cannot tell apart from a genuine ambiguity code and prints as a residue
+/// (`X`/`N`/`*`).  The leaf alignment is immutable in this profile, so the input row IS the correct
+/// output.  Tree, internal-node rows and `#=` markup are untouched; a row whose width differs from the
+/// input (which the fixed profile never produces) is left as written.
+///
+/// ★ 2026-10-28 owner-composition sweep — the native tier had never picked this up (external-tester
+/// issue #40), so `--electric-monk` was a DIVERGENT cell: the `#=GF NH` tree line was byte-equal (the
+/// chain is bit-identical) but the leaf rows printed the restored gap as the wildcard and, with a
+/// lowercase model alphabet (`lg.json`), in the model's case rather than the input's.
+pub fn restore_fixed_leaf_rows(stk: &str, fixed_leaf_rows: &FxHashMap<String, String>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in stk.split('\n') {
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            out.push(line.to_string());
+            continue;
+        }
+        match line.find(' ') {
+            Some(sp) if sp > 0 => {
+                let name = &line[..sp];
+                match fixed_leaf_rows.get(name) {
+                    Some(input) if input.len() == line.len() - sp - 1 => {
+                        out.push(format!("{name} {input}"));
+                    }
+                    _ => out.push(line.to_string()),
+                }
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    out.join("\n")
 }
 
 /// §A2 Electric-Monk GAPS-AS-MISSING fixed-alignment parse — port of `ts/evolbrew/build-run.ts`
@@ -225,6 +273,10 @@ pub fn parse_tree_and_msa_fixed_gaps_as_missing(
     Ok(ParsedTreeMsa {
         history: HistoryData { edges, branch_length, seq_len, seqs, pairwise },
         node_names,
+        // Gaps-as-missing ALWAYS decodes through the extended alphabet (a gap becomes the wildcard
+        // index), so the caller must install `ObsTable::iupac` — which `run_mcmc_native` already does
+        // under `cfg.gaps_as_missing`.
+        uses_extended: true,
     })
 }
 
@@ -233,6 +285,19 @@ pub fn parse_tree_and_msa(
     rows: &[(String, String)],
     alphabet: &[String],
     gap_char: char,
+) -> Result<ParsedTreeMsa, String> {
+    parse_tree_and_msa_tol(newick, rows, alphabet, gap_char, crate::iupac::InputTolerance::Lenient)
+}
+
+/// [`parse_tree_and_msa`] with an explicit input tolerance — `Lenient` (the default on both tiers;
+/// unknown characters decode to the full wildcard) or `Strict` (TS `--strict-input`: a loud refusal
+/// naming the offending symbol).
+pub fn parse_tree_and_msa_tol(
+    newick: &str,
+    rows: &[(String, String)],
+    alphabet: &[String],
+    gap_char: char,
+    tolerance: crate::iupac::InputTolerance,
 ) -> Result<ParsedTreeMsa, String> {
     let parsed = parse_newick(newick);
     let tree = parsed.tree;
@@ -276,27 +341,36 @@ pub fn parse_tree_and_msa(
     }
     let aln_len = aln_len.unwrap_or(0);
 
-    // Ungapped sequences for VALID rows only (an unknown non-gap char drops the whole row, as TS
-    // does — the row then has no `seqs` entry but STILL participates in the column scan below).
-    // `seqs` kept in node_rows (input) order; the degree-1 filter is applied after assembly.
+    // Ungapped sequences, decoded against the EXTENDED observed alphabet (base symbols + the IUPAC
+    // degenerate codes + the full wildcard) exactly as TS does: `build-run.ts tolerantInput(alphabet,
+    // strictInput, false)` → `decodeResidue(..., mode, false)`.
+    //
+    // ★ 2026-10-28 owner-composition sweep — this used to be `index_of_residue(alphabet, t)` against the
+    // BASE alphabet, with a comment claiming "as TS does".  That premise was FALSE: a degenerate code
+    // returned −1 and DROPPED THE WHOLE ROW, so an input with a single `N` produced a degenerate
+    // zero-homology MSA and the native exited 0 with a wrong answer while TS decoded it to a multi-one-hot
+    // wildcard.  (The sibling parser `parse_tree_and_msa_fixed_gaps_as_missing` ~60 lines below had always
+    // done it correctly — this is the "one function did not adopt its already-correct sibling" pattern.)
+    // `Strict` restores a LOUD refusal naming the symbol (TS `--strict-input`); `Lenient` (the default on
+    // both tiers) maps an unrecognised character to the wildcard.  `uses_extended` tells the caller to
+    // install the matching CSR obs-table; canonical-residue input never sets it ⇒ byte-identical.
+    let ext = crate::iupac::extended_observed_alphabet(alphabet);
+    let mut uses_extended = false;
     let mut seqs_by_node: FxHashMap<Node, Vec<u32>> = FxHashMap::default();
     for (node, toks) in &row_tokens {
         let mut ungapped: Vec<u32> = Vec::new();
-        let mut ok = true;
         for t in toks {
             if is_gap_token(t, gap_char) {
                 continue;
             }
-            let idx = index_of_residue(alphabet, t);
-            if idx < 0 {
-                ok = false;
-                break;
+            let idx = crate::iupac::decode_residue(t, &ext, tolerance, false)?;
+            debug_assert!(idx >= 0, "decode_residue returned a gap for a non-gap token");
+            if idx as usize >= alphabet.len() {
+                uses_extended = true;
             }
             ungapped.push(idx as u32);
         }
-        if ok {
-            seqs_by_node.insert(*node, ungapped);
-        }
+        seqs_by_node.insert(*node, ungapped);
     }
 
     // Build MSA columns: for each column, every node whose char is a NON-gap residue is present at
@@ -388,6 +462,7 @@ pub fn parse_tree_and_msa(
     Ok(ParsedTreeMsa {
         history: HistoryData { edges, branch_length, seq_len, seqs, pairwise },
         node_names,
+        uses_extended,
     })
 }
 
@@ -530,4 +605,90 @@ pub fn load_model_dense_json(text: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f
         mu = lambda * 1.1;
     }
     Ok((alphabet, q, pi, lambda, mu, r))
+}
+
+/// The detected single-character sequence kind — port of `ts/alphabet-detect.ts DetectedSeqKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectedSeqKind {
+    Dna,
+    Rna,
+    Protein,
+}
+
+impl DetectedSeqKind {
+    /// The `--alphabet` spec string this kind resolves to.
+    pub fn spec(self) -> &'static str {
+        match self {
+            DetectedSeqKind::Dna => "dna",
+            DetectedSeqKind::Rna => "rna",
+            DetectedSeqKind::Protein => "protein",
+        }
+    }
+}
+
+/// Minimum fraction of residue letters that must be `A/C/G/T/U/N` for the data to be nucleotide.
+pub const NUCLEOTIDE_CORE_FRACTION: f64 = 0.75;
+
+/// The ONE shared nucleotide-vs-protein auto-detector — port of `ts/alphabet-detect.ts
+/// classifyResidues`.  Count the residue LETTERS (case-insensitive; gaps and any non-letter character
+/// are skipped).  The data is NUCLEOTIDE iff (1) every letter is `ACGTU` or an IUPAC nucleotide
+/// ambiguity code (`RYSWKMBDHV`), AND (2) at least [`NUCLEOTIDE_CORE_FRACTION`] of the letters are
+/// `ACGTUN`.  Condition (2) guards against short protein fragments made only of letters that happen to
+/// be nucleotide codes (e.g. `MKVHDSW`).  `U` without `T` ⇒ RNA.  Anything else is protein.  No residue
+/// letters at all ⇒ `None` (the caller keeps its own fallback).
+pub fn classify_residues<'a, I: IntoIterator<Item = &'a str>>(rows: I) -> Option<DetectedSeqKind> {
+    const CORE: [char; 6] = ['A', 'C', 'G', 'T', 'U', 'N'];
+    const AMBIG: [char; 10] = ['R', 'Y', 'S', 'W', 'K', 'M', 'B', 'D', 'H', 'V'];
+    let (mut total, mut core) = (0usize, 0usize);
+    let (mut all_nuc, mut has_t, mut has_u) = (true, false, false);
+    for row in rows {
+        for ch in row.chars() {
+            let c = ch.to_ascii_uppercase();
+            if !c.is_ascii_uppercase() {
+                continue;
+            }
+            total += 1;
+            if CORE.contains(&c) {
+                core += 1;
+                if c == 'T' {
+                    has_t = true;
+                } else if c == 'U' {
+                    has_u = true;
+                }
+            } else if !AMBIG.contains(&c) {
+                all_nuc = false;
+            }
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    if all_nuc && (core as f64) / (total as f64) >= NUCLEOTIDE_CORE_FRACTION {
+        return Some(if has_u && !has_t { DetectedSeqKind::Rna } else { DetectedSeqKind::Dna });
+    }
+    Some(DetectedSeqKind::Protein)
+}
+
+/// Guess a single-character alphabet spec (`dna` | `rna` | `protein`) from a Stockholm alignment's
+/// residues, for the no-`-m`, no-`--alphabet` case — port of `ts/evolbrew/build-run.ts detectAlphabet`
+/// (Stockholm branch; the native `mcmc` reads Stockholm only).  Header (`#`), terminator (`//`) and
+/// blank lines are skipped; a `name   SEQ` line contributes its SEQ field.  An alignment with no residue
+/// letters defaults to `dna`.  (A codon/token alphabet cannot be told from DNA by residue set, so it
+/// needs an explicit `--alphabet`.)
+pub fn detect_alphabet_spec(stk: &str) -> &'static str {
+    let mut rows: Vec<&str> = Vec::new();
+    for raw in stk.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        // `^\S+\s+(.+)$` — the first whitespace run splits name from the aligned row.
+        if let Some(sp) = line.find(char::is_whitespace) {
+            let rest = line[sp..].trim_start();
+            if !rest.is_empty() {
+                rows.push(rest);
+            }
+        }
+    }
+    classify_residues(rows.iter().copied()).unwrap_or(DetectedSeqKind::Dna).spec()
 }

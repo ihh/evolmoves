@@ -121,6 +121,7 @@ pub fn run_mcmc_minimal(
         thinning: 1,
         burn_in: 0,
         gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
+        extended_obs: false,    // legacy wrapper: canonical residues only ⇒ the legacy empty obs-table
         alphabet: Vec::new(),
         resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
         resume_iter: 0,
@@ -413,6 +414,14 @@ pub struct NativeRunConfig {
     // Default false ⇒ empty ObsTable ⇒ byte-identical to the pre-EM native path.
     #[serde(default)]
     pub gaps_as_missing: bool,
+    /// The ingest decoded at least one EXTENDED-alphabet residue (an IUPAC degenerate code, or an
+    /// unrecognised character mapped leniently to the full wildcard) WITHOUT gaps-as-missing — so the peel
+    /// needs the same CSR `ObsTable` the gaps-as-missing path installs, to know which base states each
+    /// extended index lights.  Set by the caller from `ParsedTreeMsa::uses_extended`.  Default false ⇒
+    /// empty `ObsTable` ⇒ byte-identical for canonical-residue input (which is every pre-existing config:
+    /// the ingest used to DROP a row containing a degenerate code, so no such run produced a number).
+    #[serde(default)]
+    pub extended_obs: bool,
     // The BASE alphabet tokens (single-char DNA/protein or codon strings) — needed by `gaps_as_missing` to
     // build the IUPAC `obs_expansion_table_csr` (the full extended-alphabet expansion).  Empty by default
     // (only consulted when `gaps_as_missing`); so a non-EM native/wasm run is byte-identical.
@@ -598,7 +607,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     // and the obs-table can no longer address a space the peel is not in.  Byte-identical for every config
     // whose settled `peel_blocks()` equals the old flag expression (i.e. all of them: the flags are an exact
     // prediction once `p_inv` is drawn).
-    let obs_table = if cfg.gaps_as_missing { ObsTable::iupac(&cfg.alphabet) } else { ObsTable::legacy() };
+    let obs_table = if cfg.gaps_as_missing || cfg.extended_obs { ObsTable::iupac(&cfg.alphabet) } else { ObsTable::legacy() };
     let indel = if cfg.indel_prior_h > 0.0 {
         // `<= 0.0 ⇒ 1.0`: an unset indel_kappa_max (serde/Default 0.0, or a legacy wrapper) is the full
         // natural support U(0,1) ⇒ byte-identical; the native mcmc command sets the validated 0<k≤1 value.
@@ -1020,6 +1029,7 @@ pub fn run_mcmc_minimal_mix(
         thinning: 1,
         burn_in: 0,
         gaps_as_missing: false, // §A2 — legacy wrapper: ordinary gaps-absent parse (byte-neutral)
+        extended_obs: false,    // legacy wrapper: canonical residues only ⇒ the legacy empty obs-table
         alphabet: Vec::new(),
         resume_rng_hex: None, // §I3 — legacy wrapper: fresh run (no resume)
         resume_iter: 0,

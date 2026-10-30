@@ -120,12 +120,18 @@ pub(crate) enum Cmd {
         /// is a post-run slice.  Port of TS `--auto-burn-in` (cut over result.logLikelihoodThinned).
         #[arg(long = "auto-burn-in", default_value_t = false)]
         auto_burn_in: bool,
-        /// Substitution model: jc69 (DNA, default) | lg | wag | jtt | dayhoff (protein) | a dense model .json
-        /// FILE.  A built-in NAME uses the native convenience indel defaults (0.05/0.06/0.4); a dense FILE
+        /// Substitution model: jc69 | lg | wag | jtt | dayhoff (protein) | a dense model .json FILE.
+        /// A built-in NAME uses the native convenience indel defaults (0.05/0.06/0.4); a dense FILE
         /// carries its own λ/μ/r.  If `--alphabet` is given AND `-m` is not a FILE, the MODELLESS path wins
         /// (built-in auto-picked matrix + modelless indel 0.01/0.011/0.5), matching the TS CLI.
-        #[arg(short = 'm', long, default_value = "jc69")]
-        model: String,
+        ///
+        /// OMITTED ⇒ the MODELLESS path with the alphabet AUTO-DETECTED from the input residues
+        /// (`--alphabet` overrides the detection).  ★ This used to carry `default_value = "jc69"`, so a
+        /// copied TS command line with no `-m` silently ran JC69 + the native indel defaults while the TS
+        /// CLI auto-detected the alphabet and ran its modelless HKY85(κ=2) + 0.01/0.011/0.5 — a SILENT
+        /// WRONG ANSWER diverging at the INITIAL likelihood (n=1), found by the 2026-10-28 sweep.
+        #[arg(short = 'm', long)]
+        model: Option<String>,
         /// Final target (#145B): PROPOSE moves with `-m` (cheap), but ACCEPT against a DIFFERENT substitution
         /// model held constant — a dense single-class model .json FILE whose alphabet must match `-m`.  Only
         /// the swap model's substitution matrix is used; the indel pair-HMM stays `-m`'s.  Lets a cheap-proposal
@@ -180,6 +186,121 @@ pub(crate) enum Cmd {
         /// this binary; it is a pure sink, so a run without it samples the identical chain.
         #[arg(long = "nn-log-trajectories", value_name = "FILE")]
         nn_log_trajectories: Option<String>,
+        /// Reject sequences containing unknown characters instead of decoding them as wildcards.
+        /// Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to multi-one-hot
+        /// wildcards, and map any unrecognized character to a full wildcard.  (TS `--strict-input`.)
+        #[arg(long = "strict-input", default_value_t = false)]
+        strict_input: bool,
+        /// Wall-clock budget in seconds.  Not available in this binary — deferred-by-name.
+        #[arg(long = "max-seconds", value_name = "S")]
+        max_seconds: Option<f64>,
+        /// Declared reproducibility tier for the ledger.  Not available in this binary — the tier is
+        /// selected by --reproducible (audit) vs the fast default.
+        #[arg(long = "ledger-tier", value_name = "TIER")]
+        ledger_tier: Option<String>,
+        /// Write the run manifest JSON.  Not available in this binary — deferred-by-name.
+        #[arg(long = "manifest", value_name = "FILE")]
+        manifest: Option<String>,
+        /// Write the convergence-diagnostics JSON.  Not available in this binary — deferred-by-name.
+        #[arg(long = "diagnostics-json", value_name = "FILE")]
+        diagnostics_json: Option<String>,
+        /// Write the standalone HTML trace dashboard.  Not available in this binary — deferred-by-name.
+        #[arg(long = "trace-dashboard", value_name = "FILE")]
+        trace_dashboard: Option<String>,
+        /// Multi-family shared-tree topology moves.  Not available in this binary (single-family).
+        #[arg(long = "shared-topology-moves", value_name = "N")]
+        shared_topology_moves: Option<usize>,
+        /// Multi-family shared-tree attachment β.  Not available in this binary (single-family).
+        #[arg(long = "shared-topology-beta", value_name = "B")]
+        shared_topology_beta: Option<f64>,
+        /// Multi-family shared-tree MTM K.  Not available in this binary (single-family).
+        #[arg(long = "shared-topology-mtm", value_name = "K")]
+        shared_topology_mtm: Option<usize>,
+        /// Permit the pure-TypeScript kernel fallback when the WASM kernel fails to load.  Meaningless
+        /// natively (there is no TypeScript tier in this binary) — refused rather than silently ignored.
+        #[arg(long = "allow-ts-fallback", default_value_t = false)]
+        allow_ts_fallback: bool,
+        /// Number of replica rungs run concurrently.  Not available in this binary (serial rung path only).
+        #[arg(long = "rung-concurrency", value_name = "N")]
+        rung_concurrency: Option<usize>,
+        /// Adapt the replica temperature ladder during the run.  Not available in this binary.
+        #[arg(long = "adapt-ladder", default_value_t = false)]
+        adapt_ladder: bool,
+        /// Replica COUPLING-axis hot temperature.  Not available in this binary.
+        #[arg(long = "s-coup", value_name = "S")]
+        s_coup: Option<f64>,
+        /// Explicit replica coupling-axis ladder.  Not available in this binary.
+        #[arg(long = "ladder-coup", value_name = "LIST")]
+        ladder_coup: Option<String>,
+        /// Per-leaf annotation sidecars (`feature=file`).  Not available in this binary — the native
+        /// readers for the structured tree priors take their own `--*-deme-data` flags.
+        #[arg(long = "leaf-annotations", value_name = "FEATURE=FILE")]
+        leaf_annotations: Option<String>,
+        /// Tabulated-transition time grid.  Not available in this binary.
+        #[arg(long = "tabulate-time-grid", value_name = "SPEC")]
+        tabulate_time_grid: Option<String>,
+        /// The leaf-annotation registry KIND key the trait is stored/read under.  The native binary uses
+        /// the DEFAULT key only; a different key is refused rather than silently ignored.
+        #[arg(long = "trait-kind", default_value = "phylogeography.deme")]
+        trait_kind: String,
+        // ── The cap>2 TKF-DP DYNAMIC LATENT FIELD family (`--sample-dynfield` + its 25 companions).
+        // OMITTED FROM THE PORT BY STANDING DIRECTIVE — the non-integration is INTENDED, not a gap.  They
+        // are DECLARED (and `hide`-den from --help) purely so a copied TS command line gets ONE named
+        // refusal naming the whole family instead of clap's "unexpected argument" (exit 2) on whichever
+        // one happens to be scanned first.  All 26 are generated from the TS option spec, so the set
+        // cannot drift (`native-cli-flag-surface` pins the complete-surface diff).
+        #[arg(long = "sample-dynfield", default_value_t = false, hide = true)]
+        dyn_sample_dynfield: bool,
+        #[arg(long = "dynfield-classes", value_name = "V", hide = true)]
+        dyn_dynfield_classes: Option<usize>,
+        #[arg(long = "dynfield-fields", value_name = "V", hide = true)]
+        dyn_dynfield_fields: Option<usize>,
+        #[arg(long = "dynfield-rho-chain", value_name = "V", hide = true)]
+        dyn_dynfield_rho_chain: Option<f64>,
+        #[arg(long = "dynfield-alphaz", value_name = "V", hide = true)]
+        dyn_dynfield_alphaz: Option<f64>,
+        #[arg(long = "dynfield-arch-conc", value_name = "V", hide = true)]
+        dyn_dynfield_arch_conc: Option<f64>,
+        #[arg(long = "weight-dynfield-reassign", value_name = "V", hide = true)]
+        dyn_weight_dynfield_reassign: Option<f64>,
+        #[arg(long = "dynfield-reassign-subsample", value_name = "V", hide = true)]
+        dyn_dynfield_reassign_subsample: Option<f64>,
+        #[arg(long = "weight-dynfield-siteclass", value_name = "V", hide = true)]
+        dyn_weight_dynfield_siteclass: Option<f64>,
+        #[arg(long = "dynfield-siteclass-subsample", value_name = "V", hide = true)]
+        dyn_dynfield_siteclass_subsample: Option<f64>,
+        #[arg(long = "weight-dynfield-piclass", value_name = "V", hide = true)]
+        dyn_weight_dynfield_piclass: Option<f64>,
+        #[arg(long = "weight-dynfield-pifield", value_name = "V", hide = true)]
+        dyn_weight_dynfield_pifield: Option<f64>,
+        #[arg(long = "weight-dynfield-rho", value_name = "V", hide = true)]
+        dyn_weight_dynfield_rho: Option<f64>,
+        #[arg(long = "weight-dynfield-rhochain", value_name = "V", hide = true)]
+        dyn_weight_dynfield_rhochain: Option<f64>,
+        #[arg(long = "dynfield-field-rate-bins", value_name = "V", hide = true)]
+        dyn_dynfield_field_rate_bins: Option<usize>,
+        #[arg(long = "dynfield-field-rate-alpha", value_name = "V", hide = true)]
+        dyn_dynfield_field_rate_alpha: Option<f64>,
+        #[arg(long = "dynfield-field-rate-pinv", value_name = "V", hide = true)]
+        dyn_dynfield_field_rate_pinv: Option<f64>,
+        #[arg(long = "weight-dynfield-field-rate", value_name = "V", hide = true)]
+        dyn_weight_dynfield_field_rate: Option<f64>,
+        #[arg(long = "dynfield-site-rate-bins", value_name = "V", hide = true)]
+        dyn_dynfield_site_rate_bins: Option<usize>,
+        #[arg(long = "dynfield-site-rate-alpha", value_name = "V", hide = true)]
+        dyn_dynfield_site_rate_alpha: Option<f64>,
+        #[arg(long = "dynfield-site-rate-pinv", value_name = "V", hide = true)]
+        dyn_dynfield_site_rate_pinv: Option<f64>,
+        #[arg(long = "weight-dynfield-site-rate", value_name = "V", hide = true)]
+        dyn_weight_dynfield_site_rate: Option<f64>,
+        #[arg(long = "weight-dynfield-split-merge", value_name = "V", hide = true)]
+        dyn_weight_dynfield_split_merge: Option<f64>,
+        #[arg(long = "dynfield-split-merge-row-temper", value_name = "V", hide = true)]
+        dyn_dynfield_split_merge_row_temper: Option<f64>,
+        #[arg(long = "dynfield-split-merge-target", default_value_t = false, hide = true)]
+        dyn_dynfield_split_merge_target: bool,
+        #[arg(long = "dynfield-split-merge-select-beta", value_name = "V", hide = true)]
+        dyn_dynfield_split_merge_select_beta: Option<f64>,
         /// Hands-free single-chain ESS auto-stop (TS `--target-ess`): stop once the post-burn-in trace ESS
         /// (see --ess-metric) reaches N (bounded by -n).  Default: run the full -n iterations.  (The
         /// multi-chain ASDSF `--auto` default stop is DEFERRED-BY-NAME — the native binary is single-chain.)

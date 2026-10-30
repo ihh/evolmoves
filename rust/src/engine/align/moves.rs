@@ -418,8 +418,10 @@ pub(crate) fn mixdom_realign_fold(
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
 ) -> (f64, bool) {
     // Decoupled base (TS strips BOTH MixDom overrides for the realign ⇒ base TKF folded) — this is ALSO the
-    // hook's baseOwnedLL (MixDom owns both factors), so one eval serves both.  trait_ref = None (MixDom does
-    // not compose with a trait likelihood here).
+    // hook's baseOwnedLL (MixDom owns both factors), so one eval serves both.  `trait_ref = None` is
+    // SOUND (not a drifted literal): MixDom's carried target is `mixdom_forward_logz_ordered`, which has
+    // no additive trait term, so `OwnerCaps::composes_with_trait = false` REFUSES `--trait-ctmc` for this
+    // owner by name — there is no reachable configuration in which a trait factor belongs here.
     let base_fac = SubFactor::Folded { q, pi, mix };
     let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
     let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
@@ -505,7 +507,9 @@ pub(crate) fn summed_out_realign_fold(
     q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
 ) -> (f64, bool) {
-    // Decoupled base (TS strips the summed-out overrides for the realign ⇒ base TKF folded; trait_ref=None).
+    // Decoupled base (TS strips the summed-out overrides for the realign ⇒ base TKF folded).  As in
+    // `mixdom_realign_fold`, `trait_ref = None` is SOUND: summed-out's target is `summed_out_ell`, which
+    // has no additive trait term, so `OwnerCaps::composes_with_trait = false` refuses the composition.
     let base_fac = SubFactor::Folded { q, pi, mix };
     let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
     let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
@@ -596,12 +600,16 @@ pub(crate) fn cat_realign_fold(
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub_snap: SubModel, mode2: Option<&Mode2State>,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>,
 ) -> (f64, bool) {
-    // Decoupled base target (realign scored on the base generator; mix trivial for CAT).
+    // Decoupled base target (realign scored on the base generator; mix trivial for CAT).  ONLY the
+    // SUBSTITUTION factor is decoupled (TS `realignDecoupledFactors:['substitution-felsenstein']`), so the
+    // §A5 trait factor rides in both base evals (it cancels EXACTLY in `new − cur` only when computed at
+    // both sites — the plan landmine #3 discipline) and in the accepted `cur_ll` below.  `trait_ref=None`
+    // ⇒ `+0.0` ⇒ byte-identical for every non-trait chain.
     let base_fac = SubFactor::Folded { q, pi, mix: sub_snap.mix };
-    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
-    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, trait_ref);
+    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, trait_ref);
     // Kernel logHR — the base realign-arm grouping.  `rewind_hr` = Σ(log_h2−log_h1): one AlignNodes pair
     // for alignBranch; the DEG+STD / subtree-rewind sum (= the base arm's `log_proposal_ratio`) for the
     // multi-branch arms.  `proposal_finite` = the forward-density underflow guard.
@@ -629,7 +637,7 @@ pub(crate) fn cat_realign_fold(
     let accept_draw = child.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
     if accepted {
-        let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched), indel_factor, table, None);
+        let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched), indel_factor, table, trait_ref);
         *history = h_prime;
         *cur_ll = new_cat_ll;
         rs.z_map = rep.new_z_map;
@@ -647,7 +655,7 @@ pub(crate) fn align_branch_move_cat(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut CatResident,
     ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, spaces, indel_factor, band_width, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
@@ -664,7 +672,7 @@ pub(crate) fn align_branch_move_cat(
             ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
     let (log_hr, accepted) = cat_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
+        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor, trait_ref,
     );
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -754,12 +762,14 @@ pub(crate) fn branch_site_realign_fold(
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub_snap: SubModel, mode2: Option<&Mode2State>,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>,
 ) -> (f64, bool) {
-    // Decoupled base target (realign scored on the BASE generator q/pi = GY94(ω=1); mix trivial for branch-site).
+    // Decoupled base target (realign scored on the BASE generator q/pi = GY94(ω=1); mix trivial for
+    // branch-site).  Only the SUBSTITUTION factor is decoupled ⇒ the §A5 trait factor rides in both base
+    // evals and in the accepted `cur_ll` (see `cat_realign_fold`); `None` ⇒ byte-identical.
     let base_fac = SubFactor::Folded { q, pi, mix: sub_snap.mix };
-    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
-    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let new_ll_base = engine_likelihood(&h_prime, &base_fac, indel_factor, table, trait_ref);
+    let cur_ll_base = engine_likelihood(history, &base_fac, indel_factor, table, trait_ref);
     let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + new_ll_base) - cur_ll_base);
     if !proposal_finite {
         kernel_log_hr = f64::NEG_INFINITY;
@@ -782,7 +792,7 @@ pub(crate) fn branch_site_realign_fold(
     let accept_draw = child.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
     if accepted {
-        let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched), indel_factor, table, None);
+        let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched), indel_factor, table, trait_ref);
         *history = h_prime;
         *cur_ll = new_bs_ll;
         rs.z_map = rep.new_z_map;
@@ -799,7 +809,7 @@ pub(crate) fn align_branch_move_branchsite(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut BranchSiteOmegaResident,
     ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, spaces, indel_factor, band_width, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
@@ -816,7 +826,7 @@ pub(crate) fn align_branch_move_branchsite(
             ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
     let (log_hr, accepted) = branch_site_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor,
+        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor, trait_ref,
     );
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -931,7 +941,7 @@ pub(crate) fn align_node_move(
         let (hr, acc) = cat_realign_fold(
             history, cur_ll, rs, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor, trait_ref,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -940,7 +950,7 @@ pub(crate) fn align_node_move(
         let (hr, acc) = branch_site_realign_fold(
             history, cur_ll, rs, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor, trait_ref,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -1264,7 +1274,7 @@ pub(crate) fn align_subtree_move(
         let (hr, acc) = cat_realign_fold(
             history, cur_ll, rs, child, history_prime, log_proposal_ratio,
             sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor,
+            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor, trait_ref,
         );
         return (MT_ALIGN_SUBTREE, hr, acc);
     }

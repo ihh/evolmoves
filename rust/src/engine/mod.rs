@@ -102,10 +102,12 @@ pub use self::target::*;
 pub(crate) use self::trait_ctmc::*;
 pub(crate) use self::adapt::*;
 pub(crate) use self::move_classes::*;
-// The capability table itself stays crate-private; these two DERIVED predicates are `pub` because the
-// native binary is a SEPARATE crate and must ask the table "is this owner's latent state carried across a
-// `--replica` block / a `--checkpoint` resume?" instead of re-spelling a hand list of owner names.
-pub use self::move_classes::{replica_uncarried_owner, resume_uncarried_owner};
+// The capability table itself stays crate-private; these DERIVED predicates are `pub` because the
+// native binary is a SEPARATE crate and must ask the table its questions ("is this owner's latent state
+// carried across a `--replica` block / a `--checkpoint` resume?", "does its target compose with the trait
+// factor?", "do its capability rows refuse these move weights?") instead of re-spelling a hand list of
+// owner names — the four ways the hand lists had drifted.
+pub use self::move_classes::{owner_caps_refusal, replica_uncarried_owner, resume_uncarried_owner, trait_uncomposed_owner};
 pub use self::state::*;
 pub use self::run::*;
 

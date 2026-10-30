@@ -575,6 +575,25 @@ impl EngineState {
             batch_reattach: x5.w_batch_reattach,
             dated_topo: mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0),
         };
+        // A §A5 trait-CTMC factor is requested iff `trait_json` is a non-empty payload (`parse_trait`
+        // below returns `None` for exactly "").  Probed BEFORE the census so the owner rows can refuse
+        // the composition by name; see `OwnerCaps::composes_with_trait`.
+        let trait_json_present = !trait_json.is_empty();
+        // ★ 2026-10-28 sweep, Pattern 5 — the owner × rate-mixture guard must key off the STRUCTURE
+        // flags, NOT off the current numeric value.  `MixtureCfg::is_trivial()` is
+        // `p_inv <= 0 && gamma_k <= 1`, but `--invariable` SEEDS `p_inv = 0` (the real value is drawn
+        // later by `sample_initial_pinv`), so "a +I mixture was requested" and "the mixture is
+        // numerically trivial right now" DISAGREE in exactly the construction window this assert runs in.
+        // Consequence, MEASURED: `--sample-raser-persite --invariable` sailed past this guard
+        // (`is_trivial()` was true) and then PANICKED (exit 101) in the `(q, pi, table)` coherence assert
+        // once `sample_initial_pinv` made the mixture real against the owner's m·A compound table — while
+        // the `--gamma 4` sibling (`gamma_k > 1` ⇒ not trivial) was caught here.  `SubMoveCfg`'s
+        // `has_invariable`/`has_gamma` ARE the structure flags (`run.rs` builds them from the CLI), and
+        // `SubModel::none()` carries `moves: None`, so this predicate is exactly "a rate mixture was
+        // configured".  Faithful: TS refuses an override owner × +Γ/+I outright (Cluster H's derived
+        // `conflictsWith: ['gamma-rate-mixture','invariable-sites']`).
+        let mix_structurally_present =
+            !sub.mix.is_trivial() || sub.moves.map_or(false, |m| m.has_invariable || m.has_gamma);
         // Check every ACTIVE owner, in the table's declaration order (= the order the replaced asserts ran
         // in).  The order is observable: `summed-out` can be co-active with a substitution owner, so a
         // doubly-invalid config reports the earlier row's message, exactly as before.  Per row the checks
@@ -591,9 +610,15 @@ impl EngineState {
             if let Err(msg) = check_owner_caps(caps, &mw) {
                 panic!("{msg}");
             }
-            assert!(!caps.needs_trivial_mix || sub.mix.is_trivial(), "{}", caps.mix_msg);
+            assert!(!caps.needs_trivial_mix || !mix_structurally_present, "{}", caps.mix_msg);
             assert!(!caps.owns_indel || (!indel_off && mixfrag.is_none() && indel.is_none()), "{}", caps.indel_msg);
             assert!(caps.allows_mode2 || mode2.is_none(), "{}", caps.mode2_msg);
+            // The §A5 trait factor is additive INSIDE `engine_likelihood`; the two both-factor owners
+            // carry their own target instead, so a trait chain there would silently lose the trait term
+            // from `cur_ll` (and have the trait term-ops clobber the owner target with a base-TKF92
+            // value).  Refused BY NAME from the row rather than left to run — see
+            // `OwnerCaps::composes_with_trait`.
+            assert!(caps.composes_with_trait || !trait_json_present, "{}", caps.trait_msg);
         }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
@@ -1333,7 +1358,35 @@ impl EngineState {
         }
     }
 
-    /// Re-score `cur_ll` through the ACTIVE substitution factor + base-TKF92 `Rates`, exactly as
+    /// The ACTIVE indel factor, derived from the resident state — the SINGLE indel-factor dispatch, the
+    /// sibling of [`Self::sub_owner`]/[`SubOwnerRef::sub_factor`].  With no indel owner resident it is
+    /// EXACTLY `IndelFactor::Rates { lambda, mu, r, temp_indel }`, so every call site that used to spell
+    /// that literal is byte-identical through this accessor.
+    ///
+    /// ★ This exists because the literal, hand-respelled at a move site, was the single
+    /// highest-severity defect class of the 2026-10-28 owner-composition sweep: six adjacent term-op arms
+    /// (pInvSlide / alphaSlide / exchBlockGibbs / freqBlockGibbs / gy94 ω / gy94 κ) wrote
+    /// `&IndelFactor::Rates { .. }` instead of reading the resident factor, so with an indel OWNER
+    /// resident (`ConstantZero` for `--electric-monk`, `Override` for `--mixfrag`) `new_ll − cur_ll`
+    /// carried a spurious non-cancelling `(logIndel_TKF92 − logIndel_owner)` ⇒ a WRONG STATIONARY LAW,
+    /// and on accept the wrong value was written back into `cur_ll` and propagated.  Measured: every
+    /// `--mixfrag` × sub-param-slide cell's first divergent trace row is off by EXACTLY
+    /// `logIndel_TKF92 − logIndel_mixfrag`.  The immediately PRECEDING arm (indelSlide) did it correctly
+    /// by matching on the resident factor — the per-call-site human choice had drifted at six of seven
+    /// adjacent sites.  Read it from here; never respell it.  Guarded by
+    /// `engine_likelihood_sites_read_the_resident_indel_factor`.
+    #[inline]
+    pub(crate) fn indel_factor(&self) -> IndelFactor<'_> {
+        if let Some(mf) = self.mixfrag.as_ref() {
+            IndelFactor::Override { lambda: self.lambda, mu: self.mu, mixture: mf, temp_indel: self.t_indel }
+        } else if self.indel_off {
+            IndelFactor::ConstantZero
+        } else {
+            IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r, temp_indel: self.t_indel }
+        }
+    }
+
+    /// Re-score `cur_ll` through the ACTIVE substitution factor + the ACTIVE indel factor, exactly as
     /// `EngineState::new`'s initial compute does via [`SubOwnerRef::sub_factor`].  Used after any
     /// out-of-band mutation of the resident model: a `sample_initial_*` draw, a `--final-target` generator
     /// swap, and every §I3b resume restore (drifted `sub.mix` / GTR exch+freq / GY94 ω,κ / RASER ν,α /
@@ -1349,13 +1402,14 @@ impl EngineState {
     /// variant was correct, and correct-instead-of-silently-wrong wherever it was not.
     pub(crate) fn recompute_cur_ll(&mut self) {
         self.resync_obs_tables();
-        self.cur_ll = engine_likelihood(
+        let ll = engine_likelihood(
             &self.history,
             &self.sub_owner().sub_factor(self.q.as_slice(), self.pi.as_slice(), self.sub.mix),
-            &IndelFactor::Rates { lambda: self.lambda, mu: self.mu, r: self.r, temp_indel: self.t_indel },
+            &self.indel_factor(),
             &self.obs_table,
             self.trait_model.as_ref(),
         );
+        self.cur_ll = ll;
     }
 
     /// ★ B3 step 1 — keep the observation tables DERIVED at the canonical block count
@@ -2852,7 +2906,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +I slide changes logSub (via the
                 // proposed mix, in newLL) + the Beta prior (in newPrior); gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -2879,7 +2933,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +Γ slide changes logSub (via the
                 // proposed mix) + the Exp(α) prior; gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -2919,7 +2973,7 @@ impl EngineState {
                 // cancels, the exch Gamma part is the delta) — the same value the old separate prior_delta
                 // gave, now grouped exactly like the runner's sumPrior differencing (+I/+Γ sub-prior, if the
                 // GTR chain co-samples a mixture, cancels too — but is summed into both to match TS rounding).
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -2957,7 +3011,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
                 // Gamma+Dirichlet prior rides in engine_prior (exch unchanged ⇒ its Gamma part cancels, the
                 // freq Dirichlet part is the delta) — grouped exactly like the runner's sumPrior differencing.
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -2996,7 +3050,7 @@ impl EngineState {
                 // ω Gamma prior (in newPrior) change; gtr is None (mutually exclusive), indel/+I/+Γ/bl cancel.
                 let gy_cur: Gy94PriorArgs = Some((cur_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((new_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -3024,7 +3078,7 @@ impl EngineState {
                         .expect("gy94 kappaSlide codon matrix build");
                 let gy_cur: Gy94PriorArgs = Some((gy.omega, cur_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((gy.omega, new_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r, temp_indel: *t_indel }, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -3287,7 +3341,14 @@ impl EngineState {
                 }
                 (115, log_accept, accepted)
             }
-            bo_code if bo_code >= 67 && has_branch_omega => {
+            // ★ 2026-10-28 sweep — this arm used to be `bo_code if bo_code >= 67 && has_branch_omega`,
+            // with NO UPPER BOUND, so with branch-ω resident it SWALLOWED every later op family: SEIR
+            // 99-103 and trait-CTMC 104-107 fell in here and indexed `rs.grid_omegas[code − 67]`.
+            // MEASURED: `--branch-omega ... --seir-phydyn` panicked (exit 101) with "index out of bounds:
+            // the len is 2 but the index is 33" — 100 (seirphydyn.gammaSlide) − 67 = 33 against a len-2
+            // grid — while TS ran it fine.  The bound is the OWNER's class count, so the arm now claims
+            // EXACTLY its own `67..67+C` range and every future family above 67 is unaffected.
+            bo_code if has_branch_omega && bo_code >= 67 && (bo_code as usize) < 67 + c_bo => {
                 // branch-ω ClassOmegaSlide (code 67+c): multiplicative log-space RW MH on ω-class `c`:
                 // ω' = ω·exp(exp(logSigma)·N(0,1)), op logHR = ln(ω')−ln(ω) (port of ClassOmegaSlideOperator).
                 // σ FIXED at burnIn=0 (its adapt guards `if !isBurnIn return` ⇒ NO iter-99 finalise, UNLIKE
@@ -5231,5 +5292,114 @@ impl EngineState {
     /// The current resident TKF92 indel params `[λ, μ, r]` (mutated by the indel-rate slides).
     pub fn current_indel_rates(&self) -> [f64; 3] {
         [self.lambda, self.mu, self.r]
+    }
+}
+
+#[cfg(test)]
+mod factor_source_guards {
+    //! ★ 2026-10-28 owner-composition sweep — the SOURCE-LEVEL guard against the sweep's
+    //! highest-severity defect class: a move site RE-SPELLING one of `engine_likelihood`'s factor
+    //! arguments by hand instead of reading the resident one.
+    //!
+    //! Six adjacent term-op arms (pInvSlide / alphaSlide / exchBlockGibbs / freqBlockGibbs / gy94 ω /
+    //! gy94 κ) wrote `&IndelFactor::Rates { lambda: *lambda, .. }` where the resident factor was
+    //! `ConstantZero` (`--electric-monk`) or `Override` (`--mixfrag`), so `new_ll − cur_ll` carried a
+    //! spurious non-cancelling constant — a WRONG STATIONARY LAW, written back into `cur_ll` on accept.
+    //! The arm IMMEDIATELY BEFORE them did it correctly, so this was per-call-site drift, not a
+    //! misunderstanding of the model.  Rust cannot make that literal unconstructible at a move site
+    //! without a private-constructor newtype over an enum used legitimately elsewhere, so the mechanism
+    //! is pinned HERE instead: every `engine_likelihood` call in the dispatcher must take its indel
+    //! factor from the resident `indel_factor` (or the rebuilt-from-it `new_indel`) and its trait factor
+    //! from the resident `trait_model`.
+    //!
+    //! A SOURCE-TEXT test on purpose: it is the only form that catches a NEW arm written the old way,
+    //! which is exactly how the six drifted in.
+
+    /// `state.rs` up to (not including) this guard module, so the module's own prose/code is not scanned.
+    fn scanned_source() -> &'static str {
+        const SRC: &str = include_str!("state.rs");
+        let marker = "mod factor_source_guards {";
+        &SRC[..SRC.find(marker).expect("the guard module marks the end of the scanned region")]
+    }
+
+    /// The argument text of every `engine_likelihood(...)` call: the call line plus, when the call is
+    /// wrapped, the following lines up to its closing `);`.
+    fn engine_likelihood_calls() -> Vec<(usize, String)> {
+        let src = scanned_source();
+        let lines: Vec<&str> = src.lines().collect();
+        let mut out = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("engine_likelihood(") {
+                continue;
+            }
+            let mut text = line.to_string();
+            if !line.contains(");") {
+                for extra in lines.iter().skip(i + 1).take(8) {
+                    text.push(' ');
+                    text.push_str(extra.trim());
+                    if extra.contains(");") {
+                        break;
+                    }
+                }
+            }
+            out.push((i + 1, text));
+        }
+        out
+    }
+
+    #[test]
+    fn engine_likelihood_calls_are_found() {
+        // A tripwire on the scanner itself: if the dispatcher is restructured so no call matches, the
+        // two guards below would pass VACUOUSLY.
+        assert!(engine_likelihood_calls().len() > 20, "the engine_likelihood scanner found too few calls");
+    }
+
+    /// Every `engine_likelihood(` call reads its INDEL factor from the resident value.
+    #[test]
+    fn engine_likelihood_sites_read_the_resident_indel_factor() {
+        let bad: Vec<String> = engine_likelihood_calls()
+            .into_iter()
+            // Permitted spellings of the indel argument.  `init_indel` is `EngineState::new`'s own
+            // resident-derived local — the construction site the accessor was extracted from.
+            .filter(|(_, t)| {
+                !(t.contains("&indel_factor")
+                    || t.contains("&new_indel")
+                    || t.contains("&self.indel_factor()")
+                    || t.contains("&init_indel"))
+            })
+            .map(|(n, t)| format!("state.rs:{n}: {}", t.trim()))
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "an engine_likelihood call re-spells the indel factor instead of reading the resident one \
+             (use EngineState::indel_factor() / the run_move `indel_factor` local):\n{}",
+            bad.join("\n")
+        );
+    }
+
+    /// Every `engine_likelihood(` call reads its TRAIT factor from the resident value — a literal `None`
+    /// there silently DROPS the §A5 additive likelihood factor from that score.
+    #[test]
+    fn engine_likelihood_sites_read_the_resident_trait_factor() {
+        let bad: Vec<String> = engine_likelihood_calls()
+            .into_iter()
+            .filter(|(_, t)| {
+                !(t.contains("trait_model.as_ref()") || t.contains("Some(tm)") || t.contains("trait_ref"))
+            })
+            .map(|(n, t)| format!("state.rs:{n}: {}", t.trim()))
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "an engine_likelihood call passes a literal trait factor instead of the resident one:\n{}",
+            bad.join("\n")
+        );
+    }
+
+    /// The resident indel factor is assembled from the `IndelFactor::Rates { lambda: *lambda, .. }`
+    /// literal in exactly ONE place (the `run_move` local); every consumer reads that local.
+    #[test]
+    fn the_indel_factor_literal_survives_only_at_its_construction_site() {
+        let n = scanned_source().matches("IndelFactor::Rates { lambda: *lambda").count();
+        assert_eq!(n, 1, "the `run_move` resident `indel_factor` must be assembled exactly once");
     }
 }

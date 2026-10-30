@@ -33,17 +33,28 @@ pub struct OwnerDesc {
 }
 
 /// Substitution-felsenstein factor owners (ownsSubstitution), in factorPluginRegistry order.
+/// ★ 2026-10-28 owner-composition sweep — this table had DRIFTED from the embedded TS registry in two
+/// ways, both of which let a conflicting composition through to the engine: `--sample-raser-persite`
+/// declared `conflicts_gamma_invariable: false` (the descriptor says `true`), and `--sample-tkfdp` had NO
+/// ROW AT ALL even though `commands/mcmc.rs` pushes it into `sub_owners` — so the `conflictsWith` filter
+/// could never match it.  MEASURED consequence: `--sample-raser-persite --invariable` reached
+/// `EngineState::new` and PANICKED (exit 101) instead of giving TS's named refusal.  Both rows are now
+/// correct AND cross-checked against `plugin_descriptors.json` by
+/// `substitution_owners_match_plugin_registry` below, so neither can drift again.  `--sample-dynfield` is
+/// the one registry row deliberately ABSENT: cap>2 dynfield is omitted from the port by standing
+/// directive, and `commands/mcmc.rs` never pushes it.
 pub const SUBSTITUTION_OWNERS: &[OwnerDesc] = &[
     OwnerDesc { cli_flag: "--gtr", conflicts_gamma_invariable: false },
     OwnerDesc { cli_flag: "--sample-cmixture", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--sample-gy-omega", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--sample-site-omega", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--sample-raser", conflicts_gamma_invariable: true },
-    OwnerDesc { cli_flag: "--sample-raser-persite", conflicts_gamma_invariable: false },
+    OwnerDesc { cli_flag: "--sample-raser-persite", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--branch-omega", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--branch-site-omega", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--sample-mutsel", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--sample-mutsel-sites", conflicts_gamma_invariable: true },
+    OwnerDesc { cli_flag: "--sample-tkfdp", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--partition", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--sample-cat", conflicts_gamma_invariable: true },
     OwnerDesc { cli_flag: "--mixdom", conflicts_gamma_invariable: true },
@@ -125,6 +136,31 @@ impl ActiveComposition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DRIFT GUARD: every `ownsSubstitution` row of the embedded TS plugin registry must appear in
+    /// [`SUBSTITUTION_OWNERS`], in the SAME order (the order is observable — it decides which owner a
+    /// multi-violation message names first), with its `conflictsWith` bit transcribed correctly.  The one
+    /// permitted omission is `--sample-dynfield` (cap>2 dynfield is omitted from the port by directive).
+    #[test]
+    fn substitution_owners_match_plugin_registry() {
+        let all = crate::cli::plugin_descriptors::all_plugins();
+        let expected: Vec<(String, bool)> = all
+            .iter()
+            .filter(|d| d.owns_substitution)
+            .filter_map(|d| {
+                d.cli_flag
+                    .clone()
+                    .map(|f| (f, d.conflicts_with.as_ref().map_or(false, |c| !c.is_empty())))
+            })
+            .filter(|(f, _)| f != "--sample-dynfield") // omitted from the port by directive
+            .collect();
+        let got: Vec<(String, bool)> = SUBSTITUTION_OWNERS
+            .iter()
+            .map(|d| (d.cli_flag.to_string(), d.conflicts_gamma_invariable))
+            .collect();
+        assert_eq!(got, expected, "SUBSTITUTION_OWNERS drifted from the TS plugin registry");
+    }
+
     #[test]
     fn two_sub_owners_rejected() {
         let a = ActiveComposition { sub_owners: vec!["--gtr", "--sample-cat"], ..Default::default() };
