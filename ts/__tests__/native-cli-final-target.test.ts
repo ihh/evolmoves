@@ -146,3 +146,59 @@ const ready = fs.existsSync(NATIVE);
     });
   });
 });
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────────────────────────
+ * ★ 2026-10-29 — `--final-target <the SAME model>` IS AN EXACT NO-OP, **WITH AN INDEL OWNER RESIDENT**.
+ *
+ * The identity-swap no-op test above covers the plain no-owner case — the one configuration where the
+ * 2026-10-28 defect could NOT appear.  That defect was `recompute_cur_ll` hardcoding
+ * `IndelFactor::Rates`, so it only showed up with an indel OWNER resident (`ConstantZero` for
+ * `--electric-monk`, `Override` for `--mixfrag`), and it measured as a CONSTANT −75.65517966165 offset
+ * on the first trace rows followed by a completely different final topology — both tiers exit 0.
+ *
+ * This is a NATIVE-ONLY identity (no TS spawn needed, so it cannot be satisfied vacuously by two tiers
+ * agreeing on the wrong thing): swapping in the SAME model must leave BOTH `-o` and the per-iteration
+ * trace byte-for-byte unchanged, for every indel-factor resident.
+ */
+(ready ? describe : describe.skip)('--final-target <same model> is an exact no-op under every indel-factor resident', () => {
+  let dir: string;
+  let inp: string;
+  let modelPath: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-ftnoop-'));
+    inp = path.join(dir, 'dna.sto');
+    modelPath = path.join(dir, 'model-a.json');
+    fs.writeFileSync(modelPath, JSON.stringify(MODEL_A));
+    fs.writeFileSync(inp, `# STOCKHOLM 1.0\n#=GF NH ${NEWICK}\n${ROWS.join('\n')}\n//\n`);
+  });
+
+  // The resident indel factor per flag: none ⇒ Rates, --mixfrag/--sample-mixfrag ⇒ Override,
+  // --electric-monk ⇒ ConstantZero, --sample-indel ⇒ Rates with SAMPLED λ/μ/r.
+  for (const [label, extra] of [
+    ['plain (IndelFactor::Rates)', []],
+    ['--mixfrag (IndelFactor::Override)', ['--mixfrag']],
+    ['--sample-mixfrag (Override, sampled mixture)', ['--sample-mixfrag']],
+    ['--electric-monk (IndelFactor::ConstantZero)', ['--electric-monk']],
+    ['--sample-indel (Rates, sampled λ/μ/r)', ['--sample-indel']],
+  ] as const) {
+    test(`${label}: with vs without --final-target <same model> is byte-identical`, () => {
+      const tag = label.replace(/\W+/g, '_');
+      const run = (ft: boolean) => {
+        const o = path.join(dir, `${tag}-${ft ? 'ft' : 'no'}.sto`);
+        const tr = path.join(dir, `${tag}-${ft ? 'ft' : 'no'}.tsv`);
+        const r = runNative(['--input', inp, '-m', modelPath, '--seed', '42', '--iterations', '60',
+          '--thinning', '1', '--trace', tr, ...extra, ...(ft ? ['--final-target', modelPath] : []), '-o', o]);
+        expect(r.stderr ?? '').not.toContain('panicked at');
+        expect(r.status).toBe(0);
+        return { o: fs.readFileSync(o, 'utf-8'), tr: fs.readFileSync(tr, 'utf-8') };
+      };
+      const a = run(false);
+      const b = run(true);
+      expect(b.o).toBe(a.o);
+      // ★ `-o` alone is the wrong instrument: the pre-fix defect was a CONSTANT logL offset, which the
+      // trace shows from row 1 and `-o` only reaches after several accepts.
+      expect(b.tr).toBe(a.tr);
+    }, 240000);
+  }
+});

@@ -142,6 +142,39 @@ mod tests {
     /// multi-violation message names first), with its `conflictsWith` bit transcribed correctly.  The one
     /// permitted omission is `--sample-dynfield` (cap>2 dynfield is omitted from the port by directive).
     #[test]
+    /// ★ 2026-10-29 — THE CENSUS PUSH ORDER MUST EQUAL `SUBSTITUTION_OWNERS`' ORDER.
+    ///
+    /// `commands/mcmc.rs` builds `ActiveComposition.sub_owners` with a hand-written sequence of
+    /// `c.sub_owners.push("--flag")` lines, and the pairwise exclusivity message names the operands in
+    /// THAT order.  `--sample-tkfdp` sat 3rd there while `factorPluginRegistry` (and this table, which is
+    /// itself drift-guarded against the registry below) has it **11th**, so the native printed
+    /// "--sample-tkfdp / --sample-raser each own …" where TS prints "--sample-raser / --sample-tkfdp
+    /// each own …".  Decision-identical, but it is exactly the text a message-pinning gate exists to hold,
+    /// and the shipped exclusivity gate pinned only pairs where `--gtr` precedes tkfdp on BOTH tiers, so
+    /// the swap was invisible.
+    ///
+    /// A source-text test because the census is in the `[[bin]]` crate and cannot be imported here; the
+    /// chain registry → `SUBSTITUTION_OWNERS` → census is now closed at both links.
+    #[test]
+    fn the_mcmc_census_pushes_substitution_owners_in_registry_order() {
+        const MCMC: &str = include_str!("../bin/evolmoves/commands/mcmc.rs");
+        let pushed: Vec<&str> = MCMC
+            .match_indices("c.sub_owners.push(\"")
+            .map(|(i, m)| {
+                let rest = &MCMC[i + m.len()..];
+                &rest[..rest.find('"').expect("an unterminated push literal")]
+            })
+            .collect();
+        let expected: Vec<&str> = SUBSTITUTION_OWNERS.iter().map(|d| d.cli_flag).collect();
+        assert_eq!(
+            pushed, expected,
+            "commands/mcmc.rs pushes the substitution-owner census in a DIFFERENT order from \
+             SUBSTITUTION_OWNERS (= factorPluginRegistry order).  The pairwise exclusivity message names \
+             its operands in census order, so this changes user-visible text away from TS."
+        );
+    }
+
+    #[test]
     fn substitution_owners_match_plugin_registry() {
         let all = crate::cli::plugin_descriptors::all_plugins();
         let expected: Vec<(String, bool)> = all

@@ -426,6 +426,23 @@ const SWEEP_CELLS: SweepCell[] = [
   { name: 'unlinked-gtr × a DENSE base Q (control)', flags: ['--partition', '1-6:A,7-11:B', '--partition-model', 'unlinked-gtr'],
     model: LG, input: 'prot', iters: '20' },
   { name: 'linked-rate × a SPARSE base Q (control)', flags: ['--partition', 'codon'], model: ECM, input: 'codon', iters: '20' },
+
+  // ── CELLS THAT WERE FIXED BY THE 2026-10-28 PASS BUT LEFT UNGATED.  A fixed cell with no gate can
+  //    regress silently, which is the whole thesis of this file.
+  //    `--final-target` × electric-monk was attributed to the same `IndelFactor::Rates` re-spelling as
+  //    mixfrag, and `EngineState::indel_factor()` fixed it — but the shipped sweep cells cover
+  //    electric-monk × {+Γ, +I, +I+Γ, GTR} only, and nothing anywhere exercised `--final-target` with an
+  //    indel owner (`grep -rn final-target ts/__tests__/native-cli-*` found no such cell).  150
+  //    iterations, because the pre-fix divergence was a constant offset that only reaches `-o` late.
+  { name: 'electric-monk × --final-target (plain target)', flags: ['--electric-monk', '--FINALTARGET'],
+    model: LG, input: 'prot', iters: '150' },
+  //    `branch_site_realign_fold`'s trait thread: bdbcea10 fixed TWO distinct sites (align/moves.rs:632
+  //    cat and :785 branch-site), and the shipped gate exercises the cat site plus the branch-omega
+  //    op-code arm — nothing exercised the branch-SITE fold.  Forced to accept realigns: TS reports
+  //    Branch realignment 4/4 and Node realignment 6/7, so the fold really runs.
+  { name: 'branch-site-omega-moving × trait-ctmc', flags: ['--branch-site-omega', 'A,B', '--branch-site-omega-moving', '--trait-ctmc', 'x,y', '--trait-data', '--DEMES'],
+    model: ECM, input: 'codon', iters: '40',
+    movers: ['Branch realignment', 'Node realignment', 'traitCTMC[phylogeography.deme].trait.rateSlide'] },
   { name: 'dated-topology weight × --branch-omega', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--branch-omega', 'A,B'],
     model: ECM, input: 'codon', iters: '30' },
   { name: 'dated-topology weight × --sample-cat', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--sample-cat'],
@@ -471,7 +488,8 @@ const SWEEP_CELLS: SweepCell[] = [
       const tOut = path.join(dir, `t-${tag}.sto`);
       const nTr = path.join(dir, `n-${tag}.tsv`);
       const tTr = path.join(dir, `t-${tag}.tsv`);
-      const expand = (f: string[]) => f.flatMap(x => (x === '--DEMES' ? [demesPath] : [x]));
+      const expand = (f: string[]) =>
+        f.flatMap(x => (x === '--DEMES' ? [demesPath] : x === '--FINALTARGET' ? ['--final-target', c.model ?? LG] : [x]));
       const modelArgs = c.modelless
         ? []
         : c.model
@@ -694,6 +712,12 @@ const SWEEP_CELLS: SweepCell[] = [
     // under --local-envelope and those cells are in SWEEP_CELLS above.
     ['--sample-cat × --local-envelope', () => ['--input', prot, '-m', LG, '--sample-cat', '--local-envelope'],
       'CAT alignSubtree + --local-envelope is deferred-by-name'],
+    // ── The +I+Γ CORNER of the owner × rate-mixture census.  The shipped MIX_CONFLICT table pins
+    //    `--sample-raser-persite × --invariable` and `× --gamma` but NOT the PAIR, so the corner of the
+    //    Pattern-5 fix (`is_trivial()` vs the SEEDED p_inv = 0) had no pin of its own.  Both tiers emit
+    //    this message character-for-character.
+    ['--sample-raser-persite × +I+Γ', () => ['--input', prot, '-m', LG, '--sample-raser-persite', '--gamma', '4', '--invariable'],
+      '--sample-raser-persite and --gamma are mutually exclusive (distinct substitution sub-models); choose one.'],
     // ── A SILENT NO-OP, not a panic: `--partition-model unlinked-gtr` on a SPARSE base Q seeded every
     //    category's ρ_k at the BOUNDARY of its Dirichlet prior, so the chain rejected everything forever
     //    and still wrote a plausible 448-byte Stockholm (measured: ONE distinct trace triple across 20

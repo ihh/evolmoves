@@ -40,6 +40,17 @@ maybe('N6: native mcmc composition reject == TS CLI (message content)', () => {
     { label: 'two tree priors', flags: ['--yule', '--birth-death'], phrase: '--yule and --birth-death both own the tree prior; choose one.' },
     { label: 'owner × --gamma', flags: ['--sample-cat', '--gamma', '4'], phrase: '--sample-cat and --gamma are mutually exclusive (distinct substitution sub-models); choose one.' },
     { label: 'electric-monk × --sample-indel', flags: ['--electric-monk', '--sample-indel'], phrase: '--electric-monk turns the indel model off, so there are no indel rates to sample; drop --sample-indel.' },
+    // ★ 2026-10-29 — THE OPERAND ORDER.  The pairwise exclusivity message names its operands in the
+    // CENSUS push order, and `commands/mcmc.rs` pushed `--sample-tkfdp` 3rd while factorPluginRegistry
+    // (and `SUBSTITUTION_OWNERS`) has it **11th**, so the native printed "--sample-tkfdp / --sample-raser
+    // …" where TS prints "--sample-raser / --sample-tkfdp …".  Decision-identical, so only a
+    // message-pinning cell can see it — and the pre-existing `--gtr × --sample-cat` cell could not,
+    // because gtr precedes both on BOTH tiers.  These three pin owners that FOLLOW tkfdp on one tier and
+    // precede it on the other, which is exactly where the swap shows.  (The ORDER itself is now also
+    // guarded source-side by `the_mcmc_census_pushes_substitution_owners_in_registry_order`.)
+    { label: 'tkfdp operand order vs raser', flags: ['--sample-raser', '--sample-tkfdp'], phrase: '--sample-raser / --sample-tkfdp each own the substitution-felsenstein likelihood factor; choose one.' },
+    { label: 'tkfdp operand order vs raser-persite', flags: ['--sample-raser-persite', '--sample-tkfdp'], phrase: '--sample-raser-persite / --sample-tkfdp each own the substitution-felsenstein likelihood factor; choose one.' },
+    { label: 'tkfdp operand order vs mutsel-sites', flags: ['--sample-mutsel-sites', '2', '--sample-tkfdp'], phrase: '--sample-mutsel-sites / --sample-tkfdp each own the substitution-felsenstein likelihood factor; choose one.' },
   ];
   for (const { label, flags, phrase } of INVALID) {
     test(`rejects: ${label}`, () => {

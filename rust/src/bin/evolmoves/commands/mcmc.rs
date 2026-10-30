@@ -495,7 +495,15 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let mut c = ActiveComposition::default();
         if gtr { c.sub_owners.push("--gtr"); }
         if sample_cmixture { c.sub_owners.push("--sample-cmixture"); }
-        if sample_tkfdp { c.sub_owners.push("--sample-tkfdp"); }
+        // ★ 2026-10-29 — `--sample-tkfdp` MOVED from 3rd to 11th, matching `ts/factor-registry.ts`'s
+        // `factorPluginRegistry` order (gtr, c-mixture, goldman-yang, codon-site-omega, raser,
+        // raser-persite, branch-omega, branch-site-omega, mutsel, mutsel-sites, **tkfdp**, dynfield,
+        // partition-rate, cat, mixdom, mixdom-sampled).  The pairwise exclusivity message names the
+        // operands in census order, so with tkfdp 3rd the native printed e.g. "--sample-tkfdp /
+        // --sample-raser each own …" where TS prints "--sample-raser / --sample-tkfdp each own …".
+        // Decision-identical (both tiers exit 1) but it is exactly the text a message-pinning gate exists
+        // to hold, and the shipped exclusivity gate pinned only pairs where gtr precedes tkfdp on both
+        // tiers, so the swap was invisible.  Every other entry here was already in registry order.
         if sample_gy_omega { c.sub_owners.push("--sample-gy-omega"); }
         if sample_site_omega { c.sub_owners.push("--sample-site-omega"); }
         if sample_raser { c.sub_owners.push("--sample-raser"); }
@@ -504,6 +512,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if bso_on { c.sub_owners.push("--branch-site-omega"); }
         if sample_mutsel { c.sub_owners.push("--sample-mutsel"); }
         if mss_on { c.sub_owners.push("--sample-mutsel-sites"); }
+        if sample_tkfdp { c.sub_owners.push("--sample-tkfdp"); }
         if partition_on { c.sub_owners.push("--partition"); }
         if sample_cat { c.sub_owners.push("--sample-cat"); }
         if mixdom { c.sub_owners.push("--mixdom"); }
