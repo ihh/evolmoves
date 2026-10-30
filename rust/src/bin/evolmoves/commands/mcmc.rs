@@ -455,6 +455,29 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let branch_omega_on = branch_omega.is_some();
     let bso_on = branch_site_omega.is_some();
     let partition_on = partition.is_some();
+    // ★ 2026-10-29 sweep follow-up — THE TWO OWNER-FORCING PREDICATES, HOISTED.  They were defined ~1300
+    // lines below, AFTER the `mode2_json` dated-topology weights were written, so the forcing reached the
+    // Mode-1 `eff_*` weights but NEVER the Mode-2 dated movers.  TS unions `MODE2_NATIVE_TOPOLOGY_MOVES`
+    // into BOTH `FIXED_ALIGNMENT_DISABLED_MOVES` and `FIXED_TOPOLOGY_DISABLED_MOVES`
+    // (ts/mcmc-runner.ts:1793/1801), i.e. it ZEROES timeValidSlide/timeValidSlideMtm for these owners and
+    // RUNS.  The native instead refused the whole run BY NAME.
+    //
+    // MEASURED before (`--time-tree --yule --weight-timevalid-slide 1`, 20 iters): `--sample-raser-persite`
+    // / `--branch-omega A,B` / `--partition codon` / `--sample-site-omega` all native exit 1 while TS
+    // exits 0 printing e.g. "DISABLED alignment/topology move(s) [alignSubtree, alignBranch, alignNode,
+    // reattachMtm, timeValidSlide]".  Both `--weight-timevalid-slide` and `-mtm` DEFAULT to 0, so this was
+    // unreachable at default move weights — a narrowing, never a wrong answer.
+    //
+    // Hoisting is behaviour-neutral for the ~1300 lines in between: every input
+    // (`branch_omega_on`/`bso_on`/`partition_on`/`mss_on` + the plain owner flags + `electric_monk`) is
+    // already bound above, and nothing between the two points writes them.
+    let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || mixdom || sample_mixdom || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp || summed_out_msa;
+    let fixed_alignment = bso_on || partition_on || electric_monk || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp;
+    // The EFFECTIVE Mode-2 dated-topology weights: zeroed by either forcing class, exactly as TS zeroes
+    // `timeValidSlide` / `timeValidSlideMtm` by name.  Identical to the raw flags when no forcing owner is
+    // active, so a plain dated run is byte-unchanged.
+    let eff_tv_slide = if fixed_topology || fixed_alignment { 0.0 } else { weight_timevalid_slide };
+    let eff_tv_slide_mtm = if fixed_topology || fixed_alignment { 0.0 } else { weight_timevalid_slide_mtm };
     // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
     // (rust/src/cli/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
     // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
@@ -661,14 +684,11 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
                      --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
     }
-    // §A2 Electric-Monk gaps-as-missing: the folded rate MIXTURE (+Γ/+I/+I+Γ, incl. on --gtr) is now
+    // §A2 Electric-Monk gaps-as-missing: the folded rate MIXTURE (+Γ/+I/+I+Γ, incl. on --gtr) is
     // SUPPORTED — the gaps-as-missing obs-table is C·A-expanded (run.rs `obs_expansion_table_csr_mixture`),
-    // so the wildcard lights every base state in every rate class (T2.7).  The PER-COLUMN / profile-mixture
-    // OWNERS (codon-site-ω / RASER / MutSel / CAT / C-mixture / TKF-DP / partition / branch-(site)-ω /
-    // MixDom) stay refused: their C·A block structure is NOT the folded-rate-mixture replication (deferred).
-    if electric_monk && (sample_gy_omega || sample_raser || sample_mutsel || sample_site_omega || mss_on || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom) {
-        die("--electric-monk gaps-as-missing composes with a single-class model, --gtr, and the folded rate mixture (--gamma / --invariable) in the native binary; the per-column & profile-mixture substitution owners need their own C·A wildcard expansion (deferred-by-name).".into());
-    }
+    // so the wildcard lights every base state in every rate class (T2.7).  Whether a substitution OWNER
+    // also composes is now answered on its `OwnerCaps::composes_with_gaps_as_missing` row and refused
+    // below, next to the other capability mirrors — see `gaps_as_missing_uncomposed_owner`.
     // ★ 2026-10-28 sweep — `--electric-monk` + BOTH `--gamma` and `--invariable` (+I+Γ) was REFUSED here
     // with a message asserting "+Γ and +I each compose byte-identically with electric-monk, but the
     // combined +I+Γ C·A missing-leaf peel has a residual native-vs-TS divergence — a knife-edge
@@ -1404,7 +1424,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // Key / within-clade / spec order is irrelevant (the engine PARSES mode2_json; monophyly is a SET
         // test, calibration is additive).  TS Number("")=0 for an empty param ⇒ empty/whitespace→0.0.
         if constraint.is_none() && calibrate.is_none() && date_uncertainty.is_none()
-            && weight_timevalid_slide == 0.0 && weight_timevalid_slide_mtm == 0.0 {
+            // ★ the EFFECTIVE dated weights: a forcing owner zeroes them, and this short-circuit must then
+            // take the SAME `base` branch a no-dated-weight run takes, or the rebuilt `v` would be
+            // re-serialised (key order / float formatting) and could differ byte-wise from `base`.
+            && eff_tv_slide == 0.0 && eff_tv_slide_mtm == 0.0 {
             base
         } else {
             let resolve = |csv: &str| -> Vec<evolmoves::tree::Node> {
@@ -1521,9 +1544,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // the CLI boundary (like `eff_reattach_mtm`), since the engine reads the mode2_json weights as-is.
             // Guarded on non-zero ⇒ default runs are byte-identical (the derived base already carries 0.0).
             // The engine enforces the UCLN-required guard (timetree/state.rs) when these are > 0.
-            if weight_timevalid_slide != 0.0 || weight_timevalid_slide_mtm != 0.0 {
-                v["w_time_valid_slide"] = serde_json::json!(class_weight_topology * weight_timevalid_slide);
-                v["w_time_valid_slide_mtm"] = serde_json::json!(class_weight_topology * weight_timevalid_slide_mtm);
+            if eff_tv_slide != 0.0 || eff_tv_slide_mtm != 0.0 {
+                v["w_time_valid_slide"] = serde_json::json!(class_weight_topology * eff_tv_slide);
+                v["w_time_valid_slide_mtm"] = serde_json::json!(class_weight_topology * eff_tv_slide_mtm);
             }
             if !monophyly.is_empty() { v["monophyly_clades"] = serde_json::json!(monophyly); }
             if !cal_specs.is_empty() { v["calibration_specs"] = serde_json::json!(cal_specs); }
@@ -1770,7 +1793,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     }
     // reattachMtm is a REALIGNING move ⇒ Electric Monk disables it too; pruneGraft (non-realigning SPR)
     // is zeroed only by the fixed-TOPOLOGY owners (branch-ω etc.), NOT by Electric Monk (it KEEPS SPR).
-    let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || mixdom || sample_mixdom || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp || summed_out_msa;
+    // (`fixed_topology` is bound ABOVE, before the mode2 wire — see the hoist note.)
     // Mode-2 (--time-tree) reparameterizes branch lengths as (node age × clock rate) ⇒ the Mode-1
     // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
     // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
@@ -1819,7 +1842,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // `--sample-mutsel-sites` JOINS both lists as of Cluster H (see the comment where its old refusal
     // stood): TS gained the matching `FIXED_ALIGNMENT_DISABLED_MOVES` block, so mirroring the zeroing is
     // now the faithful behaviour and the bespoke refusal would wrongly reject a config TS runs.
-    let fixed_alignment = bso_on || partition_on || electric_monk || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp;
+    // (`fixed_alignment` is bound ABOVE, before the mode2 wire — see the hoist note.)
     // S38 (--branch-site-omega-moving): co-sample the alignment via alignBranch + alignNode (the born-only
     // column repair) — matches TS `bsKeepAlign = {alignBranch, alignNode}` (run-analysis.ts:394).  alignSubtree
     // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard in engine/state.rs `EngineState` setup,
@@ -2040,6 +2063,26 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // --weight-timevalid-slide 5` exited 101 carrying an already-correctly-worded deferral.
     if let Some(msg) = evolmoves::engine::owner_caps_refusal(&cfg) {
         die(msg.to_string());
+    }
+    // ★ 2026-10-29 — `--electric-monk` gaps-as-missing × a substitution OWNER, DERIVED from
+    // `OwnerCaps::composes_with_gaps_as_missing` instead of the 13-term hand OR-list that used to sit up
+    // near the other electric-monk checks.  That list had drifted BOTH WAYS: it OMITTED
+    // `--sample-raser-persite`, so the composition reached the kernel and PANICKED (exit 101,
+    // "Felsenstein leaf fill: observed symbol 14 is outside the observation table (covers 0..4)") while
+    // every sibling owner got a graceful exit 1 — and it REFUSED `--sample-cat` and `--partition`, which
+    // MEASURE byte-identical native == TS on `-o` AND `--trace`, gapped AND gapless, so those two are now
+    // ALLOWED (their per-class generator is a single A×A Q, not a C·A replication).
+    //
+    // ⚠ STILL DELIBERATELY OVER-BROAD, DECLARED (see the row doc): `--sample-raser` /
+    // `--sample-raser-persite` are byte-identical native == TS on GAPLESS input, and fail only when the
+    // fixed alignment actually contains a gap.  Narrowing to "a gap was decoded" needs the
+    // gaps-as-missing parse to report whether it emitted a wildcard — a named follow-up.
+    if cfg.gaps_as_missing {
+        if let Some(flag) = evolmoves::engine::gaps_as_missing_uncomposed_owner(&cfg) {
+            die(format!(
+                "--electric-monk gaps-as-missing composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A compound / profile-mixture alphabet, and the gaps-as-missing wildcard observation table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the leaf fill would index outside it. --electric-monk composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition."
+            ));
+        }
     }
     // ★ Likewise the §A5 trait composition: the two BOTH-FACTOR owners carry their own target, which has
     // no additive trait term, so a `--trait-ctmc` chain there would silently drop the trait contribution

@@ -89,10 +89,52 @@ const ready = fs.existsSync(NATIVE);
     });
   }
 
-  test('--electric-monk + a per-column owner (--sample-cat) is still refused', () => {
-    const n = runNative(['--input', dnaIn, '--alphabet', 'dna', '--electric-monk', ...W,
-      '--sample-cat', '-o', path.join(dir, 'ref-cat.sto')]);
-    expect(n.status).toBe(1);
-    expect((n.stderr ?? '').toLowerCase()).toContain('electric-monk');
-  });
+  // ★ 2026-10-29 RE-BASELINED, with evidence.  This was `--electric-monk + a per-column owner
+  // (--sample-cat) is still refused`, asserting `n.status === 1`.  That pinned a NARROWING as correct
+  // behaviour: the 13-term hand OR-list behind it refused `--sample-cat` and `--partition`, both of
+  // which MEASURE byte-identical native == TS — their per-class generator is a single A×A Q, not a C·A
+  // replication, so the base-width gaps-as-missing wildcard table addresses it correctly.  The refusal
+  // is now DERIVED from `OwnerCaps::composes_with_gaps_as_missing`, those two rows are `true`, and the
+  // assertion is upgraded from "is refused" to the strictly stronger "is byte-identical to TS".
+  //
+  // The SAME list had drifted the other way too: `--sample-raser-persite` was MISSING from it, so that
+  // composition reached the kernel and panicked (exit 101) where every sibling exited 1.  Both
+  // directions are pinned below.
+  for (const [label, extra] of [
+    ['--sample-cat', ['--sample-cat']],
+    ['--partition', ['--partition', '1-5:A,6-10:B']],
+  ] as const) {
+    test(`electric-monk + ${label} == TS byte-for-byte (-o AND --trace)`, () => {
+      const nTr = path.join(dir, `n-emc-${label.replace(/\W+/g, '')}.tsv`);
+      const tTr = path.join(dir, `t-emc-${label.replace(/\W+/g, '')}.tsv`);
+      const args = (o: string, tr: string) => ['--input', dnaIn, '--alphabet', 'dna', '--seed', '42',
+        '--iterations', '60', '--electric-monk', ...W, ...extra, '--thinning', '1', '--trace', tr, '-o', o];
+      const nOut = path.join(dir, `n-emc-${label.replace(/\W+/g, '')}.sto`);
+      const tOut = path.join(dir, `t-emc-${label.replace(/\W+/g, '')}.sto`);
+      const n = runNative(args(nOut, nTr));
+      const t = runTS(args(tOut, tTr));
+      expect(n.stderr ?? '').not.toContain('panicked at');
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+      // ★ `-o` alone is the wrong instrument for a scoring defect — compare the trace too.
+      expect(fs.readFileSync(nTr, 'utf-8')).toBe(fs.readFileSync(tTr, 'utf-8'));
+      // NON-VACUITY off the TS side (the native prints nothing on success): the owner must actually move.
+      if (label === '--sample-cat') expect(t.stderr ?? '').toMatch(/cat\.reassignGibbs\s+\d+\s*\/\s*[1-9]/);
+      else expect(t.stderr ?? '').toMatch(/partition\.rateSlide\s+\d+\s*\/\s*[1-9]/);
+    });
+  }
+
+  // The owners that genuinely CANNOT compose: refused BY NAME (exit 1 + the message), never a panic.
+  // `--sample-raser-persite` is the one that used to be missing from the hand list and panicked.
+  for (const flag of ['--sample-raser', '--sample-raser-persite'] as const) {
+    test(`electric-monk + ${flag} is refused BY NAME, not by panic`, () => {
+      const n = runNative(['--input', dnaIn, '--alphabet', 'dna', '--electric-monk', ...W,
+        '--seed', '42', '--iterations', '20', flag, '-o', path.join(dir, `ref-${flag}.sto`)]);
+      // Pinned on the MESSAGE, never on `status !== 0` alone: an exit code cannot say WHICH guard fired.
+      expect(n.stderr ?? '').not.toContain('panicked at');
+      expect(n.stderr ?? '').toContain(`--electric-monk gaps-as-missing composed with ${flag} is deferred-by-name`);
+      expect(n.status).toBe(1);
+    });
+  }
 });

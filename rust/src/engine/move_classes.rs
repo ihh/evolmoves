@@ -209,6 +209,26 @@ pub(crate) struct OwnerCaps {
     /// produce.  Composing them properly means folding `trait_log_likelihood` into those two owner
     /// targets at TS's exact float sites — a real feature port, DEFERRED-BY-NAME.
     pub(crate) composes_with_trait: bool,
+    /// ★ 2026-10-29 — whether this owner's substitution peel can be scored against the GAPS-AS-MISSING
+    /// (`--electric-monk`) wildcard observation table.  `ObsTable::iupac` is built over the BASE
+    /// alphabet and is widened only by `rederive_blocks(c)` for a FOLDED RATE MIXTURE, so an owner whose
+    /// peel runs over an m·A COMPOUND alphabet meets an extended index against a base-width table.
+    ///
+    /// This replaces a 13-term hand-maintained OR-list in `commands/mcmc.rs`, which (a) OMITTED
+    /// `--sample-raser-persite` — so that composition reached the kernel and PANICKED (exit 101,
+    /// "Felsenstein leaf fill: observed symbol … is outside the observation table") where every sibling
+    /// got a graceful exit 1 — and (b) refused `--sample-cat` and `--partition`, which MEASURE as
+    /// byte-identical native == TS on `-o` AND `--trace`, gapped and gapless (their per-class generator
+    /// is a single A×A Q, not a C·A replication).  Same drift class as `owns_indel`.
+    ///
+    /// ⚠ DELIBERATELY OVER-BROAD, DECLARED: `raser` / `site-nu` are byte-identical native == TS on
+    /// GAPLESS input (no gap ⇒ no wildcard is ever emitted ⇒ the base-width table is never mis-indexed)
+    /// and only fail when the fixed alignment actually CONTAINS gaps.  The honest predicate is
+    /// `(a gap was decoded) && !composes_with_gaps_as_missing`, which needs the gaps-as-missing parse to
+    /// report whether it emitted a wildcard (`io/mod.rs:279` hardcodes `uses_extended: true`); that is a
+    /// NAMED follow-up, not done here, because flipping `uses_extended` also re-selects `ObsTable::iupac`
+    /// vs `legacy()` and would risk the bytes of the passing Electric-Monk gates.
+    pub(crate) composes_with_gaps_as_missing: bool,
     /// The align/topology refusal message (verbatim from the assert this row replaced).
     pub(crate) msg: &'static str,
     /// The `sub.mix.is_trivial()` refusal message.
@@ -242,6 +262,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: false,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: RASER per-site ν is FIXED-alignment (column-keyed z-map) — align/topology moves not wired. Use treeScale/branchSlide + siteNu.reassignGibbs/weightGibbs.",
         mix_msg: "engine: RASER per-site ν owns the substitution factor — sub.mix must be trivial (the m rate classes are the compound rate-class axis, not a folded +Γ)",
         indel_msg: NO_MSG,
@@ -265,6 +286,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: branch-site-ω moving-align supports alignBranch + alignNode only; alignSubtree (gapped-codon rewind) + topology (re-keys the topology-keyed fg_set) are not wired — deferred-by-name (rust-port-branch-site-omega.md).",
         mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -287,6 +309,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: branch-site-ω × align/topology moves not wired without --branch-site-omega-moving (column-keyed z + topology-keyed fg_set) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides.",
         mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -309,6 +332,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: branch-ω × topology moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) not wired — they re-key the topology-keyed foreground set — deferred-by-name (rust-port-branch-omega.md). align moves + treeScale/branchSlide + the ω-class slides ARE supported.",
         mix_msg: "engine: branch-ω owns the substitution factor — sub.mix must be trivial (the classes are per-branch ω's, not +Γ)",
         indel_msg: NO_MSG,
@@ -330,6 +354,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: codon-site-ω is FIXED-alignment — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteOmega.reassignGibbs/weightGibbs.",
         mix_msg: "engine: codon-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the per-column ω-grid, not +Γ)",
         indel_msg: NO_MSG,
@@ -375,6 +400,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: NO_MSG,
         mix_msg: "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)",
         indel_msg: NO_MSG,
@@ -421,6 +447,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: MutSel × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm — the dated-mover Class-E owner-prior fold) is not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA/slideNode/slideNodeAlign + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation).",
         mix_msg: "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)",
         indel_msg: NO_MSG,
@@ -442,6 +469,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: MutSel-sites is FIXED-alignment (per-column z-map) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteMutsel.reassignGibbs/weightGibbs/fitnessSlide.",
         mix_msg: "engine: MutSel-sites owns the substitution factor — sub.mix must be trivial (the mixture is the per-column fitness-profile classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -464,6 +492,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: true,
         msg: "engine: CAT TOPOLOGY moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) are not yet wired (deferred-by-name). alignBranch/alignNode/alignSubtree ARE wired via the moving-alignment column repair. Use treeScale/branchSlide/alignBranch/alignNode/alignSubtree + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide).",
         mix_msg: "engine: CAT owns the substitution factor — sub.mix must be trivial (the mixture is the per-column DP profile classes, not +Γ)",
         indel_msg: NO_MSG,
@@ -485,6 +514,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: false,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: true,
         msg: "engine: partitions are FIXED-alignment (per-column labels) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + partition.rateSlide (+ unlinked-gtr freq/exch slides).",
         mix_msg: "engine: partitions own the substitution factor — sub.mix must be trivial (the per-column dispatch is the model, not a folded +Γ)",
         indel_msg: NO_MSG,
@@ -522,6 +552,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: false,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: C-mixture × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm) is not gated — deferred-by-name. C-mixture × align moves + every Mode-1 topology mover (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach) + treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs ARE supported.",
         mix_msg: "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)",
         indel_msg: NO_MSG,
@@ -544,6 +575,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true,
         composes_with_trait: false,
+        composes_with_gaps_as_missing: false,
         msg: "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering.",
         mix_msg: "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).",
         indel_msg: "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).",
@@ -566,6 +598,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: false,
         composes_with_trait: false,
+        composes_with_gaps_as_missing: false,
         msg: "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral.",
         mix_msg: "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).",
         indel_msg: "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.",
@@ -608,6 +641,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: false,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: "engine: TKF-DP is FIXED-alignment / FIXED-topology in the engine — align/topology moves (incl. Mode-2 dated-topology) are not wired, and the base align arm would score the FOLDED substitution factor while the carried target is the TkfDp factor. Deferred-by-name: TS keeps only the --tkfdp-realign PINNED-PAIR realign live, which is a distinct kernel (not ported). Use treeScale/branchSlide + tkfdp.reassignGibbs/pottsSlide/alphaZ.",
         mix_msg: "engine: TKF-DP owns the substitution factor — sub.mix must be trivial (the cap-2 site classes ARE the mixture; a folded +Γ/+I does not terminate)",
         indel_msg: NO_MSG,
@@ -630,6 +664,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        composes_with_gaps_as_missing: false,
         msg: NO_MSG,
         mix_msg: "engine: GY94 owns the substitution factor — sub.mix must be trivial (the CLI refuses --sample-gy-omega × +Γ/+I; a folded mixture would double-score the GY94 Q)",
         indel_msg: NO_MSG,
@@ -782,6 +817,19 @@ pub fn resume_uncarried_owner(cfg: &NativeRunConfig) -> Option<&'static str> {
 pub fn trait_uncomposed_owner(cfg: &NativeRunConfig) -> Option<&'static str> {
     let p = owner_presence_from_config(cfg);
     OWNER_CAPS.iter().find(|c| !c.composes_with_trait && owner_active(c.tag, &p)).map(|c| c.flag)
+}
+
+/// The CLI flag of the first ACTIVE owner whose substitution peel cannot be scored against the
+/// GAPS-AS-MISSING (`--electric-monk`) wildcard observation table
+/// ([`OwnerCaps::composes_with_gaps_as_missing`]), or `None` if every active owner composes.
+///
+/// Replaces a 13-term hand-maintained OR-list in `commands/mcmc.rs` that had drifted BOTH WAYS — it
+/// omitted `--sample-raser-persite` (⇒ exit 101 in the Felsenstein leaf fill) and refused `--sample-cat`
+/// / `--partition` (⇒ measured byte-identical, so a narrowing).  Same `trait_uncomposed_owner` /
+/// `replica_uncarried_owner` discipline: a new owner answers on its row, this site never needs editing.
+pub fn gaps_as_missing_uncomposed_owner(cfg: &NativeRunConfig) -> Option<&'static str> {
+    let p = owner_presence_from_config(cfg);
+    OWNER_CAPS.iter().find(|c| !c.composes_with_gaps_as_missing && owner_active(c.tag, &p)).map(|c| c.flag)
 }
 
 /// The first ACTIVE owner's capability-row refusal message for a `NativeRunConfig`'s EFFECTIVE move
