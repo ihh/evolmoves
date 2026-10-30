@@ -2551,6 +2551,37 @@ impl EngineState {
         if w_mix_km > 0.0 {
             term_axes.push((94, w_mix_km));
         }
+        // §A1 TKF-DP cap-2 term-ops, in the columnCRPCap2Prior operator[] order: reassignColumns(109) →
+        // pottsSlide(110) → alphaZSlice(111).
+        //
+        // ★ 2026-10-29 — MOVED UP, FROM AFTER THE MODE-2 / TRAIT / ANCESTRAL PUSHES TO BEFORE THEM.  This
+        // block sat LAST in the pool, but TS `run-analysis.ts` registers `columnCRPCap2` **20th** — BEFORE
+        // `traitCTMC` (25th) and before the Mode-2 terms (`constantCoalescentFixedNe` / the tree prior /
+        // `timeTreeMoves` / `timeTreeRateMoves`, 26th-29th).  The pool order IS the `selectMove` order, so
+        // with tkfdp co-active with ANY of those the two tiers drew a DIFFERENT op and the chains diverged
+        // immediately — the #87/#88 term-op-ORDER class.
+        //
+        // It never bit before because almost every pair of substitution owners is MUTUALLY EXCLUSIVE, so
+        // the engine's intra-owner push order is unobservable; tkfdp × Mode-2 / × trait / × ancestral are
+        // among the few compositions where a relative order is actually reachable.
+        //
+        // MEASURED (protein-4, a 2-component mixture model, 40 iters, DEFAULT weights, `--thinning 1`):
+        //   --sample-tkfdp alone                         -o SAME, trace SAME (41/41)
+        //   --sample-tkfdp --time-tree --yule, ops ZEROED -o SAME, trace SAME  (so the dated half is fine)
+        //   --sample-tkfdp --time-tree --yule, ops LIVE   -o DIFF at byte 33, 39 of 41 trace rows differ,
+        //                                                 tree_height ALREADY differs at iteration 2
+        // Both tiers exit 0 throughout — a SILENT WRONG ANSWER, the worst shape.
+        if let Some(rs) = tkfdp.as_ref() {
+            if rs.w_reassign > 0.0 {
+                term_axes.push((109, rs.w_reassign));
+            }
+            if rs.w_potts > 0.0 {
+                term_axes.push((110, rs.w_potts));
+            }
+            if rs.w_alphaz > 0.0 {
+                term_axes.push((111, rs.w_alphaz));
+            }
+        }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
             // timeTreeRateMovesTerm]: the TREE-PRIOR param-op(s) FIRST (priorTerms[0] — Coalescent ⇒
@@ -2614,21 +2645,6 @@ impl EngineState {
         // residues are a Gibbs by-product (logProb=0, NOT in the target) ⇒ the op always-accepts, logHR=0.
         if w_resample_ancestral > 0.0 {
             term_axes.push((108, w_resample_ancestral));
-        }
-        // §A1 TKF-DP cap-2 term-ops, in the columnCRPCap2Prior operator[] order: reassignColumns(109) →
-        // pottsSlide(110) → alphaZSlice(111).  Inc 3 ships ONLY pottsSlide(110); 109/111 are added in Inc 4/5
-        // (their arms are unported ⇒ a weight>0 selection would hit the `_` unreachable — the gate holds them
-        // at 0).  The push ORDER (109 before 110 before 111) is set here for Inc 4/5 to slot into.
-        if let Some(rs) = tkfdp.as_ref() {
-            if rs.w_reassign > 0.0 {
-                term_axes.push((109, rs.w_reassign));
-            }
-            if rs.w_potts > 0.0 {
-                term_axes.push((110, rs.w_potts));
-            }
-            if rs.w_alphaz > 0.0 {
-                term_axes.push((111, rs.w_alphaz));
-            }
         }
         // `total` = TS `totalWeight` EXACTLY: the builtin left-fold (alignSubtree → … → reattachMtm →
         // timeValidSlideMtm/Slide; the engine's unported builtins — alignBranchFull/alignNodeFull/PGA/

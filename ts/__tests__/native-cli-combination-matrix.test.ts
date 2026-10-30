@@ -671,13 +671,15 @@ const SWEEP_CELLS: SweepCell[] = [
       'MixDom owns the indel factor'],
     ['--sample-mixdom × --sample-indel', () => ['--input', prot, '-m', LG, '--sample-mixdom', '--sample-indel'],
       'MixDom owns the indel factor'],
-    // `composes_with_extended_obs`, reached by the IUPAC producer (the gaps-as-missing producer is
-    // pinned in native-cli-electric-monk-mixture).  TS also fails on these, so refusing is not a
-    // narrowing — it replaces a raw panic with a named refusal.
+    // `composes_with_extended_leaf_obs`, reached by the IUPAC producer (the gaps-as-missing producer is
+    // a SEPARATE bit, pinned in native-cli-electric-monk-mixture).  The two bits are separate because
+    // merging them narrowed a passing config: `native-cli-tkfdp`'s `*` internal-node placeholder rows
+    // also set `uses_extended`, and `--sample-tkfdp` works there.  TS also fails on these two, so
+    // refusing is not a narrowing — it replaces a raw panic with a named refusal.
     ['IUPAC input × --sample-raser', () => ['--input', iupac, '--alphabet', 'dna', '--sample-raser'],
-      'IUPAC degenerate residues in the input composed with --sample-raser is deferred-by-name'],
+      'composed with --sample-raser is deferred-by-name'],
     ['IUPAC input × --sample-raser-persite', () => ['--input', iupac, '--alphabet', 'dna', '--sample-raser-persite'],
-      'IUPAC degenerate residues in the input composed with --sample-raser-persite is deferred-by-name'],
+      'composed with --sample-raser-persite is deferred-by-name'],
     // `allows_local_envelope` — isolated to CAT by measurement; every other owner is byte-identical
     // under --local-envelope and those cells are in SWEEP_CELLS above.
     ['--sample-cat × --local-envelope', () => ['--input', prot, '-m', LG, '--sample-cat', '--local-envelope'],

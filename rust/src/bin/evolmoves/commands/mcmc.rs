@@ -688,7 +688,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // SUPPORTED — the gaps-as-missing obs-table is C·A-expanded (run.rs `obs_expansion_table_csr_mixture`),
     // so the wildcard lights every base state in every rate class (T2.7).  Whether a substitution OWNER
     // also composes is now answered on its `OwnerCaps::composes_with_extended_obs` row and refused
-    // below, next to the other capability mirrors — see `extended_obs_uncomposed_owner`.
+    // below, next to the other capability mirrors — see `gaps_as_missing_uncomposed_owner` / `extended_leaf_obs_uncomposed_owner`.
     // ★ 2026-10-28 sweep — `--electric-monk` + BOTH `--gamma` and `--invariable` (+I+Γ) was REFUSED here
     // with a message asserting "+Γ and +I each compose byte-identically with electric-monk, but the
     // combined +I+Γ C·A missing-leaf peel has a residual native-vs-TS divergence — a knife-edge
@@ -2077,21 +2077,22 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // `--sample-raser-persite` are byte-identical native == TS on GAPLESS input, and fail only when the
     // fixed alignment actually contains a gap.  Narrowing to "a gap was decoded" needs the
     // gaps-as-missing parse to report whether it emitted a wildcard — a named follow-up.
-    // ONE guard, TWO producers of extended observation indices — `--electric-monk`'s gaps-as-missing
-    // wildcard AND an IUPAC degenerate residue in the INPUT.  Both widen the observed alphabet beyond the
-    // base one, both meet the SAME `ObsTable` built over the base alphabet, and both PANICKED at the SAME
-    // assert (`kernels/felsenstein_probspace.rs` leaf fill) for an m·A compound owner.  Keying them
-    // separately is how the IUPAC half survived the 2026-10-28 sweep, which recorded it as fixed for
-    // "every owner" — measured, it was fixed for no-owner / +Γ / +I / cat / partition only.
-    if cfg.gaps_as_missing || cfg.extended_obs {
-        if let Some(flag) = evolmoves::engine::extended_obs_uncomposed_owner(&cfg) {
-            let producer = if cfg.gaps_as_missing {
-                "--electric-monk gaps-as-missing wildcards"
-            } else {
-                "IUPAC degenerate residues in the input"
-            };
+    // ★ 2026-10-29 — TWO PRODUCERS of extended observation indices, TWO DERIVED GUARDS.  Both install
+    // the same `ObsTable::iupac`, so one shared bit looked right — but merging them NARROWED a passing
+    // config: `native-cli-tkfdp`'s fixture uses `*` internal-node placeholder rows, which set
+    // `uses_extended`, and `--sample-tkfdp` works there while being correctly refused under
+    // `--electric-monk`.  The row doc records the measurement for each.
+    if cfg.gaps_as_missing {
+        if let Some(flag) = evolmoves::engine::gaps_as_missing_uncomposed_owner(&cfg) {
             die(format!(
-                "{producer} composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A compound / profile-mixture alphabet, and the extended observation table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the Felsenstein leaf fill would index outside it. The extended observed alphabet composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition."
+                "--electric-monk gaps-as-missing wildcards composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A compound / profile-mixture alphabet, and the extended observation table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the Felsenstein leaf fill would index outside it. --electric-monk composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition."
+            ));
+        }
+    }
+    if cfg.extended_obs {
+        if let Some(flag) = evolmoves::engine::extended_leaf_obs_uncomposed_owner(&cfg) {
+            die(format!(
+                "an EXTENDED observed residue in the input (an IUPAC degenerate code, or a `*` placeholder) composed with {flag} is deferred-by-name: that owner's substitution peel runs over the m·A COMPOUND alphabet while the observation table is built over the BASE alphabet, so the Felsenstein leaf fill would index outside it (it previously PANICKED). Use canonical residues with this owner, or drop the owner."
             ));
         }
     }
