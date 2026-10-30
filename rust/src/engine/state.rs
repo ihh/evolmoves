@@ -5364,11 +5364,14 @@ mod factor_source_guards {
             let lines: Vec<&str> = src.lines().collect();
             let mut in_fn = String::from("<file scope>");
             for (i, line) in lines.iter().enumerate() {
-                // Track the enclosing function: every item in these files declares at column 0.
-                if let Some(rest) = line
+                // Track the enclosing function.  Free items declare at column 0; `impl` METHODS are
+                // indented, so trim first (missing that reported `EngineState::new`'s construction site
+                // under the name of an unrelated nested helper).
+                let t = line.trim_start();
+                if let Some(rest) = t
                     .strip_prefix("pub(crate) fn ")
-                    .or_else(|| line.strip_prefix("pub fn "))
-                    .or_else(|| line.strip_prefix("fn "))
+                    .or_else(|| t.strip_prefix("pub fn "))
+                    .or_else(|| t.strip_prefix("fn "))
                 {
                     in_fn = rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string();
                 }
@@ -5453,6 +5456,126 @@ mod factor_source_guards {
              because its owner REFUSES --trait-ctmc by name, add its fn to TRAIT_NONE_ALLOWED_FNS with \
              that reason):\n{}",
             bad.join("\n")
+        );
+    }
+
+    /// `engine_likelihood(<history>, &<name>, …)` ⇒ `Some("<name>")` when the factor argument is a BARE
+    /// local reference (not an inline literal, not a method call).
+    fn factor_arg_local(text: &str) -> Option<String> {
+        let after = text.split_once("engine_likelihood(")?.1;
+        let arg = after.split(',').nth(1)?.trim().strip_prefix('&')?;
+        let name: String = arg.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        // A bare local is the WHOLE argument — `&sf` not `&SubFactor::Folded { .. }` or `&x.y()`.
+        if !name.is_empty() && arg.len() == name.len() && !name.starts_with(char::is_uppercase) {
+            Some(name)
+        } else {
+            None
+        }
+    }
+
+    /// Is `let <name> = …` in a scanned source built by a `sub_factor(…)` dispatch?
+    fn binding_comes_from_a_dispatch(name: &str) -> bool {
+        scanned_sources().iter().any(|(_, src)| {
+            src.find(&format!("let {name} = ")).is_some_and(|i| {
+                // The binding's own expression: up to its terminating `;`.
+                src[i..].split_once(';').is_some_and(|(expr, _)| expr.contains("sub_factor("))
+            })
+        })
+    }
+
+    /// Enclosing functions permitted to pass the RESIDENT-spelling `SubFactor::Folded { q, pi, mix }`
+    /// (bound as `base_fac`) to `engine_likelihood`.  All four are the DECOUPLED BASE inside an owner
+    /// realign fold: TS strips the owner's substitution override for the realign, scores the proposal
+    /// against the base TKF fold, and the fold then adds the owner's own delta — and the structure is
+    /// NON-telescoped on purpose (reproducing `buildAlignProposal`'s two equal base evals so they cancel
+    /// at the ULP; the telescoped form left a multi-branch ~1e-14 canary).  Routing these through the
+    /// owner dispatch would score the OWNER factor and break the live §A2-CAT / §A0-MixDom gates.
+    /// This is the `align/moves.rs` half of CLAUDE.md's "5 of 28 `SubFactor::Folded` literals must stay
+    /// folded"; the fifth was `recompute_cur_ll_folded`, since collapsed into `recompute_cur_ll`.
+    const RESIDENT_FOLDED_ALLOWED_FNS: &[&str] =
+        &["mixdom_realign_fold", "summed_out_realign_fold", "cat_realign_fold", "branch_site_realign_fold"];
+
+    /// Every `engine_likelihood(` call's SUBSTITUTION factor is either an owner DISPATCH, a factor built
+    /// from a PROPOSED parameter, or an allow-listed decoupled base — never a hand-written re-spelling of
+    /// the RESIDENT folded generator.
+    ///
+    /// ★ PLAN CORRECTION (2026-10-29).  The brief asked for the `sub_owner` half of "a move site must be
+    /// structurally unable to re-spell its likelihood factors" to be finished the way the indel half was:
+    /// make every site read the factor from the ctx.  **That is not achievable and would be WRONG.**
+    /// Unlike the indel and trait arguments — where there is exactly ONE correct value per move, the
+    /// resident one — the substitution argument has a LEGITIMATE per-site variation: a term-op arm scores
+    /// the PROPOSED parameter.  Of the 32 call sites, 28 are deliberately not the resident factor:
+    ///   * 10 `SubFactor::Folded` literals in `state.rs` name a PROPOSED value (`new_sub.mix` for the
+    ///     +I/+Γ slides, `q_prime` / `pi_new` / `pi_prime` for the GTR block-Gibbs and GY94 ω/κ slides).
+    ///     `sub_owner.sub_factor(q, pi, mix)` returns the RESIDENT generator and cannot express these.
+    ///   * 18 owner-specific literals (`SubFactor::Cat` / `CMixture` / `Partition` / `SiteOmega` /
+    ///     `SiteNu` / `BranchOmega` / `BranchSiteOmega` / `MutSelSites` / `TkfDp`) sit in that owner's OWN
+    ///     term-op arm and score the PATCHED owner state the arm is proposing.
+    /// So the invariant that IS both true and load-bearing is the narrower one this test pins: the
+    /// RESIDENT spelling must not be hand-written, because that is the #86 wrong-factor class (an arm
+    /// scoring the base generator while an owner is resident).  Cluster A removed those; this keeps them
+    /// out.  The three remaining ACTIVE-target sites in `align/moves.rs` now go through
+    /// `MoveCtx::target_likelihood`, which supplies all four arguments at once.
+    #[test]
+    fn engine_likelihood_sites_do_not_hardcode_the_resident_sub_factor() {
+        let bad: Vec<String> = engine_likelihood_calls()
+            .iter()
+            .filter(|c| {
+                // An owner dispatch, or the ctx bundle — always fine.
+                if c.text.contains("sub_factor(") {
+                    return false;
+                }
+                // …or a bare local bound FROM a dispatch (`let sf = SubOwnerRef{..}.sub_factor(..)`, the
+                // `EngineState::new` construction site).  Resolved one level rather than allow-listed by
+                // name, so renaming the local cannot silently exempt a NEW hand-written factor.
+                if let Some(name) = factor_arg_local(&c.text) {
+                    if binding_comes_from_a_dispatch(&name) {
+                        return false;
+                    }
+                }
+                // A factor built from a PROPOSED parameter, or an owner-specific factor in that owner's
+                // own arm — fine (see the doc comment).
+                if ["new_sub.mix", "q_prime", "pi_new", "pi_prime"].iter().any(|p| c.text.contains(p)) {
+                    return false;
+                }
+                if c.text.contains("SubFactor::") && !c.text.contains("SubFactor::Folded") {
+                    return false;
+                }
+                // What is left is the RESIDENT folded spelling (`base_fac` / an inline
+                // `SubFactor::Folded { q, pi, mix: sub.mix }`): allowed only in the named folds.
+                !RESIDENT_FOLDED_ALLOWED_FNS.contains(&c.in_fn.as_str())
+            })
+            .map(Call::site)
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "an engine_likelihood call hand-writes the RESIDENT substitution factor instead of dispatching \
+             through `MoveCtx::target_likelihood()` / `SubOwnerRef::sub_factor()` — with an owner resident \
+             this scores the BASE generator and corrupts `cur_ll` (the #86 class).  If the site genuinely \
+             needs the DECOUPLED BASE, add its fn to RESIDENT_FOLDED_ALLOWED_FNS with that reason:\n{}",
+            bad.join("\n")
+        );
+    }
+
+    /// ⛔ `MoveCtx::target_likelihood` must stay `#[inline(always)]`.  With a plain `#[inline]` HINT the
+    /// wrapper is NOT byte-neutral: 2 of 23 native configs shifted (`--sample-cmixture` and
+    /// `--branch-omega`, the latter by ~2 nats of trace logL from iteration 3 — real accept flips),
+    /// while writing the same expression inline at the call sites reproduced the pre-change bytes
+    /// exactly.  So the Audit tier's bit-identity depends on that call frame being erased.  See the
+    /// function's own doc comment for the measurement and the named follow-up.
+    #[test]
+    fn target_likelihood_is_always_inlined() {
+        const MOVES: &str = include_str!("align/moves.rs");
+        let i = MOVES.find("pub(crate) fn target_likelihood(").expect("the ctx likelihood bundle");
+        // The attribute sits immediately above the signature, after the doc comment.
+        let head = &MOVES[..i];
+        let last_attr = head.rfind("#[inline").expect("target_likelihood carries an inline attribute");
+        assert!(
+            head[last_attr..].starts_with("#[inline(always)]"),
+            "MoveCtx::target_likelihood must be `#[inline(always)]`, not `{}` — a plain #[inline] hint is \
+             NOT byte-neutral here (measured: --sample-cmixture and --branch-omega shift, the latter by \
+             ~2 nats from trace iteration 3)",
+            head[last_attr..].lines().next().unwrap_or("")
         );
     }
 

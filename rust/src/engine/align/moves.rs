@@ -300,6 +300,40 @@ impl<'a> MoveCtx<'a, '_> {
     pub(crate) fn sub_factor(&self) -> SubFactor<'a> {
         self.sub_owner.sub_factor(self.q, self.pi, self.sub.mix)
     }
+
+    /// ★ 2026-10-29 — THE ACTIVE TARGET LIKELIHOOD, with ALL FOUR of `engine_likelihood`'s factor
+    /// arguments supplied from this one ctx: the resident substitution owner ([`Self::sub_factor`]), the
+    /// resident indel factor, the TARGET peel space's observation table, and the §A5 trait factor.
+    ///
+    /// WHY IT EXISTS.  The 2026-10-28 sweep's highest-severity class was a move site RE-SPELLING one of
+    /// those four by hand: six term-op arms wrote `IndelFactor::Rates{..}` over a resident `ConstantZero`
+    /// / `Override`, and two realign folds passed a literal `None` for the trait factor — each a WRONG
+    /// STATIONARY LAW written back into `cur_ll` on accept.  Cluster A had already removed the hardcoded
+    /// `SubFactor::Folded` literals from the move sites via `sub_factor()`; this finishes the job for the
+    /// OTHER THREE arguments at every site that wants the ACTIVE target, so there is nothing left to
+    /// re-spell there.  A site that deliberately wants a DIFFERENT factor still calls `engine_likelihood`
+    /// explicitly and is allow-listed in `state.rs`'s `factor_source_guards`, with its reason.
+    ///
+    /// ⛔ **`#[inline(always)]` IS LOAD-BEARING — DO NOT WEAKEN IT TO `#[inline]`.**  MEASURED, not
+    /// argued: with a plain `#[inline]` HINT this wrapper is NOT byte-neutral.  Over 23 native configs
+    /// at 40 iterations (`--reproducible`), 21 were byte-identical but `--sample-cmixture` and
+    /// `--branch-omega` differed — `--branch-omega`'s trace logL by ~2 nats from iteration 3, i.e. real
+    /// accept flips.  The cause is the CALL FRAME, not the arguments: writing the SAME expression inline
+    /// at the three call sites reproduced the pre-change bytes EXACTLY, and `#[inline(always)]`
+    /// reproduces them too.  Each tier is deterministic within itself (rep1 == rep2).
+    ///
+    /// ★ That makes the Audit tier's bit-identity sensitive to an LLVM INLINING DECISION somewhere under
+    /// `engine_likelihood` — a latent fragility worth knowing about, since it means any future refactor
+    /// that adds or removes a call frame in this path can shift Audit-tier bytes without touching a
+    /// single formula.  Finding the specific non-reassociation-safe operation (a candidate: an
+    /// autovectorised reduction or a vector-libm substitution in the peel, which LLVM only applies at
+    /// certain inlining sizes) is a NAMED follow-up; `target_likelihood_is_always_inlined` keeps the
+    /// attribute from being weakened in the meantime.  The two affected owners are exactly the two whose
+    /// `ctx.sub_owner` is non-default while the realign moves run, which is why nothing else moved.
+    #[inline(always)]
+    pub(crate) fn target_likelihood(&self, h: &History) -> f64 {
+        engine_likelihood(h, &self.sub_factor(), self.indel_factor, self.spaces.target().table(), self.trait_ref)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -344,8 +378,11 @@ pub(crate) fn align_branch_move(
     // + faithfulness (a bit-identical no-op).  `scorer_q`/`scorer_pi` (= prop_q/pi) = the INPUT params.sub
     // (base ω/GTR) scoring the align PROPOSAL density; `q`/`pi` = resident, scoring the TARGET.  Equal for
     // non-sampled / +Γ chains; `prop_table` = the BASE-A proposal-peel table (== `table` off RASER).  cur_ll = LIKELIHOOD.
-    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
-    let table = spaces.target().table();
+    // `indel_factor` / `table` are no longer destructured here: the one `engine_likelihood` call this fn
+    // made now goes through `ctx.target_likelihood(..)`, which supplies all four factor arguments from the
+    // ctx so none of them can be re-spelled at this site (Item 4, 2026-10-29).  `trait_ref` stays — it is
+    // also read by `realign_prior_delta` (the PRIOR, not the likelihood).
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, band_width, trait_ref, .. } = *ctx;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: the shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
@@ -364,7 +401,7 @@ pub(crate) fn align_branch_move(
     // the PROPOSAL already used the base; only the target is per-branch); no owner ⇒ the plain Folded base
     // fold.  Cluster A: both arms are `ctx.sub_factor()` — branch-ω is the only owner the align guards let
     // reach here, so this is exactly the match it replaced.
-    let new_ll = engine_likelihood(&h_prime, &ctx.sub_factor(), indel_factor, table, trait_ref);
+    let new_ll = ctx.target_likelihood(&h_prime);
     // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
     // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
     // i.e. `(log_h2 − log_h1) + (((log_rev − log_fwd) + new_ll) − cur_ll)`.  All summands are already
@@ -933,7 +970,7 @@ pub(crate) fn align_node_move(
     ];
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag, sub.mix.t_indel);
     // Cluster A: the ACTIVE factor (CO-2 per-branch ω when resident, else the Folded base fold).
-    let new_ll = engine_likelihood(&h_mx, &ctx.sub_factor(), indel_factor, table, trait_ref);
+    let new_ll = ctx.target_likelihood(&h_mx);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio,
     // the DEG+STD rewind Hastings; underflow guard = the same three-density finiteness check).
@@ -1265,7 +1302,7 @@ pub(crate) fn align_subtree_move(
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag, sub.mix.t_indel);
     // Cluster A: the ACTIVE factor (CO-2 per-branch ω when resident, else the Folded base fold).
-    let new_ll = engine_likelihood(&history_prime, &ctx.sub_factor(), indel_factor, table, trait_ref);
+    let new_ll = ctx.target_likelihood(&history_prime);
     // §A2 INC-1b: a CAT chain diverts to the moving-alignment born-only repair (rewind_hr = log_proposal_ratio).
     // CAT + local-envelope is DEFERRED-BY-NAME (the §X3 env-coord Hastings is not folded into cat_realign_fold);
     // the CAT CLI default + the §A2-CAT-NS gate use the full envelope.
