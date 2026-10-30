@@ -283,3 +283,302 @@ const ready = fs.existsSync(NATIVE);
     expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
   });
 });
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────────────────────────
+ * THE 2026-10-28 OWNER-COMPOSITION SWEEP (`doc/findings/owner-composition-sweep-2026-10-28.md`).
+ *
+ * 650 (owner × axis) cells probed native-vs-TS at DEFAULT move weights.  The cells below are the ones
+ * that were BROKEN and are now fixed, each pinned in the shape that would have caught it:
+ *
+ *  ★ `-o` IS THE WRONG INSTRUMENT for a scoring defect.  `--mixfrag --gamma 4` was `-o`-identical for
+ *    200 iterations while 51 of 60 TRACE rows differed; `--electric-monk --gamma 4` diverged from trace
+ *    iteration 5 and only reached `-o` at it=42.  So every PARITY cell here compares `--trace` at
+ *    `--thinning 1` AS WELL AS `-o`.  (The one documented exception is marked per-cell: a `--invariable`
+ *    chain carries a PRE-EXISTING, owner-INDEPENDENT 1-ULP trace-logL canary — it reproduces on a plain
+ *    `--invariable` run with no owner, flips no accept and leaves every state column identical, so those
+ *    cells pin `-o` plus the trace's STATE columns.)
+ *
+ *  ★ EVERY REFUSAL IS PINNED ON THE MESSAGE, never on `status !== 0`: an exit code cannot say WHICH
+ *    guard fired, and that circularity is how the retracted "codon-model slideNode defect" survived a
+ *    release.  Where TS refuses too, the TS message is pinned in the same test so a TS-side fix makes
+ *    the gate fail and the native refusal can be lifted deliberately.
+ */
+
+const runNativeTrace = (a: string[]) => runNative(a);
+
+/** Read a trace TSV as rows of fields; `cols` selects which columns to compare. */
+function traceCols(file: string, cols: number[]): string[] {
+  return fs
+    .readFileSync(file, 'utf-8')
+    .trim()
+    .split('\n')
+    .map(line => cols.map(i => line.split('\t')[i]).join('\t'));
+}
+
+interface SweepCell {
+  name: string;
+  flags: string[];
+  model?: string;
+  input: 'prot' | 'codon' | 'codon-gap' | 'dna' | 'dna-iupac';
+  /** omit `-m` entirely AND omit `--alphabet` — the modelless auto-detect path. */
+  modelless?: boolean;
+  iters?: string;
+  seed?: string;
+  movers?: string[];
+  /** This cell's trace logL carries the pre-existing owner-independent 1-ULP `--invariable` canary;
+   *  compare the trace's STATE columns only (iteration + tree_height + total_tree_length + aln_len). */
+  invariableUlpCanary?: boolean;
+}
+
+/** `iteration, log_likelihood, tree_height, total_tree_length, alignment_length, …` */
+const TRACE_ALL = [0, 1, 2, 3, 4];
+const TRACE_STATE = [0, 2, 3, 4];
+
+const SWEEP_CELLS: SweepCell[] = [
+  // ── THE INDEL-OWNER × SUBSTITUTION-PARAMETER-SLIDE CLASS (the sweep's highest-severity defect).
+  //    Six adjacent term-op arms hand-wrote `IndelFactor::Rates{..}` instead of reading the resident
+  //    factor, so with an indel OWNER resident `new_ll − cur_ll` carried a spurious non-cancelling
+  //    `logIndel_TKF92 − logIndel_owner` ⇒ a WRONG STATIONARY LAW, written back into `cur_ll` on accept.
+  //    Fixed at ONE place (`EngineState::indel_factor`).  Both owners × all five slide families:
+  { name: 'electric-monk × +Γ', flags: ['--electric-monk', '--gamma', '4'], model: LG, input: 'prot', iters: '60' },
+  { name: 'electric-monk × +I', flags: ['--electric-monk', '--invariable'], model: LG, input: 'prot', iters: '60', invariableUlpCanary: true },
+  { name: 'electric-monk × +I+Γ', flags: ['--electric-monk', '--gamma', '4', '--invariable'], model: LG, input: 'prot', iters: '150', invariableUlpCanary: true },
+  { name: 'electric-monk × GTR', flags: ['--electric-monk', '--gtr'], model: LG, input: 'prot', iters: '60' },
+  { name: 'mixfrag × +Γ', flags: ['--mixfrag', '--gamma', '4'], model: LG, input: 'prot', iters: '60', movers: REALIGN },
+  { name: 'mixfrag × +I', flags: ['--mixfrag', '--invariable'], model: LG, input: 'prot', iters: '60', movers: REALIGN, invariableUlpCanary: true },
+  { name: 'mixfrag × GTR', flags: ['--mixfrag', '--gtr'], model: LG, input: 'prot', iters: '60', movers: REALIGN },
+  { name: 'mixfrag × gy94 (ω/κ slides)', flags: ['--mixfrag', '--sample-gy-omega'], model: ECM, input: 'codon', iters: '60', movers: REALIGN },
+
+  // ── THE TRAIT-FACTOR × OWNER-REALIGN-FOLD CLASS.  `cat_realign_fold` / `branch_site_realign_fold`
+  //    passed a literal `None` for the trait argument, so after the first ACCEPTED owner-realign
+  //    `cur_ll` lost the trait contribution and every later accept compared against a corrupted value.
+  { name: 'cat × trait-ctmc', flags: ['--sample-cat', '--trait-ctmc', 'x,y', '--trait-data', '--DEMES'],
+    model: LG, input: 'prot', iters: '60', movers: REALIGN },
+  // ── THE UNBOUNDED branch-ω CATCH-ALL ARM (`bo_code >= 67` with no upper bound) swallowed every op
+  //    family numbered above 67 — SEIR 99-103 and trait 104-107 — and indexed `grid_omegas[code−67]`.
+  { name: 'branch-omega × trait-ctmc (op codes 104-107)', flags: ['--branch-omega', 'A,B', '--trait-ctmc', 'x,y', '--trait-data', '--DEMES'],
+    model: ECM, input: 'codon', iters: '60' },
+  { name: 'branch-omega × seir-phydyn (op codes 99-103)', flags: ['--branch-omega', 'A,B', '--seir-phydyn', '--seir-phydyn-deme-data', '--DEMES'],
+    model: ECM, input: 'codon', iters: '40', movers: ['seirphydyn.gammaSlide'] },
+
+  // ── INGEST.  Both were SILENT WRONG ANSWERS diverging at n=1 with identical branch lengths (i.e. not
+  //    a chain divergence at all): `is_gap_token` matched one-char tokens only, so a codon gap `---`
+  //    destroyed the whole row; and the residue decode resolved against the BASE alphabet, so any IUPAC
+  //    degenerate code also destroyed the row.  Native then emitted a zero-homology MSA, exit 0.
+  { name: 'ingest: GAPPED codon (---) × gy94', flags: ['--sample-gy-omega'], model: ECM, input: 'codon-gap', iters: '20' },
+  { name: 'ingest: IUPAC N/R with a #=GF NH tree', flags: [], input: 'dna-iupac', iters: '20' },
+  //    And the modelless path: `-m` carried `default_value = "jc69"`, so a copied TS command line with
+  //    no `-m` ran JC69 + the native indel defaults instead of TS's auto-detected modelless HKY85.
+  { name: 'ingest: modelless (no -m) DNA auto-detect', flags: [], input: 'dna', modelless: true, iters: '20' },
+  { name: 'ingest: modelless (no -m) protein auto-detect', flags: [], input: 'prot', modelless: true, iters: '20' },
+];
+
+(ready ? describe : describe.skip)('2026-10-28 sweep: the fixed cells are native == TS (-o AND --trace)', () => {
+  let dir: string;
+  const inputs: Record<string, string> = {};
+  let demesPath = '';
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-sweep-'));
+    inputs.prot = path.join(dir, 'prot.sto');
+    inputs.codon = path.join(dir, 'codon.sto');
+    inputs['codon-gap'] = path.join(dir, 'codon-gap.sto');
+    inputs.dna = path.join(dir, 'dna.sto');
+    inputs['dna-iupac'] = path.join(dir, 'dna-iupac.sto');
+    fs.writeFileSync(inputs.prot, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${PROT_ROWS}\n//\n`);
+    fs.writeFileSync(inputs.codon, `# STOCKHOLM 1.0\n#=GF NH ${CODON_NWK}\n${CODON_ROWS}\n//\n`);
+    // A GAPPED codon fixture: `---` must be read as a whole-token gap, not as an undecodable residue.
+    fs.writeFileSync(
+      inputs['codon-gap'],
+      `# STOCKHOLM 1.0\n#=GF NH ${CODON_NWK}\n` +
+        ['A TTTGGGAAACCCGAT', 'B TTCGGA---CCCGAC', 'C TTAGGGAATCCGGAT', 'D TTT---AAACCAGAA'].join('\n') +
+        '\n//\n',
+    );
+    fs.writeFileSync(inputs.dna, `# STOCKHOLM 1.0\n#=GF NH ${DNA_NWK}\n${DNA_ROWS}\n//\n`);
+    fs.writeFileSync(
+      inputs['dna-iupac'],
+      `# STOCKHOLM 1.0\n#=GF NH ${DNA_NWK}\n` +
+        ['A ACGTACGTAC', 'B ACGTACNTTC', 'C AGRTACGTAC', 'D ACGTACCTNC'].join('\n') +
+        '\n//\n',
+    );
+    demesPath = path.join(dir, 'demes.tsv');
+    fs.writeFileSync(demesPath, '# taxon\tdeme\nA\tx\nB\tx\nC\ty\nD\ty\n');
+  });
+
+  for (const c of SWEEP_CELLS) {
+    test(`${c.name}: -o + trace identical`, () => {
+      const tag = c.name.replace(/\W+/g, '_');
+      const nOut = path.join(dir, `n-${tag}.sto`);
+      const tOut = path.join(dir, `t-${tag}.sto`);
+      const nTr = path.join(dir, `n-${tag}.tsv`);
+      const tTr = path.join(dir, `t-${tag}.tsv`);
+      const expand = (f: string[]) => f.flatMap(x => (x === '--DEMES' ? [demesPath] : [x]));
+      const modelArgs = c.modelless
+        ? []
+        : c.model
+          ? ['-m', c.model]
+          : ['--alphabet', c.input.startsWith('dna') ? 'dna' : c.input.startsWith('codon') ? 'codon' : 'protein'];
+      const base = (o: string, tr: string) => [
+        '--input', inputs[c.input], ...modelArgs,
+        '--seed', c.seed ?? '42', '--iterations', c.iters ?? '20',
+        '--thinning', '1', '--trace', tr,
+        ...expand(c.flags), '-o', o,
+      ];
+      const n = runNativeTrace(base(nOut, nTr));
+      const t = runTS(base(tOut, tTr));
+      expect(n.stderr ?? '').not.toContain('panicked at');
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+      const cols = c.invariableUlpCanary ? TRACE_STATE : TRACE_ALL;
+      expect(traceCols(nTr, cols)).toEqual(traceCols(tTr, cols));
+      for (const label of c.movers ?? []) {
+        expect(moverStats(t.stderr ?? '', label).prop).toBeGreaterThan(0);
+      }
+    });
+  }
+
+  /** THE `--replica` SWAP-INTERVAL NORMALISATION.  TS bumps `--swap-interval` up to `--thinning`
+   *  (a block shorter than the stride records no samples) and prints a note; the native did neither, so
+   *  a copied TS replica command line ran a DIFFERENT chain with both tiers at exit 0. */
+  test('--replica --swap-interval < --thinning: native applies the TS bump (and says so)', () => {
+    const nOut = path.join(dir, 'rep-n.sto');
+    const tOut = path.join(dir, 'rep-t.sto');
+    const base = (o: string) => ['--input', inputs.prot, '-m', LG, '--seed', '42', '--iterations', '40',
+      '--thinning', '10', '--replica', '--rungs', '3', '--swap-interval', '5', '-o', o];
+    const n = runNative(base(nOut));
+    const t = runTS([...base(tOut), '--rung-concurrency', '1']);
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(n.stderr).toContain('bumping swap interval to 10');
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+  });
+});
+
+/**
+ * THE REFUSAL HALF of the sweep.  Each cell was a PANIC (exit 101), a WRONG-REASON message, or an
+ * UNFAITHFUL-PERMISSIVE exit 0 where TS refuses.  Pinned on the MESSAGE.
+ */
+(ready ? describe : describe.skip)('2026-10-28 sweep: the refusals are named, graceful, and TS-matched', () => {
+  let dir: string;
+  let prot = '';
+  let demes = '';
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-sweep-ref-'));
+    prot = path.join(dir, 'prot.sto');
+    demes = path.join(dir, 'demes.tsv');
+    fs.writeFileSync(prot, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${PROT_ROWS}\n//\n`);
+    fs.writeFileSync(demes, '# taxon\tdeme\nA\tx\nB\tx\nC\ty\nD\ty\n');
+  });
+  const nat = (extra: string[], model = LG) =>
+    runNative(['--input', prot, '-m', model, '--seed', '42', '--iterations', '10', ...extra,
+      '-o', path.join(dir, 'o.sto')]);
+  const ts = (extra: string[], model = LG) =>
+    runTS(['--input', prot, '-m', model, '--seed', '42', '--iterations', '10', ...extra,
+      '-o', path.join(dir, 'ot.sto')]);
+
+  // ── THE ORDERING DEFECT: a model-DERIVED seed ran before the composition census, so `--gtr` with a
+  //    profile-mixture owner PANICKED (the C-mixture loader's placeholder ZERO Q reached
+  //    `gtr_params_from_rate_matrix`) and a codon precondition reported the WRONG REASON.  Both are now
+  //    the TS-identical exclusivity message, because the census is hoisted above every derived check.
+  const EXCLUSIVITY: Array<[string, string[], string]> = [
+    ['--gtr × --sample-cmixture', ['--gtr', '--sample-cmixture'],
+      '--gtr / --sample-cmixture each own the substitution-felsenstein likelihood factor; choose one.'],
+    ['--gtr × --sample-tkfdp', ['--gtr', '--sample-tkfdp'],
+      '--gtr / --sample-tkfdp each own the substitution-felsenstein likelihood factor; choose one.'],
+    ['--sample-cmixture × --sample-gy-omega', ['--sample-cmixture', '--sample-gy-omega'],
+      '--sample-cmixture / --sample-gy-omega each own the substitution-felsenstein likelihood factor; choose one.'],
+  ];
+  for (const [label, extra, msg] of EXCLUSIVITY) {
+    test(`${label}: exclusivity message, no panic, TS-identical`, () => {
+      const r = nat(extra, LG_C10);
+      expect(r.stderr ?? '').not.toContain('panicked at');   // was exit 101 for the --gtr pair
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(msg);
+      expect(ts(extra, LG_C10).stderr).toContain(msg);       // the TS text this pins to
+    });
+  }
+
+  // ── THE `is_trivial()`-vs-SEEDED-VALUE DEFECT: `--invariable` SEEDS `p_inv = 0`, so an owner's
+  //    trivial-mixture guard (keyed off the numeric value) did not fire and the config reached the
+  //    `(q, pi, table)` coherence assert ⇒ exit 101.  Keyed off the STRUCTURE flags now, and the CLI
+  //    census carries the two rows that had drifted from the TS registry.
+  const MIX_CONFLICT: Array<[string, string[]]> = [
+    ['--sample-raser-persite × --invariable', ['--sample-raser-persite', '--invariable']],
+    ['--sample-raser-persite × --gamma', ['--sample-raser-persite', '--gamma', '4']],
+    ['--sample-tkfdp × --gamma', ['--sample-tkfdp', '--gamma', '4']],
+  ];
+  for (const [label, extra] of MIX_CONFLICT) {
+    test(`${label}: mutually-exclusive message, no panic, TS-identical`, () => {
+      const r = nat(extra);
+      expect(r.stderr ?? '').not.toContain('panicked at');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('mutually exclusive (distinct substitution sub-models); choose one.');
+      const tr = ts(extra);
+      expect(tr.status).not.toBe(0);
+      expect(tr.stderr).toContain('mutually exclusive (distinct substitution sub-models); choose one.');
+    });
+  }
+
+  // ── THE MISSING CLI MIRROR: the engine's OWNER_CAPS dated-topology refusal existed only as an
+  //    `assert!`, so a correct, well-worded deferral was delivered as exit 101.  Now DERIVED from the
+  //    same table (`owner_caps_refusal`).
+  test('--sample-cmixture × dated topology: graceful exit 1 carrying the row message', () => {
+    const r = runNative(['--input', prot, '-m', LG_C10, '--seed', '42', '--iterations', '10',
+      '--sample-cmixture', '--time-tree', '--weight-timevalid-slide', '5', '-o', path.join(dir, 'o.sto')]);
+    expect(r.stderr ?? '').not.toContain('panicked at');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm) is not gated');
+  });
+
+  // ── THE TRAIT × BOTH-FACTOR-OWNER SILENT WRONG ANSWER: those owners carry their own target, which has
+  //    no additive trait term, so the trait factor was dropped from `cur_ll` and then clobbered by the
+  //    trait term-ops (MEASURED: a CONSTANT 14.9491-nat offset for mixdom; ~100 nat for summed-out).
+  //    ⚠ Refused BY NAME rather than left running; TS RUNS these, so this is a DECLARED narrowing.
+  // ⚠ The message names the OWNER_CAPS row's canonical flag (`--mixdom` covers `--sample-mixdom` too —
+  // they are one row), which is why the expected text is declared per-cell rather than derived.
+  const TRAIT_REFUSED: Array<[string, string[], string]> = [
+    ['--sample-mixdom', ['--sample-mixdom'], '--mixdom'],
+    ['--mixdom', ['--mixdom'], '--mixdom'],
+    ['--summed-out-msa', ['--summed-out-msa'], '--summed-out-msa'],
+  ];
+  for (const [label, extra, named] of TRAIT_REFUSED) {
+    test(`--trait-ctmc × ${label}: refused by name (declared narrowing — TS runs it)`, () => {
+      const r = nat([...extra, '--trait-ctmc', 'x,y', '--trait-data', demes]);
+      expect(r.stderr ?? '').not.toContain('panicked at');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`--trait-ctmc composed with ${named} is deferred-by-name`);
+    });
+  }
+
+  // ── UNFAITHFUL-PERMISSIVE: the native exited 0 with EMPTY stderr where TS refuses BY NAME.
+  //    ⛔ `--checkpoint × --time-tree` is DELIBERATELY ABSENT from this list.  TS refuses it, but the
+  //    native Mode-2 checkpoint/resume is a SHIPPED, GATED capability (`native-cli-resume-mode2.test.ts`
+  //    "C1 (I3b slice)": straight == resume byte-identical, constant-coalescent AND Yule, because
+  //    `Snapshot.mode2` captures the whole drifted `Mode2State`).  Mirroring the TS refusal there would
+  //    DELETE tested functionality — a native SUPERSET, not an unfaithfulness.  `--adapt-weights` IS
+  //    refused because the snapshot has no adapt field at all, so a resume would silently reset the
+  //    adapted weights: the refusal is substantively right, not merely mirrored.
+  const TS_MIRRORED: Array<[string, string[], string]> = [
+    ['--checkpoint × --adapt-weights', ['--checkpoint', 'CK', '--adapt-weights'],
+      '--checkpoint / --resume is not compatible with --adapt-weights'],
+    ['non-conforming --constraint', ['--constraint', 'A,C'],
+      "the initial tree does not make constrained/calibrated clade 'A,C' monophyletic"],
+  ];
+  for (const [label, extra, msg] of TS_MIRRORED) {
+    test(`${label}: native now mirrors the TS refusal`, () => {
+      const sub = extra.map(x => (x === 'CK' ? path.join(dir, 'ck.json') : x));
+      const r = nat(sub);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(msg);
+      const tr = ts(sub);
+      expect(tr.status).not.toBe(0);
+      expect(tr.stderr).toContain(msg);
+    });
+  }
+
+  // ── FLAG SURFACE: the five TS `mcmc` flags that were UNDEFINED here (clap exit 2 "unexpected argument")
+  //    and `--strict-input` (now IMPLEMENTED) are gated in `native-cli-flag-surface.test.ts`, which is that
+  //    gate's declared purpose — NOT duplicated here.
+});

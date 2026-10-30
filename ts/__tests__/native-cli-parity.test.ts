@@ -17,6 +17,7 @@ import { GetTreeNodes, parseBranch, canonicalRoot } from '../tree';
 import { foregroundBranchSet } from '../substmodels/branch-omega';
 import { resolveClades } from '../timetree/monophyly';
 import { parsePartition, categoryProportions } from '../substmodels/partition-rate';
+import { restoreFixedLeafRows } from '../evolbrew/build-run';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { mixtureParamsFromRateMatrix } from '../substmodels/cmixture';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
@@ -1104,8 +1105,17 @@ describe('N9-electric-monk-GAPPED: native --electric-monk gaps-as-missing == TS 
         const fh = out.final_history;
         const historyData = { edges: fh.edges, branch_length: fh.branch_length, seq_len: fh.seq_len, seqs: fh.seqs, pairwise: fh.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })) };
         const names = denseNames(c.newick, c.rows, c.names);
-        const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(c.names), JSON.stringify(names), '-', '*');
-        expect(outRef.startsWith('{"err"')).toBe(false);
+        const outRefRaw = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(c.names), JSON.stringify(names), '-', '*');
+        expect(outRefRaw.startsWith('{"err"')).toBe(false);
+        // ★ 2026-10-28 (owner-composition sweep) — the REFERENCE must apply TS's gaps-as-missing OUTPUT
+        // fix-up, which the raw writer does not: under gaps-as-missing a fixed gap is stored as a WILDCARD
+        // observation, so `engine_history_to_stockholm` prints it as the wildcard `*` while the TS CLI
+        // writes each leaf's ORIGINAL input row back out (`restoreFixedLeafRows`, external-tester #40).
+        // The native binary now ports that (`io::restore_fixed_leaf_rows`), so the raw writer is no longer
+        // the native's output path — this gate's `expected` side was the LESS faithful one.  Applying the
+        // real TS function here makes the reference the one the TS CLI would emit (and keeps the native vs
+        // wasm comparison intact: both now go through the same post-processing).
+        const outRef = restoreFixedLeafRows(outRefRaw, new Map(c.rows));
         expect(outNative).toBe(outRef);   // byte-for-byte: native gaps-as-missing parse == TS fixedAlignmentHistory
         expect(outNative).toContain('# STOCKHOLM 1.0');
       });

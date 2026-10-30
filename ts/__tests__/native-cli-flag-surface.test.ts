@@ -41,6 +41,16 @@ const REFUSED: Array<{ argv: string[]; needle: string }> = [
   { argv: ['--asdsf', '0.01'], needle: '--asdsf sets the threshold' },
   { argv: ['--subst-model', 'gtr'], needle: '--subst-model (the high-level substitution-model front door)' },
   { argv: ['--nn-log-trajectories', 'traj.jsonl'], needle: '--nn-log-trajectories' },
+  // ★ 2026-10-28 owner-composition sweep — FIVE more TS `mcmc` flags were still UNDEFINED here, so a copied
+  // TS command line died with clap's `unexpected argument` (exit 2; `--max-seconds` helpfully suggested
+  // `--masco`).  Exactly the class the eight above already fixed; CLAUDE.md's "the mcmc FLAG SURFACE now
+  // covers every TS flag" was stale by six (these five plus `--strict-input`, which is IMPLEMENTED — see the
+  // acceptance test below, and `-m` which became OPTIONAL like TS's).
+  { argv: ['--max-seconds', '10'], needle: '--max-seconds (wall-clock budget stop)' },
+  { argv: ['--ledger-tier', 'wasm-f64'], needle: '--ledger-tier (the declared reproducibility tier' },
+  { argv: ['--manifest', 'm.json'], needle: '--manifest (write the run manifest JSON)' },
+  { argv: ['--diagnostics-json', 'd.json'], needle: '--diagnostics-json (write the convergence-diagnostics JSON)' },
+  { argv: ['--trace-dashboard', 'd.html'], needle: '--trace-dashboard (write the standalone HTML trace dashboard)' },
 ];
 
 const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
@@ -64,6 +74,46 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
       expect(r.stderr).toContain('deferred-by-name');
     });
   }
+
+  /**
+   * ★ THE COMPLETE-SURFACE GATE (2026-10-28 owner-composition sweep).  The hand-maintained `REFUSED`
+   * table above can only pin the flags someone remembered; the CLAUDE.md claim "the mcmc FLAG SURFACE now
+   * covers every TS flag" was STALE BY SIXTEEN when it was last measured (five output/budget flags, ten
+   * multi-family/replica/annotation flags, and `--strict-input`), and the only reason anybody found out was
+   * a full diff.  So DIFF IT, every run: every `command: 'mcmc'` flag in the TS option spec must be DEFINED
+   * in the native clap set, i.e. must not produce clap's `unexpected argument`.
+   *
+   * The probe passes the flag ALONE (no value — passing one makes clap report "unexpected argument '1'"
+   * for a BOOLEAN flag, a false positive) and points `-i` at a nonexistent file so the run dies
+   * immediately after parsing.  `unexpected argument '<flag>'` means the flag is undefined (the defect);
+   * anything else — "a value is required", a named refusal, an input-read error — means clap accepted the
+   * flag, which is all this gate asserts.  (Whether a DEFINED flag is implemented or refused-by-name is
+   * the `REFUSED` table's job.)
+   */
+  test('COMPLETE SURFACE: every TS mcmc flag is DEFINED natively (no clap "unexpected argument")', () => {
+    const spec = fs.readFileSync(path.join(REPO, 'ts', 'options-spec.ts'), 'utf-8');
+    const re = /command: 'mcmc'[^}]*?cliFlag: "(--[a-z0-9-]+)/g;
+    const flags = new Set<string>();
+    for (let m = re.exec(spec); m; m = re.exec(spec)) flags.add(m[1]);
+    expect(flags.size).toBeGreaterThan(300);           // tripwire: the regex still matches the spec
+    const undefinedFlags: string[] = [];
+    for (const f of flags) {
+      const r = spawnSync(NATIVE, ['mcmc', '-i', '/nonexistent/evm-probe.sto', f],
+        { encoding: 'utf-8', timeout: 30000, cwd: REPO });
+      if ((r.stderr ?? '').includes(`unexpected argument '${f}`)) undefinedFlags.push(f);
+    }
+    expect(undefinedFlags).toEqual([]);
+  }, 300000);
+
+  test('--strict-input: ACCEPTED (implemented), not refused and not a clap abort', () => {
+    // TS `--strict-input` rejects an unknown input character instead of decoding it leniently to the full
+    // wildcard.  It was undefined natively (clap exit 2) until the 2026-10-28 sweep ported the lenient/strict
+    // decode into `io::parse_tree_and_msa_tol`.
+    const r = runNative([...base(), '-o', path.join(dir, 'strict.sto'), '--strict-input']);
+    expect(r.stderr ?? '').not.toContain('unexpected argument');
+    expect(r.stderr ?? '').not.toContain('deferred-by-name');
+    expect(r.status).toBe(0);
+  });
 
   test('-q/--quiet: accepted, suppresses the note: lines, and the -o output is byte-identical', () => {
     const loud = path.join(dir, 'loud.sto');

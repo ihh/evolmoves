@@ -14,6 +14,7 @@ import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { buildBuiltInMatrix } from '../io/protein-matrices';
 import { denseRateMatrixFromJSON } from '../submat';
 import { codonAlphabet, tokenizeCodonRow } from '../substmodels/codon';
+import { tolerantInput } from '../evolbrew/build-run';
 
 type EngineHistoryData = {
   edges: [number, number][];
@@ -165,6 +166,19 @@ describe('N8: engine_builtin_protein_matrix == buildBuiltInMatrix (byte-for-byte
 // N1-codon (GY94-b): the Rust codon tokenizer in parse_tree_and_msa (fixed-width tw=3) must build the SAME
 // HistoryData as TS parseTreeAndMSA with codonAlphabet + tokenizeCodonRow.  The direct tokenizer-vs-TS check
 // (whole-codon `---` gaps, `***` internal placeholders) underpinning the native `-m <codon.json>` path.
+//
+// ★ RE-BASELINED 2026-10-28 (owner-composition sweep) — THE REFERENCE WAS WRONG, not the expectation.
+// This case used to call `parseTreeAndMSA(..., decodeChar = undefined, tokenizeRow = tokenizeCodonRow)`,
+// i.e. the RAW `parseMSA`, whose gap test with NO `decodeChar` is `c === gapChar` — so a whole-codon
+// `'---'` was NOT a gap and the row was DROPPED from `seqs` (seq_len 5 instead of 4).  That is not the
+// semantics of the path this function implements: the native CLI's TS counterpart is
+// `tolerantInput(codonAlphabet, strict)` → `decodeChar = decodeToken`, which maps an all-gap-char token
+// to −1 via the central `isGapToken` ("a gap column is a run of gap characters (e.g. '---')",
+// build-run.ts:366) — exactly what `io/mod.rs is_gap_token` now does after the sweep's fix.  So the
+// reference is switched to the CLI-faithful decoder.  MEASURED consequence of the old Rust behaviour it
+// was pinning: a gapped-codon run emitted disjoint per-leaf column blocks with ZERO homology while the
+// TS CLI produced the correct MSA, both tiers exit 0 — a silent wrong answer, now gated by
+// `native-cli-combination-matrix`'s "ingest: GAPPED codon (---) × gy94" cell.
 describe('N1-codon: engine_parse_tree_and_msa(codon, 3-char tokens) == parseTreeAndMSA (content)', () => {
   const mod = getWasmModuleSync() as unknown as {
     engine_parse_tree_and_msa?: (newick: string, rowsJson: string, alphJson: string, gap: string) => string;
@@ -185,7 +199,9 @@ describe('N1-codon: engine_parse_tree_and_msa(codon, 3-char tokens) == parseTree
     for (const cse of CODON_CASES) {
       test(cse.name, () => {
         const rowMap = new Map(cse.rows);
-        const { history } = parseTreeAndMSA(cse.newick, rowMap, alphabet, '-', undefined, (r) => tokenizeCodonRow(r));
+        // The CLI-faithful decoder (see the RE-BASELINED note above): an all-gap-char token is a gap.
+        const { decodeChar } = tolerantInput(alphabet, false);
+        const { history } = parseTreeAndMSA(cse.newick, rowMap, alphabet, '-', decodeChar, (r) => tokenizeCodonRow(r));
         const ref = JSON.parse(serializeHistoryData(history)) as EngineHistoryData;
         const rustJson = mod!.engine_parse_tree_and_msa!(cse.newick, JSON.stringify(cse.rows), JSON.stringify(alphabet), '-');
         expect(rustJson.startsWith('{"err"')).toBe(false);

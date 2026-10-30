@@ -3,13 +3,27 @@
  * folded rate MIXTURE (`--gamma` / `--invariable`).  The engine's gaps-as-missing obs-table is now
  * C·A-expanded (run.rs `obs_expansion_table_csr_mixture`, C = the mixture block_count), so a missing-data
  * leaf lights every base state in every rate class.  native `--electric-monk --gamma|--invariable` ==
- * `npx tsx mcmc …`, BYTE-IDENTICAL modulo the pre-existing electric-monk OUTPUT gap-char (`*` missing vs TS
- * restoring the input `-`, a separate #40 output-faithfulness gap) — so we normalize `*`→`-` before diffing;
- * the chain (tree + branch lengths + alignment structure) is identical.
+ * `npx tsx mcmc …`, BYTE-IDENTICAL.
  *
- * DEFERRED-BY-NAME: `--gamma` AND `--invariable` TOGETHER (+I+Γ) — +Γ and +I each compose byte-identically,
- * but the combined (K+1)-block (invariant + K gamma) missing-leaf peel has a residual native-vs-TS
- * knife-edge accept-flip (iters 1-3 byte-identical, a ULP flips an accept ~iter 4); refused, a canary to chase.
+ * ★ TIGHTENED + RE-BASELINED 2026-10-28 (owner-composition sweep,
+ * `doc/findings/owner-composition-sweep-2026-10-28.md`) — TWO changes, both deliberate:
+ *
+ *  1. The `*`→`-` gap NORMALISATION is GONE.  It papered over the native tier never porting TS's
+ *     `restoreFixedLeafRows` (external-tester #40): under gaps-as-missing a fixed gap is a WILDCARD
+ *     observation, so the generic writer printed it as a residue.  Now ported (`io/mod.rs
+ *     restore_fixed_leaf_rows`) plus rendering against the EXTENDED alphabet like TS, so the comparison is
+ *     RAW byte-identity.  (A normalising comparator hides exactly the class of defect it normalises.)
+ *  2. The `+I+Γ` case was a REFUSAL test whose message asserted "+Γ and +I each compose byte-identically,
+ *     but the combined (K+1)-block missing-leaf peel has a knife-edge accept-flip at ~iter 4".  **BOTH
+ *     conjuncts were FALSE**: the single-axis neighbours diverged from TRACE iteration 5, and the cause was
+ *     not the C·A peel — it was the hardcoded `IndelFactor::Rates` literal in the pInvSlide/alphaSlide
+ *     term-op arms, which ignored electric monk's resident `ConstantZero` indel factor (see
+ *     `EngineState::indel_factor`).  With that fixed, +I+Γ is byte-identical over 150 iterations at seeds
+ *     42/7/99, so the refusal is LIFTED and this is now a PARITY case.
+ *
+ * ⚠ These cases pass explicit `--weight-*` flags (`W`), so they do NOT cover the default move surface; the
+ * DEFAULT-weight electric-monk × mixture cells live in `native-cli-combination-matrix.test.ts`, which also
+ * compares `--trace` (the instrument that actually saw this defect — `-o` only diverged at it=42).
  * Skips if the native binary isn't built.
  */
 import { spawnSync } from 'child_process';
@@ -22,7 +36,6 @@ const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const runNative = (a: string[]) => spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 240000, cwd: REPO });
 const runTS = (a: string[]) => spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
-const gapNorm = (s: string) => s.replace(/\*/g, '-'); // the pre-existing EM output `*`(missing) vs `-` diff (#40)
 
 const NEWICK = '((A:0.1,B:0.2):0.1,(C:0.3,D:0.4):0.2);';
 const DNA = ['A ACGT-CGTAC', 'B ACGTACG-AC', 'C A-GTACGTAC', 'D ACGTAC-TAC']; // gapped rectangular DNA
@@ -48,8 +61,8 @@ const ready = fs.existsSync(NATIVE);
     expect(n.status).toBe(0);
     expect(t.status).toBe(0);
     return {
-      native: gapNorm(fs.readFileSync(path.join(dir, `n-${tag}.sto`), 'utf-8')),
-      ts: gapNorm(fs.readFileSync(path.join(dir, `t-${tag}.sto`), 'utf-8')),
+      native: fs.readFileSync(path.join(dir, `n-${tag}.sto`), 'utf-8'),
+      ts: fs.readFileSync(path.join(dir, `t-${tag}.sto`), 'utf-8'),
     };
   };
 
@@ -57,7 +70,7 @@ const ready = fs.existsSync(NATIVE);
     test(`${alph}: electric-monk + --gamma 4 == TS; non-vacuous vs plain`, () => {
       const gamma = run(sto(), alph, ['--gamma', '4'], `${tag}-g`);
       const plain = run(sto(), alph, [], `${tag}-p`);
-      expect(gamma.native).toBe(gamma.ts);         // +Γ composes byte-identically (gap-normalized)
+      expect(gamma.native).toBe(gamma.ts);         // +Γ composes byte-identically (RAW, no normalisation)
       expect(gamma.native).not.toBe(plain.native);  // non-vacuous: the mixture changes the chain
     });
     test(`${alph}: electric-monk + --invariable == TS`, () => {
@@ -66,12 +79,15 @@ const ready = fs.existsSync(NATIVE);
     });
   }
 
-  test('--electric-monk + --gamma + --invariable (+I+Γ) is refused (deferred-by-name)', () => {
-    const n = runNative(['--input', dnaIn, '--alphabet', 'dna', '--electric-monk', ...W,
-      '--gamma', '4', '--invariable', '-o', path.join(dir, 'ref-ig.sto')]);
-    expect(n.status).toBe(1);
-    expect((n.stderr ?? '').toLowerCase()).toContain('+i+γ');
-  });
+  // ★ RE-BASELINED: was a refusal test (see the header).  +I+Γ now composes byte-identically.
+  for (const [alph, sto, tag] of [['dna', () => dnaIn, 'dna'], ['protein', () => protIn, 'prot']] as const) {
+    test(`${alph}: electric-monk + --gamma 4 + --invariable (+I+Γ) == TS; non-vacuous vs +Γ alone`, () => {
+      const ig = run(sto(), alph, ['--gamma', '4', '--invariable'], `${tag}-ig`);
+      const g = run(sto(), alph, ['--gamma', '4'], `${tag}-g2`);
+      expect(ig.native).toBe(ig.ts);
+      expect(ig.native).not.toBe(g.native);   // non-vacuous: the invariant class changes the chain
+    });
+  }
 
   test('--electric-monk + a per-column owner (--sample-cat) is still refused', () => {
     const n = runNative(['--input', dnaIn, '--alphabet', 'dna', '--electric-monk', ...W,

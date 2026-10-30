@@ -83,22 +83,31 @@ maybe('native launch == native mcmc (faithful manifest replay)', () => {
     expect(r.stderr.toLowerCase()).toContain('manifest');
   }, 60000);
 
-  test('an override on an unwired option → rejected cleanly (not silently dropped)', () => {
-    // traceDashboard maps to --trace-dashboard, a TS CLI flag NOT defined in the native mcmc clap set, so
-    // build_mcmc_argv must REFUSE (never silently drop the override and run a different analysis).
-    // (Was --adapt-objective, which CO-5 S37 wired; this uses an option whose flag is genuinely absent.)
+  test('a manifest option that is NOT an mcmc option is skipped and the replay still runs', () => {
+    // ★ RE-POINTED 2026-10-28 (owner-composition sweep).  This case used to assert `build_mcmc_argv`'s
+    // "not yet supported" REFUSAL, using `traceDashboard` because `--trace-dashboard` was absent from the
+    // native mcmc clap set.  It is DEFINED now (and refused BY NAME downstream), so launch legitimately
+    // EMITS it and the refusal moves to the mcmc handler — a different message, so the old pin broke.
+    //
+    // It cannot simply be re-pointed at another flag: EVERY `command: 'mcmc'` flag in the TS option spec is
+    // now defined natively, which `native-cli-flag-surface.test.ts`'s COMPLETE-SURFACE test asserts
+    // directly.  So the "unwired override ⇒ Err" path is no longer reachable from a real manifest, and it
+    // is covered where it belongs — the `manifest_option_flags` unit test `unwired_override_rejects`
+    // (`rust/src/cli/launch.rs`), which supplies a deliberately small `native_flags` set.  No coverage is
+    // lost; what this case now pins is the OTHER half of the same contract: a manifest key that is not an
+    // mcmc option at all (`json` — an option of other subcommands, and TS `mcmc` has no `--json` either) is
+    // SKIPPED, not emitted, and the replay proceeds.
     const input = tmp('in', DNA);
     const manifest = tmp('manifest', JSON.stringify({
       manifestVersion: 1,
-      options: { traceDashboard: 'dash.html', iterations: '50', seed: '42' },
+      options: { json: true, iterations: '50', seed: '42' },
       inputs: { inputAbsPath: input, modelAbsPath: null },
       outputs: { outputAbsPath: tmp('o', ''), traceAbsPath: null },
     }));
     try {
       const r = native(['launch', manifest]);
-      expect(r.status).toBe(1);
-      expect(r.stderr.toLowerCase()).toContain('not yet supported');
-      expect(r.stderr.toLowerCase()).toContain('trace-dashboard');
+      expect(r.status).toBe(0);
+      expect(r.stderr ?? '').not.toContain('unexpected argument');
     } finally {
       try { fs.unlinkSync(input); } catch { /* */ }
       try { fs.unlinkSync(manifest); } catch { /* */ }

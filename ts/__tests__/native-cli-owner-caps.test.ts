@@ -227,7 +227,17 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) &
   /**
    * B2-d — `tkfdp` had NO capability row, so nothing refused `--sample-tkfdp` × a folded rate mixture.
    * Measured: `--sample-tkfdp` alone completes; adding `--gamma 4` does NOT TERMINATE inside 90 s on
-   * either tier.  The new row's `needs_trivial_mix` turns that hang into a clear refusal.
+   * either tier.  The row's `needs_trivial_mix` turns that hang into a clear refusal.
+   *
+   * ★ RE-BASELINED 2026-10-28 (owner-composition sweep): the refusal now comes from the CLI's composition
+   * CENSUS, one layer earlier, carrying the TS CLI's own wording ("… and --gamma are mutually exclusive
+   * (distinct substitution sub-models); choose one.") instead of the engine row's `mix_msg`.  Two reasons
+   * it moved: `cli/validate_composition.rs`'s `SUBSTITUTION_OWNERS` had NO `--sample-tkfdp` row at all (so
+   * the `conflictsWith` filter could never match it — a drift now cross-checked against the embedded TS
+   * registry), and the engine guard was re-keyed off the STRUCTURE flags because `--invariable` SEEDS
+   * `p_inv = 0`, which made `is_trivial()` TRUE in the construction window.  So this pins the message the
+   * TS reference actually emits — strictly better than pinning engine prose — and the tkfdp row's own
+   * `mix_msg` stays the lib-level backstop for a direct-engine/wasm caller.
    */
   test('--sample-tkfdp × --gamma: named refusal (was a non-terminating run)', () => {
     // NB `-m LG_C10`: `--sample-tkfdp` REQUIRES a profile-mixture model, and a plain model dies with
@@ -237,8 +247,8 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) &
       '--sample-tkfdp', '--gamma', '4', '-o', path.join(dir, 'tkfdp-g.sto')]);
     expect(r.status).toBe(1);
     expect(r.stderr).not.toContain('panicked at');
-    expect(r.stderr).toContain('--sample-tkfdp × --gamma/--invariable');
-    expect(r.stderr).toContain('Deferred-by-name');
+    expect(r.stderr).toContain('--sample-tkfdp and --gamma are mutually exclusive');
+    expect(r.stderr).toContain('distinct substitution sub-models); choose one.');
   });
 
   /** ...and the same for `--invariable`, the other half of the folded rate mixture. */
@@ -246,7 +256,7 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM) && fs.existsSync(LG) &
     const r = runNative(['--input', protIn, '-m', LG_C10, '--seed', '42', '--iterations', '5',
       '--sample-tkfdp', '--invariable', '-o', path.join(dir, 'tkfdp-i.sto')]);
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('--sample-tkfdp × --gamma/--invariable');
+    expect(r.stderr).toContain('--sample-tkfdp and --invariable are mutually exclusive');
   });
 
   /** Scoped: plain `--sample-tkfdp` (no mixture) must still RUN — the refusal is not a blanket ban. */
