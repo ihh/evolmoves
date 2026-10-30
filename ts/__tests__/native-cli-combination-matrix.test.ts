@@ -419,6 +419,13 @@ const SWEEP_CELLS: SweepCell[] = [
     model: ECM, input: 'codon', iters: '30' },
   { name: 'dated-topology weight × --partition', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--partition', 'codon'],
     model: ECM, input: 'codon', iters: '30' },
+
+  // ── CONTROLS for the sparse-Q refusal: the premise is SPARSITY, not partitions and not codons.  A
+  //    DENSE base Q under the same unlinked-gtr flags runs, and `linked-rate` on the SPARSE Q runs
+  //    (it never builds a per-category Dirichlet) — so the refusal above cannot be over-broad.
+  { name: 'unlinked-gtr × a DENSE base Q (control)', flags: ['--partition', '1-6:A,7-11:B', '--partition-model', 'unlinked-gtr'],
+    model: LG, input: 'prot', iters: '20' },
+  { name: 'linked-rate × a SPARSE base Q (control)', flags: ['--partition', 'codon'], model: ECM, input: 'codon', iters: '20' },
   { name: 'dated-topology weight × --branch-omega', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--branch-omega', 'A,B'],
     model: ECM, input: 'codon', iters: '30' },
   { name: 'dated-topology weight × --sample-cat', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--sample-cat'],
@@ -654,12 +661,15 @@ const SWEEP_CELLS: SweepCell[] = [
 (ready ? describe : describe.skip)('2026-10-29: the engine asserts that had no graceful CLI mirror', () => {
   let dir: string;
   let prot: string;
+  let codon: string;
   let iupac: string;
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-mirror-'));
     prot = path.join(dir, 'prot.sto');
+    codon = path.join(dir, 'codon.sto');
     iupac = path.join(dir, 'iupac.sto');
     fs.writeFileSync(prot, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${PROT_ROWS}\n//\n`);
+    fs.writeFileSync(codon, `# STOCKHOLM 1.0\n#=GF NH ${CODON_NWK}\n${CODON_ROWS}\n//\n`);
     fs.writeFileSync(iupac, `# STOCKHOLM 1.0\n#=GF NH ${DNA_NWK}\n` +
       ['A ACGTACGTAC', 'B ACGTACNTTC', 'C AGRTACGTAC', 'D ACGTACCTNC'].join('\n') + '\n//\n');
   });
@@ -684,6 +694,12 @@ const SWEEP_CELLS: SweepCell[] = [
     // under --local-envelope and those cells are in SWEEP_CELLS above.
     ['--sample-cat × --local-envelope', () => ['--input', prot, '-m', LG, '--sample-cat', '--local-envelope'],
       'CAT alignSubtree + --local-envelope is deferred-by-name'],
+    // ── A SILENT NO-OP, not a panic: `--partition-model unlinked-gtr` on a SPARSE base Q seeded every
+    //    category's ρ_k at the BOUNDARY of its Dirichlet prior, so the chain rejected everything forever
+    //    and still wrote a plausible 448-byte Stockholm (measured: ONE distinct trace triple across 20
+    //    iterations).  TS dies loudly.  Keyed on SPARSITY, which the dense-Q cell below controls for.
+    ['unlinked-gtr × a SPARSE base Q', () => ['--input', codon, '-m', ECM, '--partition', 'codon', '--partition-model', 'unlinked-gtr'],
+      '--partition-model unlinked-gtr needs a base model whose exchangeabilities are all POSITIVE'],
   ];
 
   for (const [label, args, msg] of CASES) {
@@ -692,6 +708,64 @@ const SWEEP_CELLS: SweepCell[] = [
       expect(r.stderr ?? '').not.toContain('panicked at');
       expect(r.stderr ?? '').toContain(msg);
       expect(r.status).toBe(1);
+    });
+  }
+});
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────────────────────────
+ * ★ 2026-10-29 — `--samples` × AN UNSIMULABLE FACTOR PLUGIN: the `#=GF param.unsimulable` MARKER.
+ *
+ * TS derives a per-record `#=GF param.unsimulable <cliFlags>` line from `factorPluginRegistry` minus
+ * `SIMULABLE_FACTOR_PLUGINS` = {gtr, c-mixture}.  `grep -rc unsimulable rust/src/` returned ZERO, so
+ * a natively-produced `--samples` file silently DROPPED it.  That is not cosmetic: TS
+ * `posterior-predictive` REFUSES a trace carrying the marker, so the native file lost the guard and
+ * would be simulated from.  MEASURED before the fix with `--summed-out-msa --samples`: both tiers
+ * exit 0, `-o` byte-SAME, and the samples files differed by EXACTLY the added TS marker lines, one
+ * per record, every other byte identical — the sharpest possible "`-o` is the wrong instrument" case,
+ * since `-o` can never see it.
+ *
+ * The native payload is DERIVED from the embedded `plugin_descriptors.json` (the factor plugins are
+ * exactly the descriptors declaring `factorComposition`, and the dump preserves registry order), so
+ * the flag SET and its ORDER both follow TS without a hand list.
+ */
+(ready ? describe : describe.skip)('2026-10-29: --samples carries the #=GF param.unsimulable marker', () => {
+  let dir: string;
+  let prot: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-unsim-'));
+    prot = path.join(dir, 'prot.sto');
+    fs.writeFileSync(prot, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${PROT_ROWS}\n//\n`);
+  });
+
+  // Every owner here PASSES the native `--samples` refusal, so the file is actually written and can be
+  // compared.  `expectMarker` is the exact payload TS emits (absent for a plain run).
+  const CASES: Array<[string, string[], string | null]> = [
+    ['plain (no factor plugin)', [], null],
+    ['--summed-out-msa', ['--summed-out-msa'], '--summed-out-msa'],
+    ['--mixfrag', ['--mixfrag'], '--mixfrag'],
+    ['--electric-monk', ['--electric-monk'], '--electric-monk'],
+  ];
+
+  for (const [label, extra, marker] of CASES) {
+    test(`${label}: the native samples file is byte-identical to TS`, () => {
+      const tag = label.replace(/\W+/g, '_');
+      const nS = path.join(dir, `n-${tag}.sto`);
+      const tS = path.join(dir, `t-${tag}.sto`);
+      const args = (smp: string, o: string) => ['--input', prot, '-m', LG, '--seed', '42',
+        '--iterations', '20', '--thinning', '5', ...extra, '--samples', smp, '-o', o];
+      const n = runNative(args(nS, path.join(dir, `n-${tag}-o.sto`)));
+      const t = runTS(args(tS, path.join(dir, `t-${tag}-o.sto`)));
+      expect(n.stderr ?? '').not.toContain('panicked at');
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      const nTxt = fs.readFileSync(nS, 'utf-8');
+      expect(nTxt).toBe(fs.readFileSync(tS, 'utf-8'));
+      // NON-VACUITY: assert the marker is actually PRESENT (or absent) as expected — a byte-comparison
+      // of two files that both lack the marker would pass meaninglessly, which is exactly how the
+      // omission survived.
+      if (marker === null) expect(nTxt).not.toContain('param.unsimulable');
+      else expect(nTxt).toContain(`#=GF param.unsimulable ${marker}`);
     });
   }
 });

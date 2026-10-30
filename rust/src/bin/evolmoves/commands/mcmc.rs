@@ -486,6 +486,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // Replaces the earlier ad-hoc per-flag refusals (whose messages diverged from TS).  The
     // full manifest-builder validateComposition (alphabet-mismatch / requiresGroup clock-needs-
     // dated / requiresInput dates) is the launch/import path — DEFERRED-BY-NAME to that port.
+    // ★ 2026-10-29 — `active_factor_flags` is hoisted OUT of this block so the `--samples` writer can
+    // derive its `#=GF param.unsimulable` payload from the SAME active-plugin census the composition
+    // check uses, rather than re-listing the owners a third time.
+    let active_factor_flags: Vec<&'static str>;
     {
         use evolmoves::cli::validate_composition::ActiveComposition;
         let mut c = ActiveComposition::default();
@@ -526,6 +530,24 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         c.electric_monk = electric_monk;
         c.sample_indel = sample_indel;
         c.check().unwrap_or_else(|e| die(e));
+        // Both factor halves, deduped, preserving each list's registry order (mixdom/sample-mixdom own
+        // BOTH and so appear twice).  `unsimulable_factor_flags` re-orders to factorPluginRegistry order.
+        let mut flags: Vec<&'static str> = c.sub_owners.clone();
+        for f in &c.indel_owners {
+            if !flags.contains(f) {
+                flags.push(f);
+            }
+        }
+        // `--summed-out-msa` IS a factor plugin (it declares `factorComposition` and installs a
+        // `'substitution-felsenstein'` override) but is deliberately absent from the exclusivity census
+        // above, because TS leaves its registry `ownsSubstitution` UNSET and the native mirrors that with
+        // a bespoke claimant list instead.  It still has to appear in the `param.unsimulable` payload, so
+        // it is added HERE rather than to `c.sub_owners` — pushing it there would change which message a
+        // doubly-invalid config reports, and those messages are pinned.
+        if summed_out_msa && !flags.contains(&"--summed-out-msa") {
+            flags.push("--summed-out-msa");
+        }
+        active_factor_flags = flags;
     }
     // GTR (--gtr): seed exch/freq (fixed init, NO rng draw) from the -m model Q via
     // gtr_params_from_rate_matrix; the TS-default block-Gibbs config (freq_k=4, freq_s=80, a_pi=1,
@@ -604,7 +626,26 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if sample_gy_omega || sample_raser || sample_raser_persite || sample_mutsel || sample_site_omega || mss_on
             || branch_omega_on || bso_on || partition_on || sample_cat || sample_cmixture || sample_tkfdp
             || mixdom || sample_mixdom {
-            die("--final-target is not supported with a substitution-owner/sampler plugin (both would claim the substitution factor; TS validateLikelihoodOverrideOwnership throws). Drop the plugin.".into());
+            // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8 — a refusal asserting a FALSE fact about the
+            // reference tier).  This said, for EVERY owner, "TS validateLikelihoodOverrideOwnership
+            // throws".  MEASURED per owner with `--final-target lg.json`: TRUE for --sample-cat /
+            // --mixdom / --sample-raser (TS exits 1) and FALSE for exactly --sample-cmixture, which
+            // folds into a BLOCKY `params.sub` like GTR rather than installing a factor override, so TS
+            // exits 0 and prints "Final target: substitution rescored under 'lg'".
+            // The REFUSAL ITSELF IS STILL RIGHT for cmixture, and that was measured too, not assumed:
+            // with the guard temporarily lifted and the binary rebuilt, `--sample-cmixture
+            // -m lg-c10.json --final-target lg.json` at 40 iterations exits 0 on both tiers and is
+            // DIVERGENT on `-o` AND `--trace` — the profile-mixture proposal seam again.  So only the
+            // claim about TS is corrected; the composition stays deferred-by-name.
+            let ts_throws = !sample_cmixture;
+            die(format!(
+                "--final-target is not supported with a substitution-owner/sampler plugin (both would claim the substitution factor{}). Drop the plugin.",
+                if ts_throws {
+                    "; TS validateLikelihoodOverrideOwnership throws"
+                } else {
+                    "; TS runs this one, but the native composition is a MEASURED native-vs-TS divergence (the profile-mixture proposal seam), so it is deferred-by-name rather than emitting an unreproducible trajectory"
+                }
+            ));
         }
         if gtr || has_gamma || invariable {
             die("--final-target with --gtr / --gamma / --invariable is deferred-by-name in the native binary (the resident substitution generator + rate mixture are shared by the proposal and target). Run --final-target against a fixed base -m model.".into());
@@ -658,9 +699,22 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom || partition_on
             || sample_mixfrag.is_some() || trait_ctmc.is_some() || time_tree)
     {
-        die("--samples with sampled parameters or a dated time-tree is deferred-by-name (v2: the per-draw \
-             `#=GF param.<slot>` trace is not recorded natively); v1 supports FIXED-parameter Mode-1 runs \
-             (base TKF92 / a loaded -m model / --alphabet). Use --sample-histories for a no-GF multi-record trace.".into());
+        die(format!(
+            "--samples with sampled parameters or a dated time-tree is deferred-by-name (v2: the per-draw `#=GF param.<slot>` trace is not recorded natively); v1 supports FIXED-parameter Mode-1 runs.{}",
+            // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8).  The stated precondition ("v1 supports
+            // FIXED-parameter Mode-1 runs") is SATISFIED by `--mixdom`, which is the FIXED-parameter
+            // variant (`--sample-mixdom` is the sampling one) — so for that flag the message asserted a
+            // premise its own config met.  MEASURED with the guard lifted: `--mixdom --samples` matches
+            // TS on `-o` and on every samples-record byte EXCEPT the `#=GF logL` value, which carries a
+            // CONSTANT 1.7053025658242404e-13 offset on every record (identical on all three).  The
+            // chain is bit-identical — this is a READOUT assembly-order difference, not a chain
+            // divergence — so the honest reason is that constant, not "sampled parameters".
+            if mixdom {
+                " For --mixdom specifically the parameters ARE fixed; what blocks it is a CONSTANT 1.7053025658242404e-13 offset in the reported `#=GF logL` (an unmatched summation order in the MixDom ordered-forward READOUT — the chain itself is byte-identical), which would make the samples file differ from TS. Tracked as a named canary."
+            } else {
+                ""
+            }
+        ));
     }
     // CO-9 faithfulness: --bmtr-defer-pendant (the Rao-Blackwellised deferred-pendant BMTR variant)
     // and --weight-cat-topology (the CAT tkfdpTopology co-sampling move) are DEFERRED-BY-NAME in the
@@ -902,6 +956,29 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         };
         let (freqs, exch) = if unlinked {
             let (e, f) = gtr_params_from_rate_matrix(&q, &pi);
+            // ★ 2026-10-29 — A SPARSE base Q makes this an INERT CHAIN, not a model.  `--partition-model
+            // unlinked-gtr` seeds every category's exchangeability simplex ρ_k at the base Q's decomposition
+            // and then scores it with a Dirichlet(α) density.  For a SPARSE Q that decomposition is a
+            // BOUNDARY point — ECM-rest connects only single-nucleotide-change codon pairs, so 1567 of its
+            // 1830 exchangeabilities are EXACTLY 0 — and a Dirichlet at the boundary is degenerate.
+            //
+            // MEASURED: `-m ecm-rest.json --partition codon --partition-model unlinked-gtr` (NO second
+            // owner) gave native exit 0, a plausible 448-byte Stockholm, and a trace with exactly ONE
+            // distinct (logL, tree_height, total_tree_length) triple across all 20 iterations — the chain
+            // sampled NOTHING and rejected everything forever.  TS dies loudly instead: exit 1,
+            // "BranchSliding returned NaN logAccept".  A plausible-looking file from a run that sampled
+            // nothing is the SAME shape as the non-conforming-`--constraint` defect, which is why it is
+            // refused here rather than left to produce output.
+            // CONTROL that isolates the premise to SPARSITY, not to partitions or to codons: the same flags
+            // on a DENSE Q (`-m lg.json --partition 1-6:A,7-12:B --partition-model unlinked-gtr`) give 13
+            // distinct trace triples in 20 iterations and are native == TS byte-identical.
+            if let Some(i) = e.iter().position(|&x| x <= 0.0) {
+                die(format!(
+                    "--partition-model unlinked-gtr needs a base model whose exchangeabilities are all POSITIVE: the -m model's derived exchangeability {i} of {} is {} (a SPARSE rate matrix — e.g. a codon ECM, which connects only single-nucleotide-change codon pairs). Every category's ρ_k would be seeded at the boundary of its Dirichlet prior, so the chain rejects every proposal and samples nothing while still writing a plausible-looking output (TS dies with \"BranchSliding returned NaN logAccept\" instead). Use --partition-model linked-rate, or a dense base model.",
+                    e.len(),
+                    e[i]
+                ));
+            }
             (vec![f.clone(); k], vec![e.clone(); k])
         } else {
             (Vec::new(), Vec::new())
@@ -2328,12 +2405,22 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // the --sample-histories serialization; `js_number_to_string` = TS `Number.toString` (the -o-proven JS
     // formatter), so the logL value is byte-identical.  --auto-burn-in slices from `ab_cut`.
     if let Some(s_path) = &samples {
+        let unsimulable_payload =
+            evolmoves::cli::plugin_descriptors::unsimulable_factor_flags(&active_factor_flags).join(",");
         let mut blob = String::new();
         for (i, rec) in out.sampled_histories.iter().enumerate() {
             if i < ab_cut { continue; }
             let data = rec.to_history_data();
             let ll = out.log_likelihood_thinned.get(i).copied().unwrap_or(f64::NAN);
-            let gf = [("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
+            // TS `sampleRecordGF` order: `logL`, then the per-draw `param.<slot>` fields (v2 — a
+            // sampled-param run is refused above), then `param.unsimulable`.  The unsimulable marker is
+            // NOT cosmetic: TS `posterior-predictive` REFUSES a trace carrying it, so omitting it (as
+            // the native did — zero `unsimulable` hits in rust/src/) silently dropped that guard.
+            let mut gf: Vec<(String, String)> =
+                vec![("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
+            if !unsimulable_payload.is_empty() {
+                gf.push(("param.unsimulable".to_string(), unsimulable_payload.clone()));
+            }
             blob.push_str(&render(&data, &gf));
             if !blob.ends_with('\n') { blob.push('\n'); }
         }

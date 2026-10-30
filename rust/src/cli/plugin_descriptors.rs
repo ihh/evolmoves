@@ -76,6 +76,36 @@ pub fn all_plugins() -> Vec<PluginDescriptor> {
         .expect("plugin_descriptors.json must parse (regenerate via dump-plugin-descriptors.ts)")
 }
 
+/// The factor plugins whose model a FORWARD SIMULATOR can reproduce, so a `--samples` trace taken
+/// under them stays usable by `posterior-predictive` (port of `ts/postproc/sample-params.ts`
+/// `SIMULABLE_FACTOR_PLUGINS`).  Everything else is UNSIMULABLE and must be announced in the trace.
+pub const SIMULABLE_FACTOR_PLUGINS: &[&str] = &["gtr", "c-mixture"];
+
+/// The `#=GF param.unsimulable` payload for a `--samples` record: the CLI flags of the ACTIVE factor
+/// plugins a forward simulator cannot reproduce, in factorPluginRegistry order (port of
+/// `ts/cli/evolmoves.ts`'s `unsimulable` derivation).
+///
+/// ★ 2026-10-29 — WHY THIS EXISTS.  `grep -rc unsimulable rust/src/` returned ZERO before this: the
+/// native `--samples` writer emitted only `#=GF logL`, so a natively-produced samples file silently
+/// DROPPED the tag.  That is not cosmetic — TS `posterior-predictive` REFUSES a trace carrying the tag,
+/// so the native file lost the guard and would be simulated from.  MEASURED with `--summed-out-msa
+/// --samples`: both tiers exit 0, `-o` byte-SAME, and the samples files differed by EXACTLY four added
+/// TS lines, `#=GF param.unsimulable --summed-out-msa`, one per record, every other byte identical.
+///
+/// DERIVED from the embedded registry, not a hand list: the factor plugins are exactly the descriptors
+/// that declare `factorComposition` (Cluster H made that mandatory for every factor owner — 20 of 42
+/// descriptors), and the dump preserves registry order, so the payload's ORDER matches TS too.  The only
+/// hand-written datum is `SIMULABLE_FACTOR_PLUGINS`, which mirrors TS's own 2-element set.
+pub fn unsimulable_factor_flags(active_cli_flags: &[&str]) -> Vec<String> {
+    all_plugins()
+        .into_iter()
+        .filter(|p| p.factor_composition.is_some())
+        .filter(|p| !SIMULABLE_FACTOR_PLUGINS.contains(&p.name.as_str()))
+        .filter_map(|p| p.cli_flag)
+        .filter(|f| active_cli_flags.contains(&f.as_str()))
+        .collect()
+}
+
 /// Look up a descriptor by canonical name (port of `pluginByName`).
 pub fn plugin_by_name<'a>(plugins: &'a [PluginDescriptor], name: &str) -> Option<&'a PluginDescriptor> {
     plugins.iter().find(|p| p.name == name)
@@ -96,6 +126,14 @@ mod tests {
         assert_eq!(gtr.cli_flag.as_deref(), Some("--gtr"));
         assert_eq!(gtr.exclusive_group.as_deref(), Some("substitution-factor"));
         assert!(gtr.owns_substitution);
+        // The FACTOR plugins are exactly the descriptors declaring `factorComposition` (Cluster H made
+        // that mandatory for every factor owner), which is what `unsimulable_factor_flags` filters on.
+        let factors: Vec<&str> =
+            plugins.iter().filter(|p| p.factor_composition.is_some()).map(|p| p.name.as_str()).collect();
+        assert_eq!(factors.len(), 20, "factorPluginRegistry size changed — re-check unsimulable_factor_flags");
+        for s in SIMULABLE_FACTOR_PLUGINS {
+            assert!(factors.contains(s), "SIMULABLE_FACTOR_PLUGINS names {s}, which is not a factor plugin");
+        }
         // Every descriptor has a non-empty name + flag_key.
         for p in &plugins {
             assert!(!p.name.is_empty());
