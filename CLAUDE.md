@@ -181,16 +181,23 @@ Batch H2. The 2026-10-28 sweep's OWN cells, re-measured against its shipped fix.
   validateLikelihoodOverrideOwnership throws" is false for exactly `--sample-cmixture` (which folds into a
   blocky `params.sub` like GTR), though the refusal itself is right (lifted + measured: DIVERGENT);
   `--samples`'s "v1 supports FIXED-parameter Mode-1 runs" premise is MET by `--mixdom`.
-- **★ `MoveCtx::target_likelihood` bundles all four `engine_likelihood` factor arguments, and
-  `#[inline(always)]` ON IT IS LOAD-BEARING.** With a plain `#[inline]` HINT it is NOT byte-neutral: 21 of 23
-  configs identical but `--sample-cmixture` and `--branch-omega` differed, the latter by **~2 NATS of trace
-  logL from iteration 3** (real accept flips). BISECTED: the same expression written INLINE at the three call
-  sites reproduces the pre-change bytes exactly, and `#[inline(always)]` does too ⇒ the trigger is the CALL
-  FRAME, not the arguments (each tier deterministic within itself). **So Audit-tier bit-identity is sensitive
-  to an LLVM INLINING DECISION under `engine_likelihood`** — a future refactor can shift Audit bytes without
-  touching a formula. `reversible_exp_cached` was checked and EXCLUDED (bit-keyed ⇒ hit and miss agree).
-  Guarded by `target_likelihood_is_always_inlined`; root-causing the specific non-reassociation-safe
-  operation is DEFERRED-BY-NAME.
+- **★ `MoveCtx::target_likelihood` bundles all four `engine_likelihood` factor arguments.** `#[inline(always)]`
+  on it is a PERF choice (three hot move sites), **NOT** a bit-identity pin.
+  ⛔ **RETRACTED 2026-10-30 — "`#[inline(always)]` IS LOAD-BEARING / Audit-tier bit-identity is sensitive to an
+  LLVM INLINING DECISION" WAS FALSE.** It claimed a plain `#[inline]` shifted 2 of 23 configs
+  (`--sample-cmixture`, `--branch-omega` by ~2 nats of trace logL from iteration 3 with accept flips). It does
+  **not reproduce**: a 23-config Audit sweep (`-o` + `--trace --thinning 1`) gives **0 of 23 differing**, at HEAD
+  *and* at `6d773ad8` where the claim originated. Two controls prove the sweep could have seen a change — the
+  attribute DOES change codegen (distinct, reproducible binary sha) and the blamed frame IS emitted under the
+  hint (`nm`: 0 `target_likelihood` symbols with `always`, exactly 1 with the hint). Decisive: **`#[inline]` and
+  `#[inline(never)]` compile to the BYTE-IDENTICAL binary**, so the "forced frame" discriminator carries no
+  information and the original bisection cannot have measured what it claimed. Likely origin of the "2 of 23":
+  `--sample-cmixture` has a genuine native-vs-TS residual of **−1.42e-14 at iteration 12 present regardless of
+  the attribute**, so a sweep run under only one build flags it for an unrelated reason; the branch-omega 2-nat
+  figure reproduces in no pairing. The pinning test `target_likelihood_is_always_inlined` is **DELETED** — it
+  enforced a falsehood. **Reusable tell: a ~2-nat gap by iteration 3 is NOT a float-reassociation/libm
+  signature** (those open a ULP residual that may LATER amplify); that magnitude that early means a different
+  QUANTITY is being scored. Byte-neutrality is the backstop's job, not a source scan's.
 - **★ A PLAN CORRECTION that cost a passing gate, worth remembering:** broadening a guard's PREDICATE is a
   behaviour change for EVERY row and must be re-measured row by row, not inherited. Merging "the
   gaps-as-missing wildcard" and "an extended leaf index" into one bit (both install the same

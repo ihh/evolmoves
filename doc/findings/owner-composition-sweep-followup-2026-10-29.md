@@ -192,6 +192,26 @@ The sweep that decided each row (20 iters, DEFAULT weights, `-o` AND `--trace`):
 
 ## 4. An Audit-tier fragility worth knowing about
 
+> ⛔ **RETRACTED 2026-10-30 — the claim in this section is FALSE; it does not reproduce.** A 23-config Audit
+> sweep (`-o` + `--trace --thinning 1`) finds **0 of 23 differing** between `#[inline(always)]` and
+> `#[inline]`, at HEAD *and* at `6d773ad8` where this was first recorded. The sweep demonstrably had the power
+> to see a change: the attribute really does alter codegen (distinct, reproducible binary sha) and the blamed
+> call frame really is emitted under the hint (`nm` finds 0 `target_likelihood` symbols with
+> `#[inline(always)]`, exactly 1 with the hint). **Decisively, `#[inline]` and `#[inline(never)]` compile to
+> the BYTE-IDENTICAL binary** — so the "forced frame" discriminator carries no information and the bisection
+> below cannot have measured what it claims. Likely origin of the "2 of 23": `--sample-cmixture` carries a real
+> native-vs-TS residual of **−1.42e-14 at iteration 12, present regardless of the attribute**, so a sweep run
+> under only one of the two builds reports it as differing for an unrelated reason; the `--branch-omega` 2-nat
+> figure reproduces in no pairing. The pinning test `target_likelihood_is_always_inlined` has been DELETED
+> (it enforced a falsehood); `#[inline(always)]` is retained purely on perf grounds.
+>
+> **Reusable tell:** a ~2-nat gap by iteration 3 is *not* a float-reassociation or vector-libm signature —
+> reassociation opens a ULP-scale residual that may *later* amplify into an accept flip. A divergence that
+> large that early means a different QUANTITY was being scored. Apply magnitude-plus-timing as a plausibility
+> filter before believing any claimed bit-identity hazard.
+
+The original (false) claim is preserved below for the record:
+
 `MoveCtx::target_likelihood` bundles all four `engine_likelihood` factor arguments. With a plain
 `#[inline]` **hint** it is **not byte-neutral**: over 23 native configs × 40 iterations under
 `--reproducible`, 21 were byte-identical but `--sample-cmixture` and `--branch-omega` differed —
@@ -208,6 +228,8 @@ memo was checked and **excluded** (a hit and a miss both yield the same decompos
 keys). Finding the specific non-reassociation-safe operation (a candidate: an autovectorised reduction or a
 vector-libm substitution in the peel, which LLVM applies only at certain inlining sizes) is a **named
 follow-up**; `target_likelihood_is_always_inlined` keeps the attribute from being weakened meanwhile.
+*(End of the retracted claim. There is no such follow-up: the premise was refuted — see the retraction box
+above — and `target_likelihood_is_always_inlined` has been DELETED.)*
 
 ---
 
@@ -367,8 +389,11 @@ That is the non-vacuity check doing exactly its job.
 * `engine/state.rs mod factor_source_guards` now scans **both** `engine_likelihood` producers (it scanned
   `state.rs` only, while the same class had bitten `align/moves.rs`), tags each call with its enclosing
   function, and allow-lists the deliberate sites BY FUNCTION NAME with their reasons
-  (`TRAIT_NONE_ALLOWED_FNS`, `RESIDENT_FOLDED_ALLOWED_FNS`). New: the sub-factor guard and
-  `target_likelihood_is_always_inlined`. Non-vacuity was PROVEN for each by reintroducing the exact bug.
+  (`TRAIT_NONE_ALLOWED_FNS`, `RESIDENT_FOLDED_ALLOWED_FNS`). New: the sub-factor guard. Non-vacuity was
+  PROVEN for each by reintroducing the exact bug. *(`target_likelihood_is_always_inlined` was also added here
+  but has since been DELETED — it pinned a claim that was refuted; see the retraction box above. Its
+  non-vacuity proof showed only that the guard fired on an attribute change, never that the attribute
+  affected any output.)*
 * `engine/move_classes.rs the_cli_mirror_covers_every_capability_assert` — scans the engine's assert loop
   for every `caps.<bit>` and requires each to be declared in `CAPABILITY_MIRRORS` and read by the `pub fn`
   named there. Non-vacuity proven by deleting the `owns_indel` arm.

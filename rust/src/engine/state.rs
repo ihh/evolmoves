@@ -5573,27 +5573,20 @@ mod factor_source_guards {
         );
     }
 
-    /// ⛔ `MoveCtx::target_likelihood` must stay `#[inline(always)]`.  With a plain `#[inline]` HINT the
-    /// wrapper is NOT byte-neutral: 2 of 23 native configs shifted (`--sample-cmixture` and
-    /// `--branch-omega`, the latter by ~2 nats of trace logL from iteration 3 — real accept flips),
-    /// while writing the same expression inline at the call sites reproduced the pre-change bytes
-    /// exactly.  So the Audit tier's bit-identity depends on that call frame being erased.  See the
-    /// function's own doc comment for the measurement and the named follow-up.
-    #[test]
-    fn target_likelihood_is_always_inlined() {
-        const MOVES: &str = include_str!("align/moves.rs");
-        let i = MOVES.find("pub(crate) fn target_likelihood(").expect("the ctx likelihood bundle");
-        // The attribute sits immediately above the signature, after the doc comment.
-        let head = &MOVES[..i];
-        let last_attr = head.rfind("#[inline").expect("target_likelihood carries an inline attribute");
-        assert!(
-            head[last_attr..].starts_with("#[inline(always)]"),
-            "MoveCtx::target_likelihood must be `#[inline(always)]`, not `{}` — a plain #[inline] hint is \
-             NOT byte-neutral here (measured: --sample-cmixture and --branch-omega shift, the latter by \
-             ~2 nats from trace iteration 3)",
-            head[last_attr..].lines().next().unwrap_or("")
-        );
-    }
+    // ⛔ REMOVED (2026-10-30): `target_likelihood_is_always_inlined`.
+    //
+    // That test pinned `MoveCtx::target_likelihood` to `#[inline(always)]` on the stated ground that a
+    // plain `#[inline]` was NOT byte-neutral (`--sample-cmixture` and `--branch-omega` shifting, the
+    // latter ~2 nats from trace iteration 3).  **The claim was refuted** by a 23-config Audit sweep:
+    // 0 of 23 differ between the two attributes, at this HEAD and at `6d773ad8` where the claim
+    // originated — and `#[inline]` vs `#[inline(never)]` compile to the BYTE-IDENTICAL binary, so the
+    // discriminator the bisection relied on carries no information.  See the retraction on
+    // `MoveCtx::target_likelihood` in `align/moves.rs` for the full measurement and controls.
+    //
+    // The test is DELETED rather than relaxed because it ENFORCED a falsehood: it would have blocked a
+    // legitimate future change to that attribute while asserting a bit-identity property that does not
+    // exist.  A test pinning a false rationale is worse than no test.  The attribute itself is kept on
+    // perf grounds (three hot move sites); byte-neutrality is the backstop's job, not a source scan's.
 
     /// The resident indel factor is assembled from the `IndelFactor::Rates { lambda: *lambda, .. }`
     /// literal in exactly ONE place (the `run_move` local); every consumer reads that local.

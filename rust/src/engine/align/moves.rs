@@ -314,22 +314,31 @@ impl<'a> MoveCtx<'a, '_> {
     /// re-spell there.  A site that deliberately wants a DIFFERENT factor still calls `engine_likelihood`
     /// explicitly and is allow-listed in `state.rs`'s `factor_source_guards`, with its reason.
     ///
-    /// ⛔ **`#[inline(always)]` IS LOAD-BEARING — DO NOT WEAKEN IT TO `#[inline]`.**  MEASURED, not
-    /// argued: with a plain `#[inline]` HINT this wrapper is NOT byte-neutral.  Over 23 native configs
-    /// at 40 iterations (`--reproducible`), 21 were byte-identical but `--sample-cmixture` and
-    /// `--branch-omega` differed — `--branch-omega`'s trace logL by ~2 nats from iteration 3, i.e. real
-    /// accept flips.  The cause is the CALL FRAME, not the arguments: writing the SAME expression inline
-    /// at the three call sites reproduced the pre-change bytes EXACTLY, and `#[inline(always)]`
-    /// reproduces them too.  Each tier is deterministic within itself (rep1 == rep2).
+    /// `#[inline(always)]` is a PERF choice (three hot move sites), not a correctness pin.
     ///
-    /// ★ That makes the Audit tier's bit-identity sensitive to an LLVM INLINING DECISION somewhere under
-    /// `engine_likelihood` — a latent fragility worth knowing about, since it means any future refactor
-    /// that adds or removes a call frame in this path can shift Audit-tier bytes without touching a
-    /// single formula.  Finding the specific non-reassociation-safe operation (a candidate: an
-    /// autovectorised reduction or a vector-libm substitution in the peel, which LLVM only applies at
-    /// certain inlining sizes) is a NAMED follow-up; `target_likelihood_is_always_inlined` keeps the
-    /// attribute from being weakened in the meantime.  The two affected owners are exactly the two whose
-    /// `ctx.sub_owner` is non-default while the realign moves run, which is why nothing else moved.
+    /// ⛔ **RETRACTED (2026-10-30).**  An earlier revision of this comment claimed the attribute was
+    /// LOAD-BEARING for Audit-tier bit-identity — that a plain `#[inline]` shifted `--sample-cmixture`
+    /// and `--branch-omega` (the latter by ~2 nats of trace logL from iteration 3, with accept flips).
+    /// **That does not reproduce.**  A 23-config Audit sweep (`-o` + `--trace --thinning 1`) shows
+    /// **0 of 23 differ** between `#[inline(always)]` and `#[inline]`, at this HEAD *and* at `6d773ad8`
+    /// where the claim originated.  Two controls prove the sweep had the power to see a change: the
+    /// attribute really does change codegen (distinct, reproducible binary sha), and the blamed call
+    /// frame really is emitted under the hint (`nm` finds 0 `target_likelihood` symbols in the
+    /// `inline(always)` binary, exactly 1 in the hint binary).  Decisively: **`#[inline]` and
+    /// `#[inline(never)]` compile to the BYTE-IDENTICAL binary**, so the "forced frame" discriminator
+    /// carries no information and the original bisection cannot have measured what it claimed.
+    ///
+    /// The likely origin of the "2 of 23" count: `--sample-cmixture` carries a genuine cross-tier
+    /// (native-vs-TS) residual of −1.42e-14 at iteration 12 that is present *regardless* of this
+    /// attribute, so a native-vs-TS sweep run under only one of the two builds would flag it for an
+    /// unrelated reason.  The ~2-nat `--branch-omega` figure reproduces in no pairing.
+    ///
+    /// The tell, worth reusing: a ~2-nat gap by iteration 3 is NOT a float-reassociation or vector-libm
+    /// signature — reassociation opens a ULP-scale residual that may *later* amplify into an accept
+    /// flip.  A divergence that large that early means a different QUANTITY was being scored.
+    /// So: Audit bit-identity does **not** depend on an inlining decision here.  Keep or drop this
+    /// attribute on perf grounds; the full `engine-logsub-parity` backstop remains the only authority
+    /// on byte-neutrality.
     #[inline(always)]
     pub(crate) fn target_likelihood(&self, h: &History) -> f64 {
         engine_likelihood(h, &self.sub_factor(), self.indel_factor, self.spaces.target().table(), self.trait_ref)
