@@ -6,6 +6,15 @@
 
 ---
 
+> ★ **SUPERSEDED IN PART — read `owner-composition-sweep-followup-2026-10-29.md` alongside this.**
+> A follow-up pass RE-MEASURED these cells against the shipped fix and found three more defect shapes
+> (a restated constant behind an owner-INDEPENDENT `--sample-indel` divergence; three more engine asserts
+> with no graceful CLI mirror; a term-op ORDER divergence behind BOTH tkfdp silent wrong answers), plus the
+> declarations §4 was missing.  It also CORRECTS this document in two places by measurement:
+> **§2 row #4** ("IUPAC degenerate input — EVERY OWNER") was fixed for no-owner / +Γ / +I / cat / partition
+> only, and the m·A compound owners still PANICKED; and **§4 item 8** (`--samples` "triggered precisely BY
+> the owner") is owner-INDEPENDENT — `--samples --gamma 4` with no owner is refused too.
+
 ## 0. Why this sweep exists
 
 `--summed-out-msa` **alone** was byte-identical native-vs-TS, and its own gate passed.  **Six of its

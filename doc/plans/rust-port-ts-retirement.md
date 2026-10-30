@@ -203,6 +203,57 @@ reproduced.  Highlights (full list + 10 class patterns in the finding):
   `--trace` at `--thinning 1`, run past every default adaptation interval (`--adapt-weights-interval` is 200),
   and assert non-vacuity off TS's acceptance table.
 
+## Batch H2 — the owner-composition FOLLOW-UP pass (SHIPPED 2026-10-29)
+Finding: `doc/findings/owner-composition-sweep-followup-2026-10-29.md`.  Batch H's own cells, RE-MEASURED
+against the shipped fix.  Engine numerics unchanged; a 23-config byte-neutrality sweep (`-o` AND `--trace`)
+is 0/23 for every restructuring in this batch.  Three more defect shapes, each killed as a mechanism:
+- **★ A RESTATED CONSTANT behind an owner-INDEPENDENT silent wrong answer on a flagship flag.**
+  `indel_h` read `1/LAMBDA` (the MODELLESS 0.05) while TS reads `1/params.indel.lambda` (the MODEL's λ) ⇒
+  h = 20 vs 100 with `-m lg.json`, and `−h·Δλ` does not cancel in the accept delta, so the rateScale axis
+  occasionally FLIPPED an accept.  Two of three consumers DERIVED the triple, the third restated it; now one
+  `(init_lambda, init_mu, init_r)` producer.  The reported "mixfrag" and "tkfdp" axis-5 findings were both
+  this one defect.  ★ NOT the engine, NOT the σ adaptation (the handover said both) — isolating the axis puts
+  the first divergence at trace line 9-17.
+- **★ A TERM-OP ORDER divergence behind BOTH tkfdp silent wrong answers.**  tkfdp's ops (109-111) were pushed
+  into `term_axes` AFTER the Mode-2 (19-34), trait (104-107) and ancestral (108) ops, while TS registers
+  `columnCRPCap2` 20th — BEFORE `traitCTMC` (25th) and the Mode-2 terms (26th-29th).  The pool order IS the
+  `selectMove` order.  ONE block moved; `--sample-tkfdp --time-tree --yule` and `× --trait-ctmc` are now
+  byte-identical and highly non-vacuous.  It never bit before because substitution owners are almost all
+  MUTUALLY EXCLUSIVE, so the intra-owner push order is normally unobservable.
+- **Three more engine asserts got a DERIVED graceful mirror** (Pattern 6 again).  `owner_caps_refusal` now
+  mirrors the WHOLE capability row, not just `check_owner_caps`, pinned by a source-text guard
+  (`the_cli_mirror_covers_every_capability_assert`) over `CAPABILITY_MIRRORS`; plus two NEW declarative bits,
+  `composes_with_extended_leaf_obs` and `allows_local_envelope`.  `--mixdom --sample-indel`, IUPAC input × the
+  m·A owners, and `--sample-cat --local-envelope` were all exit **101**.
+- **Two hand-maintained lists that had drifted BOTH ways.**  (a) `fixed_topology`/`fixed_alignment` were bound
+  ~1300 lines BELOW the `mode2_json` dated-weight write, so the forcing never reached the Mode-2 movers while
+  TS ZEROES them and runs — six owners now byte-identical, with a no-owner non-vacuity control.  (b) The
+  13-term electric-monk OR-list omitted `--sample-raser-persite` (⇒ panic) and refused `--sample-cat` /
+  `--partition` (⇒ measured byte-identical); both replaced by declarative bits.
+- **`--samples` silently dropped the `#=GF param.unsimulable` marker** (zero `unsimulable` hits in
+  `rust/src/`).  TS `posterior-predictive` REFUSES a trace carrying it, so the native file lost that guard.
+  Now DERIVED from the embedded `plugin_descriptors.json` (`factorComposition` ⇒ the 20 factor plugins, in
+  registry order).  `-o` can NEVER see this one.
+- **`--partition-model unlinked-gtr` on a SPARSE base Q was a silent no-op** (exit 0, a plausible 448-byte
+  file, ONE distinct trace triple in 20 iterations) where TS dies loudly.  Refused by name; two controls prove
+  the premise is SPARSITY and are gated.
+- **Four Pattern-8 message corrections**, each a refusal asserting a false or stale fact: the
+  `--summed-out-msa` `--invariable` reason (pre-Pattern-5) and `--sample-indel` reason (λ/μ/r ARE live in
+  `summed_out_ell`), the `--final-target` "TS throws" claim (false for exactly `--sample-cmixture`), and the
+  `--samples` "v1 supports FIXED-parameter runs" premise (met by `--mixdom`).
+- **★ AN AUDIT-TIER FRAGILITY, newly named.**  `MoveCtx::target_likelihood` must be `#[inline(always)]`: with
+  a plain `#[inline]` hint, 2 of 23 configs shift (`--branch-omega`'s trace logL by ~2 NATS from iteration 3).
+  Bisected to the CALL FRAME, not the arguments.  So Audit bit-identity depends on an LLVM inlining decision
+  under `engine_likelihood` — a refactor can shift Audit bytes without touching a formula.  Guarded;
+  root-causing the specific non-reassociation-safe operation is a NAMED follow-up.
+- **★ A plan-correction worth carrying forward (it cost a passing gate):** broadening a guard's PREDICATE is
+  a behaviour change for EVERY row and must be re-measured row by row.  Merging "gaps-as-missing wildcard"
+  and "extended leaf index" into one bit narrowed `--sample-tkfdp`, whose gate fixture uses `*` placeholder
+  rows.  Split into two measured bits.
+- **The declarations Batch H's §4 was missing** are now in the follow-up finding's §5 (12 items), including
+  the three undeclared `--summed-out-msa` narrowings (`--gamma`, `--invariable`, `--sample-indel`) — for all
+  three, TS is the SUPERSET and the refusal is a real port gap, re-measured with the guards lifted.
+
 ## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
 - **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`
   together but the trait prior may not be folded into the accept/weight-prior ⇒ a potential SILENT mis-score.

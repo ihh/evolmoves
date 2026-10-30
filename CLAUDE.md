@@ -115,6 +115,110 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### Owner-composition FOLLOW-UP pass — a restated constant, a term-op ORDER bug, 3 more unmirrored asserts (2026-10-29)
+Finding: `doc/findings/owner-composition-sweep-followup-2026-10-29.md`; plan `doc/plans/rust-port-ts-retirement.md`
+Batch H2. The 2026-10-28 sweep's OWN cells, re-measured against its shipped fix. Engine numerics unchanged; a
+**23-config byte-neutrality sweep (`-o` AND `--trace`) is 0/23** for every restructuring here.
+- **★ `--sample-indel` was an owner-INDEPENDENT SILENT WRONG ANSWER on a flagship flag, under `--reproducible`.**
+  `commands/mcmc.rs` computed the λ-prior rate as `1/LAMBDA` with the MODELLESS `LAMBDA = 0.05` while TS
+  `run-analysis.ts:665` defaults the prior mean to `params.indel.lambda` — the MODEL's λ. With `-m lg.json`
+  (insrate 0.01) that is **h = 20 native vs h = 100 TS**; `h` enters the prior as `ln(h) − h·λ`, so `ln(h)`
+  cancels in the accept delta but `−h·Δλ` does NOT ⇒ the **rateScale axis** (the only axis that scales λ) got
+  its prior delta ~0.24 nat wrong at σ=0.3 and occasionally FLIPPED an accept. MEASURED: isolated, first
+  divergence at trace line 13/14/17/12/9 for seeds 1/2/3/7/11, 53 of 61 rows differing at seed 11; passing
+  `--indel-rate-prior-mean 0.01` to BOTH tiers made it byte-identical, which is the decisive test. After the
+  fix: DEFAULT weights × 200 iters × seeds 42 and 11 ⇒ `-o` SAME + trace SAME 201/201, non-vacuous
+  (rateScale 6/8, kappa 5/5, r 9/10); `--mixfrag --sample-indel` identical too; the MODELLESS path
+  byte-UNCHANGED. MECHANISM: three sites needed "the model's (λ,μ,r) else the modelless defaults", two
+  DERIVED it and the third RESTATED it — now one `(init_lambda, init_mu, init_r)` producer.
+  ★ PLAN CORRECTIONS: it is NOT "a ULP seam in the state.rs ~2788 accept assembly", NOT the σ adaptation at
+  iteration 99 (the divergence precedes it by 80+ iterations), and NOT owner-specific.
+- **★ BOTH tkfdp silent wrong answers were ONE term-op ORDER bug.** `EngineState::new` pushed the TKF-DP ops
+  (109/110/111) into `term_axes` AFTER the Mode-2 dated ops (19-24, 34), the trait ops (104-107) and
+  ancestral (108); TS registers `columnCRPCap2` **20th** — BEFORE `traitCTMC` (25th) and the Mode-2 terms
+  (26th-29th). **The pool order IS the `selectMove` order**, so with tkfdp co-active the tiers drew a
+  DIFFERENT op. ONE block moved ⇒ `--sample-tkfdp --time-tree --yule` goes from `-o` DIFF + 39/41 trace rows
+  differing (tree_height already differing at it=2) to byte-identical 41/41, and `--sample-tkfdp
+  --trait-ctmc` likewise; both highly non-vacuous. It had never bitten because substitution owners are almost
+  all MUTUALLY EXCLUSIVE, so the engine's intra-owner push order is normally UNOBSERVABLE — tkfdp × Mode-2 /
+  × trait are among the few reachable relative orders. ★ PLAN CORRECTION: the handover gave these two
+  DIFFERENT root causes (an accept fold, and the TRAIT push being last); the accept folds were already
+  correct and it is TKFDP's push that sat last. The tell that it was SELECTION not scoring: the structural
+  `tree_height` column already differed at iteration 2.
+- **Three more engine asserts had no graceful CLI mirror** (Pattern 6 again) — `--mixdom --sample-indel`,
+  IUPAC input × the m·A owners, and `--sample-cat --local-envelope` were all exit **101** carrying correct
+  deferrals. Fixed as a MECHANISM: `owner_caps_refusal` now mirrors the WHOLE capability row (it covered only
+  `check_owner_caps`, so `owns_indel` had NO mirror while its structural sibling `--summed-out-msa
+  --sample-indel` exited 1 only because someone hand-wrote that one pairing), pinned by
+  `the_cli_mirror_covers_every_capability_assert` which scans the engine's assert loop for every `caps.<bit>`
+  and requires each to be declared in `CAPABILITY_MIRRORS` AND read by the `pub fn` named there. Two NEW
+  declarative bits: `composes_with_extended_leaf_obs`, `allows_local_envelope` (+ `local_env_msg`).
+- **Two hand-maintained lists had drifted BOTH WAYS.** (a) `fixed_topology`/`fixed_alignment` were bound
+  ~1300 lines BELOW the `mode2_json` dated-weight write, so the forcing reached the Mode-1 `eff_*` weights
+  and nothing else; TS unions `MODE2_NATIVE_TOPOLOGY_MOVES` into both disabled sets and ZEROES
+  timeValidSlide/-Mtm. Six owners now byte-identical, with a no-owner NON-VACUITY control (TS: Time-valid
+  subtree-slide 1/4 accepted, 1 topology change). Unreachable at DEFAULT weights (both flags default 0) ⇒
+  always a narrowing, never a wrong answer. (b) The 13-term electric-monk OR-list OMITTED
+  `--sample-raser-persite` (⇒ exit 101 where twelve siblings exited 1) and REFUSED `--sample-cat` /
+  `--partition` (⇒ measured byte-identical gapped AND gapless); both replaced by
+  `OwnerCaps::composes_with_gaps_as_missing` + `gaps_as_missing_uncomposed_owner`.
+- **`--samples` silently dropped the `#=GF param.unsimulable` marker** — `grep -rc unsimulable rust/src/`
+  returned ZERO. NOT cosmetic: TS `posterior-predictive` REFUSES a trace carrying it, so a natively-produced
+  samples file lost that guard and would be simulated from. `-o` can NEVER see this. Now DERIVED from the
+  embedded `plugin_descriptors.json` (the factor plugins are exactly the descriptors declaring
+  `factorComposition` — 20 of 42 — and the dump preserves registry order, so the payload's set AND order
+  follow TS).
+- **`--partition-model unlinked-gtr` on a SPARSE base Q was a SILENT NO-OP** — exit 0, a plausible 448-byte
+  Stockholm, and ONE distinct `(logL, tree_height, total_tree_length)` triple across 20 iterations (ECM-rest
+  has 1567 of 1830 exchangeabilities EXACTLY 0, so every category's ρ_k seeds at its Dirichlet boundary);
+  TS dies loudly. Refused by name; two gated controls prove the premise is SPARSITY (a DENSE Q gives 13
+  distinct triples and is byte-identical; `linked-rate` on the same sparse Q is byte-identical).
+- **Four Pattern-8 message corrections** (a refusal asserting a false/stale fact): `--summed-out-msa
+  --invariable` cited a pre-Pattern-5 mechanism (re-measured: it PANICS at construction like its `--gamma`
+  sibling); `--summed-out-msa --sample-indel` claimed "there are no base TKF92 indel rates to sample" —
+  FALSE, `summed_out_ell` is `seq_ll + summed_out_aux_total(full, q, pi, lambda, mu, r)` so λ/μ/r are LIVE
+  (the real blocker is the #86/#90D wrong-factor class in the indel-slide arm); `--final-target`'s "TS
+  validateLikelihoodOverrideOwnership throws" is false for exactly `--sample-cmixture` (which folds into a
+  blocky `params.sub` like GTR), though the refusal itself is right (lifted + measured: DIVERGENT);
+  `--samples`'s "v1 supports FIXED-parameter Mode-1 runs" premise is MET by `--mixdom`.
+- **★ `MoveCtx::target_likelihood` bundles all four `engine_likelihood` factor arguments, and
+  `#[inline(always)]` ON IT IS LOAD-BEARING.** With a plain `#[inline]` HINT it is NOT byte-neutral: 21 of 23
+  configs identical but `--sample-cmixture` and `--branch-omega` differed, the latter by **~2 NATS of trace
+  logL from iteration 3** (real accept flips). BISECTED: the same expression written INLINE at the three call
+  sites reproduces the pre-change bytes exactly, and `#[inline(always)]` does too ⇒ the trigger is the CALL
+  FRAME, not the arguments (each tier deterministic within itself). **So Audit-tier bit-identity is sensitive
+  to an LLVM INLINING DECISION under `engine_likelihood`** — a future refactor can shift Audit bytes without
+  touching a formula. `reversible_exp_cached` was checked and EXCLUDED (bit-keyed ⇒ hit and miss agree).
+  Guarded by `target_likelihood_is_always_inlined`; root-causing the specific non-reassociation-safe
+  operation is DEFERRED-BY-NAME.
+- **★ A PLAN CORRECTION that cost a passing gate, worth remembering:** broadening a guard's PREDICATE is a
+  behaviour change for EVERY row and must be re-measured row by row, not inherited. Merging "the
+  gaps-as-missing wildcard" and "an extended leaf index" into one bit (both install the same
+  `ObsTable::iupac`) NARROWED `--sample-tkfdp`, whose gate fixture uses `*` internal-node placeholder rows
+  that also set `uses_extended`. Split into two MEASURED bits, every unmeasured owner keeping its pre-guard
+  reachability.
+- **★ Also corrected by measurement:** the 2026-10-28 finding's §2 row #4 claimed IUPAC ingest was fixed
+  "for EVERY OWNER" — it was fixed for no-owner / +Γ / +I / cat / partition only, and the m·A compound owners
+  still PANICKED; and its §4 item 8 called the `--samples` refusal "triggered precisely BY the owner" — it is
+  owner-INDEPENDENT (`--samples --gamma 4` with no owner is refused too). The `factor_source_guards` drift
+  guard also scanned `state.rs` ONLY, while the same class had bitten `align/moves.rs`; it now scans BOTH
+  producers, tags each call with its enclosing fn, and allow-lists the deliberate sites BY FUNCTION NAME with
+  their reasons. Non-vacuity was PROVEN for every new guard by reintroducing the exact bug it catches.
+- **Declared BY NAME (12 items, follow-up finding §5)** — including the three undeclared `--summed-out-msa`
+  narrowings (`--gamma`, `--invariable`, `--sample-indel`: for all three TS is the SUPERSET and the refusal is
+  a real port gap, re-measured with the guards lifted), the deliberately over-broad electric-monk guard for
+  raser/raser-persite (byte-identical on GAPLESS input), `--rate4site` × the 12 per-column owners (the readout
+  is chain-inert, so refusing the RUN is strictly stronger than necessary), and the `--mixdom --samples`
+  canary — now pinned to a CONSTANT **1.7053025658242404e-13** offset in the reported `#=GF logL`, identical
+  on every record, with the chain byte-identical ⇒ a READOUT assembly-order difference, not a chain
+  divergence (the handover had it as a ~1.28e-13 per-row trace canary of unknown shape).
+- **TS-side, recorded:** `ts/cigartree.ts` assumes one char == one symbol (`for (const ch of n.sequence)`,
+  ~line 211) so TS `--resume` fails on a CODON fixture `Symbol 'T' not in alphabet` — OWNER-INDEPENDENTLY;
+  `alphabetTokenWidth`/`tokenizeFixedWidth` are already imported there, so task #36's migration missed this
+  file. ★ And the handover's "PROVEN" gap-count mechanism for the TS electric-monk resume failure is REFUTED:
+  a GAPLESS protein fixture fails the same way (`child length 11 from CIGAR ≠ stored 10`) — an off-by-ONE,
+  not an off-by-gap-count.
+
 ### Owner-COMPOSITION sweep — 650 native-vs-TS cells at DEFAULT weights; 7 silent wrong answers + 4 panics killed as CLASSES (2026-10-29)
 Finding: `doc/findings/owner-composition-sweep-2026-10-28.md` (the full matrix, every deferral, the 10 class
 patterns).  Motivating observation: **an owner's own gate passing says nothing about its compositions** —
