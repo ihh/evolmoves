@@ -162,10 +162,46 @@ corrected the batch's own two headline claims.  Detail in `CLAUDE.md` "★ B3 Ph
   name**), `--summed-out-msa --gtr` native ≠ TS (unchanged), `--summed-out-msa --gamma 4` PANICS natively
   while TS exits 0 (the open question Cluster H flagged), `-m lg.json --summed-out-msa` crashes TS.
   **→ a named Tranche-0 increment**: decide whether `summed-out` declares `ownsSubstitution` (a TS-side
-  modelling call), then either compose correctly or refuse the whole class.
+  modelling call), then either compose correctly or refuse the whole class.  **PARTLY DISCHARGED by Batch H
+  (2026-10-29):** the `--summed-out-msa ×` substitution-claimant class is now refused BY NAME (gated in
+  `native-cli-combination-matrix`), the historical exit-101 panics on `--gamma`/`--sample-indel`/
+  `--sample-raser` are GONE, and the `--gtr` refusal's reason is recorded (the summed-out ancestral density
+  reads the FOLDED generator `params.sub`; lifting it needs that density to read the resident generator).  The
+  `ownsSubstitution` DECLARATION question is still open.
 - **Lesson:** a "known residual" attributed to an owner must be re-measured WITHOUT the owner before it is
   recorded as that owner's blocker.  Both of this batch's lifted refusals were held by a defect that had
   nothing to do with the owner named in the refusal message.
+
+## Batch H — the OWNER-COMPOSITION sweep: 650 native-vs-TS cells at DEFAULT weights (SHIPPED 2026-10-29)
+Finding: `doc/findings/owner-composition-sweep-2026-10-28.md`.  Motivating observation, generalised from the
+Batch-B3 summed-out discovery above: **an owner's own gate passing says nothing about its compositions.**
+Engine numerics UNCHANGED (engine-logsub-parity 1012/1012 @ exactly 0.00e+0).  **No cell was a numerics bug** —
+every one was a convention RESTATED by a human instead of DERIVED from one source, i.e. Batch C's finding
+reproduced.  Highlights (full list + 10 class patterns in the finding):
+- **7 SILENT WRONG ANSWERS** (both tiers exit 0, outputs differ) fixed, the largest being ONE mechanism at 11
+  call sites: a move site RE-SPELLING `engine_likelihood`'s indel or trait factor by hand ⇒ a WRONG STATIONARY
+  LAW.  Killed by `EngineState::indel_factor()` + `MoveCtx::trait_ref` threading, guarded by SOURCE-TEXT cargo
+  tests (`engine/state.rs mod factor_source_guards`).  The other six: gapped-codon ingest (`is_gap_token`
+  matched one-char tokens only), IUPAC ingest (base-alphabet residue resolution), the modelless run
+  (`-m` defaulted to `jc69`), `--replica --swap-interval < --thinning` (an unported TS normalisation), and
+  electric-monk output rendering.
+- **4 PANICS** → correct behaviour or a named refusal, each as a mechanism: the composition census HOISTED
+  above every model-derived seed; the unbounded `bo_code >= 67` catch-all BOUNDED; the owner × mixture guard
+  keyed off the STRUCTURE flags (Batch-C item ⑧, found reachable); the CLI refusals DERIVED from `OWNER_CAPS`
+  (`owner_caps_refusal`).
+- **3 UNFAITHFUL-PERMISSIVE gaps mirrored** (`--checkpoint × --adapt-weights`, `× --time-tree`, a
+  non-conforming `--constraint`) and **5 undefined flags** named — the `mcmc` flag-surface claim in CLAUDE.md
+  was stale by six flags.
+- **NEW declarative bit `OwnerCaps::composes_with_trait`** → `{mixdom, mixdom-sampled, summed-out} ×
+  --trait-ctmc` refused by name (their carried targets are not the additive `logSub+logIndel+logTrait` sum, so
+  the trait factor was dropped and then clobbered — measured as a CONSTANT 14.9491-nat offset / ~100 nat).
+- **★ A refusal message that ASSERTED a parity fact was false on both conjuncts** (electric-monk +I+Γ); with
+  the real cause fixed the composition is byte-identical, so the refusal is **LIFTED**.  Rule now gated: a
+  deferral message asserting a measured parity fact needs a test that fails when the fact stops holding.
+- **Lesson for the remaining tranches:** `-o` is the WRONG instrument for a scoring defect
+  (`--mixfrag --gamma 4` was `-o`-identical for 200 iterations while 51/60 TRACE rows differed).  Compare
+  `--trace` at `--thinning 1`, run past every default adaptation interval (`--adapt-weights-interval` is 200),
+  and assert non-vacuity off TS's acceptance table.
 
 ## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
 - **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`

@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-10-27)
+## Current state (last updated 2026-10-29)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **427 suites / ~4666 tests**, measured 2026-10-26 as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
@@ -91,15 +91,21 @@ native-cli suites both time out under full jest parallelism — the CO-10 lesson
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
 `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
 plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **362 passed / 2 skipped of 364 suites, 3184 passed /
-7 skipped of 3191 tests, ~4.5 min** (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
-`_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed);
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **363 passed / 2 skipped of 365 suites, 3190 passed /
+7 skipped of 3197 tests, ~4.5 min** (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
+`_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed.  ⚠ ONE suite in
+this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
+`create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
+margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
-**(3)** `npx jest native-cli- --runInBand` — **68 suites / 569 tests, ~45 min** (re-measured 2026-10-27 to completion, 0 failures;
+**(3)** `npx jest native-cli- --runInBand` — **68 suites / 605 tests, ~27 min** (569 → 605 with the 2026-10-28
+owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s → ~142 s), 5 in
+`native-cli-flag-surface` (incl. the COMPLETE-SURFACE TS-flag diff) and 2 re-baselined to parity cells in
+`native-cli-electric-monk-mixture`;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **208 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 174) + the CI det-math clippy gate
+Rust: **217 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 179) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -108,6 +114,151 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Owner-COMPOSITION sweep — 650 native-vs-TS cells at DEFAULT weights; 7 silent wrong answers + 4 panics killed as CLASSES (2026-10-29)
+Finding: `doc/findings/owner-composition-sweep-2026-10-28.md` (the full matrix, every deferral, the 10 class
+patterns).  Motivating observation: **an owner's own gate passing says nothing about its compositions** —
+`--summed-out-msa` alone was byte-identical while SIX of its compositions were broken.  That had never been
+swept for the other owners.  **No cell was a numerics bug**; every one was a convention RESTATED by a human
+instead of DERIVED from one source (the Batch-C finding, reproduced exactly).  The engine's numerics are
+UNCHANGED (full `engine-logsub-parity` backstop re-run at 1012/1012, every maxHRΔ exactly 0.00e+0).
+- **★ THE BIG ONE — a move site RE-SPELLING a likelihood factor by hand (11 sites, 2 files, ONE mechanism).**
+  Six adjacent term-op arms (`pInvSlide`/`alphaSlide`/`exchBlockGibbs`/`freqBlockGibbs`/gy94 ω/gy94 κ) wrote
+  `&IndelFactor::Rates{..}` instead of reading the resident factor, so with an indel OWNER resident
+  (`ConstantZero` for `--electric-monk`, `Override` for `--mixfrag`) `new_ll − cur_ll` carried a spurious
+  non-cancelling `logIndel_TKF92 − logIndel_owner` ⇒ a **WRONG STATIONARY LAW**, and on accept the wrong value
+  was written back into `cur_ll` and propagated.  PROVEN not inferred: every mixfrag cell's first divergent
+  trace row is off by EXACTLY `−0.11494744132320989` = the independently measured
+  `logL(no mixfrag) − logL(mixfrag)`; a clean 2×2 factorial (owner alone ✓, slide alone ✓, conjunction ✗)
+  isolates the conjunction in all 7 combinations.  The arm IMMEDIATELY BEFORE them (`indelSlide`) did it
+  CORRECTLY by matching on `indel_factor` ⇒ per-call-site drift.  Same class in `align/moves.rs`: the cat +
+  branch-site realign folds passed a literal `None` for the TRAIT argument, so after the first ACCEPTED
+  owner-realign `cur_ll` lost the §A5 trait contribution.  **FIXED AT ONE PLACE:**
+  `EngineState::indel_factor()` (the sibling of `sub_owner()`/`SubOwnerRef::sub_factor()`) is now THE
+  indel-factor dispatch — `recompute_cur_ll` was a 7th instance and is fixed by the same accessor — and
+  `MoveCtx`'s existing `trait_ref` is threaded into the two folds.  Guarded by **SOURCE-TEXT cargo tests**
+  (`engine/state.rs mod factor_source_guards`, 4): every `engine_likelihood(` call in the dispatcher must read
+  both factors from the resident values, the `IndelFactor::Rates{lambda: *lambda,..}` literal must survive at
+  exactly ONE construction site, and a scanner tripwire stops the guards passing vacuously.  A source test is
+  the only form that catches a NEW arm written the old way — which is how the six drifted in.
+  ⛔ The 4 remaining literal `None` trait args in `align/moves.rs` (mixdom 424/425, summed-out 510/511) are
+  SOUND, not drift: those owners now REFUSE `--trait-ctmc` by name, so no reachable config wants a trait
+  factor there.
+- **★ `-o` IS THE WRONG INSTRUMENT.** `--mixfrag --gamma 4` was `-o`-identical for 200 iterations while
+  **51 of 60 TRACE rows differed**; `--electric-monk --gamma 4` diverged from trace iter 5 and reached `-o`
+  only at it=42.  Every parity cell in the new gate compares `--trace` at `--thinning 1` AS WELL AS `-o`.
+  Also: `--adapt-weights-interval` defaults to **200**, so four probe cells had recorded "VACUOUS —
+  iteration-100 adaptation boundary" citing the wrong mechanism entirely; re-run past 200 the axis is
+  non-vacuous AND byte-identical.
+- **Two SILENT-WRONG-ANSWER ingest defects, ten lines apart, with the correct sibling in the same file.**
+  `io/mod.rs is_gap_token` matched ONE-char tokens only (contradicting its own doc comment), so a codon gap
+  `"---"` fell through to `index_of_residue`, returned −1, and DROPPED THE WHOLE ROW ⇒ native emitted disjoint
+  per-leaf blocks with ZERO homology, exit 0.  And the decode loop resolved residues against the **base**
+  alphabet (its comment claimed "as TS does" — FALSE; TS routes through `tolerantInput`→`decodeResidue`
+  lenient), so any IUPAC code destroyed the row the same way.  Both diverge at **n=1 with identical branch
+  lengths** ⇒ pure ingest, not a chain divergence.  `parse_tree_and_msa_fixed_gaps_as_missing` already did
+  BOTH correctly.  Fixed + `--strict-input` implemented (it was undefined ⇒ clap exit 2).  ⚠ The decode fix is
+  NOT parser-local: emitting extended indices needs the matching `ObsTable::iupac`, so `ParsedTreeMsa` now
+  reports `uses_extended` → `NativeRunConfig::extended_obs` (B3 step 1's `peel_blocks()`-canonical
+  `rederive_blocks` makes this coherent for free).
+- **The MODELLESS run was a silent wrong answer for every owner.** `-m` carried `default_value = "jc69"`, so a
+  copied TS command line with no `-m` ran JC69 + the native indel defaults while TS auto-detected the alphabet
+  and ran its modelless HKY85(κ=2) + 0.01/0.011/0.5 — diverging at the INITIAL likelihood.  Proof it is
+  exactly those two things: native modelless == native `-m jc69` == `−34.16697999489598` EXACTLY, and native
+  `--alphabet dna` == TS modelless == `−34.84554149083296` EXACTLY.  `-m` is now `Option<String>` and
+  `ts/alphabet-detect.ts` is ported (`io/mod.rs classify_residues` / `detect_alphabet_spec`).
+  (NB `-m <built-in name>` stays a native-only extension — TS's `-m` is a FILE path only.)
+- **Four PANICS (exit 101), each killed as a mechanism.** (a) `{c-mixture,tkfdp} × --gtr` seeded GTR from the
+  C-mixture loader's PLACEHOLDER ZERO Q *before* the `ActiveComposition` census ⇒ the flag-only census is
+  HOISTED above every model-/alphabet-derived seed, which also fixes `--sample-cmixture --sample-gy-omega`
+  reporting the WRONG REASON ("requires a codon model").  The model-load guard cannot cover it — with the owner
+  present the C-mixture model IS legal.  (b) `state.rs`'s `bo_code if bo_code >= 67 && has_branch_omega` was an
+  UNBOUNDED catch-all that swallowed SEIR 99-103 and trait 104-107 (`index out of bounds: the len is 2 but the
+  index is 33` = 100−67); bounded to the owner's own range, so every FUTURE op family above 67 is safe, and
+  both compositions are now byte-identical + non-vacuous.  (c) `raser-persite × --invariable` — a live instance
+  of Batch-C item ⑧: `MixtureCfg::is_trivial()` is `p_inv<=0 && gamma_k<=1` but `--invariable` SEEDS `p_inv=0`,
+  so the owner guard (keyed off the numeric value) did not fire; it now keys off the STRUCTURE flags
+  (`SubMoveCfg::has_invariable`/`has_gamma`).  Two `cli/validate_composition.rs` rows had ALSO drifted from the
+  embedded TS registry — `--sample-raser-persite` said it does not conflict with +Γ/+I, and `--sample-tkfdp`
+  had NO ROW AT ALL — both fixed + cross-checked by `substitution_owners_match_plugin_registry`
+  (`--sample-tkfdp --gamma 4` used to HANG on both tiers; now a clean TS-identical refusal).  (d) `c-mixture ×
+  dated topology` panicked carrying a PERFECTLY WORDED deferral that was an `assert!` with no CLI mirror ⇒ the
+  CLI refusals are now DERIVED from `OWNER_CAPS` (`owner_caps_refusal`), the `replica_uncarried_owner` /
+  `resume_uncarried_owner` discipline, so a `false` row cannot exist without its graceful mirror.
+- **★ A REFUSAL MESSAGE THAT ASSERTED A PARITY FACT WAS FALSE ON BOTH CONJUNCTS.** `commands/mcmc.rs`'s
+  electric-monk +I+Γ deferral claimed "+Γ and +I each compose byte-identically with electric-monk, but the
+  combined +I+Γ C·A missing-leaf peel has a residual divergence — a knife-edge accept-flip at ~iter 4".  The
+  single-axis neighbours were NOT identical either, and the cause was the re-spelled indel factor, not the
+  peel.  With that fixed the composition is MEASURED byte-identical (`-o` equal over 150 iters at seeds
+  42/7/99), so the refusal is **LIFTED**, not re-worded.  Same shape as the retracted codon-slideNode claim.
+  **Rule now encoded in the gate: a deferral message that asserts a measured parity fact must be gated by a
+  test that FAILS when the fact stops holding.**
+- **Two UNFAITHFUL-PERMISSIVE gaps mirrored** (native exit 0 with EMPTY stderr where TS refuses by name):
+  `--checkpoint/--resume × --adapt-weights` (substantively right, not merely mirrored — `snapshot.rs` has NO
+  adapt field and there is no `resume_adapt`, so a resume would silently restart from the TEMPLATE weights)
+  and a non-conforming `--constraint` (the start-of-run `firstNonConformingClade` check was absent, so an
+  unsatisfiable constraint produced a plausible-looking output file from a run that sampled NOTHING).
+  Messages are TS's verbatim.  ⛔ **PLAN CORRECTION: the handed-over sibling item `--checkpoint × --time-tree`
+  was NOT acted on.** Refusing it would have DELETED a shipped, GATED capability —
+  `native-cli-resume-mode2.test.ts` ("C1 (I3b slice)") proves native straight == resume byte-identically for
+  the constant coalescent AND Yule, because `Snapshot.mode2` captures the whole drifted `Mode2State`.  The
+  refusal was written, the gate it would break was found, and it was reverted; it is a deliberate native
+  SUPERSET.  **General lesson: before mirroring a reference refusal, grep for a gate asserting the native CAN
+  do it.**
+- **`--replica --swap-interval < --thinning` was a silent wrong answer, PROVEN by md5**
+  (`TS(swap5)==TS(swap10)==native(swap10) ≠ native(swap5)`): TS normalises the swap interval up to the
+  thinning stride and prints a note; the native did neither.  Owner-independent ⇒ a flag-normalisation gap.
+  Ported, note included.
+- **`--electric-monk` output rendering** (external-tester #40, never picked up natively): the native emitted
+  the MODEL alphabet's case and printed the restored gap as the wildcard `*`.  `#=GF NH` was byte-equal ⇒ the
+  CHAIN was already bit-identical, rendering-only.  `io/mod.rs restore_fixed_leaf_rows` ports TS
+  `restoreFixedLeafRows`, and the native now renders against the EXTENDED alphabet like TS (byte-identical for
+  canonical input, `N`/`X` instead of `*` for degenerate).
+- **★ THE FLAG SURFACE WAS STALE BY THIRTY-SEVEN, not five.** The handed-over plan named five
+  (`--max-seconds`, `--ledger-tier`, `--manifest`, `--diagnostics-json`, `--trace-dashboard`, all clap
+  **exit 2 "unexpected argument"** — `--max-seconds` helpfully suggested `--masco`).  A FULL diff of the TS
+  `mcmc` option spec against the native clap set (**366 vs 352** long flags) found **ELEVEN** more
+  (`--shared-topology-moves/-beta/-mtm`, `--allow-ts-fallback`, `--rung-concurrency`, `--adapt-ladder`,
+  `--s-coup`, `--ladder-coup`, `--leaf-annotations`, `--tabulate-time-grid`, `--trait-kind`) plus the
+  **26-flag `--sample-dynfield` / `--dynfield-*` / `--weight-dynfield-*` family**.  ALL 37 are now DEFINED +
+  refused BY NAME (the dynfield 26 `hide`-den from `--help` and sharing ONE message that says the omission
+  is a DIRECTIVE, not a missing port; `--trait-kind` refused only when non-default, so a manifest replay
+  still works).  **The claim is now ENFORCED, not asserted:** `native-cli-flag-surface.test.ts` gains a
+  COMPLETE-SURFACE test that probes EVERY `command: 'mcmc'` flag in the TS spec against the binary and
+  fails on any clap `unexpected argument` — because "the surface covers every TS flag" is exactly the kind
+  of prose claim nobody re-measures (Pattern 8, again, about this very sentence).
+- **DEFERRED-BY-NAME, declared:** `{mixdom, mixdom-sampled, summed-out} × --trait-ctmc` (a NEW declarative
+  `OwnerCaps::composes_with_trait` field drives both the engine assert and the CLI refusal).  Those owners'
+  carried targets are `mixdom_forward_logz_ordered` / `summed_out_ell`, which have NO additive trait term, so
+  the trait factor was silently dropped from `cur_ll` and then CLOBBERED by the trait term-ops — measured as a
+  CONSTANT 14.9491-nat offset (mixdom) and ~100 nat (summed-out), **both exit 0**.  TS RUNS these, so this is
+  a declared NARROWING; composing properly needs `trait_log_likelihood` folded into both owner targets at TS's
+  exact float sites.  Also deferred by name: the owner-INDEPENDENT 1-ULP `--invariable` trace-logL canary (it
+  flips no accept and `-o` is identical, but by the project's canary rule it deserves its own investigation);
+  the standalone fixed-codon-Q path (ONE pre-existing guard — a bare `-m ecm-rest.json` with NO owner gets the
+  identical refusal, so it is not three composition defects); `--subst-model`; `--final-target`'s
+  broader-than-justified guard; `--samples`' per-draw param trace.
+- **REFUTED and NOT to be re-opened** (the handover's claims, measured): the "hand-written single-class model
+  file" divergence (invalid fixture — `lg.json` OMITS the diagonal; the residual is a **TS** input-validation
+  gap, ownership inverted); "`--gtr --electric-monk --invariable` diverges the same way" (it is EQUAL);
+  "the electric-monk gate is blind BY CONSTRUCTION (forced weights)" (it was blind because it was too SHORT);
+  "mixfrag's `EngineState::new` drops the override, a one-shot iter-1 window" (construction is fine; the error
+  RECURS on every accepted sub-param move); "cat writes lowercase" (ZERO lowercase under `--alphabet`);
+  "native silently DROPS `--calibrate`" (does not reproduce — **the native-refusal-inventory entry should be
+  retracted in writing**); "partition-rate `-o` differs at byte 31" (`-o` is byte-EQUAL; only `--trace`
+  differs, and **TS is the inconsistent tier** — 0/60 accepts with constant state yet 6 distinct trace logLs);
+  tkfdp axis 0b's 1.0565-nat divergence.
+- **★ A GATE RE-BASELINE, stated loudly: `engine-io-parity`'s codon case had the WRONG REFERENCE**, not a
+  wrong expectation.  It called `parseTreeAndMSA(..., decodeChar = undefined, tokenizeRow = tokenizeCodonRow)`
+  — the raw `parseMSA`, whose gap test is `c === gapChar`, so `'---'` was NOT a gap and the row was dropped
+  (seq_len 5 not 4).  That is not the path `parse_tree_and_msa` implements: the native CLI's TS counterpart is
+  `tolerantInput(codonAlphabet, strict)` → `decodeToken`, which maps an all-gap-char token to −1 via the
+  central `isGapToken`.  Reference switched to the CLI-faithful decoder, with the reasoning in the test.
+- New gates: `native-cli-combination-matrix.test.ts` gains two describes (**36 tests** — 16 parity cells +
+  the replica-bump cell + 19 message-pinned refusals, every refusal pinned on the MESSAGE and, where TS
+  refuses too, on the TS message in the SAME test so a TS-side fix makes the gate fail and the narrowing can
+  be lifted deliberately) + **7 cargo guards** (4 source-text factor guards, 2 `OWNER_CAPS` row guards, 1
+  registry drift guard).
 
 ### Rust-port Batch C — the 7 ACTIVE audit bugs, each killed as a CLASS where it was cheap (2026-10-26)
 A 4-detector audit found 7 active bugs; **every one was a hand-maintained list or a per-call-site human
@@ -3056,7 +3207,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by 66 `native-cli-*.test.ts` suite files: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  The `mcmc` FLAG SURFACE now covers every TS flag: `-q/--quiet` + TS's boolean `--gpu` are implemented, and the unported multi-chain/multi-family/front-door flags (`--families`, `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`) are refused BY NAME rather than aborting as "unexpected argument".  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
+| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by 66 `native-cli-*.test.ts` suite files: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  The `mcmc` FLAG SURFACE covers every TS `mcmc` flag (re-audited 2026-10-29 — the earlier claim was stale by SIX flags): `-q/--quiet`, TS's boolean `--gpu` and `--strict-input` are implemented, and the unported multi-chain/multi-family/front-door/output flags (`--families`, `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`, `--max-seconds`, `--ledger-tier`, `--manifest`, `--diagnostics-json`, `--trace-dashboard`) are refused BY NAME rather than aborting as clap's "unexpected argument" (exit 2).  `-m` is OPTIONAL, like TS's: omitted ⇒ the modelless path with the alphabet auto-detected from the input residues (it used to default to `jc69`, a silent wrong answer for every copied TS command line with no `-m`).  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 
