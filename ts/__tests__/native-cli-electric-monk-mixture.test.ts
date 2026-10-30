@@ -133,7 +133,9 @@ const ready = fs.existsSync(NATIVE);
         '--seed', '42', '--iterations', '20', flag, '-o', path.join(dir, `ref-${flag}.sto`)]);
       // Pinned on the MESSAGE, never on `status !== 0` alone: an exit code cannot say WHICH guard fired.
       expect(n.stderr ?? '').not.toContain('panicked at');
-      expect(n.stderr ?? '').toContain(`--electric-monk gaps-as-missing composed with ${flag} is deferred-by-name`);
+      // ONE guard covers BOTH producers of extended observation indices — the gaps-as-missing wildcard
+      // and an IUPAC degenerate residue in the input — so the message names which producer fired.
+      expect(n.stderr ?? '').toContain(`--electric-monk gaps-as-missing wildcards composed with ${flag} is deferred-by-name`);
       expect(n.status).toBe(1);
     });
   }

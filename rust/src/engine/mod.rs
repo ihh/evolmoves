@@ -107,7 +107,7 @@ pub(crate) use self::move_classes::*;
 // carried across a `--replica` block / a `--checkpoint` resume?", "does its target compose with the trait
 // factor?", "do its capability rows refuse these move weights?") instead of re-spelling a hand list of
 // owner names — the four ways the hand lists had drifted.
-pub use self::move_classes::{gaps_as_missing_uncomposed_owner, owner_caps_refusal, replica_uncarried_owner, resume_uncarried_owner, trait_uncomposed_owner};
+pub use self::move_classes::{extended_obs_uncomposed_owner, owner_caps_refusal, replica_uncarried_owner, resume_uncarried_owner, trait_uncomposed_owner};
 pub use self::state::*;
 pub use self::run::*;
 

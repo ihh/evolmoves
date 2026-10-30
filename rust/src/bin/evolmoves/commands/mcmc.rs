@@ -687,8 +687,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // §A2 Electric-Monk gaps-as-missing: the folded rate MIXTURE (+Γ/+I/+I+Γ, incl. on --gtr) is
     // SUPPORTED — the gaps-as-missing obs-table is C·A-expanded (run.rs `obs_expansion_table_csr_mixture`),
     // so the wildcard lights every base state in every rate class (T2.7).  Whether a substitution OWNER
-    // also composes is now answered on its `OwnerCaps::composes_with_gaps_as_missing` row and refused
-    // below, next to the other capability mirrors — see `gaps_as_missing_uncomposed_owner`.
+    // also composes is now answered on its `OwnerCaps::composes_with_extended_obs` row and refused
+    // below, next to the other capability mirrors — see `extended_obs_uncomposed_owner`.
     // ★ 2026-10-28 sweep — `--electric-monk` + BOTH `--gamma` and `--invariable` (+I+Γ) was REFUSED here
     // with a message asserting "+Γ and +I each compose byte-identically with electric-monk, but the
     // combined +I+Γ C·A missing-leaf peel has a residual native-vs-TS divergence — a knife-edge
@@ -2065,7 +2065,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         die(msg.to_string());
     }
     // ★ 2026-10-29 — `--electric-monk` gaps-as-missing × a substitution OWNER, DERIVED from
-    // `OwnerCaps::composes_with_gaps_as_missing` instead of the 13-term hand OR-list that used to sit up
+    // `OwnerCaps::composes_with_extended_obs` instead of the 13-term hand OR-list that used to sit up
     // near the other electric-monk checks.  That list had drifted BOTH WAYS: it OMITTED
     // `--sample-raser-persite`, so the composition reached the kernel and PANICKED (exit 101,
     // "Felsenstein leaf fill: observed symbol 14 is outside the observation table (covers 0..4)") while
@@ -2077,10 +2077,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // `--sample-raser-persite` are byte-identical native == TS on GAPLESS input, and fail only when the
     // fixed alignment actually contains a gap.  Narrowing to "a gap was decoded" needs the
     // gaps-as-missing parse to report whether it emitted a wildcard — a named follow-up.
-    if cfg.gaps_as_missing {
-        if let Some(flag) = evolmoves::engine::gaps_as_missing_uncomposed_owner(&cfg) {
+    // ONE guard, TWO producers of extended observation indices — `--electric-monk`'s gaps-as-missing
+    // wildcard AND an IUPAC degenerate residue in the INPUT.  Both widen the observed alphabet beyond the
+    // base one, both meet the SAME `ObsTable` built over the base alphabet, and both PANICKED at the SAME
+    // assert (`kernels/felsenstein_probspace.rs` leaf fill) for an m·A compound owner.  Keying them
+    // separately is how the IUPAC half survived the 2026-10-28 sweep, which recorded it as fixed for
+    // "every owner" — measured, it was fixed for no-owner / +Γ / +I / cat / partition only.
+    if cfg.gaps_as_missing || cfg.extended_obs {
+        if let Some(flag) = evolmoves::engine::extended_obs_uncomposed_owner(&cfg) {
+            let producer = if cfg.gaps_as_missing {
+                "--electric-monk gaps-as-missing wildcards"
+            } else {
+                "IUPAC degenerate residues in the input"
+            };
             die(format!(
-                "--electric-monk gaps-as-missing composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A compound / profile-mixture alphabet, and the gaps-as-missing wildcard observation table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the leaf fill would index outside it. --electric-monk composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition."
+                "{producer} composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A compound / profile-mixture alphabet, and the extended observation table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the Felsenstein leaf fill would index outside it. The extended observed alphabet composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition."
             ));
         }
     }

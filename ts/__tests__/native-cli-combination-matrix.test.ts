@@ -372,6 +372,57 @@ const SWEEP_CELLS: SweepCell[] = [
   //    no `-m` ran JC69 + the native indel defaults instead of TS's auto-detected modelless HKY85.
   { name: 'ingest: modelless (no -m) DNA auto-detect', flags: [], input: 'dna', modelless: true, iters: '20' },
   { name: 'ingest: modelless (no -m) protein auto-detect', flags: [], input: 'prot', modelless: true, iters: '20' },
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────────
+  // ★ 2026-10-29 FOLLOW-UP CELLS.  Everything below was found by RE-MEASURING the sweep's own cells
+  // against the shipped fix, so each is a defect the 2026-10-28 gate did not cover.
+
+  // ── THE λ-PRIOR MEAN WAS A RESTATED CONSTANT (owner-INDEPENDENT, a flagship flag).  `indel_h` read
+  //    `1/LAMBDA` with the MODELLESS 0.05 while TS reads `1/params.indel.lambda` — the MODEL's λ.  With
+  //    `-m lg.json` (insrate 0.01) that is h = 20 native vs h = 100 TS, and `−h·Δλ` does NOT cancel in
+  //    the accept delta, so the rateScale axis occasionally FLIPPED an accept.  `-o` was SAME on several
+  //    of these runs, so a `-o`-only cell would have passed: these need the TRACE, and they need enough
+  //    iterations for a flip (the first divergence was at trace line 9-17 depending on seed, and the
+  //    DEFAULT-weight run first diverged at 134).  200 iterations, two seeds.
+  { name: '--sample-indel × a MODEL FILE (λ-prior mean)', flags: ['--sample-indel'], model: LG, input: 'prot', iters: '200',
+    movers: ['indelRatesPrior.indelRateScale', 'indelRatesPrior.indelKappaSlide', 'indelRatesPrior.indelRSlide'] },
+  { name: '--sample-indel × a MODEL FILE (seed 11)', flags: ['--sample-indel'], model: LG, input: 'prot', iters: '200', seed: '11',
+    movers: ['indelRatesPrior.indelRateScale'] },
+  { name: '--sample-indel × mixfrag (the SAME λ-prior root cause)', flags: ['--sample-indel', '--mixfrag'], model: LG, input: 'prot', iters: '200',
+    movers: ['indelRatesPrior.indelRateScale'] },
+
+  // ── IUPAC INPUT × AN OWNER.  The 2026-10-28 finding recorded IUPAC ingest as fixed "for EVERY OWNER";
+  //    measured, it was fixed for no-owner / +Γ / +I / cat / partition only, and the m·A compound owners
+  //    PANICKED (exit 101 in the Felsenstein leaf fill).  The pre-existing cell carries NO owner flags,
+  //    which is exactly the gate-shape blindness this file exists to kill — one axis over.
+  { name: 'ingest: IUPAC N/R × --sample-cat', flags: ['--sample-cat'], input: 'dna-iupac', iters: '20' },
+  { name: 'ingest: IUPAC N/R × --partition', flags: ['--partition', '1-5:A,6-10:B'], input: 'dna-iupac', iters: '20' },
+  { name: 'ingest: IUPAC N/R × +Γ', flags: ['--gamma', '4'], input: 'dna-iupac', iters: '20' },
+
+  // ── OWNER × `--local-envelope`.  The CAT panic was isolated to CAT; every other owner is identical
+  //    under the local envelope, and nothing gated that.
+  { name: '--local-envelope × --mixdom', flags: ['--local-envelope', '--mixdom'], model: LG, input: 'prot', iters: '25' },
+  { name: '--local-envelope × --summed-out-msa', flags: ['--local-envelope', '--summed-out-msa'], model: LG, input: 'prot', iters: '25' },
+  { name: '--local-envelope × --sample-raser', flags: ['--local-envelope', '--sample-raser'], model: LG, input: 'prot', iters: '25' },
+
+  // ── OWNER × A NONZERO MODE-2 DATED-TOPOLOGY WEIGHT.  TS ZEROES timeValidSlide for a fixed-topology /
+  //    fixed-alignment owner and RUNS; the native refused the whole run because the forcing predicates
+  //    were bound AFTER the mode2 wire was written.  The NO-OWNER cell is the non-vacuity control: the
+  //    dated mover must actually propose and accept there, or the cell proves only that it was zeroed.
+  { name: 'dated-topology weight × no owner (control: the mover RUNS)',
+    flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1'], input: 'dna', iters: '30',
+    movers: ['Time-valid subtree-slide'] },
+  { name: 'dated-topology weight × --sample-raser-persite (TS zeroes it)',
+    flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--sample-raser-persite'],
+    model: LG, input: 'prot', iters: '30' },
+  { name: 'dated-topology weight × --sample-site-omega', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--sample-site-omega'],
+    model: ECM, input: 'codon', iters: '30' },
+  { name: 'dated-topology weight × --partition', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--partition', 'codon'],
+    model: ECM, input: 'codon', iters: '30' },
+  { name: 'dated-topology weight × --branch-omega', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--branch-omega', 'A,B'],
+    model: ECM, input: 'codon', iters: '30' },
+  { name: 'dated-topology weight × --sample-cat', flags: ['--time-tree', '--yule', '--weight-timevalid-slide', '1', '--sample-cat'],
+    model: LG, input: 'prot', iters: '30' },
 ];
 
 (ready ? describe : describe.skip)('2026-10-28 sweep: the fixed cells are native == TS (-o AND --trace)', () => {
@@ -581,4 +632,64 @@ const SWEEP_CELLS: SweepCell[] = [
   // ── FLAG SURFACE: the five TS `mcmc` flags that were UNDEFINED here (clap exit 2 "unexpected argument")
   //    and `--strict-input` (now IMPLEMENTED) are gated in `native-cli-flag-surface.test.ts`, which is that
   //    gate's declared purpose — NOT duplicated here.
+});
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────────────────────────
+ * ★ 2026-10-29 — THE REFUSALS THAT USED TO BE PANICS.
+ *
+ * Three engine `assert!`s were reachable from the CLI with no graceful mirror, so a config that
+ * should have exited 1 with a well-worded deferral exited **101** with a backtrace instead.  Each is
+ * now DERIVED from a declarative `OwnerCaps` row, so the question is total over owners and adding an
+ * owner needs no CLI edit:
+ *
+ *   owns_indel              `--mixdom --sample-indel`           was exit 101
+ *   composes_with_extended_obs  IUPAC input × an m·A owner      was exit 101
+ *   allows_local_envelope   `--sample-cat --local-envelope`     was exit 101
+ *
+ * Every assertion below pins the stderr MESSAGE and separately asserts the stderr does NOT contain
+ * "panicked at" — an exit code alone cannot say WHICH guard fired, and that circularity is how the
+ * retracted "codon-model slideNode defect" survived a release.
+ */
+(ready ? describe : describe.skip)('2026-10-29: the engine asserts that had no graceful CLI mirror', () => {
+  let dir: string;
+  let prot: string;
+  let iupac: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-mirror-'));
+    prot = path.join(dir, 'prot.sto');
+    iupac = path.join(dir, 'iupac.sto');
+    fs.writeFileSync(prot, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${PROT_ROWS}\n//\n`);
+    fs.writeFileSync(iupac, `# STOCKHOLM 1.0\n#=GF NH ${DNA_NWK}\n` +
+      ['A ACGTACGTAC', 'B ACGTACNTTC', 'C AGRTACGTAC', 'D ACGTACCTNC'].join('\n') + '\n//\n');
+  });
+
+  const CASES: Array<[string, () => string[], string]> = [
+    // `owns_indel` — the capability bit that had NO mirror at all, while its structural sibling
+    // `--summed-out-msa --sample-indel` exited 1 only because someone hand-wrote that one pairing.
+    ['--mixdom × --sample-indel', () => ['--input', prot, '-m', LG, '--mixdom', '--sample-indel'],
+      'MixDom owns the indel factor'],
+    ['--sample-mixdom × --sample-indel', () => ['--input', prot, '-m', LG, '--sample-mixdom', '--sample-indel'],
+      'MixDom owns the indel factor'],
+    // `composes_with_extended_obs`, reached by the IUPAC producer (the gaps-as-missing producer is
+    // pinned in native-cli-electric-monk-mixture).  TS also fails on these, so refusing is not a
+    // narrowing — it replaces a raw panic with a named refusal.
+    ['IUPAC input × --sample-raser', () => ['--input', iupac, '--alphabet', 'dna', '--sample-raser'],
+      'IUPAC degenerate residues in the input composed with --sample-raser is deferred-by-name'],
+    ['IUPAC input × --sample-raser-persite', () => ['--input', iupac, '--alphabet', 'dna', '--sample-raser-persite'],
+      'IUPAC degenerate residues in the input composed with --sample-raser-persite is deferred-by-name'],
+    // `allows_local_envelope` — isolated to CAT by measurement; every other owner is byte-identical
+    // under --local-envelope and those cells are in SWEEP_CELLS above.
+    ['--sample-cat × --local-envelope', () => ['--input', prot, '-m', LG, '--sample-cat', '--local-envelope'],
+      'CAT alignSubtree + --local-envelope is deferred-by-name'],
+  ];
+
+  for (const [label, args, msg] of CASES) {
+    test(`${label}: graceful exit 1 with the row's own message, never a panic`, () => {
+      const r = runNative([...args(), '--seed', '42', '--iterations', '20', '-o', path.join(dir, 'x.sto')]);
+      expect(r.stderr ?? '').not.toContain('panicked at');
+      expect(r.stderr ?? '').toContain(msg);
+      expect(r.status).toBe(1);
+    });
+  }
 });
