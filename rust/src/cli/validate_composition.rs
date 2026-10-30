@@ -142,6 +142,25 @@ mod tests {
     /// multi-violation message names first), with its `conflictsWith` bit transcribed correctly.  The one
     /// permitted omission is `--sample-dynfield` (cap>2 dynfield is omitted from the port by directive).
     #[test]
+    fn substitution_owners_match_plugin_registry() {
+        let all = crate::cli::plugin_descriptors::all_plugins();
+        let expected: Vec<(String, bool)> = all
+            .iter()
+            .filter(|d| d.owns_substitution)
+            .filter_map(|d| {
+                d.cli_flag
+                    .clone()
+                    .map(|f| (f, d.conflicts_with.as_ref().map_or(false, |c| !c.is_empty())))
+            })
+            .filter(|(f, _)| f != "--sample-dynfield") // omitted from the port by directive
+            .collect();
+        let got: Vec<(String, bool)> = SUBSTITUTION_OWNERS
+            .iter()
+            .map(|d| (d.cli_flag.to_string(), d.conflicts_gamma_invariable))
+            .collect();
+        assert_eq!(got, expected, "SUBSTITUTION_OWNERS drifted from the TS plugin registry");
+    }
+
     /// ★ 2026-10-29 — THE CENSUS PUSH ORDER MUST EQUAL `SUBSTITUTION_OWNERS`' ORDER.
     ///
     /// `commands/mcmc.rs` builds `ActiveComposition.sub_owners` with a hand-written sequence of
@@ -172,26 +191,6 @@ mod tests {
              SUBSTITUTION_OWNERS (= factorPluginRegistry order).  The pairwise exclusivity message names \
              its operands in census order, so this changes user-visible text away from TS."
         );
-    }
-
-    #[test]
-    fn substitution_owners_match_plugin_registry() {
-        let all = crate::cli::plugin_descriptors::all_plugins();
-        let expected: Vec<(String, bool)> = all
-            .iter()
-            .filter(|d| d.owns_substitution)
-            .filter_map(|d| {
-                d.cli_flag
-                    .clone()
-                    .map(|f| (f, d.conflicts_with.as_ref().map_or(false, |c| !c.is_empty())))
-            })
-            .filter(|(f, _)| f != "--sample-dynfield") // omitted from the port by directive
-            .collect();
-        let got: Vec<(String, bool)> = SUBSTITUTION_OWNERS
-            .iter()
-            .map(|d| (d.cli_flag.to_string(), d.conflicts_gamma_invariable))
-            .collect();
-        assert_eq!(got, expected, "SUBSTITUTION_OWNERS drifted from the TS plugin registry");
     }
 
     #[test]

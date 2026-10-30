@@ -385,7 +385,17 @@ That is the non-vacuity check doing exactly its job.
 | `engine-logsub-parity` backstop | **all 212 describes, 0 failures, every reported `maxHRΔ = 0.00e+0`** — run in four `-t` chunks (320 + 236 + 477 + 44 tests) because the full ~93-min run exceeds the harness's background-job window; the four filters were verified to cover all 212 describes with nothing uncovered |
 | native-cli tier | 68 suites / **646** tests |
 | fast suite (tier 1) | 363 suites, 3191 passed / 7 skipped (the 2 skipped suites are the pre-existing SELF-gated `ledger-dynamodb-store` + `_diag_reattach_forward_breakdown`) |
-| cargo | 188 tests (`--features cli`) |
+| cargo | **187** lib tests / 221 summed over all test binaries (`--features cli`) |
+
+★ **Gate-phase correction to this table (2026-10-30).** The lib figure was first recorded as **188**. It was
+inflated by one: the new `the_mcmc_census_pushes_substitution_owners_in_registry_order` was committed with a
+**duplicated `#[test]` attribute** (a stray `#[test]` landed between the preceding test's doc comment and its
+own attribute, which also orphaned that doc comment onto the new test). rustc warned
+`duplicated attribute … #[warn(duplicate_macro_attributes)]` — the one NEW compiler warning in the batch —
+and the harness REGISTERED THE TEST TWICE. Measured both ways: HEAD listed 188 tests with the census name
+appearing **2×**; with the stray attribute removed it lists 187 with the name appearing **1×**. So no test was
+lost — the phantom duplicate is gone, the orphaned doc comment is reattached to its own test, and the
+lib-test warning count returns to its pre-batch 28 (the non-test lib stays 26).
 | det-math clippy gate | clean (`-D clippy::disallowed_methods`, lib + cli) |
 | byte-neutrality | a 23-config sweep (`-o` AND `--trace`, 40 iters, `--reproducible`) is **0/23 changed** for every restructuring: base, +Γ, +I, +I+Γ, GTR, GTR+Γ, `--sample-indel`, mixfrag, cat, cmixture, mixdom, summed-out, partition, electric-monk, raser, raser-persite, gy94, mutsel, branch-omega, dated+yule, BMTR, sliceBranch, trait-ctmc |
 | typecheck | clean |
