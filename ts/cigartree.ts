@@ -1,5 +1,5 @@
 import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
-import { Alphabet, SeqPos, SeqLen, Sequence, NodeSeqMap, SeqLenMap } from "./sequence";
+import { Alphabet, SeqPos, SeqLen, Sequence, NodeSeqMap, SeqLenMap, alphabetTokenWidth, tokenizeFixedWidth } from "./sequence";
 import { History } from "./history";
 import { Node, Tree, BranchLengthMap, Parent, Children, makeBranchKey, GetTreeNodes } from "./tree";
 import { NodeNameMap } from "./msa";
@@ -207,10 +207,21 @@ export function cigarTreeToHistory(tree: Record<string, any>, alphabet: Alphabet
             nameToNode.set(n.id, me);
         }
         if (typeof n.sequence === 'string') {
+            // ★ 2026-10-29 — MULTI-CHAR ALPHABETS.  This read the stored sequence ONE CHARACTER AT A
+            // TIME (`for (const ch of n.sequence)`), which assumes one character == one alphabet symbol.
+            // On a CODON alphabet that throws on the first nucleotide, so `evolmoves mcmc --resume` on a
+            // codon fixture died with `Symbol 'T' not in alphabet` — OWNER-INDEPENDENTLY (it reproduced
+            // with no plugin flag at all), while the native tier resumed fine.  Task #36's "ONE generic
+            // fixed-width column tokenizer" migration missed this file.  Now routed through the shared
+            // `alphabetTokenWidth` + `tokenizeFixedWidth`, which are BYTE-NEUTRAL for a single-char
+            // alphabet (width 1 ⇒ one token per character, exactly the old loop) and correct for codons.
+            // The stored sequence is UNGAPPED (cigartree keeps gaps in the CIGAR, not in `sequence`), so
+            // no gap-token handling is needed here.
             const seq: Sequence = [];
-            for (const ch of n.sequence) {
-                const idx = symToIdx.get(ch);
-                if (idx === undefined) throw new Error(`Symbol '${ch}' not in alphabet`);
+            const width = alphabetTokenWidth(alphabet);
+            for (const tok of tokenizeFixedWidth(n.sequence, width, { rowLabel: `cigar-tree node ${n.id ?? me}` })) {
+                const idx = symToIdx.get(tok);
+                if (idx === undefined) throw new Error(`Symbol '${tok}' not in alphabet`);
                 seq.push(idx);
             }
             seqs.set(me, seq);

@@ -145,6 +145,44 @@ describe('evolmoves CLI — F4.6 checkpoint / resume', () => {
         }
     }, 120000);
 
+    // ★ 2026-10-29 — A MULTI-CHAR (CODON) ALPHABET.  `cigarTreeToHistory` read the stored sequence ONE
+    // CHARACTER AT A TIME (`for (const ch of n.sequence)`), which assumes one character == one alphabet
+    // symbol, so `--resume` on a CODON fixture died with `Symbol 'T' not in alphabet` — OWNER-INDEPENDENTLY
+    // (it reproduced with no plugin flag at all), while the NATIVE tier resumed fine, i.e. the native was
+    // the superset.  Task #36's "ONE generic fixed-width column tokenizer" migration missed that file.
+    // ⚠ The failing letter was FIXTURE-DEPENDENT (the first nucleotide of the first codon), so this pins
+    // the SHAPE — resume succeeds and the continuation is bit-identical — never the string `'T'`.
+    it('bit-identical continuation on a CODON alphabet (multi-char tokens)', () => {
+        const codonIn = tmpFile('.sto');
+        const straightOut = tmpFile('.sto');
+        const splitOut = tmpFile('.sto');
+        const ckpt = tmpFile('.ckpt.json');
+        const ecm = path.join(TEST_DATA, 'ecm-rest.json');
+        fs.writeFileSync(
+            codonIn,
+            '# STOCKHOLM 1.0\n#=GF NH ((A:0.11,B:0.22):0.15,(C:0.33,D:0.44):0.25);\n' +
+                ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT', 'D CTTGGGAAACCAGAA'].join('\n') +
+                '\n//\n',
+        );
+        // A codon model needs a codon substitution factor; --sample-gy-omega is the cheapest.
+        const base = ['-i', codonIn, '-m', ecm, '--sample-gy-omega', '-s', '42', '-t', '1', '-q'];
+        try {
+            const straight = runCLI([...base, '-n', '20', '-o', straightOut]);
+            expect(straight.status).toBe(0);
+            const first = runCLI([...base, '-n', '10', '--checkpoint', ckpt, '-o', splitOut]);
+            expect(first.status).toBe(0);
+            const second = runCLI([...base, '-n', '10', '--resume', ckpt, '-o', splitOut]);
+            // The decisive assertion: resume used to FAIL outright on this fixture.
+            expect(second.stderr).not.toMatch(/not in alphabet/);
+            expect(second.status).toBe(0);
+            expect(fs.readFileSync(splitOut, 'utf-8')).toBe(fs.readFileSync(straightOut, 'utf-8'));
+        } finally {
+            for (const f of [codonIn, straightOut, splitOut, ckpt]) {
+                try { fs.unlinkSync(f); } catch { /* ignore */ }
+            }
+        }
+    }, 240000);
+
     it('--checkpoint / --resume is refused with --replica (single-chain only)', () => {
         const ckpt = tmpFile('.ckpt.json');
         const r = runCLI([...BASE_ARGS, '-n', '10', '--replica', '--checkpoint', ckpt]);
