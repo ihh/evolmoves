@@ -276,13 +276,20 @@ Each is a composition where the native refuses (or differs) while TS runs. None 
 
 ## 7. TS-side defects (recorded; the native side is handled)
 
-* **`ts/cigartree.ts` assumes one character == one base-alphabet symbol.** Its reader
-  (`for (const ch of n.sequence)`, ~line 211) throws on a multi-character codon token, so TS `--resume`
-  fails on a codon fixture with `Symbol 'T' not in alphabet` — **owner-independently** (it reproduces with
-  no owner flag at all). The primitives to fix it (`alphabetTokenWidth` / `tokenizeFixedWidth`) already exist
-  and are already imported in that file; task #36's "one generic fixed-width tokenizer" migration missed it.
-  The native resumes fine, so the native is the SUPERSET here. ⚠ The failing letter is fixture-dependent
-  (the first nucleotide of the first codon), so a regression test must pin the SITE/SHAPE, never `'T'`.
+* **`ts/cigartree.ts` assumed one character == one base-alphabet symbol — FIXED in this pass.** Its reader
+  (`for (const ch of n.sequence)`, ~line 211) threw on a multi-character codon token, so TS `--resume`
+  failed on a codon fixture with `Symbol 'T' not in alphabet` — **owner-independently** (it reproduced with
+  no owner flag at all), while the native resumed fine, i.e. the native was the SUPERSET. Task #36's "one
+  generic fixed-width tokenizer" migration missed this file. Now routed through the shared
+  `alphabetTokenWidth` + `tokenizeFixedWidth`, which are BYTE-NEUTRAL for a single-char alphabet (width 1 ⇒
+  one token per character, exactly the old loop). ★ PLAN CORRECTION: the handover said those helpers were
+  "already imported in that file" — they were not; `ts/cigartree.ts` imported neither.
+  MEASURED after the fix (4-taxon codon fixture, `-m ecm-rest.json --sample-gy-omega`): TS `--checkpoint`
+  then `--resume` exits 0 (was exit 1) AND straight-20 == 10 + resume-10 is **BYTE-IDENTICAL** — the
+  project's own resume-continuity contract, which could not even be evaluated before. Gated in
+  `cli-checkpoint-resume.test.ts`. ⚠ The failing letter was fixture-dependent (the first nucleotide of the
+  first codon), so the gate pins the SHAPE — resume succeeds and the continuation is bit-identical, plus an
+  explicit `not.toMatch(/not in alphabet/)` — never the string `'T'`.
 * **TS `--electric-monk` `--resume` always fails the CIGAR length check** — and ★ the gap-count mechanism
   the handover called "PROVEN" is REFUTED: on a GAPLESS 4-taxon protein fixture TS `--resume` fails the same
   way (`child length 11 from CIGAR ≠ stored 10`). It is an off-by-one, not an off-by-gap-count. The native

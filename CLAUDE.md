@@ -212,12 +212,21 @@ Batch H2. The 2026-10-28 sweep's OWN cells, re-measured against its shipped fix.
   canary — now pinned to a CONSTANT **1.7053025658242404e-13** offset in the reported `#=GF logL`, identical
   on every record, with the chain byte-identical ⇒ a READOUT assembly-order difference, not a chain
   divergence (the handover had it as a ~1.28e-13 per-row trace canary of unknown shape).
-- **TS-side, recorded:** `ts/cigartree.ts` assumes one char == one symbol (`for (const ch of n.sequence)`,
-  ~line 211) so TS `--resume` fails on a CODON fixture `Symbol 'T' not in alphabet` — OWNER-INDEPENDENTLY;
-  `alphabetTokenWidth`/`tokenizeFixedWidth` are already imported there, so task #36's migration missed this
-  file. ★ And the handover's "PROVEN" gap-count mechanism for the TS electric-monk resume failure is REFUTED:
-  a GAPLESS protein fixture fails the same way (`child length 11 from CIGAR ≠ stored 10`) — an off-by-ONE,
-  not an off-by-gap-count.
+- **★ A TS-side fix too: `ts/cigartree.ts` now reads MULTI-CHAR alphabet tokens.** It read the stored
+  sequence one character at a time (`for (const ch of n.sequence)`, ~line 211), assuming one char == one
+  symbol, so TS `--resume` on a CODON fixture died `Symbol 'T' not in alphabet` — OWNER-INDEPENDENTLY, while
+  the NATIVE tier resumed fine (the native was the SUPERSET). Task #36's generic fixed-width tokenizer
+  migration missed this file; `alphabetTokenWidth`/`tokenizeFixedWidth` were NOT imported there (the
+  handover said they were — a plan correction). BYTE-NEUTRAL for single-char alphabets (width 1 ⇒ one token
+  per character = the old loop). After the fix TS codon `--checkpoint`+`--resume` exits 0 AND straight-20 ==
+  10+resume-10 is BYTE-IDENTICAL — the resume-continuity contract, previously not even evaluable. Gated in
+  `cli-checkpoint-resume.test.ts`, pinning the SHAPE not the letter (the failing letter is the first
+  nucleotide of the first codon, i.e. fixture-dependent).
+- **★ Still open TS-side, and the handover's mechanism for it is REFUTED:** TS `--electric-monk --resume`
+  always fails the CIGAR length check, and the "PROVEN" gap-count explanation is wrong — a GAPLESS 4-taxon
+  protein fixture fails the same way (`child length 11 from CIGAR ≠ stored 10`), so it is an off-by-ONE, not
+  an off-by-gap-count. The native refuses checkpoint/resume for this owner by name, so the cross-tier risk is
+  nil, but any resolution resting on the gap-count mechanism must be re-derived first.
 
 ### Owner-COMPOSITION sweep — 650 native-vs-TS cells at DEFAULT weights; 7 silent wrong answers + 4 panics killed as CLASSES (2026-10-29)
 Finding: `doc/findings/owner-composition-sweep-2026-10-28.md` (the full matrix, every deferral, the 10 class
