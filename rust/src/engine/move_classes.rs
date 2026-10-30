@@ -799,6 +799,22 @@ pub fn trait_uncomposed_owner(cfg: &NativeRunConfig) -> Option<&'static str> {
 /// The weights are read off the CONFIG (which already carries the EFFECTIVE, post-zeroing values the
 /// engine will be constructed with) and the dated-topology bit off `mode2_json`, so this cannot disagree
 /// with what `EngineState::new` is about to check.
+///
+/// ★ 2026-10-29 — THIS NOW MIRRORS EVERY CAPABILITY ASSERT THE TABLE DRIVES except the trait bit (which
+/// one.  As first written it mirrored `check_owner_caps` alone, so of the FIVE asserts
+/// `EngineState::new` makes per active row — `check_owner_caps`, `needs_trivial_mix`, `owns_indel`,
+/// `allows_mode2`, `composes_with_trait` — three had a graceful CLI mirror and `owns_indel` had NONE.
+/// MEASURED consequence: `--mixdom --sample-indel` / `--sample-mixdom --sample-indel` exited **101**
+/// ("engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are
+/// incompatible") where TS exits 0 and samples non-vacuously, while the structurally identical
+/// `--summed-out-msa --sample-indel` exited 1 gracefully *only* because someone hand-wrote that one
+/// pairing into a bespoke list.  "Mirror one more bit" is the drift; mirroring the WHOLE ROW is the
+/// mechanism, and `the_cli_mirror_covers_every_capability_assert` pins it by scanning `state.rs`.
+///
+/// Checked in the engine's assert ORDER so the message a user sees is the one the engine would have
+/// panicked with.  `composes_with_trait` stays LAST (the CLI also calls the dedicated
+/// `trait_uncomposed_owner` upstream, whose wording is pinned by `native-cli-owner-caps`; keeping it
+/// last means that call still fires first and no pinned message changes).
 pub fn owner_caps_refusal(cfg: &NativeRunConfig) -> Option<&'static str> {
     let m2 = crate::engine::parse_mode2_json(&cfg.mode2_json);
     let w = MoveWeights {
@@ -818,15 +834,124 @@ pub fn owner_caps_refusal(cfg: &NativeRunConfig) -> Option<&'static str> {
             .map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0),
     };
     let p = owner_presence_from_config(cfg);
-    OWNER_CAPS
-        .iter()
-        .filter(|c| owner_active(c.tag, &p))
-        .find_map(|c| check_owner_caps(c, &w).err())
+    // The three NON-weight predicates, derived from the config exactly as `EngineState::new` derives
+    // them from its arguments:
+    //   needs_trivial_mix  — the STRUCTURE flags, not the numeric value (Pattern 5): `run.rs` builds a
+    //                        non-trivial `sub.mix` iff `has_gamma || has_invariable`, and `SubModel::none()`
+    //                        otherwise, so this pair IS "a rate mixture was configured".
+    //   owns_indel         — `indel_off` / `mixfrag` / the base-indel sampler (`indel_prior_h > 0.0` is
+    //                        `run.rs`'s own `indel.is_some()` condition).
+    //   allows_mode2       — `mode2_json` non-empty ⇒ a dated chain.
+    let mix_structurally_present = cfg.has_gamma || cfg.has_invariable;
+    let indel_claimed = cfg.indel_off || cfg.mixfrag.is_some() || cfg.indel_prior_h > 0.0;
+    let dated = m2.is_some();
+    let trait_present = !cfg.trait_json.is_empty();
+    OWNER_CAPS.iter().filter(|c| owner_active(c.tag, &p)).find_map(|c| {
+        if let Err(msg) = check_owner_caps(c, &w) {
+            return Some(msg);
+        }
+        if c.needs_trivial_mix && mix_structurally_present {
+            return Some(c.mix_msg);
+        }
+        if c.owns_indel && indel_claimed {
+            return Some(c.indel_msg);
+        }
+        if !c.allows_mode2 && dated {
+            return Some(c.mode2_msg);
+        }
+        // `composes_with_trait` is DELIBERATELY NOT mirrored here — it has its own named mirror,
+        // `trait_uncomposed_owner`, which the CLI calls with its own (pinned) wording.  Shadowing it
+        // from this function would silently replace that message with the row's `trait_msg`.
+        // `CAPABILITY_MIRRORS` records the delegation so the coverage guard still accounts for it.
+        let _ = trait_present;
+        None
+    })
 }
+
+/// ★ 2026-10-29 — THE CAPABILITY-BIT → GRACEFUL-CLI-MIRROR MAP.  Every capability bit
+/// `EngineState::new` asserts on must have a mirror the native CLI can `die()` on, or the binary exits
+/// **101** carrying a correct message instead of exiting 1.  Most are mirrored by
+/// [`owner_caps_refusal`]; `composes_with_trait` is mirrored by the dedicated
+/// [`trait_uncomposed_owner`] because its CLI wording is pinned separately.  Declaring the mapping
+/// (rather than relying on all-in-one-function) is what lets `the_cli_mirror_covers_every_capability_assert`
+/// verify COVERAGE without forcing a message change.
+#[cfg(test)]
+const CAPABILITY_MIRRORS: &[(&str, &str)] = &[
+    // The MoveWeights bits are consumed inside `check_owner_caps`, which `owner_caps_refusal` calls.
+    ("needs_trivial_mix", "owner_caps_refusal"),
+    ("owns_indel", "owner_caps_refusal"),
+    ("allows_mode2", "owner_caps_refusal"),
+    ("composes_with_trait", "trait_uncomposed_owner"),
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ 2026-10-29 — THE MIRROR-COVERAGE GUARD.  `EngineState::new` asserts one capability bit per
+    /// line inside its `for caps in OWNER_CAPS.iter()` loop; `owner_caps_refusal` is the CLI's graceful
+    /// mirror of that loop.  They drifted once already (`owns_indel` was asserted but not mirrored ⇒
+    /// `--mixdom --sample-indel` exited 101 where TS exits 0), so the correspondence is pinned by
+    /// SOURCE TEXT rather than by discipline: every `caps.<bit>` the engine asserts on must also be
+    /// read by the mirror.
+    ///
+    /// A source-text test on purpose — it is the only form that catches a NEW capability bit asserted
+    /// in the engine and forgotten in the CLI mirror, which is exactly how `owns_indel` drifted.
+    #[test]
+    fn the_cli_mirror_covers_every_capability_assert() {
+        const STATE: &str = include_str!("state.rs");
+        const SELF: &str = include_str!("move_classes.rs");
+        // The engine's per-row assert loop: from the `for caps in OWNER_CAPS.iter()` header to its
+        // closing brace at the same indentation.
+        let start = STATE.find("for caps in OWNER_CAPS.iter() {").expect("the engine's owner-caps assert loop");
+        let body = &STATE[start..];
+        let end = body.find("\n        }\n").expect("the assert loop's closing brace");
+        let loop_src = &body[..end];
+        // Every `caps.<field>` the loop reads, minus the ones that are not capability PREDICATES.
+        let mut bits: Vec<&str> = Vec::new();
+        for (i, _) in loop_src.match_indices("caps.") {
+            let rest = &loop_src[i + "caps.".len()..];
+            let name: &str = rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
+            // `tag` is the identity key and `*_msg` are the message payloads, not predicates.
+            if name.is_empty() || name == "tag" || name.ends_with("_msg") {
+                continue;
+            }
+            if !bits.contains(&name) {
+                bits.push(name);
+            }
+        }
+        assert!(
+            bits.len() >= 4,
+            "the assert-loop scanner found only {bits:?} — restructured loop? the guard would pass vacuously"
+        );
+        // Each scanned bit must (a) be DECLARED in CAPABILITY_MIRRORS and (b) actually be read by the
+        // `pub fn` named there.  (a) catches a new engine assert nobody mirrored; (b) catches a mirror
+        // that was declared and then gutted — the `owns_indel` failure mode, which was declared nowhere
+        // AND read nowhere.
+        let fn_body = |name: &str| -> &'static str {
+            let s = SELF.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("no `pub fn {name}` to mirror in"));
+            let rest = &SELF[s..];
+            &rest[..rest.find("\n}\n").expect("the mirror fn's closing brace")]
+        };
+        let mut bad: Vec<String> = Vec::new();
+        for b in &bits {
+            match CAPABILITY_MIRRORS.iter().find(|(bit, _)| bit == b) {
+                None => bad.push(format!("{b}: asserted by the engine but DECLARED IN NO MIRROR")),
+                Some((_, mirror)) => {
+                    if !fn_body(mirror).contains(&format!("c.{b}")) {
+                        bad.push(format!("{b}: declared as mirrored by `{mirror}`, which does not read it"));
+                    }
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "EngineState::new asserts on capability bit(s) with no working graceful CLI mirror, so the \
+             native binary will exit 101 carrying a correct message instead of exiting 1:\n  {}\n\
+             (scanned bits: {bits:?})",
+            bad.join("\n  ")
+        );
+    }
 
     /// The CARRY guard: the two latent-state-carry bits, pinned per row against the actual plumbing, so a
     /// flip is deliberate rather than accidental.  The authorities are:

@@ -398,8 +398,38 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // spr 0 / reattachMtm 4).  TKF92 indel λ=0.05, μ=0.06, r=0.4 (the exact TS default indel rates
     // for a built-in model are reconciled in the full N7 config port).
     const LAMBDA: f64 = 0.05;
-    // --sample-indel: prior rate h = 1/mean (default mean = λ); 0 ⇒ the indel move is OFF.
-    let indel_h = if sample_indel { 1.0 / indel_rate_prior_mean.unwrap_or(LAMBDA) } else { 0.0 };
+    // ★ 2026-10-29 sweep follow-up — THE RESOLVED INITIAL INDEL TRIPLE, DERIVED ONCE.  Three sites
+    // needed "the model's (λ, μ, r), falling back to the modelless defaults": the `--indel-kappa-max`
+    // support check, the `NativeRunConfig` seed, and the `--sample-indel` λ-prior mean.  Two of the
+    // three DERIVED it from `model_indel`; the third RESTATED the modelless constant — and was wrong
+    // for every run with a model file.  Now there is one producer, so the next consumer cannot drift.
+    //
+    // THE BUG THIS CLOSES (owner-INDEPENDENT; a silent wrong answer on a flagship flag under
+    // `--reproducible`): `indel_h` read `1.0 / indel_rate_prior_mean.unwrap_or(LAMBDA)` — the
+    // modelless 0.05 — while TS `run-analysis.ts:665` reads `opts.indelRatePriorMean ?
+    // parseFloat(...) : params.indel.lambda`, i.e. the MODEL's λ.  With `-m lg.json` (insrate 0.01)
+    // that is h = 20 native vs h = 100 TS.  `h` enters the indel-rates prior as `ln(h) − h·λ`, so
+    // `ln(h)` cancels in the accept delta but `−h·Δλ` does NOT: the rateScale axis (which scales λ)
+    // got a prior delta ~0.24 nat wrong at σ=0.3, occasionally FLIPPING an accept.
+    // MEASURED (protein-4, lg.json, rateScale axis isolated, DEFAULT weights elsewhere): without
+    // `--indel-rate-prior-mean` the trace diverged at iteration 8-17 depending on seed (seeds
+    // 1/2/3/7/11 → trace lines 13/14/17/12/9) and 53 of 61 rows differed at seed 11; passing
+    // `--indel-rate-prior-mean 0.01` EXPLICITLY to both tiers made the same run byte-identical on
+    // `-o` AND `--trace` (61/61 rows).  `-o` alone was SAME in several of these — the sweep's own
+    // "`-o` is the wrong instrument" lesson, again.
+    // ★ PLAN CORRECTION: the handover attributed this to "a ULP-level seam in the base
+    // `indelRateScale` accept assembly (state.rs ~2788)" and to the σ ADAPTATION firing at iteration
+    // 99.  Both are wrong.  It is not in the engine at all (the engine-logsub-parity `--sample-indel`
+    // gate passes because it builds its own config), and isolating the axis puts the first divergence
+    // at iteration 8-17 — long BEFORE any adaptation.  It is CLI config construction.
+    let (init_lambda, init_mu, init_r) = (
+        model_indel.map(|x| x.0).unwrap_or(LAMBDA),
+        model_indel.map(|x| x.1).unwrap_or(0.06),
+        model_indel.map(|x| x.2).unwrap_or(0.4),
+    );
+    // --sample-indel: prior rate h = 1/mean (default mean = the RESOLVED initial λ, matching TS's
+    // `params.indel.lambda`); 0 ⇒ the indel move is OFF.
+    let indel_h = if sample_indel { 1.0 / indel_rate_prior_mean.unwrap_or(init_lambda) } else { 0.0 };
     // --indel-kappa-max: U(0,k) prior bound on κ=λ/μ.  Validated only under --sample-indel (matching TS
     // run-analysis.ts:620-622, where the check lives inside the indel-sampling setup ⇒ inert without it).
     if sample_indel && !(indel_kappa_max > 0.0 && indel_kappa_max <= 1.0) {
@@ -1651,11 +1681,27 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // declared OWNER (`OWNER_CAPS.owns_substitution` rows), a FOLDED generator (`--gtr` — not an owner row,
     // folds into `params.sub`), and a FOLDED RATE MIXTURE (`--gamma`/`--invariable`).
     //
-    // ⚠ `--invariable` is keyed on the FLAG, not on the engine's runtime `sub.mix.is_trivial()`: the
-    // `--invariable` seed is `p_inv = 0`, which `MixtureCfg::is_trivial()` reports as trivial, so the
-    // engine assert does NOT fire at construction and p_inv then slides off zero mid-run — the live
-    // manifestation of the named-latent gap recorded in CLAUDE.md's Batch-C note ⑧.  That is exactly why
-    // it showed up as a SILENT divergence rather than a panic, and why the flag is the right key.
+    // ⚠ `--invariable` is keyed on the FLAG, not on the engine's runtime `sub.mix.is_trivial()`, because
+    // the `--invariable` seed is `p_inv = 0` which `MixtureCfg::is_trivial()` reports as trivial.  That is
+    // still the right key — but the TABLE ROW ABOVE IS NOW STALE and is corrected here rather than
+    // rewritten in place (it is the historical evidence that motivated the refusal).  ★ RE-MEASURED
+    // 2026-10-29 with this refusal temporarily lifted and the binary rebuilt: `--summed-out-msa
+    // --invariable` is **PANIC 101 at state.rs:613**, not a silent divergence, because Pattern 5 made
+    // `mix_structurally_present` key off the STRUCTURE flags (`has_invariable`/`has_gamma`) instead of the
+    // numeric value — so the construction-window disagreement the row describes no longer exists and
+    // `--invariable` now behaves exactly like its `--gamma` sibling.  `--gtr` IS still a live silent
+    // divergence (re-measured: both tiers exit 0, `-o` differs at byte 32, 31 of 41 trace rows differ,
+    // first at trace iteration 10); `--gamma`/`--sample-indel` are still PANIC-101-at-construction.
+    //
+    // ★ WHICH TIER IS WRONG, per composition (the faithfulness question the refusals turn on):
+    //   --gtr                   NEITHER tier is provably right; they disagree and the refusal is the
+    //                           remedy (the ancestral density reads the FOLDED `params.sub`).
+    //   --gamma / --invariable  TS is the SUPERSET: its per-branch pairwise factorisation under a mixture
+    //                           is a documented APPROXIMATION (exact only for single-class reversible
+    //                           TKF92 — see CLAUDE.md F2.9), and the engine has no mixture ancestral
+    //                           density at all.  A real PORT GAP, declared.
+    //   --sample-indel          TS is the SUPERSET and is meaningful (λ/μ/r are live in `summed_out_ell`).
+    //                           A real PORT GAP in the indel-slide ARM, declared.
     if summed_out_msa {
         const SUB_CLAIMANT_FIX: &str =
             "Run them separately: --summed-out-msa alone (or composed with a NON-substitution option) is byte-identical native == TS.";
@@ -1675,8 +1721,25 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ("--mixdom", mixdom || sample_mixdom, "both claim the substitution AND indel factors"),
             ("--gtr", gtr, "the summed-out ancestral density reads the FOLDED generator params.sub, and the composition is a MEASURED SILENT native-vs-TS divergence (both tiers exit 0, outputs differ at byte 31)"),
             ("--gamma", has_gamma, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine asserts this, previously as exit 101)"),
-            ("--invariable", invariable, "the summed-out per-branch pairwise factorisation is single-class v1; MEASURED SILENT native-vs-TS divergence (p_inv seeds at 0, so the engine's trivial-mixture guard does not fire at construction and p_inv then slides off zero)"),
-            ("--sample-indel", sample_indel, "summed-out OWNS the indel factor (it overrides it to a constant 0), so there are no base TKF92 indel rates to sample (the engine asserts this, previously as exit 101)"),
+            // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8 — a refusal reason asserting a stale fact).  This
+            // read "MEASURED SILENT native-vs-TS divergence (p_inv seeds at 0, so the engine's
+            // trivial-mixture guard does not fire at construction and p_inv then slides off zero)".  That
+            // described the PRE-Pattern-5 engine.  `mix_structurally_present` now keys off the STRUCTURE
+            // flags (`has_invariable`/`has_gamma`), so RE-MEASURED with this refusal lifted,
+            // `--summed-out-msa --invariable` PANICS at construction (state.rs:613, the `needs_trivial_mix`
+            // row) exactly like its `--gamma` sibling — it is the same single-class scope limit, not a
+            // silent divergence.
+            ("--invariable", invariable, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine asserts this at construction, previously as exit 101)"),
+            // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8).  This read "summed-out OWNS the indel factor (it
+            // overrides it to a constant 0), so there are no base TKF92 indel rates to sample" — a FALSE
+            // statement about the model.  `summed_out_ell` is `seq_ll + summed_out_aux_total(full, q, pi,
+            // lambda, mu, r)`: the `P(align|seqs)` half IS the TKF92 pair HMM, so λ/μ/r are LIVE parameters
+            // of the summed-out target and TS samples them meaningfully (measured non-vacuous).  The real
+            // blocker is the #86/#90D WRONG-FACTOR class: the engine's indel-slide arm scores `new_ll` via
+            // `engine_likelihood(...)`, whose value is NOT `summed_out_ell`, so `new_ll − cur_ll` would mix
+            // two different targets.  Supporting it needs an `apply_score_accept_summed_out`-shaped
+            // indel-slide arm (a real port), which is why the refusal stands rather than the guard lifting.
+            ("--sample-indel", sample_indel, "λ/μ/r ARE live in the summed-out target (`summed_out_aux_total`), but the engine's indel-slide arm scores via `engine_likelihood`, not `summed_out_ell`, so new_ll − cur_ll would mix two targets; a summed-out-aware indel-slide arm is deferred-by-name (the engine asserts this at construction, previously as exit 101)"),
         ] {
             if active {
                 die(format!(
@@ -1847,9 +1910,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // can move κ into support); the native refuses cleanly, faithful to TS's support-rejection INTENT and
     // more robust.  Valid configs (κ_init < k) run byte-identically to TS.  Raise k, or adjust λ/μ.
     if sample_indel {
-        let km_lam = model_indel.map(|x| x.0).unwrap_or(LAMBDA);
-        let km_mu = model_indel.map(|x| x.1).unwrap_or(0.06);
-        let kappa_init = if km_mu > 0.0 { km_lam / km_mu } else { f64::INFINITY };
+        let kappa_init = if init_mu > 0.0 { init_lambda / init_mu } else { f64::INFINITY };
         if kappa_init >= indel_kappa_max {
             die(format!(
                 "--indel-kappa-max {indel_kappa_max}: the model's initial indel ratio κ=λ/μ={kappa_init:.6} \
@@ -1860,7 +1921,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     }
     let mut cfg = NativeRunConfig {
         // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
-        lambda: model_indel.map(|x| x.0).unwrap_or(LAMBDA), mu: model_indel.map(|x| x.1).unwrap_or(0.06), r: model_indel.map(|x| x.2).unwrap_or(0.4), seed, n: iterations,
+        lambda: init_lambda, mu: init_mu, r: init_r, seed, n: iterations,
         w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
         w_align_node: eff_align_node, w_align_subtree: eff_align_subtree, w_prune_graft: eff_prune_graft,
         w_reattach_mtm: eff_reattach_mtm,
