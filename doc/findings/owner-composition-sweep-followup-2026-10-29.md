@@ -274,6 +274,18 @@ Each is a composition where the native refuses (or differs) while TS runs. None 
   the same flags is byte-identical with 13 distinct triples; `linked-rate` on the same sparse Q is
   byte-identical), and both are gated.
 
+* **The exclusivity message named its operands in the wrong order for one owner.**
+  `commands/mcmc.rs` pushed `--sample-tkfdp` **3rd** into the substitution-owner census while
+  `factorPluginRegistry` (and `SUBSTITUTION_OWNERS`, itself drift-guarded against the embedded registry)
+  has it **11th**.  The pairwise message names its operands in census order, so the native printed
+  `--sample-tkfdp / --sample-raser each own …` where TS prints `--sample-raser / --sample-tkfdp each own
+  …`.  Decision-identical, but it is exactly the text a message-pinning gate exists to hold, and the
+  pre-existing `--gtr × --sample-cat` cell could not see it because `--gtr` precedes tkfdp on BOTH tiers.
+  Every other census entry was already in registry order.  Now measured character-identical for all three
+  of raser / raser-persite / mutsel-sites × tkfdp, with a source-text guard
+  (`the_mcmc_census_pushes_substitution_owners_in_registry_order`) closing the chain
+  registry → `SUBSTITUTION_OWNERS` → census at BOTH links.
+
 ## 7. TS-side defects (recorded; the native side is handled)
 
 * **`ts/cigartree.ts` assumed one character == one base-alphabet symbol — FIXED in this pass.** Its reader
@@ -290,6 +302,13 @@ Each is a composition where the native refuses (or differs) while TS runs. None 
   `cli-checkpoint-resume.test.ts`. ⚠ The failing letter was fixture-dependent (the first nucleotide of the
   first codon), so the gate pins the SHAPE — resume succeeds and the continuation is bit-identical, plus an
   explicit `not.toMatch(/not in alphabet/)` — never the string `'T'`.
+  ★ **And the signal fired in the gate that was DESIGNED to fire.**
+  `native-cli-resume-cross-tier.test.ts` carried two cells asserting `tRes.status).not.toBe(0)` plus
+  `stderr` containing "not in alphabet" — pinning this defect so the gate would FAIL when TS was fixed.
+  It did. Both cells are now UPGRADED from "TS fails" to the strictly stronger FOUR-LEG assertion the
+  file's `FAMILIES` block uses: native-straight == TS-straight, native-resume == native-straight,
+  TS-resume == TS-straight, and native-resume == TS-resume — for `--sample-gy-omega` and
+  `--sample-site-omega` on a codon alphabet. That is a gate doing exactly what it was built for.
 * **TS `--electric-monk` `--resume` always fails the CIGAR length check** — and ★ the gap-count mechanism
   the handover called "PROVEN" is REFUTED: on a GAPLESS 4-taxon protein fixture TS `--resume` fails the same
   way (`child length 11 from CIGAR ≠ stored 10`). It is an off-by-one, not an off-by-gap-count. The native
@@ -319,6 +338,30 @@ asserted `status === 1` and so **pinned a narrowing as correct behaviour**. Repl
 for cat + partition (comparing `-o` AND `--trace`, non-vacuity off TS: cat.reassignGibbs 7/7, alphaZSlice
 11/11, profileSlide 10/12) and message-pinned refusals for raser + raser-persite.
 
+**Four cells that the 2026-10-28 pass FIXED and left UNGATED** — a fixed cell with no gate can regress
+silently, which is this file's whole thesis.  All four were re-measured on this HEAD first:
+
+* `electric-monk × --final-target` (plain target) — `-o` SAME + trace SAME at 150 iterations.
+  `grep -rn final-target ts/__tests__/native-cli-*` found NO cell combining `--final-target` with an indel
+  owner, which is the only configuration where the `recompute_cur_ll` / `IndelFactor::Rates` defect could
+  appear.
+* `branch-site-omega-moving × trait-ctmc` — bdbcea10 fixed TWO trait sites (the cat fold AND the
+  branch-site fold); the shipped gate exercised the cat one and the branch-omega op-code arm, never the
+  branch-SITE fold.  Highly non-vacuous: TS reports Branch realignment 4/4 and Node realignment 6/7, so
+  accepted realigns really do run through it.
+* `--sample-raser-persite × +I+Γ` — the MIX_CONFLICT table pinned `× --invariable` and `× --gamma` but not
+  the PAIR, so the +I+Γ corner of the Pattern-5 fix had no pin of its own.
+* `--final-target <the SAME model>` is an exact NO-OP **under every indel-factor resident** — a new
+  describe in `native-cli-final-target`.  The existing identity-swap no-op test covers only the plain
+  no-owner case, i.e. the ONE configuration where the defect could not appear.  NATIVE-ONLY, so it cannot
+  be satisfied vacuously by two tiers agreeing on the wrong thing; measured byte-identical on `-o` AND
+  trace for plain / `--mixfrag` / `--sample-mixfrag` / `--electric-monk` / `--sample-indel`.
+
+★ A SELF-CORRECTION the gate itself caught: the first `branch-site-omega-moving × trait-ctmc` cell
+pre-escaped the trait mover label's brackets, but `moverStats` escapes `(){}[]` itself, so the label
+double-escaped and matched nothing — the byte-comparison passed and only the non-vacuity assertion failed.
+That is the non-vacuity check doing exactly its job.
+
 **Cargo guards:**
 
 * `engine/state.rs mod factor_source_guards` now scans **both** `engine_likelihood` producers (it scanned
@@ -330,3 +373,19 @@ for cat + partition (comparing `-o` AND `--trace`, non-vacuity off TS: cat.reass
   for every `caps.<bit>` and requires each to be declared in `CAPABILITY_MIRRORS` and read by the `pub fn`
   named there. Non-vacuity proven by deleting the `owns_indel` arm.
 * `cli/plugin_descriptors.rs` — the 20-factor-plugin count and the simulable-set membership.
+* `cli/validate_composition.rs the_mcmc_census_pushes_substitution_owners_in_registry_order` — a
+  source-text test (the census lives in the `[[bin]]` crate and cannot be imported into the lib).
+
+---
+
+## 9. Verification
+
+| tier | result |
+|---|---|
+| `engine-logsub-parity` backstop | **all 212 describes, 0 failures, every reported `maxHRΔ = 0.00e+0`** — run in four `-t` chunks (320 + 236 + 477 + 44 tests) because the full ~93-min run exceeds the harness's background-job window; the four filters were verified to cover all 212 describes with nothing uncovered |
+| native-cli tier | 68 suites / **646** tests |
+| fast suite (tier 1) | 363 suites, 3191 passed / 7 skipped (the 2 skipped suites are the pre-existing SELF-gated `ledger-dynamodb-store` + `_diag_reattach_forward_breakdown`) |
+| cargo | 188 tests (`--features cli`) |
+| det-math clippy gate | clean (`-D clippy::disallowed_methods`, lib + cli) |
+| byte-neutrality | a 23-config sweep (`-o` AND `--trace`, 40 iters, `--reproducible`) is **0/23 changed** for every restructuring: base, +Γ, +I, +I+Γ, GTR, GTR+Γ, `--sample-indel`, mixfrag, cat, cmixture, mixdom, summed-out, partition, electric-monk, raser, raser-persite, gy94, mutsel, branch-omega, dated+yule, BMTR, sliceBranch, trait-ctmc |
+| typecheck | clean |

@@ -139,8 +139,18 @@ const ready = fs.existsSync(NATIVE);
 );
 
 /**
- * The three TS resume defects the sweep found.  Each is pinned so the gate FAILS when TS is fixed,
- * which is the signal to promote the family into `FAMILIES` above.
+ * The TS resume defects the sweep found.  Each is pinned so the gate FAILS when TS is fixed, which is the
+ * signal to promote the family into `FAMILIES` above.
+ *
+ * ★ 2026-10-29 — THAT SIGNAL FIRED, AND THE CODON FAMILY IS PROMOTED.  The two codon cells below asserted
+ * `tRes.status).not.toBe(0)` plus `stderr` containing "not in alphabet", pinning a REAL TS defect:
+ * `cigarTreeToHistory` read the stored sequence one CHARACTER at a time, so TS `--resume` on a codon
+ * fixture died while the native resumed fine (the native was the SUPERSET).  That is now FIXED — the
+ * reader routes through the shared `alphabetTokenWidth` + `tokenizeFixedWidth` — so these two cells are
+ * upgraded from "TS fails" to the strictly stronger FOUR-LEG cross-tier assertion the `FAMILIES` block
+ * uses: native-straight == TS-straight, native-resume == native-straight, TS-resume == TS-straight, and
+ * native-resume == TS-resume.  The defect was OWNER-INDEPENDENT (it reproduced with no plugin flag), so
+ * `cli-checkpoint-resume.test.ts` carries the owner-free codon continuity cell as well.
  */
 (ready ? describe : describe.skip)('Batch G: TS-side resume defects found by the cross-tier sweep', () => {
   let dir: string;
@@ -157,7 +167,7 @@ const ready = fs.existsSync(NATIVE);
     ['--sample-gy-omega', ['--sample-gy-omega']],
     ['--sample-site-omega', ['--sample-site-omega']],
   ] as Array<[string, string[]]>) {
-    test(`TS resume under ${label} dies decoding codons ('Symbol ... not in alphabet'); the NATIVE resumes fine`, () => {
+    test(`${label} on a CODON alphabet: native-straight == TS-straight == native-resume == TS-resume`, () => {
       const p = (s: string) => path.join(dir, `${label.replace(/\W+/g, '_')}-${s}`);
       const common = (iters: number, o: string, extra: string[]) => [
         '--input', inputs.codon, '-m', ECM, '--seed', '42', '--iterations', String(iters),
@@ -172,12 +182,21 @@ const ready = fs.existsSync(NATIVE);
       expect(nRes.status).toBe(0);
       expect(fs.readFileSync(p('n-res.sto'), 'utf-8')).toBe(fs.readFileSync(p('n-str.sto'), 'utf-8'));
 
-      // The TS half writes the checkpoint happily and then CRASHES on resume.
+      // The TS half now resumes too (it used to crash decoding the first codon).
+      const tStr = runTS(common(N, p('t-str.sto'), []));
       const tP1 = runTS(common(SPLIT, p('t-p1.sto'), ['--checkpoint', p('t.ckpt')]));
-      expect(tP1.status).toBe(0);                    // TS does NOT refuse the write
       const tRes = runTS(common(N - SPLIT, p('t-res.sto'), ['--resume', p('t.ckpt')]));
-      expect(tRes.status).not.toBe(0);
-      expect(tRes.stderr ?? '').toContain('not in alphabet');
+      expect(tStr.status).toBe(0);
+      expect(tP1.status).toBe(0);
+      // The DECISIVE assertion: this is the exact failure the cell used to pin.
+      expect(tRes.stderr ?? '').not.toContain('not in alphabet');
+      expect(tRes.status).toBe(0);
+      const R = (f: string) => fs.readFileSync(p(f), 'utf-8');
+      // Reported as four separate legs so a failure names WHICH one broke.
+      expect(R('n-str.sto')).toBe(R('t-str.sto'));   // straight parity
+      expect(R('n-res.sto')).toBe(R('n-str.sto'));   // native straight == native resume
+      expect(R('t-res.sto')).toBe(R('t-str.sto'));   // TS straight == TS resume (newly possible)
+      expect(R('n-res.sto')).toBe(R('t-res.sto'));   // ★ the cross-tier leg
     });
   }
 

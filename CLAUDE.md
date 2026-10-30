@@ -105,7 +105,7 @@ owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **217 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 179) + the CI det-math clippy gate
+Rust: **222 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 188) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -221,7 +221,26 @@ Batch H2. The 2026-10-28 sweep's OWN cells, re-measured against its shipped fix.
   per character = the old loop). After the fix TS codon `--checkpoint`+`--resume` exits 0 AND straight-20 ==
   10+resume-10 is BYTE-IDENTICAL — the resume-continuity contract, previously not even evaluable. Gated in
   `cli-checkpoint-resume.test.ts`, pinning the SHAPE not the letter (the failing letter is the first
-  nucleotide of the first codon, i.e. fixture-dependent).
+  nucleotide of the first codon, i.e. fixture-dependent). ★ AND THE DESIGNED SIGNAL FIRED:
+  `native-cli-resume-cross-tier.test.ts` carried two cells asserting TS resume FAILS with "not in
+  alphabet", explicitly so the gate would break when TS was fixed. It broke. Both are UPGRADED to the
+  full FOUR-LEG cross-tier assertion (native-straight == TS-straight == native-resume == TS-resume) for
+  `--sample-gy-omega` and `--sample-site-omega` on a codon alphabet.
+- **One more drifted hand list: the CENSUS OPERAND ORDER.** `commands/mcmc.rs` pushed `--sample-tkfdp` 3rd
+  into the substitution-owner census while `factorPluginRegistry` (and `SUBSTITUTION_OWNERS`, itself
+  drift-guarded against the embedded registry) has it 11th; the pairwise exclusivity message names its
+  operands in census order, so the native printed "--sample-tkfdp / --sample-raser each own …" where TS
+  prints "--sample-raser / --sample-tkfdp each own …". Decision-identical, invisible to the pre-existing
+  `--gtr × --sample-cat` pin (gtr precedes tkfdp on BOTH tiers). Fixed + guarded source-side by
+  `the_mcmc_census_pushes_substitution_owners_in_registry_order`, closing registry →
+  `SUBSTITUTION_OWNERS` → census at both links.
+- **FOUR cells the 2026-10-28 pass FIXED and left UNGATED are now gated** (a fixed cell with no gate can
+  regress silently): `electric-monk × --final-target` (NO cell anywhere combined `--final-target` with an
+  indel owner — the only configuration where the `recompute_cur_ll`/`IndelFactor::Rates` defect could
+  appear); `branch-site-omega-moving × trait-ctmc` (bdbcea10 fixed TWO trait sites; only the cat one was
+  exercised); `--sample-raser-persite × +I+Γ` (the table pinned each flag separately, never the pair); and
+  `--final-target <same model>` as an exact NO-OP **under every indel-factor resident** — a NATIVE-ONLY
+  identity, so it cannot be satisfied vacuously by two tiers agreeing on the wrong thing.
 - **★ Still open TS-side, and the handover's mechanism for it is REFUTED:** TS `--electric-monk --resume`
   always fails the CIGAR length check, and the "PROVEN" gap-count explanation is wrong — a GAPLESS 4-taxon
   protein fixture fails the same way (`child length 11 from CIGAR ≠ stored 10`), so it is an off-by-ONE, not
