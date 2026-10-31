@@ -83,9 +83,9 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-10-30)
+## Current state (last updated 2026-10-31)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **427 suites / ~4666 tests**, measured 2026-10-26 as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **428 suites / ~4673 tests**, measured 2026-10-26 as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
@@ -98,7 +98,8 @@ this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wa
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
-**(3)** `npx jest native-cli- --runInBand` — **69 suites / 656 tests, ~45 min** (569 → 605 with the 2026-10-28
+**(3)** `npx jest native-cli- --runInBand` — **70 suites / 663 tests, ~45 min** (+1 suite / +7 tests on 2026-10-31:
+`native-cli-mixdom-exch-parity`, the native-vs-**TS-CLI** per-iteration-trace MixDom gate; 569 → 605 with the 2026-10-28
 owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s → ~142 s), 5 in
 `native-cli-flag-surface` (incl. the COMPLETE-SURFACE TS-flag diff) and 2 re-baselined to parity cells in
 `native-cli-electric-monk-mixture`; 605 → 609 with the four realign × `mixProfileGibbs` cells that
@@ -115,6 +116,44 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### plain `--mixdom` native-vs-TS: CLOSED at exactly 0.00e+0 — the d3f1 wire's lossy `exch` round-trip (2026-10-31)
+- **The last `--mixdom` canary (181 of 200 trace rows differing, first at iteration 7, max 2.273737e-13 = 16 ULP,
+  `-o` byte-identical) was ONE expression in the native d3f1 ASSET, not a kernel defect.**
+  `rust/src/models/mixdom_d3f1.rs` `mixdom_d3f1_term_wire` pushed `exch = (sExch·π_b)/π_b` (the
+  `extractExchFlat` round-trip) and `build_gtr_q` then recomputed `Q_ab = exch·π_b` — multiply, divide,
+  multiply — while TS plain `--mixdom` evaluates `Q.setRate(a,b, S[a][b]*pi[b])` in ONE multiplication
+  (`ts/io/mixdom-d3f1.ts mixDomParamsFromRaw`, and `\secref{mixdom}` specs the generator as RAW `S^{(d)}π^{(d)}`).
+  The round-trip is lossy on **57 of 1140** off-diagonals (5.0%, max rel 2.576e-16); a 20-letter per-domain
+  peel over every column amplifies that to up to 16 ULP of logL. FIX = push the RAW `sExch` when `!train`.
+- **★ The ENCODING IS PER-PATH because the TS reference has TWO producers for the same fixed model that
+  differ by 1 ULP.** Plain `--mixdom` sets no `mixdom.*` slot, so `mixDomParamsFromSlots` returns `base`
+  unchanged and TS never round-trips; `--sample-mixdom` seeds the slots via `mixDomSlotsFromParams` →
+  `extractExchFlat` and rebuilds through `buildGtrRateMatrix`, so TS ITSELF round-trips. One wire cannot
+  serve both, so the fix gates on the `train: bool` the builder already took (the `train` arm is the SAME
+  expression as before ⇒ `--sample-mixdom` is bit-identical by construction). Unifying TS's two producers
+  would re-baseline a TS path and is **deliberately NOT done** — left as a named question for Ian.
+- **Measured 0 differing rows / trace + `-o` byte-identical on 9 configurations** (4 × `--mixdom` on the
+  4-taxon gapless fixture at seeds 42/7/11 × 60/200/400 iters, 2 × `--mixdom` on a 5-taxon GAPPED deg-3-root
+  fixture, 3 × `--sample-mixdom`), all non-vacuous (47–115 distinct logL values). Provenance: the **TS** trace
+  is BYTE-UNCHANGED across the fix and the post-fix **native** trace is BYTE-IDENTICAL to the PRE-fix TS trace
+  — the native moved onto TS. Controls unmoved: plain TKF92 / `--gamma 4` / `--gtr` / `--gtr --gamma 4` /
+  `--gtr --invariable` all 0.
+- **⛔ BOTH existing mixdom gates were blind BY CONSTRUCTION.** `native-cli-parity` N9-mixdom is a TWO-HOP
+  (native binary vs `engine_run_mcmc_native`, both legs the same Rust engine) fed a TS-built reference wire
+  that itself round-tripped, asserting only on `-o` — it passed with AND without the fix, because a 1-ULP
+  `cur_ll` shift flips no accept at N=60; it is repaired to build `exch` RAW when `train=false`.
+  `engine-logsub-parity` §A0-MixDom-2a feeds ONE `exch` array to both `buildGtrRateMatrix` and the wire, so
+  the encoding can never disagree there. NEW gate `ts/__tests__/native-cli-mixdom-exch-parity.test.ts` (7):
+  native vs the **TS CLI**, DEFAULT weights, `--trace --thinning 1` byte-compared **and** logL max |Δ|
+  asserted `=== 0`, plus `-o`, with non-vacuity read off the TS acceptance table (the native prints nothing
+  on success). **Lesson: an asset/config-construction defect needs a gate whose two legs are DIFFERENT TIERS
+  and whose assertion is the per-iteration score — `-o` alone cannot see a mis-scored run.**
+- **★ PLAN CORRECTION shipped with it:** `--gtr --invariable` IS now exactly 0 (the Holmes-Rubin
+  outside-association fix `59cd4fdc` closed it) — but **`--gtr --invariable --gamma 4` is NOT**: 3 differing
+  rows (iterations 94/95/96), Δ 1.4210854715202004e-14, `-o` identical, confirmed by two independent
+  measurements at this HEAD. A relayed "both are exactly 0" claim is wrong for the `--gamma 4` variant.
+  `doc/findings/rust-port-mixdom-exch-roundtrip-2026-10-31.md`.
 
 ### T4.2 golden fixtures — frozen, provenanced engine answers that assert WITHOUT TypeScript (2026-10-30)
 Plan `doc/plans/rust-port-ts-retirement.md` Tranche 4 (which now carries the **full enumeration by name**

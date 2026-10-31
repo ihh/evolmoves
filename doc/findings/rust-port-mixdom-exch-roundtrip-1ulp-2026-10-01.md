@@ -62,3 +62,15 @@ carries the resampled `blk`). The E-step (`per_cur`) still runs on the pre-round
 pre-move snapshot (TS keeps the old slot on reject; it only patches `exNew` on accept).
 
 DNA stays 0.00e+0 (its values round-trip exactly); protein drives to 0.00e+0 (gate §A0-MixDom-B/2).
+
+## ★ Follow-up (2026-10-31) — the SAME round-trip in the OTHER direction, on the PLAIN `--mixdom` path
+
+This document covers the **sampled** path (`--sample-mixdom`), where TS genuinely round-trips and the engine
+had to be taught to. The **plain** `--mixdom` path is the mirror image: TS sets no `mixdom.*` slot, so
+`mixDomParamsFromSlots` returns `base` unchanged and TS evaluates the RAW `Q[a][b] = sExch[a][b]·pi[b]` in
+one multiplication — while `rust/src/models/mixdom_d3f1.rs`'s wire was pushing the round-trip there too,
+for 181-of-200 divergent trace rows (up to 16 ULP). Fixed by making the wire's `exch` encoding PER-PATH.
+See `doc/findings/rust-port-mixdom-exch-roundtrip-2026-10-31.md`.
+
+So the `exch` encoding is NOT a single project-wide convention: **it is whatever the TS producer on that
+code path evaluates**, and the two producers differ by 1 ULP on 57 of 1140 d3f1 off-diagonals.

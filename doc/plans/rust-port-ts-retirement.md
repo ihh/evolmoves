@@ -604,11 +604,19 @@ suites stay.
 
 **R9 — cells that must be REFUSED minting, by name.** Freezing a cell that is known-wrong on one side
 is the purest form of the dominant risk, so the mint must never accept: the `--sample-cmixture` ×
-align/topology `known-divergence` row if it ever reappears; **`--gtr --invariable` (± `--gamma 4`)**, the
-third 1-ULP native-vs-TS C-mixture-adjacent residual — found at clean HEAD on 2026-10-30, still OPEN, and
-the ONLY divergent cell left in that family (the realign × `mixProfileGibbs` OPEN CANARY was ROOT-CAUSED
-and closed to exactly 0 on 2026-10-30 — the mixture Holmes-Rubin outside-pass association — so it is no
-longer a refusal, it is an ordinary parity cell); the two SELF-gated skips
+align/topology `known-divergence` row if it ever reappears; **`--gtr --invariable --gamma 4`**, the
+third 1-ULP native-vs-TS C-mixture-adjacent residual (⚠ **corrected 2026-10-31:** re-measured at HEAD
+`59cd4fdc`, seed 42 × 200 iters, **`--gtr --invariable` WITHOUT `--gamma` is now exactly 0 differing rows
+and must NOT be refused** — the outside-association fix closed it; only the `--gamma 4` variant is still
+divergent, and it is down to **3 rows / one state / 1 ULP** from the recorded 9 rows — independently
+re-measured 2026-10-31: `--gtr --invariable` 0 rows, `--gtr --invariable --gamma 4` 3 rows at iterations
+94/95/96, Δ 1.4210854715202004e-14, `-o` byte-identical); **plain `--mixdom` is NO LONGER a refusal —
+FIXED 2026-10-31**, root-caused to the native d3f1 wire's lossy `exch = (S·π_b)/π_b` round-trip and closed
+to **exactly 0** on 9 configurations (`doc/findings/rust-port-mixdom-exch-roundtrip-2026-10-31.md`; gate
+`ts/__tests__/native-cli-mixdom-exch-parity.test.ts`), so it is an ordinary parity cell; the realign ×
+`mixProfileGibbs` OPEN CANARY was ROOT-CAUSED and closed to exactly 0 on 2026-10-30 (the mixture
+Holmes-Rubin outside-pass association), so it is no longer a refusal but an ordinary parity cell; the two
+SELF-gated skips
 (`ledger-dynamodb-store`, `_diag_reattach_forward_breakdown`); and every composition whose refusal
 message asserts a parity fact (those need their own live gate, per the Batch-H rule).
 

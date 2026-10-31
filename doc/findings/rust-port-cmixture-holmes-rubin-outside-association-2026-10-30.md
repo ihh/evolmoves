@@ -149,6 +149,22 @@ for it are byte-identical (verified against a `git worktree` build of clean HEAD
 causes nor touches it, and the fixed-parameter MixDom path does not reach the E-step at all. Named here,
 NOT guessed at.
 
+> **★ ROOT-CAUSED (2026-10-31) — the `--mixdom` residual is the native d3f1 wire's `exch` round-trip, and
+> it is NOT the E-step.** Isolated to `rust/src/models/mixdom_d3f1.rs mixdom_d3f1_term_wire`, which pushes
+> `exch[a][b] = (sExch[a][b]·π_b)/π_b` and lets `build_gtr_q` recompute `Q_ab = exch·π_b`, i.e. the engine
+> evaluates `((S·π_b)/π_b)·π_b` where TS's plain `--mixdom` evaluates `S·π_b` in ONE multiplication
+> (`ts/io/mixdom-d3f1.ts mixDomParamsFromRaw`: `Q.setRate(a, b, S[a][b] * pi[b])`). That multiply-divide
+> -multiply round-trip is lossy on **57 of 1140** d3f1 off-diagonal entries (5.0%, max rel 2.58e-16), so
+> the two tiers peel against per-domain Q matrices differing by 1 ULP in 57 places. The wire comment's
+> claim that the round-trip is "byte-for-byte with the TS CLI" holds for **`--sample-mixdom`** only —
+> there TS seeds the `mixdom.*` slots via `mixDomSlotsFromParams` → `extractExchFlat` (the same `Q/π_b`
+> round-trip) and rebuilds through `buildGtrRateMatrix`, so both tiers round-trip and agree. With plain
+> `--mixdom` no slot is set, `mixDomParamsFromSlots` returns `base` unchanged, and TS never round-trips.
+> Note the consequence: **TS itself returns two different values for the same model** depending on the
+> flag, so a single native wire cannot match both. Confirmed with `engine_mixdom_forward_logz_ordered`
+> (see `doc/findings/rust-port-mixdom-exch-roundtrip-2026-10-31.md`). All other d3f1 constants
+> (κ_main, ν, λ/μ, ext, frag, π, sExch) are bit-identical across the two tiers.
+
 ### No other configuration moved
 
 | configuration | BEFORE | AFTER |
@@ -169,15 +185,44 @@ Byte-level provenance of the re-baseline (pre-fix trace vs post-fix trace, each 
 on both legs together** (8398 / ~10217 / 1737 differing bytes) — i.e. the native and the WASM-backed TS leg
 moved in lockstep, which is what makes `--gtr --gamma 4` still exactly 0.
 
-## ⚠ A THIRD, SEPARATE residual — found at BASELINE, NOT caused by this fix, left OPEN
+## ⚠ A THIRD, SEPARATE residual — found at BASELINE, NOT caused by this fix; `--gtr --invariable` is now CLOSED, the `--gamma 4` variant is still OPEN
 
 `--gtr --invariable` and `--gtr --invariable --gamma 4` are native-vs-TS divergent **on their own, at clean
 HEAD, before this fix**, at the same 1-ULP scale:
 
 | configuration | seed | iters | BEFORE | AFTER |
 |---|---|---|---|---|
-| `--gtr --invariable` | 42 | 200 | 17 rows, first it 41, 1.4210854715202004e-14 | see table above |
-| `--gtr --invariable --gamma 4` | 42 | 200 | 9 rows, first it 32, 1.4210854715202004e-14 | see table above |
+| `--gtr --invariable` | 42 | 200 | 17 rows, first it 41, 1.4210854715202004e-14 | **0 rows — CLOSED** |
+| `--gtr --invariable --gamma 4` | 42 | 200 | 9 rows, first it 32, 1.4210854715202004e-14 | **3 rows (94/95/96), 1.4210854715202004e-14 — still open** |
+
+> **★ CORRECTION (2026-10-31) — `--gtr --invariable` is CLOSED; the `--gamma 4` variant is DOWN to one
+> state, not closed.** Re-measured at HEAD `59cd4fdc` (this fix landed), native `--reproducible` vs
+> `npx tsx ts/cli/evolmoves.ts`, 4-taxon gapless protein, seed 42 × 200 iterations, `--thinning 1`:
+> * **`--gtr --invariable` → 0 differing trace rows, `-o` byte-identical.** This residual is CLOSED by
+>   the outside-association fix; the "still OPEN" framing of this section is STALE for it.
+> * **`--gtr --invariable --gamma 4` → 3 differing rows (94, 95, 96 — one state), Δ = 1.4210854715202004e-14
+>   = exactly 1 ULP at logL ≈ −69.627, every other trace column and `-o` byte-identical.** Still open,
+>   but one state rather than nine, so the `p_inv = 0`-seed-window hypothesis above is NOT settled and
+>   the 9-row figure must not be requoted.
+>
+> **★ CONFIRMED INDEPENDENTLY (2026-10-31, second measurement, during the `--mixdom` fix pass.)** Same
+> fixture / seed 42 / 200 iterations / `--thinning 1`, native `--reproducible` vs `npx tsx`, with wasm and
+> native rebuilt together: **`--gtr --invariable` → 0 differing rows, `-o` identical**;
+> **`--gtr --invariable --gamma 4` → 3 differing rows (94, 95, 96), max |Δ| 1.4210854715202004e-14,
+> first row 94 native `-69.62715001461602` vs TS `-69.62715001461603`, every other trace column and `-o`
+> byte-identical.** Controls in the same batch, all **0** rows: plain TKF92, `--gamma 4`, `--gtr`,
+> `--gtr --gamma 4`.
+>
+> ⚠ **A relayed claim that BOTH variants are "exactly 0 at seed 42 × 200 iterations" is WRONG for the
+> `--gamma 4` variant** and must not be propagated — two independent measurements at this HEAD put it at
+> 3 rows. Only the `--invariable`-without-`--gamma` cell is closed. (Recorded explicitly because the
+> under-correction and the over-correction send the next investigator to opposite wrong places.)
+>
+> The 1-ULP scale and the single affected state make a 94-iteration GTR block-Gibbs accumulation at
+> least as plausible as the trivial-mixture seed window. **Discriminating experiment nobody has run:**
+> compare the two tiers' `(exch, freq)` vectors bit-for-bit at every accepted `freqBlockGibbs` /
+> `exchBlockGibbs` iteration and find the first iteration at which they diverge; if they agree at
+> iteration 94 the defect is in the +I peel, if they diverge earlier it is in the pooled E-step.
 
 `--gtr` alone and `--gtr --gamma 4` are both exactly 0, so the discriminator is the INVARIANT class, not
 the GTR block-Gibbs or the rate mixture as such. A plausible first place to look — explicitly a HYPOTHESIS,

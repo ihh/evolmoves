@@ -28,6 +28,7 @@ import { tokenizeCodonRow } from '../substmodels/codon';
 import { nucFreqsFromCodonEqm } from '../substmodels/mutsel';
 import { defaultOmegaGrid } from '../substmodels/codon-site-omega';
 import { loadMixDomD3f1 } from '../io/mixdom-d3f1';
+import { MIXDOM_D3F1_RAW } from '../io/mixdom-d3f1.data';
 import { parseSamplingDate } from '../io/decimal-year';
 import { betaLadder } from '../posterior/stepping-stone';
 import { loadModel } from '../evolbrew/build-run';
@@ -1211,9 +1212,19 @@ describe('N9-mixfrag: native -m lg --mixfrag == via-wasm engine_run_mcmc_native'
 // N9-mixdom (owns BOTH factors): the native binary `-m lg --mixdom` / `--sample-mixdom` END-TO-END == the
 // via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the bundled Rust d3f1 asset
 // (mixdom_d3f1_term_wire) + the NativeRunConfig.mixdom_term wire + the fixed-topology forcing (reattach+pg off,
-// align KEPT).  The reference wire is the AUTHORITATIVE TS CLI wire: loadMixDomD3f1 → per-domain
-// extractExchFlat (exch = Q[a][b]/pi[b] with Q=sExch·pi) + pi — the SAME round-trip the native reproduces, so
-// a byte-match proves the Rust-embedded d3f1 == TS d3f1 AND the wire assembly matches.
+// align KEPT).  The reference wire is the AUTHORITATIVE TS CLI wire, and it is PER-PATH, because the TS
+// reference has two producers for this model that differ by 1 ULP
+// (`doc/findings/rust-port-mixdom-exch-roundtrip-2026-10-31.md`):
+//   * `--mixdom`        — no `mixdom.*` slot is set, `mixDomParamsFromSlots` returns `base` UNCHANGED, so TS's
+//                         Q is `mixDomParamsFromRaw`'s single multiplication `Q[a][b]=sExch[a][b]·pi[b]` ⇒ the
+//                         wire's `exch` is the RAW `sExch` (which `build_gtr_q` turns back into that one
+//                         multiplication).
+//   * `--sample-mixdom` — TS seeds the slots via `mixDomSlotsFromParams` → `extractExchFlat` (`Q[a][b]/pi[b]`)
+//                         and rebuilds through `buildGtrRateMatrix`, so TS itself round-trips ⇒ the wire must
+//                         carry that round-trip.
+// ⚠ This file previously used the round-trip for BOTH, which pinned the WRONG wire for plain `--mixdom`; it
+// still passed because at N=60 a 1-ULP `cur_ll` shift flips no accept, so `-o` stayed byte-identical.  The
+// gate that can SEE it is `native-cli-mixdom-exch-parity.test.ts` (native vs the TS CLI, per-iteration trace).
 describe('N9-mixdom: native -m lg --mixdom / --sample-mixdom == via-wasm engine_run_mcmc_native', () => {
   const mod = getWasmModuleSync() as unknown as Mod | null;
   const ready = !!(mod?.engine_run_mcmc_native && mod.engine_parse_tree_and_msa && mod.engine_history_to_stockholm && mod.engine_builtin_protein_matrix) && existsSync(BIN);
@@ -1223,16 +1234,21 @@ describe('N9-mixdom: native -m lg --mixdom / --sample-mixdom == via-wasm engine_
     const rows: [string, string][] = [
       ['A', 'ACDEFG-HIKL'], ['B', 'AD-EFGAIKL-'], ['C', 'ACDEWGHI-KM'], ['D', 'ACNEFG-HIKL'],
     ];
-    // The authoritative d3f1 wire (loadMixDomD3f1 → extractExchFlat, the TS CLI path the native reproduces).
+    // The authoritative d3f1 wire — `exch` is PER-PATH (see the describe header): RAW `sExch` for plain
+    // `--mixdom` (TS never round-trips there), the `extractExchFlat` round-trip for `--sample-mixdom`.
     const names = denseNames(newick, rows, PAML_AA);
     const leafNamePairs: Array<[number, string]> = names.map((nm, i) => [i, nm] as [number, string]).filter(([, nm]) => nm !== '');
     const d3f1Wire = (train: boolean) => {
       const p = loadMixDomD3f1();
       const A = p.domains[0].rateMatrix.getSize();
-      const domains = p.domains.map((dom) => {
+      const domains = p.domains.map((dom, d) => {
         const M = dom.rateMatrix.getMatrix(), piD = dom.rateMatrix.getEqmProbs();
+        const S = MIXDOM_D3F1_RAW.sExch[d] as readonly (readonly number[])[];
         const exch: number[] = [];
-        for (let a = 0; a < A; a++) for (let b = a + 1; b < A; b++) exch.push((M.get([a, b]) as number) / piD[b]);
+        for (let a = 0; a < A; a++) for (let b = a + 1; b < A; b++) {
+          // train ⇒ extractExchFlat (TS seeds slots and rebuilds); else the RAW sExch (TS uses it directly).
+          exch.push(train ? (M.get([a, b]) as number) / piD[b] : S[a][b]);
+        }
         return { ins_rate: dom.insRate, del_rate: dom.delRate, exch, freq: [...piD], ext: dom.extMatrix.flat(), frag: [...dom.fragDist] };
       });
       const w: Record<string, unknown> = {

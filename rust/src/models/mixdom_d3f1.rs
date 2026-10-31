@@ -1,8 +1,22 @@
-//! AUTO-GENERATED from ts/io/mixdom-d3f1.data.ts by scratchpad/gen-d3f1.ts — DO NOT EDIT BY HAND.
+//! The CONSTANT TABLES below are AUTO-GENERATED from ts/io/mixdom-d3f1.data.ts — do not edit them by hand.
+//! ⚠ `mixdom_d3f1_term_wire` at the bottom is HAND-MAINTAINED logic, not generated output: a regenerator
+//! MUST preserve its per-path `exch` encoding (see the warning below) or plain `--mixdom` silently
+//! re-diverges from the TS CLI by up to 16 ULP with `-o` still byte-identical.
 //! The bundled MixDom d3f1 model (nDom=3, nFrag=1), PAML amino-acid order.  Mirrors the TS
 //! loadMixDomD3f1 → mixDomParamsFromRaw: per-domain reversible Q[a,b]=sExch[a,b]·pi[b] (RAW, no unit-rate
-//! normalisation); the wire's `exch` is the extractExchFlat round-trip (Q[a][b]/pi[b]) upper-tri (a<b), so the
-//! native --mixdom wire is byte-for-byte with the TS CLI (which builds Q then extracts exch the same way).
+//! normalisation).
+//!
+//! ⚠ The wire's `exch` encoding is PER-PATH, because the TS reference itself has TWO producers for this
+//! model and they differ by 1 ULP (`doc/findings/rust-port-mixdom-exch-roundtrip-2026-10-31.md`):
+//!   * plain `--mixdom` — TS registers `mixdomOrderedTarget(loadMixDomD3f1(), …)`, no `mixdom.*` slot is
+//!     set, `mixDomParamsFromSlots` returns `base` UNCHANGED, so TS's Q is `mixDomParamsFromRaw`'s single
+//!     multiplication `Q[a][b] = sExch[a][b]·pi[b]`.  The wire must therefore carry the RAW `sExch`, which
+//!     `build_gtr_q(exch, freq, false)` turns back into exactly that one multiplication.
+//!   * `--sample-mixdom` — TS seeds the slots via `mixDomSlotsFromParams` → `extractExchFlat`
+//!     (`Q[a][b]/pi[b]`) and rebuilds through `buildGtrRateMatrix`, so TS ITSELF round-trips; the wire must
+//!     carry that round-trip to stay bit-identical (and the engine's exch move re-applies it via `rt_all`).
+//! The round-trip is lossy on 57 of 1140 off-diagonals (5.0%, max rel 2.576e-16), so one encoding cannot
+//! serve both paths: using the round-trip for plain `--mixdom` cost up to 16 ULP of trace logL.
 use crate::engine::{MixDomDomainWire, MixDomTermWire};
 
 pub const MIXDOM_D3F1_ALPHABET: &str = "ARNDCQEGHILKMFPSTWYV";
@@ -27,8 +41,10 @@ const SEXCH: [[f64; A * A]; N_DOM] = [
 ];
 
 /// Build the MixDom d3f1 term wire.  `train` ⇒ the 6 data-informed move weights = 1 (--sample-mixdom); else 0
-/// (--mixdom ordered).  Per-domain `exch` = the extractExchFlat round-trip `(sExch*pi)/pi` upper-tri (a<b),
-/// `freq` = pi, ins/del/ext/frag verbatim, + kappa_main / dom_dist.  ψ left to EngineState::new.
+/// (--mixdom ordered).  Per-domain `exch` upper-tri (a<b) is the RAW `sExch` when `!train` and the
+/// extractExchFlat round-trip `(sExch·pi)/pi` when `train` — see the module header: that is exactly which
+/// expression the TS reference evaluates on each path.  `freq` = pi, ins/del/ext/frag verbatim,
+/// + kappa_main / dom_dist.  ψ left to EngineState::new.
 pub fn mixdom_d3f1_term_wire(leaf_names: Vec<(i64, String)>, train: bool) -> MixDomTermWire {
     let w = if train { 1.0 } else { 0.0 };
     let mut domains = Vec::with_capacity(N_DOM);
@@ -38,8 +54,10 @@ pub fn mixdom_d3f1_term_wire(leaf_names: Vec<(i64, String)>, train: bool) -> Mix
         let mut exch = Vec::with_capacity(A * (A - 1) / 2);
         for a in 0..A {
             for b in (a + 1)..A {
-                let q = s[a * A + b] * pi[b]; // Q[a][b] = sExch[a][b]·pi[b] (raw reversible)
-                exch.push(q / pi[b]); // extractExchFlat: Q[a][b]/pi[b] (the TS round-trip)
+                // Plain --mixdom: TS never round-trips, so push the RAW S (⇒ build_gtr_q computes the
+                // SAME single multiplication `S·pi[b]` TS's `Q.setRate` does ⇒ bit-identical Q).
+                // --sample-mixdom: TS seeds slots via extractExchFlat, so reproduce that round-trip.
+                exch.push(if train { (s[a * A + b] * pi[b]) / pi[b] } else { s[a * A + b] });
             }
         }
         domains.push(MixDomDomainWire {
