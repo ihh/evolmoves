@@ -1179,12 +1179,9 @@ pub(crate) fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: 
         // weighted-equilibrium mass (block eqm = the shared base π for a rate mixture), NOT the raw w_c.
         // For π summing to ~1 they match to the bit (why the GTR×mixture gate was already 0.00e+0 with the
         // raw weight), but computing the sum makes this consistent with the C-mixture `cmixture_estep` fix
-        // and robust if π ever departs from unit sum.  Accumulated i-order/mult-first (== getClassWeight).
-        let mut w = 0.0f64;
-        for &p in pi {
-            w += b.weight * p;
-        }
-        class_w.push(w);
+        // and robust if π ever departs from unit sum.  The i-order/mult-first fold lives once, in
+        // [`crate::engine::class_weight`].
+        class_w.push(crate::engine::class_weight(b.weight, pi));
         match b.kind {
             RateBlockKind::Invariant => {
                 class_q.push(vec![0.0f64; a * a]); // exp(0·t)=I ⇒ no substitutions; rate 0 ⇒ drops out

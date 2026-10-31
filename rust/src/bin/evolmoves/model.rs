@@ -343,19 +343,44 @@ pub(crate) fn build_treeless_bionj_parsed(
     evolmoves::io::ParsedTreeMsa { history: out.history, node_names: out.names, uses_extended: false }
 }
 
-/// The seed extracted from a C-mixture profile model file (LG+C-style, e.g. lg-c10.json) for the native
-/// `--sample-cmixture` path — the port of TS `mixtureParamsFromRateMatrix` over a loaded BlockyRateMatrix.
+/// A C-mixture profile model file (LG+C-style, e.g. lg-c10.json) decoded into the fields the native
+/// `--sample-cmixture` / `--sample-tkfdp` wires need — i.e. TS `blockyRateMatrixFromJSON`'s content, read
+/// back off the loaded matrix.
+///
+/// ⛔ `weights` are the RAW per-class file weights, which is NOT what every consumer wants.  TS has TWO
+/// conventions and they must not be confused (the 2026-10-30 canary):
+///   - `--sample-cmixture` seeds the `mix.weights` SLOT via `mixtureParamsFromRateMatrix`, which pushes
+///     `blocky.getClassWeight(c)` — the block's recomputed equilibrium MASS, not the file's declared weight.
+///     Use [`CMixtureLoaded::seed_weights`].
+///   - `--sample-tkfdp` seeds no slot at all: TS `columnCRPCap2Prior` reads `params.sub` (the matrix as
+///     loaded) and applies `getClassWeight` itself, in `tkfdp_class_weight`.  Use `weights` RAW.
+/// The two agree only when a class's `rootprob` sums to exactly 1.0 in f64; `lg-c10.json` sums to
+/// 0.9999999999999997…1.0000000000000007, so 8 of its 10 classes differ by 1–3 ULP.
 pub(crate) struct CMixtureLoaded {
     pub(crate) alphabet: Vec<String>,       // single-char tokens from the top-level `alphabet` string
     pub(crate) a: usize,                    // alphabet size
-    pub(crate) weights: Vec<f64>,           // per-class mixture weights (as given; sum ≈ 1)
+    pub(crate) weights: Vec<f64>,           // per-class mixture weights AS GIVEN in the file (sum ≈ 1)
     pub(crate) frequencies: Vec<Vec<f64>>,  // C × A per-class equilibria = each class's `rootprob` (= gtrParams freq)
     pub(crate) exchangeabilities: Vec<f64>, // SHARED ρ = class-0's extracted exchangeabilities (canonical, TS convention)
 }
 
-/// Load a C-mixture model (`{alphabet, mixture: [{weight, rootprob, subrate}]}`) → the CMixture wire seed.
-/// Mirrors TS `mixtureParamsFromRateMatrix`: per-class frequency = that class's `rootprob` (what the loaded
-/// dense's eqm is, = gtrParamsFromRateMatrix(classDense).frequencies), and the SHARED exchangeabilities =
+impl CMixtureLoaded {
+    /// The `mix.weights` slot seed — the port of TS `mixtureParamsFromRateMatrix`, whose per-class push is
+    /// `blocky.getClassWeight(c)` = `Σ_i eqmProbs[c·A+i]` = `Σ_i (w_c·π^(c)_i)` (mult-first, ascending `i`,
+    /// from `0.0`).  Shares the single-source fold with the engine's three recompute sites so a fifth copy
+    /// cannot drift.  See [`evolmoves::engine::class_weight`] for why the association is load-bearing.
+    pub(crate) fn seed_weights(&self) -> Vec<f64> {
+        (0..self.weights.len())
+            .map(|c| evolmoves::engine::class_weight(self.weights[c], &self.frequencies[c]))
+            .collect()
+    }
+}
+
+/// Load a C-mixture model (`{alphabet, mixture: [{weight, rootprob, subrate}]}`) → the decoded fields.
+/// Mirrors TS `blockyRateMatrixFromJSON`: per-class frequency = that class's `rootprob` (what the loaded
+/// dense's eqm is, = gtrParamsFromRateMatrix(classDense).frequencies), per-class weight = the file's
+/// declared `weight` (what `BlockyRateMatrix`'s ctor multiplies into `eqmProbs`; see
+/// [`CMixtureLoaded::seed_weights`] for the `getClassWeight` read-back), and the SHARED exchangeabilities =
 /// class-0's `gtr_params_from_rate_matrix(Q_0, π_0).0` (off-diagonal-only ⇒ the diagonal convention is
 /// irrelevant).  Any-alphabet single-char model (the lg-c10..c60 fixtures use a 20-aa lowercase string).
 pub(crate) fn load_cmixture_model_file(path: &str) -> Result<CMixtureLoaded, String> {

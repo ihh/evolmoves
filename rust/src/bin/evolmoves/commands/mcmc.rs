@@ -1024,15 +1024,20 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         None
     };
     // C-mixture (--sample-cmixture): seed weights/per-class π^(c)/shared ρ from the `-m <lg-cN.json>`
-    // profile-mixture model (load_cmixture_model_file = the mixtureParamsFromRateMatrix port).  κ's
+    // profile-mixture model.  ⛔ The `mix.weights` seed is `m.seed_weights()`, NOT `m.weights` — TS
+    // `mixtureParamsFromRateMatrix` pushes `blocky.getClassWeight(c)` (the block's recomputed equilibrium
+    // mass), which differs from the file's declared weight by 1–3 ULP on 8 of lg-c10's 10 classes and
+    // propagated to a trace divergence at iteration 12 (the 2026-10-30 canary).  TKF-DP below deliberately
+    // keeps `m.weights` RAW — see `CMixtureLoaded`.  κ's
     // profile_k 4 / profile_s 80 / exch_k 8, Dirichlet/Gamma hyperpriors 1 (cMixtureBlockGibbsPrior
     // defaults).  w_exch default 0 (exch fixed).  normalize on unless --no-cmixture-normalize.
     let cmixture_wire = if sample_cmixture {
         let m = load_cmixture_model_file(&model).unwrap_or_else(|e| {
             die(format!("--sample-cmixture requires a profile-mixture model (-m lg-c10.json etc.): {e}"))
         });
+        let seed_w = m.seed_weights();
         Some(CMixtureWire {
-            weights: m.weights, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
+            weights: seed_w, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
             normalize: !no_cmixture_normalize, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
             w_weight: weight_cmixture_weights, w_profile: weight_cmixture_profiles, w_exch: weight_cmixture_exch,
             profile_k: 4, profile_s: 80.0, exch_k: 8,
@@ -1082,6 +1087,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 q
             }).collect()
         };
+        // ⛔ RAW `m.weights` here, NOT `m.seed_weights()`: TKF-DP seeds no `mix.weights` slot — TS
+        // `columnCRPCap2Prior` reads `params.sub` (the blocky as loaded) and applies `getClassWeight`
+        // itself inside `tkfdp_class_weight`.  Pre-folding here would apply the `Σπ≠1` factor TWICE and
+        // break a currently-exact (`--trace --thinning 1`, 0 diff) parity.
         let cmix_wire = CMixtureWire {
             weights: m.weights, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
             normalize: true, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,

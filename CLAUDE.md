@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-10-29)
+## Current state (last updated 2026-10-30)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **427 suites / ~4666 tests**, measured 2026-10-26 as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
@@ -105,7 +105,7 @@ owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **221 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 187) + the CI det-math clippy gate
+Rust: **222 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 188) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -114,6 +114,61 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### The C-mixture native-CLI canary — the `mix.weights` SEED was the raw file weight (2026-10-30)
+Finding: `doc/findings/rust-port-cmixture-class-weight-seed-1ulp-2026-10-30.md`. A DEFAULT
+`--sample-cmixture` run diverged native-vs-TS at iteration 12 (`-114.72678649126301` vs
+`…303`, 1 ULP) with the output history **byte-identical** — the whole class of defect `-o`-only gates
+cannot see.
+- **CAUSE: one f64, two producers.** `model.rs load_cmixture_model_file` pushed the RAW `weight` field into
+  the `--sample-cmixture` wire's `mix.weights`; TS `mixtureParamsFromRateMatrix` pushes
+  `BlockyRateMatrix.getClassWeight(c)` = `Σ_i eqmProbs[c·A+i]` = `Σ_i (w_c·π^(c)_i)` — the block's
+  RECOMPUTED equilibrium mass. They agree only when a class's `rootprob` sums to exactly 1.0 in f64;
+  `lg-c10.json` sums to 0.9999999999999997…1.0000000000000007, so **8 of 10 classes differed by 1–3 ULP**,
+  propagating `class_w → ln → terms_c → logZmix → γ_c → classMass → Dir(α+n) → the accepted cur_ll`.
+- **★ THE ASSOCIATION IS LOAD-BEARING, and uniquely pins the fix.** Against the live TS seeder, hex-for-hex
+  over all 10 classes: mult-first ascending `Σ_i (w·π_i)` matches **10/10**; the raw weight **2/10**;
+  **sum-then-multiply `w·Σ_i π_i` only 4/10** (also measured end-to-end: it zeroes the headline canary and
+  still leaves 3 configs divergent, one WORSE). `comp.weight * pi.sum()` vs `pi.map(|p| w*p).sum()` differ
+  by one pair of parentheses and only the second reaches 0.
+- **★ PLAN CORRECTION — the fix is NOT in the loader** (all three independent isolation passes proposed that;
+  it REGRESSES TKF-DP). That one loader has **two consumers with two TS conventions**:
+  `--sample-cmixture` SEEDS the `mix.weights` slot ⇒ pre-folded (`CMixtureLoaded::seed_weights()`); but
+  `--sample-tkfdp` seeds **no slot** — `columnCRPCap2Prior` reads `params.sub`, the matrix as loaded — so its
+  wire weights stay **RAW** and `tkfdp_class_weight` applies `getClassWeight` once. A loader edit applies the
+  `Σπ≠1` factor TWICE there, breaking a parity measured exactly 0 (trace + `-o`) both before and after.
+- **Measured:** canary 26 → **0** differing trace lines (maxΔlogL **exactly 0.00e+0**, whole trace file
+  byte-identical); DEFAULT weights 0 at seeds 1/7/11/42 incl. 600-iteration runs with 2/6/1/0 ACCEPTED profile
+  moves; `mixWeightGibbs`-only 36→0, `mixProfileGibbs`-only 242→0, `mixExchGibbs`-only 52→0,
+  reattachMtm×profiles 80→0. The fix also moves the native's TARGET by 1–3 ULP (the class weights are part of
+  `cmixture_log_sub_h`'s root prior) — i.e. ONTO TS's target, the correct direction.
+- **Single-sourced** as `pub fn engine::class_weight` (`engine/submodels/cmixture.rs`), with the four
+  hand-written copies of that three-line fold routed through it (`cmixture_estep`, `tkfdp_class_weight`,
+  `engine_holmes_rubin_estep_gtrmix`, the new CLI seed) — this is the SECOND time this value was got wrong
+  (`rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md` was the first, one level downstream).
+  Byte-neutral, MEASURED: **17/17 non-cmixture configs identical (`-o` AND full `--trace`)** vs the pre-fix
+  binary, incl. GTR+Γ4 (the `gtrmix` site).
+- **⚠ A SECOND, INDEPENDENT residual is OPEN** (present IDENTICALLY pre-fix, so not caused by this).
+  Trigger is exactly **`alignSubtree`/`alignNode` × `mixProfileGibbs`** — each component alone is 0
+  (realign with the mixture frozen; `mixProfileGibbs` alone with 5 accepts; ×`mixWeightGibbs`;
+  ×`mixExchGibbs` with 60 realign accepts; `alignBranch`×profiles). It is a **carried-`cur_ll` seam, not a
+  desync**: every structural trace column is bit-identical and `-o` matches; only `cur_ll` differs by 1 ULP.
+  A per-draw `--samples` dump dates the first divergence to an accepted SUBTREE REALIGNMENT at iteration 38
+  after π moved at 16 — while the realign at 29, also post-profile, is CLEAN (a rounding-boundary crossing).
+  **MASKED at default weights** because `branchSlide`/`reattachMtm` RECOMPUTE `cur_ll`; swap in `treeScale`
+  or `alignBranch` and it amplifies to 6.0e-08 / 1.9e-07, and to 2.3e-06 at seed 1. Ruled out: the seed, the
+  unit-rate normalisation (`--no-cmixture-normalize` does not remove it), and the profile move's own
+  `cur_ll`. Remaining candidates: `block_log_exp_at` (`engine/align/kernels.rs`) and the triad /
+  `SampleMidpoint` emission that `alignBranch` does not use. **Deliberately NOT guessed further** — two false
+  causes have already been retracted here; it is pinned at its measured size by the `OPEN CANARY` block in
+  `native-cli-cmixture-class-weight-seed.test.ts`.
+- **Gates:** `ts/__tests__/native-cli-cmixture-class-weight-seed.test.ts` (6) — native `--reproducible` vs the
+  TS CLI comparing **`--trace --thinning 1` as well as `-o`**, at DEFAULT move weights, plus the TKF-DP
+  raw-convention regression guard and the open-canary pin (non-vacuity read off TS's stderr, since the native
+  prints nothing on success); + 2 cargo tests pinning the mult-first association as three distinct f64s.
+  **⛔ Lesson, second instance: compare the TRACE, not just `-o`.** Every pre-existing cmixture gate compared
+  `-o` (byte-identical in all 20+ configs here), and `native-cli-parity`'s N9 cell is a TWO-HOP whose both
+  sides take the native loader — blind by construction.
 
 ### Owner-composition FOLLOW-UP pass — a restated constant, a term-op ORDER bug, 3 more unmirrored asserts (2026-10-29)
 Finding: `doc/findings/owner-composition-sweep-followup-2026-10-29.md`; plan `doc/plans/rust-port-ts-retirement.md`

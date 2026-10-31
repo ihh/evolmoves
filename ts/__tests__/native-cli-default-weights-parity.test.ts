@@ -15,7 +15,16 @@
  * `ts/run-analysis.ts` has NO `moveWeights` mutation block for cmixture at all.
  *
  * So: for each owner, run the native binary and `npx tsx ts/cli/evolmoves.ts mcmc` with the SAME flags and
- * **no `--weight-*` overrides whatsoever**, and compare the output Stockholm BYTE-FOR-BYTE.  Owners that
+ * **no `--weight-*` overrides whatsoever**, and compare the output Stockholm BYTE-FOR-BYTE.
+ *
+ * ⛔ THE RESIDUAL BLINDNESS OF THIS FILE, which a second defect then exploited: comparing `-o` catches a
+ * NARROWED move surface (the thing above) but NOT a mis-scored one.  A 1-ULP error in a run constant shifts
+ * `cur_ll` without changing which moves are accepted, so `-o` stays byte-identical — exactly what the
+ * C-mixture `mix.weights` seed did (native pushed the raw file weight where TS pushes
+ * `getClassWeight(c)`; a DEFAULT `--sample-cmixture` run diverged at iteration 12 with `-o` identical).
+ * Catching that needs the per-iteration trace:
+ * `ts/__tests__/native-cli-cmixture-class-weight-seed.test.ts` compares `--trace --thinning 1` for the
+ * cmixture cell.  `doc/findings/rust-port-cmixture-class-weight-seed-1ulp-2026-10-30.md`.  Owners that
  * legitimately refuse or narrow are asserted to refuse on BOTH tiers, pinning the MESSAGE (never the exit
  * code alone — an exit code cannot say which guard fired, and that circularity is how the retracted
  * "codon-model slideNode defect" survived a release).

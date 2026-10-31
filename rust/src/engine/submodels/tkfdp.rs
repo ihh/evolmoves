@@ -199,13 +199,14 @@ pub(crate) fn pair_column_log_prob_partial(
     crate::numerics::math::log_sum_exp(&terms)
 }
 
-/// getClassWeight recompute (TS `BlockyRateMatrix.getClassWeight(c)` = Σ_i w_c·π_c[i], i-order mult-first).
+/// getClassWeight recompute, via the single-source [`class_weight`] fold.
+///
+/// ⛔ TKF-DP's wire weights are the RAW model-file weights, BY DESIGN: TS `columnCRPCap2Prior` reads
+/// `params.sub` — the blocky as loaded from `-m lg-cN.json` — and never seeds a `mix.weights` slot, so TS
+/// applies `getClassWeight` exactly once, HERE.  Do NOT feed this path the pre-folded
+/// `CMixtureLoaded::seed_weights()` used by `--sample-cmixture`: that would apply the `Σπ≠1` factor twice.
 pub(crate) fn tkfdp_class_weight(rs: &CMixtureResident, c: usize) -> f64 {
-    let mut s = 0.0f64;
-    for i in 0..rs.a {
-        s += rs.weights[c] * rs.frequencies[c][i];
-    }
-    s
+    crate::engine::class_weight(rs.weights[c], &rs.frequencies[c][..rs.a])
 }
 
 /// Port of TS `pPmarg`: `logSumExp_{n1,n2} [logW[n1] + logW[n2] + pair_column_log_prob(...)]`,

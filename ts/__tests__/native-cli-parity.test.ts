@@ -956,8 +956,19 @@ describe('N9-cat: native -m lg --sample-cat == via-wasm engine_run_mcmc_native',
 // END-TO-END == the via-wasm engine_run_mcmc_native pipeline (byte-for-byte Stockholm).  Exercises the NEW
 // native load_cmixture_model_file (the mixtureParamsFromRateMatrix port: per-class π^(c) = rootprob, shared
 // ρ = class-0's extracted exchangeabilities) + the Holmes-Rubin block-Gibbs wiring + the fixed-align/topo
-// forcing.  The reference seeds from denseRateMatrixFromJSON(lg-c10) → mixtureParamsFromRateMatrix, so a byte
-// match proves the native loader reproduces it.  Lowercase 20-aa alignment matching the model's alphabet.
+// forcing.  The reference seeds from denseRateMatrixFromJSON(lg-c10) → mixtureParamsFromRateMatrix, so this
+// case really does feed TS's seed to one side and the native loader's to the other.
+//
+// ⛔ BUT A BYTE MATCH HERE DOES **NOT** PROVE THE LOADER REPRODUCES IT — an earlier revision of this comment
+// claimed it did, and this case passed for months while `load_cmixture_model_file` pushed the RAW file
+// `weight` where TS pushes `blocky.getClassWeight(c)` (8 of lg-c10's 10 classes off by 1-3 ULP; a DEFAULT
+// `--sample-cmixture` run diverged native-vs-TS at iteration 12).  The reason is the ASSERTION, not the
+// wiring: it compares the output Stockholm only, and a 1-ULP weight perturbs `ln w` by ~1e-16 — ~0.01 ULP of
+// a logL of ~76 — so it flips an accept only on a rounding boundary and almost never changes `-o`.  The
+// surface that sees it is `--trace --thinning 1`:
+// `ts/__tests__/native-cli-cmixture-class-weight-seed.test.ts` +
+// `doc/findings/rust-port-cmixture-class-weight-seed-1ulp-2026-10-30.md`.
+// Lowercase 20-aa alignment matching the model's alphabet.
 describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engine_run_mcmc_native', () => {
   const mod = getWasmModuleSync() as unknown as Mod | null;
   const lgc10Path = join(__dirname, '__data__', 'lg-c10.json');
@@ -1027,7 +1038,9 @@ describe('N9-cmixture: native -m lg-c10.json --sample-cmixture == via-wasm engin
       const outRef = mod!.engine_history_to_stockholm!(JSON.stringify(historyData), JSON.stringify(alphabet), JSON.stringify(names), '-', '*');
       expect(outRef.startsWith('{"err"')).toBe(false);
 
-      expect(outNative).toBe(outRef);   // byte-for-byte (the native lg-c10 loader == TS mixtureParamsFromRateMatrix)
+      // byte-for-byte on the HISTORY.  See the ⛔ note above: this does NOT by itself establish that the
+      // native lg-c10 loader equals TS `mixtureParamsFromRateMatrix` — the trace gate does that.
+      expect(outNative).toBe(outRef);
       expect(outNative).toContain('# STOCKHOLM 1.0');
       expect(outNative).toContain('//');
     });
