@@ -28,7 +28,18 @@
  * Pre-folding the TKF-DP path would apply the `Σπ≠1` factor TWICE, so the TKF-DP case below is a
  * REGRESSION GUARD on the raw convention, not decoration.
  *
- * Write-up: `doc/findings/rust-port-cmixture-class-weight-seed-1ulp-2026-10-30.md`.
+ * ⛔ THE SECOND CANARY, ALSO CLOSED (2026-10-30).  The seed fix left a separate 1-ULP residual that only
+ * `alignSubtree`/`alignNode` × `mixProfileGibbs` could expose, and this file carried it for a day as an
+ * `OPEN CANARY` describe pinned at its measured size.  Its cause was a DIFFERENT value with the same
+ * shape — the float ASSOCIATION of the outside pass in `rust/src/kernels/holmes_rubin.rs
+ * column_eig_contribs`, which folded `ov[a]` into the sibling-product accumulator where TS
+ * `columnEigContribs` seeds that product at `1` and multiplies `ov[a]` in last.  The two differ as soon
+ * as a node has TWO siblings, i.e. ≥3 induced children, which `chooseRoot`'s max-degree root produces on
+ * every UNROOTED (degree-3) tree.  The OPEN describe is gone; its config plus the four amplified siblings
+ * are now ordinary parity cells asserting EXACTLY 0 at the bottom of the sweep below.
+ *
+ * Write-ups: `doc/findings/rust-port-cmixture-class-weight-seed-1ulp-2026-10-30.md` (the seed) and
+ * `doc/findings/rust-port-cmixture-holmes-rubin-outside-association-2026-10-30.md` (the association).
  */
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
@@ -160,6 +171,62 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG_C10);
         expect(r.traceIdentical).toBe(true);
       }, 600000);
     }
+
+    // ------------------------------------------------- THE REALIGN × mixProfileGibbs CANARY (CLOSED)
+    // The SECOND, independent residual this file carried as an `OPEN CANARY` describe until 2026-10-30.
+    // ROOT CAUSE: the outside pass of the mixture Holmes-Rubin E-step
+    // (`rust/src/kernels/holmes_rubin.rs column_eig_contribs`) folded `ov[a]` INTO the sibling-product
+    // accumulator, where TS `columnEigContribs` builds the sibling product from `1` and multiplies
+    // `ov[a]` in last — a different f64 as soon as a node has TWO siblings, which `chooseRoot`'s
+    // max-degree root gives on every UNROOTED (degree-3) tree.  The 1-ULP occupancy difference moved the
+    // `Dirichlet(α+n)` profile draw and hence the carried `cur_ll`.
+    // Write-up: `doc/findings/rust-port-cmixture-holmes-rubin-outside-association-2026-10-30.md`.
+    //
+    // These five cells are kept BECAUSE they amplify: the bare 60-iteration canary shows the defect at
+    // 1 ULP (1.42e-14), but `treeScale` / `alignBranch` as the carrying companion push it to 6.0e-08 /
+    // 1.9e-07 through accept flips, and seed 1 at 200 iterations to 2.3e-06.  At DEFAULT move weights
+    // `branchSlide`/`reattachMtm` RECOMPUTE `cur_ll` and HEAL it, so the cases above cannot see it.
+    // (The OPEN pin's separate lockstep-column assertion — `tree_height` / `total_tree_length` /
+    // `alignment_length` / `tree_distance` / `alignment_distance` equal on every row — is SUBSUMED by
+    // `traceIdentical`, which compares the whole file byte-for-byte.)
+    const ZERO_EXCEPT = (live: string) => [
+      '--weight-scale', live === 'scale' ? '1' : '0',
+      '--weight-slide', '0',
+      '--weight-branch', live === 'branch' ? '1' : '0',
+      '--weight-node', live === 'node' ? '1' : '0',
+      '--weight-spra-pendant-mtm', '0',
+      '--weight-align', live === 'node' ? '0' : '1',
+    ];
+    const PROFILES_ONLY = ['--weight-cmixture-weights', '0', '--weight-cmixture-profiles', '1'];
+    const SUBTREE = /Subtree realignment\s+(\d+)\s*\/\s*(\d+)/;
+    const NODE = /Node realignment \(Redelings-Suchard\)\s+(\d+)\s*\/\s*(\d+)/;
+    const PROFILE = /mixProfileGibbs\s+(\d+)\s*\/\s*(\d+)/;
+    for (const cse of [
+      // tag, flags, the realign-acceptance line that must be non-zero, pre-fix divergence
+      { tag: 'as-prof', live: '', iters: '60', seed: '42', realign: SUBTREE, pre: '19 rows, first it 38, 1.42e-14' },
+      { tag: 'an-prof', live: 'node', iters: '60', seed: '42', realign: NODE, pre: '1 row, first it 60, 1.42e-14' },
+      { tag: 'as-prof-scale', live: 'scale', iters: '60', seed: '42', realign: SUBTREE, pre: '40 rows, first it 21, 6.0e-08' },
+      { tag: 'as-prof-branch', live: 'branch', iters: '60', seed: '42', realign: SUBTREE, pre: '28 rows, first it 33, 1.9e-07' },
+      { tag: 'as-prof-s1-200', live: '', iters: '200', seed: '1', realign: SUBTREE, pre: '193 rows, first it 8, 2.3e-06' },
+    ] as const) {
+      test(`realign × mixProfileGibbs [${cse.tag}] — exactly 0 (pre-fix: ${cse.pre})`, () => {
+        const r = pair(cse.tag, ['--iterations', cse.iters, '--seed', cse.seed,
+          ...ZERO_EXCEPT(cse.live), ...PROFILES_ONLY]);
+        expect(r.delta.max).toBe(0);           // EXACTLY zero — not a tolerance
+        expect(r.delta.rows).toBe(0);
+        expect(r.delta.first).toBe(-1);
+        expect(r.traceIdentical).toBe(true);   // every column, not just logL
+        expect(r.historyIdentical).toBe(true);
+        // Non-vacuity off the TS side (the native is silent on success): the realign AND the profile
+        // move must each have been ACCEPTED, else neither half of the trigger pair ever fired.
+        const realign = cse.realign.exec(r.tsErr);
+        const prof = PROFILE.exec(r.tsErr);
+        expect(realign).not.toBeNull();
+        expect(prof).not.toBeNull();
+        expect(Number(realign![1])).toBeGreaterThan(0);
+        expect(Number(prof![1])).toBeGreaterThan(0);
+      }, 600000);
+    }
   },
 );
 
@@ -200,91 +267,5 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG_C10);
     expect(d.rows).toBe(0);
     expect(fs.readFileSync(nt, 'utf-8')).toBe(fs.readFileSync(tt, 'utf-8'));
     expect(fs.readFileSync(no, 'utf-8')).toBe(fs.readFileSync(to, 'utf-8'));
-  }, 600000);
-});
-
-/**
- * ⚠ OPEN CANARY — a SECOND, INDEPENDENT C-mixture residual that the `mix.weights` seed fix does NOT
- * close.  Pinned here at its CURRENTLY MEASURED size so it cannot silently grow, and deliberately NOT
- * asserted to be zero.  It is present IDENTICALLY at the pre-fix binary, so the seed fix neither causes
- * nor worsens it.
- *
- * MEASURED SHAPE (seed 42, 60 iterations, 4-taxon protein, lg-c10):
- *   - TRIGGER is exactly `alignSubtree` (or `alignNode`) × `mixProfileGibbs`.  Each alone is exactly 0:
- *     realign with the mixture FROZEN (0 rows), `mixProfileGibbs` alone with every structural move zeroed
- *     (0 rows over 200 iterations with 5 ACCEPTED profile moves), `mixWeightGibbs` × realign (0),
- *     `mixExchGibbs` × realign (0, 60 realign accepts), `alignBranch` × profiles (0).
- *   - The first divergent iteration is 38, which a per-draw `--samples` dump identifies as an accepted
- *     SUBTREE REALIGNMENT; the per-class π had moved at iteration 16.  The realign at iteration 29 — also
- *     after that profile move — is clean, so it is a rounding-boundary crossing, not every realign.
- *   - Both tiers stay in exact LOCKSTEP: `tree_height` / `total_tree_length` / `alignment_length` /
- *     `tree_distance` / `alignment_distance` are bit-identical on EVERY row and the output history is
- *     byte-identical; only the carried `cur_ll` differs, by 1 ULP (1.42e-14 of ~76).
- *   - It is MASKED at default move weights: `branchSlide` and `reattachMtm` RECOMPUTE `cur_ll` and heal
- *     the drift, which is why the default-weights cases above are exactly 0 even at 600 iterations with
- *     accepted profile moves.  With `treeScale` or `alignBranch` instead, it AMPLIFIES through accept
- *     flips to 6.0e-08 / 1.9e-07, and to 2.3e-06 at seed 1 over 200 iterations.
- *   - `--no-cmixture-normalize` does NOT remove it, so the per-class unit-rate fold is not the seam.
- *
- * NOT YET ROOT-CAUSED.  The remaining candidates are the realign fold's `new_ll` evaluation under a
- * RESAMPLED per-class π — the profile-mixture proposal/emission seam (`block_log_exp_at`,
- * `rust/src/engine/align/kernels.rs`) and the triad / SampleMidpoint path that `alignBranch` does not
- * use.  Two false causes have already been retracted in this area; this one gets an open question rather
- * than a third guess.
- */
-(ready ? describe : describe.skip)('OPEN CANARY: realign × mixProfileGibbs 1-ULP cur_ll residual', () => {
-  let dir: string;
-  let input: string;
-  beforeAll(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-cmixopen-'));
-    input = path.join(dir, 'prot.sto');
-    fs.writeFileSync(input, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${PROT_ROWS}\n//\n`);
-  });
-
-  const ZERO_EXCEPT_ALIGN = [
-    '--weight-scale', '0', '--weight-slide', '0', '--weight-branch', '0',
-    '--weight-node', '0', '--weight-spra-pendant-mtm', '0', '--weight-align', '1',
-  ];
-
-  test('alignSubtree × mixProfileGibbs: still divergent, at its pinned size (NOT a tolerance — a record)', () => {
-    const common = ['-i', input, '-m', LG_C10, '--sample-cmixture', '--iterations', '60',
-      '--seed', '42', '--thinning', '1', ...ZERO_EXCEPT_ALIGN,
-      '--weight-cmixture-weights', '0', '--weight-cmixture-profiles', '1'];
-    const nt = path.join(dir, 'nat.trace');
-    const no = path.join(dir, 'nat.sto');
-    const tt = path.join(dir, 'ts.trace');
-    const to = path.join(dir, 'ts.sto');
-    const rn = runNative([...common, '--trace', nt, '-o', no]);
-    const rt = runTS([...common, '--trace', tt, '-o', to]);
-    expect(rn.status).toBe(0);
-    expect(rt.status).toBe(0);
-    const d = traceDelta(nt, tt);
-
-    // The residual must not GROW: no more differing rows than measured, none starting EARLIER, and the
-    // magnitude still at the 1-ULP scale rather than an accept-flip one (1.42e-14 as measured; the
-    // amplified siblings reach 1e-07..1e-06, so this bound is the thing that would catch a widening).
-    expect(d.rows).toBeLessThanOrEqual(19);
-    expect(d.first).toBeGreaterThanOrEqual(38);
-    expect(d.max).toBeLessThanOrEqual(1.5e-14);
-    // ...and it must still be OPEN.  If THESE two fail (rows 0, max 0) the canary has been CLOSED — that
-    // is good news: delete this whole describe block and move the config into the parity sweep above.
-    expect(d.rows).toBeGreaterThan(0);
-    expect(d.max).toBeGreaterThan(0);
-
-    // The invariant that makes it a `cur_ll` seam and not a chain desync: the two tiers agree on the
-    // STATE at every iteration, and on the final history byte-for-byte.
-    const cols = (f: string) =>
-      fs.readFileSync(f, 'utf-8').trim().split('\n').slice(1)
-        .map((l) => { const c = l.split('\t'); return [c[2], c[3], c[4], c[5], c[6]].join('\t'); });
-    expect(cols(nt)).toEqual(cols(tt));
-    expect(fs.readFileSync(no, 'utf-8')).toBe(fs.readFileSync(to, 'utf-8'));
-
-    // Non-vacuity off the TS side: both the realign and the profile move must have been ACCEPTED.
-    const sub = /Subtree realignment\s+(\d+)\s*\/\s*(\d+)/.exec(rt.stderr);
-    const prof = /mixProfileGibbs\s+(\d+)\s*\/\s*(\d+)/.exec(rt.stderr);
-    expect(sub).not.toBeNull();
-    expect(prof).not.toBeNull();
-    expect(Number(sub![1])).toBeGreaterThan(0);
-    expect(Number(prof![1])).toBeGreaterThan(0);
   }, 600000);
 });

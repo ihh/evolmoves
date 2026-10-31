@@ -283,6 +283,17 @@ pub fn holmes_rubin_estep(
                     }
                 }
                 for ai in 0..a {
+                    // ⛔ DELIBERATELY NOT the `ov[ai] * (sibling product from 1)` association that
+                    // [`column_eig_contribs`] uses.  THIS kernel is the AUTHORITY for the single-class
+                    // E-step: TS routes `holmesRubinEStepAuto` (`ts/wasm/holmes-rubin-wasm.ts`) into it
+                    // over WASM and only falls back to the pure-TS `holmesRubinEStep` when the module is
+                    // absent — so there is no cross-tier parity question here, and re-associating would
+                    // RE-BASELINE every `--gtr` answer on BOTH tiers at once (TS's leg moves with it,
+                    // through the wasm) for no parity gain.  The MIXTURE kernel is the opposite case:
+                    // `ts/substmodels/cmixture.ts` calls the pure-TS `holmesRubinMixtureEStep` directly,
+                    // so TS is the reference there and the association must match it exactly.
+                    // ⚠ A native-only A/B of this edit reported "178 trace rows / 5.2e-10 vs TS"; that is
+                    // the stale-wasm trap (TS reaches this function over wasm), not evidence of a defect.
                     let mut prod = ov[ai];
                     for &s in &kids {
                         if s != c {
@@ -457,6 +468,17 @@ struct BranchContrib {
 /// log-likelihood `log_z`, the normalised root posterior, and per induced branch `(Ot, It, node,
 /// scale)` in `outInto`-insertion order (the branch-accumulation order the mixture main loop sums in,
 /// which must match TS bit-for-bit).  `log_z = −∞` ⇒ empty branches (the column is skipped upstream).
+///
+/// ⛔ THREE CONSUMERS, TWO DIFFERENT AUTHORITIES — read before touching the float order here:
+///  - [`holmes_rubin_mixture_estep`] ← `engine/submodels/cmixture.rs` (`--sample-cmixture`).  TS calls
+///    the PURE-TS `holmesRubinMixtureEStep` (imported straight from `./holmes-rubin`, NOT the wasm
+///    wrapper), so **TS is the reference** and every float grouping here must match it.
+///  - [`holmes_rubin_mixdom_estep`] ← `engine/mixdom.rs` (MixDom parameter training).  TS calls the
+///    pure-TS `holmesRubinMixDomEStep`, so **TS is the reference** there too (gate §A0-MixDom-3b).
+///  - `engine_holmes_rubin_estep_gtrmix` (`engine/likelihood.rs`) ← the GTR × rate-mixture block-Gibbs.
+///    TS reaches it through `holmesRubinGtrMixtureEStepAuto` over WASM, so **Rust is the reference**
+///    and a change here RE-BASELINES that path on both tiers at once (it stays cross-tier identical
+///    only if `rust/pkg` is rebuilt in the same change — `npm run build:wasm`).
 #[allow(clippy::too_many_arguments)]
 fn column_eig_contribs(
     prep: &ClassPrep, a: usize, pi: &[f64], ind_root: usize, post: &[u32],
@@ -554,13 +576,25 @@ fn column_eig_contribs(
                 }
             }
             for ai in 0..a {
-                let mut prod = ov[ai];
+                // ⛔ THE ASSOCIATION IS LOAD-BEARING — do not fold `ov[ai]` into the accumulator.
+                // TS `columnEigContribs` (`ts/substmodels/holmes-rubin.ts:273`) builds the SIBLING
+                // product on its own, seeded at `1`, and multiplies the outside message in LAST:
+                //   `ov.map((x, a) => x * kids.filter(s => s !== c).reduce((p, s) => p * msg[s][a], 1))`
+                // i.e. `ov[a] · (1·m_{s1}·m_{s2}·…)`.  Folding `ov[a]` in first — `((ov[a]·m_{s1})·m_{s2})`
+                // — is a DIFFERENT f64 the moment a node has TWO siblings, i.e. ≥3 induced children,
+                // which `chooseRoot`'s max-degree root produces on every UNROOTED (degree-3) tree.  With
+                // ≤1 sibling the two agree exactly, since `1.0 * m == m` in IEEE.  That one-ULP grouping
+                // difference was the `alignSubtree`/`alignNode` × `mixProfileGibbs` C-mixture canary
+                // (`doc/findings/rust-port-cmixture-holmes-rubin-outside-association-2026-10-30.md`):
+                // it perturbs the per-class occupancy → the `Dirichlet(α+n)` profile draw → the carried
+                // `cur_ll`.
+                let mut sib_prod = 1.0f64;
                 for &s in &kids {
                     if s != c {
-                        prod *= msg[s as usize][ai];
+                        sib_prod *= msg[s as usize][ai];
                     }
                 }
-                oi[ai] = prod;
+                oi[ai] = ov[ai] * sib_prod;
             }
             let mut sum = 0.0;
             for ai in 0..a {

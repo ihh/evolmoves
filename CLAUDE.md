@@ -98,10 +98,11 @@ this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wa
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
-**(3)** `npx jest native-cli- --runInBand` — **68 suites / 605 tests, ~27 min** (569 → 605 with the 2026-10-28
+**(3)** `npx jest native-cli- --runInBand` — **69 suites / 656 tests, ~45 min** (569 → 605 with the 2026-10-28
 owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s → ~142 s), 5 in
 `native-cli-flag-surface` (incl. the COMPLETE-SURFACE TS-flag diff) and 2 re-baselined to parity cells in
-`native-cli-electric-monk-mixture`;
+`native-cli-electric-monk-mixture`; 605 → 609 with the four realign × `mixProfileGibbs` cells that
+replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
@@ -254,27 +255,73 @@ cannot see.
   (`rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md` was the first, one level downstream).
   Byte-neutral, MEASURED: **17/17 non-cmixture configs identical (`-o` AND full `--trace`)** vs the pre-fix
   binary, incl. GTR+Γ4 (the `gtrmix` site).
-- **⚠ A SECOND, INDEPENDENT residual is OPEN** (present IDENTICALLY pre-fix, so not caused by this).
-  Trigger is exactly **`alignSubtree`/`alignNode` × `mixProfileGibbs`** — each component alone is 0
-  (realign with the mixture frozen; `mixProfileGibbs` alone with 5 accepts; ×`mixWeightGibbs`;
-  ×`mixExchGibbs` with 60 realign accepts; `alignBranch`×profiles). It is a **carried-`cur_ll` seam, not a
-  desync**: every structural trace column is bit-identical and `-o` matches; only `cur_ll` differs by 1 ULP.
-  A per-draw `--samples` dump dates the first divergence to an accepted SUBTREE REALIGNMENT at iteration 38
-  after π moved at 16 — while the realign at 29, also post-profile, is CLEAN (a rounding-boundary crossing).
-  **MASKED at default weights** because `branchSlide`/`reattachMtm` RECOMPUTE `cur_ll`; swap in `treeScale`
-  or `alignBranch` and it amplifies to 6.0e-08 / 1.9e-07, and to 2.3e-06 at seed 1. Ruled out: the seed, the
-  unit-rate normalisation (`--no-cmixture-normalize` does not remove it), and the profile move's own
-  `cur_ll`. Remaining candidates: `block_log_exp_at` (`engine/align/kernels.rs`) and the triad /
-  `SampleMidpoint` emission that `alignBranch` does not use. **Deliberately NOT guessed further** — two false
-  causes have already been retracted here; it is pinned at its measured size by the `OPEN CANARY` block in
-  `native-cli-cmixture-class-weight-seed.test.ts`.
-- **Gates:** `ts/__tests__/native-cli-cmixture-class-weight-seed.test.ts` (6) — native `--reproducible` vs the
-  TS CLI comparing **`--trace --thinning 1` as well as `-o`**, at DEFAULT move weights, plus the TKF-DP
-  raw-convention regression guard and the open-canary pin (non-vacuity read off TS's stderr, since the native
-  prints nothing on success); + 2 cargo tests pinning the mult-first association as three distinct f64s.
+- **A SECOND, INDEPENDENT residual** (`alignSubtree`/`alignNode` × `mixProfileGibbs`) was left OPEN by this
+  fix and **CLOSED later the same day — see the next section**; neither of the two candidates named at the
+  time (`block_log_exp_at`, the triad/`SampleMidpoint` emission) was the cause.
+- **Gates:** `ts/__tests__/native-cli-cmixture-class-weight-seed.test.ts` (now **10**) — native
+  `--reproducible` vs the TS CLI comparing **`--trace --thinning 1` as well as `-o`**, at DEFAULT move
+  weights, plus the TKF-DP raw-convention regression guard and (since the close-out below) the five
+  realign × `mixProfileGibbs` cells (non-vacuity read off TS's stderr, since the native prints nothing on
+  success); + 2 cargo tests pinning the mult-first association as three distinct f64s.
   **⛔ Lesson, second instance: compare the TRACE, not just `-o`.** Every pre-existing cmixture gate compared
   `-o` (byte-identical in all 20+ configs here), and `native-cli-parity`'s N9 cell is a TWO-HOP whose both
   sides take the native loader — blind by construction.
+
+### The realign × `mixProfileGibbs` canary — the mixture Holmes-Rubin OUTSIDE pass was mis-ASSOCIATED (2026-10-30)
+Finding: `doc/findings/rust-port-cmixture-holmes-rubin-outside-association-2026-10-30.md`. The second of the
+two C-mixture 1-ULP residuals, carried for a day as an `OPEN CANARY` describe. **CLOSED: exactly `0.00e+0`
+on the canary AND on all four amplified siblings, including the 2.3e-06 one.**
+- **CAUSE: one expression, two groupings.** `rust/src/kernels/holmes_rubin.rs column_eig_contribs` built the
+  outside message into child `c` by SEEDING the accumulator with the parent's outside value —
+  `((ov[a]·m_{s1})·m_{s2})` — where TS `columnEigContribs` builds the SIBLING product on its own from `1`
+  and multiplies `ov[a]` in LAST: `ov[a]·(1·m_{s1}·m_{s2})`. f64 `*` is not associative, so the two differ
+  **as soon as a node has TWO siblings, i.e. ≥3 induced children** — and that is the COMMON case, not an
+  edge case: `chooseRoot` takes the MAX-DEGREE node and the CLI merges out the input Newick's degree-2 root,
+  so the E-step root has three induced children on every full column. With ≤1 sibling they agree exactly
+  (`1.0*m == m`), which is why a chain or a strictly-binary rooted column cannot see it.
+- **Why the trigger needed BOTH halves.** Mixture frozen ⇒ the E-step never runs. `mixProfileGibbs` alone ⇒
+  the E-step only ever sees the INPUT alignment, whose induced trees never change. A realign changes the
+  column set ⇒ changes which nodes are present ⇒ changes how many induced children the root has, feeding
+  the E-step inputs it had not seen; a later `Dirichlet(α+n)` profile draw then lands on the other side of a
+  representable boundary. It is a carried-`cur_ll` seam: every structural trace column was bit-identical and
+  `-o` byte-identical throughout.
+- **★ PLAN CORRECTION — do NOT make the same edit to the single-class `holmes_rubin_estep`**, although the
+  TS twin `holmesRubinEStep` has the identical `ov.map(… reduce(…, 1))` shape. TS **delegates** the
+  single-class E-step to this Rust kernel over WASM (`holmesRubinEStepAuto`); the pure-TS function is only
+  the module-absent fallback ⇒ **Rust is the authority there**, the association is not a parity question, and
+  re-associating would RE-BASELINE every `--gtr` answer on BOTH tiers at once (TS's leg moves with it,
+  through the wasm) for no parity gain. Left alone, with the reason inline. (A native-only A/B of that edit
+  was reported as 178 rows / 5.2e-10 — the same stale-wasm trap as the next bullet, not a defect.)
+  The MIXTURE kernel is the opposite case: `ts/substmodels/cmixture.ts` calls the pure-TS
+  `holmesRubinMixtureEStep` DIRECTLY ⇒ TS is the reference ⇒ the association must match it, and the MixDom
+  training E-step is a third consumer in the same position (bonus bullet below).
+- **★ PLAN CORRECTION — "the fix breaks `--gtr --gamma 4`" was a STALE-WASM artifact.** One isolation pass
+  measured that config going 0 → 39 rows / 4.88e-08 under the patch and concluded no single association
+  could be right for both paths. It had rebuilt only the NATIVE binary, while TS reaches
+  `engine_holmes_rubin_estep_gtrmix` over **WASM** — i.e. through the very function being changed. With
+  `npm run build:wasm` in the same change both legs move together and `--gtr --gamma 4` is native == TS
+  byte-identical again. **⛔ Lesson: a change under `rust/src/` that TS reaches over WASM cannot be A/B'd by
+  rebuilding the native binary alone.**
+- **★ BONUS, MEASURED: the MixDom PARAM-TRAINING path was also divergent and is now exactly 0.**
+  `holmes_rubin_mixdom_estep` shares the same kernel and its TS twin `holmesRubinMixDomEStep` is pure TS ⇒
+  TS is the reference there too. **`--sample-mixdom`** (built-in LG, seed 13, 120 iters) went from
+  **65 differing trace rows / first it 34 / max 2.56e-13** to **0, trace byte-identical** — a residual
+  nobody had looked for. ⚠ **`--mixdom`** (FIXED per-domain params, which never calls the E-step) is a
+  FOURTH, separate, PRE-EXISTING residual: 68 rows / 5.68e-14, and its native trace is **byte-identical
+  pre vs post** (checked against a `git worktree` build of clean HEAD), so this fix does not touch it.
+  Named, not guessed at.
+- **The gtrmix path is a deliberate RE-BASELINE** (Rust is its authority): `--gtr --gamma 4`,
+  `--gtr --invariable` and `--gtr --invariable --gamma 4` move on BOTH tiers together. `--gtr` alone,
+  `--gamma 4` alone, plain TKF92, `--sample-tkfdp` and every `--sample-cmixture` configuration are
+  byte-identical to the pre-fix binary on `-o` AND the full trace. No golden fixture covers GTR × a rate
+  mixture (`mcmc/{base-dna,gtr,gamma4,gy94-codon}`), so none needed re-freezing.
+- **⚠ A THIRD residual exists and is PRE-EXISTING, not caused by this fix:** at clean HEAD,
+  `--gtr --invariable` (17 rows, first it 41) and `--gtr --invariable --gamma 4` (9 rows, first it 32) are
+  already native-vs-TS divergent at 1.42e-14, while `--gtr` and `--gtr --gamma 4` are exactly 0. So the
+  discriminator is the INVARIANT class, not GTR or the mixture as such. After the re-baseline they are 9
+  rows / 2.84e-14 and 9 rows / 1.42e-14. **Its own ticket, its own isolation pass — deliberately not
+  guessed at here** (CLAUDE.md's `p_inv = 0` seed window under `MixtureCfg::is_trivial()` is the obvious
+  first place to look, and that is a hypothesis, not a finding).
 
 ### Owner-composition FOLLOW-UP pass — a restated constant, a term-op ORDER bug, 3 more unmirrored asserts (2026-10-29)
 Finding: `doc/findings/owner-composition-sweep-followup-2026-10-29.md`; plan `doc/plans/rust-port-ts-retirement.md`

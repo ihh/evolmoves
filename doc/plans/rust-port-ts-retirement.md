@@ -604,9 +604,11 @@ suites stay.
 
 **R9 — cells that must be REFUSED minting, by name.** Freezing a cell that is known-wrong on one side
 is the purest form of the dominant risk, so the mint must never accept: the `--sample-cmixture` ×
-align/topology `known-divergence` row if it ever reappears; the OPEN CANARY in
-`native-cli-cmixture-class-weight-seed.test.ts` (realign × `mixProfileGibbs`, a 1-ULP `cur_ll` residual
-pinned at its measured size and deliberately NOT asserted to be zero); the two SELF-gated skips
+align/topology `known-divergence` row if it ever reappears; **`--gtr --invariable` (± `--gamma 4`)**, the
+third 1-ULP native-vs-TS C-mixture-adjacent residual — found at clean HEAD on 2026-10-30, still OPEN, and
+the ONLY divergent cell left in that family (the realign × `mixProfileGibbs` OPEN CANARY was ROOT-CAUSED
+and closed to exactly 0 on 2026-10-30 — the mixture Holmes-Rubin outside-pass association — so it is no
+longer a refusal, it is an ordinary parity cell); the two SELF-gated skips
 (`ledger-dynamodb-store`, `_diag_reattach_forward_breakdown`); and every composition whose refusal
 message asserts a parity fact (those need their own live gate, per the Batch-H rule).
 

@@ -141,7 +141,17 @@ in all 17**: base, +Γ4, +I, +I+Γ4, GTR, **GTR+Γ4** (the `engine_holmes_rubin_
 partition, RASER-per-site, summed-out, sample-indel, MixFrag, Electric Monk, Electric Monk +I, sliceBranch,
 BMTR, Yule.
 
-## ⚠ SECOND, INDEPENDENT RESIDUAL — found, characterised, left OPEN (not root-caused)
+## ⚠ SECOND, INDEPENDENT RESIDUAL — characterised here, now ROOT-CAUSED AND CLOSED
+
+> **★ RESOLVED the same day.** The cause was the float ASSOCIATION of the outside pass in the mixture
+> Holmes-Rubin E-step (`rust/src/kernels/holmes_rubin.rs column_eig_contribs` folded `ov[a]` into the
+> sibling-product accumulator; TS seeds that product at `1` and multiplies `ov[a]` in last). All five
+> configurations below — including the 2.3e-06 amplified one — are now **exactly `0.00e+0`**, and the
+> `OPEN CANARY` describe block is deleted in favour of ordinary parity cells. Neither of the two
+> "remaining candidates" named below was the cause: the profile-mixture emission tables and the
+> triad/`SampleMidpoint` path were independently measured bit-identical.
+> **Write-up: `doc/findings/rust-port-cmixture-holmes-rubin-outside-association-2026-10-30.md`.**
+> The characterisation that follows is kept as the record of how it was narrowed.
 
 The seed fix does **not** close everything. A second 1-ULP residual exists and is present **identically at the
 pre-fix binary**, so the fix neither causes nor worsens it.
