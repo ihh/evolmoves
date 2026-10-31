@@ -1,6 +1,7 @@
-//! Deterministic numerics: log-space math, the det-math libm seam, deterministic matmul, execution mode, RNG, matrix exponentials, Γ helpers.
+//! Deterministic numerics: log-space math, the det-math libm seam, deterministic matmul, execution mode, RNG, matrix exponentials, Γ helpers, content hashing.
 
 pub mod math;
+pub mod sha256;
 pub mod detm;
 pub mod detgemm;
 pub mod exec_mode;
