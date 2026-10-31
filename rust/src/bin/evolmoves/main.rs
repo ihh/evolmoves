@@ -86,5 +86,7 @@ fn dispatch(cli: Cli) {
         cmd @ Cmd::CalibrateWeights { .. } => commands::calibrate_weights::run(cmd),
         cmd @ Cmd::ParseOptions { .. } => commands::parse_options::run(cmd),
         cmd @ Cmd::BuildManifest { .. } => commands::build_manifest::run(cmd),
+        cmd @ Cmd::BuildInfo { .. } => commands::build_info::run(cmd),
+        cmd @ Cmd::Golden { .. } => commands::golden::run(cmd),
     }
 }

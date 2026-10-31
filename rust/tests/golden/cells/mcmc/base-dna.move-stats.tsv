@@ -1,0 +1,9 @@
+move	accepted	proposed
+alignBranch	10	10
+alignNode	15	16
+alignSubtree	9	17
+branchSlide	5	8
+reattachMtm	14	43
+treeScale	6	6
+termOperator	0	0
+iterations	0	100

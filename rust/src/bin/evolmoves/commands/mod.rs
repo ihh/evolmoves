@@ -13,3 +13,5 @@ pub(crate) mod init;
 pub(crate) mod calibrate_weights;
 pub(crate) mod parse_options;
 pub(crate) mod build_manifest;
+pub(crate) mod golden;
+pub(crate) mod build_info;

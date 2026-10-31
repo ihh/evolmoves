@@ -32,6 +32,10 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["ts/**/*.ts"],
+  // `scripts/golden` is INCLUDED (unlike the other standalone `scripts/*.ts`, which are loose
+  // entrypoint utilities): `scripts/golden/mint.ts` is the TS-certifying half of the golden-fixture
+  // harness, so a type error there silently weakens the only moment at which a frozen engine answer
+  // can be certified against the TypeScript reference.
+  "include": ["ts/**/*.ts", "scripts/golden/**/*.ts"],
   "exclude": ["node_modules", "ts/experiments", "ts/webgpu", "ts/mcp", "ts/__tests__/mcp-server.test.ts"]
 }

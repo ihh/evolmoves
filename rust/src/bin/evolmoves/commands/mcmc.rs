@@ -17,7 +17,7 @@ pub(crate) fn run(cmd: Cmd) {
         trait_kind,
         dyn_sample_dynfield, dyn_dynfield_classes, dyn_dynfield_fields, dyn_dynfield_rho_chain, dyn_dynfield_alphaz, dyn_dynfield_arch_conc, dyn_weight_dynfield_reassign, dyn_dynfield_reassign_subsample, dyn_weight_dynfield_siteclass, dyn_dynfield_siteclass_subsample, dyn_weight_dynfield_piclass, dyn_weight_dynfield_pifield, dyn_weight_dynfield_rho, dyn_weight_dynfield_rhochain, dyn_dynfield_field_rate_bins, dyn_dynfield_field_rate_alpha, dyn_dynfield_field_rate_pinv, dyn_weight_dynfield_field_rate, dyn_dynfield_site_rate_bins, dyn_dynfield_site_rate_alpha, dyn_dynfield_site_rate_pinv, dyn_weight_dynfield_site_rate, dyn_weight_dynfield_split_merge, dyn_dynfield_split_merge_row_temper, dyn_dynfield_split_merge_target, dyn_dynfield_split_merge_select_beta,
         trace, thinning, burn_in,
-        checkpoint, resume, snapshot_interval, trajectory_hash, sample_histories, samples, auto_burn_in,
+        checkpoint, resume, snapshot_interval, trajectory_hash, move_stats, sample_histories, samples, auto_burn_in,
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
         reattach_attach, reattach_attach_beta,
         weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
@@ -2382,6 +2382,18 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if let Some(th_path) = &trajectory_hash {
         let hex = evolmoves::engine::trajectory_fnv1a(&out);
         fs::write(th_path, hex).unwrap_or_else(|e| die(format!("write {th_path}: {e}")));
+    }
+    // --move-stats: the per-move-type acceptance counters as a deterministic TSV.  On a successful run
+    // this binary prints NOTHING, so without this there is no NATIVE surface on which "did this config
+    // actually exercise the move it claims to?" can be re-measured — today every gate reads that off the
+    // TS CLI's acceptance table, a reference that disappears with TS.  `summarize_acceptance` reduces the
+    // per-move trace the engine always records (BTreeMap ⇒ sorted ⇒ order-deterministic).
+    // Default-off ⇒ byte-neutral.
+    if let Some(ms_path) = &move_stats {
+        let tsv = evolmoves::runner::render_acceptance_tsv(
+            &evolmoves::runner::summarize_acceptance(&out.trace),
+        );
+        fs::write(ms_path, tsv).unwrap_or_else(|e| die(format!("write {ms_path}: {e}")));
     }
     let final_data = out.final_history.to_history_data();
     let sto = render(&final_data, &[]);

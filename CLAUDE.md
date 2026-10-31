@@ -105,7 +105,7 @@ owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **222 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 188) + the CI det-math clippy gate
+Rust: **246 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 200) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -114,6 +114,112 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### T4.2 golden fixtures — frozen, provenanced engine answers that assert WITHOUT TypeScript (2026-10-30)
+Plan `doc/plans/rust-port-ts-retirement.md` Tranche 4 (which now carries the **full enumeration by name**
+of everything still TS-dependent — R1…R9 — so the next increment is a lookup, not a re-derivation).
+The Phase-4 prerequisite: every CLI-level correctness gate here is DIFFERENTIAL (spawns `npx tsx
+ts/cli/evolmoves.ts` and compares bytes), which is right while TS is the reference and evaporates the
+moment it is retired. A golden fixture replaces the question: not "does Rust agree with TS?"
+(unanswerable without TS) but **"is this the engine we certified?"**
+- **Where the assertion lives.** NOT jest — the host of every differential gate. Each cell is verified by
+  a `#[test]` in `rust/tests/golden_mcmc.rs` (12 tests, **0.43 s**; + 12 lib unit tests — 8 in `cli::golden` incl. the mint gate, 2 sha256 FIPS-vector, 2 provenance), spawning
+  `env!("CARGO_BIN_EXE_evolmoves")`. **PROVEN independent:** the whole tier passes 12/12 under
+  `env -i PATH=<empty dir>` — not even `sh` resolves, let alone `node`/`npx`/`tsx`/`npm` — plus a
+  structural test that no `golden_*.rs` references the TS CLI or spawns anything but the native binary
+  (⚠ that scanner's needles are assembled at runtime, because the first version failed on itself).
+- **Four verdicts, four exit paths, no overlap** (`cli::golden::Verdict`; CLI exit codes 0/2/1/3/4):
+  **OK** · **FIXTURE STALE** (the `input_digest` differs ⇒ the harness is asking a DIFFERENT question —
+  reported BEFORE the binary runs, naming the field: `seed: golden asks "42", harness supplies "7"`, and
+  never counted as a regression) · **ENGINE CHANGED** (same question, different answer; names the first
+  layer to break and, for a float, both hex forms + the **ULP distance**) · **INDEX DESYNC** (a declared
+  cell with no file, or a file no index entry declares — deleting a frozen cell must FAIL) · **GOLDEN
+  UNTRUSTED** (blank `gate_at_mint`, empty `cross_checks`, a non-Audit `exec_mode`, or frozen bytes
+  edited out from under their own recorded sha256). All five refusals are gated.
+- **★ MEASURED: the three redundant artifact layers are LOAD-BEARING, not belt-and-braces.** Against a
+  real zero-edit behaviour change (dropping `--reproducible` ⇒ the Throughput reassociated/SIMD kernels),
+  over the four cells: **trajectory-digest 4/4 differs, `trace.tsv` 2/4, `out.sto` 0/4.** So `out.sto` —
+  the artifact every existing `native-cli-*` gate compares — is BLIND on every cell, because reassociation
+  shifts `log_hr` by ~1 ULP without flipping an accept on a short chain. Layers are checked
+  digest → trace → `out.sto` and the FIRST to break is reported. The control test fails if it ever goes
+  vacuous (the real risk — [[o0d3-rust-direct-db-reproof]] measured configs where `--fast` and
+  `--reproducible` give identical trajectories) **and** if `out.sto` ever starts discriminating.
+- **★ PLAN CORRECTION — `wall_clock_ms` is NOT nondeterministic.** The design expected it to be a timing
+  read and to make the tier flaky. The native trace writer emits literal `0` for `tree_distance` /
+  `alignment_distance` / `wall_clock_ms`, and the TS CLI's trace is byte-identical on all four cells, so
+  **all eight columns are frozen and `ts_comparable`**. The per-column policy is still recorded as DATA
+  (`native-cli-tkfdp` declares two columns non-comparable in a buried prose comment), so a future
+  genuinely non-comparable column can say so in the fixture.
+- **Freezing a WRONG value is the dominant risk** (a golden has zero statistical power about correctness;
+  a wrong certification makes the bug immortal and PROTECTS it). Six mechanical defences:
+  **(1)** `minted.gate_at_mint` is mandatory and must name the live differential jest test that was green
+  — the freeze is a TRANSCRIPTION of existing evidence. **(2)** `scripts/golden/mint.ts` asserts native ==
+  TS byte-for-byte at the cell's exact argv AND at the gate's own argv — and then `evolmoves golden mint`
+  **re-reads the TS bytes in Rust** and refuses unless they equal the native bytes it is about to freeze,
+  so the certification is a CHECKED FACT, not a flag the TS driver can assert into existence.
+  **(3)** `cross_checks[]` must be non-empty, with `ts-only` cells tagged `trust: "single-oracle"` in the
+  index and COUNTED every run (today 4/4 — the honest statement of how much rests on one implementation).
+  **(4)** Audit only. **(5)** `--reason`-mandatory regen, append-only `history[]` (prior artifact digests +
+  prior build block), and `minted.oracle` flips to `rust-regen` so decayed cells stay queryable.
+  **(6)** The tamper gate. ⛔ **Frozen fixtures are ADDITIVE until TS is retired: a golden disagreeing with
+  a GREEN TS gate is INFORMATION — report it, never `golden regen` it away.**
+- **New CLI surface** (all additive; absent ⇒ byte-neutral): **`evolmoves golden {verify,mint,regen}`** ·
+  **`evolmoves build-info`** (the provenance block as JSON — `--version` prints only `evolmoves 0.1.0`,
+  which cannot interpret a frozen f64) · **`evolmoves mcmc --move-stats <file>`** (per-move-type
+  `accepted/proposed` TSV from `runner::summarize_acceptance`). ★ `--move-stats` exists because the native
+  binary **prints NOTHING on a successful run** — which two gate headers already call out as a blindness
+  source, since they read non-vacuity off the TS acceptance table, a reference that disappears with TS.
+  It makes **non-vacuity RE-MEASURED on every verify** rather than remembered: a frozen golden that
+  exercises nothing passes forever (this repo has been bitten twice — BMTR at weight 1, MutSel ×
+  reattachMtm at default weights), so a cell that stops proposing its subject is a FAILING cell.
+  **Independently cross-checked at mint:** all **24** counter pairs over the four cells agree exactly
+  with the TS CLI's own acceptance table (e.g. base-dna native `alignSubtree=9/17 alignBranch=10/10
+  alignNode=15/16 reattachMtm=14/43 treeScale=6/6 branchSlide=5/8` vs TS's `9 / 17`, `10 / 10`,
+  `15 / 16`, `14 / 43`, `6 / 6`, `5 / 8`; the lumped `termOperator` matches the summed term-op rows —
+  gtr `2/9` = exch `0/5` + freq `2/4`, gamma4 `3/3` = alphaSlide, gy94 `0/1` = omegaSlide).
+- **Provenance** (`rust/build.rs` → `cli::build_info::BuildInfo`; no `build.rs` existed before): full
+  `rustc -vV` incl. LLVM version, target triple, enabled `target_feature` set with **`fma` called out**
+  (detgemm's target-independence rests on not emitting one — measured here: `fxsr,sse,sse2`, `fma: false`,
+  empty RUSTFLAGS, i.e. the generic baseline), the release-profile knobs incl. `debug_assertions` (Batch C
+  ⑨ showed that one is load-bearing), the cargo features, the exec mode, and `name@version` for the four
+  deps that can move a float — read from the committed `Cargo.lock` (`libm@0.2.16`, `wide@0.7.33`,
+  `nalgebra@0.33.3`, `serde_json@1.0.150[float_roundtrip,preserve_order]`). ⚠ **DIAGNOSTIC, deliberately
+  EXCLUDED from the pass/fail comparison**: no sensitivity of the Audit-tier floats to any of these fields
+  has been demonstrated, and comparing them would turn the tier red on every rustc bump — whose natural
+  response is a mass regen, i.e. exactly the rubber stamp the freeze exists to prevent. On a mismatch the
+  harness prints both blocks and names the differing fields as *candidate* causes, with that caveat in the
+  message. A `profile_block_matches_manifest` test pins the three fields cargo does not expose.
+- **`rust/src/numerics/sha256.rs`** — a dependency-free, `unsafe`-free SHA-256 (FIPS vectors + a
+  chunking-invariance test), so a cell's `input_digest` is a real content hash and agrees with the Node
+  side's `crypto.createHash('sha256')` by specification. Adding `sha2` would have put a dependency in the
+  wasm build for a test-tier concern; an independent implementation AGREEING with Node is itself a
+  cross-check, and the first `verify` after a mint re-computes every digest Node wrote.
+- **The first tranche: four cells**, 4-taxon, `--reproducible`, inputs COPIED into the golden tree
+  (content-addressed under `inputs/<sha-prefix>/` — a golden pointing at `ts/__tests__/__data__/` silently
+  changes question if that file is edited, and that directory is the one Phase 4 deletes):
+  `mcmc/base-dna` · `mcmc/gtr` (folded generator + block-Gibbs) · `mcmc/gamma4` (the blocky rate-mixture
+  path) · `mcmc/gy94-codon` (a factor-override owner at A=61 with the realigning topology mover live — the
+  exact shape `0da62b26` fixed). All four at DEFAULT move weights with the realign + topology movers
+  firing and accepting; 0.05–0.18 s each.
+- **★ PLAN CORRECTION — the gate anchors.** The design named
+  `native-cli-default-weights-parity.test.ts` as the green gate for all four and
+  `native-cli-resume-gtr.test.ts` as the fixture source. Measured: `default-weights-parity` is an OWNER
+  sweep with **no base/`--gtr`/`--gamma` rows at all**; the live TS-differential gate at those exact
+  flags is **`native-cli-resume-cross-tier.test.ts`** (Batch G, leg 1 native-straight == TS-straight) on
+  its 4-taxon 10-column DNA fixture, so three cells are anchored there and only `gy94-codon` to
+  `default-weights-parity`. The mint also re-runs each gate's OWN argv and asserts equality, so the cell
+  is tied to existing green evidence and not only to the argv invented for the freeze.
+- **★ PLAN CORRECTION — `topology-changed` is not freezable today.** The design specified per-move-type
+  `proposed / accepted / topology-changed` counters. `MoveChainOut` exposes `per_iter_move_type` +
+  `per_iter_accepted` only; a topology-change counter would be an ENGINE edit, which a freeze increment
+  must not make (the engine has to stay byte-neutral). So the frozen counters are proposed/accepted, a
+  topology mover's ACCEPTS are the live non-vacuity assertion, and the RF/topo-Δ evidence stays with the
+  TS gate, recorded as text in `minted.non_vacuity_at_mint`.
+- **★ The trajectory digest is `certified_by: "native-self"`, not TS-certified** — the TS CLI has no
+  `--trajectory-hash` (or `--move-stats`) counterpart, so the mint CANNOT and does not claim TS witnessed
+  those layers; their cross-tier anchor is `native-cli-trajectory-hash.test.ts` (native == wasm per move),
+  whose five cases do not yet include these argv (named as R6 in the plan). Recorded per layer in the
+  fixture rather than implied.
 
 ### The C-mixture native-CLI canary — the `mix.weights` SEED was the raw file weight (2026-10-30)
 Finding: `doc/findings/rust-port-cmixture-class-weight-seed-1ulp-2026-10-30.md`. A DEFAULT
@@ -663,7 +769,7 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   (+ every subcommand's `--help`/error output identical). `commands/mcmc.rs` is still one ~1.65k-line fn.
 
 ### Rust-port native-CLI closeout (CO-1..CO-9) — the native binary is a REAL, bit-identical CLI (2026-10-21)
-- A working native binary `rust/src/bin/evolmoves/main.rs` (clap, 13 subcommands; build with **`cargo build --release
+- A working native binary `rust/src/bin/evolmoves/main.rs` (clap, 15 subcommands; build with **`cargo build --release
   --features cli`** — the `[[bin]]` has `required-features=['cli']`, so a plain `cargo build --release` is
   lib-only and leaves the binary stale/absent, [[native-binary-build-features-cli]]) runs `evolmoves mcmc`
   BYTE-IDENTICALLY to the TS CLI, gated by 66 `native-cli-*.test.ts` suite files. Closeout increments this session:
@@ -3401,7 +3507,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 13 subcommands; `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by 66 `native-cli-*.test.ts` suite files: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  The `mcmc` FLAG SURFACE covers every TS `mcmc` flag (re-audited 2026-10-29 — the earlier claim was stale by SIX flags): `-q/--quiet`, TS's boolean `--gpu` and `--strict-input` are implemented, and the unported multi-chain/multi-family/front-door/output flags (`--families`, `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`, `--max-seconds`, `--ledger-tier`, `--manifest`, `--diagnostics-json`, `--trace-dashboard`) are refused BY NAME rather than aborting as clap's "unexpected argument" (exit 2).  `-m` is OPTIONAL, like TS's: omitted ⇒ the modelless path with the alphabet auto-detected from the input residues (it used to default to `jc69`, a silent wrong answer for every copied TS command line with no `-m`).  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
+| **Native-Rust CLI** | **SHIPPED — bit-identical to the TS CLI, Phase-1 closeout in progress** | `rust/src/bin/evolmoves/main.rs` (a clap CLI, 15 subcommands — the 13 TS-facing ones plus the test-tier-independence pair `build-info` (toolchain provenance as JSON) and `golden {verify,mint,regen}` (the frozen-fixture harness, T4.2); `[[bin]] evolmoves` needs `cargo build --release --features cli`) drives the Rust engine natively.  `evolmoves mcmc` runs a chain BYTE-IDENTICALLY to `ts/cli/evolmoves.ts mcmc` (gated by 66 `native-cli-*.test.ts` suite files: engine-bit-identity capstone, single-chain + the folded/mixture/owner sampled-param families, resume [11 families], `--replica` MC³ [base + folded sub/indel + +Γ/+I], tuning/adapt/rate4site/summed-out flags, import/launch/manifest + the analytics subcommands).  The remaining closeout tail (owner/Mode-2 resume + replica rungs, CAT-topology move, periodic snapshot, TS-exact manifestDigest) is deferred-by-name.  The `mcmc` FLAG SURFACE covers every TS `mcmc` flag (re-audited 2026-10-29 — the earlier claim was stale by SIX flags): `-q/--quiet`, TS's boolean `--gpu` and `--strict-input` are implemented, and the unported multi-chain/multi-family/front-door/output flags (`--families`, `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`, `--max-seconds`, `--ledger-tier`, `--manifest`, `--diagnostics-json`, `--trace-dashboard`) are refused BY NAME rather than aborting as clap's "unexpected argument" (exit 2).  `-m` is OPTIONAL, like TS's: omitted ⇒ the modelless path with the alphabet auto-detected from the input residues (it used to default to `jc69`, a silent wrong answer for every copied TS command line with no `-m`).  TS remains the definitive reference.  **Phase-2 perf is now landing: the binary runs FAST (ExecMode::Throughput) BY DEFAULT (INC-O2a–d: reattach edge-peel reuse 2.18×, `--fast` up-down SIMD); `--reproducible`/`--ledger` is the always-tested, bit-identical native⇔wasm Audit opt-in (the byte-identity claim above holds under `--reproducible`).** |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 

@@ -58,6 +58,25 @@ pub struct AcceptanceSummary {
     pub term_operator: [u32; 2],
 }
 
+/// Render an [`AcceptanceSummary`] as a deterministic TSV: a `move\taccepted\tproposed` header, one row
+/// per builtin that fired (BTreeMap order ⇒ alphabetical ⇒ no ordering nondeterminism), then the lumped
+/// `termOperator` row and an `iterations` total.
+///
+/// This is the `evolmoves mcmc --move-stats` artifact.  It exists because the native binary prints
+/// NOTHING on a successful run, so "did this configuration actually exercise the move it claims to?" has
+/// no machine-readable NATIVE answer — every gate reads it off the TypeScript CLI's acceptance table, a
+/// reference that disappears when TS is retired.  Consumed by the golden-fixture harness
+/// (`crate::cli::golden`), which RE-MEASURES it on every verify rather than trusting a frozen copy.
+pub fn render_acceptance_tsv(s: &AcceptanceSummary) -> String {
+    let mut out = String::from("move\taccepted\tproposed\n");
+    for (name, [acc, prop]) in &s.builtin {
+        out.push_str(&format!("{name}\t{acc}\t{prop}\n"));
+    }
+    out.push_str(&format!("termOperator\t{}\t{}\n", s.term_operator[0], s.term_operator[1]));
+    out.push_str(&format!("iterations\t0\t{}\n", s.iterations));
+    out
+}
+
 /// Reduce the per-move trace → acceptance counts (increment 1). `proposed` counts every record with
 /// that move-code (TS `proposed++` fires for every selected move, incl. structural/length-cap rejects);
 /// `accepted` counts those with `accepted == true`.

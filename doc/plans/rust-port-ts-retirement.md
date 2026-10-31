@@ -443,9 +443,222 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
 - **T3.4 `--auto` / `--chains` / `--asdsf`:** multi-chain ASDSF hands-free convergence — entirely unported.
 
 ## Tranche 4 — test-tier independence (the Phase-4 prerequisite)
-- **T4.1 Rust-native stat tier (#47):** an SBC/DB/flux harness owned by Rust, independent of TS as oracle.
-- **T4.2 Rust standalone corpus (#148):** today all cargo + native-cli gates use TS as the reference
-  (fixtures / spawn `tsx`). Golden-freeze the differential gates so Rust validates without TS present.
+
+- **T4.1 Rust-native stat tier (#47):** an SBC/DB/flux harness owned by Rust, independent of TS as
+  oracle. **SCOPED AS AN INSTRUMENT, NOT AS EVIDENCE** — the project rule is binding here: detailed
+  balance is settled by PROOF; statistics refute or hint but never prove
+  ([[reason-dont-experiment-for-db]]). Four jobs, one of them unique:
+  1. Catch post-retirement implementation drift in a move whose proof is already written. After TS is
+     gone there is no second implementation to differ from; a frozen golden detects ANY change but
+     cannot tell a bug-fix from a bug-introduction. **Goldens see change without meaning; statistics
+     see meaning without precision** — they are complements, not alternatives.
+  2. ★ **Guard the tiers where exactness is deliberately abandoned — its unique job.** The binary's
+     DEFAULT is Throughput (reassociated/SIMD) and the GPU-f32 tier is explicitly non-bit-identical, so
+     goldens cannot apply there BY CONSTRUCTION. The only available instrument is statistical: the
+     `--sample-histories` flux re-proof (the O0d-3 shape, already shipped) and a GPU-f32 flux re-proof.
+     ⚠ With the measured caveat that the re-proof **can be vacuous** — `--fast` and `--reproducible`
+     produced identical trajectories on the configs tried ([[o0d3-rust-direct-db-reproof]]), so the
+     harness must assert an accept actually flipped before claiming the re-proof ran. **This increment
+     measured the same phenomenon from the other side: on all four frozen cells `--fast` vs
+     `--reproducible` is `out.sto`-identical (0/4) while the trajectory digest differs (4/4)** — i.e.
+     the two tiers differ in `log_hr` bits without flipping an accept, which is exactly why a
+     state-only flux re-proof can come out vacuous.
+  3. Smoke-alarm the compositions nobody wrote a proof for — the owner × move × tree-prior
+     cross-product vastly exceeds the set with closed-form DB arguments, and flux/SBC is the only
+     instrument that scales there.
+  4. Supply the non-vacuity evidence the goldens consume (counters, acceptance rates, exploration).
+     **PARTLY DISCHARGED by T4.2 increment 1:** `evolmoves mcmc --move-stats <file>` makes the
+     per-move-type counters a machine-readable NATIVE output, so non-vacuity is re-measured rather than
+     remembered. Before it, every gate read non-vacuity off the TS acceptance table — a reference that
+     disappears with TS, and two existing gate headers call that out as a blindness source.
+  **MUST NOT be claimed from it:** that a green flux/SBC run ESTABLISHES detailed balance,
+  reversibility or correctness (it establishes only that this run did not refute them); or that
+  golden-green + stat-green together equal a proof. The proof is the LaTeX argument, and the
+  residual-elimination history (Classes A–F, every ~1e-14 turning out to be a real structural omission)
+  is the standing reminder that a passing statistical gate coexisted with each of those bugs.
+
+- **T4.2 Rust standalone corpus (#148) — GOLDEN FIXTURES. Increment 1 SHIPPED 2026-10-30.**
+
+### T4.2 increment 1 — SHIPPED: the harness + the first four `mcmc` cells
+`rust/src/cli/golden.rs` (the harness), `rust/src/cli/build_info.rs` + `rust/build.rs` (provenance),
+`rust/src/numerics/sha256.rs` (dependency-free content hashing), `evolmoves golden {verify,mint,regen}`
++ `evolmoves build-info` + `evolmoves mcmc --move-stats`, `scripts/golden/mint.ts` (the TS-certified
+mint), `rust/tests/golden/` (INDEX.json + 4 cells + copied inputs), `rust/tests/golden_mcmc.rs`
+(12 integration tests + 12 lib unit tests, incl. the mint gate). Detail in `CLAUDE.md`
+"T4.2 golden fixtures".
+
+What a frozen cell is: a declarative QUESTION in `INDEX.json` (token-form argv + content-addressed
+inputs) plus an ANSWER cell carrying four artifact layers, per-iteration hex-f64 scalars, re-measured
+non-vacuity requirements, and a provenance block. Four distinct verdicts — **OK / FIXTURE STALE
+(the question changed) / ENGINE CHANGED (the answer changed) / INDEX DESYNC / GOLDEN UNTRUSTED** — with
+distinct CLI exit codes 0/2/1/3/4, so a stale fixture can never be tallied as a regression.
+
+**Measured facts the next increment should NOT re-derive:**
+- **Layer sensitivity to a real behaviour change** (drop `--reproducible` ⇒ Throughput kernels), over
+  the four cells: trajectory-digest **4/4**, `trace.tsv` 2/4, `out.sto` **0/4**. So the artifact every
+  existing `native-cli-*` gate compares is BLIND to an execution-mode change on every cell of this
+  tranche; the trajectory digest is load-bearing, not a cheap extra. Pinned by
+  `golden_fails_as_engine_changed_when_the_execution_mode_changes`, which fails if the control ever
+  goes vacuous AND if `out.sto` ever starts discriminating.
+- **Cost:** 0.05–0.18 s per cell; the whole tranche verifies in 0.43 s (12 integration tests). Goldens belong
+  in the fast cargo tier; only genuinely expensive cells (`--sample-tkfdp` is ~1 s/iteration at C=10 on
+  this fixture and 15–60 s/iteration on the heavier ones) need an `#[ignore]`d tranche.
+- **Trace columns are fully deterministic on BOTH tiers.** `tree_distance` / `alignment_distance` /
+  `wall_clock_ms` are emitted as literal `0` by the native writer, and the TS CLI's trace is
+  byte-identical to it on all four cells — so all eight columns are frozen and `ts_comparable`. (The
+  design predicted `wall_clock_ms` would be a timing read and make the tier flaky. It is not.) The
+  per-column policy is recorded as DATA anyway, so a future genuinely non-comparable column says so in
+  the fixture rather than in a prose comment the way `native-cli-tkfdp` does.
+- **Scope of TS dependence, measured, two axes** (`grep -lE "'tsx'" ts/__tests__/native-cli-*.test.ts`):
+  of 69 `native-cli-*` suites, **48 have TS as their ORACLE** (spawn `npx tsx ts/cli/evolmoves.ts` and
+  compare bytes) and **21 are Rust-oracle only** (two-hop native-vs-`engine_run_mcmc_native`, or
+  zero-hop native-straight-vs-native-resume). ⇒ The 48 must be FROZEN or have their question
+  re-expressed; the 21 must be **REHOMED to cargo, never frozen** — freezing a Rust-vs-Rust comparison
+  adds nothing, it is already TS-free in substance and only the HOST is TS.
+- `engine-logsub-parity.test.ts` is **212 describes / 260 `it`s** (not 1,012 — 1,012 is the ASSERTION
+  count the backstop reports). Section tag census: P2 ×122, §29 ×25, §N7 ×21 (+13 `§N7-Mode2-*`),
+  §27 ×4, §A0 ×3, §18.1 ×3, §X5a ×2, §X2 ×2, §BMTR ×2, §87 ×2, and one each of §X1/§X3/§X4a/§X4b/§X5b/
+  §88/§89A/§89B/§89C/§90A/§90D/C2a/§I1-runner-R6.
+
+### Remaining — ENUMERATED BY NAME. Nothing here is "and the rest".
+
+**R1 — the 48 TS-ORACLE `native-cli-*` suites.** None is yet fully frozen; two are partially anchored
+(`native-cli-resume-cross-tier` leg 1 for three cells, `native-cli-default-weights-parity`'s
+`--sample-gy-omega` row for one). By tranche:
+- *R1a cheap folded/owner `mcmc` cells (freeze directly):* the rest of `default-weights-parity`,
+  `cmixture-moves`, `cmixture-class-weight-seed`, `mutsel-topology`, `raser-topology`, `raser-persite`,
+  `raser-bmtr`, `cat-profile-informed`, `summed-out`, `electric-monk-mixture`, `indel-kappa-max`,
+  `modelless-alphabet`, `model-frontdoor`, `suppress-degree2`, `multifurcation`, `owner-caps`,
+  `combination-matrix`, `final-target`, `profile-mixture-siblings`, `faithfulness-nits`,
+  `flag-surface` + `latent-state-refusals` (STDERR-MESSAGE pins, not byte artifacts — needs a
+  `stderr` artifact layer), and `tkfdp` (⚠ `#[ignore]` tranche: ~1 s/iteration at C=10 here, 15–60 s on
+  the heavier fixtures).
+- *R1b Mode-2 / dated:* `mode2-dated-parity`, `dated-bl-derive`, `timevalid-slide`, `constraint`,
+  `calibrate-correction`.
+- *R1c runner / stopping / tuning:* `adapt-weights`, `auto-burn-in`, `auto-imply`, `target-ess`,
+  `tuning-flags`, `move-weights`, `weights-file`, `samples`, `trajectory-hash`.
+- *R1d multi-chain:* `replica`, `replica-folded` (cold rung only). `--rung-concurrency > 1`,
+  `--families`, `--chains`, `--asdsf` are UNPORTED ⇒ **nothing to freeze** (see R7).
+- *R1e non-`mcmc` subcommands — the easiest tranche, mostly deterministic text; do it early for volume:*
+  `init`, `launch`, `import-manifest`, `import-sidecars`, `build-manifest`, `validate-composition`,
+  `options-spec`, `model-finder`, `score-msa`, `consensus-tree`, `consensus-alignment`,
+  `posterior-predictive`, `rate4site`, `calibrate-weights`, `treeless-bionj`, `resume-cross-tier`.
+
+**R2 — `engine-logsub-parity.test.ts`, the largest and hardest.** NOT a CLI freeze: these are per-case
+SCALAR assertions (maxHRΔ, logSub/logIndel/logHR, final params/BL/MSA bit-identity) against TS library
+functions. Freeze shape = per-case hex-f64 scalars + final-state digests, verified by a NEW
+`rust/tests/golden_engine.rs` driving the engine IN-PROCESS (no CLI). **Must be sub-tranched by
+section — a single 212-describe freeze commit is unreviewable.** Sections by name: **P2** (122 — the
+core move family: alignBranch/alignNode/alignSubtree, pruneGraft, reattachMtm incl. D3 likelihood-attach
+and D5.1–D5.3, nni/nniAlign, +I/+Γ, GTR block-Gibbs, mixture × align/topology, BMTR); **§18.1** GY94;
+**§27**; **§29** (25, Mode-2 Inc 2–19); **§N7** (21) + the 13 **§N7-Mode2-{Yule,crBD,FBD,BDSKY,BDSIR,
+PhyDyn,SEIR,EpiInf,growth-exp,growth-logistic,BDMM,MASCO,derive}**; **§A0** (MixDom, MixFrag fixed +
+sampled, SiteNu); **§A2** (CAT alignBranch/-NS, MixDom-NS, Ancestral-OnHP, branch-site); **§A5**
+(trait-CTMC a–d); **§A7**; **§X1–§X5b**; **§87, §88, §89A/B/C, §90A/D**; **C2a**; **§I1-runner-R1–R8**;
+**§BMTR**.
+
+**R3 — the 19 TS-library ↔ wasm kernel parity suites**, each verified present: `column-memo`,
+`detgemm-fingerprint-parity`, `engine-io-parity`, `expm-pade-parity`, `felsenstein-paired-wasm-parity`,
+`felsenstein-updown-rust-parity`, `felsenstein-order-invariance`, `holmes-rubin-wasm-parity`,
+`dynfield-history-wasm-parity`, `gtr-pooled`, `smide-local-envelope-parity`,
+`smide-probspace-enveloped`, `wasm-felsenstein-dedup-parity`, `engine-history-roundtrip`,
+`engine-simulator-parity`, `rust-newick-parity`, `rust-decimal-year-parity`,
+`rust-stockholm-annotations-parity`, `gap-prob-rust-parity`. Plus the `_diag_*` probes:
+`_diag_wasm_getlogf_parity`, `_diag_wasm_degenerate_parity`, `_diag_evolved_component_ulp`,
+`_diag_pswm_isolation`, `_diag_fbd_sa_engine_peel`, and `_diag_reattach_forward_breakdown` — the last is
+SELF-gated on an `engine_reattach_forward_probe` wasm export **that has never existed** and should be
+**DELETED, not frozen**. (The other seven `_diag_*` files are TS-internal diagnostics with no Rust
+counterpart and are out of scope for the freeze.)
+
+**R4 — upgrade the 33 pre-existing UNPROVENANCED cargo fixtures** in `rust/tests/fixtures/` (consumed
+by `felsenstein_parity.rs`, `smide_parity.rs`, `tkf92_parity.rs`, `fsa_parity.rs`,
+`felsenstein_h_abcdefg_repro.rs`): tolerance `1e-9` → hex-exact, add the provenance / `minted` /
+`question` blocks, fold into `INDEX.json`. Also `rust/src/testdata/i5_{sequence,iupac}_fixture.json`
+and `rust/tests/data/o3c-prefill/`. These are the cells most at risk of R-A (freezing a wrong value):
+they were generated by a TS dump with no recorded gate and no recorded toolchain.
+
+**R5 — harness REHOMING, not freezing (both sides are already Rust).** The 21 Rust-oracle `native-cli-*`
+suites listed above — `parity`, `trajectory-hash`, `loadmodel`, `move-weights`, `ordered-edges`, the
+10-file resume family (`resume`, `-cat`, `-gtr`, `-gy94`, `-indel`, `-mixdom`, `-mixture`, `-mode2`,
+`-percolumn`, `-scalar`), `build-manifest`, `options-spec`, `branch-site-moving`,
+`cmixture-class-weight-seed`'s TKF-DP guard, `combination-matrix`'s non-TS assertions. Their ORACLE is
+Rust; only the HOST is jest. Port the driver to cargo (`rust/tests/`), do not mint goldens for them.
+
+**R6 — the trajectory-digest layer's cross-tier anchor.** The four frozen cells' digests are
+`certified_by: "native-self"` because the TS CLI has no `--trajectory-hash` counterpart; the
+native == wasm anchor is `native-cli-trajectory-hash.test.ts`, whose five cases do **not** include these
+argv. Extend it (or its successor) to cover the frozen cells, so each digest has a second witness. Until
+then the honest statement is in the fixture: that layer is native-only.
+
+**R7 — nothing to freeze (unported ⇒ no answer to certify).** `--rung-concurrency > 1`, `--families`,
+`--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories` (refused by
+name natively); `--sample-dynfield` (OMITTED BY DIRECTIVE, not a gap); the periodic
+`--snapshot-interval` write; the TS-exact `manifestDigest`; the CAT-topology (`tkfdpTopology`) move; the
+CAT data-informed profile move (#146).
+
+**R8 — the TS-only tiers that are NOT part of this freeze and must not be silently dropped.** The
+`_stat_*` / `_ultrastat_*` DB/SBC/flux suites (T4.1's subject, not T4.2's), `cli-*.test.ts`,
+`web/src/__tests__/*`, the WebGPU parity harness (`npm run test:webgpu`), and the three env-dependent
+suites (`benchmarks`, `ledger-sqlite-store`, `mcp-server`). The web UI stays TS by directive, so its
+suites stay.
+
+**R9 — cells that must be REFUSED minting, by name.** Freezing a cell that is known-wrong on one side
+is the purest form of the dominant risk, so the mint must never accept: the `--sample-cmixture` ×
+align/topology `known-divergence` row if it ever reappears; the OPEN CANARY in
+`native-cli-cmixture-class-weight-seed.test.ts` (realign × `mixProfileGibbs`, a 1-ULP `cur_ll` residual
+pinned at its measured size and deliberately NOT asserted to be zero); the two SELF-gated skips
+(`ledger-dynamodb-store`, `_diag_reattach_forward_breakdown`); and every composition whose refusal
+message asserts a parity fact (those need their own live gate, per the Batch-H rule).
+
+### Risks, and the mechanical defences actually in place
+**R-A (dominant): freezing a wrong value canonises a bug — permanently and invisibly.** A golden has
+zero statistical power about correctness; if the certification was wrong the freeze makes the bug
+immortal and PROTECTS it. Six interlocking defences, every one mechanical rather than procedural:
+1. **Freeze-only-green.** `minted.gate_at_mint` must name a live differential jest test that was
+   passing; `golden mint` refuses without it. The freeze is a TRANSCRIPTION of green evidence.
+2. **Mint-time equality, re-checked in Rust.** `scripts/golden/mint.ts` runs both tiers and asserts
+   byte equality — and then `evolmoves golden mint` **re-reads the TS bytes and refuses unless they
+   equal the native bytes it is about to freeze**. The certification is a checked fact, not a claim the
+   TS driver can assert into existence by passing a flag.
+3. **Non-empty `cross_checks[]`, enforced at load**, with `ts-only` cells tagged `trust:
+   "single-oracle"` in the index so the weakest are a countable list. *Today all four cells are
+   single-oracle; the cargo tier prints the count every run.* Cells with a genuinely independent oracle
+   should use it — this repo has unusually many: the FBD→crBD→Yule reduction bit-check, FBD `E`/`q` vs
+   an independent ODE integration, Padé-13 `expm` vs the analytic 2-state telegraph, the degree-2
+   `computeLogSub` vs a hand-assembled d-separation factorisation, BMTR `N=1` reducing to
+   `reattachMTM`, GTR-mixture pooled stats reducing to single-class, the K=1/G=1/ω0=1 plugin
+   reductions, and the flat-left-fold `log_prior` vs TS `sumPrior`.
+4. **Refuse R9's known-divergence and skipped cells.**
+5. **Audit only.** `build.exec_mode != "Audit"` is refused at load; `golden` forces the Audit tier.
+6. **Append-only `history[]` + `--reason`-mandatory regen**, which flips `minted.oracle` to
+   `rust-regen`. Plus a tamper gate: editing frozen bytes out from under the cell's recorded sha256 is
+   GOLDEN UNTRUSTED, so a hand-tweaked artifact cannot pass as a mint.
+
+**R-B: the freeze degenerates into "regen until green".** Controls are workflow-shaped because the risk
+is: regen is a separate binary subcommand (never a test flag, never an env var — repo rule), requires
+`--reason`, records the prior bytes' sha + the prior build block, and flips `oracle` so decayed cells
+stay queryable. Text goldens make the diff size itself the alarm. **Honest admission: nothing can
+PREVENT a determined regen; what this guarantees is that it leaves a record.** A CI rule flagging a PR
+that regenerates more than a threshold of cells without a `GOLDEN-REBASELINE:` commit line is NOT yet
+implemented — named here.
+
+**R-C: stale conflated with regressed.** Addressed structurally: staleness is checked from the spec +
+the inputs on disk BEFORE the binary is run, so a changed question cannot reach the comparison; the
+report NAMES the field (`seed: golden asks "42", harness supplies "7"`) rather than dumping two command
+lines; and the verdict variants/exit codes are disjoint.
+
+**R-D: provenance comparison turning the tier red on a toolchain bump.** The provenance block is
+DIAGNOSTIC and excluded from pass/fail on purpose — including it would make every rustc bump red, whose
+natural response is a mass regen, i.e. exactly R-B. No sensitivity of the Audit-tier floats to any
+provenance field has been DEMONSTRATED, and the design argues against it (`detgemm` fixes the IEEE op
+order with no `reduce_add`/FMA; `detm` fixes the libm). On a byte mismatch the harness prints both
+blocks and names the differing fields as CANDIDATE causes, with that caveat in the message. `libm` is
+the one genuinely plausible axis and is recorded with the other three float-relevant deps.
+
+**R-E: the freeze is mistaken for a replacement.** Frozen fixtures are **ADDITIVE until TS is actually
+retired**: both a golden and its live differential twin must pass. ⛔ **A frozen value disagreeing with
+a green TS gate is INFORMATION — report it, never `golden regen` it away.** Stated in the harness docs,
+in `golden_mcmc.rs`, and in the failure message itself.
 
 ## Phase 4 — retire TS
 - **T4.3 `--descriptor`/options-spec source-of-truth TS→Rust (#165):** reverse the codegen (Rust owns

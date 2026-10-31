@@ -1,0 +1,306 @@
+{
+  "schema": 1,
+  "id": "mcmc/gtr",
+  "question": {
+    "argv": [
+      "mcmc",
+      "--input",
+      "{{in:dna}}",
+      "--alphabet",
+      "dna",
+      "--seed",
+      "42",
+      "--iterations",
+      "100",
+      "--thinning",
+      "1",
+      "--gtr",
+      "--weight-gtr-exch",
+      "1",
+      "-o",
+      "{{out}}",
+      "--trace",
+      "{{trace}}",
+      "--trajectory-hash",
+      "{{hash}}",
+      "--move-stats",
+      "{{stats}}"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "dna",
+        "file": "inputs/bd1882e6b0b1e11b/dna.sto",
+        "sha256": "bd1882e6b0b1e11b772a722bcb85c78042aa20dc1363482ab048042d2f0dd538"
+      }
+    ],
+    "input_digest": "622f37f931032e9efa0b11cc76df7bfc727dc618cf50eccf457384fed8f1edea"
+  },
+  "artifacts": [
+    {
+      "layer": "trajectory-digest",
+      "file": null,
+      "value": "374e7c47ef9c2d73",
+      "sha256": "c8dc6b419858320340860ba041a0ac5198b83834a080651ace100176e56f330b",
+      "bytes": 16,
+      "certified_by": "native-self"
+    },
+    {
+      "layer": "trace.tsv",
+      "file": "cells/mcmc/gtr.trace.tsv",
+      "value": null,
+      "sha256": "352b7eab8fb2856ee8d66936a9f47e87b4c9b801f5a9c1abd91709a3fc201162",
+      "bytes": 6987,
+      "certified_by": "ts-cli",
+      "columns": [
+        {
+          "index": 0,
+          "name": "iteration",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 1,
+          "name": "log_likelihood",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 2,
+          "name": "tree_height",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 3,
+          "name": "total_tree_length",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 4,
+          "name": "alignment_length",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 5,
+          "name": "tree_distance",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 6,
+          "name": "alignment_distance",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 7,
+          "name": "wall_clock_ms",
+          "policy": "frozen",
+          "ts_comparable": true
+        }
+      ]
+    },
+    {
+      "layer": "out.sto",
+      "file": "cells/mcmc/gtr.out.sto",
+      "value": null,
+      "sha256": "dfb6b885b11112eb1595ea41d7d22d907774c3c3a2c51bddcaf9c90eed58a4b0",
+      "bytes": 223,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "move-stats.tsv",
+      "file": "cells/mcmc/gtr.move-stats.tsv",
+      "value": null,
+      "sha256": "74d70e72ebe11f8da32ff94916ec549a81b2a2c03c509d4078d40cad426a1def",
+      "bytes": 156,
+      "certified_by": "native-self"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": [
+      "c05b555b14aa2240",
+      "c05b555b14aa2240",
+      "c055db73bb12550d",
+      "c055db73bb12550d",
+      "c055db74dbd31123",
+      "c055db74dbd31123",
+      "c055db74dbd31123",
+      "c055db74dbd31123",
+      "c055db74dbd31123",
+      "c05064f9ca764132",
+      "c05064f9ca764132",
+      "c05065436557b902",
+      "c05065436557b902",
+      "c042f9393b3e324e",
+      "c042ab44d461e91c",
+      "c042ab44d461e91c",
+      "c042ab44d461e91c",
+      "c042ab44d461e91c",
+      "c042ab44d461e91c",
+      "c04349b469c07ad8",
+      "c043dc0e2bf528a4",
+      "c043dc0e2bf528a4",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c0440cb217df4140",
+      "c04417fceff40eb4",
+      "c04417fceff40eb4",
+      "c04300e117e59b56",
+      "c04300e117e59b56",
+      "c04300e117e59b56",
+      "c04300e117e59b56",
+      "c042bedb77ea60c0",
+      "c042bedb77ea60c0",
+      "c043606be44efb76",
+      "c043606be44efb76",
+      "c043606be44efb76",
+      "c04348e79d710e66",
+      "c04348e79d710e66",
+      "c04348e79d710e66",
+      "c04348e79d710e66",
+      "c04348e79d710e66",
+      "c04348e79d710e66",
+      "c04370266fe00524",
+      "c04378a6c74fa400",
+      "c04378a6c74fa400",
+      "c04378a6c74fa400",
+      "c04378a6c74fa400",
+      "c04378a6c74fa400",
+      "c04378a6c74fa400",
+      "c0444e712d0a8d24",
+      "c0444e712d0a8d24",
+      "c0444e712d0a8d24",
+      "c0444e712d0a8d24",
+      "c0444e712d0a8d24",
+      "c0444e712d0a8d24",
+      "c044558dc284c403",
+      "c044558dc284c403",
+      "c044558dc284c403",
+      "c044558dc284c403",
+      "c0448214430412b2",
+      "c0445df20a6d5118",
+      "c0446a3d95f52ba8",
+      "c0446a3d95f52ba8",
+      "c0446a3d95f52ba8",
+      "c0446a3d95f52ba8",
+      "c0446a3d95f52ba8",
+      "c0446a3d95f52ba8",
+      "c04447eee4c7cff9",
+      "c04447eee4c7cff9",
+      "c04447eee4c7cff9",
+      "c04447eee4c7cff9",
+      "c0428a4bd56e22f2",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c0428490ccfb0303",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756",
+      "c042bbf5909f1756"
+    ]
+  },
+  "non_vacuity": [
+    {
+      "name": "alignBranch",
+      "accepted": 10,
+      "proposed": 10
+    },
+    {
+      "name": "alignNode",
+      "accepted": 11,
+      "proposed": 11
+    },
+    {
+      "name": "alignSubtree",
+      "accepted": 9,
+      "proposed": 18
+    },
+    {
+      "name": "branchSlide",
+      "accepted": 7,
+      "proposed": 7
+    },
+    {
+      "name": "reattachMtm",
+      "accepted": 9,
+      "proposed": 37
+    },
+    {
+      "name": "treeScale",
+      "accepted": 7,
+      "proposed": 8
+    },
+    {
+      "name": "termOperator",
+      "accepted": 2,
+      "proposed": 9
+    },
+    {
+      "name": "iterations",
+      "accepted": 0,
+      "proposed": 100
+    }
+  ],
+  "minted": {
+    "date": "2026-10-30",
+    "oracle": "ts-cli",
+    "git_sha": "5e381d5ff5fbe8debeaf9296e0cb70e5f7d5ee9f",
+    "gate_at_mint": "ts/__tests__/native-cli-resume-cross-tier.test.ts :: \"--gtr (+exch): all four legs byte-identical (incl. native-resume == TS-resume)\" (leg 1)",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-reproduced: native -o == TS -o at the gate's own argv"
+    ],
+    "non_vacuity_at_mint": "alignBranch=10/10 alignNode=11/11 alignSubtree=9/18 branchSlide=7/7 reattachMtm=9/37 treeScale=7/8 termOperator=2/9 iterations=0/100"
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

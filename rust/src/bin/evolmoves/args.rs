@@ -101,6 +101,20 @@ pub(crate) enum Cmd {
         /// Single-chain only; default-off ⇒ byte-neutral for every other run.
         #[arg(long = "trajectory-hash")]
         trajectory_hash: Option<String>,
+        /// Write the per-move acceptance counters to this TSV file: a `move`/`accepted`/`proposed`
+        /// header, one row per move that was proposed (alphabetical), then a lumped `termOperator` row
+        /// for the model-parameter operators and an `iterations` total.  Use it to check that a run
+        /// actually exercised the moves you expected.  Omitted ⇒ not written.
+        //
+        // (Rationale, deliberately NOT in the user-facing help: on a successful run this binary prints
+        // NOTHING, so there was no machine-readable NATIVE surface for "did this configuration actually
+        // exercise the move it claims to?" — every gate read that off the TS CLI's acceptance table, a
+        // reference that disappears when TS is retired.  `cli::golden` RE-MEASURES these counters on
+        // every verify, because a frozen fixture that exercises nothing passes forever.  Rendered by
+        // `runner::render_acceptance_tsv` from `runner::summarize_acceptance` over the per-move trace
+        // the engine always records; BTreeMap order ⇒ deterministic.  Default-off ⇒ byte-neutral.)
+        #[arg(long = "move-stats")]
+        move_stats: Option<String>,
         /// INC-O0d-3 (Phase-2 DB re-proof): write EVERY thinned post-burn-in sampled History as a
         /// multi-record Stockholm (one `# STOCKHOLM 1.0 … //` block per draw) to this file — the
         /// sampled-state STREAM a detailed-balance flux harness lumps to (topology ⊕ alignment) to
@@ -1664,5 +1678,89 @@ pub(crate) enum Cmd {
         /// Suppress the stderr notes.
         #[arg(short = 'q', long)]
         quiet: bool,
+    },
+    /// Print this binary's build provenance as JSON: the exact compiler build, the target and the CPU
+    /// features it was compiled for, the optimisation settings, the numeric execution mode, and the
+    /// versions of the libraries that can affect floating-point results.  Quote this alongside any
+    /// numerical output you need to reproduce later — `--version` alone does not identify a build.
+    //
+    // (Recorded verbatim in every golden fixture as DIAGNOSTIC context, deliberately NOT part of the
+    // pass/fail comparison — see `evolmoves::cli::build_info`.)
+    BuildInfo {
+        /// One compact line instead of pretty-printed JSON.
+        #[arg(long)]
+        compact: bool,
+    },
+    /// Verify, mint or re-baseline the golden fixtures: frozen, provenanced reference outputs that let
+    /// this binary check itself against previously certified answers, with no other tool present.
+    Golden {
+        #[command(subcommand)]
+        action: GoldenCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum GoldenCmd {
+    /// Re-run every fixture and compare against its frozen outputs.  Reports one verdict per fixture —
+    /// OK, FIXTURE STALE (you asked a different question), ENGINE CHANGED (same question, different
+    /// answer), INDEX DESYNC, or GOLDEN UNTRUSTED — with a distinct exit code for each, so a changed
+    /// question is never reported as a regression.  Exit 0 all OK, 1 engine changed, 2 stale,
+    /// 3 index desync, 4 untrusted.
+    Verify {
+        /// Path to the fixture index (default: `rust/tests/golden/INDEX.json`, relative to the cwd).
+        #[arg(long, default_value = "rust/tests/golden/INDEX.json")]
+        index: String,
+        /// Verify only fixtures whose id contains this substring.
+        #[arg(long)]
+        filter: Option<String>,
+    },
+    /// Create a fixture: run it, require its output to be byte-identical to the reference
+    /// implementation's (supplied via --ts-output), and only then freeze.  Refuses if the two differ.
+    /// Normally driven by `scripts/golden/mint.ts`, which produces the reference side.
+    Mint {
+        #[arg(long, default_value = "rust/tests/golden/INDEX.json")]
+        index: String,
+        /// Fixture id to create (must already be declared in the index).
+        #[arg(long)]
+        cell: String,
+        /// The reference implementation's `-o` output for the SAME arguments.  Mandatory: a fixture
+        /// that cannot be shown equal to the reference cannot be created.
+        #[arg(long = "ts-output")]
+        ts_output: String,
+        /// The reference implementation's `--trace` output for the same arguments (required when the
+        /// fixture freezes the trace layer).
+        #[arg(long = "ts-trace")]
+        ts_trace: Option<String>,
+        /// MANDATORY: the name of the live cross-implementation test that was passing when this fixture
+        /// was created.  A fixture records existing evidence; it does not create new evidence.
+        #[arg(long)]
+        gate: String,
+        /// MANDATORY, repeatable: independent computations that corroborate this answer, or the single
+        /// value `ts-only` when the reference implementation was the only witness (which requires
+        /// `trust: "single-oracle"` in the index).
+        #[arg(long = "cross-check")]
+        cross_check: Vec<String>,
+        /// Source revision this fixture was created against.
+        #[arg(long = "git-sha", default_value = "unknown")]
+        git_sha: String,
+        /// ISO date to record.
+        #[arg(long, default_value = "unknown")]
+        date: String,
+    },
+    /// Re-baseline a fixture after an intentional change.  --reason is mandatory; the previous outputs'
+    /// checksums and build provenance are appended to the fixture's history, and it is marked as no
+    /// longer certified against the reference implementation.
+    Regen {
+        #[arg(long, default_value = "rust/tests/golden/INDEX.json")]
+        index: String,
+        #[arg(long)]
+        cell: String,
+        /// MANDATORY free text: why this re-baseline is correct.  Recorded permanently.
+        #[arg(long)]
+        reason: String,
+        #[arg(long = "git-sha", default_value = "unknown")]
+        git_sha: String,
+        #[arg(long, default_value = "unknown")]
+        date: String,
     },
 }

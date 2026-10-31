@@ -1,0 +1,303 @@
+{
+  "schema": 1,
+  "id": "mcmc/base-dna",
+  "question": {
+    "argv": [
+      "mcmc",
+      "--input",
+      "{{in:dna}}",
+      "--alphabet",
+      "dna",
+      "--seed",
+      "42",
+      "--iterations",
+      "100",
+      "--thinning",
+      "1",
+      "-o",
+      "{{out}}",
+      "--trace",
+      "{{trace}}",
+      "--trajectory-hash",
+      "{{hash}}",
+      "--move-stats",
+      "{{stats}}"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "dna",
+        "file": "inputs/bd1882e6b0b1e11b/dna.sto",
+        "sha256": "bd1882e6b0b1e11b772a722bcb85c78042aa20dc1363482ab048042d2f0dd538"
+      }
+    ],
+    "input_digest": "85f6c3a9de9fa9bdb361c103b0373ee7e1324cd1dd68160ff47fa5d153df5f22"
+  },
+  "artifacts": [
+    {
+      "layer": "trajectory-digest",
+      "file": null,
+      "value": "31d03d71ac37f6d1",
+      "sha256": "a941368d9cbb0beacac199a825d9c0663d217ac5e7c87304cd65f31f4b2bbf38",
+      "bytes": 16,
+      "certified_by": "native-self"
+    },
+    {
+      "layer": "trace.tsv",
+      "file": "cells/mcmc/base-dna.trace.tsv",
+      "value": null,
+      "sha256": "f344cc38606bf619b9924a0126096194d70fe25d08b0609d2211c758f8dd7e9b",
+      "bytes": 6769,
+      "certified_by": "ts-cli",
+      "columns": [
+        {
+          "index": 0,
+          "name": "iteration",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 1,
+          "name": "log_likelihood",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 2,
+          "name": "tree_height",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 3,
+          "name": "total_tree_length",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 4,
+          "name": "alignment_length",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 5,
+          "name": "tree_distance",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 6,
+          "name": "alignment_distance",
+          "policy": "frozen",
+          "ts_comparable": true
+        },
+        {
+          "index": 7,
+          "name": "wall_clock_ms",
+          "policy": "frozen",
+          "ts_comparable": true
+        }
+      ]
+    },
+    {
+      "layer": "out.sto",
+      "file": "cells/mcmc/base-dna.out.sto",
+      "value": null,
+      "sha256": "2d2a30694c0bf635caab5c9bc1d83509c0d4dc91c8dd15da80c2005008009834",
+      "bytes": 223,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "move-stats.tsv",
+      "file": "cells/mcmc/base-dna.move-stats.tsv",
+      "value": null,
+      "sha256": "f5eddc1f92e9991c9ea853484c474d330e2231f7adf698a9bd1391fb1463ebc6",
+      "bytes": 157,
+      "certified_by": "native-self"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": [
+      "c05b64d18614e942",
+      "c05b64d18614e942",
+      "c05b64d18614e942",
+      "c05b64d18614e942",
+      "c05b64d18614e942",
+      "c0431daa8071fda1",
+      "c0431daa8071fda1",
+      "c0431daa8071fda1",
+      "c0431daa8071fda1",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042973c430f345a",
+      "c042572a36f7a8a4",
+      "c042572a36f7a8a4",
+      "c042572a36f7a8a4",
+      "c04201fd94cc9f5a",
+      "c042a7a4b6f871b8",
+      "c0425e5b5e6cb03d",
+      "c0425e5b5e6cb03d",
+      "c0425e5b5e6cb03d",
+      "c0425e5b5e6cb03d",
+      "c0425e5b5e6cb03d",
+      "c0425e5b5e6cb03d",
+      "c042792815d0d1bc",
+      "c042936dd35c1dda",
+      "c042936dd35c1dda",
+      "c042936dd35c1dda",
+      "c042936dd35c1dda",
+      "c042936dd35c1dda",
+      "c042936dd35c1dda",
+      "c043ad3a24d5eb1f",
+      "c043b23720f7845b",
+      "c043b9c907f863d8",
+      "c043b9c907f863d8",
+      "c044ce5e063a8dfa",
+      "c044ce5e063a8dfa",
+      "c0452226421cb71c",
+      "c0452226421cb71c",
+      "c0452226421cb71c",
+      "c0452226421cb71c",
+      "c0452226421cb71c",
+      "c0452226421cb71c",
+      "c0452226421cb71c",
+      "c0452226421cb71c",
+      "c044190cd16ad0ea",
+      "c044190cd16ad0ea",
+      "c044190cd16ad0ea",
+      "c043cf5c51b8d5ee",
+      "c043cf5c51b8d5ee",
+      "c043cf5c51b8d5ee",
+      "c043cf5c51b8d5ee",
+      "c043cf5c51b8d5ee",
+      "c043cf5c51b8d5ee",
+      "c044e27eb10d0e38",
+      "c044e27eb10d0e38",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c0445392aed376f8",
+      "c044f5989d1edc60",
+      "c044f5989d1edc60",
+      "c044e0b47ddfd8cf",
+      "c045122cc5b64e2f",
+      "c0453045b1dbc79d",
+      "c0453045b1dbc79d",
+      "c0453045b1dbc79d",
+      "c0453045b1dbc79d",
+      "c0453045b1dbc79d",
+      "c0453045b1dbc79d",
+      "c04538b4c4bd0bd3",
+      "c04538b4c4bd0bd3",
+      "c04538b4c4bd0bd3",
+      "c0450531f6eb36f4",
+      "c0450531f6eb36f4",
+      "c044e553bb60b19a",
+      "c044e553bb60b19a",
+      "c044e553bb60b19a",
+      "c044e553bb60b19a",
+      "c0452ed9d01b8238",
+      "c0452ed9d01b8238",
+      "c043f45e4a9fb20e"
+    ]
+  },
+  "non_vacuity": [
+    {
+      "name": "alignBranch",
+      "accepted": 10,
+      "proposed": 10
+    },
+    {
+      "name": "alignNode",
+      "accepted": 15,
+      "proposed": 16
+    },
+    {
+      "name": "alignSubtree",
+      "accepted": 9,
+      "proposed": 17
+    },
+    {
+      "name": "branchSlide",
+      "accepted": 5,
+      "proposed": 8
+    },
+    {
+      "name": "reattachMtm",
+      "accepted": 14,
+      "proposed": 43
+    },
+    {
+      "name": "treeScale",
+      "accepted": 6,
+      "proposed": 6
+    },
+    {
+      "name": "termOperator",
+      "accepted": 0,
+      "proposed": 0
+    },
+    {
+      "name": "iterations",
+      "accepted": 0,
+      "proposed": 100
+    }
+  ],
+  "minted": {
+    "date": "2026-10-30",
+    "oracle": "ts-cli",
+    "git_sha": "5e381d5ff5fbe8debeaf9296e0cb70e5f7d5ee9f",
+    "gate_at_mint": "ts/__tests__/native-cli-resume-cross-tier.test.ts :: \"base TKF92: all four legs byte-identical (incl. native-resume == TS-resume)\" (leg 1: native-straight == TS-straight)",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-reproduced: native -o == TS -o at the gate's own argv (native-only sinks + trace flags stripped)"
+    ],
+    "non_vacuity_at_mint": "alignBranch=10/10 alignNode=15/16 alignSubtree=9/17 branchSlide=5/8 reattachMtm=14/43 treeScale=6/6 termOperator=0/0 iterations=0/100"
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

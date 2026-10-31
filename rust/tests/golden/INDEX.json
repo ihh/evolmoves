@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "cells": [
+    {
+      "id": "mcmc/base-dna",
+      "family": "mcmc",
+      "file": "cells/mcmc/base-dna.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:dna}}",
+        "--alphabet", "dna",
+        "--seed", "42",
+        "--iterations", "100",
+        "--thinning", "1",
+        "-o", "{{out}}",
+        "--trace", "{{trace}}",
+        "--trajectory-hash", "{{hash}}",
+        "--move-stats", "{{stats}}"
+      ],
+      "inputs": [
+        { "token": "dna", "file": "inputs/bd1882e6b0b1e11b/dna.sto" }
+      ],
+      "layers": ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"],
+      "require": {
+        "proposed": ["alignSubtree", "alignBranch", "alignNode", "reattachMtm", "treeScale", "branchSlide"],
+        "accepted": ["alignSubtree", "reattachMtm"],
+        "term_operator_proposed_at_least": 0
+      },
+      "trust": "single-oracle",
+      "note": "Base TKF92, Mode-1, default move weights, no owner. The straight leg of native-cli-resume-cross-tier's `base TKF92` family (same 4-taxon 10-column DNA fixture, same seed/iterations/alphabet), which asserts native-straight == TS-straight byte-for-byte. The floor case: if this moves, everything moves."
+    },
+    {
+      "id": "mcmc/gtr",
+      "family": "mcmc",
+      "file": "cells/mcmc/gtr.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:dna}}",
+        "--alphabet", "dna",
+        "--seed", "42",
+        "--iterations", "100",
+        "--thinning", "1",
+        "--gtr",
+        "--weight-gtr-exch", "1",
+        "-o", "{{out}}",
+        "--trace", "{{trace}}",
+        "--trajectory-hash", "{{hash}}",
+        "--move-stats", "{{stats}}"
+      ],
+      "inputs": [
+        { "token": "dna", "file": "inputs/bd1882e6b0b1e11b/dna.sto" }
+      ],
+      "layers": ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"],
+      "require": {
+        "proposed": ["alignSubtree", "alignBranch", "alignNode", "reattachMtm"],
+        "accepted": ["alignSubtree", "reattachMtm"],
+        "term_operator_proposed_at_least": 1
+      },
+      "trust": "single-oracle",
+      "note": "The FOLDED generator path: GTR freq+exch Holmes-Rubin block-Gibbs owns `params.sub`, so the align/topology proposals score against a generator that MOVES during the chain. Same family in native-cli-resume-cross-tier (`--gtr (+exch)`)."
+    },
+    {
+      "id": "mcmc/gamma4",
+      "family": "mcmc",
+      "file": "cells/mcmc/gamma4.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:dna}}",
+        "--alphabet", "dna",
+        "--seed", "42",
+        "--iterations", "100",
+        "--thinning", "1",
+        "--gamma", "4",
+        "-o", "{{out}}",
+        "--trace", "{{trace}}",
+        "--trajectory-hash", "{{hash}}",
+        "--move-stats", "{{stats}}"
+      ],
+      "inputs": [
+        { "token": "dna", "file": "inputs/bd1882e6b0b1e11b/dna.sto" }
+      ],
+      "layers": ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"],
+      "require": {
+        "proposed": ["alignSubtree", "alignBranch", "alignNode", "reattachMtm"],
+        "accepted": ["alignSubtree", "reattachMtm"],
+        "term_operator_proposed_at_least": 1
+      },
+      "trust": "single-oracle",
+      "note": "The rate-MIXTURE path: +Γ4 folds into a BLOCKY `params.sub`, so every proposal peel runs over the C·A augmented alphabet and the sampled α moves it. The single-class fast-path gates (`subIsSingleClass`) and the two TS reference bugs of 2026-09-26 both lived here. Same family in native-cli-resume-cross-tier (`--gamma 4`)."
+    },
+    {
+      "id": "mcmc/gy94-codon",
+      "family": "mcmc",
+      "file": "cells/mcmc/gy94-codon.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:codon}}",
+        "-m", "{{in:ecm}}",
+        "--sample-gy-omega",
+        "--seed", "42",
+        "--iterations", "20",
+        "--thinning", "1",
+        "-o", "{{out}}",
+        "--trace", "{{trace}}",
+        "--trajectory-hash", "{{hash}}",
+        "--move-stats", "{{stats}}"
+      ],
+      "inputs": [
+        { "token": "codon", "file": "inputs/924d38e6c7357d91/codon.sto" },
+        { "token": "ecm", "file": "inputs/f91d6ccdd8b23063/ecm-rest.json" }
+      ],
+      "layers": ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"],
+      "require": {
+        "proposed": ["alignSubtree", "alignBranch", "alignNode", "reattachMtm"],
+        "accepted": ["reattachMtm"],
+        "term_operator_proposed_at_least": 1
+      },
+      "trust": "single-oracle",
+      "note": "A substitution factor-OVERRIDE owner (GY94 ω) at A=61, with the realigning topology mover live at the default weight — the exact shape `0da62b26` fixed, where the native codon loader returned a dummy ZERO rate matrix so the align proposal's base generator was exp(0)=I. Verbatim argv of native-cli-default-weights-parity's `--sample-gy-omega (DEFAULT weights => reattachMtm live)` cell. NB `omegaSlide` is PROPOSED once and accepted zero times at 20 iterations, so only `term_operator_proposed_at_least: 1` is required of the owner move; the cell's subject (the codon align/topology proposal base) is covered by reattachMtm's accepts."
+    }
+  ]
+}
