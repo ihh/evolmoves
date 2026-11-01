@@ -55,6 +55,20 @@ pub(crate) fn run(cmd: Cmd) {
     let boot_seed = bootstrap_seed.unwrap_or(seed.wrapping_add(0x12345));
     let indel_h = if sample_indel { 1.0 / lam } else { 0.0 };
     let (w_ik, w_ir, w_irr) = if sample_indel { (1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0) };
+    // Same flag-presence / effective-value split as `mcmc` (see commands/mcmc.rs `gamma_flag`): the old
+    // `gamma >= 2` from a `default_value_t = 0` arg silently DROPPED `--gamma 0`/`--gamma 1`, so the
+    // stepping-stone rungs ran a plain chain while reporting a +Γ run's log p(D).
+    let gamma_flag = gamma.is_some();
+    let gamma = gamma.unwrap_or(0);
+    if gamma_flag && gamma < 1 {
+        die("gammaIidRateMixture: K must be an integer ≥ 1, got 0".to_string());
+    }
+    if gamma_flag && gamma < 2 {
+        die("--gamma 1 is not supported by the native binary: the reference registers a LIVE \
+             gammaIidRateMixture.alphaSlide operator + an Exp(1) α prior for a single-category mixture, \
+             which the native rate-mixture wire only builds at K >= 2.  Use --gamma 2 (or omit --gamma)."
+            .to_string());
+    }
     let has_gamma = gamma >= 2;
     let mut per_rung: Vec<Vec<f64>> = Vec::with_capacity(betas.len());
     for (k, &beta) in betas.iter().enumerate() {

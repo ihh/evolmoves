@@ -523,10 +523,14 @@ pub(crate) enum Cmd {
         /// `marginal-likelihood` subcommand (this is the single-rung primitive).
         #[arg(long = "beta-power", default_value_t = 1.0)]
         beta_power: f64,
-        /// Discretised-Γ rate-mixture category count (≥2 enables +Γ; 0/1 = off).  The shape α is drawn
-        /// from its Exp(1) prior in a sampleInitial phase and resampled by the alphaSlide move.
-        #[arg(long = "gamma", default_value_t = 0)]
-        gamma: usize,
+        /// Discretised-Γ rate-mixture category count (K ≥ 2).  The shape α is drawn from its Exp(1) prior
+        /// in a sampleInitial phase and resampled by the alphaSlide move.  K = 0 and K = 1 are REFUSED by
+        /// name (see the `--gamma` value guard): K = 0 is invalid, and K = 1 (one category, i.e. no actual
+        /// mixture, but still a live α slide + α prior) is a reference configuration the native rate-mixture
+        /// wire does not build.  `Option` — NOT a defaulted `usize` — so an EXPLICIT `--gamma 0` is
+        /// distinguishable from the flag being absent (the reference treats the raw flag STRING as present).
+        #[arg(long = "gamma")]
+        gamma: Option<usize>,
         /// Selection weight of the +Γ shape-α slide (with --gamma).
         #[arg(long = "weight-gamma-alpha", default_value_t = 1.0)]
         weight_gamma_alpha: f64,
@@ -658,8 +662,10 @@ pub(crate) enum Cmd {
         /// Estimate SITE-HETEROGENEOUS amino-acid fitness profiles (MutSel-CAT): K sampled 20-aa profiles,
         /// a per-column class + conjugate Dirichlet weights + per-class fitness slides.  Requires a codon
         /// model (`-m <codon.json>`); FIXED alignment.  0 = off.  Mutually exclusive with the other owners.
-        #[arg(long = "sample-mutsel-sites", default_value_t = 0)]
-        sample_mutsel_sites: usize,
+        /// (K ≥ 1; `Option` so an explicit `--sample-mutsel-sites 0` — which the reference REFUSES — is
+        /// distinguishable from the flag being absent.)
+        #[arg(long = "sample-mutsel-sites")]
+        sample_mutsel_sites: Option<usize>,
         /// MutSel-sites HKY κ (shared across profiles, held fixed; with --sample-mutsel-sites).
         #[arg(long = "mutsel-sites-kappa", default_value_t = 2.0)]
         mutsel_sites_kappa: f64,
@@ -1470,9 +1476,9 @@ pub(crate) enum Cmd {
         /// matching TS runSteppingStone's `makeTKFLogLikelihood(baseConfig.params)` convention).
         #[arg(long = "sample-indel", default_value_t = false)]
         sample_indel: bool,
-        /// +Γ discretised-Γ rate categories (0 ⇒ off).
-        #[arg(long = "gamma", default_value_t = 0)]
-        gamma: usize,
+        /// +Γ discretised-Γ rate categories (K ≥ 2; K = 0 / K = 1 are refused by name, like `mcmc`).
+        #[arg(long = "gamma")]
+        gamma: Option<usize>,
         /// +I invariant-sites class.
         #[arg(long = "invariable", default_value_t = false)]
         invariable: bool,
