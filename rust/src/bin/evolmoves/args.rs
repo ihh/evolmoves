@@ -453,7 +453,10 @@ pub(crate) enum Cmd {
         #[arg(long = "forward-memory-budget", default_value_t = f64::INFINITY)]
         forward_memory_budget: f64,
         // S31 move-tuning scalars (TS options-spec defaults).
-        /// Max branch length cap (Infinity = none; TS --max-branch-length).
+        /// Max branch length cap.  Currently only the default (no cap) is supported: a finite value is
+        /// refused, because the reference mis-carries its likelihood across a cap reversion and matching it
+        /// would mean reproducing that.  --max-seq-length / --max-internal-seq-len-ratio / --scale-bound are
+        /// unaffected.
         #[arg(long = "max-branch-length", default_value_t = f64::INFINITY)]
         max_branch_length: f64,
         /// Max internal/leaf sequence-length ratio for proposals (TS --max-internal-seq-len-ratio, default 2).
@@ -531,12 +534,15 @@ pub(crate) enum Cmd {
         /// `marginal-likelihood` subcommand (this is the single-rung primitive).
         #[arg(long = "beta-power", default_value_t = 1.0)]
         beta_power: f64,
-        /// Discretised-Γ rate-mixture category count (K ≥ 2).  The shape α is drawn from its Exp(1) prior
-        /// in a sampleInitial phase and resampled by the alphaSlide move.  K = 0 and K = 1 are REFUSED by
-        /// name (see the `--gamma` value guard): K = 0 is invalid, and K = 1 (one category, i.e. no actual
-        /// mixture, but still a live α slide + α prior) is a reference configuration the native rate-mixture
-        /// wire does not build.  `Option` — NOT a defaulted `usize` — so an EXPLICIT `--gamma 0` is
-        /// distinguishable from the flag being absent (the reference treats the raw flag STRING as present).
+        /// Discretised-Γ rate-mixture category count K (an integer >= 1).  The shape α is drawn from its
+        /// Exp(1) prior in a sampleInitial phase and resampled by the alphaSlide move.  K = 1 is a legal
+        /// single-category mixture: the likelihood is the plain single-class one, but α is still drawn,
+        /// slid and priored.  K = 0 is refused.
+        //
+        // IMPLEMENTATION NOTE (not user-facing): `Option<usize>` rather than a defaulted `usize` so that an
+        // EXPLICIT `--gamma 0` is distinguishable from the flag being ABSENT.  The two are different
+        // questions and conflating them is what silently dropped `--gamma 0`/`--gamma 1`; the composition
+        // census keys off PRESENCE, the range guard off the VALUE.
         #[arg(long = "gamma")]
         gamma: Option<usize>,
         /// Selection weight of the +Γ shape-α slide (with --gamma).
@@ -670,8 +676,10 @@ pub(crate) enum Cmd {
         /// Estimate SITE-HETEROGENEOUS amino-acid fitness profiles (MutSel-CAT): K sampled 20-aa profiles,
         /// a per-column class + conjugate Dirichlet weights + per-class fitness slides.  Requires a codon
         /// model (`-m <codon.json>`); FIXED alignment.  0 = off.  Mutually exclusive with the other owners.
-        /// (K ≥ 1; `Option` so an explicit `--sample-mutsel-sites 0` — which the reference REFUSES — is
-        /// distinguishable from the flag being absent.)
+        /// K must be >= 1; `--sample-mutsel-sites 0` is refused.
+        //
+        // IMPLEMENTATION NOTE: `Option<usize>` so an explicit `0` is distinguishable from the flag being
+        // absent — see the `--gamma` note.
         #[arg(long = "sample-mutsel-sites")]
         sample_mutsel_sites: Option<usize>,
         /// MutSel-sites HKY κ (shared across profiles, held fixed; with --sample-mutsel-sites).
@@ -1484,7 +1492,7 @@ pub(crate) enum Cmd {
         /// matching TS runSteppingStone's `makeTKFLogLikelihood(baseConfig.params)` convention).
         #[arg(long = "sample-indel", default_value_t = false)]
         sample_indel: bool,
-        /// +Γ discretised-Γ rate categories (K ≥ 2; K = 0 / K = 1 are refused by name, like `mcmc`).
+        /// +Γ discretised-Γ rate categories K (an integer >= 1, as in `mcmc`); K = 0 is refused.
         #[arg(long = "gamma")]
         gamma: Option<usize>,
         /// +I invariant-sites class.

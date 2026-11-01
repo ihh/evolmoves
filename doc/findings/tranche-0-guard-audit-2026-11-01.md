@@ -1,10 +1,85 @@
 # Tranche 0 — the native `die()`-guard audit: 277 guards, 20 dangerous (2026-11-01)
 
-**Status: FINDINGS ONLY. No fix has been applied.** The Probe phase completed; the Fix and Gate phases were
-killed by a weekly usage limit before either ran. The working branch is unchanged at the last fully-gated HEAD.
-Partial, **ungated** fix work that the Fix phase had begun before dying is preserved off-branch on
-`wip/tranche-0-partial-ungated` — treat that diff as a HINT, not a basis; it has no backstop, no suite run, no
-wasm rebuild, and unknown completeness.
+**Status: FIX APPLIED + GATED (2026-11-01).** 18 of the 20 findings are resolved; 2 are DEFERRED-BY-NAME with
+their root cause proven (see the disposition table below). The fix landed as four commits on
+`rust-port-p0-kernel-gaps`, each measured native-vs-TS at DEFAULT move weights, 400 iterations, on BOTH
+`--trace --thinning 1` AND `-o`, and gated by `ts/__tests__/native-cli-tranche0-guards.test.ts` (53 tests) plus
+3 new cargo tests in `commands/mcmc.rs`. The sections below are the PROBE record, preserved verbatim — read
+the disposition table for what was done, and the "PLAN CORRECTIONS" block for where the probe's own reading
+was wrong.
+
+The orphaned `wip/tranche-0-partial-ungated` branch was used as a HINT and is now superseded. ★ Note that its
+commit message claims "it compiles"; **it does not** — 42 errors (`c_param`/`c_bl`/`c_topo` used ~1600 lines
+before their binding, an unqualified `MixFragMixture`, and a `pub(crate) validate` the separate `[[bin]]`
+crate cannot call). Roughly 13 of the 20 findings were addressed there in some form; 7 were not.
+
+## ★ PLAN CORRECTIONS the fix phase had to make to this document
+
+1. **`--gamma 1` must be IMPLEMENTED, not refused.** The orphaned WIP refused it, on the premise that "the
+   native rate-mixture wire only builds a mixture at K >= 2". That premise is FALSE, and refusing would have
+   traded a silent mis-score for a declared narrowing of a configuration the reference supports. BOTH tiers
+   collapse K=1 to the single-class peel by their own explicit short-circuits: TS `ts/tkf.ts:511`
+   `isPureGammaK1` returns the BASE DENSE Q untouched (it does NOT build a 1-block blocky — which would be
+   `Scaled(1.0)`, and `Base` is NOT `Scaled(1.0)`), and Rust `MixtureCfg{gamma_k:1,p_inv:0}.is_trivial()` ⇒
+   `peel_blocks() == 1` over that same base Q, with `yang_gamma_rates(1, α) == [1.0]` for every α on both
+   tiers. The only blocker was an engine-side `debug_assert!(gamma_k >= 2)`. It is now byte-identical.
+2. **The Rate4Site crash is NOT `--thinning 1`-specific, and the root cause is a cache key.** Measured
+   crashing at `--thinning` 1, 2, 3 AND 5; the default `--thinning 10` survives only because consecutive
+   thinned samples almost never share a branch-length signature. ROOT CAUSE (which the probe recorded as
+   undiagnosed): `Rate4SiteLLCache`'s signature covers the rate grid, the branch lengths and the topology but
+   NOT the ALIGNMENT, so an accepted alignment move changes the COLUMN SET at a matching signature and a born
+   column's `table.get(key)` is `undefined`. It is the SECOND instance of issue #43, already solved in
+   `branch-site-omega.ts`. Also: the probe's "`--thinning 10` fails differently" was a harness artefact
+   (`-o /dev/null` ⇒ the renderer opens `/dev/null.rate4site.tsv` ⇒ EACCES), and `--rate4site` is NOT
+   fixed-alignment contra its own module header (its run reports realign acceptances 4/10, 7/7, 9/10).
+3. **The length-cap exposure is exactly `--max-branch-length <finite>`, narrower than the probe's reading.**
+   The mis-carry needs a proposal that supplies `newLL` — ONLY `treeScale`/`branchSlide` plus the term-op arm
+   — and is then cap-reverted. Those movers change branch LENGTHS, never `seqLen`, so the always-on
+   `--max-internal-seq-len-ratio 2` and a finite `--max-seq-length` cannot NEWLY bind for them on a valid
+   initial state. One predicate closes Mode-1 and Mode-2 alike.
+
+## Disposition of the 20 findings
+
+| # | finding | disposition |
+|---|---|---|
+| 1 | `--gamma 1` silently dropped | **IMPLEMENTED** — byte-identical native==TS at 400 iters (was 400/401 rows differing) |
+| 2 | owner × `--gamma 1` bypassed the census | **FIXED** — the census reads the FLAG; TS-identical refusal message |
+| 3 | `--mixfrag <file>` accepted invalid mixtures | **FIXED** — the dead `validate()` is called; 4 messages digit-identical to TS |
+| 4 | trait × `--time-tree` unfaithful-permissive | **REFUSED BY NAME** + the TS throw pinned (2 blockers named for the lift) |
+| 5 | `--gamma 0` / `--sample-mutsel-sites 0` | **REFUSED BY NAME** with the reference's own messages |
+| 6 | resume fingerprint omitted `--branch-site-omega-moving` | **FIXED as a MECHANISM** — the fingerprint is DERIVED from the clap field set |
+| 7 | electric-monk × `--weight-timevalid-slide` inert | **FIXED** — the two TS disable sets are now separate bindings |
+| 8 | trait × Mode-2 (dup of #4) | **REFUSED BY NAME** (same guard) |
+| 9 | Mode-2 resume fingerprint | **FIXED** by the same derived fingerprint (7 parameters verified refusing) |
+| 10 | single-taxon `--calibrate` froze the chain | **FIXED** — the arity check is structural, inside `resolve` |
+| 11 | single-taxon `--constraint` | **FIXED** by the same structural check |
+| 12 | MASCO × trait-CTMC accept/refuse inverted | **PORTED** — TS's refusal, message verbatim, in TS's own order |
+| 13 | `--class-weight-param` a partial no-op | **FIXED** — all four scalars hoisted + applied per an explicit class map |
+| 14 | `--adapt-weights` × an untracked move | **REFUSED BY NAME**, predicate DERIVED from the same `tracked` table |
+| 15 | `--max-branch-length` TS carried-LL defect | **REFUSED BY NAME** + the discriminating equality PINNED |
+| 16 | `--target-ess` did not imply `--auto-burn-in` | **FIXED** — trace/samples byte-identical and the same length |
+| 17 | `--replica` silently dropped readouts | **REFUSED BY NAME** (5 flags) |
+| 18 | general resume fingerprint holes | **FIXED** by the derived fingerprint; + TS's missing `× --target-ess` refusal |
+| 19 | `--time-tree` × `--class-weight-branch-length` | **FIXED** — all 7 `branchLength` term-ops scaled |
+| 20 | `--rate4site --thinning 1` TS crash | **FIXED IN TS** (a DB-neutral readout) at all 3 instances of the #43 cache shape |
+
+**DEFERRED-BY-NAME (2), both with the root cause proven and no measured CLI divergence:**
+* **T0.1's machine-precision fold canary** (`maxHRΔ = 3.553e-15`, first divergence engine-iteration 95/16;
+  `-o` and all 1200 trace rows byte-identical on both tiers). The UNFAITHFUL-PERMISSIVE half of T0.1 — trait ×
+  `--time-tree` — IS closed above. What remains is the omission in `engine/target.rs apply_score_accept` (it
+  receives `trait_ref` and uses it only for `engine_likelihood`, never adding `trait_prior` after the
+  `log_bl_prior` term) plus the CLI-order fold swap at the 6 trait term-op arms and `log_prior_full` — 9 edit
+  sites, or the drift-proof version that threads a `trait_c` through `full_prior_from_param`'s 88 call sites.
+  NOT taken in this batch: it is a 1-ULP canary with no CLI-observable effect, and the honest alternative was
+  a 9-site engine change validated by a §A5 co-active harness that does not exist yet.
+* **T0.2's Dirichlet-boundary unification.** The probe settled the DB question by proof: no silent
+  detailed-balance break exists anywhere — the 15 guarded TS sites and all 13 Rust arms reject on a predicate
+  over the UNORDERED pair {x, x'} (non-finiteness is invariant under negation), which is a symmetric support
+  restriction, hence DB-preserving. The ONE unguarded site (TS `trait.exchMove`/`freqMove`) produces `+∞` or
+  `NaN` which the runner turns into a HARD THROW, i.e. a reachable ABORT, not a wrong answer — the opposite of
+  what the issue title suggests, and the most decision-relevant fact here. What remains is a FAITHFULNESS
+  divergence (TS aborts where Rust cleanly rejects) and the proposed `dirichletProposalLogHR` helper + shared
+  1e-300 concentration floor across 16 TS sites and 13 Rust arms. Not taken in this batch.
 
 ## Why this audit exists
 

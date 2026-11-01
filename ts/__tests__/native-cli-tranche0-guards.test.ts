@@ -147,6 +147,39 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
       bothRefuse('cat-gamma1', ['--sample-cat', '--gamma', '1'],
         '--sample-cat and --gamma are mutually exclusive');
     }, 600_000);
+
+    it('--sample-tkfdp --gamma 1 is REFUSED by both tiers with the same message', () => {
+      bothRefuse('tkfdp-gamma1', ['--sample-tkfdp', '--gamma', '1'],
+        '--sample-tkfdp and --gamma are mutually exclusive');
+    }, 600_000);
+
+    // ★ THE TWO CELLS WHERE THE FIX CONVERTS A SILENT MIS-SCORE INTO A *DECLARED* NARROWING, which is
+    // the required direction and worth pinning as such.  `--summed-out-msa` and `--final-target` already
+    // refused `× --gamma 4` by name (the summed-out per-branch factorisation is single-class v1; the
+    // final-target resident sub is deferred), but both keyed the EFFECTIVE `has_gamma`, so at K=1 they
+    // ran with the flag SILENTLY DROPPED while TS ran it with a live `alphaSlide`.  They now refuse.
+    //
+    // Implementing K=1 for these two is NOT just a predicate widening: the engine's
+    // `mix_structurally_present` deliberately keys off the STRUCTURE flag `has_gamma`, not off
+    // `is_trivial()` (the 2026-10-28 Pattern-5 fix — `--invariable` SEEDS `p_inv = 0`, so "a mixture was
+    // requested" and "the mixture is numerically trivial right now" disagree in the construction
+    // window), so `--summed-out-msa --gamma 1` would trip the owner's `needs_trivial_mix` row and PANIC.
+    // A named refusal is therefore the correct end-state, and these cells say so out loud.
+    it.each([
+      ['--summed-out-msa', ['--summed-out-msa'], /--summed-out-msa × --gamma is refused by name/],
+      ['--final-target', ['--final-target', LG], /--final-target with --gtr \/ --gamma \/ --invariable is deferred-by-name/],
+    ])('%s x --gamma 1: the native refuses BY NAME (it used to drop the flag silently)', (_n, extra, msg) => {
+      const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '2',
+        '-o', '/dev/null', ...(extra as string[]), '--gamma', '1']);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(msg as RegExp);
+      // The declared-narrowing direction: TS RUNS this composition, so the refusal is a named gap, not
+      // a shared refusal.  If TS ever starts refusing it, this assertion is the signal to re-read it.
+      const t = runTS(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '2',
+        '-o', path.join(dir, `dn-${(extra as string[])[0].replace(/\W+/g, '_')}.sto`),
+        ...(extra as string[]), '--gamma', '1']);
+      expect(t.status).toBe(0);
+    }, 600_000);
   });
 
   // ───────────────────────────── mechanism B: a validator with ZERO callers ─────────────────────────────

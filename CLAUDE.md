@@ -83,9 +83,9 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-10-31)
+## Current state (last updated 2026-11-01)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **437 suites / 4895 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **438 suites / 4949 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
@@ -100,7 +100,9 @@ this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wa
 margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **71 suites / 678 tests, ~50 min** (+1 suite / +15 tests on 2026-10-31:
+**(3)** `npx jest native-cli- --runInBand` — **72 suites / 732 tests, ~37 min** (re-measured 2026-11-01: +1 suite / +54 tests =
+`native-cli-tranche0-guards` (53), the Tranche-0 guard-audit gate, + a net +1 in `native-cli-tuning-flags` where the vacuous
+`max-branch-length` PARITY cell became a refusal cell plus a `--max-seq-length` parity cell; before that, +1 suite / +15 tests on 2026-10-31:
 `native-cli-invariable-zero-generator`, the native-vs-**TS-CLI** per-iteration-trace +I gate; before that, +1 suite / +7 tests:
 `native-cli-mixdom-exch-parity`, the native-vs-**TS-CLI** per-iteration-trace MixDom gate; 569 → 605 with the 2026-10-28
 owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s → ~142 s), 5 in
@@ -110,7 +112,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **246 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 200) + the CI det-math clippy gate
+Rust: **249 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 200, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -119,6 +121,137 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Tranche 0 — the 277-guard audit FIXED: 6 silent mis-scores + 5 silent narrowings + 2 reference defects, each killed as a MECHANISM (2026-11-01)
+- Finding `doc/findings/tranche-0-guard-audit-2026-11-01.md` (audit + a per-finding disposition table + the
+  three plan corrections the fix phase had to make to it); plan `doc/plans/rust-port-ts-retirement.md`
+  Tranche 0. **18 of the 20 dangerous findings resolved, 2 DEFERRED-BY-NAME with their root cause proven.**
+  Every parity claim is native `--reproducible` vs `npx tsx ts/cli/evolmoves.ts`, DEFAULT move weights,
+  400 iterations, `--trace --thinning 1` **AND** `-o`, non-vacuity read off the TS stderr.
+  Gate `ts/__tests__/native-cli-tranche0-guards.test.ts` (**53**, mechanisms A-J) + 3 cargo tests in
+  `commands/mcmc.rs` (the FIRST tests in the native-binary crate). FULL VALIDATION: tier-1 fast suite
+  **363/365 suites, 3191/3198 tests** (identical to the pre-batch baseline — no regression); tier-3
+  `native-cli-*` **72 suites / 732 tests, 0 failures**; **249 cargo tests**; both det-math clippy gates
+  (lib + cli) exit 0; `npm run typecheck` clean. The `engine-logsub-parity` backstop was run for the two
+  owner families whose live scoring path the cache restructure touches — `-t SiteNu` (7) and
+  `-t CodonSite` (20) — **every maxHRΔ = 0.00e+0**; the rest of that tier is a formality here (the only
+  lib-path edits are a `debug_assert` predicate, compiled out of release, and a `validate()` message +
+  visibility with no lib caller — and the TS leg was re-measured BYTE-STABLE across the wasm rebuild).
+- **★ `--gamma 1` is IMPLEMENTED, not refused — and that is a PLAN CORRECTION over the first fix attempt.**
+  `has_gamma = gamma >= 2` SILENTLY DROPPED the flag (measured `-o` DIFFERENT, 400 of 401 trace rows
+  differing, first divergence trace iteration 1). The orphaned WIP refused it on the premise that "the native
+  rate-mixture wire only builds a mixture at K >= 2"; that premise is FALSE. **BOTH tiers collapse K=1 to the
+  single-class peel by their own explicit short-circuits:** TS `ts/tkf.ts:511` `isPureGammaK1` returns the
+  BASE DENSE Q untouched — it does NOT build a 1-block blocky, which would be `Scaled(1.0)`, and ⛔ `Base` is
+  NOT `Scaled(1.0)` — and Rust `MixtureCfg{gamma_k:1,p_inv:0}.is_trivial()` ⇒ `peel_blocks() == 1` over that
+  same base Q, with `yang_gamma_rates(1, α) == [1.0]` for every α on both tiers. The ONLY blocker was an
+  engine-side `debug_assert!(gamma_k >= 2)` (now `>= 1`). Now byte-identical, non-vacuous
+  (`gammaIidRateMixture.alphaSlide 14/16`). Refusing would have traded a silent mis-score for a declared
+  narrowing of a configuration the reference supports.
+- **The SIX mechanisms** (each replaces the conflation, not the instance): **(1) flag PRESENCE vs flag
+  VALUE** — `gamma`/`sample_mutsel_sites` are `Option<usize>`; presence feeds the composition CENSUS, the
+  VALUE is guarded separately. With the effective bit in the census, ONE wrong value bypassed FOUR
+  independent guards at once (every `conflictsWith` owner row + the `--sample-tkfdp` / `--summed-out-msa` /
+  `--final-target` mixture refusals), so `--sample-cat --gamma 1` RAN a CAT chain where TS refuses. `--gamma 0`
+  / `--sample-mutsel-sites 0` now refuse with the reference's own messages; `marginal-likelihood` carried a
+  second copy of the `gamma >= 2` literal and got the same split. **(2) A VALIDATOR WITH ZERO CALLERS IS A
+  DEAD GUARD** — `MixFragMixture::validate()` was a faithful, complete port of TS `validateMixFragMixture`
+  carrying `#[allow(dead_code)]` and called from NOWHERE, while the `--mixfrag <file>` reader checked only
+  that `exts`/`weights` were numeric arrays; all four rejection conditions now refuse with messages matching
+  TS DIGIT FOR DIGIT (the length-mismatch case previously PANICKED, exit 101). **(3) ONE BOOL FOR TWO
+  DIFFERENT REFERENCE MOVE SETS** — `ELECTRIC_MONK_DISABLED_MOVES` is deliberately NARROWER than
+  `FIXED_ALIGNMENT_DISABLED_MOVES` (it holds `timeValidSlideMtm` but NOT `timeValidSlide`: "a BEAST-style run
+  searches topology"), so `--time-tree --electric-monk --weight-timevalid-slide` was SILENTLY INERT while TS
+  proposed the move 271 times. **(4) A CROSS-CLASS SCALAR AT 3 OF ~87 TERM-OP WIRES** — TS
+  `termOpClassWeight` scales EVERY term operator by `classWeights[op.effectClass[0]]`; the native applied
+  C_param at the three indel slides and C_branchLength at three builtins that `--time-tree` forces to zero, so
+  both levers were partial no-ops (`--gtr --class-weight-param 2` diverged at row 1, `--gamma 4` at row 5,
+  `--time-tree --class-weight-branch-length 2` at row 3). The four scalars are now bound BEFORE the first
+  owner wire — which is also the structural reason the omission existed — and applied per an explicit CLASS
+  MAP censused off the TS declarations (73 'param', 7 'branchLength', 6 'partition' UNSCALED since there is no
+  lever, 1 'topology'); `--class-weight-param × --mixdom` is refused by name (the d3f1 wire hardcodes its four
+  'param' operators). Byte-neutral at the defaults BY CONSTRUCTION (`1.0 * w` is bit-identical in IEEE).
+  **(5) A MISSING ARITY CHECK, MADE STRUCTURAL** — a single-taxon `--calibrate` scored the density at the
+  "MRCA" of a ONE-element set and FROZE the chain (4 distinct logL over 400 iterations vs 92 without it); the
+  ≥2-taxon check now lives INSIDE `resolve`, so a taxon set cannot reach `monophyly_clades`/`calibration_specs`
+  without one. **(6) A HAND-MAINTAINED ALLOW-LIST WHERE A DENY LIST WAS NEEDED** — see the next bullet.
+- **★ The `--checkpoint`/`--resume` run-identity fingerprint is now DERIVED from the clap field set.** It was
+  a `format!` string naming **121 of the `Cmd::Mcmc` variant's 382 fields**, so a resume silently continued a
+  DIFFERENT chain whenever a chain-defining flag the string had never been taught about changed — the
+  [[hand-maintained-list-drift-class]] applied to a SAFETY INTERLOCK whose whole purpose is to notice a
+  changed option. Now `serde_json::to_value(&cmd)` minus `FINGERPRINT_DENY` (19 keys = TS's own 17 from
+  `ts/cli/evolmoves.ts:1381` minus `version`, + the three native-only output sinks), so a NEW flag is covered
+  BY DEFAULT and `Serialize` on `Cmd` is load-bearing. THREE measured holes closed: adding
+  `--branch-site-omega-moving` on the resume (which RE-ENABLES alignBranch/alignNode ⇒ a different move
+  surface, and the check PASSED); every Mode-2 hyperparameter / sidecar / constraint / dated move weight (the
+  native Mode-2 resume is a deliberate SUPERSET of TS, which refuses `--checkpoint × --time-tree` outright, so
+  the fingerprint was the ONLY protection there); and the general tail incl. **the input alignment itself** (a
+  resume against a completely different alignment exited 0). Legitimate resume is still byte-identical
+  (200 straight == 100 + 100); 11 pre-existing `native-cli-resume*` suites green. Also added TS's missing
+  sibling refusal `--checkpoint/--resume × --target-ess`.
+- **Two REFERENCE defects, handled in opposite directions on purpose.** **(a) FIXED IN TS:** the Rate4Site
+  crash is an ALIGNMENT-BLIND CACHE KEY and the SECOND instance of issue #43. `Rate4SiteLLCache`'s signature
+  covers the rate grid, the branch lengths and (via `${branchKey}:${len}` pairs) the TOPOLOGY, but NOT the
+  ALIGNMENT — an accepted alignment move changes the COLUMN SET at a matching signature, so a born column's
+  `table.get(key)` was `undefined`. Fixed with the lazy-fill shape already written in `branch-site-omega.ts`,
+  at all THREE unguarded instances (`rate4site.ts` LIVE, `codon-site-omega.ts` + `raser-persite.ts` LATENT and
+  guarded pre-emptively). A DB-neutral READOUT, so not a sampler re-baseline: native output byte-UNCHANGED, TS
+  went from exit 1 to exit 0, post-fix TS == native byte-for-byte on all three TSVs at `--thinning` 1 AND 5,
+  and the default `--thinning 10` output is byte-UNCHANGED. ★ PLAN CORRECTION: it is NOT thinning-1-specific
+  (crashes at 1, 2, 3 AND 5), the audit's "thinning 10 fails differently" was a `-o /dev/null` harness
+  artefact, and `--rate4site` is NOT fixed-alignment contra its own module header. **(b) REFUSED + PINNED:**
+  `ts/mcmc-runner.ts` adopts the proposal's `newLL` at :4679 but applies the length-cap reversion at :4715,
+  which flips `accepted` WITHOUT rolling `currentLL`/`currentPrior` back — so after a cap-reverted
+  treeScale/branchSlide TS scores every later accept against a state it DISCARDED. Reproduced: at
+  `--max-branch-length 0.3` TS row 1 reports the UNREVERTED initial `tree_height 2.2` together with a logL
+  BIT-IDENTICAL to the one it reports at cap 999 where the move was genuinely ACCEPTED; the native reports the
+  initial logL, matching the reverted state. Fixing TS would re-baseline the sampler, so a finite
+  `--max-branch-length` is refused by name and the gate PINS that equality. ★ SCOPE DERIVED (narrower than the
+  audit's reading): only `treeScale`/`branchSlide` + the term-op arm supply `newLL`, and they change branch
+  LENGTHS not `seqLen`, so the always-on `--max-internal-seq-len-ratio 2` and a finite `--max-seq-length`
+  cannot newly bind for them — ONE predicate closes Mode-1 and Mode-2 alike, and the sibling caps stay live.
+- **The Mode-2 unset-slot TS-throw class, THIRD instance** — trait × `--time-tree` ran 400 dated iterations
+  (exit 0, a 401-row trace) where TS exits 1 on an uncaught `TypeError` in `readRate`. Now refused by name
+  alongside its two documented siblings, with the TS throw PINNED so the gate fails when TS is fixed. It
+  survived two sweeps because its symptom is a bare `TypeError`, not a thrown "the '<slot>' slot is unset"
+  message; `doc/findings/owner-composition-sweep-2026-10-28.md` carried it under a heading asserting "the
+  native side is handled", now corrected. ⛔ LIFTING IT NEEDS TWO FIXES, named in the refusal: the TS seed
+  repair AND moving the engine's trait term-op push (104-107) ahead of the Mode-2 block (TS registers
+  `traitCTMC` BEFORE the tree prior). Also ported the MASCO × trait-CTMC leaf-annotation collision refusal,
+  in TS's own guard order — closing an INVERSION where the native refused the branch TS runs
+  (`--trait-kind trait.host`) and ran the branch TS refuses (the default kind).
+- **Two DECLARED narrowings replacing silent drops:** `--adapt-weights` with a nonzero weight on any move
+  outside the native 9-code adapt table (TS renormalises within each class over NINETEEN moves, so the
+  per-class denominators diverge at the first adapt interval — measured first differing row 101-127 across
+  four moves; the refusal list is DERIVED from the same `tracked` table so the two cannot drift), and
+  `--replica` × `--samples`/`--sample-histories`/`--move-stats`/`--trajectory-hash`/`--auto-burn-in` (the
+  replica branch returns before every readout writer; TS DOES honour `--samples` there).
+- **⛔ GATE BLINDNESS REPAIRED, not worked around.** All 20 findings were invisible to a passing gate, in four
+  distinct modes, each now a cell: a COUNT FLAG only ever exercised at a typical value (13 suites pass
+  `--gamma`; `grep "'--gamma', *'[01]'"` over all of them returned NOTHING); a FILE-VALUED flag only ever
+  exercised at its bundled, hardcoded-valid default; a CLASS-WEIGHT lever pinned to its neutral value BY
+  CONSTRUCTION inside a TWO-HOP gate (`native-cli-move-weights.test.ts` passes all four `--class-weight-* 1`
+  explicitly); and a missing CROSS-PRODUCT cell (`native-cli-timevalid-slide.test.ts` is a true native-vs-TS
+  gate but never crossed `--electric-monk`). Plus one outright REPAIR: `native-cli-tuning-flags.test.ts`
+  carried a `max-branch-length 1.5` PARITY cell whose own comment admitted "the cap may not bind in 60 iters
+  (non-vacuity not asserted)" — a parity claim whose feature never fires asserts nothing — now a refusal cell
+  plus a `--max-seq-length` parity cell for the sibling the scope analysis clears. And
+  `native-cli-resume-mode2.test.ts`'s fingerprint cell only ever flipped a tree-prior BOOLEAN, which the
+  allow-list DID carry, so it passed while every parameter-level mismatch sailed through; the replacement
+  cargo guard enumerates over the LIVE field set instead of a chosen example.
+- **DEFERRED-BY-NAME (2), both root-caused, neither CLI-observable.** **T0.1's machine-precision fold canary**
+  (`maxHRΔ = 3.553e-15`; `-o` and all 1200 trace rows byte-identical at the CLI): `engine/target.rs
+  apply_score_accept` receives `trait_ref` and uses it ONLY for `engine_likelihood`, never adding
+  `trait_prior` after `log_bl_prior` — although the comment directly above states that exact failure mode for
+  `owner_prior` — plus the 6 trait term-op arms and `log_prior_full` folding trait BEFORE bl where TS's flat
+  left-fold is `(E+bl)+T`. Turn-key scope (9 sites, or the drift-proof `trait_c` through
+  `full_prior_from_param`'s 88 call sites) is in the plan. **T0.2's Dirichlet unification**, where the probe
+  SETTLED the DB question by proof: **no silent DB break exists anywhere** — the guard fires on a predicate
+  over the UNORDERED pair {x, x'} (non-finiteness is invariant under negation) ⇒ a symmetric support
+  restriction ⇒ DB-preserving; and the ONE unguarded site (TS `trait.exchMove`/`freqMove`) yields `NaN` which
+  the runner turns into a HARD THROW, i.e. a reachable ABORT, not a wrong answer — the opposite of what the
+  issue title suggests. What remains is a faithfulness divergence (TS aborts where Rust cleanly rejects) plus
+  the shared-helper + symmetric-clamp cleanup; details in the plan.
 
 ### `+I` native-vs-TS: CLOSED at exactly 0.00e+0 — the invariant class's ZERO generator went through the eigensolve (2026-10-31)
 - `doc/findings/invariant-class-zero-generator-expm-2026-10-31.md`. The reported canary was
@@ -2635,7 +2768,10 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (per-site `{rateMean,rateLo,rateHi}`, `Rate4SiteLLCache` keyed on (α,K,branch-lengths)). Three
   `site-quantity` ReportSources in `plugin-reports.ts` (`--rate4site` → `<out>.rate4site{,-lo,-hi}.tsv`,
   trace-averaged). When `--sample-gamma` is active the readout reads the sampled α off each sample
-  (`rates.gammaAlpha`), integrating the shape uncertainty out; else the fixed CLI α. FIXED-alignment.
+  (`rates.gammaAlpha`), integrating the shape uncertainty out; else the fixed CLI α. **★ CORRECTION
+  (2026-11-01): `--rate4site` is NOT fixed-alignment** — the earlier "FIXED-alignment" claim here (and the
+  module header's) was wrong; a `--rate4site` run reports realign acceptances of 4/10, 7/7, 9/10. That is
+  what exposed the alignment-blind `Rate4SiteLLCache` key (the issue-#43 shape, fixed 2026-11-01).
   CLI `--rate4site` / `--rate4site-classes` (K, default 4) / `--rate4site-alpha` (α, default 1).
 - **Gates** (`rate4site.test.ts`): K=1 ANCHOR — every site r̄=1 EXACTLY, band=[1,1]; UNIFORM data ⇒ flat
   per-site rates; RECOVERY — a conserved block (all leaves equal) → r̄<1, a variable block (all leaves

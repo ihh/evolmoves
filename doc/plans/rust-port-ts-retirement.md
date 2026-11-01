@@ -254,35 +254,101 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
   the three undeclared `--summed-out-msa` narrowings (`--gamma`, `--invariable`, `--sample-indel`) — for all
   three, TS is the SUPERSET and the refusal is a real port gap, re-measured with the guards lifted.
 
-## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
+## Tranche 0 — correctness / anti-silent-mis-score — ✅ 18 of 20 SHIPPED (2026-11-01), 2 DEFERRED-BY-NAME
 
-> **★ AUDITED 2026-11-01 — findings only, NO fix applied.** `doc/findings/tranche-0-guard-audit-2026-11-01.md`
-> records the full result: **277 `die()` guards examined** (this plan's "~137" estimate was low by 2×) across
-> three shards, **20 DANGEROUS** — 6 silent mis-scores, several silent narrowings, plus panics, a missing arity
-> guard and TS defects. Start the fix from that doc's severity ordering; it is a lookup, not a re-derivation.
-> The audit cost ~2M tokens, so do NOT re-run it.
+> **★ AUDITED + FIXED + GATED 2026-11-01.** `doc/findings/tranche-0-guard-audit-2026-11-01.md` is the
+> authoritative record: **277 `die()` guards examined** (this plan's "~137" estimate was low by 2×) across
+> three shards, **20 DANGEROUS**, now **18 resolved / 2 deferred-by-name** — see that doc's disposition table
+> and its PLAN CORRECTIONS block. The fix landed as four commits, each measured native-vs-TS at DEFAULT move
+> weights, 400 iterations, on BOTH `--trace --thinning 1` AND `-o`, gated by
+> `ts/__tests__/native-cli-tranche0-guards.test.ts` (53 tests) + 3 cargo tests in `commands/mcmc.rs`.
+> The audit cost ~2M tokens, so do NOT re-run it. The `wip/tranche-0-partial-ungated` branch is superseded
+> (and its "it compiles" claim was false — 42 errors).
 >
-> Highest-severity items measured (each with evidence in the findings doc): **`--gamma 1` alone is SILENTLY
-> DROPPED** (`has_gamma = gamma >= 2`) while K=1 is explicitly legal in TS ⇒ 400 of 401 trace rows differ, and
-> the same root cause hits every `conflictsWith` owner × `--gamma 1`; **`--gamma 0`** likewise runs where TS
-> refuses; **`--mixfrag <file>` accepts mixtures TS rejects** (weights not summing to 1, ext ≥ 1, negative
-> weight) and materially changes the answer; **trait × `--time-tree`** runs where TS crashes; **two resume
-> fingerprint holes** let a chain continue under a changed move surface or changed Mode-2 parameters; and a
-> **single-taxon `--calibrate`** runs a DEAD chain (4 distinct logL over 400 iterations) where TS refuses.
+> **What shipped, grouped by MECHANISM** (each fix replaces the conflation, not the instance):
+> 1. **Flag PRESENCE vs flag VALUE.** `has_gamma = gamma >= 2` / `mss_on = … >= 1` made a degenerate-but-
+>    parseable value VANISH. `gamma`/`sample_mutsel_sites` are `Option<usize>`; presence feeds the census,
+>    the VALUE is guarded separately. **`--gamma 1` is IMPLEMENTED** (byte-identical native==TS; it was 400 of
+>    401 trace rows differing) — see PLAN CORRECTION 1 in the finding for why refusing it would have been wrong.
+>    `--gamma 0` / `--sample-mutsel-sites 0` refuse with the reference's own messages. Same split in
+>    `marginal-likelihood`, which carried a second copy of the literal.
+> 2. **A validator with ZERO callers is a dead guard.** `MixFragMixture::validate()` is now called at the
+>    `--mixfrag`/`--sample-mixfrag` file read, with its four messages rewritten to TS's text (digit-identical).
+> 3. **One bool standing in for two different reference move sets.** `ELECTRIC_MONK_DISABLED_MOVES` is
+>    deliberately NARROWER than `FIXED_ALIGNMENT_DISABLED_MOVES` (it keeps `timeValidSlide`); the two forcings
+>    are now separate bindings.
+> 4. **A cross-class scalar applied at 3 of ~87 term-op wires.** The four `C_class` scalars are bound before
+>    the first owner wire and applied per an explicit class map censused off the TS operator declarations.
+> 5. **A missing arity check, made structural** (inside `resolve`, so a taxon set cannot reach
+>    `monophyly_clades`/`calibration_specs` without one).
+> 6. **A hand-maintained ALLOW-LIST where a DENY list was needed.** The `--checkpoint`/`--resume` run-identity
+>    fingerprint is DERIVED from `serde_json::to_value(&cmd)` minus a 19-key DENY list (TS's own 17 + the three
+>    native-only output sinks), so a new flag is covered by default. It had named 121 of 382 fields.
+> 7. **The Mode-2 unset-slot TS-throw class, third instance** — trait × `--time-tree` refused by name with the
+>    TS throw pinned; plus the MASCO × trait-CTMC collision ported in TS's own guard order.
+> 8. **The #43 alignment-blind column-cache shape, at its 2nd and 3rd instances** — fixed in TS
+>    (`rate4site.ts` live, `codon-site-omega.ts` + `raser-persite.ts` pre-emptively), a DB-neutral readout.
+> 9. **Two DECLARED narrowings** replacing silent drops: `--adapt-weights` × an untracked move (predicate
+>    derived from the same `tracked` table) and `--replica` × five dropped readout flags.
+> 10. **The reference's length-cap carried likelihood** — a finite `--max-branch-length` is refused by name
+>    (TS keeps the ACCEPTED proposal's `currentLL` after a cap reversion; the native is the correct tier), with
+>    the discriminating equality PINNED so the refusal fails when TS is repaired.
 >
-> T0.1 is CONFIRMED but MIS-LOCATED — the trait prior IS in the reattach weight prior and weight likelihood
-> (both exactly 0.00e+0); the hole is the branch-length/param accept arms, at machine precision only.
-> T0.2: the Dirichlet boundary semantics are NOT consistent across the five operators.
->
-> ⚠ Ungated partial fix work exists on `wip/tranche-0-partial-ungated` (+364/−87 across 4 files, incl. a
-> 376-line `commands/mcmc.rs` change). It has NO backstop, NO suite run, NO wasm rebuild and unknown
-> completeness. Treat it as a hint; re-derive from the findings doc.
-- **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`
-  together but the trait prior may not be folded into the accept/weight-prior ⇒ a potential SILENT mis-score.
-  VERIFY the actual native behavior; if it mis-scores, either fold it (the fix) or GUARD it (refuse the combo)
-  — never silently wrong. Then audit the ~137 die() guards for any OTHER accept-parsing-but-not-fully-handled combo.
-- **T0.2 Dirichlet +∞ op_log_hr boundary (#102):** consistent +∞ Hastings semantics at a simplex boundary across
-  all Dirichlet operators (trait/CAT/GTR/cmixture/partition). Edge-case robustness; small.
+> **⛔ GATE BLINDNESS REPAIRED, not just worked around.** Every one of the 20 was invisible to a passing gate,
+> in four distinct modes, each now a cell: a COUNT FLAG only ever exercised at a typical value (13 suites pass
+> `--gamma`; not one ever passed K=0 or K=1); a FILE-VALUED flag only ever exercised at its bundled default;
+> a CLASS-WEIGHT lever pinned to its neutral value BY CONSTRUCTION in a two-hop gate; and a missing
+> CROSS-PRODUCT cell. Plus one outright repair: `native-cli-tuning-flags.test.ts` carried a
+> `max-branch-length` PARITY cell whose own comment admitted "the cap may not bind in 60 iters (non-vacuity
+> not asserted)" — a parity claim whose feature never fires asserts nothing; it is now a refusal cell.
+
+- **T0.1 trait × bl-prior/Mode-2/2nd-family (#101) — HALF SHIPPED, half DEFERRED-BY-NAME.**
+  The UNFAITHFUL-PERMISSIVE half is CLOSED: trait × `--time-tree` (native exit 0 with a 401-row trace where
+  TS crashes) is now refused by name with the TS throw pinned. The remaining half is a MACHINE-PRECISION
+  CANARY (`maxHRΔ = 3.553e-15`; `-o` and all 1200 trace rows byte-identical on both tiers at the CLI), with
+  the root cause PROVEN by the probe — a two-part patch drove all 12 engine cells to exactly 0.00e+0 and
+  reverting either part reintroduced the residual:
+  (a) `engine/target.rs apply_score_accept` (the treeScale/branchSlide accept path, 2 call sites at
+      `state.rs:2744/2766`) receives `trait_ref` and uses it ONLY for `engine_likelihood` — it never adds
+      `trait_prior` after the `log_bl_prior` term, although the comment directly above it states that exact
+      failure mode for `owner_prior` (adversarial-review Finding 1, fixed for `owner_prior`, never extended);
+  (b) the 6 trait term-op arms (codes 104/105/106/107 at `state.rs:5128/5130/5152/5154/5175/5177`) and
+      `log_prior_full` (`state.rs:1506`) fold trait BEFORE bl, i.e. `(E+T)+bl`, while TS's `sumPrior` is a
+      FLAT LEFT-FOLD in CLI registration order — `exponentialBranchLength` at `run-analysis.ts:1220` BEFORE
+      `traitCTMC` at `:1240` ⇒ `(E+bl)+T`. Load-bearing only once a THIRD nonzero family is present.
+  SAME CLASS, suspected not measured: the +I/+Γ arms (codes 12/13), `param_prior_const` (`state.rs:2193`,
+  which seeds every Mode-2 dated accept arm), and the four K=1 topology movers at `topology/moves.rs:67-68 /
+  1052-53 / 1147-48 / 1220-21`, all of which add `owner_prior_const` but not trait.
+  TURN-KEY SCOPE: either 9 edit sites, or the drift-proof shape — thread a `trait_c` through
+  `full_prior_from_param` (`engine/timetree/dispatch.rs:1002`), folded AFTER `log_bl_prior`, which makes the
+  omission a COMPILE ERROR at all 88 call sites (84 state.rs, 4 align/moves.rs, 1 dispatch.rs) and sweeps in
+  the suspected sites above. Every added term is `0.0` when `trait_ref` is None ⇒ byte-neutral for non-trait
+  BY CONSTRUCTION, but that must be RE-PROVEN (full `engine-logsub-parity` + the native-cli byte-identity
+  gates), and the GATE does not exist yet: it needs a §A5e describe with the six co-active cells
+  (trait × bl-prior, trait × bl-prior × `--sample-indel`, each on DNA-4/protein-6/8 at N=120).
+  NOT TAKEN in the 2026-11-01 batch: a 1-ULP canary with no CLI-observable effect did not justify a 9-to-88
+  site engine change validated by a harness that would have to be authored in the same pass.
+- **T0.2 Dirichlet boundary (#102) — DEFERRED-BY-NAME, and the DB question is SETTLED BY PROOF (not by a
+  statistical gate).** ★ The probe's decisive finding INVERTS the issue title: **no silent detailed-balance
+  break exists anywhere.** The 15 guarded TS sites and all 13 Rust arms reject on a predicate over the
+  UNORDERED pair {x, x'} — the guard fires iff `Δ = logDir(x|κx') − logDir(x'|κx)` is non-finite, the reverse
+  ratio is exactly `−Δ`, and non-finiteness is invariant under negation — hence a SYMMETRIC support
+  restriction, DB-preserving by the same lemma Extension I's `candidateFilter` uses. The ONE unguarded site
+  (TS `trait.exchMove`/`freqMove`, `ts/phylogeo/trait-ctmc.ts:198`) produces `+∞` or `NaN`, and since
+  `logDirichletDensity` returns `-∞` for ANY α at an exact zero the accept becomes `NaN`, which the runner
+  turns into a HARD THROW — a reachable ABORT, not a wrong answer. Rust guards that site; TS does not, so
+  what remains is a FAITHFULNESS divergence (TS aborts where Rust cleanly rejects) plus a shape cleanup:
+  R1 one shared `dirichletProposalLogHR(xCur, xNew, αCur, αNew)` helper (byte-neutral at 15 of 16 TS sites
+  and all 13 Rust arms; deliberately NOT byte-neutral at the trait site, which is the point), and R2 the
+  project's existing SYMMETRIC-CLAMP precedent — `α_i = max(κ·x_i, 1e-300)`, the same constant
+  `subSimplexBlockAlpha` already uses — applied at the two sites with no floor (CAT, partition), which also
+  removes TS's `sampleGamma: shape must be positive` abort (a second tier divergence: Rust's
+  `sample_dirichlet([100,0,0])` returns `[1,0,0]` and does not panic). Leave the trait site's existing 1e-12
+  floor alone so its gated trajectories are untouched. Also FLAGGED by the probe, unfixed: the conjugate
+  `siteOmega/siteNu/mutselSites.weightGibbs` draws are `kind:'gibbs'` with `logHR: 0`, so they accept
+  DETERMINISTICALLY and a zero draw would enter the state unchecked — unreachable at the default δ=1
+  (P ≈ exp(−744)) but LIVE below δ ≈ 0.02, which is CLI-exposed (`--site-omega-conc`,
+  `--raser-persite-conc`, `--mutsel-sites-conc`, `--partition-conc`).
 
 ## Tranche 1 — high-value, low-effort CLI wiring (engine already has it)
 - **T1.1 `--weight-timevalid-slide[-mtm]` — ✅ SHIPPED (c81b1ee2, 2026-10-25).** Wired into the Mode2Wire

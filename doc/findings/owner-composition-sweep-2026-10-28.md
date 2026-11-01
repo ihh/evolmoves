@@ -341,13 +341,24 @@ refusal are both DERIVED from the row (`trait_uncomposed_owner`) and a new owner
 
 ---
 
-## 5. TS-side defects (recorded; the native side is handled)
+## 5. TS-side defects (recorded; the native side is handled EXCEPT where noted in item 1)
+
+> ★ **CORRECTION, 2026-11-01.** This section's heading asserted "the native side is handled" for every
+> item below.  For **item 1 that was FALSE**: the native had NO refusal for `--time-tree --trait-ctmc`
+> and ran 400 dated trait iterations (exit 0, a 401-row trace written) while the TS CLI exits 1.  It was
+> missed here because its symptom is a bare `TypeError`, not a thrown "the '<slot>' slot is unset"
+> message, so the grep that located its two documented siblings did not locate it.  The refusal is now
+> in place (`rust/src/bin/evolmoves/commands/mcmc.rs`, alongside the `--mixdom` and `--summed-out-msa`
+> siblings) with the TS throw PINNED in `ts/__tests__/native-cli-tranche0-guards.test.ts`; lifting it
+> needs the TS seed fix AND the engine's trait term-op push order.  See
+> `doc/findings/tranche-0-guard-audit-2026-11-01.md`.
 
 1. **`--time-tree --trait-ctmc` → raw TypeError.** `ts/phylogeo/trait-ctmc.ts:315 readRate`:
    "Cannot read properties of undefined (reading 'value')".  Owner-independent (reproduces on plain
    `-m lg.json`).  The Mode-2 auto-seeded-plugin unset-slot class, sibling of the documented
    `--time-tree --mixdom` and `--time-tree --summed-out-msa` throws — the re-seed fix at
    `ts/mcmc-runner.ts:3951-3977` does not cover a WRAPPER-owned slot.
+   **★ The native now REFUSES this by name (2026-11-01); it previously did not — see the correction above.**
 2. **`--gtr` × a BLOCKY (profile-mixture) model** — TS dies with a raw wasm `unreachable`; the native refuses
    cleanly by name.  Neither produces a wrong answer, so this is a diagnosability item.
 3. **A model JSON with an explicit diagonal in `subrate`.** OWNERSHIP IS INVERTED from the handover: `lg.json`,
