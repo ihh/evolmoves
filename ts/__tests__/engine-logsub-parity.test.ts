@@ -16,7 +16,8 @@ import { monophylyConstraintTerm } from '../timetree/monophyly';
 import { makeCarriedCLVScorer } from '../carried-clv';
 import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { DenseRateMatrix, RateMatrix } from '../submat';
+import { DenseRateMatrix, RateMatrix, denseRateMatrixFromJSON } from '../submat';
+import { buildBuiltInMatrix } from '../io/protein-matrices';
 import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
 import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths, pruneGraftForward, pruneGraftAlignForward } from '../mcmc';
 import { DeleteBranch } from '../history';
@@ -7408,6 +7409,156 @@ describe('P2 (+I) — engine_log_sub_invariable == TS computeLogSub with +I (fix
       expect(maxErr).toBe(0);
     });
   }
+});
+
+// ★ BLINDNESS REPAIR (2026-10-31) — the +I / +I+Γ families above, and in fact EVERY test in this
+// 1012-test file, were STRUCTURALLY INCAPABLE of seeing the invariant-class zero-generator defect, at
+// any horizon, because of a property of their FIXTURES rather than their assertions.
+//
+// THE DEFECT.  TS folds the +I class into `params.sub` as `buildZeroRateMatrix` — an identically-ZERO
+// `DenseRateMatrix` — and then reads its log-transition through the generic reversible eigensolve.  With
+// `Q ≡ 0` the symmetrised `S = 0`, so `P_sym` comes back EXACTLY `I`, and the de-symmetrisation's last
+// step `P_ii = (1/√π_i)·P_sym_ii·√π_i` degenerates into a `√π` multiply-divide ROUND-TRIP.  The Rust
+// engine never pays it (`PeelSpec::block_rev(PeelBlock::Invariant)` → `None`, and both
+// `build_felsenstein_params_spec` and `mixture_logexp_blockdiag` write the EXACT identity instead), so
+// the two tiers' invariant block differed by 1 ULP on exactly those states where the round-trip is lossy.
+//
+// ⛔ WHY NOTHING HERE COULD SEE IT.  The round-trip's lossiness is a pure function of π, and BOTH rate
+// matrices this file uses have π for which it is EXACT at every state:
+//    `protGtr`  — uniform π = 1/20          → 0 of 20 states lossy
+//    `dnaGtr`   — π = [0.3, 0.2, 0.25, 0.25] → 0 of  4 states lossy
+// while the CLI's actual default protein model, LG08, has 3 of 20 (states 9, 10, 16).  So the backstop's
+// `expect(maxErr).toBe(0)` was passing on fixtures in which the defective expression is the identity —
+// not a horizon artefact, not a tolerance, a fixture artefact.  This is a NEW entry in this port's
+// gate-blindness catalogue (alongside two-hop legs, one array fed to both sides, and `-o`-only
+// assertions): a hand-written "nice-π" generator masks a π-DEPENDENT float defect.
+//
+// ⛔ AND A SECOND, DEEPER LAYER OF BLINDNESS — MEASURED, not assumed.  Swapping in a lossy-π generator
+// is NECESSARY but NOT SUFFICIENT: re-running `engine_log_sub_invariable` / `engine_log_sub_gamma` on
+// LG08 over a (p_inv, α, K) grid still reports maxErr = 0.00e+0 WITH THE FIX REVERTED.  The reason is
+// scale: the defect is `-1.11e-16` on a log-transition DIAGONAL, i.e. ~1e-16 absolute, which enters the
+// invariant class's per-column term and is then rounded away by the `logSumExp` over classes — 1 ULP of
+// a column logL of magnitude ~70 is 1.4e-14, a hundred times larger.  So NO DIRECT-VALUE LIKELIHOOD
+// COMPARISON, at any fixture, can see this; it materialises only after accept-decision AMPLIFICATION
+// over a chain (measured: 17 of 400 trace rows for `--gtr --invariable`, 113 of 400 at seed 11, first
+// divergence as early as iteration 3 for `--invariable` alone).  That is the real reason every
+// aggregate-value family in this file was blind, and it is why the chain-level gate lives in
+// `ts/__tests__/native-cli-invariable-zero-generator.test.ts`.
+//
+// THE REPAIR THAT IS ACTUALLY SENSITIVE, therefore, is a BIT-LEVEL pin on the offending operand itself
+// rather than on anything it is summed into: the folded +I class's log-transition matrix must be EXACTLY
+// the identity the engine writes ({0 on the diagonal, −∞ off}), at every branch length, through BOTH
+// accessors the two peel paths read (`logExpBlocks` for Felsenstein, `expBlocks` for the carried-CLV
+// attachment scorer).  Plus the fixture-sensitivity assertion, so a future edit cannot quietly restore
+// the nice-π blindness.  Write-up: `doc/findings/invariant-class-zero-generator-expm-2026-10-31.md`.
+describe('P2 (+I) BLINDNESS REPAIR — lossy-√π production generator (LG08): +I / +I+Γ logSub == TS', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
+    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_log_sub_invariable !== 'function' || typeof mod.engine_log_sub_gamma !== 'function') {
+    test.skip('WASM engine_log_sub_{invariable,gamma} unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  /** States where `(1/√π_i)·√π_i !== 1` in IEEE — the ONLY states at which the defect is observable. */
+  const lossySqrtStates = (pi: readonly number[]): number[] =>
+    pi.map((p, i) => [i, p] as const)
+      .filter(([, p]) => { const s = Math.sqrt(p); return !Object.is((1 / s) * s, 1); })
+      .map(([i]) => i);
+
+  // ⛔ THE ANTI-BLINDNESS ASSERTION.  Without this, the two parity cells below could silently become
+  // vacuous (as the pre-existing CASES are) under any future fixture change.
+  test('fixture sensitivity: the production LG08 π has lossy √π states, the old CASES π do NOT', () => {
+    const lg = denseRateMatrixFromJSON(buildBuiltInMatrix('lg'));
+    const lossy = lossySqrtStates(lg.getEqmProbs());
+    // eslint-disable-next-line no-console
+    console.log(`[blindness-repair] LG08 lossy-√π states = [${lossy.join(',')}]; ` +
+      `protGtr = [${lossySqrtStates(protGtr().getEqmProbs()).join(',')}]; ` +
+      `dnaGtr = [${lossySqrtStates(dnaGtr().getEqmProbs()).join(',')}]`);
+    expect(lossy.length).toBeGreaterThan(0);                       // the new fixture CAN see the defect
+    expect(lossySqrtStates(protGtr().getEqmProbs())).toEqual([]);   // documents the old blindness
+    expect(lossySqrtStates(dnaGtr().getEqmProbs())).toEqual([]);
+    expect(lg.usesEigendecomp()).toBe(true);                        // the lossy path is the live one
+  });
+
+  /** The folded `params.sub` under `+I` (optionally `+Γ`); block 0 is the invariant class. */
+  const foldedSub = (rm: DenseRateMatrix, pInv: number, gamma?: { alpha: number; K: number }) => {
+    const extra = new Map<string, { kind: string; value: unknown }>();
+    extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+    if (gamma) {
+      extra.set('rates.gammaAlpha', { kind: 'RealArray', value: [gamma.alpha] });
+      extra.set('rates.gammaK', { kind: 'RealArray', value: [gamma.K] });
+    }
+    return tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params).sub;
+  };
+
+  // ★ THE SENSITIVE PIN.  Bit-level, on the operand itself: the +I class's log-transition must be
+  // EXACTLY {0 on the diagonal, −∞ off}, which is what the Rust engine writes for
+  // `PeelBlock::Invariant`.  Both accessors, because the two peel paths read different ones:
+  // `logExpBlocks` (ts/felsenstein.ts) and `expBlocks` + `Util.log` (ts/carried-clv.ts
+  // `logExpMatrixBlocks` — deliberately NOT on the reversible-WASM log path).
+  for (const cfg of [
+    { tag: '+I', pInv: 0.2, gamma: undefined },
+    { tag: '+I (p_inv=0.05)', pInv: 0.05, gamma: undefined },
+    { tag: '+I (p_inv=0.8)', pInv: 0.8, gamma: undefined },
+    { tag: '+I+Γ K=4 α=0.5', pInv: 0.2, gamma: { alpha: 0.5, K: 4 } },
+    { tag: '+I+Γ K=2 α=2.0', pInv: 0.5, gamma: { alpha: 2.0, K: 2 } },
+  ] as const) {
+    test(`LG08 ${cfg.tag}: the invariant block's log-transition is EXACTLY the identity at every branch length`, () => {
+      const rm = denseRateMatrixFromJSON(buildBuiltInMatrix('lg'));
+      const A = rm.getSize();
+      const sub = foldedSub(rm, cfg.pInv, cfg.gamma);
+      let worstLog = 0;   // max |log-diagonal − 0| over the grid (exactly 0 required)
+      let worstExp = 0;   // max |exp-diagonal − 1| over the grid (exactly 0 required)
+      let offBad = 0;
+      for (const t of [0.05, 0.2, 0.35, 0.6, 1.0, 2.5]) {
+        const le = (sub.logExpBlocks!(t)[0] as unknown as { toArray(): number[][] }).toArray();
+        const ex = (sub.expBlocks(t)[0] as unknown as { toArray(): number[][] }).toArray();
+        for (let i = 0; i < A; i++) {
+          for (let j = 0; j < A; j++) {
+            if (i === j) {
+              worstLog = Math.max(worstLog, Math.abs(le[i][j] - 0));
+              worstExp = Math.max(worstExp, Math.abs(ex[i][j] - 1));
+            } else if (le[i][j] !== -Infinity || ex[i][j] !== 0) offBad++;
+          }
+        }
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[blindness-repair ${cfg.tag}] |logDiag|max=${worstLog.toExponential(2)} ` +
+        `|expDiag−1|max=${worstExp.toExponential(2)} offdiag_bad=${offBad}`);
+      expect(worstLog).toBe(0);   // EXACTLY 0 — pre-fix this was 1.1102230246251565e-16
+      expect(worstExp).toBe(0);   // EXACTLY 0 — pre-fix the exp diagonal was 1 − 2⁻⁵³
+      expect(offBad).toBe(0);
+    });
+  }
+
+  // The aggregate value is RETAINED only as a no-regression floor; it is NOT the gate (measured
+  // insensitive — it reads 0.00e+0 with the fix reverted; see the header).
+  test('LG08 aggregate +I / +I+Γ logSub still matches TS (no-regression floor, NOT the sensitive gate)', () => {
+    const rm = denseRateMatrixFromJSON(buildBuiltInMatrix('lg'));
+    const { q, pi } = qFlatAndPi(rm);
+    let maxErr = 0;
+    for (const h0 of [gappedProt(), gappedProt8()]) {
+      const hjson = serializeHistory(h0);
+      for (const pInv of [0, 0.05, 0.2, 0.5, 0.8]) {
+        const ts = computeLogSub(h0, foldedSub(rm, pInv));
+        maxErr = Math.max(maxErr, Math.abs(ts - mod.engine_log_sub_invariable!(
+          hjson, q, pi, pInv, new Uint32Array(0), new Uint32Array(0))));
+      }
+      for (const alpha of [0.5, 2.0]) {
+        for (const K of [2, 4]) {
+          for (const pInv of [0.05, 0.5]) {
+            const ts = computeLogSub(h0, foldedSub(rm, pInv, { alpha, K }));
+            maxErr = Math.max(maxErr, Math.abs(ts - mod.engine_log_sub_gamma!(
+              hjson, q, pi, alpha, K, pInv, new Uint32Array(0), new Uint32Array(0))));
+          }
+        }
+      }
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[blindness-repair aggregate] maxErr=${maxErr.toExponential(2)}`);
+    expect(maxErr).toBe(0);
+  });
 });
 
 // P2 (+Γ / +I+G likelihood, increment 2a) — the discretised-Γ rate-mixture logSub in Rust ==

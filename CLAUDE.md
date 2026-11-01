@@ -85,20 +85,23 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-10-31)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **428 suites / ~4673 tests**, measured 2026-10-26 as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **437 suites / 4895 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
 `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
 plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **363 passed / 2 skipped of 365 suites, 3190 passed /
-7 skipped of 3197 tests, ~4.5 min** (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **363 passed / 2 skipped of 365 suites, 3191 passed /
+7 skipped of 3198 tests, ~4.5 min** — re-measured 2026-10-31; the previously-recorded 3190/3197 is 1 test short of what the stated
+tier-1 recipe actually collects, and neither gate added by the +I zero-generator batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
 `_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed.  ⚠ ONE suite in
 this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
-**(2)** `npx jest engine-logsub-parity` **alone** — **1012/1012, ~93 min** (never run it concurrently with other jest);
-**(3)** `npx jest native-cli- --runInBand` — **70 suites / 663 tests, ~45 min** (+1 suite / +7 tests on 2026-10-31:
+**(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
+2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
+**(3)** `npx jest native-cli- --runInBand` — **71 suites / 678 tests, ~50 min** (+1 suite / +15 tests on 2026-10-31:
+`native-cli-invariable-zero-generator`, the native-vs-**TS-CLI** per-iteration-trace +I gate; before that, +1 suite / +7 tests:
 `native-cli-mixdom-exch-parity`, the native-vs-**TS-CLI** per-iteration-trace MixDom gate; 569 → 605 with the 2026-10-28
 owner-composition sweep's new gates: 31 in `native-cli-combination-matrix` (82 s → ~142 s), 5 in
 `native-cli-flag-surface` (incl. the COMPLETE-SURFACE TS-flag diff) and 2 re-baselined to parity cells in
@@ -116,6 +119,61 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### `+I` native-vs-TS: CLOSED at exactly 0.00e+0 — the invariant class's ZERO generator went through the eigensolve (2026-10-31)
+- `doc/findings/invariant-class-zero-generator-expm-2026-10-31.md`. The reported canary was
+  `--gtr --invariable --gamma 4` (3 differing trace rows at iterations 94/95/96, 1.42e-14, `-o` identical) and the
+  conjunction looked load-bearing. **★ PLAN CORRECTION — it is not: the discriminator is `p_inv > 0` ALONE.** Measured
+  at 400 iterations: `--gtr` / `--gtr --gamma 4` / `--gamma 4` / base are **exactly 0**, while `--invariable` ALONE
+  diverges at **iteration 3** (23 rows), `--invariable --gamma 4` without GTR at 17, `--gtr --invariable` at 17 (first
+  iteration 226 — and **0 rows at 200**, a window artefact, as is the canary's own 0 at 60 iterations). `--gtr` has no
+  causal role; it only reshapes the move stream.
+- **MECHANISM.** TS folds `+I` into `params.sub` as `buildZeroRateMatrix` (`ts/tkf.ts`) — an identically **ZERO**
+  `DenseRateMatrix` — and then read its transition matrix through the generic reversible eigensolve. For `Q ≡ 0` the
+  symmetrised `S = 0`, so `P_sym` returns **exactly `I`**, and the de-symmetrisation's last step
+  `P_ii = (1/√π_i)·P_sym_ii·√π_i` (`rust/src/numerics/matexp.rs:145-147`) degenerates into a **`√π`
+  multiply-divide ROUND-TRIP** = `1 − 2⁻⁵³` wherever `π_i` makes it lossy — **3 of 20 states for the CLI's default
+  LG08** (9, 10, 16) ⇒ a log-transition diagonal of `−1.11e-16` instead of exactly `0`, **t-INDEPENDENT** (a property
+  of π, not of the branch length), in the invariable class's CLV at every node of every column. The Rust engine never
+  paid it — `PeelSpec::block_rev(PeelBlock::Invariant)` is `None` and both `build_felsenstein_params_spec` and
+  `mixture_logexp_blockdiag` write the EXACT identity. **The third instance of the lossy-round-trip canary class.**
+- **The fix is TS-side; the ENGINE IS UNCHANGED and was right throughout** (`exp(0·t) = I` is exact mathematics with
+  no modelling content — there is no spec reading under which a `+I` transition diagonal below 1 is correct, so this
+  was a rounding bug in the reference, not a port gap). `ts/submat.ts` `DenseRateMatrix.zeroGen`: an all-entries-zero
+  predicate short-circuits `logExpBlocks` → exactly `{0 diag, −∞ off}` **and** `exp`/`expBlocks` → exactly `I`.
+  **Both are required**: the carried-CLV attachment scorer reads `expBlocks()` + `Util.log` (`ts/carried-clv.ts
+  logExpMatrixBlocks`), deliberately NOT the reversible-WASM log path. Keyed on the matrix's **STRUCTURE**, not on
+  `pInv > 0`, because TS inserts the zero block on SLOT presence while Rust's `blocks()` keys on `pv > 0.0`.
+- **AFTER: 15 of 15 configs at exactly `0.00e+0`** (both seeds, 60/200/400 iterations, a gapped fixture, and all four
+  non-`+I` controls). **Provenance triple — ★ INVERTED, because the fix is TS-side:** the NATIVE trace is
+  byte-UNCHANGED 15/15 (nothing under `rust/`), the TS trace CHANGED in exactly the 8 already-divergent configs and is
+  byte-UNCHANGED in the other 7, and post-fix TS == pre-fix NATIVE byte-for-byte 15/15. **No currently-passing config
+  moved bytes**, and both logHR goldens pass unchanged (no re-baseline).
+- **⛔ WHY EVERY GATE WAS BLIND — TWO layers, both MEASURED.** (1) **FIXTURE**: the lossiness is a pure function of π,
+  and *every* rate matrix in the 1012-test `engine-logsub-parity` backstop has a π for which the round-trip is EXACT
+  — `protGtr` is uniform 1/20 (0 of 20 lossy), `dnaGtr` is `[.3,.2,.25,.25]` (0 of 4) — so a hand-written "nice-π"
+  generator cannot express a π-DEPENDENT float defect (NEW entry in the blindness catalogue, next to two-hop legs, one
+  array fed to both sides, and `-o`-only assertions). (2) **SCALE, the deeper one**: fixing (1) is NOT enough —
+  `engine_log_sub_invariable`/`_gamma` on LG08 over a `(p_inv,α,K)` grid reads `0.00e+0` **with the fix reverted**,
+  because ~1e-16 in one `logSumExp` term is 100× below 1 ULP of a logL of ~70. **No direct-value likelihood comparison
+  can see this at all**; it needs accept-decision amplification over a chain.
+- **GATES** (each verified NON-VACUOUS by `git stash`-ing the fix): `ts/__tests__/native-cli-invariable-zero-generator.test.ts`
+  (15) — native vs TS CLI at **DEFAULT move weights**, `--trace --thinning 1` compared byte-for-byte AND `-o`,
+  per-iteration max|Δ| asserted `=== 0`, the four non-`+I` controls in the SAME describe, every cell labelled with its
+  MEASURED pre-fix divergence and both window-artefact cells called out as such; non-vacuity off TS stderr
+  (`Subtree realignment` proposed, `pInvSlide` proposed AND accepted). Plus the `P2 (+I) BLINDNESS REPAIR` describe in
+  `engine-logsub-parity.test.ts` (7) — **bit-level on the operand**, not on anything summed into it: the folded `+I`
+  class's log-transition must be EXACTLY `{0, −∞}` and its `exp` exactly `I`, through BOTH accessors, 6 branch lengths
+  × 5 `(p_inv,α,K)` configs (5/5 fail reverted at `1.11e-16`). Both carry an **anti-blindness assertion** that the
+  fixture's π still HAS a lossy-√π state, and the backstop one also pins that `protGtr`/`dnaGtr` do NOT.
+- **Byte-neutral for the backstop, MEASURED not argued**: for both backstop fixtures the pre-fix eigensolve-derived
+  zero block is bit-identical to the exact identity at all 6 branch lengths and all entries, so every
+  `engine-logsub-parity` family is unaffected (confirmed by the full re-run).
+- **NAMED, NOT FIXED (cost makes it Ian's call):** the lossy `√π` round-trip is removable for EVERY generator by
+  taking `p[(i,i)] = p_sym[(i,i)]` directly in `matexp.rs` (mathematically identical). NOT done here — TS reaches that
+  same Rust code, so it would shift `exp(Q·t)` by up to 1 ULP for every model on BOTH tiers at once, i.e. a broad
+  deliberate re-baseline of the goldens and of every parity family. It would NOT subsume the engine's
+  `PeelBlock::Invariant` shortcut, which should stay (exact AND skips an eigensolve).
 
 ### plain `--mixdom` native-vs-TS: CLOSED at exactly 0.00e+0 — the d3f1 wire's lossy `exch` round-trip (2026-10-31)
 - **The last `--mixdom` canary (181 of 200 trace rows differing, first at iteration 7, max 2.273737e-13 = 16 ULP,

@@ -284,6 +284,47 @@ export class DenseRateMatrix implements RateMatrix {
    *  unavailable state is left `undefined` so it retries once the browser kernel finishes init. */
   private wasmExp: { expAt(t: number): number[][]; logExpAt(t: number): number[][] } | null | undefined = undefined;
 
+  /** ⛔ STRUCTURALLY-ZERO GENERATOR SHORT-CIRCUIT — `exp(0·t) = I` EXACTLY, for every `t`.
+   *
+   *  `Q ≡ 0` is a *reachable production generator*: it is the +I (invariable-sites) class that
+   *  {@link tkf92ParamsFromState}'s `buildZeroRateMatrix` folds into `params.sub` whenever
+   *  `rates.pInv` is present (`\secref{subparam}`).  Routing it through the generic reversible
+   *  eigensolve is both unnecessary and LOSSY: with `Q = 0` the symmetrised `S = 0`, so its
+   *  eigen-reconstruction `P_sym` is exactly `I`, and the de-symmetrisation's final step
+   *  `P_ii = (1/√π_i)·P_sym_ii·√π_i` becomes a `√π` multiply-divide ROUND-TRIP — which rounds to
+   *  `1 − 2⁻⁵³` for every state whose `π_i` makes `(1/√π_i)·√π_i ≠ 1` in IEEE (3 of 20 for LG08:
+   *  states 9, 10, 16).  The resulting `log`-diagonal `−1.11e-16` (instead of exactly `0`) is
+   *  t-INDEPENDENT — it is a property of `π`, not of the branch length — and it enters the
+   *  invariable class's CLV at every node of every column, so the `p_inv`-weighted `logSumExp`
+   *  carries ~1e-16..1e-15 of pure noise that occasionally crosses a representable boundary.
+   *  That was the whole of the native-vs-TS `+I` divergence (1 ULP at |logL| ≈ 70, healing on the
+   *  next accepted topology move); the Rust engine never had it, because
+   *  `PeelSpec::block_rev(PeelBlock::Invariant)` returns `None` and both the target peel
+   *  (`build_felsenstein_params_spec`) and the carried-CLV scorer (`mixture_logexp_blockdiag`)
+   *  write the EXACT identity instead.  See `doc/findings/invariant-class-zero-generator-expm-2026-10-31.md`.
+   *
+   *  Keyed on the matrix's STRUCTURE (every entry exactly 0 — `-0 === 0`, so the `-0` diagonal
+   *  `setNegativeDiagonal` writes is covered), NOT on `pInv > 0`: TS inserts the zero block
+   *  whenever the `rates.pInv` SLOT is present while Rust's `MixtureCfg::blocks()` inserts it only
+   *  when the VALUE is positive, so a value-keyed guard would miss the pre-`sampleInitial` window.
+   *  Never an approximation — `exp(0·t) = I` is exact mathematics with no modelling content, so
+   *  this is the exact value for ANY all-zero generator, not just the +I class. */
+  private zeroGen: boolean | undefined = undefined;
+  /** Memoized exact `exp(0·t) = I` / `ln I` (t-INDEPENDENT ⇒ one object serves every `t`). */
+  private zeroExpMemo: math.Matrix | undefined = undefined;
+  private zeroLogExpMemo: math.Matrix | undefined = undefined;
+
+  /** True iff every entry of `Q` is exactly zero (see {@link zeroGen}). */
+  private isZeroGenerator(): boolean {
+    if (this.zeroGen !== undefined) return this.zeroGen;
+    let z = true;
+    outer: for (const row of this.matrix) {
+      for (const v of row) if (v !== 0) { z = false; break outer; }
+    }
+    this.zeroGen = z;
+    return z;
+  }
+
   /** Drop every exp-derived cache.  Called by all content mutators (`setRate`,
    *  `setProb`, `setProbs`, `setNegativeDiagonal`).  Both caches depend on the
    *  matrix content; the eigendecomposition additionally depends on π (via D),
@@ -295,6 +336,9 @@ export class DenseRateMatrix implements RateMatrix {
     this.eigReversible = false;
     this.eigBuilt = false;
     this.wasmExp = undefined;
+    this.zeroGen = undefined;        // structure changed → re-test for the all-zero generator
+    this.zeroExpMemo = undefined;
+    this.zeroLogExpMemo = undefined;
   }
 
   /** Lazily build the deterministic Rust/WASM reversible `exp(Q·t)` object, or return null so `exp()`
@@ -374,6 +418,17 @@ export class DenseRateMatrix implements RateMatrix {
   }
 
   exp(time: Real): math.Matrix {
+    // `Q ≡ 0` ⇒ exp(0·t) = I EXACTLY, for every t (see `zeroGen`).  Must be covered here as well as
+    // in `logExpBlocks`: the carried-CLV attachment scorer reads `expBlocks()` + `Util.log`
+    // (ts/carried-clv.ts `logExpMatrixBlocks`), NOT the reversible-WASM `logExpBlocks`.
+    if (this.isZeroGenerator()) {
+      if (this.zeroExpMemo === undefined) {
+        const n = this.matrix.length;
+        this.zeroExpMemo = math.matrix(
+          Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))));
+      }
+      return this.zeroExpMemo;
+    }
     const hit = this.expCache.get(time);
     if (hit !== undefined) return hit;
     // Deterministic Rust/WASM reversible exp(Q·t) when eligible (WASM-everywhere M1); else the mathjs
@@ -428,6 +483,15 @@ export class DenseRateMatrix implements RateMatrix {
    *  result is bit-identical either way (the WASM path logs the same `exp` bytes
    *  with the same wasm `libm` `ln`, clamped by `max(·, 0)`). */
   logExpBlocks(time: Real): math.Matrix[] {
+    // `Q ≡ 0` ⇒ ln exp(0·t) = {0 on the diagonal, −∞ off}, EXACTLY, for every t (see `zeroGen`).
+    if (this.isZeroGenerator()) {
+      if (this.zeroLogExpMemo === undefined) {
+        const n = this.matrix.length;
+        this.zeroLogExpMemo = math.matrix(
+          Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : -Infinity))));
+      }
+      return [this.zeroLogExpMemo];
+    }
     const hit = this.logExpCache.get(time);
     if (hit !== undefined) return [hit];
     const we = this.ensureWasmExp();
