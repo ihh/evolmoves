@@ -419,4 +419,58 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
       expect(r.stderr).toMatch(/not compatible with --auto \/ --target-ess/);
     }, 300_000);
   });
+
+  // ───────── mechanism I: the Mode-2 unset-slot TS-throw class, third instance ─────────
+  // `--time-tree × --mixdom` and `× --summed-out-msa` were already refused BY NAME on the grounds that
+  // the TS reference throws, so a native run could not be reproduced.  `× --trait-ctmc` is the SAME
+  // defect (the Mode-2 arm of the #164 initial-logL block adopts `resumeExtra` verbatim, which carries
+  // only `tree.*`, so the trait term's `trait.rate` slot is unset) and was NOT refused: the native ran
+  // 400 dated trait iterations and wrote a 401-row trace while TS exits 1.
+  //
+  // It was missed because its symptom is a bare `TypeError`, not a thrown "the '<slot>' slot is unset"
+  // message, so the grep that found its two siblings did not find it.  That is also why this cell PINS
+  // THE TS THROW: the moment TS is fixed, this test fails, which is the signal to lift the refusal
+  // (after the second, independent blocker named in the refusal message — the engine's trait term-op
+  // push order relative to the Mode-2 block — is also fixed).
+
+  describe('I. the dated trait composition, refused by name + the TS throw PINNED', () => {
+    let traitTsv: string;
+    let demeTsv: string;
+    beforeAll(() => {
+      traitTsv = path.join(dir, 'trait.tsv');
+      demeTsv = path.join(dir, 'deme.tsv');
+      fs.writeFileSync(traitTsv, 'A\tus\nB\tuk\nC\tus\nD\tuk\n');
+      fs.writeFileSync(demeTsv, 'A\td1\nB\td2\nC\td1\nD\td2\n');
+    });
+    const traitFlags = () => ['--trait-ctmc', 'us,uk', '--trait-data', traitTsv];
+
+    it.each([
+      ['--time-tree', ['--time-tree']],
+      ['--yule', ['--yule']],
+    ])('%s x --trait-ctmc: native refuses BY NAME and TS still throws the TypeError', (_n, dated) => {
+      const args = (o: string) => ['--input', input, '-m', LG, '--seed', SEED, '--iterations', '40',
+        '-o', o, ...traitFlags(), ...(dated as string[])];
+      const n = runNative(args('/dev/null'));
+      expect(n.status).toBe(1);
+      expect(n.stderr).toMatch(/--time-tree × --trait-ctmc: the TypeScript reference currently CRASHES/);
+      const t = runTS(args('/dev/null'));
+      expect(t.status).not.toBe(0);
+      // ★ THE PIN.  When TS stops throwing this, the refusal can and must be re-evaluated.
+      expect(t.stderr).toMatch(/TypeError: Cannot read properties of undefined \(reading 'value'\)/);
+      expect(t.stderr).toMatch(/trait-ctmc\.ts/);
+    }, 600_000);
+
+    // The leaf-annotation COLLISION, ported from `ts/cli/evolmoves.ts:883`.  Placed BEFORE the dated
+    // refusal in `commands/mcmc.rs` because TS places its check before the block that implies
+    // `--time-tree`, so a `--masco --trait-ctmc` command line reports the message TS reports.
+    it('--masco x --trait-ctmc at the default --trait-kind: both tiers refuse with the SAME message', () => {
+      bothRefuse('masco-trait', ['--masco', '--masco-deme-data', demeTsv, ...traitFlags()],
+        "--masco and --trait-ctmc both default to the 'phylogeography.deme' leaf annotation.");
+    }, 600_000);
+
+    // The guard must not over-reach: Mode-1 trait is a shipped, gated, bit-identical composition.
+    it('Mode-1 --trait-ctmc still runs, byte-identical native == TS', () => {
+      parity('trait-mode1', traitFlags());
+    }, 1_200_000);
+  });
 });

@@ -1906,6 +1906,47 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if time_tree && summed_out_msa {
         die("--time-tree × --summed-out-msa: the TypeScript reference currently throws here (\"withAncestralSeqs(...): the 'ancestral.sequences' slot is unset\" — the Mode-2 partial-resumeExtra pre-seed does not re-seed the wrapper-owned slot), so a native run could not be reproduced. Refused by name until that is fixed; the engine itself supports the composition.".to_string());
     }
+    // ★ 2026-11-01 — the MASCO × trait-CTMC leaf-annotation COLLISION, ported from the TS CLI
+    // (`ts/cli/evolmoves.ts:883`).  The two compose — different factors — but they must read DISTINCT
+    // leaf-annotation kinds, because MASCO owns 'phylogeography.deme' (the deme structuring the
+    // genealogy) and `mergeLeafAnnotations` would otherwise silently overwrite it per leaf.  The native
+    // happens to read its two data sets from SEPARATE files, so it has no internal collision — but it
+    // still produced a run the reference refuses, which is the faithfulness violation.
+    //
+    // ⛔ NOTE THE INVERSION this closes: of the two branches, the native REFUSED the one TS RUNS
+    // (`--trait-kind trait.host`, refused above at the `--trait-kind` guard as deferred-by-name) and RAN
+    // the one TS REFUSES (the default kind).  Both halves should be decided together, and both sit
+    // related to the `--time-tree × --trait-ctmc` refusal BELOW: MASCO auto-implies `--time-tree`, so
+    // both guards match a `--masco --trait-ctmc` command line.  This one is placed FIRST because TS
+    // places it first — its masco×trait check (`:883`) runs BEFORE the `activeTreePrior` block (`:886`)
+    // that sets `opts.timeTree` — so a doubly-invalid config reports the message the reference reports.
+    if masco && !trait_json.is_empty() && trait_kind == "phylogeography.deme" {
+        die("--masco and --trait-ctmc both default to the 'phylogeography.deme' leaf annotation. MASCO owns that (the deme structuring the genealogy); give the trait CTMC a DISTINCT annotation with --trait-kind <key> (e.g. --trait-kind trait.host) so the two read separate per-leaf data.".to_string());
+    }
+    // ★ 2026-11-01 — THE THIRD SIBLING OF THE TWO ABOVE, which was MISSING: the native ran 400 dated
+    // trait iterations and wrote `-o` + a 401-row trace while the TS CLI exits 1 on an UNCAUGHT
+    // `TypeError: Cannot read properties of undefined (reading 'value')` at
+    // `ts/phylogeo/trait-ctmc.ts:315 readRate` ← `traitFactor` ← `buildAnalysisConfig`
+    // (`ts/run-analysis.ts:1612`).  Same root cause as its two siblings — the Mode-2 arm of the #164
+    // initial-folded-logL block adopts `resumeExtra` VERBATIM, which carries only the `tree.*` slots, so
+    // the trait term's `trait.rate` slot is missing and the bare `!` in `readRate` dereferences
+    // undefined.  It was MISSED by the sweep that found the other two because its symptom is a
+    // TypeError, not a thrown "the '<slot>' slot is unset" message, so no grep for that wording found it
+    // (and `doc/findings/owner-composition-sweep-2026-10-28.md:346` records it under a heading that
+    // claims "the native side is handled" — for this item it was not).  Reproduces with `-q` too (the
+    // logL is computed outside the `if (!quiet)`).  Fires for every dated selector, since they all
+    // auto-imply `--time-tree`.
+    //
+    // ⛔ LIFTING THIS NEEDS TWO FIXES, NOT ONE.  Even with the TS block repaired the tiers would still
+    // diverge: `rust/src/engine/state.rs` pushes the trait term-ops (104-107) AFTER the Mode-2 block
+    // (18-24, 34), while TS registers `traitCTMC` (run-analysis.ts:1240) BEFORE the tree
+    // prior / clock / timeTreeMoves / timeTreeRateMoves (1388-1404) — the term-op push-ORDER class fixed
+    // for tkfdp in c84f1608.  The engine comment at that push site asserts trait's "pool position is
+    // exact" on the premise that trait is the SOLE term family, which this refusal is what enforces.
+    // So: fix the TS seed, move the trait push block ahead of the Mode-2 block, THEN lift.
+    if time_tree && !trait_json.is_empty() {
+        die("--time-tree × --trait-ctmc: the TypeScript reference currently CRASHES here (an uncaught \"TypeError: Cannot read properties of undefined (reading 'value')\" in ts/phylogeo/trait-ctmc.ts readRate — the Mode-2 partial-resumeExtra pre-seed leaves the trait term's 'trait.rate' slot unset), so a native run could not be reproduced. Refused by name, like --time-tree × --mixdom and × --summed-out-msa. Lifting it needs BOTH the TS seed fix AND moving the engine's trait term-op push ahead of the Mode-2 block (TS registers traitCTMC before the tree prior).".to_string());
+    }
     // Cluster H — `--sample-mutsel-sites` now AUTO-ZEROES its align/topology/sliceBranch moves (it joins
     // `fixed_alignment` + `fixed_topology` below), exactly like its structural sibling
     // `--sample-site-omega`.  It used to be a loud named refusal here, on the explicit premise that
