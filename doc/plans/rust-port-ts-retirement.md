@@ -255,6 +255,28 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
   three, TS is the SUPERSET and the refusal is a real port gap, re-measured with the guards lifted.
 
 ## Tranche 0 — correctness / anti-silent-mis-score (DO FIRST)
+
+> **★ AUDITED 2026-11-01 — findings only, NO fix applied.** `doc/findings/tranche-0-guard-audit-2026-11-01.md`
+> records the full result: **277 `die()` guards examined** (this plan's "~137" estimate was low by 2×) across
+> three shards, **20 DANGEROUS** — 6 silent mis-scores, several silent narrowings, plus panics, a missing arity
+> guard and TS defects. Start the fix from that doc's severity ordering; it is a lookup, not a re-derivation.
+> The audit cost ~2M tokens, so do NOT re-run it.
+>
+> Highest-severity items measured (each with evidence in the findings doc): **`--gamma 1` alone is SILENTLY
+> DROPPED** (`has_gamma = gamma >= 2`) while K=1 is explicitly legal in TS ⇒ 400 of 401 trace rows differ, and
+> the same root cause hits every `conflictsWith` owner × `--gamma 1`; **`--gamma 0`** likewise runs where TS
+> refuses; **`--mixfrag <file>` accepts mixtures TS rejects** (weights not summing to 1, ext ≥ 1, negative
+> weight) and materially changes the answer; **trait × `--time-tree`** runs where TS crashes; **two resume
+> fingerprint holes** let a chain continue under a changed move surface or changed Mode-2 parameters; and a
+> **single-taxon `--calibrate`** runs a DEAD chain (4 distinct logL over 400 iterations) where TS refuses.
+>
+> T0.1 is CONFIRMED but MIS-LOCATED — the trait prior IS in the reattach weight prior and weight likelihood
+> (both exactly 0.00e+0); the hole is the branch-length/param accept arms, at machine precision only.
+> T0.2: the Dirichlet boundary semantics are NOT consistent across the five operators.
+>
+> ⚠ Ungated partial fix work exists on `wip/tranche-0-partial-ungated` (+364/−87 across 4 files, incl. a
+> 376-line `commands/mcmc.rs` change). It has NO backstop, NO suite run, NO wasm rebuild and unknown
+> completeness. Treat it as a hint; re-derive from the findings doc.
 - **T0.1 trait × bl-prior/Mode-2/2nd-family (#101):** the native CLI PARSES `--trait-ctmc` + `--bl-prior-rate`
   together but the trait prior may not be folded into the accept/weight-prior ⇒ a potential SILENT mis-score.
   VERIFY the actual native behavior; if it mis-scores, either fold it (the fix) or GUARD it (refuse the combo)
