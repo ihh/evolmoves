@@ -859,7 +859,14 @@ impl EngineState {
     /// `rates.gammaK`, the two-slot schema) so TS skips `sampleInitial` ⇒ this method is NOT on their path ⇒
     /// they stay byte-identical.  (A `lognormal` α prior or additional drawing terms are later N7 slices.)
     pub fn sample_initial_gamma_alpha(&mut self, prior_rate: f64) {
-        debug_assert!(self.sub.mix.gamma_k >= 2, "sample_initial_gamma_alpha: not a +Γ (gamma_k<2) mixture");
+        // `gamma_k >= 1`, NOT `>= 2`.  `--gamma 1` is a configuration the reference supports: TS registers
+        // `gammaIidRateMixture` with K=1 (a live `alphaSlide` + an Exp(1) α prior) and then
+        // `tkf92ParamsFromState` SHORT-CIRCUITS the fold (`isPureGammaK1` ⇒ return the base dense Q), so the
+        // likelihood is the base one — exactly what `MixtureCfg{gamma_k:1, p_inv:0}.is_trivial()` gives here
+        // (`peel_blocks() == 1`, `yang_gamma_rates(1, α) == [1.0]` for every α).  So α is drawn, slid and
+        // priored at K=1 while the peel stays single-class; the previous `>= 2` form was the engine-side
+        // half of the native CLI's `has_gamma = gamma >= 2` silent drop of `--gamma 1`.
+        debug_assert!(self.sub.mix.gamma_k >= 1, "sample_initial_gamma_alpha: not a +Γ (gamma_k<1) mixture");
         debug_assert!(self.mixdom_term.is_none() && self.mixfrag.is_none() && !self.indel_off,
             "sample_initial_gamma_alpha: folded +Γ precondition (no MixDom / MixFrag / Electric-Monk indel override)");
         debug_assert!(self.gtr.is_none() && self.gy94.is_none() && self.raser.is_none() && self.mutsel.is_none()

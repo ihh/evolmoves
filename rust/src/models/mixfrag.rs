@@ -31,31 +31,40 @@ pub struct MixFragMixture {
 }
 
 impl MixFragMixture {
-    /// Port of TS `validateMixFragMixture` — the same rejection conditions (used at construction;
-    /// the score kernels assume a valid mixture).
-    #[allow(dead_code)]
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    /// Port of TS `validateMixFragMixture` (`ts/substmodels/mixfrag.ts:63`) — the same rejection
+    /// conditions, in the same ORDER, with the same MESSAGE text (the CLI wraps them as TS's
+    /// `run-analysis.ts:716` does: `invalid MixFrag mixture: <msg>`).  The score kernels assume a valid
+    /// mixture and index `weights[f]` by `exts` length, so an unvalidated file is not merely mis-scored:
+    /// a 3-ext/2-weight file PANICKED at `mixfrag.rs:90` (exit 101).
+    ///
+    /// ⛔ THIS MUST STAY CALLED.  It carried `#[allow(dead_code)]` and had ZERO callers anywhere in the
+    /// crate while the `--mixfrag`/`--sample-mixfrag` file reader checked only that the two members were
+    /// numeric arrays — so every mixture TS refuses (weights not summing to 1, ext >= 1, negative weight)
+    /// ran to completion natively, exit 0, with a materially different sampled tree.  The `allow` is
+    /// deliberately removed: an uncalled validator is a dead guard.
+    pub fn validate(&self) -> Result<(), String> {
         let f = self.exts.len();
         if f < 1 {
-            return Err("mixfrag: need at least one fragment type".into());
+            return Err(format!("MixFrag: need F≥1 fragtypes, got {f}"));
         }
         if self.weights.len() != f {
-            return Err("mixfrag: exts / weights length mismatch".into());
+            return Err(format!("MixFrag: exts/weights length mismatch ({f} vs {})", self.weights.len()));
         }
-        for &r in &self.exts {
+        // TS checks ext THEN weight inside ONE per-f loop, so for `exts[1]=1.5` the ext error reports
+        // first even if a later weight is also invalid.  Reproduced index-for-index.
+        for (i, (&r, &w)) in self.exts.iter().zip(self.weights.iter()).enumerate() {
             if !(r >= 0.0 && r < 1.0) {
-                return Err("mixfrag: extension prob must be in [0,1)".into());
+                return Err(format!("MixFrag: ext r_{i}={} not in [0,1)", crate::io::newick::js_number_to_string(r)));
+            }
+            if !(w >= 0.0) {
+                return Err(format!("MixFrag: weight w_{i}={} < 0", crate::io::newick::js_number_to_string(w)));
             }
         }
-        let mut sum = 0.0;
-        for &w in &self.weights {
-            if w < 0.0 {
-                return Err("mixfrag: weight must be >= 0".into());
-            }
-            sum += w;
-        }
+        // TS: `m.weights.reduce((a, b) => a + b, 0)` — a left fold from 0.0, reproduced exactly so the
+        // reported sum matches digit-for-digit.
+        let sum = self.weights.iter().fold(0.0f64, |a, &b| a + b);
         if (sum - 1.0).abs() > 1e-9 {
-            return Err("mixfrag: weights must sum to 1".into());
+            return Err(format!("MixFrag: weights sum to {}, not 1", crate::io::newick::js_number_to_string(sum)));
         }
         Ok(())
     }

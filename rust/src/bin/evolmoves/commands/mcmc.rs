@@ -281,6 +281,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         die(format!("--ess-metric must be alignment|topology|mixed|logL, got {ess_metric}"));
     }
     let eff_ess_check_interval = diagnostic_interval.max(8);
+    // ★ 2026-11-01 — `--target-ess` IMPLIES `--auto-burn-in`, exactly as the TS CLI does.  TS
+    // (`ts/cli/evolmoves.ts:967-981`): `autoMode = cfg.auto || targetESS !== undefined`;
+    // `useAsdsf = autoMode && !replica && targetESS === undefined`; `autoBurn = (cfg.autoBurnIn ||
+    // autoMode) && !useAsdsf` — so `--target-ess` (which forces `useAsdsf = false`) always turns the
+    // Geweke cut ON, and TS even prints "Auto burn-in: discarding first N of M thinned records".
+    // The native computed `ab_cut` only `if auto_burn_in`, so `--target-ess --trace` wrote 400 rows where
+    // TS wrote 380, and `--target-ess --samples` wrote 400 records where TS wrote 380 — which then
+    // propagates into `consensus-alignment` / `consensus-tree` / `posterior-predictive`, all of which
+    // consume that file.  MEASURED equal after the implication: native `--target-ess 40 --auto-burn-in`
+    // was already `cmp`-identical to TS `--target-ess 40`, so this is a pure readout contract — the chain
+    // is untouched and `-o` is unaffected.
+    //
+    // `--auto` is refused by name natively, and `--target-ess` is refused under `--replica`, so the
+    // `useAsdsf` arm of TS's rule is unreachable here and needs no counterpart.
+    let auto_burn_in = auto_burn_in || target_ess.is_some();
     // The TS CLI's "implies --time-tree" auto-implies, as ONE ordered rule table (see
     // `apply_time_tree_implies`): a tree-prior selector, then --strict-clock, then --calibrate/--constraint.
     // Order + the one-note-only behaviour mirror `ts/cli/evolmoves.ts` exactly.  (The per-prior
@@ -438,7 +453,72 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // Folded rate mixture: +Γ (--gamma K, K≥2; α ~ Exp(1), slide σ 0.3) and/or +I (--invariable;
     // p_inv ~ Beta(1,1), slide σ 0.5) — both drawn in a sampleInitial phase, in CLI registration
     // order (gamma BEFORE invariable).  Per-flag α-prior/σ/Beta overrides are a later N5 slice.
-    let has_gamma = gamma >= 2;
+    //
+    // ★ 2026-11-01 — THE FLAG-PRESENCE / EFFECTIVE-VALUE SPLIT.  `has_gamma` is the EFFECTIVE "a rate
+    // mixture is built" bit; `gamma_flag` is "the user passed `--gamma`".  They used to be the SAME
+    // expression (`gamma >= 2` from a `default_value_t = 0` arg), which silently DROPPED `--gamma 0` and
+    // `--gamma 1` — a run that exits 0 having ignored a model flag.  The reference's test is the raw
+    // commander STRING's truthiness (`ts/run-analysis.ts:652 if (opts.gamma)`), so BOTH values are
+    // "present" there: `--gamma 0` throws `gammaIidRateMixture: K must be an integer ≥ 1, got 0`, and
+    // `--gamma 1` RUNS a legal single-category mixture with a LIVE `gammaIidRateMixture.alphaSlide`
+    // (measured 14/16 accepted at 400 iters, so it both consumes rng and shifts the selectMove
+    // normaliser — `--gamma 1` diverged native-vs-TS at trace iteration 1, `-o` DIFFERENT).
+    //
+    // The two consequences are now derived from the two DIFFERENT bits, so neither can be confused again:
+    //   * the VALUE guard below refuses K = 0 by name, with the reference's own message;
+    //   * `gamma_flag` — not a `>= 2` threshold — IS `has_gamma`, so `--gamma 1` builds the mixture;
+    //   * `gamma_flag` feeds the composition CENSUS (`c.gamma`), so every `conflictsWith` owner row, the
+    //     `--sample-tkfdp`/`--summed-out-msa`/`--final-target` mixture refusals and the `--rate4site`
+    //     claimant check all see the flag the user actually passed.
+    //
+    // ★ PLAN CORRECTION (2026-11-01).  The first fix attempt REFUSED `--gamma 1` by name, on the premise
+    // that "the native rate-mixture wire only builds a mixture at K >= 2".  That premise is FALSE and the
+    // refusal would have traded a silent mis-score for a declared narrowing of a configuration the
+    // reference supports.  K = 1 is implementable AS-IS, because BOTH tiers collapse it to the
+    // single-class peel by their own explicit short-circuits:
+    //   * TS `ts/tkf.ts:511` `const isPureGammaK1 = K === 1 && !pInvSlot; if (isPureGammaK1) return p;`
+    //     — `tkf92ParamsFromState` returns the BASE dense Q untouched, it does NOT build a 1-block
+    //     BlockyRateMatrix (which would have been `Scaled(1.0)`, and ⛔ `Base` is NOT `Scaled(1.0)` —
+    //     that recomputes the diagonal as `−Σ_{j≠i} s·Q_ij` and differs at the ULP).
+    //   * Rust `MixtureCfg::is_trivial()` is `p_inv <= 0 && gamma_k <= 1` ⇒ `peel_blocks() == 1` ⇒
+    //     `log_sub_history_mix` routes to the single-class `log_sub_history` over the SAME base Q, and
+    //     `ObsTable::rederive_blocks` sizes the table at that same 1 block.
+    //     `yang_gamma_rates(1, α) == vec![1.0]` on both tiers, for every α, so there is nothing to scale.
+    // So at K = 1 the LIKELIHOOD is the base likelihood on both tiers, and the only differences from a
+    // plain chain are the three things the reference's registration produces and the native now produces
+    // too: the `sampleInitial` α draw (one rng), the live `alphaSlide` term-op (code 13 — rng + a shifted
+    // `selectMove` normaliser), and the folded Exp(1) α prior.  All three already key off `has_gamma`.
+    let gamma_flag = gamma.is_some();
+    let gamma = gamma.unwrap_or(0);
+    let has_gamma = gamma_flag && gamma >= 1;
+    // ★ 2026-11-01 — THE FOUR CROSS-CLASS EFFORT SCALARS, HOISTED.  `w_i = C_class·m_i` (TS
+    // run-analysis `classWeightOf` for builtin moves, `termOpClassWeight` for term operators).  They used
+    // to be bound ~1600 lines further down, next to the builtin `eff_*` weights, which is why only the
+    // three indel slides — the one term-op family wired below that point — ever got scaled.  Bound HERE,
+    // before the first owner wire, so every term-op wire can read them and the omission cannot recur.
+    //
+    // THE CLASS MAP, read off the TS operator declarations (censused: 73 'param', 7 'branchLength',
+    // 6 'partition', 1 'topology'):
+    //   'param'       → × c_param.  indel λ/μ/r, +Γ α, +I p_inv, GTR exch/freq, GY94 ω/κ, MutSel
+    //                   fitness/κ, RASER ν/α, siteNu/siteOmega/mutselSites `.weightGibbs`,
+    //                   mutsel-sites fitness, branch-ω, branch-site-ω ω0/ω2, partition rate/freq/exch,
+    //                   CAT profile/profileInformed/αZ/ρ, C-mixture weight/profile/exch, TKF-DP
+    //                   pottsSlide/αZSlice, MixFrag ext/weight, trait exch/freq/rate/BSSVS, and every
+    //                   tree-prior parameter mover.
+    //   'branchLength'→ × c_bl.  treeScale / branchSlide / sliceBranch (builtin) + EXACTLY the seven
+    //                   Mode-2 movers (nodeHeightSlide, timesScaling, rootHeightSlide, upDown,
+    //                   clockRateSlide, clockRateSwap, tipDateSlide) — applied at the `mode2_json` patch.
+    //   'topology'    → × c_topo.  Every Mode-1 topology move + `fbd.sampledAncestorToggle`.
+    //   'alignment'   → × c_align.  alignBranch / alignNode / alignSubtree.
+    //   'partition'   → UNSCALED.  The six `*.reassignGibbs` / `cluster.reassignColumns` ops; there is no
+    //                   `--class-weight-partition` lever, so TS's `classWeights['partition'] ?? 1` is 1.
+    //   undeclared [] → UNSCALED.  `resampleAncestral` (`effectClass: []` ⇒ TS's `cls === undefined`).
+    // Every C = 1 ⇒ `1.0 * w` is bit-identical to `w` in IEEE, so a default run is byte-unchanged BY
+    // CONSTRUCTION (`--class-weight-topology` defaults to 3, and that one was already applied).
+    let c_align = class_weight_alignment;
+    let c_topo = class_weight_topology;
+    let c_bl = class_weight_branch_length;
+    let c_param = class_weight_param;
     // ★ 2026-10-28 sweep, Pattern 3 — the composition CENSUS now runs BEFORE any model-/alphabet-DERIVED
     // seed or precondition.  It used to run ~130 lines further down, AFTER the `--gtr` exch/freq seed and
     // the codon-alphabet checks, which produced two defects of the SAME ordering mistake:
@@ -451,6 +531,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     //     "each own the substitution-felsenstein likelihood factor; choose one."
     // The census reads ONLY flags, so hoisting it is behaviour-neutral for every config it already
     // accepted, and turns both of those into the TS-identical refusal.
+    // Same flag-presence / effective-value split as `--gamma` (see above): `mss_flag` is "the user passed
+    // `--sample-mutsel-sites`" (so the census and the VALUE guard see it even at K=0, matching TS's
+    // `if (opts.sampleMutselSites)` on the raw string), `mss_on` is "a MutSel-sites owner is installed".
+    // `--sample-mutsel-sites 0` used to exit 0 with the owner silently absent; TS refuses it.
+    let mss_flag = sample_mutsel_sites.is_some();
+    let sample_mutsel_sites = sample_mutsel_sites.unwrap_or(0);
     let mss_on = sample_mutsel_sites >= 1;
     let branch_omega_on = branch_omega.is_some();
     let bso_on = branch_site_omega.is_some();
@@ -472,12 +558,34 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // (`branch_omega_on`/`bso_on`/`partition_on`/`mss_on` + the plain owner flags + `electric_monk`) is
     // already bound above, and nothing between the two points writes them.
     let fixed_topology = branch_omega_on || bso_on || partition_on || sample_cat || mixdom || sample_mixdom || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp || summed_out_msa;
-    let fixed_alignment = bso_on || partition_on || electric_monk || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp;
-    // The EFFECTIVE Mode-2 dated-topology weights: zeroed by either forcing class, exactly as TS zeroes
-    // `timeValidSlide` / `timeValidSlideMtm` by name.  Identical to the raw flags when no forcing owner is
-    // active, so a plain dated run is byte-unchanged.
-    let eff_tv_slide = if fixed_topology || fixed_alignment { 0.0 } else { weight_timevalid_slide };
-    let eff_tv_slide_mtm = if fixed_topology || fixed_alignment { 0.0 } else { weight_timevalid_slide_mtm };
+    // ★ 2026-11-01 — `--electric-monk` IS NOT A FIXED-ALIGNMENT OWNER, it is a DELIBERATELY NARROWER set,
+    // and conflating the two silently narrowed the dated move surface.  TS has THREE distinct sets
+    // (`ts/mcmc-runner.ts`):
+    //     FIXED_ALIGNMENT_DISABLED_MOVES  = ALIGNMENT ∪ MODE1_TOPOLOGY ∪ MODE2_NATIVE_TOPOLOGY ∪ {sliceBranch}
+    //     FIXED_TOPOLOGY_DISABLED_MOVES   = MODE1_TOPOLOGY ∪ MODE2_NATIVE_TOPOLOGY
+    //     ELECTRIC_MONK_DISABLED_MOVES    = ALIGNMENT ∪ REALIGNING_TOPOLOGY ∪ {sliceBranch}
+    // and `REALIGNING_TOPOLOGY_MOVES` contains `timeValidSlideMtm` but NOT `timeValidSlide` — its own doc
+    // says electric-monk "KEEPS the non-realigning topology moves (pruneGraft/nni/slideNode/timeValidSlide)
+    // — a BEAST-style run searches topology".  The native derived BOTH dated weights from one
+    // `fixed_topology || fixed_alignment` bool with `electric_monk` folded into `fixed_alignment`, so
+    // `--time-tree --electric-monk --weight-timevalid-slide 4` was SILENTLY INERT: byte-identical to the
+    // same run without the flag, while TS proposed the move 271-400 times and accepted 9-190 of them
+    // (measured at 6/6 configs, seeds 7/11/42 × {--time-tree, --yule, --fbd --dates}, 400-600 iters:
+    // `-o` DIFFERENT, 595-600 of 600 trace rows differing).  The `-mtm` sibling was already correct, which
+    // is what isolated the defect to the non-MTM mover.
+    //
+    // So the owner-driven forcing and the electric-monk forcing are now SEPARATE bindings, and each dated
+    // mover is derived from the TS set it actually belongs to.  `fixed_alignment` keeps electric-monk (its
+    // other ~6 consumers — the Mode-1 align moves, nniAlign/SPRA/slideNodeAlign, sliceBranch — are all in
+    // ELECTRIC_MONK_DISABLED_MOVES too, so they are unchanged).
+    let fixed_alignment_owner = bso_on || partition_on || sample_raser_persite || sample_site_omega || mss_on || sample_tkfdp;
+    let fixed_alignment = fixed_alignment_owner || electric_monk;
+    // The EFFECTIVE Mode-2 dated-topology weights.  Identical to the raw flags when no forcing owner and
+    // no electric-monk is active, so a plain dated run is byte-unchanged.
+    let dated_zeroed_by_owner = fixed_topology || fixed_alignment_owner;
+    let eff_tv_slide = if dated_zeroed_by_owner { 0.0 } else { weight_timevalid_slide };
+    // timeValidSlideMtm REALIGNS the regrafted subtree ⇒ it IS in ELECTRIC_MONK_DISABLED_MOVES.
+    let eff_tv_slide_mtm = if dated_zeroed_by_owner || electric_monk { 0.0 } else { weight_timevalid_slide_mtm };
     // N6 (Ian 2026-10-17): the native mcmc composition reject, descriptor-driven
     // (rust/src/cli/validate_composition.rs), matching the TS mcmc CLI's opts-level checks —
     // selectTreePrior (two-prior) + checkFactorExclusivity (subst/indel single-owner +
@@ -511,7 +619,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if branch_omega_on { c.sub_owners.push("--branch-omega"); }
         if bso_on { c.sub_owners.push("--branch-site-omega"); }
         if sample_mutsel { c.sub_owners.push("--sample-mutsel"); }
-        if mss_on { c.sub_owners.push("--sample-mutsel-sites"); }
+        if mss_flag { c.sub_owners.push("--sample-mutsel-sites"); } // FLAG, not mss_on — see mss_flag above
         if sample_tkfdp { c.sub_owners.push("--sample-tkfdp"); }
         if partition_on { c.sub_owners.push("--partition"); }
         if sample_cat { c.sub_owners.push("--sample-cat"); }
@@ -534,7 +642,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if bdmm { c.tree_priors.push("--bdmm"); }
         if masco { c.tree_priors.push("--masco"); }
         if seir_phydyn { c.tree_priors.push("--seir-phydyn"); }
-        c.gamma = has_gamma;
+        // ★ The CENSUS reads the FLAG, not the effective-mixture bit — see the `gamma_flag` note above.
+        // With `has_gamma` here, `--sample-cat --gamma 1` exited 0 and RAN a CAT chain where TS refuses
+        // `--sample-cat and --gamma are mutually exclusive`; the same `has_gamma` also gated the
+        // `--sample-tkfdp`, `--summed-out-msa` and `--final-target` mixture refusals, so one wrong bit
+        // bypassed four independent guards at once.
+        c.gamma = gamma_flag;
         c.invariable = invariable;
         c.electric_monk = electric_monk;
         c.sample_indel = sample_indel;
@@ -558,6 +671,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         active_factor_flags = flags;
     }
+    // ★ THE PER-FLAG VALUE GUARDS for the two count-valued model flags, placed AFTER the composition
+    // census so a doubly-invalid config reports the SAME message TS does (measured: TS answers
+    // `--sample-cat --gamma 1` with the exclusivity error, not a +Γ range error).
+    //
+    // `--gamma 0`: REFUSED with the reference's own message, verbatim (`ts/substmodels/gamma.ts:320`).
+    //   TS registers the term (the commander STRING "0" is truthy) and `gammaIidRateMixture` throws on
+    //   construction, so the whole run aborts — nothing is sampled on either tier.
+    // `--gamma 1`: ACCEPTED and built (see the `has_gamma` note above for why K=1 needs no new mixture
+    //   machinery on either tier).  K >= 1 is therefore the native's supported range, same as TS's.
+    if gamma_flag && gamma < 1 {
+        die(format!("gammaIidRateMixture: K must be an integer ≥ 1, got {gamma}"));
+    }
+    // `--sample-mutsel-sites 0`: TS's own message, verbatim (`ts/run-analysis.ts:858`).  K >= 1 is
+    // supported natively, so only the zero value needs refusing.
+    if mss_flag && sample_mutsel_sites < 1 {
+        die("--sample-mutsel-sites requires a positive integer number of profiles K, got '0'.".to_string());
+    }
     // GTR (--gtr): seed exch/freq (fixed init, NO rng draw) from the -m model Q via
     // gtr_params_from_rate_matrix; the TS-default block-Gibbs config (freq_k=4, freq_s=80, a_pi=1,
     // exch_k=--gtr-block-size, a_rho=b_rho=1).  `--no-gtr-normalize` disables the unit-rate Q normalize.
@@ -565,8 +695,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let (exch, freq) = gtr_params_from_rate_matrix(&q, &pi);
         Some(GtrModelWire {
             exch, freq, normalize: !no_gtr_normalize,
-            w_freq: weight_gtr_freq, freq_k: 4, freq_s: 80.0, a_pi: 1.0,
-            w_exch: weight_gtr_exch, exch_k: gtr_block_size, a_rho: 1.0, b_rho: 1.0,
+            w_freq: c_param * weight_gtr_freq, freq_k: 4, freq_s: 80.0, a_pi: 1.0,
+            w_exch: c_param * weight_gtr_exch, exch_k: gtr_block_size, a_rho: 1.0, b_rho: 1.0,
         })
     } else {
         None
@@ -581,7 +711,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         Some(Gy94ModelWire {
             omega: 0.4, kappa: 2.0, codon_freqs: pi.clone(), normalize: true,
-            w_omega: weight_gy_omega, w_kappa: weight_gy_kappa, sample_kappa: sample_gy_kappa, sigma: 0.3,
+            w_omega: c_param * weight_gy_omega, w_kappa: c_param * weight_gy_kappa, sample_kappa: sample_gy_kappa, sigma: 0.3,
             omega_shape: 1.0, omega_rate: 1.0, kappa_shape: 2.0, kappa_rate: 1.0,
         })
     } else {
@@ -615,7 +745,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             fitness: vec![0.0; dim], free_indices: (1..dim).collect(), kappa: mutsel_kappa,
             nuc_freqs, codon_mode, sample_kappa: sample_mutsel_kappa, normalize: true,
             sigma_fitness: 0.5, sigma_kappa: 0.3,
-            w_fitness: weight_mutsel_fitness, w_kappa: if sample_mutsel_kappa { weight_mutsel_kappa } else { 0.0 },
+            w_fitness: c_param * weight_mutsel_fitness, w_kappa: c_param * if sample_mutsel_kappa { weight_mutsel_kappa } else { 0.0 },
             fitness_prior_sd: mutsel_fitness_sd, kappa_shape: 2.0, kappa_rate: 1.0,
         })
     } else {
@@ -772,7 +902,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         Some(RaserModelWire {
             base_q: q.clone(), base_pi: pi.clone(), m: raser_classes,
             nu: 1.0, alpha: raser_alpha, sample_alpha: sample_raser_alpha, sigma: 0.3,
-            w_nu: weight_raser_nu, w_alpha: if sample_raser_alpha { weight_raser_alpha } else { 0.0 },
+            w_nu: c_param * weight_raser_nu, w_alpha: c_param * if sample_raser_alpha { weight_raser_alpha } else { 0.0 },
             nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
         })
     } else {
@@ -808,7 +938,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         Some(SiteNuWire {
             base_q: q.clone(), base_pi: pi.clone(), m: raser_classes, alpha: raser_alpha,
             nu_grid, z_map: Vec::new(), weights: vec![1.0 / g as f64; g], delta: raser_persite_conc,
-            leaf_names, w_reassign: weight_raser_persite_reassign, w_weight: weight_raser_persite_weights,
+            leaf_names, w_reassign: weight_raser_persite_reassign /* siteNu.reassignGibbs: effectClass 'partition' -> no CLI lever */, w_weight: c_param * weight_raser_persite_weights,
             subsample: 1.0,
         })
     } else {
@@ -839,7 +969,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         Some(SiteOmegaWire {
             grid_omegas: grid, kappa: 2.0, codon_freqs: pi.clone(), normalize: true,
             z_map: Vec::new(), weights: vec![1.0 / g as f64; g], delta: site_omega_conc,
-            leaf_names, w_reassign: weight_site_omega_reassign, w_weight: weight_site_omega_weights,
+            leaf_names, w_reassign: weight_site_omega_reassign /* 'partition' */, w_weight: c_param * weight_site_omega_weights,
             subsample: 1.0,
         })
     } else {
@@ -870,8 +1000,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             profiles: vec![vec![0.0; 20]; k], free_indices: (1..20).collect(), kappa: mutsel_sites_kappa,
             nuc_freqs, normalize: true, z_map: Vec::new(), weights: vec![1.0 / k as f64; k],
             delta: mutsel_sites_conc, fitness_prior_sd: mutsel_sites_fitness_sd, leaf_names,
-            sigma_fitness: 0.5, w_reassign: weight_mutsel_sites_reassign, w_weight: weight_mutsel_sites_weights,
-            w_fitness: weight_mutsel_sites_fitness,
+            sigma_fitness: 0.5, w_reassign: weight_mutsel_sites_reassign /* 'partition' */, w_weight: c_param * weight_mutsel_sites_weights,
+            w_fitness: c_param * weight_mutsel_sites_fitness,
         })
     } else {
         None
@@ -905,7 +1035,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             .unwrap_or_else(|e| die(e));
         Some(BranchOmegaWire {
             grid_omegas: vec![0.4, 1.0], kappa: branch_omega_kappa, codon_freqs: pi.clone(), normalize: true,
-            fg_set, omega_shape: 1.0, omega_rate: 1.0, sigma: vec![0.3, 0.3], w_omega: weight_branch_omega,
+            fg_set, omega_shape: 1.0, omega_rate: 1.0, sigma: vec![0.3, 0.3], w_omega: c_param * weight_branch_omega,
         })
     } else {
         None
@@ -942,7 +1072,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             omega0: 0.4, omega2: 2.0, z_map: Vec::new(), weights: vec![0.25; 4], delta: 1.0,
             omega0_shape: 1.0, omega0_rate: 1.0, omega2_shape: 1.0, omega2_rate: 1.0, leaf_names,
             sigma0: 0.3, sigma2: 0.3, w_reassign: 1.0, w_weight: 1.0,
-            w_omega0: weight_branch_site_omega, w_omega2: weight_branch_site_omega, subsample: 1.0, moving: branch_site_omega_moving,
+            w_omega0: c_param * weight_branch_site_omega, w_omega2: c_param * weight_branch_site_omega, subsample: 1.0, moving: branch_site_omega_moving,
         })
     } else {
         None
@@ -996,9 +1126,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             labels, p: p.clone(), q: p, unlinked, base_q: q.clone(), base_pi: pi.clone(),
             freqs, exch, delta: partition_conc, a_freq: partition_freq_conc, a_exch: partition_exch_conc,
             normalize: true, rate_kappa: 500.0, freq_kappa: 300.0, exch_kappa: 300.0,
-            w_rate: weight_partition_rate,
-            w_freq: if unlinked { weight_partition_freq } else { 0.0 },
-            w_exch: if unlinked { weight_partition_exch } else { 0.0 },
+            w_rate: c_param * weight_partition_rate,
+            w_freq: c_param * if unlinked { weight_partition_freq } else { 0.0 },
+            w_exch: c_param * if unlinked { weight_partition_exch } else { 0.0 },
         })
     } else {
         None
@@ -1016,9 +1146,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             z_map: Vec::new(), profiles: vec![pi.clone()], alpha_z: cat_alpha, rho, base_eqm: pi.clone(),
             a_pi: 1.0, alpha_shape: 1.0, alpha_rate: 1.0, a_rho: 1.0, normalize: true, leaf_names,
             aux_classes: cat_aux_classes, subsample: 1.0, profile_kappa: 500.0, rho_kappa: 500.0, slice_width: 1.0,
-            w_reassign: weight_cat_reassign, w_alpha: weight_cat_alpha, w_profile: weight_cat_profile,
-            w_profile_informed: weight_cat_profile_informed, profile_informed_conc: None, // None ⇒ a_pi (TS `?? aPi`)
-            w_rho: if cat_gtr { weight_cat_rho } else { 0.0 },
+            w_reassign: weight_cat_reassign /* cat.reassignGibbs: 'partition' */, w_alpha: c_param * weight_cat_alpha, w_profile: c_param * weight_cat_profile,
+            w_profile_informed: c_param * weight_cat_profile_informed, profile_informed_conc: None, // None ⇒ a_pi (TS `?? aPi`)
+            w_rho: c_param * if cat_gtr { weight_cat_rho } else { 0.0 },
         })
     } else {
         None
@@ -1039,7 +1169,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         Some(CMixtureWire {
             weights: seed_w, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
             normalize: !no_cmixture_normalize, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
-            w_weight: weight_cmixture_weights, w_profile: weight_cmixture_profiles, w_exch: weight_cmixture_exch,
+            w_weight: c_param * weight_cmixture_weights, w_profile: c_param * weight_cmixture_profiles, w_exch: c_param * weight_cmixture_exch,
             profile_k: 4, profile_s: 80.0, exch_k: 8,
             class_q: Vec::new(), // --sample-cmixture RESAMPLES freq/exch ⇒ rebuild each Q (both tiers round-trip)
         })
@@ -1107,7 +1237,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as i64, n.clone())).collect();
         // alphaZWeight = sampleAlphaZ ? weightTkfdpAlphaz : 0 (both the slice SELECTION weight AND the
         // alphaz_weight prior gate — build_tkfdp_resident copies them separately but the TS path = equal).
-        let alphaz_w = if sample_tkfdp_alphaz { weight_tkfdp_alphaz } else { 0.0 };
+        let alphaz_w = c_param * if sample_tkfdp_alphaz { weight_tkfdp_alphaz } else { 0.0 }; // cluster.alphaZSlice: 'param'
         // cmixture_json rides as a JSON STRING field (serde escapes it); the engine's X5TkfDp parser does
         // parse_cmixture_json on it.  partition=[] (empty = all singletons).
         Some(serde_json::json!({
@@ -1121,8 +1251,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             "alphaz_shape": 1.0,
             "alphaz_rate": 1.0,
             "leaf_names": leaf_names,
-            "w_reassign": weight_tkfdp_reassign,
-            "w_potts": weight_tkfdp_potts,
+            "w_reassign": weight_tkfdp_reassign, // cluster.reassignColumns: 'partition' -> no CLI lever
+            "w_potts": c_param * weight_tkfdp_potts, // cluster.pottsSlide: 'param'
             "w_alphaz": alphaz_w,
         }).to_string())
     } else {
@@ -1155,8 +1285,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 .unwrap_or_else(|| die(format!("--mixfrag file {spec} must contain a numeric \"weights\" array")));
             (exts, weights)
         };
+        // ★ ENFORCE the mixture validator.  `MixFragMixture::validate()` was a faithful, complete port of
+        // TS `validateMixFragMixture` with ZERO callers in the whole crate, so the reader above (two
+        // numeric-array checks) was the only gate: a weights-sum-0.7 / ext>=1 / negative-weight file ran
+        // to completion natively (exit 0, a DIFFERENT sampled tree) where TS exits 1, and a
+        // length-mismatched file PANICKED at exit 101.  The bundled default mixture is hardcoded-valid, so
+        // only the file path can trip this — but it is validated unconditionally so the two cannot drift.
+        if let Err(e) = (evolmoves::models::mixfrag::MixFragMixture { exts: exts.clone(), weights: weights.clone() }).validate() {
+            die(format!("invalid MixFrag mixture: {e}")); // TS run-analysis.ts:716/741 wrapping, verbatim
+        }
         let sample = if sample_mixfrag.is_some() {
-            Some(MixFragSampleCfg { ext_weight: 1.0, weight_weight: 1.0, ext_sigma: 0.3, weight_sigma: 0.3, weight_conc: 1.0 })
+            Some(MixFragSampleCfg { ext_weight: c_param, weight_weight: c_param, ext_sigma: 0.3, weight_sigma: 0.3, weight_conc: 1.0 })
         } else {
             None
         };
@@ -1182,6 +1321,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         let leaf_names: Vec<(i64, String)> = parsed.node_names.iter().enumerate()
             .filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i as i64, n.clone())).collect();
+        // ★ 2026-11-01 — the ONE param-class family whose term-op weights are NOT CLI flags: the d3f1
+        // wire hardcodes `mixdomFreqGibbs`/`mixdomExchGibbs`/`mixdomNuGibbs`/`mixdomKappaMainGibbs`
+        // (all `effectClass: ['param']`) inside `mixdom_d3f1_term_wire`, so there is no CLI-boundary
+        // scalar to multiply by C_param.  Every other param-class wire is now scaled (see the `c_param`
+        // class map above); this one is refused BY NAME rather than left silently unscaled.
+        if c_param != 1.0 {
+            die("--class-weight-param with --mixdom/--sample-mixdom: the MixDom term-operator weights are \
+                 fixed inside the bundled d3f1 wire (no CLI flag), so the reference's C_param scaling of \
+                 its 'param'-class operators cannot be applied at the CLI boundary. Drop \
+                 --class-weight-param (or use 1); deferred-by-name.".to_string());
+        }
         Some(mixdom_d3f1_term_wire(leaf_names, sample_mixdom))
     } else {
         None
@@ -1218,7 +1368,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let n_exch = d * (d - 1) / 2;
         let mut obj = serde_json::json!({
             "d": d, "leaf_trait": leaf_trait, "poisson_mean": (d - 1) as f64,
-            "w_exch": weight_trait_exch, "w_freq": weight_trait_freq, "w_rate": weight_trait_rate, "w_bssvs": weight_trait_bssvs,
+            "w_exch": c_param * weight_trait_exch, "w_freq": c_param * weight_trait_freq, "w_rate": c_param * weight_trait_rate, "w_bssvs": c_param * weight_trait_bssvs,
         });
         if trait_bssvs {
             obj["indicators"] = serde_json::json!(vec![1u8; n_exch]);
@@ -1395,29 +1545,46 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         } else {
             (Vec::new(), 0, Vec::new())
         };
+        // ★ 2026-11-01 — CROSS-CLASS WEIGHTING FOR THE TREE-PRIOR TERM-OPS.  TS scales EVERY term operator's
+        // weight by its PRIMARY declared effect class (`ts/mcmc-runner.ts:4272` `termOpClassWeight` =
+        // `classWeights[op.effectClass?.[0]] ?? 1`), and every tree-prior parameter mover declares
+        // `effectClass: ['param']` ⇒ × C_param.  The native applied C_param at exactly THREE wires (the
+        // indel λ/μ/r slides), so `--class-weight-param` was a PARTIAL NO-OP: every other param-class
+        // operator reached the engine unscaled.  MEASURED: `--gamma 4 --class-weight-param 2` diverged
+        // native-vs-TS at trace iteration 5 (396/400 rows, `-o` different) and `--gtr
+        // --class-weight-param 2` at row 1, while the same flags WITHOUT `--class-weight-param` are
+        // byte-identical and `--sample-indel --class-weight-param 2` was already correct (those are the
+        // three that were scaled).  C_param = 1 ⇒ `1.0 * w` is bit-identical to `w` in IEEE, so a default
+        // run is byte-unchanged BY CONSTRUCTION.
+        //
+        // The ONE non-`param` operator reachable from this struct is `fbd.sampledAncestorToggle`
+        // (`effectClass: ['topology']` ⇒ × C_topology).  The six `*.reassignGibbs` operators declare
+        // `effectClass: ['partition']`, for which there is no CLI lever (`classWeights['partition'] ??
+        // 1`), so they stay UNSCALED — see the owner wires below.
+        let (cp, ct) = (c_param, c_topo);
         let tp_params = TreePriorCliParams {
-            yule_lambda_prior, yule_root_prior, yule_weight: weight_yule_lambda,
+            yule_lambda_prior, yule_root_prior, yule_weight: cp * weight_yule_lambda,
             bd_diversification_prior, bd_rho: bd_sampling_fraction, bd_root_prior,
             bd_condition_on_survival: true, bd_slide_sigma: 0.3,
             bd_initial_diversification: 1.0, bd_initial_turnover: 0.5,
-            bd_diversification_weight: weight_bd_diversification, bd_turnover_weight: weight_bd_turnover,
+            bd_diversification_weight: cp * weight_bd_diversification, bd_turnover_weight: cp * weight_bd_turnover,
             growth_ne_hyper_rate: growth_exp_ne_prior, growth_rate_sd,
             growth_slide_sigma: 0.3, growth_initial_ne0: 1.0, growth_initial_rate: 0.0,
-            growth_ne0_weight: weight_growth_exp_ne, growth_rate_weight,
+            growth_ne0_weight: cp * weight_growth_exp_ne, growth_rate_weight: cp * growth_rate_weight,
             growth_n0_hyper_rate: growth_logistic_n0_prior, growth_k_hyper_rate: growth_logistic_k_prior,
             growth_initial_n0: 1.0, growth_initial_k: 2.0,
-            growth_n0_weight: weight_growth_logistic_n0, growth_k_weight: weight_growth_logistic_k,
+            growth_n0_weight: cp * weight_growth_logistic_n0, growth_k_weight: cp * weight_growth_logistic_k,
             // FBD: initial ψ=0.5 is the fbdTerm default; conditionOnSampling=true is baked in the overlay arm.
             fbd_diversification_prior, fbd_serial_rate_prior, fbd_rho: fbd_sampling_fraction, fbd_root_prior,
             fbd_removal_prob, fbd_initial_serial_rate: 0.5,
-            fbd_diversification_weight: weight_fbd_diversification, fbd_turnover_weight: weight_fbd_turnover,
-            fbd_serial_rate_weight: weight_fbd_serial_rate, fbd_sa_weight: weight_fbd_sa,
+            fbd_diversification_weight: cp * weight_fbd_diversification, fbd_turnover_weight: cp * weight_fbd_turnover,
+            fbd_serial_rate_weight: cp * weight_fbd_serial_rate, fbd_sa_weight: ct * weight_fbd_sa,
             // BDSKY: re_log_mean=0 / initial Re=1 / δ=1 / s=0.5 / σ=0.3 / conditionOnSampling=true are
             // bdskyTerm defaults (registry passes only reSd/deltaPrior/rootPrior/ρ/intervals/changeTimes + weights).
             bdsky_intervals, bdsky_change_times: bdsky_ct, bdsky_rho, bdsky_re_log_mean: 0.0, bdsky_re_log_sd: bdsky_re_sd,
             bdsky_delta_prior, bdsky_root_prior, bdsky_slide_sigma: 0.3,
             bdsky_initial_re: 1.0, bdsky_initial_delta: 1.0, bdsky_initial_s: 0.5, bdsky_condition_on_sampling: true,
-            bdsky_re_weight: weight_bdsky_re, bdsky_delta_weight: weight_bdsky_delta, bdsky_s_weight: weight_bdsky_sampling_proportion,
+            bdsky_re_weight: cp * weight_bdsky_re, bdsky_delta_weight: cp * weight_bdsky_delta, bdsky_s_weight: cp * weight_bdsky_sampling_proportion,
             // BDSIR: nLogMean=ln(N) (det-math, matching TS Util.log); nLogSd=1 / initial R_0=2/δ=1/s=0.5 /
             // σ=0.3 / conditionOnSampling=true are bdsirTerm defaults.  --bdsir-sample-n gate is DEFERRED-BY-NAME
             // (the sampleN N-draw path; the default sampleN=false is the shipped+gated config).
@@ -1425,8 +1592,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             bdsir_r0_log_mean: bdsir_r0_mean, bdsir_r0_log_sd: bdsir_r0_sd, bdsir_delta_prior,
             bdsir_n_log_mean: bdsir_population.dln(), bdsir_n_log_sd: 1.0, bdsir_root_prior, bdsir_slide_sigma: 0.3,
             bdsir_initial_r0: 2.0, bdsir_initial_delta: 1.0, bdsir_initial_s: 0.5,
-            bdsir_r0_weight: weight_bdsir_r0, bdsir_delta_weight: weight_bdsir_delta,
-            bdsir_s_weight: weight_bdsir_sampling_proportion, bdsir_n_weight: weight_bdsir_n,
+            bdsir_r0_weight: cp * weight_bdsir_r0, bdsir_delta_weight: cp * weight_bdsir_delta,
+            bdsir_s_weight: cp * weight_bdsir_sampling_proportion, bdsir_n_weight: cp * weight_bdsir_n,
             // PhyDyn: substeps omitted ⇒ -1 ⇒ adaptive phydyn_substeps_for; nLogMean=ln(N) via DetMath;
             // nLogSd=1 (term default; no CLI flag).  R_0/γ/origin initial placeholders are drawn by
             // sample_initial_phydyn (origin via the valid-by-construction growth-floor + bump).
@@ -1434,8 +1601,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             phydyn_r0_log_mean: phydyn_r0_mean, phydyn_r0_log_sd: phydyn_r0_sd,
             phydyn_gamma_prior, phydyn_origin_prior,
             phydyn_n_log_mean: phydyn_population.dln(), phydyn_n_log_sd: 1.0, phydyn_slide_sigma: 0.3,
-            phydyn_r0_weight: weight_phydyn_r0, phydyn_gamma_weight: weight_phydyn_gamma,
-            phydyn_origin_weight: weight_phydyn_origin, phydyn_n_weight: weight_phydyn_n,
+            phydyn_r0_weight: cp * weight_phydyn_r0, phydyn_gamma_weight: cp * weight_phydyn_gamma,
+            phydyn_origin_weight: cp * weight_phydyn_origin, phydyn_n_weight: cp * weight_phydyn_n,
             // EpiInf: substeps omitted via -1? CLI default 100 (the i64 flag's default is 100, not an
             // Option).  slide σ=0.3 (term default; no CLI flag).  R_e/δ/s initial placeholders are drawn
             // by sample_initial_epiinf; origin = root age (NOT sampled, no origin draw).
@@ -1443,8 +1610,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             epiinf_re_log_mean: epiinf_re_mean, epiinf_re_log_sd: epiinf_re_sd,
             epiinf_delta_prior, epiinf_root_prior, epiinf_slide_sigma: 0.3,
             epiinf_initial_re: 0.0, epiinf_initial_delta: 0.0, epiinf_initial_s: 0.0,
-            epiinf_re_weight: weight_epiinf_re, epiinf_delta_weight: weight_epiinf_delta,
-            epiinf_s_weight: weight_epiinf_sampling_proportion,
+            epiinf_re_weight: cp * weight_epiinf_re, epiinf_delta_weight: cp * weight_epiinf_delta,
+            epiinf_s_weight: cp * weight_epiinf_sampling_proportion,
             // BDMM: reLogMean NOT CLI-exposed (bdmmTerm default 0); slide σ=0.3, migSigma=0.4,
             // originFreqConc=200 are the bdmmTerm defaults (the registry passes only priors/weights).
             // bdmm_rho = a K-vector all = --bdmm-rho (TS samplingFraction = types.map(()=>ρ)).
@@ -1457,9 +1624,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             bdmm_skyline_delta, bdmm_skyline_s, bdmm_skyline_mig, bdmm_sample_origin_freq: bdmm_origin_freq,
             bdmm_slide_sigma: 0.3, bdmm_mig_sigma: 0.4, bdmm_origin_freq_conc: 200.0,
             bdmm_leaf_types,
-            bdmm_re_weight: weight_bdmm_re, bdmm_delta_weight: weight_bdmm_delta,
-            bdmm_s_weight: weight_bdmm_sampling_proportion, bdmm_mig_weight: weight_bdmm_migration,
-            bdmm_origin_freq_weight: weight_bdmm_origin_freq,
+            bdmm_re_weight: cp * weight_bdmm_re, bdmm_delta_weight: cp * weight_bdmm_delta,
+            bdmm_s_weight: cp * weight_bdmm_sampling_proportion, bdmm_mig_weight: cp * weight_bdmm_migration,
+            bdmm_origin_freq_weight: cp * weight_bdmm_origin_freq,
             // MASCO: nsub=16, ne/mig σ=0.4 are the mascotTerm defaults (the registry passes only
             // priors+weights).  ne0/mig0 pre-tiled above; change_times forwarded (empty ⇒ equidistant/L).
             masco_k,
@@ -1469,7 +1636,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             masco_leaf_demes,
             masco_ne_hyper_rate: masco_ne_prior, masco_mig_prior_rate: masco_mig_prior,
             masco_nsub: 16, masco_ne_sigma: 0.4, masco_mig_sigma: 0.4,
-            masco_ne_weight: weight_masco_ne, masco_mig_weight: weight_masco_migration,
+            masco_ne_weight: cp * weight_masco_ne, masco_mig_weight: cp * weight_masco_migration,
             // SEIR-PhyDyn: substeps omitted ⇒ -1 ⇒ adaptive seir_sir_substeps; R0/γ/origin/mig
             // placeholders drawn by sample_initial_seir (the valid-origin construction).  seir_n = the
             // per-deme fixed population; sample_seir_n opt-in (the sampled-N native gate is deferred-by-name).
@@ -1478,9 +1645,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             seir_gamma_prior: seir_phydyn_gamma_prior, seir_origin_prior: seir_phydyn_origin_prior,
             seir_mig_prior: seir_phydyn_mig_prior, seir_sample_n: seir_phydyn_sample_n,
             seir_substeps: seir_phydyn_substeps.unwrap_or(-1),
-            seir_r0_weight: weight_seir_phydyn_r0, seir_gamma_weight: weight_seir_phydyn_gamma,
-            seir_origin_weight: weight_seir_phydyn_origin, seir_mig_weight: weight_seir_phydyn_mig,
-            seir_n_weight: weight_seir_phydyn_n,
+            seir_r0_weight: cp * weight_seir_phydyn_r0, seir_gamma_weight: cp * weight_seir_phydyn_gamma,
+            seir_origin_weight: cp * weight_seir_phydyn_origin, seir_mig_weight: cp * weight_seir_phydyn_mig,
+            seir_n_weight: cp * weight_seir_phydyn_n,
         };
         let overlay = tree_prior_overlay(tp_kind, &tp_params);
         // --dates: per-leaf sampling dates → leaf_dates (Node, decimal-year).  Parse the TSV like TS
@@ -1522,14 +1689,30 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // ★ the EFFECTIVE dated weights: a forcing owner zeroes them, and this short-circuit must then
             // take the SAME `base` branch a no-dated-weight run takes, or the rebuilt `v` would be
             // re-serialised (key order / float formatting) and could differ byte-wise from `base`.
-            && eff_tv_slide == 0.0 && eff_tv_slide_mtm == 0.0 {
+            && eff_tv_slide == 0.0 && eff_tv_slide_mtm == 0.0
+            // ★ and C_branchLength must be 1, else the seven dated branchLength movers need rescaling.
+            && c_bl == 1.0 {
             base
         } else {
-            let resolve = |csv: &str| -> Vec<evolmoves::tree::Node> {
-                csv.split(',').map(|t| t.trim()).filter(|t| !t.is_empty())
+            // ★ 2026-11-01 — THE ≥2-TAXON ARITY CHECK IS NOW STRUCTURAL, inside `resolve` itself, so a
+            // taxon set reaches neither `monophyly_clades` nor `calibration_specs` without one.  It was
+            // missing entirely: `--calibrate "A:lognormal:0.5,0.3"` exited 0 (TS: `nodeAgeCalibrationTerm:
+            // a calibration needs ≥2 taxa (its MRCA)`) and scored the density at the "MRCA" of a ONE-element
+            // set, which FROZE the chain — measured 4 distinct log_likelihood values and 2 distinct
+            // tree_height values over 400 iterations, against 92 / 72 for the same fixture without it.
+            // (`--constraint A` was benign — a singleton clade is trivially monophyletic — but it is the
+            // same missing check, and TS refuses it too.)  The message is per-flag because TS's are, so
+            // each caller supplies the one TS prints; a future third consumer of `resolve` cannot omit the
+            // check, only choose its wording.
+            let resolve = |csv: &str, too_few: String| -> Vec<evolmoves::tree::Node> {
+                let v: Vec<evolmoves::tree::Node> = csv.split(',').map(|t| t.trim()).filter(|t| !t.is_empty())
                     .map(|t| parsed.node_names.iter().position(|n| n == t)
                         .unwrap_or_else(|| die(format!("--constraint/--calibrate: taxon {t:?} is not a leaf of the input tree"))) as evolmoves::tree::Node)
-                    .collect()
+                    .collect();
+                if v.len() < 2 {
+                    die(too_few);
+                }
+                v
             };
             let num = |s: &str| -> f64 { let t = s.trim(); if t.is_empty() { 0.0 } else { t.parse::<f64>().unwrap_or(f64::NAN) } };
             let mut monophyly: Vec<Vec<evolmoves::tree::Node>> = Vec::new();
@@ -1541,8 +1724,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let mut conform: Vec<(String, Vec<evolmoves::tree::Node>)> = Vec::new();
             if let Some(spec) = &constraint {
                 for grp in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                    monophyly.push(resolve(grp));
-                    conform.push((grp.to_string(), resolve(grp)));
+                    let too_few = format!("--constraint clade '{grp}' needs ≥2 taxa"); // TS run-analysis.ts:1465
+                    monophyly.push(resolve(grp, too_few.clone()));
+                    conform.push((grp.to_string(), resolve(grp, too_few)));
                 }
             }
             let mut cal_specs: Vec<serde_json::Value> = Vec::new();
@@ -1568,7 +1752,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     .iter().filter(|&&nd| evolmoves::tree::degree(nd, &cal_tree) <= 1).count();
                 for one in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
                     let f: Vec<&str> = one.split(':').map(|s| s.trim()).collect();
-                    let taxa = resolve(f.first().copied().unwrap_or(""));
+                    let taxa = resolve(f.first().copied().unwrap_or(""),
+                        "nodeAgeCalibrationTerm: a calibration needs ≥2 taxa (its MRCA)".to_string()); // TS verbatim
                     let fam = f.get(1).copied().unwrap_or("").to_lowercase();
                     let p: Vec<f64> = f.get(2).copied().unwrap_or("").split(',').map(num).collect();
                     let offset = match f.get(3) { Some(s) if !s.is_empty() => num(s), _ => 0.0 };
@@ -1648,7 +1833,32 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             if !tip_specs.is_empty() {
                 v["tip_date_specs"] = serde_json::json!(tip_specs);
                 v["tip_date_window_scale"] = serde_json::json!(tip_date_window);
-                v["w_tip_date_slide"] = serde_json::json!(weight_tip_date);
+                v["w_tip_date_slide"] = serde_json::json!(c_bl * weight_tip_date); // tipDateSlide: 'branchLength'
+            }
+            // ★ 2026-11-01 — C_branchLength FOR THE SEVEN DATED MOVERS.  TS's seven `effectClass:
+            // ['branchLength']` term operators are EXACTLY `nodeHeightSlide` / `timesScaling` /
+            // `rootHeightSlide` / `upDown` / `clockRateSlide` / `clockRateSwap` (ts/timetree/moves.ts) +
+            // `tipDateSlide` (ts/timetree/tip-dates.ts), and `termOpClassWeight` scales every one by
+            // `classWeights.branchLength`.  The native applied c_bl ONLY to treeScale/branchSlide/
+            // sliceBranch — all three of which `--time-tree` forces to 0 — so under `--time-tree` the
+            // lever was a COMPLETE no-op on one tier: MEASURED `--time-tree --class-weight-branch-length 2`
+            // diverged at trace iteration 3 (398/400 rows, `-o` different), while `--time-tree` alone and
+            // Mode-1 `--class-weight-branch-length 2` are both byte-identical.  The set is CLOSED (these
+            // seven are the whole `branchLength` census), so this is the complete fix, not a subset.
+            // c_bl == 1 short-circuits to the un-patched `base` above ⇒ default runs byte-unchanged.
+            if c_bl != 1.0 {
+                for k in ["w_node_height", "w_times_scaling", "w_root_height", "w_up_down",
+                          "w_clock_rate_slide", "w_clock_rate_swap"] {
+                    if let Some(w) = v.get(k).and_then(|x| x.as_f64()) {
+                        v[k] = serde_json::json!(c_bl * w);
+                    }
+                }
+                // `w_tip_date_slide` is set above when tip specs exist; scale the derived default too.
+                if tip_specs.is_empty() {
+                    if let Some(w) = v.get("w_tip_date_slide").and_then(|x| x.as_f64()) {
+                        v["w_tip_date_slide"] = serde_json::json!(c_bl * w);
+                    }
+                }
             }
             // Start-of-run conformity (TS `firstNonConformingClade` + its refusal, verbatim message
             // content): a constrained/calibrated clade that is NOT monophyletic in the STARTING tree makes
@@ -1893,20 +2103,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // branch-length + topology moves are INVALID (they write branchLength directly / don't re-key the
     // dated state); zero treeScale/branchSlide/pruneGraft/reattachMtm (the native Mode-1 move subset) —
     // the dated moves ride inside the Mode2Wire.  Alignment moves STAY (topology/length-preserving).
-    // Cross-class effort weighting w_i = C_class·m_i (TS run-analysis `classWeightOf`).  The move→class
-    // map (moveClassOf = descriptor.class ?? samples[0]): reattachMtm/pruneGraft/nni/nniAlign/SPRA/
-    // slideNode/slideNodeAlign → TOPOLOGY; alignBranch/Node/Subtree → ALIGNMENT; treeScale/branchSlide/
-    // sliceBranch → BRANCH-LENGTH.  C_topology defaults to 3 (DEFAULT_CLASS_WEIGHT_TOPOLOGY) ⇒ the DEFAULT
-    // CLI run up-weights topology 3× — a chain-shaping scalar the native MUST apply to match the TS CLI.
-    // The disabling (→0 under fixed_topology/alignment/time_tree) wins (0·C = 0).  Mode-2 dated moves ride
-    // the mode2 wire with their own weights; class-scaling those is DEFERRED-BY-NAME (Mode-2 × non-unit C).
-    let c_align = class_weight_alignment;
-    let c_topo = class_weight_topology;
-    let c_bl = class_weight_branch_length;
-    // PARAM-class term-ops (indel λ/μ/r slides; the plugin scalar movers) — primary effectClass 'param'.
-    // Applied to the indel slide weights below; the plugin-wire term-op weights × c_param is
-    // DEFERRED-BY-NAME (a no-op at the default c_param=1, which every current gate uses).
-    let c_param = class_weight_param;
+    // Cross-class effort weighting w_i = C_class·m_i — `c_align`/`c_topo`/`c_bl`/`c_param` are bound
+    // near the top of this function (they are read by the owner/tree-prior term-op wires above); see the
+    // CLASS MAP comment there.
     let eff_reattach_mtm = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_spra_pendant_mtm };
     let eff_prune_graft = c_topo * if fixed_topology || time_tree { 0.0 } else { weight_spr };
     // S35 BMTR (batchReattachMTM, MT=116): a Mode-1 topology move — off in Mode-2 / fixed-topology /
@@ -2006,6 +2205,45 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             (1, weight_slide, c_bl, eff_branch_slide),
             (9, weight_spra_pendant_mtm, c_topo, eff_reattach_mtm),
         ];
+        // ★ 2026-11-01 — THE UNTRACKED-MOVE REFUSAL.  TS's `mwInitial` (mcmc-runner.ts:4347) lists
+        // NINETEEN move types and `reweightMovesByESJD` renormalises WITHIN EACH CLASS over the full
+        // active membership, so a nonzero weight on a move the native's 9-entry `tracked` table omits
+        // makes the per-class denominators diverge from TS at the FIRST adapt interval.  MEASURED (500
+        // iters, `--adapt-weights --adapt-weights-interval 100`): `--weight-slide-node 2` diverges at
+        // trace iteration 114, `--weight-spra 2` at 104, `--weight-slice-branch 2` at 101,
+        // `--weight-batch-reattach 2` at 127 — each `-o` DIFFERENT, each non-vacuous (TS reports e.g.
+        // "SlideNode 15/63" and "Adapted move-mix weights: SlideNode 9.1% → 5.5%").  WITHOUT
+        // `--adapt-weights` all four are byte-identical, and `--adapt-weights` at DEFAULT weights is
+        // byte-identical (every untracked move defaults to weight 0) — which is exactly why no existing
+        // gate saw this.
+        //
+        // Extending the table needs `engine/adapt.rs adapt_move_class` + `parse_adapt`'s selection order
+        // to carry the missing codes — a real increment.  Until then the combination is refused BY NAME.
+        // The predicate is DERIVED from the EFFECTIVE weights the run will actually use (so a move the
+        // owner/Mode-2 forcing already zeroed does not trip it) and is checked against the SAME `tracked`
+        // table, so the two cannot drift: adding a code to `tracked` removes it from this list.
+        let untracked: [(&str, u8, f64); 9] = [
+            ("--weight-spra (pruneGraftAlign)", 12, eff_spra),
+            ("--weight-slice-branch (sliceBranch)", 13, eff_slice_branch),
+            ("--weight-slide-node (slideNode)", 14, eff_slide_node),
+            ("--weight-slide-node-align (slideNodeAlign)", 15, eff_slide_node_align),
+            ("--weight-batch-reattach (batchReattach)", 116, eff_batch_reattach),
+            ("--weight-timevalid-slide (timeValidSlide)", 55, eff_tv_slide),
+            ("--weight-timevalid-slide-mtm (timeValidSlideMtm)", 54, eff_tv_slide_mtm),
+            ("--weight-tkfdp-topology (tkfdpTopology)", 117, weight_tkfdp_topology),
+            ("--weight-cat-topology (tkfdpTopology)", 117, weight_cat_topology),
+        ];
+        let live_untracked: Vec<&str> = untracked.iter()
+            .filter(|(_, code, w)| *w > 0.0 && !tracked.iter().any(|(c, _, _, _)| c == code))
+            .map(|(name, _, _)| *name).collect();
+        if !live_untracked.is_empty() {
+            die(format!("--adapt-weights does not yet cover {} — the native adapt table tracks only \
+                 {{treeScale, branchSlide, alignBranch, alignNode, alignSubtree, pruneGraft, reattachMtm, \
+                 nni, nniAlign}}, while the reference renormalises within each move class over its FULL \
+                 nineteen-move membership, so an untracked move with a nonzero weight makes the per-class \
+                 denominators diverge from the reference at the first adapt interval. Drop --adapt-weights \
+                 or zero that move's weight; deferred-by-name.", live_untracked.join(", ")));
+        }
         let mut raw_parts: Vec<String> = Vec::new();
         let mut cls_parts: Vec<String> = Vec::new();
         for (code, raw, c, eff) in tracked {
@@ -2062,8 +2300,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         summed_out_model: summed_out_model_code, // CO-5 S40 --summed-out-msa (None ⇒ byte-identical)
         w_resample_ancestral: if summed_out_msa { 1.0 } else { 0.0 }, // the resampleAncestral MH op weight (TS term default 1)
         adapt_json, // CO-5 S37 --adapt-weights (empty ⇒ absent ⇒ byte-identical)
-        has_gamma, gamma_k: gamma, w_gamma_alpha: weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
-        has_invariable: invariable, w_pinv: weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
+        has_gamma, gamma_k: gamma, w_gamma_alpha: c_param * weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
+        has_invariable: invariable, w_pinv: c_param * weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
         gtr: gtr_wire,
         gy94: gy94_wire,
         raser: raser_wire,
@@ -2317,6 +2555,26 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         if trace.is_some() || target_ess.is_some() {
             die("--replica does not support --trace/--target-ess (C2b v1 outputs the cold-rung final history; deferred-by-name)".into());
+        }
+        // ★ 2026-11-01 — THE REST OF THE READOUT FLAGS, which were SILENTLY DROPPED.  The `--replica`
+        // branch writes `-o` and `return`s BEFORE every readout writer, so `--samples` (a TS flag TS DOES
+        // honour under `--replica`, from the cold rung — measured: TS writes 200 lines / 20 records with
+        // `#=GF NH` + `#=GF logL`, the native wrote NO FILE AT ALL and exited 0) plus the native-only
+        // `--sample-histories` / `--move-stats` / `--trajectory-hash` / `--auto-burn-in` all vanished with
+        // no diagnostic.  `run_replica_native` returns only the cold rung's FINAL HISTORY, not its thinned
+        // trace, so emitting them needs the replica driver to surface a per-rung trace — a real increment.
+        // Until then they are refused BY NAME rather than ignored.  (`--rate4site` writes nothing under
+        // `--replica` on EITHER tier, so it is deliberately not in this list.)
+        let dropped_readouts: Vec<&str> = [
+            ("--samples", samples.is_some()),
+            ("--sample-histories", sample_histories.is_some()),
+            ("--move-stats", move_stats.is_some()),
+            ("--trajectory-hash", trajectory_hash.is_some()),
+            ("--auto-burn-in", auto_burn_in),
+        ].iter().filter(|(_, on)| *on).map(|(f, _)| *f).collect();
+        if !dropped_readouts.is_empty() {
+            die(format!("--replica does not support {} (C2b v1 outputs the cold-rung FINAL HISTORY only — run_replica_native does not surface a per-rung thinned trace, so these readouts have no data to render; deferred-by-name). They were previously accepted and silently produced no output.",
+                dropped_readouts.join("/")));
         }
         // Base-TKF92-only gate: no sampled params / mixture / owner model / Mode-2 / trait / electric-monk
         // (those rungs need the resume-param carry across blocks — deferred-by-name).

@@ -1,0 +1,320 @@
+/**
+ * Tranche 0 — the native-vs-TS gate for the guard-audit fixes
+ * (`doc/findings/tranche-0-guard-audit-2026-11-01.md`).
+ *
+ * THE AUDIT FOUND 20 DANGEROUS GUARDS, AND EVERY ONE OF THEM WAS INVISIBLE TO A PASSING GATE.  Four
+ * distinct blindness modes, each repaired by a cell below rather than by one more assertion on an
+ * already-covered cell:
+ *
+ *  1. **A COUNT FLAG WAS ONLY EVER EXERCISED AT A TYPICAL VALUE.**  Thirteen `native-cli-*` suites pass
+ *     `--gamma`, and `grep "'--gamma', *'[01]'"` over all of them returned NOTHING — every one uses
+ *     K = 4 (or 2).  So `has_gamma = gamma >= 2` silently dropping `--gamma 1` and `--gamma 0` could not
+ *     be seen.  REPAIR: the boundary/degenerate values of a count flag are now cells in their own right.
+ *  2. **A FILE-VALUED FLAG WAS ONLY EVER EXERCISED AT ITS BUNDLED DEFAULT.**  No suite passed
+ *     `--mixfrag <file.json>` for a RUN (the one occurrence is a `--checkpoint` refusal), and the bundled
+ *     default mixture is hardcoded-valid — so `MixFragMixture::validate()` having ZERO callers was
+ *     unobservable.  REPAIR: four invalid-file cells, one per rejection condition.
+ *  3. **A CLASS-WEIGHT LEVER WAS PINNED TO ITS NEUTRAL VALUE BY CONSTRUCTION.**
+ *     `native-cli-move-weights.test.ts` is a TWO-HOP (native `out.sto` == `engine_run_mcmc_native`, both
+ *     the same Rust fn) and passes `--class-weight-{alignment,topology,branch-length,param} 1`
+ *     explicitly, so C_param reaching only 3 of ~87 term-op wires was doubly hidden.  REPAIR: non-unit
+ *     C cells, native vs **TS**.
+ *  4. **A CROSS-PRODUCT CELL WAS MISSING.**  `native-cli-timevalid-slide.test.ts` IS a true native-vs-TS
+ *     gate, but only under a plain `--time-tree`; it never crossed `--electric-monk`, which is the one
+ *     owner whose TS disable set deliberately KEEPS `timeValidSlide`.  REPAIR: the crossed cell.
+ *
+ * ⛔ `-o` ALONE IS THE WRONG INSTRUMENT (measured: a 51-of-60 trace divergence under a byte-identical
+ * `-o`), so every parity cell compares the full `--trace --thinning 1` AS WELL AS `-o`, at 400 iterations
+ * (a null at 200 was a window artefact that proved false at 400).  DEFAULT move weights throughout,
+ * except where the cell IS about weights.  Native is spawned with `--reproducible` (the Audit tier).
+ *
+ * ⛔ Every refusal is pinned on its stderr MESSAGE, never on `status !== 0` — an exit code cannot say
+ * WHICH guard fired, and that circularity is how the retracted "codon-model slideNode defect" survived.
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
+const DATA = path.join(__dirname, '__data__');
+const LG = path.join(DATA, 'lg.json');
+
+const runNative = (a: string[]) =>
+  spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 600000, cwd: REPO });
+const runTS = (a: string[]) =>
+  spawnSync('npx', ['tsx', CLI, 'mcmc', ...a], { encoding: 'utf-8', timeout: 900000, cwd: REPO });
+
+const PROT = [
+  '# STOCKHOLM 1.0',
+  '#=GF NH ((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;',
+  'A ACDEFG-HIKL',
+  'B AD-EFGAIKL-',
+  'C ACDEWGHI-KM',
+  'D ACNEFG-HIKL',
+  '//',
+  '',
+].join('\n');
+
+const SEED = '42';
+const N = '400';
+
+const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
+
+(ready ? describe : describe.skip)(`Tranche-0 guard fixes [bin ${ready ? 'ok' : 'MISSING'}]`, () => {
+  let dir: string;
+  let input: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-t0-'));
+    input = path.join(dir, 'prot.sto');
+    fs.writeFileSync(input, PROT);
+  });
+  afterAll(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* noop */ } });
+
+  /** A parity cell: native == TS on `-o` AND on every row of `--trace --thinning 1`. */
+  const parity = (tag: string, flags: string[], iters = N) => {
+    const nSto = path.join(dir, `${tag}-n.sto`);
+    const tSto = path.join(dir, `${tag}-t.sto`);
+    const nTr = path.join(dir, `${tag}-n.tsv`);
+    const tTr = path.join(dir, `${tag}-t.tsv`);
+    const common = (o: string, tr: string) => [
+      '--input', input, '-m', LG, '--seed', SEED, '--iterations', iters,
+      '--thinning', '1', '--trace', tr, '-o', o, ...flags,
+    ];
+    const n = runNative(common(nSto, nTr));
+    const t = runTS(common(tSto, tTr));
+    // The native prints INFORMATIONAL notes on some configs (`note: …`, the `imply --time-tree` line),
+    // so the contract is "exit 0 and no `evolmoves: ` error line" — `die()` is the only producer of that
+    // prefix.  Asserting an EMPTY stderr would be wrong, not stricter.
+    expect({ tag, native: n.status, err: /^evolmoves: /m.test(n.stderr ?? '') ? n.stderr : '' })
+      .toEqual({ tag, native: 0, err: '' });
+    expect({ tag, ts: t.status }).toEqual({ tag, ts: 0 });
+    // The trace FIRST (the sharper instrument), then -o.
+    expect(fs.readFileSync(nTr, 'utf-8')).toBe(fs.readFileSync(tTr, 'utf-8'));
+    expect(fs.readFileSync(nSto)).toEqual(fs.readFileSync(tSto));
+    return { n, t };
+  };
+
+  /** A both-tiers-refuse cell, pinned on the MESSAGE (a substring both stderrs must carry). */
+  const bothRefuse = (tag: string, flags: string[], msg: string | RegExp) => {
+    const common = (o: string) => ['--input', input, '-m', LG, '--seed', SEED,
+      '--iterations', '20', '-o', o, ...flags];
+    const n = runNative(common(path.join(dir, `r-${tag}-n.sto`)));
+    const t = runTS(common(path.join(dir, `r-${tag}-t.sto`)));
+    expect({ tag, native: n.status }).toEqual({ tag, native: 1 });
+    expect(t.status).not.toBe(0);
+    const re = typeof msg === 'string'
+      ? new RegExp(msg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : msg;
+    expect(n.stderr).toMatch(re);
+    expect(t.stderr).toMatch(re);
+  };
+
+  // ───────────────────────────── mechanism A: flag PRESENCE vs flag VALUE ─────────────────────────────
+  // `has_gamma = gamma >= 2` / `mss_on = sample_mutsel_sites >= 1` conflated "the user passed the flag"
+  // with "the feature is on", so a degenerate-but-parseable value made the flag VANISH: the run exited 0
+  // having ignored a model flag.  `Option<usize>` + a VALUE guard splits the two.
+
+  describe('A. the degenerate value of a count flag', () => {
+    // ★ THE HEADLINE CELL, and a PLAN CORRECTION over the first fix attempt, which REFUSED `--gamma 1`.
+    // TS SUPPORTS K=1 (`ts/substmodels/gamma.ts:320` validates `K >= 1`; `tkf92ParamsFromState` then
+    // SHORT-CIRCUITS the mixture fold at `isPureGammaK1`, returning the base dense Q), and the native's
+    // `MixtureCfg{gamma_k:1,p_inv:0}.is_trivial()` takes the matching single-class peel — so the right
+    // end-state is IMPLEMENT, not refuse.  Measured BEFORE: `-o` DIFFERENT, 400 of 401 trace rows
+    // differing, first divergence at trace iteration 1.  AFTER: both instruments identical.
+    it('--gamma 1 RUNS and is byte-identical native == TS (was: 400/401 trace rows differing)', () => {
+      const { t } = parity('gamma1', ['--gamma', '1']);
+      // NON-VACUITY, read off the TS stderr (the native prints nothing on success): the K=1 mixture is
+      // not inert — it registers a LIVE alphaSlide that consumes rng and shifts the selectMove normaliser.
+      expect(t.stderr).toMatch(/gammaIidRateMixture\.alphaSlide\s+\d+\s*\/\s*\d+/);
+    }, 1_200_000);
+
+    it('--gamma 0 is REFUSED by both tiers with the reference message', () => {
+      bothRefuse('gamma0', ['--gamma', '0'], 'gammaIidRateMixture: K must be an integer ≥ 1, got 0');
+    }, 600_000);
+
+    it('--sample-mutsel-sites 0 is REFUSED by both tiers with the reference message', () => {
+      bothRefuse('mss0', ['--sample-mutsel-sites', '0'],
+        "--sample-mutsel-sites requires a positive integer number of profiles K, got '0'.");
+    }, 600_000);
+
+    // The census consequence of the SAME bit: `c.gamma = has_gamma` made the whole
+    // `findDeclaredOptsConflict` census blind to `--gamma 1`, so ONE wrong bit bypassed FOUR independent
+    // guards (every `conflictsWith` owner row + the `--sample-tkfdp` / `--summed-out-msa` /
+    // `--final-target` mixture refusals).  It now reads the FLAG.
+    it('--sample-cat --gamma 1 is REFUSED by both tiers (the census reads the flag, not the mixture bit)', () => {
+      bothRefuse('cat-gamma1', ['--sample-cat', '--gamma', '1'],
+        '--sample-cat and --gamma are mutually exclusive');
+    }, 600_000);
+  });
+
+  // ───────────────────────────── mechanism B: a validator with ZERO callers ─────────────────────────────
+  // `MixFragMixture::validate()` was a faithful, complete port of TS `validateMixFragMixture` carrying
+  // `#[allow(dead_code)]` and called from nowhere in the crate, while the `--mixfrag` file reader checked
+  // only that `exts`/`weights` were numeric arrays.  An uncalled validator is a dead guard.
+
+  describe('B. the MixFrag mixture validator is now CALLED (4 rejection conditions)', () => {
+    const write = (name: string, body: string) => {
+      const f = path.join(dir, name);
+      fs.writeFileSync(f, body);
+      return f;
+    };
+    // The messages are digit-for-digit TS's, so these pin the FORMAT as well as the rejection.
+    it('weights that do not sum to 1', () => {
+      const f = write('mf-sum.json', '{"exts":[0.4139631,0.8603085],"weights":[0.5,0.2]}');
+      bothRefuse('mf-sum', ['--mixfrag', f], 'MixFrag: weights sum to 0.7, not 1');
+    }, 600_000);
+    it('an extension probability outside [0,1)', () => {
+      const f = write('mf-ext.json', '{"exts":[0.4139631,1.5],"weights":[0.5,0.5]}');
+      bothRefuse('mf-ext', ['--mixfrag', f], 'MixFrag: ext r_1=1.5 not in [0,1)');
+    }, 600_000);
+    // ⚠ VACUITY TRAP recorded by the audit: this mixture happens to be `-o`-IDENTICAL to the valid one at
+    // these settings, so a gate built on the OUTPUT of this case would prove nothing — only the refusal does.
+    it('a negative weight', () => {
+      const f = write('mf-neg.json', '{"exts":[0.4139631,0.8603085],"weights":[1.3,-0.3]}');
+      bothRefuse('mf-neg', ['--mixfrag', f], 'MixFrag: weight w_1=-0.3 < 0');
+    }, 600_000);
+    // This one used to PANIC (exit 101, `index out of bounds` at `models/mixfrag.rs:90`) rather than mis-score.
+    it('an exts/weights length mismatch (formerly a panic)', () => {
+      const f = write('mf-len.json', '{"exts":[0.4,0.5,0.6],"weights":[0.5,0.5]}');
+      bothRefuse('mf-len', ['--mixfrag', f], 'MixFrag: exts/weights length mismatch (3 vs 2)');
+    }, 600_000);
+    it('a VALID mixture file still runs, byte-identical native == TS', () => {
+      const f = write('mf-ok.json', '{"exts":[0.4139631,0.8603085],"weights":[0.5,0.5]}');
+      parity('mf-ok', ['--mixfrag', f]);
+    }, 1_200_000);
+  });
+
+  // ───────────── mechanism C: one bool standing in for two DIFFERENT reference move sets ─────────────
+  // TS has THREE disable sets and `ELECTRIC_MONK_DISABLED_MOVES` is deliberately NARROWER than
+  // `FIXED_ALIGNMENT_DISABLED_MOVES`: it contains `timeValidSlideMtm` but NOT `timeValidSlide`, because
+  // "a BEAST-style run searches topology".  The native derived BOTH dated weights from one
+  // `fixed_topology || fixed_alignment` bool with electric-monk folded in, so the flag was SILENTLY INERT.
+
+  it('C. --time-tree --electric-monk --weight-timevalid-slide is LIVE and byte-identical native == TS', () => {
+    const { t } = parity('em-tvs', ['--time-tree', '--electric-monk', '--weight-timevalid-slide', '4']);
+    // NON-VACUITY: TS must actually PROPOSE the move.  Before the fix the native was byte-identical to
+    // the same run with the flag omitted, while TS proposed it hundreds of times.
+    expect(t.stderr).toMatch(/Time-valid subtree-slide[^\n]*\d+\s*\/\s*\d+/);
+  }, 1_200_000);
+
+  // ───────────── mechanism D: a cross-class scalar applied at 3 of ~87 term-op wires ─────────────
+  // TS `termOpClassWeight` scales EVERY term operator by `classWeights[op.effectClass[0]]`.  The native
+  // applied C_param at exactly the three indel slides and C_branchLength at three builtin movers that
+  // `--time-tree` forces to zero — so both levers were PARTIAL no-ops.  The four scalars are now bound
+  // before the first owner wire and applied per the class map there.
+
+  describe('D. the cross-class effort scalars reach every term-op wire', () => {
+    it('--gtr --class-weight-param 2 (was: divergent at trace row 1)', () => {
+      const { t } = parity('cwp-gtr', ['--gtr', '--class-weight-param', '2']);
+      expect(t.stderr).toMatch(/freqBlockGibbs\s+\d+\s*\/\s*\d+/);
+    }, 1_200_000);
+    it('--gamma 4 --class-weight-param 2 (was: 396/400 rows, first divergence row 5)', () => {
+      const { t } = parity('cwp-g4', ['--gamma', '4', '--class-weight-param', '2']);
+      expect(t.stderr).toMatch(/alphaSlide\s+\d+\s*\/\s*\d+/);
+    }, 1_200_000);
+    // The `branchLength` census is EXACTLY the seven Mode-2 movers + the three builtins, and under
+    // `--time-tree` the three builtins are zeroed — so before the fix this lever was a COMPLETE no-op on
+    // one tier.  Measured: 398/400 rows differing, first divergence row 3.
+    it('--time-tree --class-weight-branch-length 2 (was: 398/400 rows, first divergence row 3)', () => {
+      const { t } = parity('tt-cwbl', ['--time-tree', '--class-weight-branch-length', '2']);
+      // All six dated branchLength movers must be live, else the cell proves nothing.
+      for (const op of ['nodeHeightSlide', 'timesScaling', 'rootHeightSlide', 'upDown',
+        'clockRateSlide', 'clockRateSwap']) {
+        expect(t.stderr).toMatch(new RegExp(`${op}\\s+\\d+\\s*/\\s*\\d+`));
+      }
+    }, 1_200_000);
+  });
+
+  // ───────────── mechanism E: a readout contract the reference IMPLIES and the native did not ─────────────
+  // TS `ts/cli/evolmoves.ts`: `autoMode = cfg.auto || targetESS !== undefined` and
+  // `autoBurn = (cfg.autoBurnIn || autoMode) && !useAsdsf`, so `--target-ess` always turns the Geweke cut
+  // ON.  The native cut only `if auto_burn_in`, so `--target-ess --trace` wrote 401 rows where TS wrote
+  // 381, and `--target-ess --samples` the same — which propagates into consensus-* / posterior-predictive.
+
+  it('E. --target-ess implies --auto-burn-in: the trace is byte-identical AND the same length', () => {
+    const nTr = path.join(dir, 'te-n.tsv');
+    const tTr = path.join(dir, 'te-t.tsv');
+    const common = (o: string, tr: string) => ['--input', input, '-m', LG, '--seed', SEED,
+      '--iterations', N, '--thinning', '1', '--target-ess', '40', '--ess-metric', 'logL',
+      '--trace', tr, '-o', o];
+    const n = runNative(common(path.join(dir, 'te-n.sto'), nTr));
+    const t = runTS(common(path.join(dir, 'te-t.sto'), tTr));
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    const nRows = fs.readFileSync(nTr, 'utf-8').trimEnd().split('\n');
+    const tRows = fs.readFileSync(tTr, 'utf-8').trimEnd().split('\n');
+    // The ROW COUNT is the assertion no existing gate made — the reason this was invisible.
+    expect(nRows.length).toBe(tRows.length);
+    expect(fs.readFileSync(nTr, 'utf-8')).toBe(fs.readFileSync(tTr, 'utf-8'));
+    expect(fs.readFileSync(path.join(dir, 'te-n.sto'))).toEqual(fs.readFileSync(path.join(dir, 'te-t.sto')));
+    // NON-VACUITY: the cut must actually discard records, else the implication is untested.
+    expect(t.stderr).toMatch(/Auto burn-in: discarding first [1-9]\d* of \d+ thinned records/);
+    expect(nRows.length).toBeLessThan(Number(N) + 1);
+  }, 1_200_000);
+
+  // ───────────── mechanism F: a missing arity check, now STRUCTURAL inside the resolver ─────────────
+  // `--calibrate "A:…"` scored the density at the "MRCA" of a ONE-element set and FROZE the chain
+  // (4 distinct logL over 400 iterations, against 92 for the same fixture without it).  The check lives
+  // inside `resolve` itself, so a taxon set cannot reach `monophyly_clades` or `calibration_specs`
+  // without one — a future third consumer can choose the wording but not omit the check.
+
+  describe('F. the ≥2-taxon arity check', () => {
+    it('a single-taxon --calibrate is REFUSED by both tiers', () => {
+      bothRefuse('cal1', ['--calibrate', 'A:lognormal:0.5,0.3'],
+        'nodeAgeCalibrationTerm: a calibration needs ≥2 taxa (its MRCA)');
+    }, 600_000);
+    it('a single-taxon --constraint is REFUSED by both tiers', () => {
+      bothRefuse('con1', ['--constraint', 'A'], "--constraint clade 'A' needs ≥2 taxa");
+    }, 600_000);
+    it('the legal 2-taxon forms still run, byte-identical native == TS', () => {
+      parity('cal2', ['--calibrate', 'A,B:lognormal:0.5,0.3']);
+    }, 1_200_000);
+  });
+
+  // ───────────── mechanism G: DECLARED narrowings (refusals, not silence) ─────────────
+  // Two families the native genuinely cannot reproduce yet.  Both used to be ACCEPTED and then silently
+  // ignored; they are now refused BY NAME.  The refusal message is the contract, so these cells pin it.
+
+  describe('G. declared narrowings refuse by name instead of being ignored', () => {
+    const nativeOnlyRefuse = (tag: string, flags: string[], msg: RegExp) => {
+      const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '20',
+        '-o', path.join(dir, `g-${tag}.sto`), ...flags]);
+      expect({ tag, status: r.status }).toEqual({ tag, status: 1 });
+      expect(r.stderr).toMatch(msg);
+    };
+    // The native adapt table tracks 9 move codes; TS's `mwInitial` lists NINETEEN and renormalises
+    // WITHIN EACH CLASS over the full active membership, so a nonzero weight on an untracked move makes
+    // the per-class denominators diverge at the FIRST adapt interval (measured: first differing trace row
+    // 101-127 across four moves).  The refusal predicate is DERIVED from the same `tracked` table, so
+    // adding a code there removes it from the refusal list — the two cannot drift.
+    it.each([
+      ['slide-node', ['--adapt-weights', '--weight-slide-node', '2']],
+      ['spra', ['--adapt-weights', '--weight-spra', '2']],
+      ['slice-branch', ['--adapt-weights', '--weight-slice-branch', '2']],
+      ['batch-reattach', ['--adapt-weights', '--weight-batch-reattach', '2']],
+    ])('--adapt-weights x an untracked move (%s) refuses by name', (tag, flags) => {
+      nativeOnlyRefuse(`aw-${tag}`, flags as string[], /--adapt-weights does not yet cover/);
+    }, 300_000);
+    it('--adapt-weights at DEFAULT move weights still RUNS (every untracked move defaults to 0)', () => {
+      const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '200',
+        '--adapt-weights', '-o', path.join(dir, 'aw-ok.sto')]);
+      expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: '' });
+    }, 300_000);
+    // `--replica` writes `-o` and RETURNS before every readout writer, so these vanished with no
+    // diagnostic.  TS DOES honour `--samples` under `--replica` (from the cold rung).
+    it.each([
+      ['samples', ['--samples']],
+      ['move-stats', ['--move-stats']],
+    ])('--replica x a dropped readout (%s) refuses by name', (tag, flags) => {
+      nativeOnlyRefuse(`rp-${tag}`, ['--replica', '--rungs', '2', '--swap-interval', '20',
+        ...(flags as string[]), path.join(dir, `rp-${tag}.out`)], /--replica does not support/);
+    }, 300_000);
+    it('--replica without a readout flag still RUNS', () => {
+      const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '100',
+        '--replica', '--rungs', '2', '--swap-interval', '20', '-o', path.join(dir, 'rp-ok.sto')]);
+      expect(r.status).toBe(0);
+    }, 300_000);
+  });
+});

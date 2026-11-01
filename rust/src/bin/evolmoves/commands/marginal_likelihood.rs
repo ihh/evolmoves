@@ -55,7 +55,15 @@ pub(crate) fn run(cmd: Cmd) {
     let boot_seed = bootstrap_seed.unwrap_or(seed.wrapping_add(0x12345));
     let indel_h = if sample_indel { 1.0 / lam } else { 0.0 };
     let (w_ik, w_ir, w_irr) = if sample_indel { (1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0) };
-    let has_gamma = gamma >= 2;
+    // Same flag-presence / effective-value split as `mcmc` (see commands/mcmc.rs `gamma_flag`): the old
+    // `gamma >= 2` from a `default_value_t = 0` arg silently DROPPED `--gamma 0`/`--gamma 1`, so the
+    // stepping-stone rungs ran a plain chain while reporting a +Γ run's log p(D).
+    let gamma_flag = gamma.is_some();
+    let gamma = gamma.unwrap_or(0);
+    if gamma_flag && gamma < 1 {
+        die(format!("gammaIidRateMixture: K must be an integer ≥ 1, got {gamma}"));
+    }
+    let has_gamma = gamma_flag && gamma >= 1;
     let mut per_rung: Vec<Vec<f64>> = Vec::with_capacity(betas.len());
     for (k, &beta) in betas.iter().enumerate() {
         let cfg = NativeRunConfig {
