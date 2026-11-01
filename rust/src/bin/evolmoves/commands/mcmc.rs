@@ -686,6 +686,38 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if gamma_flag && gamma < 1 {
         die(format!("gammaIidRateMixture: K must be an integer ≥ 1, got {gamma}"));
     }
+    // ★ 2026-11-01 — A FINITE `--max-branch-length` IS REFUSED BECAUSE THE REFERENCE MIS-CARRIES ITS
+    // LIKELIHOOD, and this native is the CORRECT tier.  Do NOT "fix" the native numerics to match.
+    //
+    // THE REFERENCE DEFECT (`ts/mcmc-runner.ts`).  The length cap is a POST-acceptance reversion at
+    // :4715 (`if (outcome.accepted && !respectsLengthCap(...)) { outcome.accepted = false; … }`), but
+    // the runner has ALREADY adopted the proposal's recomputed likelihood 36 lines earlier at :4679
+    // (`if (outcome.accepted && proposal.newLL !== undefined) { currentLL = proposal.newLL; … }`).  The
+    // reversion flips `accepted` only; nothing rolls `currentLL`/`currentPrior` back (the refresh at
+    // :4784 is itself inside `if (outcome.accepted)` and explicitly skips treeScale/branchSlide).  So
+    // after a cap-reverted accept TS carries a likelihood belonging to a state it DISCARDED, and every
+    // later accept ratio uses it.  The native (`engine/target.rs apply_score_accept`) restores BOTH the
+    // branch lengths AND `cur_ll` on a cap rejection, which is self-consistent and right.
+    //
+    // THE DISCRIMINATING EXPERIMENT (reproduced here, branchSlide-only, 3 iters, protein-4 seed 42).
+    // At `--max-branch-length 0.3` EVERY initial branch already violates the cap, so every accept is
+    // reverted.  TS trace row 1 reports `tree_height 2.2` — the UNREVERTED initial height, i.e. the
+    // state WAS rolled back — together with `logL -157.6735765662146`, which is BIT-IDENTICAL to the
+    // logL TS reports for the same move at `--max-branch-length 999`, where it was genuinely ACCEPTED.
+    // The native reports `-158.23093205374602`, the initial logL, matching the reverted state.  That
+    // equality-with-the-accepted-value is the signature, and the gate PINS it, so this refusal fails
+    // the moment the reference is repaired.
+    //
+    // SCOPE — why ONE predicate closes the whole class (narrower than the audit's reading, derived):
+    // the mis-carry needs a proposal that (a) supplies `newLL`, which is ONLY `treeScale`/`branchSlide`
+    // (`ts/moves/core-moves.ts`) plus the term-operator arm at :4618, and (b) is then cap-reverted.
+    // Those movers change branch LENGTHS, never `seqLen`, so the always-on `--max-internal-seq-len-ratio
+    // 2` and a finite `--max-seq-length` cannot NEWLY bind for them on a valid initial state — measured
+    // byte-identical.  Only a finite branch-length cap can, and the Mode-2 dated movers re-derive branch
+    // lengths through that same term-op arm, so the one predicate covers Mode-1 and Mode-2 alike.
+    if max_branch_length.is_finite() {
+        die("--max-branch-length <finite>: the TypeScript reference MIS-CARRIES the likelihood across a length-cap reversion (ts/mcmc-runner.ts adopts the proposal's newLL at :4679 but the cap reversion at :4715 flips `accepted` without rolling currentLL/currentPrior back), so after a cap-reverted treeScale/branchSlide it scores every later accept against a state it discarded. The native restores both the lengths and cur_ll and is the CORRECT tier here, so matching it would mean reproducing a reference bug. Refused by name until the reference is fixed; the other caps (--max-seq-length / --max-internal-seq-len-ratio / --scale-bound) are unaffected and remain available.".to_string());
+    }
     // `--sample-mutsel-sites 0`: TS's own message, verbatim (`ts/run-analysis.ts:858`).  K >= 1 is
     // supported natively, so only the zero value needs refusing.
     if mss_flag && sample_mutsel_sites < 1 {

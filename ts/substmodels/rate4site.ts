@@ -27,7 +27,7 @@
  */
 import { Real, RandomNumberGenerator, logSumExp, Util } from '../mathutil';
 import { StateSlot } from '../priors';
-import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext, ClusterContext } from '../cluster/cluster-likelihood';
 import { DenseRateMatrix } from '../submat';
@@ -97,20 +97,44 @@ export class Rate4SiteLLCache {
     private sig: string | null = null;
     private rateGrid: Real[] = [];
     private table = new Map<string, number[]>();   // coord-key → [f_c(k) for k in 0..K-1]
+    private prefels: PrecomputedFelsensteinParams[] = [];
     constructor(private readonly baseQ: DenseRateMatrix) {}
-    /** Returns the per-column LL table for the given rate grid + history (recomputed on a cache miss). */
+    /**
+     * The per-column LL table for the given rate grid + history.  Rebuilds the prefels on a
+     * `(branchSig, rateGrid)` miss; on a HIT, any column key not yet in the table is filled lazily
+     * from the retained prefels.
+     *
+     * ★ THE LAZY FILL IS THE ISSUE-#43 FIX, APPLIED TO ITS SECOND INSTANCE (2026-11-01).  The
+     * signature covers the rate grid, the branch LENGTHS and — because `branchLengthSignature` emits
+     * `${branchKey}:${len}` pairs — the TOPOLOGY, but NOT the ALIGNMENT.  An accepted alignment move
+     * changes the COLUMN SET while leaving every branch length untouched, so the signature matched, the
+     * stale table was returned, and `table.get(key)` for a BORN column was `undefined` ⇒
+     * `TypeError: Cannot read properties of undefined (reading 'map')` at `rate4SitePosterior`.
+     * MEASURED: `--rate4site --thinning 1` (also 2, 3 and 5) crashed the TS CLI outright; the default
+     * `--thinning 10` survived only because consecutive thinned samples almost never share a
+     * branch-length signature.  `--rate4site` does NOT fix the alignment — its run reports "Subtree
+     * realignment 4/10, Branch realignment 7/7, Node realignment 9/10" — so this was always reachable.
+     *
+     * Reusing an existing entry is EXACT, by the same argument `branch-site-omega.ts` records for #43:
+     * a coordinate key pins every node's residue position in the column, and the topology + branch
+     * lengths are in the signature, so an identical key has an identical `f_c(k)`.  Hence the fix is
+     * byte-neutral for every run that did not crash, and the only new outputs are the ones that used to
+     * be a stack trace.
+     */
     get(history: History, ctx: ClusterContext, rateGrid: Real[]): Map<string, number[]> {
         const s = `${branchLengthSignature(history.branchLength)}|${rateGrid.join(',')}`;
         if (s !== this.sig) {
-            const prefels = rateGrid.map(r =>
+            this.prefels = rateGrid.map(r =>
                 precomputeFelsensteinParams(this.baseQ, scaleBranchLengths(history.branchLength, r), history.tree, ctx.root));
             this.table = new Map();
-            for (const col of ctx.msa) {
-                const res = ColumnResidues(col, history.seqs);
-                this.table.set(ctx.colHash.get(col)!, prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
-            }
             this.sig = s;
             this.rateGrid = rateGrid.slice();
+        }
+        for (const col of ctx.msa) {
+            const key = ctx.colHash.get(col)!;
+            if (this.table.has(key)) continue;
+            const res = ColumnResidues(col, history.seqs);
+            this.table.set(key, this.prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
         }
         return this.table;
     }

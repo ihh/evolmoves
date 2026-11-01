@@ -23,7 +23,7 @@
 import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass, LikelihoodFactorOverride } from '../priors';
 import { type Move } from '../moves/move';
 import { type MoveDescriptor } from '../moves/move-descriptor';
-import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext, ClusterContext } from '../cluster/cluster-likelihood';
 import { buildGY94RateMatrix, N_SENSE_CODONS } from './goldman-yang';
@@ -87,17 +87,38 @@ function branchLengthSignature(branchLength: Map<number, number>): string {
 class ColumnLLCache {
     private sig: string | null = null;
     private table = new Map<string, number[]>();   // coord-key → [f_c(g) for g in 0..G-1]
+    private prefels: PrecomputedFelsensteinParams[] = [];
     constructor(private readonly gridQ: DenseRateMatrix[], _G: number) {}
+    /**
+     * The per-column LL table for `history`.  Rebuilds the prefels on a `branchSig` miss; on a HIT any
+     * column key not yet in the table is filled lazily from the retained prefels.
+     *
+     * ★ THE LAZY FILL IS THE ISSUE-#43 GUARD (applied here 2026-11-01 as a PRE-EMPTIVE fix on shared
+     * machinery, per the project's guard-every-consumer rule).  `branchLengthSignature` covers the
+     * branch lengths and — since it emits `${branchKey}:${len}` pairs — the topology, but NOT the
+     * ALIGNMENT: an accepted alignment move changes the COLUMN SET while leaving every branch length
+     * untouched, so the signature would match, the stale table would be returned, and a BORN column's
+     * `table.get(key)` would be `undefined`.  That is exactly how `--rate4site --thinning 1` crashed the
+     * TS CLI (`TypeError: Cannot read properties of undefined (reading 'map')`), and how issue #43
+     * crashed branch-site-ω under `--branch-site-omega-moving`.
+     *
+     * THIS owner is FIXED-ALIGNMENT today (its latent is column-keyed), so the hazard is LATENT, not
+     * live — the lazy fill is a no-op `has()` check per column and the cached values are unchanged.
+     * Reusing an entry is EXACT: a coordinate key pins every node's residue position in the column, and
+     * the topology + branch lengths are in the signature, so an identical key has an identical `f_c`.
+     */
     get(history: ChainState['history'], ctx: ClusterContext): Map<string, number[]> {
         const s = branchLengthSignature(history.branchLength);
         if (s !== this.sig) {
-            const prefels = this.gridQ.map(Q => precomputeFelsensteinParams(Q, history.branchLength, history.tree, ctx.root));
+            this.prefels = this.gridQ.map(Q => precomputeFelsensteinParams(Q, history.branchLength, history.tree, ctx.root));
             this.table = new Map();
-            for (const col of ctx.msa) {
-                const res = ColumnResidues(col, history.seqs);
-                this.table.set(ctx.colHash.get(col)!, prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
-            }
             this.sig = s;
+        }
+        for (const col of ctx.msa) {
+            const key = ctx.colHash.get(col)!;
+            if (this.table.has(key)) continue;
+            const res = ColumnResidues(col, history.seqs);
+            this.table.set(key, this.prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
         }
         return this.table;
     }

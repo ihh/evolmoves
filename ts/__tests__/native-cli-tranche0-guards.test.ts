@@ -473,4 +473,115 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
       parity('trait-mode1', traitFlags());
     }, 1_200_000);
   });
+
+  // ───────── mechanism J: two REFERENCE defects — one fixed in TS, one refused + pinned ─────────
+
+  describe('J1. the Rate4Site column cache (a TS defect, FIXED in TS — a readout, so DB-neutral)', () => {
+    // ROOT CAUSE (the audit explicitly did not diagnose it): `Rate4SiteLLCache`'s signature is
+    // `branchLengthSignature | rateGrid`, which covers the branch lengths and — since the signature
+    // emits `${branchKey}:${len}` pairs — the TOPOLOGY, but NOT the ALIGNMENT.  An accepted alignment
+    // move changes the COLUMN SET while leaving every branch length untouched, so the signature matched,
+    // the stale table was returned, and a BORN column's `table.get(key)` was `undefined`.
+    //
+    // ★ PLAN CORRECTION: the audit recorded this as "--rate4site --thinning 1".  It is NOT
+    // thinning-1-specific — MEASURED crashing at `--thinning` 1, 2, 3 AND 5.  The default `--thinning
+    // 10` survives only because consecutive thinned samples almost never share a branch-length
+    // signature.  (The audit's `--thinning 10` "second failure mode" was a harness artefact: `-o
+    // /dev/null` makes the renderer open `/dev/null.rate4site.tsv` ⇒ EACCES.)  And `--rate4site` is NOT
+    // fixed-alignment, contra the module header: its run reports realign acceptances of 4/10, 7/7, 9/10.
+    //
+    // THE FIX is the issue-#43 shape already in `branch-site-omega.ts`: on a signature HIT, fill any
+    // MISSING column key lazily from the retained prefels.  Applied to all THREE unguarded instances
+    // (`rate4site`, `codon-site-omega`, `raser-persite`); the latter two are fixed-alignment owners, so
+    // LATENT, and are guarded pre-emptively.  Reusing an entry is EXACT (equal coord key ⇒ equal column
+    // ⇒ equal f given the signature's lengths + topology), hence byte-neutral where it already worked.
+    it.each([['1'], ['5']])('--rate4site --thinning %s: TS no longer crashes AND native == TS', (th) => {
+      const run = (o: string) => ['--input', input, '-m', LG, '--seed', SEED, '--iterations', N,
+        '--thinning', th, '--rate4site', '-o', o];
+      const nOut = path.join(dir, `r4-n${th}.sto`);
+      const tOut = path.join(dir, `r4-t${th}.sto`);
+      const n = runNative(run(nOut));
+      const t = runTS(run(tOut));
+      expect({ native: n.status }).toEqual({ native: 0 });
+      // ★ THE PIN THAT INVERTS: before the fix this was exit 1 with
+      // `TypeError: Cannot read properties of undefined (reading 'map')` at `rate4SitePosterior`.
+      expect({ ts: t.status, crashed: /Cannot read properties of undefined/.test(t.stderr ?? '') })
+        .toEqual({ ts: 0, crashed: false });
+      for (const s of ['rate4site', 'rate4site-lo', 'rate4site-hi']) {
+        expect(fs.readFileSync(`${nOut}.${s}.tsv`, 'utf-8')).toBe(fs.readFileSync(`${tOut}.${s}.tsv`, 'utf-8'));
+      }
+    }, 1_800_000);
+
+    // BYTE-NEUTRALITY of a TS-side fix: the configuration that already worked must be unchanged.
+    it('--rate4site at the DEFAULT thinning is still native == TS', () => {
+      const run = (o: string) => ['--input', input, '-m', LG, '--seed', SEED, '--iterations', N,
+        '--rate4site', '-o', o];
+      const nOut = path.join(dir, 'r4-nd.sto');
+      const tOut = path.join(dir, 'r4-td.sto');
+      expect(runNative(run(nOut)).status).toBe(0);
+      expect(runTS(run(tOut)).status).toBe(0);
+      expect(fs.readFileSync(`${nOut}.rate4site.tsv`, 'utf-8'))
+        .toBe(fs.readFileSync(`${tOut}.rate4site.tsv`, 'utf-8'));
+    }, 1_800_000);
+  });
+
+  describe('J2. the length-cap carried-likelihood defect (a TS defect, REFUSED + PINNED)', () => {
+    // `ts/mcmc-runner.ts` adopts the proposal's `newLL` at :4679 and applies the length-cap reversion at
+    // :4715, which flips `accepted` without rolling `currentLL`/`currentPrior` back (the refresh at
+    // :4784 is itself inside `if (outcome.accepted)` and skips treeScale/branchSlide).  So after a
+    // cap-reverted accept TS carries a likelihood belonging to a state it DISCARDED.  The native
+    // restores both the lengths and `cur_ll`, so it is the CORRECT tier — fixing TS would re-baseline
+    // the sampler, which is not ours to do, so the native refuses by name and this cell PINS the defect.
+    const BRANCH_SLIDE_ONLY = ['--weight-scale', '0', '--weight-branch', '0', '--weight-node', '0',
+      '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0',
+      '--weight-nni', '0', '--weight-nnia', '0', '--weight-slide', '1'];
+
+    it('the native REFUSES a finite --max-branch-length by name', () => {
+      const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '20',
+        '-o', '/dev/null', '--max-branch-length', '1.5']);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/--max-branch-length <finite>: the TypeScript reference MIS-CARRIES/);
+    }, 300_000);
+
+    // ★ THE DISCRIMINATING EXPERIMENT, as the pin.  At cap 0.3 EVERY initial branch already violates, so
+    // every accept is reverted; TS then reports the UNREVERTED initial tree_height together with a logL
+    // that is BIT-IDENTICAL to the one it reports at cap 999, where the same move was genuinely
+    // ACCEPTED.  That equality is the signature of keeping a discarded state's likelihood, and it is
+    // what must break when the reference is repaired — at which point this test FAILS and the refusal
+    // above can be lifted.
+    it('TS keeps the ACCEPTED proposal likelihood after a cap reversion (fails when TS is fixed)', () => {
+      const tsRow1 = (cap: string) => {
+        const tr = path.join(dir, `cap-${cap}.tsv`);
+        const r = runTS(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '3',
+          '--thinning', '1', '--trace', tr, '-o', path.join(dir, `cap-${cap}.sto`),
+          '--max-branch-length', cap, ...BRANCH_SLIDE_ONLY]);
+        expect(r.status).toBe(0);
+        const cols = fs.readFileSync(tr, 'utf-8').trimEnd().split('\n')[1].split('\t');
+        return { logL: cols[1], height: cols[2], capRejections: /Length-cap rejections: ([1-9]\d*)/.exec(r.stderr ?? '')?.[1] };
+      };
+      const capped = tsRow1('0.3');
+      const free = tsRow1('999');
+      // NON-VACUITY: the cap must actually have reverted accepts.
+      expect(capped.capRejections).toBeDefined();
+      // The state WAS rolled back (the initial height), …
+      expect(capped.height).not.toBe(free.height);
+      // … but the likelihood was NOT: it is bit-identical to the accepted-proposal value.
+      expect(capped.logL).toBe(free.logL);
+    }, 600_000);
+
+    // THE SCOPE BOUND, asserted rather than argued: the refusal is about the CAP, not about the
+    // branchSlide-only chain.  With no cap that same chain is byte-identical native == TS, so nothing
+    // about the branch-length mover itself is in question — only the reversion path is.
+    it('with NO cap the same branchSlide-only chain is byte-identical native == TS', () => {
+      const run = (o: string, tr: string) => ['--input', input, '-m', LG, '--seed', SEED,
+        '--iterations', N, '--thinning', '1', '--trace', tr, '-o', o, ...BRANCH_SLIDE_ONLY];
+      const nTr = path.join(dir, 'ncap-n.tsv');
+      const tTr = path.join(dir, 'ncap-t.tsv');
+      expect(runNative(run(path.join(dir, 'ncap-n.sto'), nTr)).status).toBe(0);
+      expect(runTS(run(path.join(dir, 'ncap-t.sto'), tTr)).status).toBe(0);
+      expect(fs.readFileSync(nTr, 'utf-8')).toBe(fs.readFileSync(tTr, 'utf-8'));
+      expect(fs.readFileSync(path.join(dir, 'ncap-n.sto')))
+        .toEqual(fs.readFileSync(path.join(dir, 'ncap-t.sto')));
+    }, 1_200_000);
+  });
 });
