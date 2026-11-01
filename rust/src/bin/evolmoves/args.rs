@@ -36,7 +36,15 @@ pub(crate) struct Cli {
     pub(crate) cmd: Cmd,
 }
 
-#[derive(Subcommand)]
+/// ★ `Serialize` is LOAD-BEARING, not decoration.  The `--checkpoint`/`--resume` run-identity
+/// fingerprint is derived from `serde_json::to_value(&cmd)` minus a DENY list of per-invocation
+/// controls (see `commands::mcmc::mcmc_run_fingerprint`), mirroring the TS CLI's `manifestDigest` over
+/// `opts` minus its own 17-key DENY set.  Before that, the fingerprint was a hand-written ALLOW-LIST
+/// `format!` string that covered 121 of 382 fields — so a resume continued a different chain whenever a
+/// chain-defining flag it had never been taught about changed.  Deriving it means a NEW flag is covered
+/// BY DEFAULT: the only way to exclude one is to name it in the DENY list, which a cargo test checks
+/// against the live field set.  Do not remove this derive.
+#[derive(Subcommand, serde::Serialize)]
 pub(crate) enum Cmd {
     /// Run an MCMC chain over a Stockholm alignment+tree (base TKF92, Mode-1, JC69 DNA).
     Mcmc {
@@ -1705,7 +1713,7 @@ pub(crate) enum Cmd {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Serialize)]
 pub(crate) enum GoldenCmd {
     /// Re-run every fixture and compare against its frozen outputs.  Reports one verdict per fixture —
     /// OK, FIXTURE STALE (you asked a different question), ENGINE CHANGED (same question, different

@@ -7,6 +7,9 @@
 use crate::*;
 
 pub(crate) fn run(cmd: Cmd) {
+    // ★ BEFORE the destructure, which MOVES `cmd`: the run-identity fingerprint is derived from the
+    // whole parsed command (see `mcmc_run_fingerprint`), so it cannot be computed after this point.
+    let run_fp = mcmc_run_fingerprint(&cmd);
     let Cmd::Mcmc {
         input, output, iterations, replica, rungs, hot_temp, swap_interval, indel_temper_fraction,
         seed, model, final_target, alphabet_spec, quiet, target_ess, ess_metric, diagnostic_interval,
@@ -2459,6 +2462,16 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if (checkpoint.is_some() || resume.is_some()) && adapt_weights {
         die("--checkpoint / --resume is not compatible with --adapt-weights (move-weight adaptation is iteration-index-dependent, so a resumed run would not be bit-identical). This is a named deferred extension.".to_string());
     }
+    // ★ 2026-11-01 — the SIBLING of the `--adapt-weights` refusal above, which was missing.  TS refuses
+    // the same pair (`ts/cli/evolmoves.ts:1375`) for a reason that applies identically here: an
+    // early-stop criterion makes the run length NON-DETERMINISTIC, so "resume for N more iterations"
+    // does not define a chain.  `--auto` is already refused by name unconditionally, so only
+    // `--target-ess` needs adding; the message is TS's, verbatim.  Measured before: native exit 0 where
+    // TS exits 1.  (NB `target_ess` is also on the fingerprint DENY list — it is a per-invocation
+    // control, exactly as TS treats it — so without this refusal a resume could silently change it.)
+    if (checkpoint.is_some() || resume.is_some()) && target_ess.is_some() {
+        die("--checkpoint / --resume is not compatible with --auto / --target-ess (their early-stop makes the run length non-deterministic).".to_string());
+    }
     let is_resumable = cfg.mixfrag.is_none()
         && cfg.trait_json.is_empty() && !cfg.indel_off
         && !bdmm && !masco && !seir_phydyn
@@ -2467,14 +2480,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         die(format!("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + --mixdom/--sample-mixdom + --time-tree (dated, SIMPLE tree priors) only (no --partition / C-mixture / MixFrag / trait / electric-monk / --bdmm / --masco / --seir-phydyn); those resumes are I3b, deferred-by-name{}",
             uncarried_resume_owner.map(|f| format!(" (refused here: {f} — its latent state is not captured in the checkpoint snapshot, so a resume would silently restart it from the initial value)")).unwrap_or_default()));
     }
-    // Run-identity fingerprint over the chain-defining opts (NOT iterations/output/checkpoint/resume/
-    // snapshot-interval/trace) — a resume whose fingerprint differs from the checkpoint is refused.
-    // (A Rust-internal canonical string; the TS-exact manifestDigest sha256 is I3b, deferred-by-name.)
-    let al_fp = alphabet_spec.as_deref().unwrap_or("");
-    let te_fp = target_ess.map(|t| format!("{t}")).unwrap_or_default();
-    let run_fp = format!(
-        "m={model};al={al_fp};te={te_fp};em={ess_metric};dci={eff_ess_check_interval};s={seed};l={LAMBDA};mu=0.06;r=0.4;blp={bl_prior_rate};bp={beta_power};ab={eff_attach_beta};cwa={class_weight_alignment};cwt={class_weight_topology};cwb={class_weight_branch_length};cwp={class_weight_param};ws={weight_scale};wsl={weight_slide};wb={weight_branch};wn={weight_node};wa={weight_align};wspr={weight_spr};wmtm={weight_spra_pendant_mtm};wnni={weight_nni};wnnia={weight_nnia};wspra={weight_spra};wsb={weight_slice_branch};wsn={weight_slide_node};wsna={weight_slide_node_align};ep={expansion_prob};si={sample_indel};wik={weight_indel_kappa};wir={weight_indel_rate};wirr={weight_indel_r};ih={indel_h};ikm={indel_kappa_max};g={gamma};wga={weight_gamma_alpha};inv={invariable};wpi={weight_pinv};gtr={gtr};wge={weight_gtr_exch};wgf={weight_gtr_freq};gbs={gtr_block_size};gn={no_gtr_normalize};sgo={sample_gy_omega};sgk={sample_gy_kappa};wgo={weight_gy_omega};wgk={weight_gy_kappa};scat={sample_cat};ca={cat_alpha};cac={cat_aux_classes};cgtr={cat_gtr};wcr={weight_cat_reassign};wcp={weight_cat_profile};wcpi={weight_cat_profile_informed};wca={weight_cat_alpha};wcrho={weight_cat_rho};sras={sample_raser};rcl={raser_classes};ral={raser_alpha};sraa={sample_raser_alpha};wrn={weight_raser_nu};wraa={weight_raser_alpha};smut={sample_mutsel};smk={sample_mutsel_kappa};mk={mutsel_kappa};mfsd={mutsel_fitness_sd};mnf={mutsel_nuc_freqs:?};mf={mutsel_fitness:?};wmf={weight_mutsel_fitness};wmk={weight_mutsel_kappa};sso={sample_site_omega};soc={site_omega_classes};sog={site_omega_grid:?};sod={site_omega_conc};wsor={weight_site_omega_reassign};wsow={weight_site_omega_weights};sms={sample_mutsel_sites};msk={mutsel_sites_kappa};msfsd={mutsel_sites_fitness_sd};msd={mutsel_sites_conc};msnf={mutsel_sites_nuc_freqs:?};wmsf={weight_mutsel_sites_fitness};wmsr={weight_mutsel_sites_reassign};wmsw={weight_mutsel_sites_weights};bo={branch_omega:?};bom={branch_omega_mode};bok={branch_omega_kappa};wbo={weight_branch_omega};bso={branch_site_omega:?};bsom={branch_site_omega_mode};bsok={branch_site_omega_kappa};wbso={weight_branch_site_omega};md={mixdom};smd={sample_mixdom};tt={time_tree};sclk={strict_clock};tpy={yule};tpbd={birth_death};tpge={growth_coalescent_exp};tpgl={growth_coalescent_logistic};tpfbd={fbd};tpbdsky={bdsky};tpbdsir={bdsir};tpphy={phydyn};tpepi={epiinf};tpbdmm={bdmm};tpmasco={masco};tpseir={seir_phydyn}"
-    );
+    // (The run-identity fingerprint `run_fp` is DERIVED at the top of this function — see
+    // `mcmc_run_fingerprint` — from the parsed `Cmd::Mcmc` minus a DENY list of per-invocation
+    // controls, instead of the hand-written ALLOW-LIST `format!` that used to sit here.)
     // --resume: reload the snapshot, validate the fingerprint, and continue from its History + rng + iter.
     let parsed = if let Some(resume_path) = &resume {
         let txt = fs::read_to_string(resume_path).unwrap_or_else(|e| die(format!("--resume read {resume_path}: {e}")));
@@ -2821,5 +2829,140 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ));
         }
         fs::write(&trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
+    }
+}
+
+/// Per-invocation controls EXCLUDED from the `--checkpoint` / `--resume` run-identity fingerprint.
+///
+/// ★ THIS IS A DENY LIST, AND THAT DIRECTION IS THE WHOLE POINT.  The fingerprint used to be a
+/// hand-written ALLOW-LIST `format!` string naming 121 of the `Cmd::Mcmc` variant's 382 fields, so a
+/// resume silently continued a DIFFERENT chain whenever a chain-defining flag the string had never been
+/// taught about changed.  Three such holes were measured (2026-11-01 guard audit):
+///   * `--branch-site-omega-moving` — added on the resume, re-enabling alignBranch/alignNode, so the
+///     resumed chain had a materially different MOVE SURFACE and the fingerprint check PASSED.
+///   * every Mode-2 hyperparameter / sidecar / constraint — `--yule-lambda-prior 1` checkpointed then
+///     resumed at 50, `--coalescent-ne 0.1`→10, `--clock-sd 0.3`→2.0, `--dates` added or swapped,
+///     `--constraint`/`--calibrate` added, `--weight-timevalid-slide` added (which ADDS a dated
+///     topology mover): all exit 0.
+///   * `--pendant-sigma`, `--weight-batch-reattach`, `--thinning`, `--burn-in`, `--band-width`,
+///     `--final-target`, and the INPUT ALIGNMENT ITSELF — a resume against a completely different
+///     alignment exited 0.
+/// TS is immune to the whole class because its `manifestDigest` is taken over `opts` minus its own
+/// 17-key DENY set (`ts/cli/evolmoves.ts:1381`), so every option it has never heard of is INCLUDED.
+/// This list mirrors those 17 one-for-one (`version` has no `Cmd` field — clap handles `-V` itself),
+/// plus the three NATIVE-ONLY output sinks, which are the same class as TS's `trace`/`samples`/`output`.
+///
+/// Adding a flag to `Cmd::Mcmc` therefore requires NO edit here: it is fingerprinted by default.  The
+/// only way to exclude one is to name it, and `deny_list_names_live_fields` asserts every name here is
+/// a real field, so a rename cannot silently turn an exclusion into a no-op (the failure direction of a
+/// typo is the SAFE one — the field stays in the fingerprint — but a silent no-op is still a lie).
+const FINGERPRINT_DENY: [&str; 19] = [
+    // TS's 17, minus `version`:
+    "checkpoint", "resume", "snapshot_interval", "iterations", "max_seconds",
+    "output", "trace", "samples", "manifest", "diagnostics_json", "nn_log_trajectories",
+    "quiet", "family_workers", "rung_concurrency", "target_ess", "auto",
+    // Native-only output sinks (TS has no counterpart; same class as its `trace`/`samples`/`output`):
+    "trajectory_hash", "move_stats", "sample_histories",
+];
+
+/// The `--checkpoint`/`--resume` run-identity fingerprint, DERIVED from the parsed command.
+///
+/// Serialises the whole `Cmd` (hence the load-bearing `Serialize` derive on it), takes the `Mcmc`
+/// variant's object, removes [`FINGERPRINT_DENY`], and canonicalises the remainder.  `serde_json` is
+/// built with `preserve_order`, so the map iterates in struct-field-declaration order — deterministic
+/// across invocations of the same binary, which is all a fingerprint needs.
+///
+/// NOT a sha256 and deliberately not TS-byte-compatible: cross-tier checkpoint interop (the TS-exact
+/// `manifestDigest`) stays DEFERRED-BY-NAME.  What changed is COVERAGE, not the digest format.
+fn mcmc_run_fingerprint(cmd: &Cmd) -> String {
+    let mut v = serde_json::to_value(cmd)
+        .unwrap_or_else(|e| die(format!("internal: run-identity fingerprint serialize: {e}")));
+    let obj = v.get_mut("Mcmc").and_then(|x| x.as_object_mut())
+        .unwrap_or_else(|| die("internal: run-identity fingerprint expects the Mcmc variant".to_string()));
+    for k in FINGERPRINT_DENY {
+        obj.remove(k);
+    }
+    serde_json::to_string(obj)
+        .unwrap_or_else(|e| die(format!("internal: run-identity fingerprint render: {e}")))
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+    use clap::Parser;
+
+    fn fp(extra: &[&str]) -> String {
+        // `--input`/`--output`/`--seed` are clap-REQUIRED, so the base argv supplies each one ONLY when
+        // the case does not override it (clap rejects a repeated single-value arg as a conflict).
+        let mut argv: Vec<&str> = vec!["evolmoves", "mcmc"];
+        if !extra.contains(&"--input") && !extra.contains(&"-i") { argv.extend(["--input", "in.sto"]); }
+        if !extra.contains(&"--output") && !extra.contains(&"-o") { argv.extend(["--output", "out.sto"]); }
+        if !extra.contains(&"--seed") && !extra.contains(&"-s") { argv.extend(["--seed", "42"]); }
+        argv.extend_from_slice(extra);
+        let cli = crate::args::Cli::try_parse_from(argv).expect("parse");
+        mcmc_run_fingerprint(&cli.cmd)
+    }
+
+    /// Every DENY name must be a LIVE field of `Cmd::Mcmc`.  A renamed or removed field would otherwise
+    /// leave a dead exclusion that silently does nothing.
+    #[test]
+    fn deny_list_names_live_fields() {
+        let cli = crate::args::Cli::try_parse_from(
+            ["evolmoves", "mcmc", "--input", "in.sto", "--output", "out.sto", "--seed", "42"]).unwrap();
+        let v = serde_json::to_value(&cli.cmd).unwrap();
+        let obj = v.get("Mcmc").and_then(|x| x.as_object()).expect("Mcmc variant");
+        for k in FINGERPRINT_DENY {
+            assert!(obj.contains_key(k), "FINGERPRINT_DENY names {k}, which is not a Cmd::Mcmc field");
+        }
+    }
+
+    /// A per-invocation control must NOT move the fingerprint (else a legitimate resume is refused).
+    #[test]
+    fn per_invocation_controls_do_not_move_the_fingerprint() {
+        let base = fp(&[]);
+        for extra in [
+            vec!["--iterations", "999"], vec!["-o", "other.sto"], vec!["--trace", "t.tsv"],
+            vec!["--samples", "s.sto"], vec!["--quiet"], vec!["--snapshot-interval", "7"],
+            vec!["--max-seconds", "5"], vec!["--manifest", "m.json"],
+            vec!["--trajectory-hash", "h.txt"], vec!["--move-stats", "ms.tsv"],
+            vec!["--sample-histories", "sh.sto"],
+        ] {
+            assert_eq!(base, fp(&extra), "{extra:?} must be fingerprint-neutral");
+        }
+    }
+
+    /// ★ The regression guard for the three MEASURED holes.  Each of these changes the chain, so each
+    /// MUST move the fingerprint — the old allow-list string covered none of them.  The pre-existing
+    /// `native-cli-resume-mode2.test.ts` fingerprint cell only ever flipped a tree-prior BOOLEAN
+    /// (`--time-tree` → `--yule`), which the allow-list DID carry, so it passed while every
+    /// parameter-level mismatch sailed through: that is the gate blindness this replaces.
+    #[test]
+    fn chain_defining_flags_move_the_fingerprint() {
+        let base = fp(&[]);
+        let cases: Vec<Vec<&str>> = vec![
+            // Hole 1 — the owner move-surface flag.
+            vec!["-m", "x.json", "--branch-site-omega", "A,B", "--branch-site-omega-moving"],
+            vec!["--final-target", "wag"],
+            // Hole 2 — Mode-2 hyperparameters, sidecars and constraints (NOT ONE was covered).
+            vec!["--yule", "--yule-lambda-prior", "50"],
+            vec!["--yule", "--yule-root-prior", "40"],
+            vec!["--fbd", "--fbd-serial-rate-prior", "60"],
+            vec!["--time-tree", "--coalescent-ne", "10"],
+            vec!["--time-tree", "--clock-sd", "2.0"],
+            vec!["--time-tree", "--weight-timevalid-slide", "5"],
+            vec!["--dates", "d.tsv"],
+            vec!["--constraint", "A,B"],
+            vec!["--calibrate", "A,B:lognormal:0.5,0.3"],
+            // Hole 3 — the general tail, including the INPUT ALIGNMENT.
+            vec!["--pendant-sigma", "0.5"],
+            vec!["--weight-batch-reattach", "3"],
+            vec!["--thinning", "7"],
+            vec!["--burn-in", "50"],
+            vec!["--band-width", "5"],
+            vec!["--input", "OTHER.sto"],
+        ];
+        for extra in cases {
+            assert_ne!(base, fp(&extra), "{extra:?} is chain-defining and MUST move the fingerprint");
+        }
     }
 }

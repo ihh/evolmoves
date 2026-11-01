@@ -317,4 +317,106 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
       expect(r.status).toBe(0);
     }, 300_000);
   });
+
+  // ───────── mechanism H: a hand-maintained ALLOW-LIST where a DENY list was needed ─────────
+  // The run-identity fingerprint was a `format!` string naming 121 of the `Cmd::Mcmc` variant's 382
+  // fields, so a resume silently continued a DIFFERENT chain whenever a chain-defining flag the string
+  // had never been taught about changed.  It is now DERIVED from `serde_json::to_value(&cmd)` minus a
+  // 19-key DENY list (TS's own 17 + the three native-only output sinks), so a NEW flag is covered by
+  // default.  Three cargo tests in `commands/mcmc.rs` carry the field-level drift guard; these cells
+  // prove the end-to-end behaviour, including that a LEGITIMATE resume is still byte-identical.
+  //
+  // ⛔ WHAT MADE THE EXISTING GATE BLIND: `native-cli-resume-mode2.test.ts`'s fingerprint cell only ever
+  // flips a tree-prior BOOLEAN (`--time-tree` → `--yule`), which the allow-list DID carry — so it passed
+  // while every parameter-level mismatch sailed through.  A guard test must vary something the guard
+  // does NOT already know about.
+
+  describe('H. the resume run-identity fingerprint is derived, not hand-listed', () => {
+    const base = () => ['--input', input, '-m', LG, '--seed', SEED];
+    let cp: string;
+    beforeAll(() => {
+      cp = path.join(dir, 'fp-cp.json');
+      const s = runNative([...base(), '--iterations', '200', '-o', path.join(dir, 'fp-straight.sto')]);
+      expect(s.status).toBe(0);
+      const c = runNative([...base(), '--iterations', '100', '--checkpoint', cp,
+        '-o', path.join(dir, 'fp-cp.sto')]);
+      expect(c.status).toBe(0);
+    }, 600_000);
+
+    it('a LEGITIMATE resume is still byte-identical to the straight run (no over-refusal)', () => {
+      const r = runNative([...base(), '--iterations', '100', '--resume', cp,
+        '-o', path.join(dir, 'fp-res.sto')]);
+      expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(fs.readFileSync(path.join(dir, 'fp-res.sto')))
+        .toEqual(fs.readFileSync(path.join(dir, 'fp-straight.sto')));
+    }, 600_000);
+
+    // Each of these changes the sampled chain and was ACCEPTED before.  `--pendant-sigma` and
+    // `--weight-batch-reattach` were measured to produce a DIFFERENT resumed `-o`, i.e. the resume
+    // continued a chain the checkpoint did not describe.
+    it.each([
+      ['--pendant-sigma', ['--pendant-sigma', '0.5']],
+      ['--weight-batch-reattach', ['--weight-batch-reattach', '3']],
+      ['--thinning', ['--thinning', '7']],
+      ['--burn-in', ['--burn-in', '50']],
+      ['--band-width', ['--band-width', '5']],
+    ])('a changed %s is now REFUSED on resume', (_name, extra) => {
+      const r = runNative([...base(), '--iterations', '100', '--resume', cp, '-o', '/dev/null',
+        ...(extra as string[])]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/run-identity fingerprint mismatch/);
+    }, 300_000);
+
+    it('a DIFFERENT input alignment is now REFUSED on resume (the fingerprint omitted `input` entirely)', () => {
+      const other = path.join(dir, 'prot2.sto');
+      fs.writeFileSync(other, PROT.replace('ACDEFG-HIKL', 'ACDEFGHHIKL'));
+      const r = runNative(['--input', other, '-m', LG, '--seed', SEED, '--iterations', '100',
+        '--resume', cp, '-o', '/dev/null']);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/run-identity fingerprint mismatch/);
+    }, 300_000);
+
+    // The native Mode-2 resume is a deliberate, tested SUPERSET of TS (TS refuses
+    // `--checkpoint/--resume × --time-tree` outright), which makes the fingerprint the ONLY protection
+    // there — and it carried `tt=`/`sclk=` plus the tree-prior booleans and not ONE Mode-2 numeric
+    // hyperparameter, sidecar, constraint or dated move weight.
+    describe('Mode-2 parameters (the fingerprint carried none of them)', () => {
+      let mcp: string;
+      const mbase = () => ['--input', input, '-m', LG, '--seed', SEED, '--yule'];
+      beforeAll(() => {
+        mcp = path.join(dir, 'fp-m-cp.json');
+        const c = runNative([...mbase(), '--iterations', '40', '--checkpoint', mcp,
+          '-o', path.join(dir, 'fp-m-cp.sto')]);
+        expect(c.status).toBe(0);
+      }, 600_000);
+      it('an unchanged Mode-2 resume still succeeds', () => {
+        const r = runNative([...mbase(), '--iterations', '40', '--resume', mcp,
+          '-o', path.join(dir, 'fp-m-res.sto')]);
+        expect(r.status).toBe(0);
+      }, 300_000);
+      it.each([
+        ['--yule-lambda-prior', ['--yule-lambda-prior', '50']],
+        ['--yule-root-prior', ['--yule-root-prior', '40']],
+        ['--coalescent-ne', ['--coalescent-ne', '10']],
+        ['--clock-sd', ['--clock-sd', '2.0']],
+        ['--weight-timevalid-slide (ADDS a dated topology mover)', ['--weight-timevalid-slide', '5']],
+        ['--constraint', ['--constraint', 'A,B']],
+      ])('a changed %s is now REFUSED on resume', (_name, extra) => {
+        const r = runNative([...mbase(), '--iterations', '40', '--resume', mcp, '-o', '/dev/null',
+          ...(extra as string[])]);
+        expect(r.status).toBe(1);
+        expect(r.stderr).toMatch(/run-identity fingerprint mismatch/);
+      }, 300_000);
+    });
+
+    // TS refuses `--checkpoint/--resume × --target-ess` because an early-stop criterion makes the run
+    // length non-deterministic.  The native had the `--adapt-weights` sibling of this refusal but not
+    // this one, so it exited 0 where TS exits 1.
+    it('--checkpoint x --target-ess is REFUSED, matching the reference', () => {
+      const r = runNative([...base(), '--iterations', '100', '--checkpoint', path.join(dir, 'x.json'),
+        '--target-ess', '50', '-o', '/dev/null']);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/not compatible with --auto \/ --target-ess/);
+    }, 300_000);
+  });
 });
