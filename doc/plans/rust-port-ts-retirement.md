@@ -590,6 +590,28 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
      `--reproducible` is `out.sto`-identical (0/4) while the trajectory digest differs (4/4)** — i.e.
      the two tiers differ in `log_hr` bits without flipping an accept, which is exactly why a
      state-only flux re-proof can come out vacuous.
+     ⛔ **MEASURED 2026-11-05 — the GPU half of this job is NOT a flag flip, and attempting it with the
+     canonical binary yields a GUARANTEED FALSE NULL that looks like a successful run.** `ExecMode::GpuF32`
+     IS settable from the native CLI (`main.rs` sets it whenever `--gpu` is not `neither`; the claim in
+     `numerics/exec_mode.rs` that it is "unreachable in the native CLI today" was STALE since INC-O6 and
+     has been corrected). But SETTING the mode is not OFFLOADING — on a `--features cli` build the sole
+     consumer is `#[cfg(feature = "gpu")]` and compiles out, so `--gpu` is accepted with **exit 0 and
+     empty stderr** and measured BYTE-IDENTICAL to plain Throughput. Four independent further gates
+     (`engine/likelihood.rs:1334-1344`): `msa.len() >= GPU_FELS_MIN_COLS` = **500**, whose setter
+     `set_gpu_fels_min_cols` has **zero callers and no CLI flag** so the crossover cannot be lowered (all
+     four golden cells are 10 columns, two orders of magnitude below); single-class `block_size == a`
+     (so any rate/profile mixture is excluded BY CONSTRUCTION — the gamma4 cell can never offload);
+     identity obs table only (so IUPAC / `--electric-monk` is excluded); and a live `wgpu_host()`. Also
+     `gpu_smide()` has **no call site anywhere** — only `gpu_felsenstein()` is wired — so `--gpu both` is
+     today indistinguishable from `--gpu felsenstein` and a `both`-vs-`felsenstein` comparison is
+     meaningless. A gpu build DOES compile (`cargo check --release --features cli,gpu` exits 0, wgpu
+     cached, hardware present: 2× RTX 2080 Ti via Vulkan). **So a GPU half requires (a) a `cli,gpu`
+     rebuild, (b) a purpose-built ≥500-column single-class non-IUPAC fixture — no existing golden or
+     `__data__` fixture qualifies — and (c) accepting that only the Felsenstein peel offloads.** If the
+     increment cannot absorb (a)+(b), it must say job 2 has no GPU half rather than report a GPU null.
+     ★ The silent-no-op `--gpu` is itself a faithfulness defect by this project's standing rule (no
+     silent fallbacks): it should warn loudly or refuse by name on a non-`gpu` build. NOT changed here —
+     it is a behaviour change to a shipped flag and needs its own gated increment.
   3. Smoke-alarm the compositions nobody wrote a proof for — the owner × move × tree-prior
      cross-product vastly exceeds the set with closed-form DB arguments, and flux/SBC is the only
      instrument that scales there.

@@ -9,11 +9,28 @@
 //!     0.00e+0 on this mode.
 //!   - [`ExecMode::Throughput`]: CPU-f64 but the audit-build's op order MAY be reassociated / SIMD-
 //!     horizontally-reduced for speed (INC-O3+).  A reordered CPU-f64 run is no more cross-engine
-//!     reproducible than a GPU run, so the ledger projects it to the STATISTICAL trust class.  Until
-//!     INC-O3 lands an `if mode==Throughput` numeric branch, Throughput ≡ Audit's non-reproducible
-//!     matmul (today's `--fast`).
-//!   - [`ExecMode::GpuF32`]: f32 on-device, throughput-only, NEVER the audit tier (reserved for INC-O6;
-//!     unreachable in the native CLI today — no native wgpu).
+//!     reproducible than a GPU run, so the ledger projects it to the STATISTICAL trust class.
+//!     ★ **This is the native CLI's DEFAULT** since the #154 flip; `--reproducible` (alias `--ledger`)
+//!     is what selects `Audit`.  The LIB default stays `Audit`, so wasm/TS and every non-CLI embedder
+//!     are unaffected — `main.rs` is the sole `set_reproducible` caller.
+//!     ⚠ Throughput is NO LONGER "≡ Audit's matmul": INC-O2c/O3 landed real `!is_audit()` numeric
+//!     branches (e.g. `dot_fast_reassoc` in the up-down sweep).  MEASURED 2026-11-05 on the four
+//!     frozen golden cells: the per-move trajectory digest differs 4/4, `trace.tsv` differs 2/4
+//!     (first divergence at rows 31-32, max |ΔlogL| 1.42e-14), and `out.sto` differs 0/4 — i.e. the
+//!     tiers disagree in `log_hr` bits WITHOUT flipping an accept on short chains.  Do not infer
+//!     tier equivalence from an identical `out.sto`; the instruments are strictly ordered
+//!     digest > trace > `out.sto`.  (`--fast` is a DEPRECATED PARSE-ONLY NO-OP and selects nothing.)
+//!   - [`ExecMode::GpuF32`]: f32 on-device, throughput-only, NEVER the audit tier (INC-O6).
+//!     ⚠ It IS settable from the native CLI (`main.rs` sets it whenever `--gpu` is not `neither`) —
+//!     the previous claim here that it is "unreachable in the native CLI today" is STALE and misled a
+//!     tier audit.  But SETTING the mode is not OFFLOADING: on a `--features cli` (non-`gpu`) build
+//!     the only consumer is `#[cfg(feature = "gpu")]`-compiled-out, so `--gpu` is accepted with exit 0
+//!     and empty stderr and is byte-identical to plain Throughput.  Offload additionally requires
+//!     `msa.len() >= GPU_FELS_MIN_COLS` (pinned at 500; its setter has no caller and no CLI flag),
+//!     a single-class `block_size == a`, an identity obs table, and a live `wgpu_host()` — and only
+//!     `gpu_felsenstein()` has a call site (`gpu_smide()` has none, so `--gpu both` ≡
+//!     `--gpu felsenstein`).  A GPU measurement taken with the canonical binary is a guaranteed
+//!     FALSE NULL that looks like a successful run.
 //!
 //! **This module is the SINGLE SOURCE** of the reversible-exp matmul mode: `detgemm::is_reproducible()`
 //! derives `mode() == Audit`, so there is one authority (not two drifting booleans).  At the default
@@ -31,9 +48,11 @@ pub enum ExecMode {
     /// Bit-identical to the TS spec + native⇔wasm reproducible.  The parity gate pins here.
     #[default]
     Audit,
-    /// CPU-f64, speed over cross-engine bit-reproducibility (INC-O3+).  Today == Audit's fast matmul.
+    /// CPU-f64, speed over cross-engine bit-reproducibility (INC-O3+).  The native CLI's DEFAULT
+    /// (#154); genuinely differs from `Audit` in `log_hr` bits (INC-O2c/O3 `!is_audit()` branches).
     Throughput,
-    /// f32 on-device (INC-O6); throughput-only, never the audit tier.  Unreachable natively today.
+    /// f32 on-device (INC-O6); throughput-only, never the audit tier.  Settable from the native CLI
+    /// via `--gpu`, but offload needs a `gpu`-feature build + a ≥500-column single-class fixture.
     GpuF32,
 }
 
