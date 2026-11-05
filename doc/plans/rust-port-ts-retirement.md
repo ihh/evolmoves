@@ -302,32 +302,58 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
 > `max-branch-length` PARITY cell whose own comment admitted "the cap may not bind in 60 iters (non-vacuity
 > not asserted)" — a parity claim whose feature never fires asserts nothing; it is now a refusal cell.
 
-- **T0.1 trait × bl-prior/Mode-2/2nd-family (#101) — HALF SHIPPED, half DEFERRED-BY-NAME.**
-  The UNFAITHFUL-PERMISSIVE half is CLOSED: trait × `--time-tree` (native exit 0 with a 401-row trace where
-  TS crashes) is now refused by name with the TS throw pinned. The remaining half is a MACHINE-PRECISION
-  CANARY (`maxHRΔ = 3.553e-15`; `-o` and all 1200 trace rows byte-identical on both tiers at the CLI), with
-  the root cause PROVEN by the probe — a two-part patch drove all 12 engine cells to exactly 0.00e+0 and
-  reverting either part reintroduced the residual:
-  (a) `engine/target.rs apply_score_accept` (the treeScale/branchSlide accept path, 2 call sites at
-      `state.rs:2744/2766`) receives `trait_ref` and uses it ONLY for `engine_likelihood` — it never adds
-      `trait_prior` after the `log_bl_prior` term, although the comment directly above it states that exact
-      failure mode for `owner_prior` (adversarial-review Finding 1, fixed for `owner_prior`, never extended);
-  (b) the 6 trait term-op arms (codes 104/105/106/107 at `state.rs:5128/5130/5152/5154/5175/5177`) and
-      `log_prior_full` (`state.rs:1506`) fold trait BEFORE bl, i.e. `(E+T)+bl`, while TS's `sumPrior` is a
-      FLAT LEFT-FOLD in CLI registration order — `exponentialBranchLength` at `run-analysis.ts:1220` BEFORE
-      `traitCTMC` at `:1240` ⇒ `(E+bl)+T`. Load-bearing only once a THIRD nonzero family is present.
-  SAME CLASS, suspected not measured: the +I/+Γ arms (codes 12/13), `param_prior_const` (`state.rs:2193`,
-  which seeds every Mode-2 dated accept arm), and the four K=1 topology movers at `topology/moves.rs:67-68 /
-  1052-53 / 1147-48 / 1220-21`, all of which add `owner_prior_const` but not trait.
-  TURN-KEY SCOPE: either 9 edit sites, or the drift-proof shape — thread a `trait_c` through
-  `full_prior_from_param` (`engine/timetree/dispatch.rs:1002`), folded AFTER `log_bl_prior`, which makes the
-  omission a COMPILE ERROR at all 88 call sites (84 state.rs, 4 align/moves.rs, 1 dispatch.rs) and sweeps in
-  the suspected sites above. Every added term is `0.0` when `trait_ref` is None ⇒ byte-neutral for non-trait
-  BY CONSTRUCTION, but that must be RE-PROVEN (full `engine-logsub-parity` + the native-cli byte-identity
-  gates), and the GATE does not exist yet: it needs a §A5e describe with the six co-active cells
-  (trait × bl-prior, trait × bl-prior × `--sample-indel`, each on DNA-4/protein-6/8 at N=120).
-  NOT TAKEN in the 2026-11-01 batch: a 1-ULP canary with no CLI-observable effect did not justify a 9-to-88
-  site engine change validated by a harness that would have to be authored in the same pass.
+- **T0.1 trait × bl-prior/2nd-family (#101) — ✅ SHIPPED (2026-11-01), the whole remaining half, as the
+  DRIFT-PROOF shape.** The machine-precision canary is CLOSED: all six §A5e engine cells are at **exactly
+  `0.00e+0`**. The gate is PROVEN DISCRIMINATING — the identical six cells re-run against a stashed,
+  rebuilt pre-fix wasm FAIL at **3.55e-15 / 7.11e-15 / 3.55e-15 / 7.11e-15 / 3.55e-15 / 7.11e-15** (6/6
+  failed), with everything else about the chain (move types, accepts, final params, final BL) already
+  matching. The CLI composition `--trait-ctmc … --bl-prior-rate 10 [--sample-indel]` at DEFAULT move
+  weights / 400 iterations is native `--reproducible` == `npx tsx ts/cli/evolmoves.ts` byte-for-byte on
+  BOTH `--trace --thinning 1` and `-o` (217 / 220 bytes, 401 trace rows) — but note this cell was ALREADY
+  identical before the fix (that is why the item was deferrable at all), so it is a non-regression check,
+  not the discriminator. Non-vacuity off the TS stderr: all four trait moves fire with accepts
+  (exch 13/16, freq 13/14, indicatorFlip 6/15, rateSlide 8/9) and, in the second cell, the three indel
+  slides too (7/9, 5/8, 6/8).
+  Both proven root causes fixed, and the MECHANISM replaced rather than the instances:
+  - **The shape:** `full_prior_from_param` (`engine/timetree/dispatch.rs`) gained a MANDATORY `trait_c: f64`
+    folded AFTER `log_bl_prior` and BEFORE `mode2_log_prior_onto`, so the fold is TS's flat-left-fold order
+    `((E_nobl + owner) + bl) + trait [+ dated]` (CLI registration: `indel:685 → [owner] → bl:1220 →
+    trait:1240 → dated:1388+`). Omitting trait in a NEW arm is now a compile error at all **94** call sites
+    (90 `state.rs` — all inside `run_move`, across 44 term-op arms — + 4 `align/moves.rs`).
+  - **★ PLAN CORRECTION — the signature change does NOT sweep in everything the plan claimed** (the plan said
+    88 sites and "sweeps in the suspected sites"). THREE families compute the prior INLINE, never call
+    `full_prior_from_param`, and so produce no compile error; each was edited by hand:
+    (i) **`apply_score_accept`** (`engine/target.rs`, bug (a)) — inlines `engine_prior + owner_prior +
+        log_bl_prior`; now `+ trait_c` on BOTH cur and new (it already held `trait_ref`, used only for
+        `engine_likelihood`). ⛔ Its two siblings `apply_score_accept_mixdom` / `apply_score_accept_summed_out`
+        take no `trait_ref` and were deliberately LEFT ALONE — both owners declare
+        `composes_with_trait: false` and refuse `--trait-ctmc` by name.
+    (ii) **the four K=1 topology movers** (`engine/topology/moves.rs` `prune_graft_move` / `nni_move_impl` /
+        `prune_graft_align_move` / `slide_node_move`) — carried `owner_prior_const` but omitted trait; now
+        `+ owner_prior_const + trait_c`. Their in-code claim that a K=1 move "cancels it exactly" was WRONG
+        (`(E'+c)−(E+c)` is non-associative) and is corrected in place.
+    (iii) **~72 formerly-inline Mode-2 dated folds** `mode2_log_prior_onto(param_prior_const +
+        log_bl_prior(h, blr), m2, &h.tree)` (68 + 2 + 2 in `state.rs`, 4 in `topology/moves.rs`, 2 in
+        `timetree/densities.rs`) — all routed THROUGH `full_prior_from_param`, so a dated arm can no longer
+        omit the trait const either. Inert today (trait × `--time-tree` is refused by name because the TS
+        reference throws), but it is the correct fold for the day that refusal lifts.
+  - Also normalised `reattach_mtm_move` / `batch_reattach_move` from `(trait + owner)` to `owner + trait`
+    (byte-identical whenever either is zero, i.e. for every gated config; strictly closer to TS when both
+    are nonzero). `log_prior_full`'s resident fold moved trait after bl for the same reason.
+  - **Byte-neutrality for non-trait was RE-PROVEN, not asserted** (`trait_c = 0.0` ⇒ `x + 0.0 == x`): the full
+    `engine-logsub-parity` backstop and the `native-cli-*` byte-identity gates.
+  - **STILL DEFERRED-BY-NAME (named, unchanged by this batch):** (1) trait × Mode-2 (`--time-tree`) remains
+    REFUSED at the native CLI — the TS reference throws on the composition, so there is nothing to be
+    bit-identical to; the dated fold is drift-proofed but ungated. (2) The **owner-const-before-bl** ordering
+    under `--bl-prior-rate`: the K=1 movers and reattach/BMTR evaluate `engine_prior(…, Some(rate), …)` i.e.
+    `(E_nobl+bl)+owner+trait`, where TS is `((E_nobl+owner)+bl)+trait`. Byte-identical whenever
+    `owner_prior_const == 0` (every currently-gated config, incl. all six §A5e cells); it is a PRE-EXISTING
+    deferral (#83 class) that was already named in those call sites and is deliberately untouched here —
+    fixing it would re-baseline an owner × `--bl-prior-rate` chain that no gate covers. (3) FLAGGED, not
+    fixed: `slice_branch_move`'s `gtilde` (`topology/moves.rs`) scores `engine_prior` with no trait/owner
+    const inside the slice density; TS's `sliceBranchMoveProposal` does receive the runner's full
+    `priorLogProb`. `--weight-slice-branch` defaults to 0 and every substitution OWNER now refuses it, so it
+    is reachable only as plain-model × trait × explicit opt-in.
 - **T0.2 Dirichlet boundary (#102) — DEFERRED-BY-NAME, and the DB question is SETTLED BY PROOF (not by a
   statistical gate).** ★ The probe's decisive finding INVERTS the issue title: **no silent detailed-balance
   break exists anywhere.** The 15 guarded TS sites and all 13 Rust arms reject on a predicate over the

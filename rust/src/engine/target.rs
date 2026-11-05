@@ -498,15 +498,21 @@ pub(crate) fn apply_score_accept(
     // `sumPrior(proposed) − currentPrior = (E_new + O) − (E_cur + O)` cancels it BIT-EXACTLY — dropping it makes
     // `(E_new+O)−(E_cur+O)` (TS) vs `E_new−E_cur` (engine) diverge by ~1e-15 when a bl/indel prior E is also
     // active (adversarial-review Finding 1).  Zero ⇒ byte-identical to the pre-fix path.
+    // T0.1/#101 — the SAME argument for the §A5 trait-CTMC prior, which this fn used to omit entirely while
+    // already holding `trait_ref` (it fed only `engine_likelihood`).  TS registers `traitCTMC`
+    // (`ts/run-analysis.ts:1240`) AFTER `exponentialBranchLength` (`:1220`), so it folds on LAST, after bl;
+    // dropping it made `(E_new+O+bl'+T) − (E_cur+O+bl+T)` (TS) vs the T-less engine fold diverge 3.553e-15
+    // on a trait × bl-prior chain.  `None` ⇒ 0.0 ⇒ IEEE no-op ⇒ byte-identical for every non-trait chain.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
     // curPrior BEFORE applying the change (reads the resident branch lengths).
-    let cur_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
+    let cur_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate) + trait_c; // bl AFTER owner (CLI order; task #83), trait LAST (#101)
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
     let new_ll = engine_likelihood(h, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
-    let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
+    let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate) + trait_c; // bl AFTER owner (CLI order; task #83), trait LAST (#101)
     let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the

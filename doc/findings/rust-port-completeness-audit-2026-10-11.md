@@ -44,7 +44,7 @@ Programmatic-only / research / peripheral:
 - Forward TKF92 simulator (SBC use)
 - withAncestralSeqs summed-out-MSA target + examples + alignment-auxiliary (F2.9, un-specced)
 - logAncestralSequencesProb density companion; ancestral mixed-chain redraw; ancestral under +Γ/CAT
-- trait prior-fold in accept delta under bl-prior/Mode-2 (#101) + Dirichlet +∞ op_hr (#102)
+- trait prior-fold in accept delta under bl-prior/Mode-2 (#101) — ✅ SUPERSEDED: closed 2026-11-01 as T0.1 of `doc/plans/rust-port-ts-retirement.md` (gate §A5e) + Dirichlet +∞ op_hr (#102)
 - NN attachment-residual candidateScorer + featurizer/reward/net (always-off research seam)
 
 Spec-placeholders (not in TS either — no port owed): Bayesian-skyline Ne coalescent; UCED/Thorne-Kishino/random-local clocks.

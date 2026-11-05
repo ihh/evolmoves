@@ -53,7 +53,9 @@ Reusable machinery (engine.rs line refs as of HEAD c515e16c):
   (fixed-alignment) never exercises an align PROPOSAL, so scorer_q/prop_table were unvalidated there.
   **CO-2 is COMPLETE for all three owners.** Full engine-logsub-parity backstop running (batch confirm).
 - DEFERRED-BY-NAME across all three: the opt-in non-MTM topology movers under --bl-prior-rate (the Class-E
-  owner-const-before-bl #83 ordering, shared with trait × bl-prior #101); Mode-2 dated-topology; RASER ×
+  owner-const-before-bl #83 ordering — STILL OPEN; its sibling trait × bl-prior #101 was CLOSED 2026-11-01
+  as T0.1 of `rust-port-ts-retirement.md`, which deliberately left this owner-vs-bl ordering alone and
+  pinned the no-change with `--sample-raser/--sample-cat × --bl-prior-rate` CLI cells); Mode-2 dated-topology; RASER ×
   topology (the reattach/SPR/nni WEIGHT needs the same dual-table + use_fast_logsub/Class-E as scoped in §(c)).
 
 ## Per-owner implementation (do in this order — easiest first)

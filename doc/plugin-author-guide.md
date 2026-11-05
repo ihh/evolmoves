@@ -536,6 +536,25 @@ re-spell the dispatch at a call site. Note that the realign folds (`mixdom_reali
 `cat_realign_fold`, …) deliberately score the **decoupled base** `SubFactor::Folded` even though an owner
 is resident — do not "fix" those to use the owner dispatch.
 
+**⛔ A new prior term must fold at its CLI REGISTRATION POSITION, and in EVERY accept path.** TS's
+`sumPrior` (`ts/priors.ts sumTermLogProbsTempered`) is a FLAT LEFT FOLD over the `priorTerms` array, so its
+ORDER is part of the answer: f64 addition is not associative, and a term folded one slot early diverges
+~1e-15 the moment a third nonzero family is co-active. The array order is the source order of the
+`pushTerm` calls in `ts/run-analysis.ts` (`… indel → [one substitution OWNER] → branch-length → trait →
+[dated terms]`). Two obligations follow, both of which have bitten (task #83 for the owner slot, #101 for
+the trait slot):
+
+1. **Fold at the registered position, not wherever it is convenient.** In the engine, the single chokepoint
+   is `full_prior_from_param` (`engine/timetree/dispatch.rs`): `pp_no_bl` (= `engine_prior(bl=None)` + the
+   owner prior) → `log_bl_prior` → `trait_c` → `mode2_log_prior_onto`. Every term-op arm and every realign
+   fold routes through it, so a new slot should become a new MANDATORY parameter there (an `Option` that
+   defaults to absent, or a value a call site may omit, is how drift re-enters).
+2. **A CONSTANT prior does not cancel — include it on BOTH sides anyway.** A term the move does not touch
+   still has to appear in cur AND new, because `(E' + c) − (E + c) ≠ E' − E` in float. This is why
+   `apply_score_accept`, the four K=1 topology movers and every reattach/BMTR trial weight carry
+   `owner_prior_const` and `trait_c` even though both are history-independent. "It cancels, so drop it" is
+   the specific mistake to avoid.
+
 ---
 
 ## Putting it all together — a worked example

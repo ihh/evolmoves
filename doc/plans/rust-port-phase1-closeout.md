@@ -619,7 +619,8 @@ assert is an inert CORRECT backstop that never fires on any reachable model; not
     N9-trait (binary `-m lg --trait-ctmc us,uk,china --trait-data <tsv> --trait-bssvs` byte-for-byte via the
     `leaf_trait = (node,state-index)` reference wire, 29/29 suite).  DEFERRED-BY-NAME: `--trait-kind` (MASCO
     annotation-kind collision — MASCO isn't native yet); trait × a 2nd sampled prior family / `--bl-prior-rate` /
-    Mode-2 (the #101 `trait_prior`-into-`engine_prior` fold — the §A5 header's standing deferral).
+    Mode-2 (the #101 `trait_prior` fold — ✅ CLOSED 2026-11-01 as T0.1 of `rust-port-ts-retirement.md`:
+    `full_prior_from_param` now takes a mandatory `trait_c` folded after `log_bl_prior`; gate §A5e).
     **★ N7 SEVENTEENTH SLICE — Mode-2 (dated time-tree) config-struct (sub-inc 1 of 2) SHIPPED (2026-10-17):** the
     engine-side native config-struct for the dated time-tree (node ages + per-edge clock rates + explicit root;
     branch lengths DERIVED B_n=ρ_n·(t_p−t_n)).  `NativeRunConfig` gains `#[serde(default)] mode2_json: String`
@@ -1057,7 +1058,7 @@ Design: `doc/plans/rust-port-a0-engine-seams.md`.
   §A5 (treeScale+branchSlide+4 moves = exactly 0.00e+0) + §A5b (+reattachMtm: topology/MSA/BL/params exactly 0,
   logHR <1e-9 reattach-chain floor). ★ The reattach/SPR/nni WEIGHT `log_lh_prime` needed the trait factor
   added (3–18 nat divergence, review M3 — the #86 wrong-factor class for an ADDITIVE factor). DEFERRED-BY-NAME
-  (tasks #101/#102): `engine_prior` trait-fold (trait × bl-prior/Mode-2/2nd-family); engine-wide Dirichlet
+  (tasks #101/#102): the trait prior-fold ✅ CLOSED 2026-11-01 (T0.1, gate §A5e); engine-wide Dirichlet
   +∞ op_hr boundary semantics. (Parity-covered on the parallel replica path via the name-keyed annotation
   channel, task #69.) [[rust-port-trait-ctmc]]
 - **SEIR-PhyDyn structured-SIR coalescent** — ✅ **SHIPPED bit-identical (2026-09-29, task #98; per-deme

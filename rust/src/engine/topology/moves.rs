@@ -64,8 +64,15 @@ pub(crate) fn prune_graft_move(
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it).
     // CONSTANT across a topology move but NOT bit-cancelling in `(c+a)−(c+b)`.  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+        // T0.1/#101 — the §A5 trait-CTMC prior is part of TS's flat `priorLogProb`, so it must ride in EVERY
+    // trial weight's prior exactly as `owner_prior_const` does: history-independent, hence analytically
+    // cancelling in `prior_prime − prior_hist` but NOT bit-cancelling in float `(E'+c)−(E+c)` (the
+    // Class-E non-cancellation of #83/#88/#89B).  Omitting it diverged 3.553e-15 from TS on a
+    // trait × bl-prior chain.  Added AFTER the owner (TS order `… [owner] → bl(:1220) → trait(:1240)`;
+    // the residual owner-vs-bl swap is the PRE-EXISTING deferral, unchanged here).  `None` ⇒ 0.0 ⇒ no-op.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     // logZF = logSumExp([logW]) (K=1).  Non-finite ⇒ reject with NO select/accept draw.
     let log_zf = log_w; // single-element logSumExp = the element
@@ -216,14 +223,18 @@ pub(crate) fn reattach_mtm_move(
     // (Dir+Dir+Gamma+BSSVS).  It is CONSTANT across a reattach (trait params unchanged) ⇒ cancels in EXACT
     // arithmetic, but NOT through the K-trial `logSumExp` (`logSumExp(w+c)−logSumExp(w'+c) ≠ logSumExp(w)−
     // logSumExp(w')` in float — the Class-E non-cancellation), so it must enter EVERY trial weight's prior.
-    // (The K=1 moves — pruneGraft/nni/SPRA — cancel it exactly, so only this K-try MTM needs it.)
+    // (The K=1 moves — pruneGraft/nni/SPRA/slideNode — do NOT cancel it exactly either: `(E'+c)−(E+c)` is
+    // non-associative in float.  They carried `owner_prior_const` but OMITTED trait until T0.1/#101; they now
+    // fold `+ owner_prior_const + trait_c` the same way.)
     // `trait_prior` is history-independent, so one constant serves all four weight priors.  CO-2: the MutSel
     // owner prior (factorOverride) is ALSO history-independent ⇒ folds in the same way (Class-E).  trait=0 for
     // a MutSel chain ⇒ the trait+mutsel sum order is moot; the owner-const-before-bl #83 ordering under
     // --bl-prior-rate is deferred-by-name (shared with trait × bl-prior #101) — the gate runs no bl-prior.
     // T2.6: the sub-OWNER scalar prior (mutsel / RASER / …) rides in `owner_prior_const` (== the old explicit
     // `mutsel_scalar_prior` term for a MutSel chain, byte-identical; now also carries the RASER ν/α const).
-    let trait_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
+    // T0.1/#101: owner FIRST then trait, matching TS's registration order `[owner] → bl → trait`.  Either
+    // one zero ⇒ bit-identical to the former `(trait + owner)` grouping (`x+0.0 == x`).
+    let trait_prior_const = owner_prior_const + trait_ref.map_or(0.0, trait_prior);
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
 
     // useFastLogSub (ts/mcmc-runner.ts): single-class + realign (always here) + K≥kStar(b), b=branch
@@ -500,8 +511,10 @@ pub(crate) fn batch_reattach_move(
     let fwd_scorer = if use_fast_logsub { CarriedClvScorer::new(Rc::new(history.clone()), j, x, spaces.target().sub()) } else { None };
 
     // CO-2: + the MutSel owner (factorOverride) Class-E prior const — history-independent, like trait's.
-    let trait_prior_const = trait_ref.map_or(0.0, trait_prior)
-        + mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa));
+    // T0.1/#101: owner FIRST then trait (TS order `[owner] → bl → trait`); either zero ⇒ bit-identical to
+    // the former `(trait + owner)` grouping.
+    let trait_prior_const = mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa))
+        + trait_ref.map_or(0.0, trait_prior);
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
 
     // ── Trial index set (TS :3368-3370): exhaustive ⇒ 0..|C| (NO draws, g inert); subsampled ⇒ N i.i.d.
@@ -724,7 +737,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
         }
     };
     // (4) K forward trials via the dated wrapper.
-    let prior_hist = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), &base, &history.tree);
+    let prior_hist = full_prior_from_param(param_prior_const, bl_rate, trait_ref.map_or(0.0, trait_prior), history, Some(&base));
     // INC-O2b: hoist the dated-forward base weight target (invariant across the K dated tries).  INC-O2d: + edge-peel sweeps.
     let base_llh_fwd = history_weight_target(history, spaces.target(), indel_factor, trait_ref);
     let (mut dfwd_pc0, mut dfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
@@ -737,7 +750,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             let mut cm = base.clone();
             cm.node_times = nt.clone();
             cm.clock_rates = nr.clone();
-            mode2_log_prior_onto(param_prior_const + log_bl_prior(&bd.h_prime, bl_rate), &cm, &bd.h_prime.tree)
+            full_prior_from_param(param_prior_const, bl_rate, trait_ref.map_or(0.0, trait_prior), &bd.h_prime, Some(&cm))
         } else {
             0.0
         };
@@ -800,7 +813,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     let mut prior_hp = base.clone();
     prior_hp.node_times = new_times.clone();
     prior_hp.clock_rates = new_rates.clone();
-    let prior_hist_hp = mode2_log_prior_onto(param_prior_const + log_bl_prior(&h_prime, bl_rate), &prior_hp, &h_prime.tree);
+    let prior_hist_hp = full_prior_from_param(param_prior_const, bl_rate, trait_ref.map_or(0.0, trait_prior), &h_prime, Some(&prior_hp));
     // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).  INC-O2d: + sweeps.
     let base_llh_rev = history_weight_target(&h_prime, spaces.target(), indel_factor, trait_ref);
     let (mut drev_pc0, mut drev_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
@@ -812,7 +825,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             let mut cm = base.clone();
             cm.node_times = ntr;
             cm.clock_rates = nrr;
-            mode2_log_prior_onto(param_prior_const + log_bl_prior(&bd_r.h_prime, bl_rate), &cm, &bd_r.h_prime.tree)
+            full_prior_from_param(param_prior_const, bl_rate, trait_ref.map_or(0.0, trait_prior), &bd_r.h_prime, Some(&cm))
         } else {
             0.0
         };
@@ -1049,8 +1062,15 @@ pub(crate) fn nni_move_impl(
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+        // T0.1/#101 — the §A5 trait-CTMC prior is part of TS's flat `priorLogProb`, so it must ride in EVERY
+    // trial weight's prior exactly as `owner_prior_const` does: history-independent, hence analytically
+    // cancelling in `prior_prime − prior_hist` but NOT bit-cancelling in float `(E'+c)−(E+c)` (the
+    // Class-E non-cancellation of #83/#88/#89B).  Omitting it diverged 3.553e-15 from TS on a
+    // trait × bl-prior chain.  Added AFTER the owner (TS order `… [owner] → bl(:1220) → trait(:1240)`;
+    // the residual owner-vs-bl swap is the PRE-EXISTING deferral, unchanged here).  `None` ⇒ 0.0 ⇒ no-op.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1144,8 +1164,15 @@ pub(crate) fn prune_graft_align_move(
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+        // T0.1/#101 — the §A5 trait-CTMC prior is part of TS's flat `priorLogProb`, so it must ride in EVERY
+    // trial weight's prior exactly as `owner_prior_const` does: history-independent, hence analytically
+    // cancelling in `prior_prime − prior_hist` but NOT bit-cancelling in float `(E'+c)−(E+c)` (the
+    // Class-E non-cancellation of #83/#88/#89B).  Omitting it diverged 3.553e-15 from TS on a
+    // trait × bl-prior chain.  Added AFTER the owner (TS order `… [owner] → bl(:1220) → trait(:1240)`;
+    // the residual owner-vs-bl swap is the PRE-EXISTING deferral, unchanged here).  `None` ⇒ 0.0 ⇒ no-op.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1217,8 +1244,15 @@ pub(crate) fn slide_node_move(
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+        // T0.1/#101 — the §A5 trait-CTMC prior is part of TS's flat `priorLogProb`, so it must ride in EVERY
+    // trial weight's prior exactly as `owner_prior_const` does: history-independent, hence analytically
+    // cancelling in `prior_prime − prior_hist` but NOT bit-cancelling in float `(E'+c)−(E+c)` (the
+    // Class-E non-cancellation of #83/#88/#89B).  Omitting it diverged 3.553e-15 from TS on a
+    // trait × bl-prior chain.  Added AFTER the owner (TS order `… [owner] → bl(:1220) → trait(:1240)`;
+    // the residual owner-vs-bl swap is the PRE-EXISTING deferral, unchanged here).  `None` ⇒ 0.0 ⇒ no-op.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const + trait_c;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {

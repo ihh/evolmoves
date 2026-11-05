@@ -20794,10 +20794,12 @@ describe('§90D audit-fix — MixFrag × sample-indel zeroes the r-slide (moveWe
 // (log-RW, σ-adapted), and the BSSVS route indicators (single-bit flip).  N=120 (>99) ⇒ the κ/σ
 // adaptation fires once at iter 99 ([[rust-port-adaptation-fires-at-iter99]]).  D=3 ⇒ a bit-flip can keep
 // the route graph connected ⇒ indicatorFlip is NON-vacuous (not every proposal disconnects → −∞).  Base
-// TKF92 (no gtr/indel-sampling/bl-prior/Mode-2) ⇒ the trait term is the sole param-prior family, so
-// `trait_prior` lives only in the term-op arms; co-active-family prior-fold (trait × another sampled
-// prior) + the --bl-prior-rate/Mode-2 interaction are DEFERRED-BY-NAME (would need trait_prior folded
-// into engine_prior at the CLI registration position).
+// TKF92 (no gtr/indel-sampling/bl-prior/Mode-2) ⇒ the trait term is the sole param-prior family, so this
+// cell alone cannot see the prior-FOLD ORDER.  The co-active-family cells are §A5e below (trait ×
+// `--bl-prior-rate` [× `--sample-indel`]) — T0.1/#101, which fixed the engine's `(E+T)+bl` grouping to
+// TS's `(E+bl)+T` and added the trait const to `apply_score_accept` + the four K=1 topology movers.
+// trait × Mode-2 (`--time-tree`) stays REFUSED BY NAME at the native CLI (the TS reference throws on that
+// composition — `withTraitCTMC`'s unset-slot clash), so the dated fold is drift-proofed but ungated.
 // ============================================================================
 describe('P2 §A5 — Rust engine trait-CTMC (Lemey phylogeography) == real runMCMC (exch/freq/rate/indicator)', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
@@ -21191,6 +21193,164 @@ describe('P2 §A5d — Rust engine trait-CTMC × reattachMtm LIKELIHOOD-attach (
   }
 });
 
+// ============================================================================
+// §A5e (trait-CTMC × a SECOND/THIRD nonzero prior family) — the gate T0.1/#101 was deferred on.  §A5/§A5b/
+// §A5c/§A5d all run base TKF92 with the trait term as the ONLY nonzero prior family, so the engine's
+// `(E + T) + bl` grouping (and `apply_score_accept`'s outright OMISSION of `trait_prior`) was invisible:
+// with E = 0 and bl = 0 the two foldings coincide bit-for-bit.  TS's `sumPrior`
+// (`ts/priors.ts:872 sumTermLogProbsTempered`) is a FLAT left fold over the `priorTerms` array in CLI
+// registration order (`ts/run-analysis.ts`): indelRates(:685) → exponentialBranchLength(:1220) →
+// traitCTMC(:1240), i.e. `((E_indel + bl) + T)`.  f64 addition is non-associative, so the order is
+// load-bearing the moment a SECOND nonzero family is present.
+//
+// ⛔ PROVEN DISCRIMINATING, not assumed: these exact six cells re-run against a stashed + rebuilt PRE-FIX
+// wasm FAIL 6/6, at maxHRΔ = 3.55e-15 / 7.11e-15 / 3.55e-15 / 7.11e-15 / 3.55e-15 / 7.11e-15 — with move
+// types, accepts, final trait params, final [λ,μ,r] and final branch lengths ALREADY matching, i.e. the
+// logHR is the only instrument that sees it.  If a future refactor makes all six read 0 for the wrong
+// reason (e.g. the bl-prior silently stops being registered), the non-vacuity assertions below fire.
+//
+// Two co-active cells per fixture:
+//   (1) trait × `--bl-prior-rate`            — exercises `apply_score_accept` (bug (a): trait never added
+//       after `log_bl_prior`) AND the six trait term-op arms' fold order (bug (b)).
+//   (2) trait × `--bl-prior-rate` × `--sample-indel` — adds a third family BEFORE bl in the CLI order, so
+//       the trait arms' `e_prior` seed is nonzero too and the indel slides' own accept carries the trait
+//       const through `full_prior_from_param`.
+// N=120 (>99) ⇒ the κ/σ adaptation fires for both the trait moves and the indel slides.
+// Non-vacuity asserted per cell: the trait moves fire (all four codes), the trait params MOVE, the
+// branch lengths MOVE (so the bl-prior delta is genuinely nonzero on accepted bl moves), and in cell (2)
+// the indel slides fire AND [λ,μ,r] move off their start.
+// ============================================================================
+describe('P2 §A5e — Rust engine trait-CTMC × bl-prior (× --sample-indel) == real runMCMC (CLI prior-fold order)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 7739, N = 120;
+  const DEMES = ['A', 'B', 'C'], D = 3, nExch = 3;
+  const EXCH0 = [0.5, 0.3, 0.2], FREQ0 = [0.5, 0.3, 0.2], RATE0 = 1.0;
+  const EXCH_KAPPA = 100, FREQ_KAPPA = 100, RATE_SIGMA = 0.3, POISSON = D - 1;
+  const BL_RATE = 10;  // --bl-prior-rate
+  const H = 1;         // indelRatesPrior lambdaPriorRate (--sample-indel)
+  for (const withIndel of [false, true]) {
+    for (const cse of CASES) {
+      const label = withIndel ? 'trait × bl-prior × --sample-indel' : 'trait × bl-prior';
+      test(`${cse.name}: ${label} — ${N}-iter chain matches runMCMC`, async () => {
+        const h0base = cse.hist();
+        const rm = cse.rm();
+        const leaves = [...GetTreeNodes(h0base.tree)].filter((n) => degree(n, h0base.tree) === 1).sort((a, b) => a - b);
+        const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % D]]));
+        const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
+        const leafTrait = leafDemes(h0, 'phylogeography.deme', DEMES);
+        // Seed the TRAIT slots via resumeExtra ⇒ its sampleInitial is SKIPPED ⇒ no rng consumed ⇒ the TS
+        // stream matches the engine (which takes the init as input).  The indel term needs no resumeExtra:
+        // `indelRatesPrior({ init })` seeds from the fixed init without drawing (as §1b/§87 rely on).
+        const resumeExtra = new Map<string, StateSlot>([
+          ['trait.exchangeabilities', { kind: 'RealArray', value: [...EXCH0] }],
+          ['trait.frequencies', { kind: 'RealArray', value: [...FREQ0] }],
+          ['trait.rate', { kind: 'RealArray', value: [RATE0] }],
+          ['trait.indicators', { kind: 'IntegerArray', value: new Array<number>(nExch).fill(1) }],
+        ]);
+        // ⛔ The priorTerms ARRAY ORDER *is* the fold order (ts/priors.ts:872 is a flat left fold), and it
+        // must be the CLI registration order: indelRates(:685) → exponentialBranchLength(:1220) →
+        // traitCTMC(:1240).  Permuting it re-introduces the very ~1e-15 divergence this gate pins.
+        const traitTerm = traitCTMCTerm({
+          states: DEMES, init: { exchangeabilities: EXCH0, frequencies: FREQ0, rate: RATE0 },
+          exchKappa: EXCH_KAPPA, freqKappa: FREQ_KAPPA, rateSigma: RATE_SIGMA,
+          bssvs: true, bssvsPoissonMean: POISSON,
+        });
+        const priorTerms = withIndel
+          ? [indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H }), exponentialBranchLengthPrior(BL_RATE), traitTerm]
+          : [exponentialBranchLengthPrior(BL_RATE), traitTerm];
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms,
+          resumeExtra, thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const leafTraitArr = [...leafTrait.entries()].map(([n, d]) => [n, d]);
+        const traitJson = JSON.stringify({
+          d: D, exch: EXCH0, freq: FREQ0, rate: RATE0, indicators: new Array<number>(nExch).fill(1),
+          leaf_trait: leafTraitArr, poisson_mean: POISSON,
+          exch_kappa: EXCH_KAPPA, freq_kappa: FREQ_KAPPA, rate_sigma: RATE_SIGMA,
+          w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
+        });
+        const indelH = withIndel ? H : 0, wIndel = withIndel ? 1 : 0;
+        // positional: …, log_scale_bound=0.1, bl_prior_rate=BL_RATE, indel_prior_h, w_kappa, w_rate, w_r, …
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, BL_RATE, indelH, wIndel, wIndel, wIndel, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', traitJson, '')) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_trait: [number[], number[], number, number[] | null];
+          final_indel_rates: [number, number, number];
+        };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, nBlAcc = 0;
+        const codeCounts: Record<number, number> = {};
+        for (let i = 0; i < N; i++) {
+          const mt = out.trace[i].move_type;
+          codeCounts[mt] = (codeCounts[mt] ?? 0) + 1;
+          if (mtName(mt) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].accepted) { nAcc++; if (mt === 0 || mt === 1) nBlAcc++; }
+        }
+        const tsExch = result.finalExtra.get('trait.exchangeabilities')!.value as number[];
+        const tsFreq = result.finalExtra.get('trait.frequencies')!.value as number[];
+        const tsRate = (result.finalExtra.get('trait.rate')!.value as number[])[0];
+        const tsInd = result.finalExtra.get('trait.indicators')!.value as number[];
+        const [eExch, eFreq, eRate, eInd] = out.final_trait;
+        let maxParam = Math.abs(eRate - tsRate);
+        for (let k = 0; k < D; k++) maxParam = Math.max(maxParam, Math.abs(eFreq[k] - tsFreq[k]));
+        for (let k = 0; k < nExch; k++) maxParam = Math.max(maxParam, Math.abs(eExch[k] - tsExch[k]));
+        let indMismatch = 0; for (let k = 0; k < nExch; k++) if ((eInd?.[k] ?? -1) !== tsInd[k]) indMismatch++;
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0, blMoved = 0;
+        const h0BL = [...h0.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, h0.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        for (let i = 0; i < tsFinalBL.length; i++) {
+          maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+          blMoved += Math.abs(tsFinalBL[i][2] - h0BL[i][2]);
+        }
+        // indel rates: compared + non-vacuity only in cell (2)
+        let maxIndel = 0, indelMoved = 0, nIndelOps = 0;
+        if (withIndel) {
+          const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+          maxIndel = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+          indelMoved = Math.abs(tsRates[0] - INDEL.lambda) + Math.abs(tsRates[1] - INDEL.mu) + Math.abs(tsRates[2] - INDEL.r);
+          nIndelOps = (codeCounts[2] ?? 0) + (codeCounts[3] ?? 0) + (codeCounts[4] ?? 0);
+        }
+        const c104 = (codeCounts[104] ?? 0) > 0, c105 = (codeCounts[105] ?? 0) > 0, c106 = (codeCounts[106] ?? 0) > 0, c107 = (codeCounts[107] ?? 0) > 0;
+        const moved = Math.abs(eRate - RATE0) + EXCH0.reduce((s, v, k) => s + Math.abs(tsExch[k] - v), 0) + FREQ0.reduce((s, v, k) => s + Math.abs(tsFreq[k] - v), 0);
+        // eslint-disable-next-line no-console
+        console.log(`[engine-trait-blprior${withIndel ? '-indel' : ''} ${cse.name}] N=${N} accepted=${nAcc} blAcc=${nBlAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} indMismatch=${indMismatch} maxBLΔ=${maxBL.toExponential(2)} maxIndelΔ=${maxIndel.toExponential(2)} traitMoved=${moved.toExponential(2)} blMoved=${blMoved.toExponential(2)} indelOps=${nIndelOps} indelMoved=${indelMoved.toExponential(2)}`);
+        expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0);                 // ← the T0.1/#101 canary: 3.55e-15 / 7.11e-15 pre-fix (6/6 failed)
+        expect(maxParam).toBe(0); expect(indMismatch).toBe(0); expect(maxBL).toBe(0);
+        // Non-vacuity: all four trait moves fire, the trait params move, and the branch lengths move (so
+        // the bl-prior contributes a genuinely nonzero delta on the accepted treeScale/branchSlide moves).
+        expect(nAcc).toBeGreaterThan(0); expect(nBlAcc).toBeGreaterThan(0);
+        expect(c104).toBe(true); expect(c105).toBe(true); expect(c106).toBe(true); expect(c107).toBe(true);
+        expect(moved).toBeGreaterThan(1e-6);
+        expect(blMoved).toBeGreaterThan(1e-6);
+        if (withIndel) {
+          expect(maxIndel).toBe(0);
+          expect(nIndelOps).toBeGreaterThan(0);
+          expect(indelMoved).toBeGreaterThan(1e-6);
+        }
+      });
+    }
+  }
+});
 
 // §N7 native config-struct — trait-CTMC (--trait-ctmc) through engine_run_mcmc_native (the NativeRunConfig
 // `trait_json` field).  The §A5 sibling driven via the ONE native payload: the trait factor is a THIRD

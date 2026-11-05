@@ -994,13 +994,23 @@ pub(crate) fn mode2_log_prior_onto(acc: f64, m2: &Mode2State, tree: &Tree) -> f6
 /// rounding propagates into the running sum — a per-family delta is analytically identical but diverges
 /// ~1e-14 in a combined chain.  `pp_no_bl` is the substitution+indel+OWNER subtotal WITHOUT the
 /// branch-length prior (`engine_prior(bl=None) + owner` at that state); this helper appends `bl` AFTER the
-/// owner (CLI order — the CLI registers `exponentialBranchLength` AFTER every substitution owner) and then
-/// folds the Mode-2 dated terms on last.  bl-after-owner is required for an owner-plugin + `--bl-prior-rate`
-/// chain (task #83); for the common no-owner / no-bl case it is bit-identical (`engine_prior(bl=None)+bl ==
-/// engine_prior(bl)`; `log_bl_prior(None)=0`).  Mode-1 (no mode2) ⇒ the dated fold is inert.
+/// owner (CLI order — the CLI registers `exponentialBranchLength` AFTER every substitution owner), then
+/// the §A5 trait-CTMC prior, and then folds the Mode-2 dated terms on last.  bl-after-owner is required for
+/// an owner-plugin + `--bl-prior-rate` chain (task #83); for the common no-owner / no-bl case it is
+/// bit-identical (`engine_prior(bl=None)+bl == engine_prior(bl)`; `log_bl_prior(None)=0`).  Mode-1 (no
+/// mode2) ⇒ the dated fold is inert.
+///
+/// ⛔ `trait_c` is MANDATORY, not optional-by-omission (T0.1 / issue #101).  TS registers `traitCTMC`
+/// (`ts/run-analysis.ts:1240`) AFTER `exponentialBranchLength` (`:1220`), so a trait chain's flat
+/// `sumPrior` is `((E + bl) + T)`; the engine's six trait term-op arms used to fold `(E + T) + bl` and
+/// `apply_score_accept` omitted T entirely, which diverged ~3.6e-15 the moment a THIRD nonzero prior
+/// family was co-active (the #83 non-associativity class).  Passing a literal `0.0` here is correct ONLY
+/// when no `TraitModel` is resident — otherwise it silently re-opens that canary; pass the in-scope
+/// `trait_prior_const` (or a freshly-evaluated `trait_prior(tm)` in an arm that MUTATES the trait params).
+/// `trait_c == 0.0` is an IEEE no-op ⇒ byte-neutral for every non-trait chain.
 #[inline]
-pub(crate) fn full_prior_from_param(pp_no_bl: f64, bl_rate: Option<f64>, h: &History, mode2: Option<&Mode2State>) -> f64 {
-    let p = pp_no_bl + log_bl_prior(h, bl_rate);
+pub(crate) fn full_prior_from_param(pp_no_bl: f64, bl_rate: Option<f64>, trait_c: f64, h: &History, mode2: Option<&Mode2State>) -> f64 {
+    let p = pp_no_bl + log_bl_prior(h, bl_rate) + trait_c;
     match mode2 {
         Some(m2) => mode2_log_prior_onto(p, m2, &h.tree),
         None => p,

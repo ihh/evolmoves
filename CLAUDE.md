@@ -85,7 +85,7 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-11-01)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **438 suites / 4949 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **438 suites / 4955 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
@@ -98,7 +98,8 @@ tier-1 recipe actually collects, and neither gate added by the +I zero-generator
 this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
-**(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
+**(2)** `npx jest engine-logsub-parity` **alone** — **1025/1025, ~93 min** (never run it concurrently with other jest; +6 on
+2026-11-01 = the `P2 §A5e` trait-prior-fold-order describe, see the T0.1 landmark below; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **72 suites / 732 tests, ~37 min** (re-measured 2026-11-01: +1 suite / +54 tests =
 `native-cli-tranche0-guards` (53), the Tranche-0 guard-audit gate, + a net +1 in `native-cli-tuning-flags` where the vacuous
@@ -121,6 +122,64 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### T0.1 trait-CTMC prior FOLD ORDER — the last ~1e-15 canary closed, as ONE mandatory parameter (2026-11-01)
+- Plan `doc/plans/rust-port-ts-retirement.md` T0.1 (issue #101). The §A5 trait-CTMC prior entered the engine's
+  accept folds in the WRONG PLACE (and at some sites not at all), which was invisible while trait was the ONLY
+  nonzero prior family — exactly the `#83`/`#88`/`#89B` non-associativity class, now closed at **exactly
+  `0.00e+0`**.
+- **TS `sumPrior` (`ts/priors.ts:872 sumTermLogProbsTempered`) is a FLAT LEFT FOLD over the `priorTerms` array
+  in CLI registration order** (`ts/run-analysis.ts`): `… indel:685 → [one substitution OWNER] → bl:1220 →
+  traitCTMC:1240 → [dated terms]:1388+`. So a trait chain's prior is `((E + bl) + T)`. The engine folded
+  `(E + T) + bl` in the six trait term-op arms (104/105/106/107) + `log_prior_full`, and
+  `engine/target.rs apply_score_accept` (the treeScale/branchSlide accept, which already HELD `trait_ref` and
+  used it only for `engine_likelihood`) omitted the trait prior ENTIRELY — the failure mode its own comment
+  spelled out for `owner_prior` (adversarial-review Finding 1) and never extended.
+- **THE SHAPE (drift-proof, chosen over the 9-site version): `full_prior_from_param`
+  (`engine/timetree/dispatch.rs`) now takes a MANDATORY `trait_c: f64`, folded AFTER `log_bl_prior` and
+  BEFORE `mode2_log_prior_onto`.** Forgetting trait in a new arm is a COMPILE ERROR at all **94** call sites
+  (90 `state.rs` — all inside `run_move`, over 44 term-op arms — + 4 `align/moves.rs`; `dispatch.rs`'s single
+  occurrence is the definition). The six trait arms evaluate `trait_prior(tm)` FRESH on each side (they MUTATE
+  the params); every other arm passes the new resident constant `trait_prior_const`.
+- **★ PLAN CORRECTION — the signature change does NOT sweep in everything the plan claimed** (it said 88 sites
+  and "sweeps in the suspected sites"). THREE families compute the prior INLINE, never call
+  `full_prior_from_param`, and so produce no compile error. Each was edited by hand:
+  (i) `apply_score_accept` itself; (ii) the four **K=1 topology movers** (`prune_graft_move` /
+  `nni_move_impl` / `prune_graft_align_move` / `slide_node_move`), whose in-code claim that a K=1 move
+  "cancels it exactly" was WRONG (`(E'+c)−(E+c)` is non-associative) and is corrected in place;
+  (iii) the **~72 formerly-inline Mode-2 dated folds** `mode2_log_prior_onto(param_prior_const +
+  log_bl_prior(h, blr), m2, &h.tree)` (68+2+2 `state.rs`, 4 `topology/moves.rs`, 2 `timetree/densities.rs`),
+  all now routed THROUGH the one helper. (iii) is INERT today — trait × `--time-tree` is refused by name
+  because the TS reference throws — but it is the correct fold for the day that refusal lifts.
+- **⛔ Deliberately NOT touched** (live gates behind them, all verified still byte-identical):
+  `apply_score_accept_mixdom` / `apply_score_accept_summed_out` (take no `trait_ref`; both owners declare
+  `composes_with_trait: false`), `mixdom_realign_fold` / `summed_out_realign_fold` (hardcode `priorDelta =
+  0.0`), and the non-telescoped decoupled-base `engine_likelihood` pairs in `cat_realign_fold` /
+  `branch_site_realign_fold` (their PRIOR sites did get `trait_c`, on BOTH sides).
+- **GATE (new, authored in the same batch): `§A5e` in `engine-logsub-parity.test.ts`** — six cells,
+  trait × `--bl-prior-rate` and trait × `--bl-prior-rate` × `--sample-indel`, each on DNA-4 / protein-6 /
+  protein-8 at N=120 (>99 ⇒ κ/σ adaptation fires), asserting `maxHRΔ === 0` with non-vacuity (all four trait
+  codes fire, trait params move, branch lengths move, and the indel slides fire with `[λ,μ,r]` moved).
+  **PROVEN DISCRIMINATING:** the identical six cells against a stashed + rebuilt pre-fix wasm fail at
+  3.55e-15 / 7.11e-15 / 3.55e-15 / 7.11e-15 / 3.55e-15 / 7.11e-15 (6/6).
+- **Byte-neutrality for non-trait RE-PROVEN, not asserted** (`trait_c = 0.0` ⇒ `x + 0.0 == x`): the full
+  `engine-logsub-parity` backstop + the `native-cli-*` byte-identity gates, plus 12 direct native-vs-TS-CLI
+  spot cells at DEFAULT weights / 400 iterations / `--trace --thinning 1` AND `-o`, all byte-identical —
+  plain, `--gamma 4`, `--gtr`, `--gtr --invariable --gamma 4`, `--sample-indel`, `--bl-prior-rate 10`,
+  `--time-tree`, `--time-tree --bl-prior-rate`, `--yule`, `--sample-raser`, **`--sample-raser
+  --bl-prior-rate 10`**, **`--sample-cat --bl-prior-rate 10`**. The last two are the load-bearing ones: a
+  nonzero `owner_prior_const` AND a nonzero bl-prior through the rewritten K=1 movers, proving the
+  untouched owner-vs-bl deferral really is untouched. (`--sample-mutsel --bl-prior-rate` could not be run
+  on this fixture — BOTH tiers refuse it identically, "row length 10 is not a whole number of 3-char
+  tokens", because the 10-residue protein fixture is not codon-length.)
+- **STILL DEFERRED-BY-NAME:** (1) trait × Mode-2 stays REFUSED (the TS reference throws — nothing to match);
+  (2) the PRE-EXISTING **owner-const-before-bl** ordering under `--bl-prior-rate` — the K=1 movers and
+  reattach/BMTR compute `engine_prior(…, Some(rate), …) + owner + trait` = `((E_nobl+bl)+O)+T` where TS is
+  `((E_nobl+O)+bl)+T`; byte-identical whenever `owner_prior_const == 0` (every gated config, incl. all six
+  §A5e cells), and fixing it would re-baseline an owner × bl-prior chain no gate covers; (3) FLAGGED, not
+  fixed: `slice_branch_move`'s `gtilde` scores `engine_prior` with no owner/trait const inside the slice
+  density, where TS's `sliceBranchMoveProposal` does receive the runner's full `priorLogProb`
+  (`--weight-slice-branch` defaults to 0 and every substitution owner now refuses it).
 
 ### Tranche 0 — the 277-guard audit FIXED: 6 silent mis-scores + 5 silent narrowings + 2 reference defects, each killed as a MECHANISM (2026-11-01)
 - Finding `doc/findings/tranche-0-guard-audit-2026-11-01.md` (audit + a per-finding disposition table + the
@@ -1421,7 +1480,8 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   Lesson: a NEW additive likelihood factor + its prior must enter EVERY scoring path (`engine_likelihood`, the
   reattach WEIGHT likelihood AND the weight PRIOR) and honour TS's fast-path gates (the #86 wrong-factor class
   generalised to an additive factor). Adversarial-review-gated (M4 TS-default reproduction + L5 D≥2 guard
-  fixed; DEFERRED-BY-NAME: #101 accept-prior fold for trait × bl-prior/Mode-2/2nd-family; #102 engine-wide
+  fixed; #101 (the accept-prior fold for trait × bl-prior/2nd-family) is now SHIPPED — see the T0.1 landmark
+  at the top of this list; trait × Mode-2 remains refused by name. DEFERRED-BY-NAME: #102 engine-wide
   Dirichlet +∞ op_hr). [[rust-port-trait-ctmc]]
 - **Remaining P2:** the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
   perf-recovery — Class F makes the ENGINE bit-identical by ALSO disabling the peel on degenerate hosts,

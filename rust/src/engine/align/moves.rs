@@ -670,13 +670,17 @@ pub(crate) fn cat_realign_fold(
     let rep = cat_column_changing_repair(history, rs, &h_prime, child, table);
     let hook_log_hr = (rep.l_cat_new - l_base_new) - (rep.l_cat_old - l_base_old) + rep.repair_ratio + (rep.rev_draws - rep.fwd_draws);
     // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the SAME full_prior_from_param fold the CAT
-    // reassign/alpha arms use (e_prior[indel, NO bl] + cat_log_prior, then bl via CLI order; task #83).
+    // reassign/alpha arms use (e_prior[indel, NO bl] + cat_log_prior, then bl via CLI order; task #83),
+    // with the §A5 trait const folded on LAST (CLI `traitCTMC`:1240 AFTER `exponentialBranchLength`:1220 —
+    // T0.1/#101).  History-independent ⇒ cancels analytically but NOT in float `(a+c)−(b+c)` ⇒ it must be in
+    // BOTH sides (the Class-E discipline); `None` ⇒ 0.0 ⇒ IEEE no-op ⇒ byte-neutral for non-trait chains.
     let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
-    let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, history, mode2);
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
     let mut patched = rs.clone();
     patched.z_map = rep.new_z_map.clone();
     patched.profiles = rep.new_profiles.clone();
-    let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     // TS buildAlignProposal fold: logAccept = (logHR + priorDelta) + hookLogHR; accept draw LAST.
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
@@ -827,12 +831,14 @@ pub(crate) fn branch_site_realign_fold(
     let rep = branch_site_column_changing_repair(history, rs, &h_prime, child, table);
     let hook_log_hr = (rep.l_bs_new - l_base_new) - (rep.l_bs_old - l_base_old) + (rep.rev_seat - rep.fwd_seat);
     // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the full_prior_from_param fold the branch-site
-    // reassign/weight/ω arms use (e_prior[indel, NO bl] + branch_site prior, then bl via CLI order; task #83).
+    // reassign/weight/ω arms use (e_prior[indel, NO bl] + branch_site prior, then bl via CLI order; task #83),
+    // with the §A5 trait const folded on LAST (T0.1/#101; see `cat_realign_fold`).  `None` ⇒ 0.0 ⇒ no-op.
     let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
-    let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, history, mode2);
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
     let mut patched = rs.clone();
     patched.z_map = rep.new_z_map.clone();
-    let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
     let accept_draw = child.random().dln();
