@@ -319,15 +319,54 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
   SAME CLASS, suspected not measured: the +I/+Γ arms (codes 12/13), `param_prior_const` (`state.rs:2193`,
   which seeds every Mode-2 dated accept arm), and the four K=1 topology movers at `topology/moves.rs:67-68 /
   1052-53 / 1147-48 / 1220-21`, all of which add `owner_prior_const` but not trait.
-  TURN-KEY SCOPE: either 9 edit sites, or the drift-proof shape — thread a `trait_c` through
-  `full_prior_from_param` (`engine/timetree/dispatch.rs:1002`), folded AFTER `log_bl_prior`, which makes the
-  omission a COMPILE ERROR at all 88 call sites (84 state.rs, 4 align/moves.rs, 1 dispatch.rs) and sweeps in
-  the suspected sites above. Every added term is `0.0` when `trait_ref` is None ⇒ byte-neutral for non-trait
-  BY CONSTRUCTION, but that must be RE-PROVEN (full `engine-logsub-parity` + the native-cli byte-identity
-  gates), and the GATE does not exist yet: it needs a §A5e describe with the six co-active cells
-  (trait × bl-prior, trait × bl-prior × `--sample-indel`, each on DNA-4/protein-6/8 at N=120).
-  NOT TAKEN in the 2026-11-01 batch: a 1-ULP canary with no CLI-observable effect did not justify a 9-to-88
-  site engine change validated by a harness that would have to be authored in the same pass.
+  TURN-KEY SCOPE — **REVISED 2026-11-05 by a read-only FoldOrder phase that re-derived the fold order and
+  enumerated every site from the code. It CORRECTED this entry twice; the corrections are the reason the
+  batch was not simply re-run.** (a) and (b) above are CONFIRMED verbatim against current code (line drift
+  only: the `apply_score_accept` call sites are `state.rs:2751/2773`, the trait arms `:5135/5137/5159/5161/
+  5182/5184`, `log_prior_full` adds trait at `:1513` then bl at `:1514`). Three independent confirmations
+  that `(E+bl)+T` is the right target: TS's flat left-fold, the §A5 describe header
+  (`engine-logsub-parity.test.ts:20797-20800`, which names this exact deferral), and — **prior art this
+  entry failed to cite** — `realign_prior_delta` (`align/moves.rs:156-164`), which ALREADY implements
+  `engine_prior(…bl…) + trait_c` with the #83/Class-E rationale in its doc comment and is gated at 0.00e+0.
+  **That is the pattern to copy.**
+  ⛔ **CORRECTION 1 — the "drift-proof shape" DOES NOT DO WHAT THIS ENTRY CLAIMED.** Threading `trait_c`
+  through `full_prior_from_param` makes the omission a compile error at its OWN call sites, but it does
+  **NOT** "sweep in the suspected sites above": there are **77 inline `engine_prior(…bl…)` folds** — 73 in
+  `state.rs` (from `:4168`) and 4 in `topology/moves.rs` (`:727/740/803/815`) — seeded by
+  `param_prior_const` (`state.rs:2200-2213`), which never call `full_prior_from_param`. A genuinely
+  drift-proof mechanism must add the trait argument to **BOTH** `full_prior_from_param` **AND** the
+  `param_prior_const` / `mode2_log_prior_onto` seed path, or route those 77 folds through one helper.
+  ⛔ **CORRECTION 2 — the call-site count is 94, not 88** (90 `state.rs`, all inside `run_move` across 44
+  arms, + 4 `align/moves.rs`); `dispatch.rs:1002` is the DEFINITION, not a call. The old count discounted
+  the 6 trait arms, which **must** be edited — see the hazard below.
+  ⛔ **DOUBLE-COUNT HAZARD:** the 6 trait arms already fold trait into `pp_no_bl`, so they must **DROP** it
+  there when they gain `trait_c`, or trait is added twice.
+  ⛔ **DO NOT TOUCH (each verified, with the reason):** `mixdom_realign_fold` (`align/moves.rs:460-496`) and
+  `summed_out_realign_fold` (`:560/561`) pass literal `None` trait and hardcode `priorDelta = 0.0` —
+  `OwnerCaps::composes_with_trait = false` REFUSES `--trait-ctmc` for both owners
+  (`move_classes.rs:657/683`), and both are allow-listed in `TRAIT_NONE_ALLOWED_FNS` /
+  `RESIDENT_FOLDED_ALLOWED_FNS`; `apply_score_accept_mixdom` / `_summed_out` (`target.rs:532/569`) are the
+  SIBLING branches selected immediately before the `apply_score_accept` call being fixed and take no
+  `trait_ref` — a "uniform" family-wide edit would wrongly catch them; `recompute_cur_ll` is a LIKELIHOOD
+  recompute, not a prior site. ★ But the PRIOR sites inside `cat_realign_fold` (`:675/679`) and
+  `branch_site_realign_fold` (`:832/835`) **SHOULD** get `trait_c`, and must get the **SAME** `trait_c` on
+  both sides: it cancels in exact arithmetic but not in `(a+c)−(b+c)` float, so dropping it "because it
+  cancels" is precisely the Class-E error this item exists to fix. Their non-telescoped two-base-eval
+  structure is load-bearing and must not be restructured.
+  ⚠ **GATE-AUTHORING REQUIREMENT (this would have silently defeated the gate):** the §A5e harness must push
+  `priorTerms` in CLI order `[indelRatesPrior, exponentialBranchLengthPrior, traitCTMC]`, because `sumPrior`
+  folds in ARRAY order — a wrong harness order reproduces the bug INSIDE the gate and makes it pass against
+  a wrong engine. The gate is confirmed absent and genuinely new coverage: §A5/A5b/A5c/A5d all run base
+  TKF92 with no bl-prior and no indel sampling, so the six co-active cells (trait × bl-prior, trait ×
+  bl-prior × `--sample-indel`, each on DNA-4/protein-6/8 at N=120) are new.
+  ⚠ `topology/moves.rs:67-68 / 1052-53 / 1147-48 / 1220-21` place `owner_prior_const` AFTER bl where
+  `log_prior_full`/`apply_score_accept` place it BEFORE — a pre-existing inconsistency, inert while owner
+  and bl are never both nonzero there, byte-neutral for the trait substitution, and **not to be "tidied"**
+  (that is an ungated reorder).
+  NOT TAKEN in the 2026-11-01 or 2026-11-05 batches: a 1-ULP canary with no CLI-observable effect did not
+  justify a 94-site engine change plus a 77-site seed-path change validated by a harness authored in the
+  same pass. An ungated partial attempt is quarantined on `wip/t01-trait-fold-ungated` (`c8fd216b`) —
+  **DO NOT MERGE**; it predates Correction 1, so its mechanism is incomplete.
 - **T0.2 Dirichlet boundary (#102) — DEFERRED-BY-NAME, and the DB question is SETTLED BY PROOF (not by a
   statistical gate).** ★ The probe's decisive finding INVERTS the issue title: **no silent detailed-balance
   break exists anywhere.** The 15 guarded TS sites and all 13 Rust arms reject on a predicate over the
