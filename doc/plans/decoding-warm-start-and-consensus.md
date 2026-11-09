@@ -234,9 +234,11 @@ document returns nothing, and the only warm-start MSA method with a section is a
 (`\secref{warmstart-amap}`). But `viterbi-sl` is the **shipped default** and beat FSA on the
 committed benchmark. So the spec currently documents a non-default method and omits the default and
 one further option. By the project's own rule — if code and LaTeX disagree, the LaTeX is right —
-that is a live discrepancy. It sits in the main body, so it needs a proposal; flagged for Ian
-rather than acted on, and it should probably be folded into the W8 main-body reconciliation that
-`\secref{decoding}`'s header already anticipates.
+that is a live discrepancy. It sits in the main body, so it needs a proposal.
+★ **SCHEDULED (Ian, 2026-11-09): "we should briefly mention Viterbi warm-start in the
+documentation. Schedule this for reconciliation."** Folded into **W8** with explicit scope — see
+that entry for what the sections should say, and for the note that items 1-3 are worth proposing
+early if the default flip slips, since the discrepancy is about what the code does *today*.
 
 ## 3. Increments
 
@@ -315,7 +317,35 @@ isolates *decoding* from MUSCLE's refinement. The reference's decoding grid is e
 (`figs/paper_tables.py:199-200`) — reproduce those six cells plus our `viterbi-sl` and `profile-nj`
 as extra baselines, scored with the existing `score-msa` on BAliBASE.
 
-**W8 — the default flip** (deferred; needs W6 in both tiers + §4.6).
+**W8 — the default flip + the main-body spec reconciliation** (deferred; needs W6 in both tiers +
+§4.6). ★ **SCHEDULED HERE (Ian, 2026-11-09): the main-body warm-start reconciliation is part of W8,
+and its scope now includes documenting the Viterbi warm start.** Because every item below is a
+`main.tex` edit, W8 opens with a **written amendment proposal** covering all of them at once — one
+proposal, not four — and nothing in it is applied before approval. Scope:
+
+1. **Add a brief section for `viterbi-sl`**, per Ian: "we should briefly mention Viterbi
+   warm-start in the documentation." This is the item with the strongest claim on the proposal,
+   because `viterbi-sl` is the **shipped default** (`ts/options-spec.ts:471`,
+   `ts/fsa/pipeline.ts:287`, `rust/src/bin/evolmoves/args.rs:1618`) and the *measured* winner
+   (`doc/findings/warmstart-alternatives.md`: beats FSA on initial TKF92 logL, PFam 10/10 and
+   BAliBASE 8/10, while fastest) — yet `main.tex` does not mention it. What to say: per-pair
+   Viterbi (the max-probability path, **not** a posterior decode) at the pair's ML divergence time,
+   with the MSA grown by single-linkage over the alignment log-odds — i.e. a guide **order**, not a
+   guide tree, which is what distinguishes it from both `profile-nj` and
+   \algoref{progressivemea}. Keep it brief, as Ian asked.
+2. **Add `profile-nj`** alongside it — progressive alignment over an online NJ guide on t_ML
+   distances with profile-Viterbi merges, its guide tree discarded. One paragraph; it is also the
+   natural place to note that \algoref{progressivemea} differs from it only in the merge operator
+   (§2b), which makes the appendix's claim checkable from the main body.
+3. **Reconcile `\secref{warmstart}`'s framing** so the pipeline's stage (A) is presented as a
+   *choice* of decoder with the then-current default named, rather than as annealing alone.
+4. **Re-baseline the `taus` assertion** (`ts/__tests__/fsa-pipeline.test.ts:120`) — a code change
+   that belongs with the flip, not with the spec, but lands in the same increment (§7 item 3).
+
+⚠ Ordering constraint: items 1-3 are worth proposing **even if the default flip is postponed
+again** — they describe what the code does *today*, and the discrepancy exists now. If W8 slips,
+split the proposal and send items 1-3 early rather than letting the spec stay wrong about the
+default.
 
 ## 4. Landmines and invariants
 
