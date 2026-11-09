@@ -51,8 +51,28 @@ This is the single most important architectural fact and it reshapes the whole p
   user's alignment is taken as given; **no aligner runs**.
 
 ⇒ An improved step A improves `evolmoves init`. Making it affect an `mcmc` run is **extra wiring,
-not an algorithm swap** — and whether we want that wiring is an open question (§7), because today's
-refuse-and-tell-the-user design is arguably the better UX.
+not an algorithm swap**.
+
+★ **DECIDED (Ian, 2026-11-09): `mcmc` SHOULD warm-start.** "Anything available to [`init`] should
+also be in [`mcmc`]. `init` just means *don't do MCMC*, but `mcmc` if fed unaligned sequences still
+needs an init, so it should do a warm start." So the current refusal is a **gap, not a design
+choice**, and closing it is independently valuable — see **W6a**, which needs no new algorithm at
+all. This reverses the open question that stood here in the first draft of this plan.
+
+**What that does to the gate calculus** (and it is favourable): converting an **error** into a
+success **cannot re-baseline a byte-identity claim**, because today there are no output bytes to
+preserve — `mcmc` on unaligned input exits non-zero. What does change is three *pinned refusals*,
+which become success cells deliberately:
+`ts/__tests__/native-cli-treeless-bionj.test.ts:34` (the `UNALIGNED` cell pinning the
+`{needs:'tree'}` contract), `web/src/__tests__/data-input.test.ts:237` ('UNALIGNED FASTA → needs
+"tree"'), and the error string at `ts/evolbrew/build-run.ts:563-571`. Also, scoping `--aligner` to
+`mcmc` **does** bring `native-cli-flag-surface.test.ts`'s COMPLETE-SURFACE gate into play (its
+extractor is `command: 'mcmc'`-only), so the native clap must define every option we add there —
+that is ordinary work, now expected rather than a surprise.
+⚠ And the **browser path mirrors the refusal** (`web/src/data-input.ts:587`), so EvolBrew gains the
+same capability — which means the decoder needs **WASM coverage** for the browser to use it, not
+just native+TS. `pairPosteriors` and `sequenceAnnealing` already have WASM wrappers
+(`ts/wasm/fsa-wasm.ts:780-781`), so the seam exists; the new decoder must join it.
 
 ### 1.2 The three existing aligners, and the default
 
@@ -185,12 +205,26 @@ position and tolerate missing pairs; and restoring afterwards is trivial in the 
 representation — an identical sequence copies its representative's column array verbatim, no DP, no
 re-scoring. See §4.2-4.4 for the three constraints that make this the subtlest increment.
 
-**W6 — wire into `init` as a non-default aligner**, both tiers, + the dump-parity regeneration.
-Name TBD (`progressive-mea`? `probcons`?). Must widen **two hand-rolled validation lists**:
-`ts/cli/evolmoves.ts:2589` (`['fsa','viterbi-sl','profile-nj'].includes`) and
+**W6a — make `mcmc` warm-start on unaligned input, using the EXISTING default aligner.**
+★ Independent of the whole decoding algorithm, and worth doing on its own merits: it closes the
+capability gap Ian identified with **no new numerics**. Replace the
+`ts/evolbrew/build-run.ts:563-571` refusal with a call into step A of the existing pipeline, give
+`mcmc` the `init` option surface it needs (`--aligner` and friends — note `mcmc` today has no
+`--newick` either, which is arguably a second instance of the same gap), mirror it in the native
+clap, and re-baseline the three pinned refusals in §1.1 to success cells. Add a native-vs-TS
+byte-identity cell for `mcmc` on unaligned input, which is new coverage that does not exist today.
+⚠ Sequencing note: this makes the warm start part of the `mcmc` byte-identity surface, so from W6a
+onward **any** warm-start change needs the Rust port in the same increment. That is the real cost of
+W6a, and it is the reason to do it deliberately rather than as a side effect of W6b.
+
+**W6b — add the new decoder as an aligner choice**, on **both** commands, both tiers, + the
+dump-parity regeneration. Name TBD (`progressive-mea`? `probcons`?). Must widen **two hand-rolled
+validation lists**: `ts/cli/evolmoves.ts:2589` (`['fsa','viterbi-sl','profile-nj'].includes`) and
 `rust/src/bin/evolmoves/commands/init.rs:56-61` (a `match`) — neither has a test pinning its error
 message, so widening is byte-neutral, but this is the [[hand-maintained-list-drift-class]] and the
-two lists should be derived from one source if that is cheap.
+two lists should be derived from one source if that is cheap. Also note
+`native-cli-init.test.ts:85` iterates a **hardcoded 3-element** aligner list, so a 4th is *not*
+auto-covered — the cell must be added by hand.
 
 **W7 — benchmark vs MUSCLE/ProbCons.** Mirror the reference harness's apples-to-apples trick:
 disable MUSCLE's own steps with `MUSCLE_EXTRA_ARGS="-consiters 0 -refineiters 0"` so the comparison
@@ -319,21 +353,32 @@ Per Ian (2026-11-09): **document the warm start alongside the consensus finish, 
 section** — the rationale being that they are the same decoding problem and should agree on easy
 inputs.
 
-⚠ **This needs a written amendment proposal and explicit approval before any edit**, because the
-warm start is specced in the **main body**, not a quarantined appendix: `\secref{warmstart}`
-(`main.tex:5179`), `\secref{warmstart-fb}`, `\sequenceannealing` (:5559-5632),
-`\secref{warmstart-meyer-miklos}`; and the consensus decoder is `\secref{mea}`. Neither the
-phylodynamics nor the substitution standing exemption covers this.
+★ **APPROVED (Ian, 2026-11-09): a new quarantined `doc/tex/decoding.tex` under an
+[[amendment-waiver]].** So spec sections may be added there without per-change proposals
+(approval-as-read), on the waiver's standing conditions: the content lives in that file, `main.tex`
+gets only the `\input` line plus minimal forward-reference glue, and **the main body is never
+edited**. Precedent to follow exactly: `doc/tex/nn-kernel.tex`, which *references*
+`\secref{pluggableattach}` without touching it, and `doc/tex/batch-reattach.tex`.
 
-Proposal shape to author (not to apply): a decoding section that (a) states the shared
-objective — expected accuracy / sum-of-pairs posterior over aligned residue pairs — once; (b)
-presents the consistency transform, the MEA DP, progressive merge and bipartition refinement as the
-shared decoder, with the monotonicity argument of §4.1 given explicitly **together with the
-conditions under which it fails**; (c) re-frames `\sequenceannealing` as the alternative decoder
-rather than the default; (d) states the warm-start/consensus consistency property as a *claim to be
-tested* (identical on easy inputs), not an assertion. Alternatively Ian may prefer a new quarantined
-`doc/tex/decoding.tex` under an [[amendment-waiver]], which would let the work proceed without
-gating on main-body review — **his call, recorded as an open question (§7).**
+Contents to author: (a) the shared objective — expected accuracy, i.e. the summed posterior over
+aligned residue pairs — stated **once**, for both call sites; (b) the consistency transform, the
+MEA DP, the progressive merge and bipartition refinement, with the monotonicity argument of §4.1
+given explicitly **together with the conditions under which it fails** (that is the part a reader
+needs and the reference leaves in a docstring); (c) `\sequenceannealing` re-framed as the
+alternative decoder — **by reference, since it lives in the main body**; (d) the
+warm-start/consensus agreement property stated as a *claim to be tested* (identical on easy
+inputs), not an assertion.
+
+⚠ **One deferred reconciliation, recorded so it cannot be forgotten.** The warm start is already
+specced in the **main body** — `\secref{warmstart}` (`main.tex:5179`), `\secref{warmstart-fb}`,
+`\sequenceannealing` (:5559-5632), `\secref{warmstart-meyer-miklos}` — and that text presents
+annealing as *the* warm-start method. While the new decoder is **non-default**, the appendix and the
+main body do not conflict: the main body still describes what a default run does. **The conflict
+appears at the default flip (W8)**, after which `main.tex` would assert something the code no longer
+does — and this project's rule is that when code and LaTeX disagree, *the LaTeX is right*. So the
+main-body reconciliation of `\secref{warmstart}` must be **bundled into W8** as an ordinary
+proposal-and-approval step, not left to the end-of-programme appendix review. Until then, the
+appendix should say plainly which decoder is the default.
 
 ## 6. The tree side (RAxML-closeness) — separate phase, named not planned
 
@@ -346,17 +391,20 @@ by the substitution likelihood. Its metric is RF distance to RAxML on a benchmar
 
 ## 7. Open questions for Ian
 
-1. **LaTeX route**: amend the main body (`\secref{warmstart}` + `\secref{mea}`) by proposal, or
-   open a quarantined `doc/tex/decoding.tex` under an Amendment Waiver? The second unblocks
-   implementation sooner; the first keeps one canonical decoding section.
-2. **Should an improved aligner become reachable from `mcmc`?** Today `mcmc` refuses unaligned input
-   and tells the user to run `init` — which is arguably better UX than silently aligning. Keeping
-   that refusal means the warm-start upgrade never touches the `mcmc` byte-identity surface at all.
-3. **`taus`** (§4.7): should the new decoder report per-pair τ? It has them.
+1. ~~LaTeX route~~ — **ANSWERED 2026-11-09: quarantined `doc/tex/decoding.tex` under an Amendment
+   Waiver, approved.** See §5, including the W8-bundled main-body reconciliation.
+2. ~~Should an improved aligner be reachable from `mcmc`?~~ — **ANSWERED 2026-11-09: yes, `mcmc`
+   should warm-start; the present refusal is a gap.** See §1.1 and W6a.
+3. **`taus`** (§4.7): should the new decoder report per-pair τ? It has them. (Decides whether
+   `ts/__tests__/fsa-pipeline.test.ts:120`'s `expect(result.taus).toBeUndefined()` survives a
+   default flip.)
 4. **Dedup multiplicity weighting** (§4.3): carry multiplicities as objective weights, or accept
    unweighted collapse for a warm start?
 5. **Consensus-side experiment** (§0): is replacing the column-DAG beam search with
    summarise-to-pairwise + progressive MEA something to try once the decoder exists?
+6. **Does W6a also imply `mcmc --newick`?** `mcmc` has no `--newick` flag either (only `#=GF NH` or
+   BioNJ), which looks like a second instance of the same `init`-vs-`mcmc` capability gap Ian
+   identified. Worth confirming it is in scope for the same principle.
 
 ## 8. The d3f1 → d2f1 switch (NEW, Ian 2026-11-09)
 
