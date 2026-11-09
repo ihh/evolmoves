@@ -569,6 +569,27 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
   unported (XL).
 - **T3.4 `--auto` / `--chains` / `--asdsf`:** multi-chain ASDSF hands-free convergence — entirely unported.
 
+## ⚐ Adjacent, deliberately NOT a tranche: the decoding / warm-start upgrade
+
+`doc/plans/decoding-warm-start-and-consensus.md` (Ian, 2026-11-09) plans the ProbCons/MUSCLE
+decoding work — consistency transform + progressive MEA + bipartition refinement + input dedup, and
+a d3f1 → d2f1 bundled-MixDom switch. It is listed here **only** because Ian asked whether it should
+wait for TS retirement, and the measured answer is **no, it does not have to**:
+
+- The MSA warm start (the aligner) is **unreachable from `mcmc`** — `--aligner` is declared
+  `command: 'init'` only, and `mcmc` REFUSES unaligned input rather than aligning it. So of the 72
+  `native-cli-*` suites, none invokes `mcmc` on treeless input, and **no golden cell is warm-start
+  dependent** (all 4 supply `#=GF NH`).
+- A new NON-DEFAULT `init` aligner therefore moves **zero** gate bytes; the only failure is
+  `options-spec-dump-parity.test.ts` until `rust/src/cli/options_spec_data.json` is regenerated — a
+  mechanical sync, not a re-baseline.
+- It is **greenfield, not a port** (no TS counterpart to match bit-for-bit), so the duplication
+  argument that normally forces TS-first does not apply.
+
+What IS coupled to retirement is only the **default flip** (needs the new aligner in both tiers,
+plus the three-place default hazard in that plan's §4.6). Nothing in Tranches 1-4 blocks or is
+blocked by the decoding work.
+
 ## Tranche 4 — test-tier independence (the Phase-4 prerequisite)
 
 - **T4.1 Rust-native stat tier (#47):** an SBC/DB/flux harness owned by Rust, independent of TS as
