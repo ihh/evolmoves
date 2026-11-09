@@ -161,6 +161,38 @@ what users get by default, and it needs the new aligner to exist in **both** tie
 in §4.6. None of that is hard; it is just a separate, well-defined increment that does not need to
 block the algorithm work. It can happen before TS retirement if the Rust port lands.
 
+## 2a. Implementation tier: Rust → WASM, and what that does to validation
+
+★ **DECIDED (Ian, 2026-11-09): the decoder is Rust, exposed to the browser via WASM.** No
+TypeScript implementation. That settles the duplication question outright — one implementation,
+and it is on the side that survives TS retirement. The browser reaches it through the existing
+pluggable `FSAPipelineBackend` seam (`ts/fsa/pipeline.ts:56-70`), whose WASM arm already carries
+`pairPosteriors` and `sequenceAnnealing` (`ts/wasm/fsa-wasm.ts:780-781`).
+
+⛔ **Consequence that must be stated, because it inverts this project's normal gating.** Every
+existing `native-cli-*` correctness gate is DIFFERENTIAL: it spawns the TS CLI and compares bytes.
+A Rust-only aligner **cannot be covered that way** — TS will never be able to run it, so there is no
+second tier to diff against. The usual audit chain (TS reference → Rust → WGSL) does not apply here;
+the chain is instead **external Python reference → Rust**, with these consequences:
+
+1. **Intrinsic gates carry the correctness load**, and they are strong here precisely because the
+   objective is explicit (§4.1 and \S4 of this plan): consistency at zero rounds is the identity;
+   `n_iters` rounds are deterministic and reproducible; progressive MEA must not score below the
+   best pairwise MEA; refinement must not decrease \eqref-style expected accuracy (asserted, per
+   §4.1); dedup + restore must be an exact taxon-set round-trip. None of these needs a second
+   implementation.
+2. **Cross-check against the tkf-mixdom Python reference** on shared inputs for the pieces that have
+   one (consistency, the MEA DP, the profile score, UPGMA order). ⛔ But NOT against that repo's
+   consistency *test*, which is a stale oracle (§4.8) — against the live code.
+3. **native == wasm** remains checkable and should be gated, since both are the same Rust compiled
+   twice; that is the `native-cli-trajectory-hash` pattern, not a TS diff.
+4. **The benchmark (W7) is the end-to-end evidence**, and it compares against MUSCLE/ProbCons rather
+   than against ourselves — which is the actual goal anyway.
+
+This is also why W6b's `init` cell cannot simply join
+`native-cli-init.test.ts`'s existing aligner loop: that suite's contract is native == TS
+byte-for-byte, and for this aligner one side does not exist.
+
 ## 3. Increments
 
 **W1 — `consistency_transform`.** Port the ProbCons relaxation. Reference:
@@ -205,17 +237,21 @@ position and tolerate missing pairs; and restoring afterwards is trivial in the 
 representation — an identical sequence copies its representative's column array verbatim, no DP, no
 re-scoring. See §4.2-4.4 for the three constraints that make this the subtlest increment.
 
-**W6a — make `mcmc` warm-start on unaligned input, using the EXISTING default aligner.**
-★ Independent of the whole decoding algorithm, and worth doing on its own merits: it closes the
-capability gap Ian identified with **no new numerics**. Replace the
-`ts/evolbrew/build-run.ts:563-571` refusal with a call into step A of the existing pipeline, give
-`mcmc` the `init` option surface it needs (`--aligner` and friends — note `mcmc` today has no
-`--newick` either, which is arguably a second instance of the same gap), mirror it in the native
-clap, and re-baseline the three pinned refusals in §1.1 to success cells. Add a native-vs-TS
-byte-identity cell for `mcmc` on unaligned input, which is new coverage that does not exist today.
-⚠ Sequencing note: this makes the warm start part of the `mcmc` byte-identity surface, so from W6a
-onward **any** warm-start change needs the Rust port in the same increment. That is the real cost of
-W6a, and it is the reason to do it deliberately rather than as a side effect of W6b.
+**W6a — make `mcmc` warm-start on unaligned input. ★ DEFERRED UNTIL AFTER TS RETIREMENT (Ian,
+2026-11-09).** The capability is agreed (§1.1); only its timing is deferred, and the reason is the
+sequencing note that follows — W6a is precisely the step that drags the warm start into the `mcmc`
+byte-identity surface, which is the coupling worth avoiding while TS is still the reference. After
+retirement it is a single-tier change. Scope when it lands: replace the
+`ts/evolbrew/build-run.ts:563-571` refusal with a call into step A, give `mcmc` the option surface
+it needs, mirror it in the native clap, and convert the three pinned refusals of §1.1 to success
+cells.
+★ **`mcmc --newick` is APPROVED (Ian, 2026-11-09)** — the second instance of the same capability
+gap. Note it is **separable** from the warm-start deferral: supplying a tree needs no aligner and no
+posteriors, it is purely additive (no existing run changes behaviour), and it does not put the warm
+start into the byte-identity surface. So it can land independently and earlier; the only cost is
+that it is `mcmc`-scoped and therefore does activate `native-cli-flag-surface`'s COMPLETE-SURFACE
+gate. **Recorded as my reading of a decision stated alongside the deferral, not as something Ian
+sequenced explicitly** — worth one line of confirmation before it is actioned.
 
 **W6b — add the new decoder as an aligner choice**, on **both** commands, both tiers, + the
 dump-parity regeneration. Name TBD (`progressive-mea`? `probcons`?). Must widen **two hand-rolled
@@ -360,7 +396,17 @@ gets only the `\input` line plus minimal forward-reference glue, and **the main 
 edited**. Precedent to follow exactly: `doc/tex/nn-kernel.tex`, which *references*
 `\secref{pluggableattach}` without touching it, and `doc/tex/batch-reattach.tex`.
 
-Contents to author: (a) the shared objective — expected accuracy, i.e. the summed posterior over
+★ **DRAFTED 2026-11-09: `doc/tex/decoding.tex` exists**, `\input` from `main.tex` after
+`\input{batch-reattach}`, with four new `refs.bib` entries (`DoEtAl2005`, `Edgar2004`, `Edgar2022`,
+`SokalMichener1958`). **Build verified**: `make` exits 0, the final pdfLaTeX pass reports **0
+undefined references and 0 errors**, citations render (`ProbCons [6] and MUSCLE [11, 12]`), and the
+section appears in the ToC as appendix O. Two house-style constraints found the hard way and worth
+knowing for the next appendix: there is **no `amsthm`**, so a proposition is written as
+`\emph{Proposition (...).}` in the style of `main.tex:7454`, not a theorem environment; and local
+macros are declared at the top of the appendix file (the `phylodynamics.tex` precedent) so that
+`main.tex` needs no edit beyond the `\input`.
+
+Contents authored: (a) the shared objective — expected accuracy, i.e. the summed posterior over
 aligned residue pairs — stated **once**, for both call sites; (b) the consistency transform, the
 MEA DP, the progressive merge and bipartition refinement, with the monotonicity argument of §4.1
 given explicitly **together with the conditions under which it fails** (that is the part a reader

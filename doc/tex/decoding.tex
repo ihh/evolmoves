@@ -1,0 +1,315 @@
+% =====================================================================
+%  Decoding: one alignment from residue-pair posteriors
+%  (\input'ed by main.tex near the end)
+% ---------------------------------------------------------------------
+%  A separate file for the ProbCons/MUSCLE-style decoding build-out
+%  (consistency transformation, progressive maximum-expected-accuracy
+%  alignment, iterative refinement, duplicate collapse), batched here for one
+%  end-of-program review under Ian's "Amendment Waiver" -- the same quarantine
+%  pattern as phylodynamics.tex / substitution.tex / nn-kernel.tex.  Waiver for
+%  THIS appendix granted 2026-11-09.  It covers only this file: the main body
+%  is NOT edited, and in particular the existing warm-start sections
+%  (\secref{warmstart} and its subsections, including \secref{warmstart-amap})
+%  and the consensus decoder (\secref{mea}) are referenced, never rewritten.
+%
+%  DEFERRED RECONCILIATION, recorded so it is not lost: while the decoder
+%  specified here is OPT-IN, this appendix and the main body do not conflict --
+%  \secref{warmstart} still describes what a default run does.  They do conflict
+%  the moment the default changes, and the project rule is that the LaTeX is
+%  authoritative when code and spec disagree.  The main-body reconciliation of
+%  \secref{warmstart} must therefore be bundled into the default-flip increment
+%  as an ordinary proposal-and-approval step.
+%
+%  Design record: doc/plans/decoding-warm-start-and-consensus.md.
+%  Reference implementation (Python, external): tkf-mixdom
+%  python/tkfmixdom/jax/tree/fsa_anneal.py -- consistency_transform,
+%  progressive_mea_align, sequence_annealing.
+% =====================================================================
+
+% Local macros, in the phylodynamics.tex / substitution.tex style: defined here so
+% that main.tex needs no edit beyond the \input line.
+\newcommand\expacc{A}                      % expected accuracy of an alignment (\secref{decoding-objective})
+\newcommand\progressivemea{{\tt ProgressiveMEA}}  % the progressive decoder (\algoref{progressivemea})
+
+\section{Decoding: one alignment from residue-pair posteriors}
+\seclabel{decoding}
+
+Two places in this system face the same problem: given posterior probabilities that individual
+residues are homologous, emit a single multiple alignment.  The warm start of \secref{warmstart}
+faces it {\em before} the chain runs, with posteriors obtained from pairwise Forward--Backward under
+the model (\secref{warmstart-fb}); the consensus readout of \secref{mea} faces it {\em after} the
+chain runs, with evidence obtained from the posterior sample itself.  The main body solves them by
+unrelated means --- greedy sequence annealing (\algoref{sequenceannealing}) in the first case, a
+column-DAG longest-weighted-path decode in the second.
+
+This appendix specifies a single decoder usable at both sites, following the consistency-plus-
+progressive-alignment design of ProbCons \cite{DoEtAl2005} and MUSCLE \cite{Edgar2004,Edgar2022}:
+a {\em consistency transformation} of the pairwise posteriors (\secref{decoding-consistency}), a
+{\em progressive maximum-expected-accuracy} merge over a guide tree (\secref{decoding-progressive}),
+and {\em iterative refinement} by random bipartition (\secref{decoding-refine}).  Two properties
+make it worth stating as spec rather than as implementation detail.  First, the objective is
+explicit and computable independently of the dynamic program that optimises it
+(\secref{decoding-objective}), so the decoder is checkable without reference to a second
+implementation.  Second, refinement's monotonicity is a {\em theorem with hypotheses}
+(\secref{decoding-refine}) --- and those hypotheses are exactly the things an optimising
+implementation is tempted to break.
+
+Decoding is {\em initialisation and readout}, not inference: nothing here enters the target
+$\prob{\history \mid \seq}$ or the Metropolis--Hastings ratio of the main body.  A better decoder
+changes where the chain starts and how its output is summarised; it cannot change what the chain
+samples.
+
+\subsection{The shared objective: expected accuracy}
+\seclabel{decoding-objective}
+
+Let ${\matchpost}^{(p,q)}_{ij}$ denote the posterior probability that residue $i$ of sequence $p$ and
+residue $j$ of sequence $q$ are homologous --- for the warm start, the pair-HMM match posterior of
+\secref{warmstart-fb}; for the consensus readout, an empirical frequency over the posterior sample.
+Posteriors are symmetric in the sense ${\matchpost}^{(q,p)} = ({\matchpost}^{(p,q)})^{\!\top}$, and
+are {\em not} row- or column-normalised: the deficit $\oneminus{\sum_j {\matchpost}^{(p,q)}_{ij}}$
+is precisely the probability that residue $i$ of $p$ is unaligned in $q$, i.e.\ the gap mass.
+
+The {\em expected accuracy} of an alignment $\msa$ is the total posterior mass it realises,
+\begin{equation}
+\expacc(\msa) \ = \sum_{p < q} \ \sum_{\substack{(i,j)\ :\ (p,i)\ \text{and}\ (q,j)\\ \text{share a column of}\ \msa}} {\matchpost}^{(p,q)}_{ij},
+\eqnlabel{decodingobjective}
+\end{equation}
+a sum over {\em aligned} residue pairs only.  Gaps contribute nothing: they are neither rewarded nor
+penalised.  This is the sum-of-pairs expected-accuracy objective of \cite{DoEtAl2005}, and the
+gap-free variant that \cite{Edgar2022} denotes PPP-pa.
+
+Relation to the main body's annealing objective.  \secref{warmstart-amap} maximises
+$\expacc(\msa) - g \cdot (\text{gap-column count})$ for a configurable gap weight $g > 0$,
+following AMAP \cite{SchwartzPachter2007} and FSA \cite{BradleyEtAl2009}.  So annealing optimises a
+{\em different} functional, and \eqnref{decodingobjective} is its $g = 0$ specialisation; the two
+decoders are therefore not expected to agree in general, and a comparison between them is a
+comparison of objectives as much as of search strategies.  This matters for
+\secref{decoding-refine}: the gap term is one of the hypotheses whose removal breaks monotonicity.
+
+\subsection{Consistency transformation}
+\seclabel{decoding-consistency}
+
+A pairwise posterior for $(p,q)$ ignores evidence routed through a third sequence $z$: if $i$ aligns
+confidently to a residue of $z$ which in turn aligns confidently to $j$, then $i$ and $j$ are
+supported even when ${\matchpost}^{(p,q)}_{ij}$ is small.  The consistency transformation of
+\cite{DoEtAl2005} propagates that evidence by one matrix product per witness,
+\begin{equation}
+{\matchpost}'^{(p,q)} \ = \ \frac{1}{\nseqs}\left( 2\,{\matchpost}^{(p,q)} \ + \sum_{z \ne p,q} {\matchpost}^{(p,z)}\,{\matchpost}^{(z,q)} \right).
+\eqnlabel{decodingconsistency}
+\end{equation}
+
+Three features of \eqnref{decodingconsistency} are deliberate and easy to get wrong.
+
+{\em The direct term carries weight two, and that is what makes $1/\nseqs$ an average.}  The sum in
+\cite{DoEtAl2005} runs over {\em all} $z$ including $z = p$ and $z = q$, with the self-posterior
+taken to be the identity; those two terms contribute ${\matchpost}^{(p,q)}$ each.  The accumulator
+therefore holds exactly $2 + (\nseqs - 2) = \nseqs$ terms, and dividing by $\nseqs$ is a proper
+average requiring no renormalisation.  Writing the direct term once --- an easy slip --- halves the
+weight of direct evidence relative to \cite{DoEtAl2005} and \cite{Edgar2022}.
+
+{\em Sub-stochasticity is preserved, not repaired.}  ${\matchpost}'$ is not renormalised, so its row
+deficits remain interpretable as gap mass, which is what lets the same posteriors feed both this
+decoder and the gap-weighted objective of \secref{warmstart-amap}.
+
+{\em The witness set and the divisor must agree.}  If the transformation is applied over a sparse set
+of pairs (as \secref{warmstart-distance} permits for the distance stage), a witness $z$ for which
+either ${\matchpost}^{(p,z)}$ or ${\matchpost}^{(z,q)}$ is absent contributes nothing, and the sum
+has fewer than $\nseqs$ terms.  Dividing by $\nseqs$ regardless shrinks every posterior toward zero
+in proportion to the number of missing witnesses.  The divisor shall be the actual number of terms
+accumulated, or the transformation shall be applied only over a complete pair set; the two are
+equivalent when all pairs are present.
+
+The transformation may be iterated, each round consuming the previous round's output.  It is
+deterministic but {\em not} idempotent: round two is not round one.  Zero rounds is the identity.
+Two rounds is the value matched to \cite{DoEtAl2005} and \cite{Edgar2022}.
+
+\subsection{Progressive maximum-expected-accuracy alignment}
+\seclabel{decoding-progressive}
+
+Given posteriors (transformed or not), $\progressivemea$ builds an alignment by merging groups of
+sequences along a guide tree, maximising \eqnref{decodingobjective} exactly at each merge.
+
+{\em Pairwise and profile-profile scores.}  For two disjoint groups $A$ and $B$ whose current
+alignments assign residues to columns, let $c_A(p,i)$ be the column of residue $i$ of $p \in A$.
+The score of pairing column $a$ of $A$ with column $b$ of $B$ is the cross-group posterior mass it
+realises,
+\begin{equation}
+S_{ab} \ = \sum_{p \in A} \ \sum_{q \in B} \ \sum_{\substack{(i,j)\ :\ c_A(p,i) = a,\\ c_B(q,j) = b}} {\matchpost}^{(p,q)}_{ij}.
+\eqnlabel{decodingprofilescore}
+\end{equation}
+This is a {\em sum} over pairs, not an average: larger groups contribute more mass, matching
+\eqnref{decodingobjective}.  Within-group pairs do not appear --- a merge cannot alter them.
+
+{\em The merge dynamic program.}  Columns of $A$ and $B$ are each totally ordered, so an alignment of
+the two profiles is a monotone path through the $|A|$-by-$|B|$ column grid.  With $M_{00} = 0$,
+\begin{equation}
+M_{ab} \ = \ \max\big( M_{a-1,b-1} + S_{ab},\ \ M_{a-1,b},\ \ M_{a,b-1} \big),
+\eqnlabel{decodingmeadp}
+\end{equation}
+and $M_{|A||B|}$ is the optimal cross-group contribution.  Skipping a column in either profile is
+free, consistent with \eqnref{decodingobjective}; there is no gap-open or gap-extend term, so no
+affine machinery is needed.  Traceback resolves ties in the order diagonal, then skip-row, then
+skip-column, which fixes a unique output among co-optimal alignments.  Merged columns number
+$|A| + |B| - (\text{number of paired columns})$ regardless of how unpaired columns are interleaved,
+so the interleaving convention affects the gap pattern but neither the score nor the width.
+
+{\em The guide tree.}  Guide distances are derived from the same objective rather than from
+substitution divergence: for each pair, run \eqnref{decodingmeadp} on the raw pairwise posterior and
+normalise,
+\begin{equation}
+d_{pq} \ = \ 1 \ - \ \frac{\expacc_{pq}}{\max(1, \min(\len_p, \len_q))},
+\eqnlabel{decodingguidedist}
+\end{equation}
+so $d_{pq}$ is one minus the expected fraction of the shorter sequence that is confidently aligned.
+Absent pairs take the maximal distance $1$.  The guide tree is built by average linkage (UPGMA,
+\cite{SokalMichener1958}) with the size-weighted update
+$d_{(AB)k} = (|A| d_{Ak} + |B| d_{Bk}) / (|A| + |B|)$.  The guide tree is a device for ordering
+merges only: it is discarded, and the tree handed to the kernel is built separately
+(\secref{warmstart-distance}).
+
+\begin{algorithm}
+\caption{$\progressivemea(\{{\matchpost}^{(p,q)}\}, \len_1, \ldots, \len_\nseqs, n_c, n_r)$}
+\alglabel{progressivemea}
+\index{\progressivemea}
+\algrequire{Pair posteriors ${\matchpost}^{(p,q)}$; leaf lengths $\len_p$; consistency rounds $n_c \ge 0$; refinement rounds $n_r \ge 0$}
+\algensure{Column-assignment map $C : (p,k) \mapsto c$ and total column count $N_{\text{cols}}$, in the same form as \algoref{sequenceannealing}}
+\begin{algorithmic}[1]
+\If{$n_c > 0$}
+  \State ${\matchpost} \gets$ \eqnref{decodingconsistency} applied $n_c$ times \Comment{\secref{decoding-consistency}}
+\EndIf
+\State $C(p,k) \gets$ a fresh column for each $(p,k)$ \Comment{each residue alone; groups are singletons}
+\If{$\nseqs = 1$}
+  \State \Return $(C, \len_1)$
+\EndIf
+\State Compute $d_{pq}$ by \eqnref{decodingguidedist} for every pair; build the UPGMA merge order
+\For{each group pair $(A,B)$ in merge order}
+  \State Form $S$ by \eqnref{decodingprofilescore}; solve \eqnref{decodingmeadp}; traceback to a column pairing
+  \State Rewrite $C$ for every $p \in A \cup B$, preserving within-group columns
+\EndFor
+\For{$t = 1$ to $n_r$}
+  \State Draw a bipartition $(A,B)$ of the sequence set uniformly at random, rejecting the degenerate split
+  \State Re-merge $A$ and $B$ by \eqnref{decodingprofilescore}--\eqnref{decodingmeadp}
+  \State Verify $\expacc$ has not decreased; reject the round otherwise \Comment{\secref{decoding-refine}}
+\EndFor
+\State \Return $(C, N_{\text{cols}})$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Iterative refinement, and the hypotheses of its monotonicity}
+\seclabel{decoding-refine}
+
+Progressive alignment is greedy: an early merge is never revisited, so a mistake made when little
+evidence was available survives to the end.  Refinement revisits merges by splitting the sequence set
+into two groups at random and re-merging them with the same dynamic program.  Unlike a
+leave-one-out polish, a bipartition can repair an error in any internal merge.
+
+\emph{Proposition (refinement is non-decreasing).}  Let $\msa$ be an alignment, let $(A,B)$ partition
+its sequences, and let $\msa'$ be obtained by re-merging the induced profiles under
+\eqnref{decodingmeadp}.  If (i) within-group columns are preserved, (ii) the dynamic program is
+solved over the full column grid, (iii) column skips are unpenalised, and (iv) the objective scored
+is the objective maximised, then $\expacc(\msa') \ge \expacc(\msa)$.
+
+\emph{Proof.}  Decompose $\expacc(\msa)$ into a within-group part and a cross-group part; by (i) the
+within-group part is identical in $\msa$ and $\msa'$.  Restrict $\msa$ to the columns containing
+residues of both groups: because the column orders of $A$ and $B$ are inherited from $\msa$, the
+induced pairing of $A$-columns with $B$-columns is strictly increasing in both coordinates, hence a
+feasible monotone path for \eqnref{decodingmeadp}, and by (iii) its value is exactly the cross-group
+part of $\expacc(\msa)$.  By (ii) the dynamic program's optimum is at least the value of any
+feasible path, and by (iv) that optimum is measured in the same units as $\expacc$.  Hence the
+cross-group part cannot decrease, and neither can the total.  $\square$
+
+The proposition is stated with its hypotheses because each is a plausible optimisation, and dropping
+any one of them makes the conclusion false:
+
+\begin{itemize}
+\item Introducing a gap penalty violates (iii): the incumbent path remains feasible but its value is
+  no longer the incumbent's cross-group score, so the comparison the proof makes does not hold.
+  Note that the annealing objective of \secref{warmstart-amap} carries exactly such a term, so
+  refinement is {\em not} transferable to it unchanged.
+\item Banding or windowing the dynamic program violates (ii): the incumbent path may lie outside the
+  band, in which case the restricted optimum can fall below it.  This is the most likely deviation
+  in practice, since the unrestricted grid is quadratic in profile width and the envelope machinery
+  of the main body exists precisely to avoid such costs.
+\item Allowing within-group columns to split violates (i), and the within-group contribution may then
+  fall.
+\item Scoring with transformed posteriors while building with raw ones (or vice versa) violates (iv).
+\end{itemize}
+
+Because monotonicity is contingent, an implementation shall {\em verify} it rather than rely on it:
+each refinement round shall evaluate \eqnref{decodingobjective} on the result and reject a decrease.
+The check is cheap relative to the dynamic program it guards, and it converts a fragile invariant
+into an enforced one.  Where all four hypotheses provably hold the check is redundant --- but a
+redundant assertion is the cost of noticing when a hypothesis is later broken.
+
+\subsection{Duplicate collapse and restoration}
+\seclabel{decoding-dedup}
+
+Identical input sequences contribute identical rows to every posterior, so decoding them separately
+is wasted work; collapsing $\nseqs$ sequences to $m$ distinct ones reduces the pair count from
+$O(\nseqs^2)$ to $O(m^2)$, and the posteriors are the dominant cost.  Following \cite{Edgar2022},
+decoding may therefore operate on distinct sequences only.  Restoration is immediate in the
+column-assignment representation: a collapsed duplicate adopts its representative's assignment
+verbatim, requiring no dynamic program and no rescoring.
+
+Two conditions govern the transform.
+
+{\em The collapse shall be invisible downstream.}  The alignment handed to the kernel shall contain
+exactly the input sequence set.  This is not merely a convenience: multiplicity is {\em data}.  A
+coalescent tree prior (\secref{coalescent} and the priors of \secref{bdpriors} onward) is a density
+over a genealogy with one tip per observation, and a set of identical sequences is evidence of recent
+common ancestry; collapsing them silently would remove the corresponding near-zero-length
+coalescent intervals and bias the effective population size.  Implementations shall assert set
+equality between input and restored taxon sets rather than assume it.
+
+{\em Restored duplicates shall receive a positive branch length.}  Identical sequences carry no
+substitution or indel evidence of divergence, so a distance-based tree construction places them at
+zero separation; a zero-length branch is outside the support of the per-branch densities of the main
+body.  Restored duplicates shall be attached with branch lengths at or above the positive floor
+already required by \secref{warmstart-distance}.
+
+Finally, note that \eqnref{decodingobjective} evaluated on collapsed sequences is {\em not} the
+objective on the full set: each distinct pair is counted once rather than once per pair of
+duplicates.  For a warm start this is immaterial --- the decoder's output is a starting point, not an
+estimate --- but an implementation that intends the collapsed objective to agree with the full one
+shall carry multiplicities as weights in \eqnref{decodingprofilescore}.
+
+\subsection{The two call sites, and the agreement claim}
+\seclabel{decoding-agreement}
+
+The decoder is specified once and used twice.
+
+{\em Warm start.}  Posteriors come from pairwise Forward--Backward at per-pair maximum-likelihood
+divergence times (\secref{warmstart-fb}, \secref{warmstart-nr}), sparsified by a minimum-posterior
+threshold.  \algoref{progressivemea} then replaces \algoref{sequenceannealing} as stage (A) of
+\secref{warmstart}, returning the same column-assignment form, so stages (B)--(D) are unaffected.
+
+{\em Consensus readout.}  Posteriors are instead summarised from the sample
+$\msa_1, \ldots, \msa_K$ by counting, for each residue pair, the fraction of sampled alignments in
+which it is aligned.  \algoref{progressivemea} then offers an alternative to the column-DAG decode of
+\secref{mea}.  The two differ in what they are allowed to emit: the column-DAG decode selects among
+columns the chain actually visited, whereas progressive decoding may construct a column no sampled
+alignment contained.  Which is preferable is an empirical question --- the first cannot invent an
+unsupported column, the second is not limited to the sampled column set --- and this appendix does
+not settle it.  \secref{mea} remains the specified consensus decoder.
+
+{\em The agreement claim.}  Because both sites optimise \eqnref{decodingobjective}, they should
+agree where the evidence is unambiguous.  Make this precise as a testable claim rather than an
+assertion: if every posterior is within $\epsilon$ of $0$ or $1$ and the implied homology relation is
+transitive, then for sufficiently small $\epsilon$ both decoders return that relation's alignment, and
+so return the same alignment.  Such inputs are the ``easy'' cases; divergence between the two
+decoders on easy inputs indicates an implementation fault in one of them, and is a cheap diagnostic
+that requires no reference alignment.
+
+\subsection{Scope}
+\seclabel{decoding-scope}
+
+This appendix specifies an {\em opt-in} decoder.  The warm-start default remains as
+\secref{warmstart} describes it, and \secref{mea} remains the consensus decoder; adopting
+\algoref{progressivemea} as either default is a separate change which --- per the note at the head of
+this file --- carries a main-body reconciliation with it.
+
+Deliberately out of scope here, and recorded so the omissions are visible: the choice of posterior
+model (the pair HMM of \secref{warmstart-fb} is one option; a domain-mixture pair HMM is another);
+any banded or sparse formulation of \eqnref{decodingmeadp}, which \secref{decoding-refine} shows is
+not free; and the construction of the tree handed to the kernel, which remains that of
+\secref{warmstart-distance} and is a separate target for improvement.
