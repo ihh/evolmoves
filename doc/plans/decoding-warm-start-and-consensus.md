@@ -441,13 +441,31 @@ by the substitution likelihood. Its metric is RF distance to RAxML on a benchmar
    Waiver, approved.** See §5, including the W8-bundled main-body reconciliation.
 2. ~~Should an improved aligner be reachable from `mcmc`?~~ — **ANSWERED 2026-11-09: yes, `mcmc`
    should warm-start; the present refusal is a gap.** See §1.1 and W6a.
-3. **`taus`** (§4.7): should the new decoder report per-pair τ? It has them. (Decides whether
-   `ts/__tests__/fsa-pipeline.test.ts:120`'s `expect(result.taus).toBeUndefined()` survives a
-   default flip.)
-4. **Dedup multiplicity weighting** (§4.3): carry multiplicities as objective weights, or accept
-   unweighted collapse for a warm start?
-5. **Consensus-side experiment** (§0): is replacing the column-DAG beam search with
-   summarise-to-pairwise + progressive MEA something to try once the decoder exists?
+3. ~~`taus`~~ — **ANSWERED 2026-11-09: expose them; postpone trying to consume them.** So the
+   decoder populates `result.taus` with the per-pair τ\* the posterior protocol already computes,
+   and **nothing downstream reads them yet** — in particular step B keeps estimating pairwise
+   distances from the MSA, and the question of whether it should instead take the
+   alignment-marginalised τ\* is explicitly left for later. Two consequences to carry:
+   `ts/__tests__/fsa-pipeline.test.ts:120`'s `expect(result.taus).toBeUndefined()` will need
+   re-baselining **at the default flip (W8)**, not before, since it asserts about the *default*
+   aligner; and τ\* must be exposed in a form a future step-B consumer can use without a rework
+   (a full pairwise matrix, not just the pairs the decoder happened to need).
+4. ~~Dedup multiplicity weighting~~ — **ANSWERED 2026-11-09: weighted.** ★ **This is now spec, and
+   making it mandatory exposed a second site that the question did not mention.** Weighting only
+   the profile-profile score is *not enough*: the UPGMA cluster weights must use summed
+   multiplicity too, or the collapsed run gets a different guide tree from the uncollapsed one and
+   hence a different answer — defeating the point of the weights. Both are now required by
+   `\secref{decoding-progressive}` (\eqnref-style: the weighted `decodingprofilescore` and the new
+   `decodingupgma`), with the $m_p = 1$ reduction stated explicitly. The appendix also proves what
+   the weights buy: the collapse is **argmax-preserving**, because the within-duplicate-group
+   contribution is an additive constant under the restoration rule (identical sequences always land
+   in the same columns). ⚠ Note the consequence: collapsed and uncollapsed *scores* differ by that
+   constant even though their maximisers agree, so any reported expected-accuracy number must say
+   which objective it refers to.
+5. ~~Consensus-side experiment~~ — **ANSWERED 2026-11-09: low priority, roadmap.** Recorded under
+   `doc/plans/roadmap.md` §3.8 as a blocked-on-the-decoder item, with the three-way trade it has to
+   measure (objective value vs conservatism vs the joint-structure information lost by summarising
+   to pairwise marginals) and an explicit note that the deciding measurement is not yet specified.
 6. **Does W6a also imply `mcmc --newick`?** `mcmc` has no `--newick` flag either (only `#=GF NH` or
    BioNJ), which looks like a second instance of the same `init`-vs-`mcmc` capability gap Ian
    identified. Worth confirming it is in scope for the same principle.

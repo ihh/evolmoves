@@ -708,6 +708,19 @@ headline paper figure) · *(L, multi-day)* · AWS escape hatch needs g5/g6 entri
 CLI subcommand; F4.5 Snakemake multi-tool benchmark suite; F6b end-user tutorials /
 getting-started guide · *(S–M each)*.
 
+**LOW PRIORITY — consensus-decoder comparison** (Ian, 2026-11-09: "may merit a downstream
+experiment but it's far from an immediate priority"). Once the progressive-MEA decoder of
+`\secref{decoding}` exists (plan: `doc/plans/decoding-warm-start-and-consensus.md`), compare the
+two ways of producing a consensus alignment from a posterior sample: the current column-DAG
+beam search of `\secref{mea}`, which can only emit columns some sample actually contained, versus
+summarising the trace down to pairwise residue posteriors and running progressive MEA +
+refinement, which can construct a column no sample contained. The unrestricted search attains a
+strictly better value of the stated expected-accuracy objective; the restricted one cannot invent
+homology the posterior never visited; and summarising to pairwise marginals discards the joint
+column structure the DAG retains — so the three-way trade (objective value, conservatism,
+information loss) is what the experiment has to measure, and the deciding measurement is not yet
+specified · *(S once the decoder exists; blocked on it)*.
+
 ---
 
 ## 4. Living-doc note

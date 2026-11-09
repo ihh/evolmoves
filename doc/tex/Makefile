@@ -26,6 +26,16 @@ tkfdp-reversibility-note.pdf: tkfdp-reversibility-note.tex
 	pdflatex $<
 	pdflatex $<
 
+# The quarantined appendices are \input'ed by main.tex, so they are sources of
+# main.pdf -- but the pattern rule below lists only %.tex and refs.bib, so WITHOUT
+# this line an appendix-only edit does NOT rebuild main.pdf and the PDF silently
+# goes stale (a `make` that prints nothing and exits 0 while the edit is absent
+# from the output -- the same shape as a stale compiled artifact).  DERIVED from
+# main.tex's \input lines rather than hand-listed, so a new appendix cannot be
+# forgotten here.  Prerequisites only: the pattern rule still supplies the recipe.
+MAIN_INPUTS := $(shell sed -n 's/^\\input{\([a-z0-9-]*\)}.*/\1.tex/p' main.tex)
+main.pdf: $(MAIN_INPUTS)
+
 %.pdf: %.tex refs.bib
 	pdflatex $<
 	biber $*

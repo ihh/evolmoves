@@ -30,6 +30,7 @@
 % that main.tex needs no edit beyond the \input line.
 \newcommand\expacc{A}                      % expected accuracy of an alignment (\secref{decoding-objective})
 \newcommand\progressivemea{{\tt ProgressiveMEA}}  % the progressive decoder (\algoref{progressivemea})
+\newcommand\weight[1]{W_{#1}}              % cluster weight = summed multiplicity (\secref{decoding-dedup})
 
 \section{Decoding: one alignment from residue-pair posteriors}
 \seclabel{decoding}
@@ -130,15 +131,18 @@ Given posteriors (transformed or not), $\progressivemea$ builds an alignment by 
 sequences along a guide tree, maximising \eqnref{decodingobjective} exactly at each merge.
 
 {\em Pairwise and profile-profile scores.}  For two disjoint groups $A$ and $B$ whose current
-alignments assign residues to columns, let $c_A(p,i)$ be the column of residue $i$ of $p \in A$.
-The score of pairing column $a$ of $A$ with column $b$ of $B$ is the cross-group posterior mass it
-realises,
+alignments assign residues to columns, let $c_A(p,i)$ be the column of residue $i$ of $p \in A$, and
+let $m_p \ge 1$ be the {\em multiplicity} of $p$ --- the number of input sequences it represents,
+which is $1$ unless duplicates have been collapsed (\secref{decoding-dedup}).  The score of pairing
+column $a$ of $A$ with column $b$ of $B$ is the cross-group posterior mass it realises,
 \begin{equation}
-S_{ab} \ = \sum_{p \in A} \ \sum_{q \in B} \ \sum_{\substack{(i,j)\ :\ c_A(p,i) = a,\\ c_B(q,j) = b}} {\matchpost}^{(p,q)}_{ij}.
+S_{ab} \ = \sum_{p \in A} \ \sum_{q \in B} m_p\, m_q \sum_{\substack{(i,j)\ :\ c_A(p,i) = a,\\ c_B(q,j) = b}} {\matchpost}^{(p,q)}_{ij}.
 \eqnlabel{decodingprofilescore}
 \end{equation}
 This is a {\em sum} over pairs, not an average: larger groups contribute more mass, matching
-\eqnref{decodingobjective}.  Within-group pairs do not appear --- a merge cannot alter them.
+\eqnref{decodingobjective}.  Within-group pairs do not appear --- a merge cannot alter them.  With
+all $m_p = 1$ the weights vanish from \eqnref{decodingprofilescore} and it reduces to the plain
+cross-group sum.
 
 {\em The merge dynamic program.}  Columns of $A$ and $B$ are each totally ordered, so an alignment of
 the two profiles is a monotone path through the $|A|$-by-$|B|$ column grid.  With $M_{00} = 0$,
@@ -163,9 +167,18 @@ d_{pq} \ = \ 1 \ - \ \frac{\expacc_{pq}}{\max(1, \min(\len_p, \len_q))},
 so $d_{pq}$ is one minus the expected fraction of the shorter sequence that is confidently aligned.
 Absent pairs take the maximal distance $1$.  The guide tree is built by average linkage (UPGMA,
 \cite{SokalMichener1958}) with the size-weighted update
-$d_{(AB)k} = (|A| d_{Ak} + |B| d_{Bk}) / (|A| + |B|)$.  The guide tree is a device for ordering
-merges only: it is discarded, and the tree handed to the kernel is built separately
-(\secref{warmstart-distance}).
+\begin{equation}
+d_{(AB)k} \ = \ \frac{\weight{A}\, d_{Ak} \ + \ \weight{B}\, d_{Bk}}{\weight{A} + \weight{B}},
+\qquad \weight{A} \ = \ \sum_{p \in A} m_p ,
+\eqnlabel{decodingupgma}
+\end{equation}
+where the cluster weight $\weight{A}$ counts {\em input} sequences, not group members.  The two uses
+of $m_p$ --- here and in \eqnref{decodingprofilescore} --- must agree: weighting the dynamic program
+but not the merge order would leave the collapsed run with a different guide tree from the
+uncollapsed one, and hence a different answer, which is precisely what the weights exist to prevent
+(\secref{decoding-dedup}).  With all $m_p = 1$, $\weight{A} = |A|$ and \eqnref{decodingupgma} is the
+textbook update.  The guide tree is a device for ordering merges only: it is discarded, and the tree
+handed to the kernel is built separately (\secref{warmstart-distance}).
 
 \begin{algorithm}
 \caption{$\progressivemea(\{{\matchpost}^{(p,q)}\}, \len_1, \ldots, \len_\nseqs, n_c, n_r)$}
@@ -267,11 +280,27 @@ zero separation; a zero-length branch is outside the support of the per-branch d
 body.  Restored duplicates shall be attached with branch lengths at or above the positive floor
 already required by \secref{warmstart-distance}.
 
-Finally, note that \eqnref{decodingobjective} evaluated on collapsed sequences is {\em not} the
-objective on the full set: each distinct pair is counted once rather than once per pair of
-duplicates.  For a warm start this is immaterial --- the decoder's output is a starting point, not an
-estimate --- but an implementation that intends the collapsed objective to agree with the full one
-shall carry multiplicities as weights in \eqnref{decodingprofilescore}.
+{\em The collapse shall be objective-preserving.}  Evaluated naively on collapsed sequences,
+\eqnref{decodingobjective} is {\em not} the objective on the full set: each distinct pair is counted
+once rather than once per pair of duplicates, so a representative standing for five identical inputs
+would contribute the mass of one.  The decoder therefore carries the multiplicity $m_p$ --- the
+number of input sequences a representative stands for --- as a weight, at both sites where group
+composition enters: the profile-profile score \eqnref{decodingprofilescore} and the guide-tree
+cluster weights \eqnref{decodingupgma}.  Weighting only the first would leave the collapsed run with
+a different merge order from the uncollapsed one.
+
+With those weights the collapse is {\em argmax-preserving}, not merely cheaper.  Write the full-set
+objective as its cross-representative part plus its within-representative part.  The cross part is
+exactly \eqnref{decodingprofilescore} summed over merges, by construction of $m_p$.  The within part
+sums, over each set of identical inputs, the posterior mass realised between its members --- and
+because restoration assigns every member of such a set the same columns, those members are aligned
+to each other residue-for-residue in every alignment the decoder can emit.  That contribution is
+therefore the same for all reachable alignments: an additive constant, which shifts $\expacc$ but
+cannot move its maximiser.  Hence decoding the collapsed set under the weighted objective and
+decoding the full set agree on which alignment is best, and the collapse is a pure saving.  (The
+constant is {\em not} zero --- identical sequences realise near-certain homology --- so collapsed and
+uncollapsed {\em scores} differ even though their argmaxes do not.  Report which objective a score
+refers to.)
 
 \subsection{The two call sites, and the agreement claim}
 \seclabel{decoding-agreement}
