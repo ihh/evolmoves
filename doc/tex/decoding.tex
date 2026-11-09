@@ -157,9 +157,13 @@ skip-column, which fixes a unique output among co-optimal alignments.  Merged co
 $|A| + |B| - (\text{number of paired columns})$ regardless of how unpaired columns are interleaved,
 so the interleaving convention affects the gap pattern but neither the score nor the width.
 
-{\em The guide tree.}  Guide distances are derived from the same objective rather than from
-substitution divergence: for each pair, run \eqnref{decodingmeadp} on the raw pairwise posterior and
-normalise,
+{\em The guide tree.}  The merge loop needs only a {\em rooted binary order} on the sequence set;
+the tree itself is discarded, since the tree handed to the kernel is built separately
+(\secref{warmstart-distance}).  The guide therefore affects mixing and alignment quality but not
+the validity of anything downstream, and two constructions are admissible.
+
+The first derives distances from the decoding objective itself: for each pair, run
+\eqnref{decodingmeadp} on the raw pairwise posterior and normalise,
 \begin{equation}
 d_{pq} \ = \ 1 \ - \ \frac{\expacc_{pq}}{\max(1, \min(\len_p, \len_q))},
 \eqnlabel{decodingguidedist}
@@ -177,8 +181,29 @@ of $m_p$ --- here and in \eqnref{decodingprofilescore} --- must agree: weighting
 but not the merge order would leave the collapsed run with a different guide tree from the
 uncollapsed one, and hence a different answer, which is precisely what the weights exist to prevent
 (\secref{decoding-dedup}).  With all $m_p = 1$, $\weight{A} = |A|$ and \eqnref{decodingupgma} is the
-textbook update.  The guide tree is a device for ordering merges only: it is discarded, and the tree
-handed to the kernel is built separately (\secref{warmstart-distance}).
+textbook update.
+
+Average linkage, rather than neighbour-joining, is the right clustering rule {\em for this
+distance}: $d_{pq}$ of \eqnref{decodingguidedist} is a bounded similarity on $[0,1]$, not an
+additive evolutionary distance, and the neighbour-joining criterion derives its optimality from
+additivity.  Average linkage assumes nothing beyond a dissimilarity.  This also matches
+\cite{DoEtAl2005,Edgar2022}, which is the relevant consideration when the aim is to reproduce their
+decoding.
+
+The second construction uses an {\em additive} distance and may therefore use neighbour-joining.
+The pair posteriors of \secref{warmstart-fb} are computed at a per-pair maximum-likelihood
+divergence time $\tau^*_{pq}$ (\secref{warmstart-nr}), which {\em is} an evolutionary distance, as
+are the alignment-conditioned distances of \secref{warmstart-distance}.  Either may be handed to the
+BioNJ construction of \secref{warmstart-bionj} and the resulting unrooted tree rooted to give the
+merge order.  Under this construction \algoref{progressivemea} differs from a profile
+neighbour-joining progressive alignment only in its merge operator --- the expected-accuracy optimum
+of \eqnref{decodingmeadp} in place of a profile Viterbi path --- so the two share their guide, their
+distance and their merge loop, and an implementation should share the code accordingly rather than
+duplicate it.
+
+Both guides are admissible and the choice is empirical.  An implementation shall make it explicit
+rather than implicit, and shall record which guide produced a reported alignment, since the two give
+different merge orders and hence different alignments from identical posteriors.
 
 \begin{algorithm}
 \caption{$\progressivemea(\{{\matchpost}^{(p,q)}\}, \len_1, \ldots, \len_\nseqs, n_c, n_r)$}

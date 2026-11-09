@@ -193,6 +193,51 @@ This is also why W6b's `init` cell cannot simply join
 `native-cli-init.test.ts`'s existing aligner loop: that suite's contract is native == TS
 byte-for-byte, and for this aligner one side does not exist.
 
+## 2b. ⛔ DO NOT REINVENT — what already exists, and what W3 actually is
+
+Added 2026-11-09 after Ian asked why the spec said UPGMA when the codebase has neighbour-joining.
+It was a fair hit: the first draft transcribed the Python reference's `_upgma_order` without
+checking what EvolMoves already has, and it under-stated how close one existing aligner already is
+to the thing being specified. Both are corrected in `\secref{decoding-progressive}`. The reuse
+targets, all read:
+
+| what | where | status |
+|---|---|---|
+| BioNJ on a bare square symmetric distance matrix | `ts/fsa/bionj.ts:40` `bionj({distances, taxonNames})` | **exactly the guide-step interface**; also ported, `rust/src/fsa/bionj.rs` |
+| pairwise ML divergence distances | `ts/fsa/distance.ts`, + per-pair `tauStar` from `pairPosteriors` | additive, so NJ-admissible |
+| **progressive alignment over an NJ guide, with profile-profile merges** | `ts/fsa/profile_nj.ts` | ★ **this is W3's architecture already** |
+
+★ **The sharpest point: `profile-nj` already is a progressive aligner with an NJ guide.** Its header:
+"online NJ over the t_ML distance matrix: each round picks the min-Q-criterion pair (i,j) … aligns
+the two by profile Viterbi, Felsenstein-peels their column CLVs to w's PSWM, merges their sub-MSAs,
+and re-estimates … the distance from w's PSWM to every remaining item." So **W3 is not a new
+aligner — it is `profile-nj` with the merge operator swapped**, profile MEA
+(\eqnref-style `decodingmeadp`) in place of profile Viterbi. Scope W3 that way: share the guide,
+the distance machinery and the merge loop; replace one operator. (`profile-nj`'s online
+re-estimation of distances to the merged profile is an extra it does that the reference does not —
+whether to keep that is a design choice, not something to drop silently.)
+
+**On UPGMA vs NJ, the part that is not just carelessness.** The reference's guide distance is
+`1 − EA/min(L)` — a bounded similarity on [0,1], *not* an additive evolutionary distance — and the
+NJ criterion derives its optimality from additivity. NJ on *that* distance is misapplied. So the
+real question is **which distance drives the guide**, and once put that way the EvolMoves-native
+answer is available: NJ (via the existing `bionj()`) on τ\* or on the step-B distances, which are
+additive, exactly as `profile-nj` already does with t_ML. The spec now presents **both** guides as
+admissible, with the additivity reasoning, and requires an implementation to make the choice
+explicit and record which guide produced a reported alignment — because the two give different
+merge orders and therefore different alignments from identical posteriors. The guide tree is
+discarded either way, so this is a mixing/quality knob, not a correctness one.
+
+★ **A PRE-EXISTING SPEC GAP found while checking this, and it is not mine to fix.** Neither
+`viterbi-sl` nor `profile-nj` is specced in `main.tex` **at all** — a grep for them over the whole
+document returns nothing, and the only warm-start MSA method with a section is annealing
+(`\secref{warmstart-amap}`). But `viterbi-sl` is the **shipped default** and beat FSA on the
+committed benchmark. So the spec currently documents a non-default method and omits the default and
+one further option. By the project's own rule — if code and LaTeX disagree, the LaTeX is right —
+that is a live discrepancy. It sits in the main body, so it needs a proposal; flagged for Ian
+rather than acted on, and it should probably be folded into the W8 main-body reconciliation that
+`\secref{decoding}`'s header already anticipates.
+
 ## 3. Increments
 
 **W1 — `consistency_transform`.** Port the ProbCons relaxation. Reference:
