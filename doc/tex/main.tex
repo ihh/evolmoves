@@ -390,6 +390,9 @@
 \newcommand\matchpost{P^{\mbox{\tiny match}}}
 \newcommand\matrixT{{\bf N}}
 \newcommand\matrixE{{\bf W}}
+\newcommand\pairviterbi{{\tt PairViterbi}}
+\newcommand\viterbisinglelinkage{{\tt ViterbiSingleLinkage}}
+\newcommand\profilenj{{\tt ProfileNJ}}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
@@ -5176,7 +5179,7 @@ stationary distribution must be the tree-prior $\times$ clock-prior.
 
 
 \appendix
-\section{Initial alignment and tree from unaligned sequences (FSA warm-start)}
+\section{Initial alignment and tree from unaligned sequences (warm start)}
 \seclabel{warmstart}
 \index{\initialalignmentpipeline}
 
@@ -5193,9 +5196,10 @@ a complete $\history$ ready for the kernel.
 The pipeline has four stages, each gated by what the user has
 already supplied:
 \begin{itemize}
-\item[(A)] Sequence-annealing MSA construction from per-pair
-  posterior match probabilities (\secref{warmstart-amap}; skipped if
-  the user supplies an MSA).
+\item[(A)] MSA construction from the pairwise model, by one of three
+  interchangeable decoders (\secref{warmstart-amap},
+  \secref{warmstart-viterbi-sl}, \secref{warmstart-profile-nj};
+  skipped entirely if the user supplies an MSA).
 \item[(B,C)] Pairwise evolutionary distance estimation from the MSA
   (\secref{warmstart-distance}), followed by BioNJ tree
   construction (\secref{warmstart-bionj}; both skipped if the user
@@ -5210,6 +5214,30 @@ per-pair match probabilities.  The sequence-annealing core
 the linear-space Forward-Backward DP (\secref{warmstart-meyer-miklos})
 is the central subroutine that makes the pair-posterior step
 affordable at scale.
+
+Stage (A) is where the three decoders differ, and only there.  All of
+them share the per-pair prefix of \secref{warmstart-fb} and
+\secref{warmstart-nr} --- a pair HMM at a maximum-likelihood divergence
+time $\tau^*$ --- and all of them hand a finished MSA to the common
+stages (B,C,D), which neither know nor care which decoder produced it.
+What varies is how the pairwise model is read out and how the pairs are
+assembled into a multiple alignment:
+\begin{itemize}
+\item $\sequenceannealing$ (\secref{warmstart-amap}) reads
+  \emph{posterior} match probabilities and assembles them by greedy
+  consistency annealing.  It is the only decoder that requires the
+  Forward-Backward pass, and hence the only one that uses
+  \secref{warmstart-meyer-miklos}.
+\item $\viterbisinglelinkage$ (\secref{warmstart-viterbi-sl}) reads a
+  single \emph{maximum-probability path} per pair and assembles by
+  single linkage.  It is the default.
+\item $\profilenj$ (\secref{warmstart-profile-nj}) generalises the
+  pairwise decode to profile-against-profile and assembles by online
+  neighbour-joining.
+\end{itemize}
+The three are not equivalent, and the ordering by initial likelihood is
+not the ordering by alignment quality; \secref{warmstart-decoderchoice}
+states what is and is not claimed for each.
 
 For input cardinalities $\nseqs$ above a threshold (default $\nseqs
 \ge 50$), the pipeline subsamples pairs via an Erd\H{o}s--R\'enyi
@@ -5643,6 +5671,202 @@ for $c \approx 4$) and run $\pairposteriors$ only on those.  This
 preserves the connectedness of the sum-of-pairs scoring with high
 probability, at $O(\nseqs \log \nseqs)$ rather than $\binom{\nseqs}{2}$
 total FB invocations.
+
+\subsection{Viterbi single-linkage progressive alignment}
+\seclabel{warmstart-viterbi-sl}
+\index{\viterbisinglelinkage}
+
+This is the default stage-(A) decoder.  It differs from
+$\sequenceannealing$ in both halves of the problem: it reads a single
+\emph{maximum-probability path} from each pair rather than a posterior
+match map, and it assembles the pairs by \emph{single linkage} rather
+than by consistency annealing.
+
+\subsubsection*{Pairwise decode}
+
+For a pair $(\seq_p, \seq_q)$ at its maximum-likelihood divergence time
+$\tau^*$ (\secref{warmstart-nr}), $\pairviterbi$ is the max-plus
+analogue of the Forward recursion of \secref{warmstart-fb}: identical
+transition probabilities $\chi(\tau^*)$ and emissions, with $\max$ in
+place of $\sum$ and an argmax traceback.  Writing $V_s(i, j)$ for the
+log-probability of the best path reaching state $s$ having consumed
+$i$ residues of $\seq_p$ and $j$ of $\seq_q$,
+\begin{align*}
+V_{\mat}(i, j) &= \log E_{\seq_p[i], \seq_q[j]}(\tau^*) + \max_s \left[ V_s(i-1, j-1) + \log \chi_{s\mat} \right] \\
+V_{\ins}(i, j) &= \log \eqm_{\seq_q[j]} + \max_s \left[ V_s(i, j-1) + \log \chi_{s\ins} \right] \\
+V_{\del}(i, j) &= \log \eqm_{\seq_p[i]} + \max_s \left[ V_s(i-1, j) + \log \chi_{s\del} \right]
+\end{align*}
+with $V_{\sta}(0,0) = 0$ and all other entries of row and column zero
+set to $-\infty$, terminating as $\max_s [V_s(\len_p, \len_q) + \log
+\chi_{s\fin}]$.  The traceback yields an ordered column list, so the
+relative order of adjacent $\ins$ and $\del$ runs is retained rather
+than being collapsed to a gap count.
+
+Because a Viterbi path is a single alignment and not a marginal, this
+decoder never forms $\matchpost$, and so never needs the
+Forward-Backward pass of \secref{warmstart-meyer-miklos}.  That is the
+main reason it is also the cheapest of the three.
+
+\subsubsection*{Assembly by single linkage}
+
+Each scored pair is weighted by its alignment log-odds against the
+independent-residue null, in which the two sequences are drawn
+independently from $\eqm$.  Writing $\ell^{(pq)}$ for the
+log-probability of the Viterbi path itself, that is
+$$
+\mbox{odds}(p, q) = \ell^{(pq)}
+  - \sum_{i=1}^{\len_p} \log \eqm_{\seq_p[i]}
+  - \sum_{j=1}^{\len_q} \log \eqm_{\seq_q[j]},
+$$
+which removes the dependence on sequence length and composition that
+would otherwise make the raw path probability incomparable between
+pairs of different sizes.  The multiple alignment is then grown as a
+maximum spanning tree under $\mbox{odds}$, by Prim's algorithm: seed
+with the highest-scoring pair, and repeatedly admit the sequence
+joined to the current alignment by the highest-odds remaining link,
+threading it in through that one pair's Viterbi alignment.  Any
+sequence with no scored link at all (possible under the subsampled
+pair graph of \secref{warmstart}) is appended as its own columns,
+gapped against everything else.
+
+Two structural consequences are worth stating, because they are what
+distinguish this decoder from $\profilenj$.  First, each admitted
+sequence is aligned to exactly \emph{one} sequence already in the
+alignment --- its nearest neighbour in log-odds --- and its
+relationship to every other member is whatever transitivity then
+implies.  There is no profile, and no step at which a column is
+re-examined in the light of sequences admitted later.  Second, the
+spanning tree supplies only a merge \emph{order}, not a guide tree:
+no branch length or ancestral sequence is inferred during assembly,
+and nothing from it survives into stages (B,C), which rebuild the
+tree from scratch.
+
+\begin{algorithm}
+\caption{$\viterbisinglelinkage(\seq_1, \ldots, \seq_\nseqs, \mathcal{E}, \params, \tau_0, n_{\text{NR}})$}
+\alglabel{viterbisinglelinkage}
+\index{\viterbisinglelinkage}
+\algrequire{Sequences $\seq_p$; selected pair set $\mathcal{E}$; model parameters $\params$; initial branch length $\tau_0$; Newton iterations $n_{\text{NR}}$}
+\algensure{Column-assignment map $C : (p, k) \mapsto c$ and column count $N_{\text{cols}}$}
+\begin{algorithmic}[1]
+\For{each pair $(p, q) \in \mathcal{E}$}
+  \State $\tau^* \gets \newtonontau(\seq_p, \seq_q, \params, \tau_0, n_{\text{NR}})$ \Comment{\secref{warmstart-nr}}
+  \State $(\phi^{(pq)}, \ell^{(pq)}) \gets \pairviterbi(\seq_p, \seq_q, \chi(\tau^*), E(\tau^*))$ \Comment{path and its log-probability}
+  \State $\mbox{odds}(p,q) \gets \ell^{(pq)} - \sum_i \log \eqm_{\seq_p[i]} - \sum_j \log \eqm_{\seq_q[j]}$
+\EndFor
+\State Sort $\mathcal{E}$ by descending $\mbox{odds}$
+\State $A \gets \emptyset$ \Comment{sequences admitted so far}
+\While{some pair in $\mathcal{E}$ joins a sequence outside $A$ to one inside (or $A = \emptyset$)}
+  \State Let $(p, q)$ be the first such pair in sorted order \Comment{Prim's: first cross-edge is the best}
+  \State Admit the outside endpoint, merging its residues into the columns of the inside endpoint per $\phi^{(pq)}$
+  \State $A \gets A \cup \{p, q\}$
+\EndWhile
+\For{each $p \notin A$}
+  \State Append $\len_p$ fresh columns holding only $\seq_p$
+\EndFor
+\State \Return $C$, $N_{\text{cols}}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Profile neighbour-joining progressive alignment}
+\seclabel{warmstart-profile-nj}
+\index{\profilenj}
+
+The third stage-(A) decoder replaces single linkage with online
+neighbour-joining, and the sequence-to-sequence decode with a
+profile-to-profile one, so that a merged group is thereafter
+represented by a probabilistic profile rather than by one of its
+members.
+
+Each sequence starts as a profile whose columns are one-hot
+conditional-likelihood vectors.  Given profiles represented by
+per-column log-CLVs $c^X$ and $c^Y$, the pair HMM of
+\secref{warmstart-fb} generalises by replacing the single-residue
+emissions with their CLV-weighted expectations,
+$$
+E_{\mat}(c^X, c^Y, \tau) = \sum_a \eqm_a e^{c^X_a} \sum_b [\exp(\submat \tau)]_{ab} \, e^{c^Y_b},
+\qquad
+E_{\ins}(c^Y) = \sum_b \eqm_b e^{c^Y_b},
+$$
+and symmetrically for $E_{\del}$.  For one-hot CLVs these collapse to
+the sequence forms $\eqm_a [\exp(\submat \tau)]_{ab}$ and $\eqm_b$
+exactly, so the profile machinery is a strict generalisation and the
+one-profile-per-sequence starting state reproduces
+\secref{warmstart-viterbi-sl}'s pairwise decode.
+
+The assembly loop is then standard neighbour-joining with an alignment
+step at each merge.  While more than one profile remains: compute the
+NJ $Q$-criterion over the current $\tau^*$ distance matrix, pick the
+minimising pair $(i, j)$, place the ancestor $w$ at the NJ branch
+lengths $\delta_{iw}, \delta_{jw}$, align the two profiles by profile
+Viterbi, Felsenstein-peel the two aligned child CLVs across those
+branches to obtain $w$'s PSWM (\secref{warmstart-fitch} is not
+involved; this is the ordinary pruning recursion of
+\secref{felsenstein}), merge the two sub-alignments accordingly, and
+re-estimate $\tau^*$ from $w$'s PSWM to every remaining profile by
+re-running the pairwise prefix on profiles.  The surviving profile's
+accumulated sub-alignment is the MSA.
+
+Two points of scope.  Branch lengths are floored at $10^{-3}$ during
+this internal NJ, for the reason given in
+\secref{warmstart-decoderchoice}.  And the guide tree built here is
+\emph{discarded}: stages (B,C) recompute distances from the finished
+MSA and rebuild the tree with $\bionj$, so the online NJ topology
+influences the warm start only through the alignment it produced.
+Re-estimating all remaining distances after every merge is what makes
+this decoder the most expensive of the three.
+
+\subsection{Choice of decoder}
+\seclabel{warmstart-decoderchoice}
+
+The three decoders are not equivalent, and it is worth being explicit
+about what the choice does and does not affect.
+
+The warm start supplies an initial state, not an estimate.  The
+sampler's stationary distribution is a property of the target
+(\secref{likelihood}) and of the moves, and is therefore
+\emph{independent} of which decoder ran: no quantity derived from the
+warm start enters any acceptance ratio, and the alignment and tree it
+produces are both co-sampled from the first iteration onward.  What
+the choice affects is burn-in --- how far the chain must travel before
+it is sampling from the posterior --- and, through that, total time to
+a usable answer.
+
+Consequently the figure of merit for this stage is the initial target
+log-likelihood together with the wall time spent reaching it, rather
+than agreement with a reference alignment.  Those two orderings differ:
+the decoder that attains the highest initial likelihood is not
+necessarily the one that produces the most internally consistent
+alignment, since a high-likelihood MSA may be built from pairwise
+decisions that no single profile would have made.
+$\viterbisinglelinkage$ is the default because it is both the
+highest-scoring and the cheapest on the families tested;
+$\profilenj$ yields the most internally consistent alignment, at
+roughly three times the cost, by virtue of re-deriving every distance
+from profiles after each merge; $\sequenceannealing$ is the decoder
+whose inner loop has an accelerated implementation, and so remains
+preferable where the Forward-Backward pass can be offloaded.
+
+\subsubsection*{The zero-length-branch floor}
+
+One property of the pipeline is shared by all three decoders and is a
+precondition for the warm start being usable at all.  Neighbour-joining
+estimators, including $\bionj$ of \secref{warmstart-bionj} and the
+internal NJ of \secref{warmstart-profile-nj}, can return negative
+branch-length estimates for near-identical taxa, and clip them to
+exactly zero.  A zero-length branch assigns probability zero to any
+indel across it, so if the stage-(A) MSA implies even one such indel
+the initial target likelihood is $-\infty$ and the chain cannot start
+--- not because the history is structurally invalid, but because it
+lies on the boundary of the support.
+
+Warm-start branch lengths are therefore floored at $\varepsilon =
+10^{-3}$ substitutions per site before the history is handed to the
+sampler.  This is a property of the \emph{initialisation} only: the
+floor constrains no move, appears in no acceptance ratio, and the
+branch lengths it produces are resampled like any others, so it cannot
+bias the stationary distribution.  Which families are affected depends
+on the decoder only indirectly, through the distance matrix its
+alignment induces.
 
 \subsection{Distance matrix from the MSA}
 \seclabel{warmstart-distance}
