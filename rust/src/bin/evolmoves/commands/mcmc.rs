@@ -227,10 +227,26 @@ pub(crate) fn run(cmd: Cmd) {
         let getf = |k: &str| cw.and_then(|c| c.get(k)).and_then(|x| x.as_f64());
         file_cwa = getf("alignment"); file_cwt = getf("topology"); file_cwb = getf("branchLength"); file_cwp = getf("param");
     }
-    let class_weight_alignment: f64 = class_weight_alignment.or(file_cwa).unwrap_or(1.0);
-    let class_weight_topology: f64 = class_weight_topology.or(file_cwt).unwrap_or(3.0);
-    let class_weight_branch_length: f64 = class_weight_branch_length.or(file_cwb).unwrap_or(1.0);
-    let class_weight_param: f64 = class_weight_param.or(file_cwp).unwrap_or(1.0);
+    // ── #188: a NON-FINITE cross-class share falls back to 1, matching TS EXACTLY.
+    // `ts/run-analysis.ts`:1636-1638 builds `classWeights` through an explicit finiteness filter —
+    //   `if (typeof v === 'number' && Number.isFinite(v) && v !== 1) classWeights[cls] = v;`
+    // — and `classWeightOf` then reads `classWeights[cls] ?? 1`.  So in TS a NaN or ±∞ share is DROPPED
+    // and that class multiplies by 1; it does NOT poison the move-weight total and it does NOT refuse.
+    // ★ The reference is ASYMMETRIC here, which is easy to get wrong in both directions: TS REFUSES a
+    // non-finite MOVE weight (`mcmc-runner.ts`:4321, `!(totalWeight > 0)` catches NaN) but SILENTLY
+    // NORMALISES a non-finite CLASS share.  MEASURED on the TS CLI: `--weight-scale nan` exits 1 "(got
+    // NaN)", while `--class-weight-topology nan` exits 0 and runs a normal chain whose acceptance table
+    // shows the topology movers at a C of 1 (5 reattachMtm proposals in 20 iterations — the C=3 default
+    // would give ~9).  Note the consequence the `??` ordering produces: a non-finite
+    // `--class-weight-topology` drops to 1, NOT to the 3 default, because `cfg.classWeightTopology ??
+    // DEFAULT` sees NaN (not nullish) and the finiteness filter then discards it.  Reproduced below by
+    // applying the filter AFTER the `unwrap_or(3.0)`.
+    // Byte-neutral for every finite share (the common case) BY CONSTRUCTION: `is_finite()` ⇒ unchanged.
+    let finite_or_one = |c: f64| if c.is_finite() { c } else { 1.0 };
+    let class_weight_alignment: f64 = finite_or_one(class_weight_alignment.or(file_cwa).unwrap_or(1.0));
+    let class_weight_topology: f64 = finite_or_one(class_weight_topology.or(file_cwt).unwrap_or(3.0));
+    let class_weight_branch_length: f64 = finite_or_one(class_weight_branch_length.or(file_cwb).unwrap_or(1.0));
+    let class_weight_param: f64 = finite_or_one(class_weight_param.or(file_cwp).unwrap_or(1.0));
     // CO-5 S40 --summed-out-msa setup (TS run-analysis.ts:486-541): resolve the P_seq model code
     // (0 fixed-pairhmm / 1 tkf92-identity), validate the Service-A alignAux, and enforce the
     // owns-BOTH-factors single-ownership (mutually exclusive with the other indel-factor owners —
@@ -2247,6 +2263,60 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // engine's `OWNER_CAPS` assert as a raw exit-101 panic while TS zeroed the move and ran.
     let eff_slice_branch = c_bl
         * if time_tree || fixed_alignment || slice_branch_owner.is_some() { 0.0 } else { weight_slice_branch };
+    // ── #188 — the GRACEFUL CLI MIRROR of the engine's `total > 0.0` move-selection guard, for the half
+    // of TS's predicate the CLI can decide with CERTAINTY and without restating the term-operator pool.
+    //
+    // TS refuses a non-positive-or-NaN move-weight total in the runner (`mcmc-runner.ts`:4318-4323,
+    // `if (!(totalWeight > 0)) throw "...at least one move weight must be > 0 and none may be NaN"`).
+    // The native engine now asserts the same predicate at the one site that computes the normalizer
+    // (`engine/state.rs`, the `let total` binding) — that is the authoritative, drift-proof guard, since
+    // `total` is `builtins + Σ(term-op pool)` and only the engine holds the pool.  The CLI deliberately
+    // does NOT restate that sum: the ~87 term-op weights are wired at ~87 separate sites, and a
+    // hand-maintained second copy of the normalizer is precisely the drift class this project keeps
+    // killing (it would also go WRONG in the unsound direction — refusing a run the engine accepts).
+    //
+    // What the CLI CAN decide with certainty is NON-FINITENESS, because a single NaN addend poisons the
+    // whole sum no matter what the rest of the pool contains: if any effective BUILTIN weight or any
+    // C_class share is NaN then `total` is NaN, full stop.  That is worth mirroring here rather than
+    // leaving to the assert, because the NaN route is the one that does NOT currently fail loudly —
+    // MEASURED, `--weight-scale nan --sample-indel` exited 0 having spent 40/40 iterations on the
+    // fall-through term-op with zero builtins proposed (a NaN `sel` makes every prefix comparison false,
+    // and a non-empty pool let the fall-through `unwrap` succeed), where TS exits 1.
+    //
+    // ±∞ is deliberately NOT refused: TS's `!(totalWeight > 0)` is FALSE for `+∞`, so TS runs it, and
+    // refusing here would be a narrowing of the reference rather than a mirror of it.
+    //
+    // ⚠ SCOPE — the CLASS shares are deliberately NOT screened here, and that is a MEASURED decision,
+    // not an omission.  TS does not refuse a non-finite `--class-weight-*`; it DROPS it to 1 through an
+    // explicit `Number.isFinite` filter (`run-analysis.ts`:1637), measured on the TS CLI as exit 0 with
+    // a normal chain.  Refusing it would make the native stricter than the reference, so instead the
+    // four shares are normalised to 1 where they are bound (see the `finite_or_one` note up there) —
+    // after which they CANNOT be non-finite and there is nothing left for this screen to catch.
+    //
+    // A NaN on a term-op-only weight flag (e.g. `--weight-gtr-freq nan`) is NOT visible here and falls
+    // to the engine assert, which names the condition and the fix.
+    {
+        // The effective builtin weights, as fed to the engine (every one is `C_class · m_i`, so this
+        // also catches a NaN raw weight on any builtin flag).
+        let builtins = [
+            ("--weight-align", eff_align_subtree), ("--weight-branch", eff_align_branch),
+            ("--weight-node", eff_align_node), ("--weight-spra", eff_spra),
+            ("--weight-spr", eff_prune_graft), ("--weight-nnia", eff_nnia), ("--weight-nni", eff_nni),
+            ("--weight-scale", eff_tree_scale), ("--weight-slide", eff_branch_slide),
+            ("--weight-slice-branch", eff_slice_branch), ("--weight-slide-node", eff_slide_node),
+            ("--weight-slide-node-align", eff_slide_node_align),
+            ("--weight-spra-pendant-mtm", eff_reattach_mtm),
+            ("--weight-batch-reattach", eff_batch_reattach),
+            ("--weight-timevalid-slide-mtm", eff_tv_slide_mtm), ("--weight-timevalid-slide", eff_tv_slide),
+        ];
+        if let Some((flag, _)) = builtins.into_iter().find(|&(_, w)| w.is_nan()) {
+            die(format!(
+                "{flag} is NaN: total move weight must be a positive finite number and no move weight \
+                 may be NaN (a NaN weight poisons the move-selection normalizer, so no move can be \
+                 drawn).  Pass a finite value."
+            ));
+        }
+    }
     // T2.6 / B3: RASER (global ν/α) × EVERY topology mover (Mode-1 reattachMtm / pruneGraft / nni /
     // nniAlign / SPRA / slideNode / slideNodeAlign / batchReattach AND Mode-2 dated topology) is wired.
     // The realign proposal peels the base-A `scorer_table` — the DUAL of the m·A weight table — plus the

@@ -2662,6 +2662,38 @@ impl EngineState {
         // AFTER alignNode/before pruneGraft; sliceBranch/slideNode/slideNodeAlign AFTER branchSlide/before
         // reattachMtm).  Zero weights are exact-no-op adds ⇒ byte-identical to the pre-§X5 fold when off.
         let total = *w_align_subtree + *w_align_branch + *w_align_node + w_prune_graft_align + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + w_slice_branch + w_slide_node + w_slide_node_align + *w_reattach_mtm + w_batch_reattach + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
+        // ── #188.  TS guards this EXACT normalizer before the loop (`mcmc-runner.ts`:4318-4323,
+        // `if (!(totalWeight > 0)) throw`), and its own comment records WHY the predicate is `!(>0)` and
+        // not `<= 0`: "catches NaN (an explicit NaN weight) as well as ≤0, instead of the old `<= 0`
+        // which let NaN through to silently break move selection".  The engine had no such guard, and
+        // `sel = rng.random() * total` then fails in THREE measured ways, none of them a clean error:
+        //   * `total == 0` ⇒ `sel == 0` ⇒ EVERY `sel < acc_w` is false (the prefix sums are all 0) ⇒
+        //     fall-through to the term-op default on an EMPTY pool ⇒ a bare `Option::unwrap()` panic
+        //     (exit 101).  Reachable with no exotic flags: `--class-weight-{alignment,topology,
+        //     branch-length,param} 0` alone does it, as does zeroing the six nonzero-default builtins.
+        //   * `total` NaN (any NaN weight) ⇒ `sel` NaN ⇒ every `sel < acc_w` false AGAIN, but now
+        //     `term_axes` may be NON-empty, so the `unwrap` SUCCEEDS and the chain silently runs the
+        //     LAST pooled term-op every single iteration.  MEASURED: `--weight-scale nan --sample-indel`
+        //     exits 0 with 40/40 iterations on `termOperator` and zero builtins proposed, i.e. a
+        //     plausible output file from a sampler that is not the requested one.
+        //   * `total < 0` ⇒ `sel` NEGATIVE ⇒ the FIRST comparison `sel < acc_w` is true for any positive
+        //     prefix ⇒ alignSubtree is selected unconditionally.  MEASURED: `--weight-scale=-100` exits 0
+        //     with 40/40 on alignSubtree.
+        // So this is the authoritative guard, and it sits on the ONE site that computes `total` — it
+        // cannot drift from the pool the way a restated sum in the CLI or the runner would.  The native
+        // CLI mirrors the NaN half gracefully upstream (`commands/mcmc.rs`, the weight-finiteness
+        // screen); this also backstops direct-engine / wasm callers, which have no CLI in front of them.
+        // A legitimate chain whose BUILTIN mass is entirely zero stays legal: `total` includes the
+        // term-op pool, so a Mode-2 dated run (every Mode-1 builtin zeroed, the dated term-ops positive)
+        // is unaffected — the four `native-cli-parity` "dated chain" cells are exactly that shape.
+        assert!(
+            total > 0.0,
+            "engine selectMove: total move weight must be a positive finite number (got {total}); at \
+             least one move weight must be > 0 and none may be NaN.  The move-selection normalizer is \
+             the sum of the builtin weights and the term-operator pool; with no positive mass there is \
+             no move to draw.  Raise a --weight-* flag (or a --class-weight-* share, which multiplies \
+             every weight in its class), and pass no NaN weight."
+        );
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -2845,9 +2877,17 @@ impl EngineState {
         // `selectMove`'s term-op pass EXACTLY: accumulate + first `sel < acc_w` wins, with a right-edge
         // rounding falling into the LAST pooled term-op (`termOps[termOps.length−1]`).  `acc_w` already holds
         // the builtin prefix sum (the builtin walk above accumulated it), so this continues the same fold.
-        // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero, so
-        // `term_axes` is non-empty).
-        let mut axis = term_axes.last().map(|&(a, _)| a).unwrap();
+        // Fall-through default = the last pooled term-op, reached by a right-edge rounding of `sel`
+        // against `total` — which requires term-op mass, hence a non-empty `term_axes`.
+        // #188: `.expect`, not `.unwrap`.  This WAS the bare-`Option::unwrap()` panic site, reached
+        // whenever `total` was zero/NaN and so NO prefix comparison above could ever be true.  The
+        // `assert!(total > 0.0)` at the `let total` binding now rejects that upstream, so an empty pool
+        // here means a NEW route to a non-positive/non-finite `sel` that the assert did not see — and a
+        // located message is the difference between naming it and re-deriving it from a line number.
+        let mut axis = term_axes.last().map(|&(a, _)| a)
+            .expect("engine selectMove: term-op fall-through reached with an EMPTY term_axes pool — \
+                     `sel` fell past every builtin prefix sum, which can only happen if `sel` is not a \
+                     finite value in [0, total) (see the total>0 assert at the `let total` binding)");
         for &(a, w) in &term_axes {
             acc_w += w;
             if sel < acc_w {
