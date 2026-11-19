@@ -28,6 +28,29 @@ use crate::numerics::detm::DetMath;
 use crate::numerics::math::Real;
 use nalgebra::{DMatrix, DVector};
 
+/// Smallest equilibrium frequency for which the symmetric-eigensolve route is numerically usable.
+///
+/// DERIVED, not chosen. `exp_at` recovers `P` from the symmetrised `P_sym` by
+/// `P_ij = (1/√π_i)·P_sym_ij·√π_j`, and `P_sym` is computed to fixed ABSOLUTE accuracy
+/// `ε ≈ 1e-16` however small its true value is.  The de-symmetrisation therefore amplifies that
+/// absolute noise by `1/√π_min`, giving an absolute error in `P` of about `ε/√π_min`.  Requiring
+/// that to stay below `1e-9` — far under probability scale — gives `√π_min > 1e-7`, i.e.
+/// `π_min > 1e-14`.
+///
+/// ⚠ The pre-existing guard at `ReversibleExp::new` was `if x > 0.0 { 1.0/x }`, which catches π
+/// EXACTLY zero and nothing else.  `π = 3.3e-61` is `> 0.0`, so `1/√π = 1.7e30` passed straight
+/// through: that is a guard against dividing by ZERO, not against dividing by something
+/// catastrophically SMALL.  Measured consequence (task #189): a `--sample-cat` chain whose sparse
+/// Dirichlet profile (α_Z ≈ 0.26) drifted one component to 3.3e-61 produced `exp(Q·t)` entries of
+/// 8.4e13 — not transition probabilities — which `log_exp_at`'s `max(v,0)` clamp and the
+/// Felsenstein `sum > 0.0` guard passed on as FINITE, yielding a positive log-likelihood (+4817)
+/// from a chain that exited 0 with empty stderr.  A single column of 10 taxa scored +173.59.
+///
+/// Every real model sits orders of magnitude above this floor (LG08's smallest π is ~0.01), so the
+/// fallback is unreachable for them and this is byte-neutral for every currently-working run — a
+/// claim that is MEASURED in the commit that introduces it, not assumed.
+pub const PI_COND_FLOOR: Real = 1e-14;
+
 /// One-time reversible eigendecomposition of a rate matrix `Q` (reversible
 /// w.r.t. equilibrium `π`), so `exp(Q·t)` at MANY branch lengths amortises the
 /// O(n³) factorisation instead of re-running Padé scaling-and-squaring per `t`.
@@ -41,6 +64,12 @@ pub struct ReversibleExp {
     u: DMatrix<Real>,      // eigenvectors of S (columns)
     lambda: DVector<Real>, // eigenvalues of S
     n: usize,
+    /// `Some(Q)` iff some `π_i < PI_COND_FLOOR`, i.e. the de-symmetrisation would amplify `P_sym`'s
+    /// absolute round-off past usability.  Then `exp_at` ignores the eigensolve and exponentiates
+    /// `Q·t` directly with the shared scaling-and-squaring Padé-13, whose interior is pure
+    /// `+,−,*,/` with no `1/√π` anywhere.  `None` (every sane model) ⇒ the eigensolve path is
+    /// taken unchanged ⇒ byte-identical.  See [`PI_COND_FLOOR`].
+    q_ill_conditioned: Option<DMatrix<Real>>,
 }
 
 impl ReversibleExp {
@@ -100,12 +129,38 @@ impl ReversibleExp {
             }
         }
         let se = s.symmetric_eigen();
-        Self { d_half, d_inv_half, u: se.eigenvectors, lambda: se.eigenvalues, n }
+        // Conditioning check on π (task #189).  The eigensolve is still BUILT — it is cheap relative
+        // to a chain and keeps this constructor infallible — but `exp_at` will bypass it when the
+        // de-symmetrisation cannot be trusted.  The predicate is on the MINIMUM π, because the
+        // amplification factor is `1/√π_min`.
+        let q_ill_conditioned = if pi.iter().any(|&p| p.is_finite() && p < PI_COND_FLOOR) {
+            Some(q.clone())
+        } else {
+            None
+        };
+        Self { d_half, d_inv_half, u: se.eigenvectors, lambda: se.eigenvalues, n, q_ill_conditioned }
     }
 
     /// `exp(Q·t)` as a dense `n×n` matrix.
     pub fn exp_at(&self, t: Real) -> DMatrix<Real> {
         let n = self.n;
+        // ILL-CONDITIONED π (task #189): the de-symmetrisation below would amplify `P_sym`'s fixed
+        // absolute round-off by `1/√π_min` and return entries far outside [0,1].  Exponentiate
+        // `Q·t` directly instead — the shared Padé-13 has no `1/√π` step, and was MEASURED stable
+        // on exactly the profile where the eigensolve returns 8.4e13
+        // (`rust/tests/cat_degenerate_profile.rs::pade_is_stable_where_the_reversible_eigensolve_is_not`).
+        if let Some(q) = &self.q_ill_conditioned {
+            let scaled: crate::numerics::matexp_pade::Mat =
+                (0..n).map(|i| (0..n).map(|j| q[(i, j)] * t).collect()).collect();
+            let e = crate::numerics::matexp_pade::expm_pade13(&scaled);
+            let mut p = DMatrix::<Real>::zeros(n, n);
+            for i in 0..n {
+                for j in 0..n {
+                    p[(i, j)] = e[i][j];
+                }
+            }
+            return p;
+        }
         // W = U · diag(exp(λ·t)) — scale each eigenvector column.
         let mut w = self.u.clone();
         for m in 0..n {
