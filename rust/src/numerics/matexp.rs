@@ -28,6 +28,23 @@ use crate::numerics::detm::DetMath;
 use crate::numerics::math::Real;
 use nalgebra::{DMatrix, DVector};
 
+/// ⚠ **STOPGAP, NOT THE RESTING STATE — tracked for removal (task #190).**  Ian, 2026-11-19: invisible
+/// clamps/guards/thresholds "accumulate in AI-generated codebases like amyloid plaques"; it is almost
+/// always better to switch to a small-epsilon approximation — a formulation uniformly accurate through
+/// the degenerate limit — than to detect the bad case and branch.  This constant is a threshold branch.
+/// Both of its arms are correct and the value is derived rather than guessed, which makes it better
+/// than a clamp, but it is still invisible in the output and will sit here until deliberately removed.
+///
+/// THE REFORMULATION THAT REPLACES IT (task #190) changes coordinates so the small quantity never
+/// reaches a denominator: peel in the SYMMETRISED basis, `L~[i] = √π_i·L[i]`, so Felsenstein reads
+/// `L~_node[i] = Σ_j P_sym[i][j]·L~_child[j]` — algebraically identical, with `1/√π` absent from the
+/// recursion; the root read-off `Σ_i √π_i·L~_root[i]` multiplies BY the small quantity, harmlessly.
+/// Paired with the identity-explicit `exp(St) = I + U·diag(expm1(λt))·Uᵀ` for forming `P_sym`, that
+/// closes BOTH routes into this pathology at once — tiny equilibrium frequency (#189, here) and tiny
+/// branch length (#187) — since they are one phenomenon: fixed absolute noise against a vanishing
+/// signal.  It also removes the reason `log_exp_at`'s `max(v, 0)` exists, which is what made #189
+/// silent.  Until then, keep this: reverting it restores a measured silent wrong answer (+4817).
+///
 /// Smallest equilibrium frequency for which the symmetric-eigensolve route is numerically usable.
 ///
 /// DERIVED, not chosen. `exp_at` recovers `P` from the symmetrised `P_sym` by
