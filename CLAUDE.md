@@ -194,18 +194,35 @@ RESOLVED as conditioning). Tasks #186/#187/#188/#189 closed, #190 stages 1-2 shi
   eigensolve+exp_at, i.e. the UN-amortised cost. Also measured: **96.7-100% of all `exp_at` calls are
   `s=0`** (no squarings), so Padé's cost is effectively t-INDEPENDENT and the range is set by
   ALPHABET SIZE, not the branch-length distribution.
-- **★ A NEW LIVE DEFECT, found incidentally — #191.** The production nalgebra `symmetric_eigen` at
-  **A=61** gives **9.93e-07** relative error on the real ECM codon generator at `t=0.3` (1.20e-08 at
-  `t=1.0`) — **1774× worse than LAPACK** on the same algebra and ~100× above the backward-stability
-  bound — at ORDINARY π (4.8e-3) and ORDINARY `t`. `rel_all == rel_big`, so it reaches entries a peel
-  leans on. **Every codon run is affected today** (`-m ecm-rest.json`, GY94, MutSel, MutSel-sites,
-  site-ω, branch-ω, branch-site-ω, codon-site-ω) plus the n=400 TKF-DP pair peel, which calls
-  `ReversibleExp::new` UNCACHED. ⛔ **Invisible to every existing gate by construction**: all of them
-  are differential and TS reaches the same eigensolve over wasm, so both tiers are wrong together —
-  and a golden fixture cannot catch it either, since a golden freezes whatever the engine said. Needs
-  an ABSOLUTE reference. **#192** (an `exp_at` result memo keyed on `(Q bits, t bits)`; measured
-  **7.7-9.7× t-reuse** in fixed-generator chains) would speed up the incumbent AND could make #191's
-  targeted Padé route nearly free. Both await Ian's call — #191 is a codon re-baseline.
+- **A minor A=61 accuracy gap, found incidentally — #191, and ★ DOWNGRADED by re-measurement the same
+  day.** The production nalgebra `symmetric_eigen` at **A=61** gives **9.93e-07** worst RELATIVE error
+  on the real ECM codon generator at `t=0.3` (independently reproduced by me through the wasm kernel:
+  9.926e-07), at ORDINARY π (4.8e-3) and ORDINARY `t`, vs ~4e-10 for LAPACK on the same algebra.
+  ⛔ **BUT my first framing of this — "~1 part in 1e6 wrong in entries a peel leans on" — WAS WRONG,
+  and the error metric is the trap.** Measured: the worst relative error sits on a `Q_ij == 0`
+  (≥2-nucleotide-step) codon pair whose TRUE value is only 1.2e-05, so the worst ABSOLUTE error is
+  **1.198e-11** and the error reaching one peel step (`P·v`) is **1.79e-15 vs Padé's 2.46e-16** —
+  about **7× the ULP floor**, not nine orders of magnitude. `rel_reachable` is 1.638e-10.
+  ★ The reusable lesson: `rel_big`'s threshold is `1e-6 × max|P|`, so an entry at 1.2e-05 counts as
+  "big" while contributing nothing to a weighted sum — **a relative-error metric with a
+  relative-to-max threshold is NOT a proxy for impact on `Σ_j P_ij L_j`.** Use the ABSOLUTE error, or
+  the error in `P·v`. (Same relative-vs-absolute distinction as the π route, applied the other way.)
+  Also corrected: ECM's spectrum is **NOT degenerate** (61 distinct of 61), so the degenerate-eigenspace
+  mechanism does not apply here — this is plain implementation quality at n=61.
+  ⛔ **LAPACK is not an available fix**: it cannot run in wasm, and the Audit tier's premise is
+  native⇔wasm bit-identity (why `detgemm`/#133 exists), so a LAPACK eigensolve natively + nalgebra on
+  wasm reintroduces exactly that divergence. Any fix must be pure Rust. **Ian's call (2026-11-19):
+  easy win only — "I'm not THAT fussed about a 1e-6 error in codon probabilities"** (and the real
+  figure is milder still). It is also invisible to every gate by construction, since all are
+  differential and both tiers share the eigensolve — it needs an ABSOLUTE reference.
+- **#192 (APPROVED to try, 2026-11-19): an `exp_at` result memo.** Measured **7.7-9.7× t-reuse** in
+  fixed-generator chains (~90% of `exp_at` calls want a matrix the run already built, clustered in
+  the reattach K-try loop / candidate scoring / align folds). Speeds the INCUMBENT, and would make a
+  targeted large-`n` Padé route cheap enough that #191 could ride along for free. ⚠ Carry the three
+  measured caveats: the 7.7-9.7× used key `(n,t)` so it is an upper bound away from single-generator
+  runs; `--sample-cat` mints 1 964 generators over 200 iterations so its hit rate may be ~0; and
+  memory is n² f64 per entry (3.2 kB at A=20, 30 kB at A=61, **1.28 MB at A=400**) so capacity must
+  be per-`n`.
 - **Also in this batch:** **#188** — a non-positive or non-finite move-weight total now fails BY NAME
   at the one site computing it. ★ The logged symptom (an `Option::unwrap` panic at zero) was 1 of 3:
   `--weight-scale nan --sample-indel` **exits 0** running the LAST term-op 40/40 iterations, and

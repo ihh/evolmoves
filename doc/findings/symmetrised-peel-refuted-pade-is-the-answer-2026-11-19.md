@@ -386,3 +386,54 @@ test suite, that the stage-2 guard works on the original #189 reproduction.
 
 And: the committed `p2-pre` criterion baseline quoted in the bench header and in CLAUDE.md
 (dna4 54 ms / protein8 840 ms) is **stale by ~2×** — measured 40.25 / 416.80 ms on this tree.
+
+## ★ CORRECTION to the #191 severity (same day, by independent re-measurement)
+
+Ian asked a clarifying question about the A=61 finding, which prompted me to reproduce it myself
+rather than relay it. **The headline number is confirmed; my characterisation of its impact was
+wrong, and the task's severity drops accordingly.**
+
+Independently measured — Q built from `ecm-rest.json` exactly as production does (`subrate`
+off-diagonals, negative diagonal, #163 unit-rate rescale; reversibility residual 1.7e-18), truth from
+mpmath at `dps=60`, and the "production" row taken from the **real wasm kernel**
+(`dense_reversible_exp_wasm(...).exp_at(t)`), i.e. the same code the native binary and TS both use:
+
+| t | production rel_all | rel_**reachable** | rel_big | worst ABS err | error in one peel step `P·v` |
+|---|---|---|---|---|---|
+| 0.3 | **9.926e-07** (✓ confirms 9.93e-07) | **1.638e-10** | 9.926e-07 | 1.198e-11 (1.3e-11 of scale) | **1.79e-15** |
+| 1.0 | — | — | — | 4.704e-12 (5.6e-12 of scale) | 3.62e-15 |
+| | Padé for comparison: | | 1.609e-15 | 2.220e-16 | **2.46e-16** |
+
+★ **The 1e-6 relative error sits on entries that are themselves ~1e-5 of the matrix scale.** At both
+`t` the worst absolute error is on a `Q_ij == 0` (≥2-nucleotide-step) codon pair whose TRUE value is
+1.2e-05 / 3.9e-04. Absolute error is therefore ~1e-11, and once summed into a CLV the net effect is
+**~1.8e-15 — roughly 7× worse than Padé, not nine orders of magnitude.**
+
+⛔ **Where my reasoning failed, because it is a reusable trap.** The claim I repeated was "`rel_all ==
+rel_big` on every row, so the error always reaches entries a peel leans on." It does not follow:
+`rel_big`'s threshold is `1e-6 × max|P| ≈ 9.5e-07`, so an entry at 1.2e-05 passes the "big" filter
+while contributing almost nothing to a peel sum. **A relative-error metric with a
+relative-to-the-maximum threshold is not a proxy for impact on a weighted sum** — the thing a peel
+consumes is `Σ_j P_ij L_j`, so the right instrument is the ABSOLUTE error, or better, the error in
+`P·v`. That is the same relative-vs-absolute distinction this very document establishes for the π
+route, applied in the other direction, and I missed it on first reading.
+
+**Revised framing for #191.** Not "codon answers are 1e-6 wrong". Rather: *the codon transition matrix
+carries ~1e-11 absolute error where Padé gives ~1e-16, which reaches a peel step as ~2-7× the ULP
+floor.* Still worth fixing on a project that holds a `0.00e+0` cross-tier standard and routinely
+chases 1e-14 canaries — accumulated over many nodes and columns, a ~1e-15 per-step error can plausibly
+reach the 1e-13..1e-12 scale in a logL, which is exactly the magnitude of canaries chased here. But it
+is NOT a correctness emergency, it flips no accept, and it does not justify 6.15× on its own. The
+realistic sequencing is #192 (the result memo) first, which both speeds the incumbent and would make
+a targeted large-`n` Padé route cheap enough to adopt without a visible cost.
+
+Two other corrections from the same re-measurement, both narrowing earlier claims:
+* **ECM's spectrum is NOT degenerate** — 61 distinct eigenvalues of 61 (vs the F81/CAT case's 2 of
+  20). So the degenerate-eigenspace mechanism established above for the π route does **not** apply
+  here; this is plain implementation quality at n=61, a genuinely separate problem.
+* **The LAPACK yardstick holds** (my `rel_big` 4.156e-10 vs the reported 5.60e-10, same order) — but
+  note its error is also concentrated on unreachable pairs: `rel_reachable` is only 1.236e-12. And
+  ⛔ **LAPACK is not an available fix regardless**: it cannot run in wasm, and the Audit tier's whole
+  premise is native⇔wasm bit-identity (the reason `detgemm`/#133 exists), so a LAPACK eigensolve
+  natively with nalgebra on wasm would reintroduce precisely the divergence that work removed. Any
+  fix must be pure Rust so both tiers compute it identically; Padé qualifies, LAPACK does not.
