@@ -28,45 +28,18 @@ use crate::numerics::detm::DetMath;
 use crate::numerics::math::Real;
 use nalgebra::{DMatrix, DVector};
 
-/// ⚠ **STOPGAP, NOT THE RESTING STATE — tracked for removal (task #190).**  Ian, 2026-11-19: invisible
-/// clamps/guards/thresholds "accumulate in AI-generated codebases like amyloid plaques"; it is almost
-/// always better to switch to a small-epsilon approximation — a formulation uniformly accurate through
-/// the degenerate limit — than to detect the bad case and branch.  This constant is a threshold branch.
-/// Both of its arms are correct and the value is derived rather than guessed, which makes it better
-/// than a clamp, but it is still invisible in the output and will sit here until deliberately removed.
+/// The `π`-conditioning floor.  **Re-export only, and deliberately kept with no importer** — it is
+/// a SIGNPOST for anyone reading this file, which is where the guard used to live and where a reader
+/// chasing `exp(Q·t)` will look first.
 ///
-/// THE REFORMULATION THAT REPLACES IT (task #190) changes coordinates so the small quantity never
-/// reaches a denominator: peel in the SYMMETRISED basis, `L~[i] = √π_i·L[i]`, so Felsenstein reads
-/// `L~_node[i] = Σ_j P_sym[i][j]·L~_child[j]` — algebraically identical, with `1/√π` absent from the
-/// recursion; the root read-off `Σ_i √π_i·L~_root[i]` multiplies BY the small quantity, harmlessly.
-/// Paired with the identity-explicit `exp(St) = I + U·diag(expm1(λt))·Uᵀ` for forming `P_sym`, that
-/// closes BOTH routes into this pathology at once — tiny equilibrium frequency (#189, here) and tiny
-/// branch length (#187) — since they are one phenomenon: fixed absolute noise against a vanishing
-/// signal.  It also removes the reason `log_exp_at`'s `max(v, 0)` exists, which is what made #189
-/// silent.  Until then, keep this: reverting it restores a measured silent wrong answer (+4817).
-///
-/// Smallest equilibrium frequency for which the symmetric-eigensolve route is numerically usable.
-///
-/// DERIVED, not chosen. `exp_at` recovers `P` from the symmetrised `P_sym` by
-/// `P_ij = (1/√π_i)·P_sym_ij·√π_j`, and `P_sym` is computed to fixed ABSOLUTE accuracy
-/// `ε ≈ 1e-16` however small its true value is.  The de-symmetrisation therefore amplifies that
-/// absolute noise by `1/√π_min`, giving an absolute error in `P` of about `ε/√π_min`.  Requiring
-/// that to stay below `1e-9` — far under probability scale — gives `√π_min > 1e-7`, i.e.
-/// `π_min > 1e-14`.
-///
-/// ⚠ The pre-existing guard at `ReversibleExp::new` was `if x > 0.0 { 1.0/x }`, which catches π
-/// EXACTLY zero and nothing else.  `π = 3.3e-61` is `> 0.0`, so `1/√π = 1.7e30` passed straight
-/// through: that is a guard against dividing by ZERO, not against dividing by something
-/// catastrophically SMALL.  Measured consequence (task #189): a `--sample-cat` chain whose sparse
-/// Dirichlet profile (α_Z ≈ 0.26) drifted one component to 3.3e-61 produced `exp(Q·t)` entries of
-/// 8.4e13 — not transition probabilities — which `log_exp_at`'s `max(v,0)` clamp and the
-/// Felsenstein `sum > 0.0` guard passed on as FINITE, yielding a positive log-likelihood (+4817)
-/// from a chain that exited 0 with empty stderr.  A single column of 10 taxa scored +173.59.
-///
-/// Every real model sits orders of magnitude above this floor (LG08's smallest π is ~0.01), so the
-/// fallback is unreachable for them and this is byte-neutral for every currently-working run — a
-/// claim that is MEASURED in the commit that introduces it, not assumed.
-pub const PI_COND_FLOOR: Real = 1e-14;
+/// It, the [`crate::numerics::desym::pi_ill_conditioned`] predicate, both de-symmetrisation
+/// spellings, the symmetrisation and the Padé fallback now all live in ONE module,
+/// [`crate::numerics::desym`], so the guard reaches every de-symmetrisation site BY CONSTRUCTION
+/// (task #190 stage 2: the arithmetic was hand-written at SEVEN sites across the two tiers and the
+/// guard existed at ONE).  See that module for the derivation of the value, the measured `+4817`
+/// consequence of removing it, why the "peel in the symmetrised basis" plan that was going to
+/// replace it is REFUTED, and what it deliberately does NOT fix.
+pub use crate::numerics::desym::PI_COND_FLOOR;
 
 /// One-time reversible eigendecomposition of a rate matrix `Q` (reversible
 /// w.r.t. equilibrium `π`), so `exp(Q·t)` at MANY branch lengths amortises the
@@ -102,13 +75,17 @@ impl ReversibleExp {
         let d_half: Vec<Real> = pi.iter().map(|&p| p.max(0.0).sqrt()).collect();
         let d_inv_half: Vec<Real> = d_half.iter().map(|&x| if x > 0.0 { 1.0 / x } else { 0.0 }).collect();
         // S = D^{½} Q D^{-½} (symmetric for reversible Q); force exact symmetry to
-        // kill rounding asymmetry before the symmetric eigensolver.
-        let mut s = DMatrix::<Real>::zeros(n, n);
+        // kill rounding asymmetry before the symmetric eigensolver.  The `√π` arithmetic itself
+        // lives in `numerics::desym` (task #190 stage 2) so that module owns the basis change in
+        // both directions and this file contains none of it.
+        let mut q_rm = vec![0.0; n * n];
         for i in 0..n {
             for j in 0..n {
-                s[(i, j)] = d_half[i] * q[(i, j)] * d_inv_half[j];
+                q_rm[i * n + j] = q[(i, j)];
             }
         }
+        let s_rm = crate::numerics::desym::symmetrise_pair_rowmajor(&q_rm, &d_half, &d_inv_half, n);
+        let mut s = DMatrix::<Real>::from_row_slice(n, n, &s_rm);
         // §27c RELEASE GATE — reject a genuinely NON-reversible Q loudly instead of silently
         // force-symmetrising it (below) into a WRONG exp.  For a reversible Q (detailed balance
         // π_i Q_ij = π_j Q_ji) `S = D^{½} Q D^{-½}` is symmetric to rounding (~1e-14 relative);
@@ -146,11 +123,11 @@ impl ReversibleExp {
             }
         }
         let se = s.symmetric_eigen();
-        // Conditioning check on π (task #189).  The eigensolve is still BUILT — it is cheap relative
-        // to a chain and keeps this constructor infallible — but `exp_at` will bypass it when the
-        // de-symmetrisation cannot be trusted.  The predicate is on the MINIMUM π, because the
-        // amplification factor is `1/√π_min`.
-        let q_ill_conditioned = if pi.iter().any(|&p| p.is_finite() && p < PI_COND_FLOOR) {
+        // Conditioning check on π (task #189), via THE shared predicate — not a local re-spelling
+        // of it, which is how six sibling sites ended up unguarded (task #190 stage 2).  The
+        // eigensolve is still BUILT (it is cheap relative to a chain and keeps this constructor
+        // infallible); `exp_at` bypasses it when the de-symmetrisation cannot be trusted.
+        let q_ill_conditioned = if crate::numerics::desym::pi_ill_conditioned(pi) {
             Some(q.clone())
         } else {
             None
@@ -167,26 +144,65 @@ impl ReversibleExp {
         // on exactly the profile where the eigensolve returns 8.4e13
         // (`rust/tests/cat_degenerate_profile.rs::pade_is_stable_where_the_reversible_eigensolve_is_not`).
         if let Some(q) = &self.q_ill_conditioned {
-            let scaled: crate::numerics::matexp_pade::Mat =
-                (0..n).map(|i| (0..n).map(|j| q[(i, j)] * t).collect()).collect();
-            let e = crate::numerics::matexp_pade::expm_pade13(&scaled);
-            let mut p = DMatrix::<Real>::zeros(n, n);
+            let mut q_rm = vec![0.0; n * n];
             for i in 0..n {
                 for j in 0..n {
-                    p[(i, j)] = e[i][j];
+                    q_rm[i * n + j] = q[(i, j)];
                 }
             }
-            return p;
+            let e = crate::numerics::desym::exp_qt_pade_rowmajor(&q_rm, n, t);
+            return DMatrix::<Real>::from_row_slice(n, n, &e);
         }
-        // W = U · diag(exp(λ·t)) — scale each eigenvector column.
+        // ★ IDENTITY-EXPLICIT FORM (task #190 stage 1, closing #187).  `exp(λt) = 1 + expm1(λt)` and
+        // `U` is orthonormal, so
+        //
+        //     U diag(exp(λt)) Uᵀ  =  U Uᵀ + U diag(expm1(λt)) Uᵀ  =  I + U diag(expm1(λt)) Uᵀ
+        //
+        // — ALGEBRAICALLY IDENTICAL, but numerically a different thing entirely.  The old form
+        // obtained an O(t) off-diagonal by CANCELLING the O(1) `U Uᵀ = I` part, so its fixed
+        // absolute round-off `ε ≈ 1e-16` became a RELATIVE error of `ε/t`: measured against an
+        // 80-digit mpmath reference on real LG08, `2.2e-03` at `t = 1e-9` and `2.1e+05` at
+        // `t = 1e-17`, with 126 NEGATIVE entries in a matrix of probabilities (#187).  Writing the
+        // identity out exactly removes the cancellation: every term now carries the `expm1` factor,
+        // so the absolute error scales WITH the signal and the relative error is t-INDEPENDENT.
+        //
+        // MEASURED (80-digit mpmath, `t = 1e-1 … 1e-17`, worst relative error over the entries that
+        // are reachable in one step, i.e. `Q_ij ≠ 0`):
+        //
+        //   | generator            | eigensolve @1e-13 | eigensolve @1e-17 | THIS FORM (flat in t) |
+        //   |----------------------|-------------------|-------------------|-----------------------|
+        //   | GTR DNA  (A=4)       | 9.8e-03           | 8.3e+01           | 3.3e-15               |
+        //   | LG08     (A=20)      | 2.1e+01           | 2.1e+05           | 1.3e-12               |
+        //   | CAT-Poisson (A=20)   | 5.7e-01           | 5.5e+03           | 1.0e-13               |
+        //   | ECM codon (A=61)     | 1.4e+29           | 1.3e+41           | 2.1e-12               |
+        //
+        // ⚠ The FLOOR is generator-dependent, not a universal `1e-15`: it is `≈ ε·‖S‖/|Q_ij|`, the
+        // generator's own DYNAMIC RANGE (predicted 1.0e-11 for LG08 whose smallest off-diagonal is
+        // 4.5e-05, measured 1.3e-12).  Flat in `t` is the property that matters and is the property
+        // this buys; the earlier "~1.4e-15 everywhere" figure was measured on a 4-state toy.
+        //
+        // ⛔ It does NOT give relative accuracy on an off-diagonal where `Q_ij` is EXACTLY ZERO —
+        // for the ECM codon generator that is 3134 of 3660 off-diagonals (codon pairs needing ≥2
+        // nucleotide substitutions), whose true `exp(Q·t)_ij` is O(t²)/O(t³) and therefore below
+        // this form's O(ε·‖S‖·t) noise floor.  No ADDITIVE reconstruction can resolve those; only
+        // Padé-on-Q can, because squaring composes multiplicatively (measured: 0 negative entries at
+        // every `t`, where this form still has 965 on ECM at `t = 1e-13`).  That is the residual
+        // behind `log_exp_at`'s surviving `max(v, 0)` clamp and behind the recommendation to route
+        // the large-alphabet reversible path through Padé (see the finding named in `desym`).
+        //
+        // ⚠ `.dexp_m1()` (NOT bare `f64::exp_m1`, which `rust/clippy.toml` bans) keeps the
+        // native⇔wasm fdlibm seam, so TS — which reaches this code over wasm — moves WITH the native
+        // binary rather than against it.
+        //
+        // W = U · diag(expm1(λ·t)) — scale each eigenvector column.
         let mut w = self.u.clone();
         for m in 0..n {
-            let e = (self.lambda[m] * t).dexp();
+            let e = (self.lambda[m] * t).dexp_m1();
             for i in 0..n {
                 w[(i, m)] *= e;
             }
         }
-        // P_sym = W · Uᵀ = U exp(Λt) Uᵀ; then de-symmetrise by D^{∓½}.
+        // P_sym = I + W · Uᵀ = I + U expm1(Λt) Uᵀ; then de-symmetrise by D^{∓½}.
         //
         // EXEC-MODE SWITCH (#132/#133): nalgebra's `*` dispatches the `matrixmultiply` crate's AVX/blocked
         // kernel on native x86-64 vs a scalar kernel on wasm32 — a DIFFERENT accumulation order ⇒ `exp(Q·t)`
@@ -198,7 +214,7 @@ impl ReversibleExp {
         //     (validated: `detgemm_fingerprint` native == wasm for n ∈ {4,20,61,200,400}).
         //   • Fast → nalgebra BLAS: native-only speed, NOT wasm-bit-identical (ledger-unsafe).
         // Flipped per run via `crate::numerics::detgemm::set_reproducible` (the native CLI's `--fast` / `--reproducible`).
-        let p_sym = if crate::numerics::detgemm::is_reproducible() {
+        let mut psym_rm = if crate::numerics::detgemm::is_reproducible() {
             // Row-major copies (nalgebra DMatrix is column-major) → detgemm.
             let mut w_rm = vec![0.0f64; n * n];
             let mut u_rm = vec![0.0f64; n * n];
@@ -210,17 +226,28 @@ impl ReversibleExp {
             }
             let mut psym_rm = vec![0.0f64; n * n];
             crate::numerics::detgemm::matmul_abt_rowmajor(&w_rm, &u_rm, n, &mut psym_rm);
-            DMatrix::<Real>::from_row_slice(n, n, &psym_rm)
+            psym_rm
         } else {
-            &w * self.u.transpose()
-        };
-        let mut p = DMatrix::<Real>::zeros(n, n);
-        for i in 0..n {
-            for j in 0..n {
-                p[(i, j)] = self.d_inv_half[i] * p_sym[(i, j)] * self.d_half[j];
+            let m = &w * self.u.transpose();
+            let mut psym_rm = vec![0.0f64; n * n];
+            for i in 0..n {
+                for j in 0..n {
+                    psym_rm[i * n + j] = m[(i, j)];
+                }
             }
+            psym_rm
+        };
+        // ★ Add the EXACT identity — the other half of the identity-explicit form above.  Done HERE,
+        // after the matmul, so there is exactly ONE place it happens and both the detgemm and the
+        // nalgebra arm get it; and it is a plain `+ 1.0` (no transcendental, correctly rounded on
+        // every IEEE target), so it cannot itself break native⇔wasm bit-identity.
+        for i in 0..n {
+            psym_rm[i * n + i] += 1.0;
         }
-        p
+        // De-symmetrise by `D^{∓½}` — SPELLING P, written ONCE in `numerics::desym` so the
+        // PI_COND_FLOOR guard cannot be bypassed by a new copy of this expression (task #190).
+        crate::numerics::desym::desym_pair_rowmajor_in_place(&mut psym_rm, &self.d_inv_half, &self.d_half, n);
+        DMatrix::<Real>::from_row_slice(n, n, &psym_rm)
     }
 
     /// `ln(max(exp(Q·t)_ij, 0))` as a dense `n×n` matrix — the log-transition
@@ -229,6 +256,19 @@ impl ReversibleExp {
     /// NEGATIVE entry from the eigen reconstruction of a structural zero maps to
     /// `−∞` (the intended structural zero), not `NaN`; a genuine `NaN`
     /// propagates as `NaN` (matching `Math.max(NaN, 0) = NaN`, `log(NaN) = NaN`).
+    ///
+    /// ★ MEASURED 2026-11-19 (task #190 stage 1), since the identity-explicit `exp_at` was expected
+    /// to retire this clamp: **it does not, and the clamp must stay.**  Counting entries `≤ 0` on the
+    /// shipped engine over `t = 1 … 1e-17`:
+    ///
+    /// * **DENSE generator, well-conditioned `π` — ZERO work at every `t`** (LG08 and lg-c10 class 0
+    ///   both 0, down to `t = 1e-17`; before the change LG08 had 126 to clamp at `1e-17`).
+    /// * **SPARSE generator — still load-bearing**: real ECM codon has 28 at `t = 1e-4` rising to
+    ///   1556 at `1e-17`, and **every one of them is a pair with `Q_ij` EXACTLY ZERO** (3134 of its
+    ///   3660 off-diagonals are — codon pairs needing ≥2 nucleotide substitutions).  Their true value
+    ///   is O(t²)/O(t³), below the O(ε‖S‖t) noise floor of any ADDITIVE reconstruction, so this is
+    ///   not something a better eigen-route can fix.
+    /// * Independently, it is still needed at tiny `π` — a different pathology, not touched here.
     ///
     /// Because it logs the SAME `exp_at(t)` bytes with the same `libm` `ln` the
     /// TS `detmath.log` uses (on the wasm target), the result is bit-identical to
@@ -330,12 +370,159 @@ mod tests {
         let p = ReversibleExp::new(&DMatrix::from_row_slice(a, a, &q), &pi).log_exp_at(0.5);
         let mut bits: u64 = 0;
         for v in p.iter() { bits = bits.wrapping_add(v.to_bits()); }
-        // Validated identical to the wasm `dense_reversible_exp_wasm(...).log_exp_at(0.5)` bitsum (2026-10-20).
-        assert_eq!(bits, 2231312022653313836, "exp_at (eigensolve+detgemm) diverged from wasm");
-        assert_eq!(p[(0, 0)].to_bits(), 0xbfd7_a46d_f87e_6a9b);
-        assert_eq!(p[(5, 7)].to_bits(), 0xc011_6fc9_ea0d_7ac1);
+        // ★ RE-BASELINED 2026-11-19 (task #190 stage 1): `exp_at` now forms `P_sym` as
+        // `I + U expm1(Λt) Uᵀ` instead of `U exp(Λt) Uᵀ`, which moves every entry by ~1 ULP.  The
+        // PREVIOUS pins were bitsum 2231312022653313836, p00 0xbfd7_a46d_f87e_6a9b,
+        // p57 0xc011_6fc9_ea0d_7ac1.
+        //
+        // ⛔ The re-pin was NOT taken from this test's own failure message — that would re-pin a
+        // native-only rebuild and defeat the ONE thing this test asserts.  Both wasm targets were
+        // rebuilt first (`npm run build:wasm`) and the value below was READ OFF THE WASM SIDE
+        // (`dense_reversible_exp_wasm(lg-c10 class 0).log_exp_at(0.5)`), then confirmed to equal
+        // what native computes.  So native == wasm still holds ACROSS the re-baseline, which is the
+        // evidence that TS (which reaches this code over wasm) moved WITH the engine, not against it.
+        assert_eq!(bits, 2231312022653300164, "exp_at (eigensolve+detgemm) diverged from wasm");
+        assert_eq!(p[(0, 0)].to_bits(), 0xbfd7_a46d_f87e_6a90);
+        assert_eq!(p[(5, 7)].to_bits(), 0xc011_6fc9_ea0d_7af7);
     }
 
+
+    /// `exp(Q·t)` row-major by the **PRE-#190-stage-1** formulation, `D^{−½}·U exp(Λt) Uᵀ·D^{½}`,
+    /// rebuilt from the SAME eigendecomposition the live `exp_at` holds.
+    ///
+    /// The non-vacuity reference for the two accuracy tests below: it differs from production in
+    /// EXACTLY ONE respect — `dexp` where production now has `dexp_m1` plus the explicit identity —
+    /// because the de-symmetrisation is the shared [`crate::numerics::desym`] one, not a hand-written
+    /// copy.  (Writing that copy here is also what `desym_source_guards` forbids, and it fired on the
+    /// first draft of this test, which is the guard working.)
+    #[cfg(test)]
+    fn pre_fix_exp_at(re: &ReversibleExp, t: Real) -> Vec<Real> {
+        let n = re.n;
+        let mut w = re.u.clone();
+        for m in 0..n {
+            let e = (re.lambda[m] * t).dexp();
+            for i in 0..n {
+                w[(i, m)] *= e;
+            }
+        }
+        let sym = &w * re.u.transpose();
+        let mut rm = vec![0.0; n * n];
+        for i in 0..n {
+            for j in 0..n {
+                rm[i * n + j] = sym[(i, j)];
+            }
+        }
+        crate::numerics::desym::desym_pair_rowmajor_in_place(&mut rm, &re.d_inv_half, &re.d_half, n);
+        rm
+    }
+
+    /// ★ TASK #190 STAGE 1 / issue #187 — `exp_at` must be relatively accurate as `t → 0`.
+    ///
+    /// THE REFERENCE IS DERIVATION-FREE, and that is the point: for `t` small enough that `‖Q‖t`
+    /// is far below f64 resolution, `exp(Q·t) = I + Q·t + O((‖Q‖t)²)`, so `Q_ij·t` IS the truth to
+    /// ~1e-13 relative for every `i ≠ j`.  No pinned constant, no mpmath dependency, no second
+    /// implementation of the thing under test — the assertion is against elementary calculus.
+    /// (Cross-checked against an 80-digit mpmath `expm` reference off-line; the floor measured
+    /// there for LG08 is 1.3e-12, which is why the bound below is 1e-9 and not 1e-14.)
+    ///
+    /// NON-VACUITY is asserted in the same test, by reconstructing the PRE-FIX form
+    /// (`U exp(Λt) Uᵀ`) from the SAME eigendecomposition: it must FAIL this bound, and badly.
+    /// Without that leg the test would pass on any `exp_at` that happened to be fine at `t = 0.1`.
+    #[test]
+    fn exp_at_is_relatively_accurate_at_tiny_t() {
+        let text = std::fs::read_to_string("../ts/__tests__/__data__/lg.json").unwrap();
+        let (av, q, pi, _l, _m, _r) = crate::io::load_model_dense_json(&text).unwrap();
+        let n = av.len();
+        assert_eq!(n, 20, "fixture drift: lg.json is not a 20-letter alphabet");
+        let re = ReversibleExp::new(&DMatrix::from_row_slice(n, n, &q), &pi);
+        assert!(re.q_ill_conditioned.is_none(), "LG08 π is well-conditioned; this test is about t");
+
+        // `t` chosen so `Q_ij·t` is the truth to ~1e-13 and so the OLD form is ~1e+1 relative.
+        let t = 1e-13;
+        let p = re.exp_at(t);
+
+        let mut worst = 0.0_f64;
+        let mut negatives = 0usize;
+        for i in 0..n {
+            for j in 0..n {
+                if p[(i, j)] < 0.0 {
+                    negatives += 1;
+                }
+                if i == j {
+                    continue;
+                }
+                let want = q[i * n + j] * t;
+                assert!(want > 0.0, "LG08 is dense: Q[{i}][{j}] should be > 0");
+                worst = worst.max(((p[(i, j)] - want) / want).abs());
+            }
+        }
+        assert_eq!(negatives, 0, "exp(Q·t) must not contain negative probabilities (#187)");
+        assert!(
+            worst < 1e-9,
+            "exp_at off-diagonals are {worst:.3e} relatively wrong at t={t:.0e}; the \
+             identity-explicit `I + U expm1(Λt) Uᵀ` form should hold them flat near 1e-12"
+        );
+        // Rows still sum to 1 (the identity is added to the diagonal of `P_sym`, before the
+        // de-symmetrisation — a mis-placed `+1.0` would break this).
+        for i in 0..n {
+            let rs: f64 = (0..n).map(|j| p[(i, j)]).sum();
+            assert!((rs - 1.0).abs() < 1e-12, "row {i} sums to {rs}");
+        }
+
+        // ── NON-VACUITY: the pre-fix form, same eigendecomposition, must be far worse. ──────────
+        let old = pre_fix_exp_at(&re, t);
+        let mut old_worst = 0.0_f64;
+        let mut old_negatives = 0usize;
+        for i in 0..n {
+            for j in 0..n {
+                if old[i * n + j] < 0.0 {
+                    old_negatives += 1;
+                }
+                if i != j {
+                    let want = q[i * n + j] * t;
+                    old_worst = old_worst.max(((old[i * n + j] - want) / want).abs());
+                }
+            }
+        }
+        assert!(
+            old_worst > 1.0,
+            "the PRE-FIX `U exp(Λt) Uᵀ` form came out only {old_worst:.3e} wrong at t={t:.0e}; it \
+             is supposed to be O(1)-wrong there, so this test is no longer measuring the fix"
+        );
+        assert!(
+            old_negatives > 0,
+            "the PRE-FIX form produced no negative entries, so #187's symptom is not reproduced here"
+        );
+    }
+
+    /// The identity-explicit rewrite is an ALGEBRAIC identity (`exp(x) = 1 + expm1(x)`,
+    /// `U Uᵀ = I`), so at a branch length where neither form cancels it must agree with the old one
+    /// to round-off — this is the guard that the rewrite changed the CONDITIONING and not the VALUE.
+    /// ⚠ Deliberately NOT a bit-identity assertion: this change IS a ~1-ULP re-baseline at every
+    /// `t`, which is the whole reason the goldens were re-minted alongside it.
+    #[test]
+    fn the_identity_explicit_form_is_the_same_matrix_at_ordinary_branch_lengths() {
+        let text = std::fs::read_to_string("../ts/__tests__/__data__/lg.json").unwrap();
+        let (av, q, pi, _l, _m, _r) = crate::io::load_model_dense_json(&text).unwrap();
+        let n = av.len();
+        let re = ReversibleExp::new(&DMatrix::from_row_slice(n, n, &q), &pi);
+        for &t in &[0.05_f64, 0.3, 1.0, 5.0] {
+            let p = re.exp_at(t);
+            let old = pre_fix_exp_at(&re, t);
+            let mut worst = 0.0_f64;
+            for i in 0..n {
+                for j in 0..n {
+                    let o = old[i * n + j];
+                    worst = worst.max((p[(i, j)] - o).abs() / o.abs().max(1e-300));
+                }
+            }
+            assert!(
+                worst < 1e-10,
+                "at t={t} the two forms differ by {worst:.3e} relative — they are algebraically \
+                 identical, so anything above round-off means the rewrite is wrong, not re-baselined"
+            );
+        }
+    }
 
     /// A reversible 2-state Q (detailed balance π_i Q_ij = π_j Q_ji) is ACCEPTED — the §27c gate is
     /// inert for a legitimate generator, and `exp_at` is a stochastic matrix (rows sum to 1).

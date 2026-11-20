@@ -28,6 +28,7 @@ import { Node, Children, parseBranch, makeBranchKey, GetTreeNodes } from '../tre
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
 import { Real, logSumExp , Util } from '../mathutil';
 import { symEigWasm } from '../wasm/symeig-wasm';
+import { desymExpRatio } from '../desym';
 
 export interface HolmesRubinStats {
   /** substitution log-likelihood Σ_cols log Z_col */
@@ -100,7 +101,10 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
   const branchLen = (c: Node): number => history.branchLength.get(makeBranchKey(parentOf.get(c)!, c))!;
   for (const c of parentOf.keys()) {
     const t = branchLen(c);
-    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Util.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
+    // `P(t) = exp(Q·t)` via the SHARED, GUARDED de-symmetrisation (`ts/desym.ts`, task #190 stage
+    // 2).  This expression used to be written out here AND in the sibling below, neither of them
+    // covered by the PI_COND_FLOOR guard that `exp(Q·t)` has had since task #189.
+    Pb.set(c, desymExpRatio(Q, pi, U, lam, A, t));
     Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Util.exp(lam[k] * t) : (Util.exp(lam[k] * t) - Util.exp(lam[l] * t)) / (lam[k] - lam[l]))));
   }
 
@@ -224,7 +228,8 @@ function prepClass(history: History, dense: DenseRateMatrix, weight: number, par
   const branchLen = (c: Node): number => history.branchLength.get(makeBranchKey(parentOf.get(c)!, c))!;
   for (const c of parentOf.keys()) {
     const t = branchLen(c);
-    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Util.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
+    // Shared, GUARDED de-symmetrisation — see the sibling call in `holmesRubinEStep`.
+    Pb.set(c, desymExpRatio(Q, pi, U, lam, A, t));
     Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Util.exp(lam[k] * t) : (Util.exp(lam[k] * t) - Util.exp(lam[l] * t)) / (lam[k] - lam[l]))));
   }
   return { A, pi, lam, U, sq, Q, Pb, Jb, logW: Util.log(weight) };

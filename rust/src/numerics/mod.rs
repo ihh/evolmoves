@@ -8,4 +8,5 @@ pub mod exec_mode;
 pub mod rng;
 pub mod matexp;
 pub mod matexp_pade;
+pub mod desym;
 pub mod gamma;

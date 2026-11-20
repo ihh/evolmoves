@@ -302,8 +302,16 @@ fn golden_reports_engine_changed_at_the_right_layer_with_a_ulp_distance() {
         let spec = idx.cells.iter().find(|c| c.id == "mcmc/base-dna").expect("cell").clone();
         let mut cell = load_cell(&root, &spec).expect("load");
         let a = cell.artifacts.iter_mut().find(|a| a.layer == "trajectory-digest").expect("layer");
-        let moved = format!("{}0", &a.value.clone().unwrap()[..15]); // one hex nibble different
-        assert_ne!(moved, *a.value.as_ref().unwrap());
+        // Flip the last hex nibble to something that is CERTAIN to differ.  ⚠ This used to force it
+        // to `'0'`, which is a no-op for the 1-in-16 digests that already end in `'0'` — and the
+        // 2026-11-19 re-baseline (task #190 stage 1) landed on exactly such a digest
+        // (`…9f1ff0`), so the perturbation became vacuous and the `assert_ne!` below fired.  The
+        // assert did its job; the generator was the bug.  Flipping is unconditional.
+        let old = a.value.clone().unwrap();
+        let last = old.chars().last().expect("non-empty digest");
+        let flipped = if last == '0' { '1' } else { '0' };
+        let moved = format!("{}{}", &old[..old.len() - 1], flipped);
+        assert_ne!(moved, old);
         a.value = Some(moved);
         a.sha256 = evolmoves::numerics::sha256::sha256_hex(a.value.as_ref().unwrap().as_bytes());
         std::fs::write(root.join(&spec.file), serde_json::to_string_pretty(&cell).unwrap()).expect("write");

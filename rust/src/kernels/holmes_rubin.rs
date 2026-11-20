@@ -94,16 +94,9 @@ pub fn holmes_rubin_estep(
         for k in 0..a {
             elt[k] = (lam[k] * t).dexp();
         }
-        let mut p = vec![0.0f64; a * a];
-        for ai in 0..a {
-            for b in 0..a {
-                let mut s = 0.0;
-                for k in 0..a {
-                    s += u[ai * a + k] * u[b * a + k] * elt[k];
-                }
-                p[ai * a + b] = (pi[b] / pi[ai]).sqrt() * s;
-            }
-        }
+        // `P(t) = exp(Q·t)` via the SHARED, GUARDED de-symmetrisation (task #190 stage 2).  This
+        // loop used to be written out here and in `prep_class`, neither reached by PI_COND_FLOOR.
+        let p = crate::numerics::desym::desym_exp_ratio_rowmajor(q, pi, &u, &lam, a, t);
         let mut j = vec![0.0f64; a * a];
         for k in 0..a {
             for l in 0..a {
@@ -431,16 +424,8 @@ fn prep_class(q: &[f64], pi: &[f64], a: usize, weight: f64, n_nodes: usize, pare
         for k in 0..a {
             elt[k] = (lam[k] * t).dexp();
         }
-        let mut p = vec![0.0f64; a * a];
-        for ai in 0..a {
-            for b in 0..a {
-                let mut s = 0.0;
-                for k in 0..a {
-                    s += u[ai * a + k] * u[b * a + k] * elt[k];
-                }
-                p[ai * a + b] = (pi[b] / pi[ai]).sqrt() * s;
-            }
-        }
+        // Shared, GUARDED de-symmetrisation — see the sibling call in `holmes_rubin_estep`.
+        let p = crate::numerics::desym::desym_exp_ratio_rowmajor(q, pi, &u, &lam, a, t);
         let mut j = vec![0.0f64; a * a];
         for k in 0..a {
             for l in 0..a {

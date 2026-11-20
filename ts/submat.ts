@@ -1,6 +1,7 @@
 import { Real, Integer , Util } from './mathutil';
 import * as math from 'mathjs';
 import { reversibleExpWasm } from './wasm/submat-wasm';
+import { piIllConditioned, desymEigenbasis } from './desym';
 import { Alphabet, SymIndex, AlphabetMapping, validatePrefixCode } from './sequence';
 
 /**
@@ -357,6 +358,10 @@ export class DenseRateMatrix implements RateMatrix {
       asym = Math.max(asym, Math.abs(this.matrix[i][j] * sq[i] / sq[j] - this.matrix[j][i] * sq[j] / sq[i]));
     }
     if (!(asym < 1e-9)) { this.wasmExp = null; return null; }   // non-reversible ⇒ math.expm owns it
+    // NB no `piIllConditioned` gate here, deliberately: the Rust `ReversibleExp` this builds owns
+    // that guard itself (`numerics/desym.rs PI_COND_FLOOR`) and switches to Padé-on-Q internally,
+    // so an ill-conditioned π still gets a correct `exp(Q·t)` over wasm.  The sibling gate in
+    // `ensureEig` exists because the mathjs FALLBACK has no such internal guard.
     const we = reversibleExpWasm(this.matrix, this.eqmProbs);
     if (we) { this.wasmExp = we; return we; }
     return null;   // WASM unavailable — leave undefined to retry post-init
@@ -375,6 +380,14 @@ export class DenseRateMatrix implements RateMatrix {
     for (let i = 0; i < n; i++) {
       if (!(pi[i] > 0) || !Number.isFinite(pi[i])) return;  // D^{±½} undefined → fall back
     }
+    // ILL-CONDITIONED π (task #189, guarded via the shared `ts/desym.ts` predicate): the
+    // de-symmetrisation `V = D^{-½}U` below amplifies the eigensolve's fixed ABSOLUTE round-off by
+    // `1/√π_min`, which at the measured π_min = 3.3e-61 returns `exp(Q·t)` entries of 8.4e13 — not
+    // probabilities — and a POSITIVE log-likelihood.  Declining to build the eigendecomposition
+    // leaves `eigReversible = false`, so `expMathjs` falls through to `math.expm` — a Padé on Q
+    // directly, which is MEASURED ~1e-15 relatively accurate at every π_min (the same route the
+    // Rust `ReversibleExp` takes on this branch).  `π_i > 0` is NOT this test: 3.3e-61 is > 0.
+    if (piIllConditioned(pi)) return;
     const sq = pi.map(p => Math.sqrt(p));
     // S = D^½ Q D^{-½}; symmetric iff Q is reversible w.r.t. π.
     const S: Real[][] = Array.from({ length: n }, (_, i) =>
@@ -408,11 +421,9 @@ export class DenseRateMatrix implements RateMatrix {
       const arr = Array.isArray(vec) ? vec : (vec as any).toArray();
       for (let i = 0; i < n; i++) U[i][k] = typeof arr[i] === 'number' ? arr[i] : arr[i].re;
     }
-    // V = D^{-½}U, Vinv = Uᵀ D^½ (= V⁻¹ because U is orthogonal).
-    const V: Real[][] = Array.from({ length: n }, (_, i) =>
-      Array.from({ length: n }, (_, k) => U[i][k] / sq[i]));
-    const Vinv: Real[][] = Array.from({ length: n }, (_, k) =>
-      Array.from({ length: n }, (_, j) => U[j][k] * sq[j]));
+    // V = D^{-½}U, Vinv = Uᵀ D^½ (= V⁻¹ because U is orthogonal) — the `√π` arithmetic lives in
+    // `ts/desym.ts` (task #190 stage 2), the one place it is written in this tier.
+    const { V, Vinv } = desymEigenbasis(U, sq, n);
     this.eig = { V, lam, Vinv };
     this.eigReversible = true;
   }

@@ -83,24 +83,26 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-01)
+## Current state (last updated 2026-11-19)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **438 suites / 4949 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **440 suites / 4967 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
 `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
 plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **363 passed / 2 skipped of 365 suites, 3191 passed /
-7 skipped of 3198 tests, ~4.5 min** — re-measured 2026-10-31; the previously-recorded 3190/3197 is 1 test short of what the stated
-tier-1 recipe actually collects, and neither gate added by the +I zero-generator batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 2 skipped of 366 suites, 3200 passed /
+7 skipped of 3207 tests, ~5 min** — re-measured 2026-11-19 (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
+3191/3198 tests = `desym-single-source` (9), the task-#190 stage-2 TS drift guard).  Historical note: the 3190/3197 recorded before
+2026-10-31 was 1 test short of what the stated tier-1 recipe actually collects, and neither gate added by the +I zero-generator
+batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
 `_diag_reattach_forward_breakdown` gates on a `engine_reattach_forward_probe` wasm export that has never existed.  ⚠ ONE suite in
 this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **72 suites / 732 tests, ~37 min** (re-measured 2026-11-01: +1 suite / +54 tests =
+**(3)** `npx jest native-cli- --runInBand` — **73 suites / 741 tests, ~37 min** (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
 `native-cli-tranche0-guards` (53), the Tranche-0 guard-audit gate, + a net +1 in `native-cli-tuning-flags` where the vacuous
 `max-branch-length` PARITY cell became a refusal cell plus a `--max-seq-length` parity cell; before that, +1 suite / +15 tests on 2026-10-31:
 `native-cli-invariable-zero-generator`, the native-vs-**TS-CLI** per-iteration-trace +I gate; before that, +1 suite / +7 tests:
@@ -112,7 +114,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **249 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 200, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate) + the CI det-math clippy gate
+Rust: **266 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 200, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -121,6 +123,104 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### The reversible-`exp(Q·t)` conditioning batch — a REFUTED reformulation, one re-baseline, and a NEW live codon defect (2026-11-19)
+Findings `doc/findings/symmetrised-peel-refuted-pade-is-the-answer-2026-11-19.md` (the derivation, both
+refutations, the Padé cost measurement, and the stage-1 outcome) +
+`doc/findings/throughput-vs-audit-accept-divergence-2026-11-05.md` (updated: its open question is
+RESOLVED as conditioning). Tasks #186/#187/#188/#189 closed, #190 stages 1-2 shipped, #191/#192 opened.
+- **⛔ DO NOT RE-PROPOSE A `√π` SYMMETRISED-BASIS PEEL.** I proposed one to kill #187 (tiny `t`) and
+  #189 (tiny `π`) at once; it is REFUTED twice, measured against 80-digit mpmath and re-verified
+  independently. **(1) Algebraically wrong on any tree:** one child message is
+  `(1/√π_i)·(P_sym L̃_c)[i]`, so `k` children give `L̃_node[i] = π_i^((1−k)/2)·Π_c (P_sym L̃_c)[i]`.
+  Measured likelihood ratio to truth **1.000000 (k=1), 0.318740 (k=2), 0.100077 (k=3)**. The
+  compensator is a NEGATIVE power of π — a division by the small quantity at EVERY internal node,
+  strictly worse than the status quo. ★ **General obstruction: a per-state rescaling `f` commutes
+  with a k-fold product only if `f = f^k`, i.e. only `f ≡ 1`** — so no per-state CLV reweighting can
+  work, and the three-message combines at `carried_clv.rs:850,977` / `ts/carried-clv.ts:225,270`
+  would need `π^-1`. **(2) Pointless for route π anyway:** at `π_min = 2.7e-62` the RELATIVE error of
+  `P_sym` and of `P` are **IDENTICAL (1.657e+17 both)** — de-symmetrisation amplifies only the
+  ABSOLUTE error, and the peel consumes RELATIVE. The damage is already in `P_sym`, because the
+  F81/Poisson generator's symmetrised `S` has only **2 distinct eigenvalues of 20** (19-fold
+  degenerate): `symmetric_eigen` returns an arbitrary basis of that eigenspace and the tiny entries
+  come from cancellation WITHIN it, where `expm1` cannot reach. **(3) `logPi` is not redefinable in
+  place** — non-peel readers include the root-length sequence prior (`ts/mcmc.ts:1489`, which would
+  silently HALVE), `invariable_column_logl`, and the pair-HMM match-emission table (`ts/tkf.ts:1120`).
+- **★ STAGE 1 SHIPPED (a re-baseline): the identity-explicit form.** Two lines in `matexp.rs` —
+  `.dexp()` → `.dexp_m1()` on the eigenvector-column scale, plus `+= 1.0` on the diagonal once after
+  the matmul so both the detgemm and nalgebra arms get it. `exp(S·t) = I + U·diag(expm1(λt))·Uᵀ`,
+  exact because `U Uᵀ = I` and a rate matrix's zero eigenvalue gives `expm1(0) = 0` EXACTLY. ⚠ Uses
+  the det-math seam `.dexp_m1()` (`numerics/detm.rs:37/91`) — bare `f64::exp_m1` is banned at
+  `rust/clippy.toml:16` and CI-gated. ★ **PLAN CORRECTION:** the error becomes **t-INDEPENDENT** (the
+  property that matters), NOT "~1.4e-15 everywhere" — that figure came from a 4-state toy. The floor
+  is the generator's own DYNAMIC RANGE, `~eps·‖S‖/|Q_ij|`: 3.3e-15 (GTR DNA), 1.3e-12 (LG08),
+  2.1e-12 (ECM codon) — against an eigensolve 2.1e+01 wrong at `t=1e-13` and **2.1e+05 at 1e-17** on
+  LG08. ⛔ **AND IT BUYS NOTHING ON STRUCTURALLY-ZERO OFF-DIAGONALS** (`Q_ij` exactly 0, whose true
+  value is O(t²)): **3134 of ECM codon's 3660**. No additive reconstruction can fix those.
+- **The `max(v, 0)` clamp in `log_exp_at` STAYS, measured not assumed.** Entries `≤ 0` after the fix:
+  **0 at every `t` down to 1e-17 on DENSE generators** (LG08 was 126 at 1e-17; lg-c10 class 0 0), but
+  ECM codon still has 28 at `t=1e-4` rising to **1556 at 1e-17** — and ★ every single one is on a
+  `Q_ij == 0` structurally-unreachable codon pair. It is also independently needed at tiny π. So #187
+  is CLOSED for dense generators at well-conditioned π, with the sparse-generator residual NAMED.
+- **★ STAGE 2: the 7 de-symmetrisations are SINGLE-SOURCED, closing a LIVE unguarded #189 instance.**
+  `PI_COND_FLOOR` guarded **1 of 7** independent `√π` de-symmetrisations; two unguarded copies in
+  `kernels/holmes_rubin.rs` plus `ts/submat.ts:ensureEig` were reachable via the CAT-GTR / cmixture /
+  mixdom E-step paths — the same silent-wrong-answer class as #189, still shipping. NEW
+  `rust/src/numerics/desym.rs` + `ts/desym.ts` are the one place the basis change is written per tier
+  (plain functions over readable params; no closures), with `PI_COND_FLOOR` + its predicate there, so
+  the guard reaches every transition-matrix site BY CONSTRUCTION. 6 of 7 unified; the 7th
+  (`ts/cluster/dynfield-hr.ts`) is DECLARED and allow-listed BY NAME — cap>2 dynfield is omitted from
+  the port by directive and `--sample-dynfield` is natively refused, so it is outside the ported
+  surface. ★ **Found by grepping the ARITHMETIC** (`sqrt(pi[b]/pi[ai])`, `dInvHalf`, `/ sq[i]`), not
+  any name: none of those sites contains `CLV`, `peel` or `felsenstein`. Byte-neutral **18 of 18**
+  configs (`-o` AND `--trace --thinning 1`, pre/post binary) — re-measured against the FINAL binary
+  after a doc-comment changed its sha, rather than argued from "only a comment".
+- **DRIFT GUARDS, one per tier, each proven non-vacuous by re-introducing the bug.** ★ The pinned
+  class is **ANY DIVISION BY a `√π`-indexed quantity**, not "a de-symmetrisation": an attempt to
+  exempt the safe forward direction STRUCTURALLY fails because `sq[i] * q / sq[j]` and
+  `q * sq[i] / sq[j]` are the same operation with only the second adjacent. The distinction is
+  SEMANTIC, so every division is flagged and each exemption is a written `ALLOWED` entry (file +
+  optional per-expression needle + a mandatory reason), with a test that fails on a STALE allowance.
+  Plus `spellings_differ_so_do_not_merge_them`, pinning that the two IEEE spellings are NOT
+  interchangeable so a future tidy cannot silently unify them and re-baseline one family.
+- **⛔ PADÉ-ON-Q MEASURED AND REJECTED as the blanket formulation** (Ian's call was "measure, then
+  decide"). It IS uniformly ~1e-15 accurate at every `π_min` AND every `t` — one expression, no
+  threshold — but: end-to-end **1.25× (A=4) / 2.62× (A=20, same-binary controlled A/B) / 6.15×
+  (A=61)**; **40-87× per call in the CLI's DEFAULT Throughput tier** (only the eigensolve arm gets
+  BLAS); and **21.6× at n=400**, which would make `--sample-tkfdp` unusable. ★ **PLAN CORRECTION —
+  amortisation is NOT the deciding parameter:** break-even is `K* = 0.05-0.25` distinct branch
+  lengths, all **< 1**, so Padé loses even at ZERO amortisation, because one `symmetric_eigen` is
+  4.5-6.5× CHEAPER than one Padé evaluation. The "1.18×" first indication compared Padé against
+  eigensolve+exp_at, i.e. the UN-amortised cost. Also measured: **96.7-100% of all `exp_at` calls are
+  `s=0`** (no squarings), so Padé's cost is effectively t-INDEPENDENT and the range is set by
+  ALPHABET SIZE, not the branch-length distribution.
+- **★ A NEW LIVE DEFECT, found incidentally — #191.** The production nalgebra `symmetric_eigen` at
+  **A=61** gives **9.93e-07** relative error on the real ECM codon generator at `t=0.3` (1.20e-08 at
+  `t=1.0`) — **1774× worse than LAPACK** on the same algebra and ~100× above the backward-stability
+  bound — at ORDINARY π (4.8e-3) and ORDINARY `t`. `rel_all == rel_big`, so it reaches entries a peel
+  leans on. **Every codon run is affected today** (`-m ecm-rest.json`, GY94, MutSel, MutSel-sites,
+  site-ω, branch-ω, branch-site-ω, codon-site-ω) plus the n=400 TKF-DP pair peel, which calls
+  `ReversibleExp::new` UNCACHED. ⛔ **Invisible to every existing gate by construction**: all of them
+  are differential and TS reaches the same eigensolve over wasm, so both tiers are wrong together —
+  and a golden fixture cannot catch it either, since a golden freezes whatever the engine said. Needs
+  an ABSOLUTE reference. **#192** (an `exp_at` result memo keyed on `(Q bits, t bits)`; measured
+  **7.7-9.7× t-reuse** in fixed-generator chains) would speed up the incumbent AND could make #191's
+  targeted Padé route nearly free. Both await Ian's call — #191 is a codon re-baseline.
+- **Also in this batch:** **#188** — a non-positive or non-finite move-weight total now fails BY NAME
+  at the one site computing it. ★ The logged symptom (an `Option::unwrap` panic at zero) was 1 of 3:
+  `--weight-scale nan --sample-indel` **exits 0** running the LAST term-op 40/40 iterations, and
+  `--weight-scale=-100` **exits 0** running alignSubtree 40/40 — plausible files from the wrong
+  sampler. Caught a REFERENCE ASYMMETRY: TS refuses a non-finite MOVE weight but silently normalises
+  a non-finite CLASS share to 1, so `commands/mcmc.rs` mirrors that. Two anti-over-refusal controls
+  are load-bearing: zero BUILTIN mass with a positive TERM-OP pool is LEGAL (it is what the four
+  `native-cli-parity` dated cells do), and `+Infinity` is NOT refused because TS runs it.
+  **#186** — the warm-start appendix documented the FSA annealing decoder as the only stage-(A) path
+  while the shipped default is `--aligner viterbi-sl`; added `\secref{warmstart-viterbi-sl}`,
+  `\secref{warmstart-profile-nj}` and `\secref{warmstart-decoderchoice}`, plus the previously
+  UNDOCUMENTED `ε = 1e-3` branch-length floor (NJ clips negative branches to zero; one indel across a
+  zero-length branch makes the initial likelihood `−∞` and the chain cannot start).
+- **Incidental, worth fixing:** the committed `p2-pre` criterion baseline quoted in the bench header
+  and in this file (dna4 54 ms / protein8 840 ms) is **STALE BY ~2×** — measured 40.25 / 416.80 ms.
 
 ### Tranche 0 — the 277-guard audit FIXED: 6 silent mis-scores + 5 silent narrowings + 2 reference defects, each killed as a MECHANISM (2026-11-01)
 - Finding `doc/findings/tranche-0-guard-audit-2026-11-01.md` (audit + a per-finding disposition table + the
@@ -1634,7 +1734,9 @@ uncovered cells instead of rediscovering them one defect at a time.
   INC-O3 rests on; **O0c** `rust/src/numerics/exec_mode.rs` `ExecMode{Audit,Throughput,GpuF32}` as the SINGLE SOURCE of
   detgemm's reproducible flag (bit-neutral at default Audit — full engine-logsub-parity backstop 1012/1012 at
   **exactly 0.00e+0**) + TS `ExecModeKind`/`execModeToLedgerTier`; plus the **criterion `engine_chain` bench**
-  (baseline `p2-pre`: dna4 54ms / protein8 840ms — the before-numbers INC-O2/O3 compare against) + a
+  (baseline `p2-pre`: dna4 54ms / protein8 840ms — the before-numbers INC-O2/O3 compare against;
+  ⚠ **STALE BY ~2× as of 2026-11-19** — re-measured 40.25 / 416.80 ms on the current tree, so treat
+  `p2-pre` as a historical marker, not a live comparison point) + a
   branch-wide **typecheck-clean** fix (49 pre-existing latent errors) + lint hygiene. O0d (`EVOLMOVES_ENGINE=
   ts|rust` DB-backend switch) is DEFERRED dependency-correctly to just-before-INC-O3 (INC-O1/O2 stay 0.00e+0 ⇒
   bit-identity still carries DB). NEXT: INC-O1 bit-neutral dedup/refactor (MoveCtx / SubOwner enum / the align

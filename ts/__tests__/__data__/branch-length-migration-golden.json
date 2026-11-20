@@ -58,7 +58,7 @@
   {
     "iter": 4,
     "moveType": "alignSubtree",
-    "logHR_bits": "000000000000e0bc",
+    "logHR_bits": "000000000000d03c",
     "accepted": true,
     "branches": {
       "2": "00000068b877a93f",
@@ -100,7 +100,7 @@
   {
     "iter": 7,
     "moveType": "alignSubtree",
-    "logHR_bits": "44554f07263614c0",
+    "logHR_bits": "48554f07263614c0",
     "accepted": false,
     "branches": {
       "2": "00000068b877a93f",
@@ -114,7 +114,7 @@
   {
     "iter": 8,
     "moveType": "branchSlide",
-    "logHR_bits": "e0cbe13768bbe43f",
+    "logHR_bits": "c0cbe13768bbe43f",
     "accepted": true,
     "branches": {
       "2": "00000068b877a93f",
@@ -170,7 +170,7 @@
   {
     "iter": 12,
     "moveType": "treeScale",
-    "logHR_bits": "001929f140a0c43f",
+    "logHR_bits": "801929f140a0c43f",
     "accepted": true,
     "branches": {
       "2": "ecec3c5ca04caa3f",
@@ -184,7 +184,7 @@
   {
     "iter": 13,
     "moveType": "alignSubtree",
-    "logHR_bits": "00f9b7534cb07cbf",
+    "logHR_bits": "00fcb7534cb07cbf",
     "accepted": true,
     "branches": {
       "2": "e0ec3c5ca04caa3f",
@@ -198,7 +198,7 @@
   {
     "iter": 14,
     "moveType": "treeScale",
-    "logHR_bits": "675ef60fa2f1dabf",
+    "logHR_bits": "a75ef60fa2f1dabf",
     "accepted": false,
     "branches": {
       "2": "e0ec3c5ca04caa3f",
@@ -212,7 +212,7 @@
   {
     "iter": 15,
     "moveType": "branchSlide",
-    "logHR_bits": "005bf862dbd0b03f",
+    "logHR_bits": "005af862dbd0b03f",
     "accepted": true,
     "branches": {
       "2": "e0ec3c5ca04caa3f",
@@ -338,7 +338,7 @@
   {
     "iter": 24,
     "moveType": "alignSubtree",
-    "logHR_bits": "b8774f74348ad33f",
+    "logHR_bits": "ac774f74348ad33f",
     "accepted": true,
     "branches": {
       "2": "8b4ea0a6882fec3f",
@@ -408,7 +408,7 @@
   {
     "iter": 29,
     "moveType": "alignSubtree",
-    "logHR_bits": "000000000000e3bc",
+    "logHR_bits": "000000000000dabc",
     "accepted": true,
     "branches": {
       "2": "8b4ea0a6882fec3f",
