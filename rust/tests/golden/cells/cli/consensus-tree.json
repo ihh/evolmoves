@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "id": "cli/consensus-tree",
+  "question": {
+    "argv": [
+      "consensus-tree",
+      "-i",
+      "{{in:trace}}",
+      "-m",
+      "{{in:model}}",
+      "-o",
+      "{{outprefix}}",
+      "-q"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "trace",
+        "file": "inputs/8f7335eba61da62a/consensus-tree-trace.sto",
+        "sha256": "8f7335eba61da62ad813e32828e457254bf10607b0d47475c147d4f3c1cf1a7d"
+      },
+      {
+        "token": "model",
+        "file": "inputs/678da9bb876df430/jc69-dna.json",
+        "sha256": "678da9bb876df430334e72aff1debdc6ca07ad37c0f90022ba8357d244a3fa6e"
+      }
+    ],
+    "input_digest": "8683ad3f97fdac2e64ce9c741aeb0756dd34a5935376da91f1c1f5c6252cfc80"
+  },
+  "artifacts": [
+    {
+      "layer": "outprefix:.clades.tsv",
+      "file": "cells/cli/consensus-tree.clades.tsv",
+      "value": null,
+      "sha256": "45c99a16abe4349471f567df33797a5ba0ca3c8ed9d5204c80a1c9aaf82614d5",
+      "bytes": 145,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "outprefix:.nex",
+      "file": "cells/cli/consensus-tree.nex",
+      "value": null,
+      "sha256": "18e443f7c7f5e45cf4ec299cfe2050e6d195ab09fe158704b2cacf4f1935d477",
+      "bytes": 214,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "outprefix:.nwk",
+      "file": "cells/cli/consensus-tree.nwk",
+      "value": null,
+      "sha256": "80369fb885c897db534c46fdbb8dab37dc478d444755ed3dcaceb248eb8351f6",
+      "bytes": 104,
+      "certified_by": "ts-cli"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-11-20",
+    "oracle": "ts-cli",
+    "git_sha": "40dae69bde6a5a66d88472ab32e189dab9f7f70a",
+    "gate_at_mint": "ts/__tests__/native-cli-consensus-tree.test.ts :: \"--output: native .nex + .nwk + .clades.tsv == TS byte-for-byte\"",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+      "stdout-equals-nwk: the stdout-only invocation is byte-identical to the frozen outprefix:.nwk layer (104 bytes, cmp-equal), so freezing the -o form loses no answer",
+      "exec-mode-insensitive: every frozen layer is byte-identical with and without --reproducible (measured; pinned by golden_cli.rs)"
+    ],
+    "non_vacuity_at_mint": ""
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

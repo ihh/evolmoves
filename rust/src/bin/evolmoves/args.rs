@@ -1745,14 +1745,21 @@ pub(crate) enum GoldenCmd {
         /// Fixture id to create (must already be declared in the index).
         #[arg(long)]
         cell: String,
-        /// The reference implementation's `-o` output for the SAME arguments.  Mandatory: a fixture
-        /// that cannot be shown equal to the reference cannot be created.
+        /// The reference implementation's `-o` output for the SAME arguments (shorthand for
+        /// `--ts-layer out.sto=<file>`).  Every frozen layer needs reference bytes: a fixture that
+        /// cannot be shown equal to the reference cannot be created.
         #[arg(long = "ts-output")]
-        ts_output: String,
-        /// The reference implementation's `--trace` output for the same arguments (required when the
-        /// fixture freezes the trace layer).
+        ts_output: Option<String>,
+        /// The reference implementation's `--trace` output for the same arguments (shorthand for
+        /// `--ts-layer trace.tsv=<file>`; required when the fixture freezes the trace layer).
         #[arg(long = "ts-trace")]
         ts_trace: Option<String>,
+        /// Repeatable `<layer>=<file>`: the reference implementation's bytes for one frozen layer
+        /// (e.g. `stdout.txt=/tmp/ts.out`, `outprefix:.clades.tsv=/tmp/ts.clades.tsv`,
+        /// `file:emit-model.json=/tmp/ts.emit.json`).  Needed for every layer other than the
+        /// native-only ones, which the reference implementation does not produce at all.
+        #[arg(long = "ts-layer")]
+        ts_layer: Vec<String>,
         /// MANDATORY: the name of the live cross-implementation test that was passing when this fixture
         /// was created.  A fixture records existing evidence; it does not create new evidence.
         #[arg(long)]

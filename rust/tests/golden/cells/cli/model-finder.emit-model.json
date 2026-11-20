@@ -1,0 +1,10 @@
+{
+  "model": "JC69",
+  "baseModel": "JC69",
+  "rateScheme": "",
+  "seqType": "nucleotide",
+  "params": {
+    "treeScale": 0.6944483154622325
+  },
+  "note": "Fitted on a fixed BioNJ guide tree; re-optimise under joint tree+alignment MCMC for final inference."
+}

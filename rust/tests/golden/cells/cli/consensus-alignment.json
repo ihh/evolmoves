@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "id": "cli/consensus-alignment",
+  "question": {
+    "argv": [
+      "consensus-alignment",
+      "-i",
+      "{{in:trace}}",
+      "-m",
+      "{{in:model}}",
+      "-o",
+      "{{outprefix}}",
+      "-q"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "trace",
+        "file": "inputs/5f71951f6c386bb8/consensus-alignment-trace.sto",
+        "sha256": "5f71951f6c386bb8fdc8813149252b60e15800a8058f9fcd207ca09a8f86f8af"
+      },
+      {
+        "token": "model",
+        "file": "inputs/678da9bb876df430/jc69-dna.json",
+        "sha256": "678da9bb876df430334e72aff1debdc6ca07ad37c0f90022ba8357d244a3fa6e"
+      }
+    ],
+    "input_digest": "2ae220921b41674c5b5a63004cb30c0d0d76489523b2cf3512ef2c71bb048d8e"
+  },
+  "artifacts": [
+    {
+      "layer": "outprefix:.reliabilities.tsv",
+      "file": "cells/cli/consensus-alignment.reliabilities.tsv",
+      "value": null,
+      "sha256": "3b746ad94308d3c4cb20fb287839026a0a3e44bffe5bcf8e154cd0c67a5c8063",
+      "bytes": 129,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "outprefix:.fasta",
+      "file": "cells/cli/consensus-alignment.fasta",
+      "value": null,
+      "sha256": "4bed2fddc424b4b2222bb71f67c36e3e45a5942ab72641d2252bbbde9853071c",
+      "bytes": 56,
+      "certified_by": "ts-cli"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-11-20",
+    "oracle": "ts-cli",
+    "git_sha": "40dae69bde6a5a66d88472ab32e189dab9f7f70a",
+    "gate_at_mint": "ts/__tests__/native-cli-consensus-alignment.test.ts :: \"MEA --output: native .fasta + .reliabilities.tsv == TS byte-for-byte\"",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+      "stdout-equals-fasta: the stdout-only invocation is byte-identical to the frozen outprefix:.fasta layer (56 bytes, cmp-equal), so freezing the -o form loses no answer",
+      "input-trace-reproduced: the committed posterior trace is byte-identical when produced by the NATIVE `mcmc --samples` instead of the TS one (4967 bytes, 20 records), so the input privileges neither tier",
+      "exec-mode-insensitive: every frozen layer is byte-identical with and without --reproducible (measured; pinned by golden_cli.rs)"
+    ],
+    "non_vacuity_at_mint": ""
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

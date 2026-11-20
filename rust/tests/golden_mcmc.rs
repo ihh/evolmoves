@@ -116,6 +116,29 @@ fn mcmc_golden_cells_match_their_frozen_artifacts() {
     );
 }
 
+/// ★ The layer check order is per-cell DATA (`CellSpec::layers`), but the `mcmc` family's order was
+/// MEASURED — against a real execution-mode change, on these cells — and `cli::golden::MCMC_LAYER_ORDER`
+/// records that measurement.  This pins the two together: every `mcmc` cell must declare exactly that
+/// order, so the rationale in `cli::golden`'s module docs cannot drift away from the cells it was
+/// measured on, and a future cell cannot silently freeze a narrower or re-ordered set.
+#[test]
+fn every_mcmc_cell_declares_the_measured_layer_order() {
+    let (idx, _root) = load();
+    let want: Vec<String> = golden::MCMC_LAYER_ORDER.iter().map(|s| s.to_string()).collect();
+    let mut n = 0;
+    for spec in idx.cells.iter().filter(|c| c.family == "mcmc") {
+        assert_eq!(
+            spec.layers, want,
+            "{}: the mcmc family's layer order is the MEASURED one (out.sto is blind to an ExecMode \
+             change on 4/4 cells, the trajectory digest catches all 4) — declaring a different order or \
+             a narrower set would make `cli::golden::MCMC_LAYER_ORDER`'s recorded rationale false",
+            spec.id
+        );
+        n += 1;
+    }
+    assert!(n >= 4, "expected the first tranche's four mcmc cells, found {n}");
+}
+
 /// INDEX ↔ filesystem set equality, standalone, so a desync is reported even if every surviving cell
 /// verifies.  (Mirrors the two dump drift-guards: the only defence against silent shrinkage is an
 /// asserted set equality.)

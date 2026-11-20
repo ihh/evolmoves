@@ -32,8 +32,18 @@ pub(crate) fn run(cmd: Cmd) {
     evolmoves::numerics::detgemm::set_reproducible(true);
     match action {
         GoldenCmd::Verify { index, filter } => verify(&index, filter.as_deref()),
-        GoldenCmd::Mint { index, cell, ts_output, ts_trace, gate, cross_check, git_sha, date } => {
-            mint(&index, &cell, &ts_output, ts_trace.as_deref(), &gate, cross_check, &git_sha, &date)
+        GoldenCmd::Mint { index, cell, ts_output, ts_trace, ts_layer, gate, cross_check, git_sha, date } => {
+            // ★ `--ts-output` / `--ts-trace` are SHORTHANDS for the two layers they always meant, so
+            // there is one code path for reference bytes rather than two that can drift.
+            let mut specs: Vec<String> = Vec::new();
+            if let Some(p) = ts_output {
+                specs.push(format!("out.sto={p}"));
+            }
+            if let Some(p) = ts_trace {
+                specs.push(format!("trace.tsv={p}"));
+            }
+            specs.extend(ts_layer);
+            mint(&index, &cell, &specs, &gate, cross_check, &git_sha, &date)
         }
         GoldenCmd::Regen { index, cell, reason, git_sha, date } => {
             regen(&index, &cell, &reason, &git_sha, &date)
@@ -148,12 +158,10 @@ fn spec_of<'a>(idx: &'a GoldenIndex, id: &str) -> &'a CellSpec {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn mint(
     index: &str,
     cell: &str,
-    ts_output: &str,
-    ts_trace: Option<&str>,
+    ts_layer_specs: &[String],
     gate: &str,
     cross_check: Vec<String>,
     git_sha: &str,
@@ -169,13 +177,16 @@ fn mint(
     let bin = bin_path();
     let work = workdir(&spec.id);
     let run = run_cell(&bin, &root, spec, &work).unwrap_or_else(|e| die(format!("golden mint: {e}")));
-    let ts_out = std::fs::read(ts_output)
-        .unwrap_or_else(|e| die(format!("golden mint: read --ts-output {ts_output}: {e}")));
-    let ts_tr = ts_trace.map(|p| {
-        std::fs::read(p).unwrap_or_else(|e| die(format!("golden mint: read --ts-trace {p}: {e}")))
-    });
-    if spec.layers.iter().any(|l| l == "trace.tsv") && ts_tr.is_none() {
-        die("golden mint: this cell freezes the trace.tsv layer, so --ts-trace is required".to_string());
+    let mut ts_layers: std::collections::BTreeMap<String, Vec<u8>> = Default::default();
+    for s in ts_layer_specs {
+        let (layer, path) = s.split_once('=').unwrap_or_else(|| {
+            die(format!("golden mint: --ts-layer expects <layer>=<file>, got {s:?}"))
+        });
+        let bytes = std::fs::read(path)
+            .unwrap_or_else(|e| die(format!("golden mint: read --ts-layer {layer} from {path}: {e}")));
+        if ts_layers.insert(layer.to_string(), bytes).is_some() {
+            die(format!("golden mint: reference bytes for layer {layer:?} were supplied twice"));
+        }
     }
     // The PRIOR cell, if any, so a re-mint carries its history forward.
     let prior = golden::load_cell(&root, spec).ok();
@@ -184,8 +195,7 @@ fn mint(
         spec,
         &run,
         WriteMode::Mint {
-            ts_output: ts_out,
-            ts_trace: ts_tr,
+            ts_layers,
             gate_at_mint: gate.to_string(),
             cross_checks: cross_check,
             git_sha: git_sha.to_string(),

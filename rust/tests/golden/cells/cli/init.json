@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "id": "cli/init",
+  "question": {
+    "argv": [
+      "init",
+      "-i",
+      "{{in:unaligned}}",
+      "-m",
+      "{{in:model}}",
+      "--aligner",
+      "viterbi-sl",
+      "-s",
+      "42",
+      "-o",
+      "{{out}}",
+      "-q"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "unaligned",
+        "file": "inputs/242f712aed868d65/init-unaligned.fa",
+        "sha256": "242f712aed868d65ee19db9b67fa3602538cb716c756ce63a81592d91657089e"
+      },
+      {
+        "token": "model",
+        "file": "inputs/fcb4bf97a56f84b8/init-gtr-dna.json",
+        "sha256": "fcb4bf97a56f84b8d7d9619599eb19f46ff5c631b2c40b7dd004db4b6257b9fb"
+      }
+    ],
+    "input_digest": "7c1bcb6288586c3ce76a051dc945649276bf84ed133cc62f5f4ad3f306095454"
+  },
+  "artifacts": [
+    {
+      "layer": "out.sto",
+      "file": "cells/cli/init.out.sto",
+      "value": null,
+      "sha256": "158051ce9e03802f3047bdf4cfa71cbc3ff27e5e7416e176f25517d94a6cfd85",
+      "bytes": 464,
+      "certified_by": "ts-cli"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-11-20",
+    "oracle": "ts-cli",
+    "git_sha": "40dae69bde6a5a66d88472ab32e189dab9f7f70a",
+    "gate_at_mint": "ts/__tests__/native-cli-init.test.ts :: \"unaligned DNA, --aligner viterbi-sl, byte-identical Stockholm\"",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+      "aligner-axis-collapse: --aligner {viterbi-sl, fsa, profile-nj} give the SAME sha256 on this fixture (158051ce9e03802f), so this one cell IS all three; the flag is wired (they diverge on a divergent fixture)",
+      "exec-mode-insensitive: the frozen out.sto is byte-identical with and without --reproducible (measured; pinned by golden_cli.rs)"
+    ],
+    "non_vacuity_at_mint": ""
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

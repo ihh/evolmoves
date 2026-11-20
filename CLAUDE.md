@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-19)
+## Current state (last updated 2026-11-20)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **440 suites / 4967 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
@@ -114,7 +114,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **289 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 200, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate) + the CI det-math clippy gate
+Rust: **303 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 219, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -383,6 +383,87 @@ RESOLVED as conditioning). Tasks #186/#187/#188/#189 closed, #190 stages 1-2 shi
   the runner turns into a HARD THROW, i.e. a reachable ABORT, not a wrong answer — the opposite of what the
   issue title suggests. What remains is a faithfulness divergence (TS aborts where Rust cleanly rejects) plus
   the shared-helper + symmetric-clamp cleanup; details in the plan.
+
+### R1e batch 1 — the `cli` golden family: 5 non-`mcmc` subcommand cells, 9 frozen layers (2026-11-20)
+Plan `doc/plans/rust-port-ts-retirement.md` → R1e (which now carries the full batch record + the
+refusal list + the next three batches in order). **The FIRST golden cells that are not a chain.**
+`cli/{score-msa, consensus-tree, consensus-alignment, model-finder, init}`, gated by
+`rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin.
+**ADDITIVE, MEASURED:** cargo **289 → 303**, the 28 committed cells BYTE-UNTOUCHED
+(`golden verify: KNOWN DEFECT=6 OK=27`, exit 0, every kernel cell's `at_mint` fraction unmoved), both
+wasm artifacts **BYTE-IDENTICAL after a full `npm run build:wasm`** (sha256 `694eb02bd212de42…` before
+and after — so the TS leg cannot have moved), and all five live differential jest gates still green
+(41 tests).
+- **H1/H2 — layers are DATA, and the layer NAME carries the sink token.** `RunOutput`'s four fixed
+  fields + `LAYER_ORDER: [&str;4]` + the `layer()` match became a `BTreeMap<String, Vec<u8>>` filled
+  from the cell's own declared list, checked in the cell's own order.  New sink tokens `{{outprefix}}`
+  (three subcommands take `-o <prefix>` and write `<prefix>.<ext>`) and `{{file:<tag>}}`
+  (`--emit-model`), with the layer spelled `outprefix:.clades.tsv` / `file:emit-model.json` so the
+  layer RESOLVES to the path its own argv token produced — ★ no second list to keep in step with
+  `argv`, and a cell that declares a layer whose sink it forgot is told which token is missing.
+  The measured `mcmc` order survives as `MCMC_LAYER_ORDER` and is now PINNED against every `mcmc`
+  cell, so the rationale recorded in `cli::golden`'s module docs cannot drift from the cells it was
+  measured on.  **Digest-neutral by construction:** `input_digest` covers `argv ‖ exec_mode ‖ inputs`,
+  NOT `layers`.
+- **★ The mint gate got STRONGER, not just generalised.** Every frozen layer must now be either
+  TS-certified (reference bytes supplied AND byte-equal) or one of `NATIVE_ONLY_LAYERS`; reference
+  bytes FOR a native-only layer, or for a layer the cell does not freeze, are refused too.  The former
+  `_ => "rust-regen"` fall-through could stamp an UNCERTIFIED provenance onto a mint — a cell asserting
+  a false fact about its own oracle, i.e. this tier's dominant risk re-entering through the writer.
+  `--ts-output`/`--ts-trace` are now shorthands for the repeatable `--ts-layer <layer>=<file>`.
+- **H6 — non-vacuity had to become CONTENT-based, and that is mandatory not conventional.** `require`
+  is move-stats-only and a SUBCOMMAND produces no move-stats, so a `cli` cell's `require` would be `{}`
+  and the cell would pass forever (the failure this repo has been bitten by twice).
+  `NonVacuity.content` is a list of tagged `ContentCheck` DATA dispatched to a registry of five pure
+  fns (`layer-min-occurrences`, `layer-absent`, `layer-min-lines`,
+  `layer-distinct-numeric-column-values-at-least`, `layer-numeric-column-rows-below`); each REFUSES a
+  vacuous parameterisation (a zero count, a missing needle, `at_least 1` on the distinct-values
+  predicate) and an UNKNOWN tag is a HARD failure, never a skip.  A mint is refused outright when a
+  cell declares no instrument at all.  ★ **And the honest statement of what a content check buys when
+  the same layer is frozen byte-for-byte: on a plain verify it is IMPLIED — its value is that it
+  SURVIVES A REGEN**, so a `golden regen --reason` that lands on a DEGENERATE answer (a perfect score,
+  a single-clade consensus, a gapless warm start) fails instead of being blessed.
+- **Every instrument is a number read off a real run, and every one is proven to BITE.** score-msa TCS
+  `0.3750` (with the perfect line required ABSENT); consensus-tree `clades.tsv` support `0.6000` ×2;
+  ★ consensus-alignment `reliabilities.tsv` 3 of 10 columns at `0.950000` — **the load-bearing one**,
+  because the decoded FASTA has ZERO gaps on this trace so the suite's own `stdout.length > 0` is
+  VACUOUS and a byte-freeze alone could not tell a real column-DAG decode from the identity answer;
+  model-finder 6 distinct BIC values `325.367…344.957`; init 4 `anc_` + exactly 2 gaps.  Proven by
+  **15 perturbations** (5 cells × {byte, content-threshold, argv}) plus **all 9 layers** individually
+  (ENGINE CHANGED at the right layer, exit 1), and a cargo test that re-runs every declared predicate
+  against its own frozen bytes AND against a per-predicate degenerate substitute.
+- **⛔ H9 — the ExecMode control is NOT inherited, as a CHECKED premise rather than an omission.**
+  MEASURED: every frozen layer of all five cells is byte-identical with and without `--reproducible`,
+  so the `mcmc` family's control (which moves the trajectory digest on 4/4) would be VACUOUS here — and
+  that control's own assertion is that going vacuous is the real risk.
+  `the_execmode_control_is_absent_because_this_family_is_execmode_insensitive` pins the premise and
+  FAILS the day a `cli` cell becomes ExecMode-sensitive, which is when the control becomes available.
+- **H7 + a drift guard the batch's own absence motivated.** `golden_mcmc.rs` filters `family == "mcmc"`
+  in every load gate, so a `cli` cell would have had NO cargo-side assertion at all;
+  `every_golden_family_has_a_cargo_gate_file` now asserts a two-directional set equality between the
+  families in `INDEX.json` and the `golden_<family>.rs` files on disk, so a NEW family fails until it
+  gets a gate and a STALE mapping entry fails too.  TS-INDEPENDENCE re-verified on the BUILT binaries
+  under `env -i PATH=<empty dir>`: `golden_cli` **7/7**, `golden_mcmc` **14/14**, `golden_kernel`
+  **17/17**, all exit 0 (control: not even `sh` resolves).
+- **★ THREE MEASURED SCOPE CORRECTIONS to the survey, recorded in the cells rather than smoothed over.**
+  (1) `-o <prefix>` **SUPPRESSES stdout entirely** on `consensus-tree` and `consensus-alignment`
+  (0 bytes), so one invocation cannot freeze both stdout and the sidecars as the scope assumed — but
+  the stdout-only form is BYTE-IDENTICAL to the frozen `.nwk` / `.fasta` layer (104 / 56 bytes,
+  cmp-equal), so freezing the `-o` form loses no answer.  (2) `init` is **ONE** cell, not three:
+  `--aligner {viterbi-sl,fsa,profile-nj}` give the SAME sha256 (`158051ce9e03802f`) on the suite's own
+  fixture, so three cells would buy nothing AND make an `--aligner`-ignored regression invisible; the
+  flag IS wired (they diverge on a divergent fixture).  (3) For all five cells the gate's argv IS the
+  cell's argv token-for-token (no native-only sink to strip), so `mint.ts` SAYS SO and checks the
+  declaration is consistent, instead of re-running the identical comparison and reporting two checks.
+- **Refused BY NAME:** `import × manifest.json` (MEASURED non-deterministic — a wall-clock `timestamp`
+  plus the absolute out-dir twice; ⛔ the fix is to make the GENERATOR deterministic at source, not a
+  hand-written `volatile_fields` list redacting the output of the thing under test);
+  `resume-cross-tier` as resume cells (a two-invocation question `run_cell` cannot express) and its
+  `--summed-out-msa` family (pins a KNOWN TS defect by design); `launch` (NATIVE oracle ⇒ R5);
+  `validate-composition` + the error halves of 7 suites (~27 tests, blocked on the **stderr/exit-code
+  layer**, deliberately deferred so it is designed ONCE with R1a's `flag-surface` +
+  `latent-state-refusals` — a refusal pinned on its stderr MESSAGE is what the repo's own rule
+  requires); `init --aligner {fsa,profile-nj}` as separate cells.
 
 ### T4.ABS — the ABSOLUTE oracle: 24 frozen HIGH-PRECISION kernel references, and TWO new candidate defects (2026-11-20)
 Plan `doc/plans/rust-port-ts-retirement.md` → `T4.ABS (T4.2 increment 2)`. **The instrument the repo did

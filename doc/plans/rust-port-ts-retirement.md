@@ -830,7 +830,23 @@ algorithmically different route is MANDATORY rather than nice-to-have.
 
 ### Remaining — ENUMERATED BY NAME. Nothing here is "and the rest".
 
-**R1 — the 48 TS-ORACLE `native-cli-*` suites.** None is yet fully frozen; two are partially anchored
+**R1 — the 48 TS-ORACLE `native-cli-*` suites.** **FROZEN so far: 5** (R1e batch 1, 2026-11-20 — the
+whole parity half of `score-msa`, `consensus-tree`, `consensus-alignment`, `model-finder`, `init`;
+their ERROR halves are blocked on **H3** and stay unfrozen, so those five suites are frozen for the
+answers they compute and not for the refusals they pin).
+⛔ **MEASURED 2026-11-20 — THIS ENUMERATION IS INCOMPLETE BY FOUR, and the section header's claim
+("ENUMERATED BY NAME.  Nothing here is 'and the rest'") is therefore false as written.**  There are
+**73** `native-cli-*.test.ts` files on disk, but R1's "48 TS-oracle" + R5's "21 Rust-oracle" = **69**.
+The four missing are the ones added AFTER the Batch-G audit that produced those counts, and none is
+listed in either tranche: **`native-cli-tranche0-guards`** (53 tests; appears in the plan only as a
+Tranche-0 batch record), **`native-cli-zero-move-weight`** (9; named NOWHERE in this plan),
+**`native-cli-invariable-zero-generator`** (15; named NOWHERE in this plan), and
+**`native-cli-mixdom-exch-parity`** (7; appears only in an R9 prose mention).  All four are
+native-vs-TS-CLI differential gates ⇒ they belong in **R1**, and each should be assigned a tranche
+before anyone treats R1 as a closed list.  ★ This is the [[hand-maintained-list-drift-class]] applied
+to the plan's own COMPLETENESS claim: a by-name enumeration goes stale the moment a suite is added
+without touching it, and the claim is exactly the kind of sentence nobody re-measures.
+Two more are partially anchored
 (`native-cli-resume-cross-tier` leg 1 for three cells, `native-cli-default-weights-parity`'s
 `--sample-gy-omega` row for one). By tranche:
 - *R1a cheap folded/owner `mcmc` cells (freeze directly):* the rest of `default-weights-parity`,
@@ -840,17 +856,141 @@ algorithmically different route is MANDATORY rather than nice-to-have.
   `combination-matrix`, `final-target`, `profile-mixture-siblings`, `faithfulness-nits`,
   `flag-surface` + `latent-state-refusals` (STDERR-MESSAGE pins, not byte artifacts — needs a
   `stderr` artifact layer), and `tkfdp` (⚠ `#[ignore]` tranche: ~1 s/iteration at C=10 here, 15–60 s on
-  the heavier fixtures).
+  the heavier fixtures).  **+ RE-TRANCHED IN from R1e (2026-11-20, measured):** `treeless-bionj`
+  (★ the CHEAPEST cell left in Tranche 4 — needs NO harness change at all: stable `out.sto` /
+  `trace.tsv` / `trajectory-hash` / `move-stats.tsv`, and its trajectory digest IS ExecMode-sensitive
+  (`89abb88fb5d232e4 → 03edf7078a02655b`) so it keeps the existing control test honest) and
+  `rate4site` (an `mcmc` invocation with 3 extra `{{out}}`-derived sidecars — no new token, just a
+  declared extra-layer list; `move-stats` IS available, so the existing `require` works); plus the 4
+  remaining `resume-cross-tier` LEG-1 cells (`--sample-indel`, `--sample-cat`, `--mixdom`,
+  `--sample-raser`).
 - *R1b Mode-2 / dated:* `mode2-dated-parity`, `dated-bl-derive`, `timevalid-slide`, `constraint`,
   `calibrate-correction`.
 - *R1c runner / stopping / tuning:* `adapt-weights`, `auto-burn-in`, `auto-imply`, `target-ess`,
   `tuning-flags`, `move-weights`, `weights-file`, `samples`, `trajectory-hash`.
 - *R1d multi-chain:* `replica`, `replica-folded` (cold rung only). `--rung-concurrency > 1`,
   `--families`, `--chains`, `--asdsf` are UNPORTED ⇒ **nothing to freeze** (see R7).
-- *R1e non-`mcmc` subcommands — the easiest tranche, mostly deterministic text; do it early for volume:*
-  `init`, `launch`, `import-manifest`, `import-sidecars`, `build-manifest`, `validate-composition`,
-  `options-spec`, `model-finder`, `score-msa`, `consensus-tree`, `consensus-alignment`,
-  `posterior-predictive`, `rate4site`, `calibrate-weights`, `treeless-bionj`, `resume-cross-tier`.
+- *R1e non-`mcmc` subcommands.* ⚠ **The "easiest tranche, mostly deterministic text" framing was HALF
+  right and is corrected here:** the determinism survey came out BETTER than hoped (10 of 11 probed
+  artifacts byte-stable, one hard blocker) but the tranche is **four freeze shapes, not one, and 5 of
+  these 16 suites do not belong in it at all** — only **9** are genuinely "spawn one subcommand,
+  freeze its text", and ~30 of its ~126 tests are stderr refusal pins.
+  **✓ FROZEN (batch 1):** `score-msa`, `consensus-tree`, `consensus-alignment`, `model-finder`,
+  `init` (parity halves; error halves → H3).
+  **Still in R1e:** `calibrate-weights`, `import-sidecars`, `build-manifest` (batch 2, needs
+  `{{outdir}}` + the H8 TS shim), `options-spec` (batch 3, with H3), `import-manifest` (batch 4,
+  blocked on H5), `validate-composition` (H3), and **`posterior-predictive`, whose PARITY half is
+  still unassigned to a batch** — it was probed (deterministic, ExecMode-insensitive) but the survey's
+  per-suite table gave it no row, mentioning it only for its 4 error cells.  Name a shape for it in
+  batch-2 scoping.
+  **RE-TRANCHED OUT (do not look for them here):** `treeless-bionj` + `rate4site` are `mcmc`-family
+  cells → **R1a**; `launch` is NATIVE-oracle → **R5**; `resume-cross-tier` is a two-invocation
+  question → **R9 refusal** (leg 1 only is expressible, and 3 of its 7 already exist as
+  `mcmc/{base-dna,gtr,gamma4}`).
+
+  **R1e BATCH 1 SHIPPED (2026-11-20): the `cli` family — 5 cells, 9 frozen layers, ~0.4 s to verify.**
+  `cli/{score-msa, consensus-tree, consensus-alignment, model-finder, init}`, gated by
+  `rust/tests/golden_cli.rs` (7 tests) + 3 new `cli::golden` unit tests; cargo **292 → 303**, both wasm
+  artifacts BYTE-IDENTICAL after a full rebuild (`694eb02bd212de42…`), and the 28 committed cells
+  byte-untouched (`golden verify: KNOWN DEFECT=6 OK=27`, exit 0).  **Write-up:
+  `doc/findings/r1e-subcommand-freeze-2026-11-20.md`** (the survey, the provenance rule, the
+  determinism hazards, the non-vacuity proofs, the refusals); the per-cell measurements are also
+  reproduced in the cells' own `note` / `cross_checks` fields, so they travel with the fixture.
+  - **Harness changes landed:** **H1** generic artifact layers (`RunOutput.layers: BTreeMap`;
+    `LAYER_ORDER` → per-cell `CellSpec::layers`, with the measured `mcmc` order kept as
+    `MCMC_LAYER_ORDER` and PINNED against every `mcmc` cell by a new `golden_mcmc.rs` test).  **H2**
+    new sink tokens `{{outprefix}}` + `{{file:<tag>}}`, with the LAYER NAME carrying the tag
+    (`outprefix:.clades.tsv`, `file:emit-model.json`) so there is no second list to keep in step with
+    `argv`.  **H6** content-based non-vacuity: `NonVacuity.content` = tagged `ContentCheck` data
+    dispatched to a registry of 5 pure fns, each refusing a vacuous parameterisation and each proven to
+    bite.  **H7** `golden_cli.rs` + a `every_golden_family_has_a_cargo_gate_file` census (the guard that
+    would have caught this family's absence).  **H8-tokens** `mint.ts` renders the new tokens and passes
+    per-layer reference bytes via the new repeatable `golden mint --ts-layer <layer>=<file>`
+    (`--ts-output`/`--ts-trace` are now shorthands for it).
+  - **★ HARNESS CHANGES STILL OWED — enumerated so the next increment is a LOOKUP, not a re-derivation.**
+    In dependency order, with the concrete content each one needs:
+    **H3 (stdout/stderr/exit layer)** — `RunOutput` gains `stdout`/`stderr`/`exit_code` (free from the
+    existing `Command::output()`); `run_cell` must STOP requiring `out.status.success()` (today a
+    nonzero exit returns `Err` and is reported as `EngineChanged { layer: "spawn" }`, so a refusal cell
+    is literally unrunnable); `CellSpec` gains `expect_exit: Option<i32>` (absent ⇒ "must be 0" =
+    today's behaviour) which ⛔ **must enter `input_digest` ONLY WHEN `Some`**; `stderr.txt` should
+    check BEFORE `stdout.txt` (a refusal's whole content IS its stderr).  Gates ~27 error tests here +
+    R1a's `flag-surface` + `latent-state-refusals`.
+    **H4 (path normalisation)** — by TOKEN-REVERSE SUBSTITUTION: before freezing or comparing a text
+    layer, replace every rendered absolute path (each `{{in:…}}`, the work dir, `{{out}}`/`{{outdir}}`/
+    `{{outprefix}}`, `{{file:…}}`) with the token that produced it, DERIVED from the render map so it
+    cannot drift; declared per layer (`normalize: ["paths"]`) so a raw-byte layer says so.
+    **H5 (`import` provenance at source)** — give `import` the provenance pinning `__build-manifest`
+    already gets from its config.  ⛔ NOT a `volatile_fields` redaction list.  It is a CLI-surface
+    addition, hence its own batch.
+    **H8-shim** — `__build-manifest` and `__parse-options` have NO TS subcommand (their oracle is an
+    in-process TS library call: `buildRunManifest` from `ts/evolbrew/manifest-builder`, `parseOptions`
+    from `ts/options-spec`), so minting them needs a small TS reference shim that writes the oracle
+    bytes to a file for `--ts-layer`.
+    **`{{outdir}}`** — an empty per-run DIRECTORY sink (`import -o` is a dir, not a file or a prefix).
+  - **Mint gate strengthened, not just generalised:** every frozen layer must now be either
+    TS-certified (bytes supplied AND byte-equal) or one of `NATIVE_ONLY_LAYERS`; the former
+    `_ => "rust-regen"` fall-through could stamp an UNCERTIFIED provenance onto a mint.  A cell with NO
+    non-vacuity instrument at all is also refused (`require` is move-stats-only, and a subcommand has
+    none ⇒ a `cli` cell without `require.content` would pass forever).
+  - **⛔ H9 — the ExecMode control is NOT inherited, as a CHECKED scope statement.** MEASURED: every
+    frozen layer of all five cells is byte-identical with and without `--reproducible`, so the `mcmc`
+    family's control would be VACUOUS here.  `the_execmode_control_is_absent_because_this_family_is_execmode_insensitive`
+    pins that premise and FAILS the day a `cli` cell becomes ExecMode-sensitive — which is when the
+    control becomes available and should be added.
+  - **Three MEASURED scope corrections to the survey** (all recorded in the cells): `-o <prefix>`
+    SUPPRESSES stdout on `consensus-tree` and `consensus-alignment` (0 bytes), so one invocation cannot
+    freeze both — but the stdout-only form is byte-identical to the frozen `.nwk` / `.fasta` layer
+    (104 / 56 bytes, cmp-equal), so freezing the `-o` form loses no answer; and `init` is ONE cell
+    because `--aligner {viterbi-sl,fsa,profile-nj}` collapse to the same sha256 on the suite's fixture.
+  - **Refused BY NAME this batch, each with its reason in this plan's R9 list:** `import × manifest.json`
+    (MEASURED non-deterministic — a wall-clock `timestamp` + the absolute out-dir twice; needs H5, i.e.
+    making the generator deterministic at SOURCE rather than redacting the output of the thing under
+    test); `resume-cross-tier` as resume cells (a two-invocation question `run_cell` cannot express) and
+    its `--summed-out-msa` family (pins a KNOWN TS defect by design); `launch` (NATIVE oracle ⇒ R5, not
+    R1e); `validate-composition` + the error halves of 7 suites (~27 tests, blocked on **H3**, the
+    stderr/exit-code layer, to be designed ONCE together with R1a's `flag-surface` +
+    `latent-state-refusals`); `init --aligner {fsa,profile-nj}` as separate cells.
+  - **Next, in order:** batch 2 = `calibrate-weights` + `import-sidecars` + `build-manifest` (needs
+    `{{outdir}}` and a small TS reference shim — `__build-manifest` and `__parse-options` have NO TS
+    subcommand, their oracle is an in-process library call); batch 3 = `options-spec` + the H3
+    stderr-layer increment; batch 4 = H5, then `import-manifest`.  **★ Outside R1e, at zero harness
+    cost:** `treeless-bionj` and `rate4site` are `mcmc`-family cells (mis-filed in R1e) — `treeless-bionj`
+    needs NO harness change and its trajectory digest IS ExecMode-sensitive, so it keeps the existing
+    control honest.
+  - **Full gate record (all three tiers run to completion, 2026-11-20):** cargo
+    `--release --features cli` **303 passed / 0 failed** (baseline 292, +11); tier-1 fast jest
+    **364 passed / 2 skipped of 366 suites, 3200 passed / 7 skipped of 3207 tests**, 0 failures, 273 s
+    (⚠ the `smide-forward-shim` RSS-delta flake did NOT fire); `npx jest native-cli- --runInBand`
+    **73 suites / 741 tests**, 0 failures; both det-math clippy gates exit 0; `npm run typecheck`
+    exit 0; `golden verify` **KNOWN DEFECT=6 OK=27** exit 0 with its output byte-identical to the
+    pre-batch baseline but for the count line.  The ~93-min `engine-logsub-parity` backstop was
+    **NOT NEEDED and not run** — `git status --porcelain | grep -E
+    'rust/src/(engine|numerics|kernels|models)/'` is EMPTY (the only `rust/src` edits are
+    `cli/golden.rs` and two `bin/evolmoves/` files), and both wasm artifacts are byte-identical at
+    sha256 `694eb02bd212de42…`, so no numeric path the backstop exercises moved on either tier.
+
+#### ★ R1 DETERMINISM-HAZARD TABLE — reusable for R1a–R1d, so it is not re-surveyed per tranche
+The hazard classes are properties of the artifact's OUTPUT SHAPE, not of the subcommand, so this
+transfers.  Full write-up + measurements: `doc/findings/r1e-subcommand-freeze-2026-11-20.md` §3.
+
+| hazard | where MEASURED | disposition |
+|---|---|---|
+| wall-clock timestamp | ⛔ `import`'s `manifest.json` (`"timestamp": "2026-11-20T17:03:02.002Z"`, two runs 60 s apart differ) | the tranche's ONLY hard blocker ⇒ R9 refusal until **H5** (pin the generator's provenance AT SOURCE; a `volatile_fields` redaction list would be a fresh [[hand-maintained-list-drift-class]] redacting the output of the thing under test) |
+| absolute path in output | same `manifest.json` (out-dir at lines 8 + 319); `import` stdout even under `-q`; `score-msa`'s ERROR stderr | batch 1 AVOIDED it by selection (no frozen layer names a path — checked).  General fix = **H4** normalise by TOKEN-REVERSE SUBSTITUTION, DERIVED from the render map so it cannot drift.  ⚠ a path-SHAPED literal argv token (`/no/such.fa`) is verbatim-stable and needs nothing |
+| version / git-sha | `manifest.json`.  `__build-manifest` has the same 3 fields but PINNED IN ITS INPUT CONFIG — that is the shape H5 should copy | verified ABSENT from all 5 frozen layers |
+| map/set iteration order | `options-spec` (`toEqual` is order-independent; a byte freeze pins key order) | deterministic (`serde_json` `preserve_order`) ⇒ a legitimate WIDENING, but it must be **DECLARED** (the `ColumnPolicy.ts_comparable:false` precedent), not slipped in |
+| RNG | `init` takes `-s 42` | ANALYSED not assumed: the only RNG is `select_pairs`, and at ≤16 seqs under `auto` it takes `select_pairs_full` which draws nothing ⇒ the seed is INERT here |
+| ExecMode (reassoc/SIMD) | every `cli` subcommand is INSENSITIVE on every frozen layer | ⇒ the `mcmc` control would be VACUOUS here; the measured premise is PINNED instead and FAILS if a `cli` cell ever becomes sensitive.  ⚠ **R1a–R1d are `mcmc`-shaped: the control APPLIES and is non-vacuous there** (`treeless-bionj` digest `89abb88f…→03edf707…`, `rate4site` `1b6fa236…→040d160a…`) |
+| two-invocation question | `resume-cross-tier` (`--checkpoint` then `--resume`) | `run_cell` spawns ONE process ⇒ not a determinism problem but an EXPRESSIBILITY one ⇒ R9 |
+| nonzero exit / stderr-only answer | ~27 tests over 11 suites | `run_cell` requires `status.success()` today ⇒ a refusal cell is unrunnable ⇒ **H3**.  ⛔ `expect_exit` must enter `input_digest` **only when `Some`**, else all four committed `mcmc` cells go FIXTURE STALE exactly when re-minting them needs TypeScript (same trap + fix as the kernel family's `probe`) |
+| ★ an EASY fixture making the primary artifact vacuous | `consensus-alignment`'s decoded FASTA has ZERO gaps, so the suite's own `stdout.length > 0` is vacuous | the discriminator was in a SECONDARY artifact (3 of 10 reliabilities at `0.950000`).  **Generalises: on an easy fixture the primary artifact can be the identity answer while a sidecar still proves the algorithm ran** |
+| ★ a flag AXIS that collapses on the fixture | `init --aligner {viterbi-sl,fsa,profile-nj}` all give sha `158051ce9e03802f` here (they diverge on a divergent fixture, so the flag IS wired) | freeze ONE cell and RECORD the collapse — freezing three identical answers costs 3 cells, buys nothing, and would make an `--aligner`-ignored regression invisible |
+
+★ **Structural fact worth knowing before touching the layer machinery:** `input_digest` hashes
+`argv ‖ exec_mode ‖ inputs` and **NOT** `layers`, so generalising the sink/layer machinery is
+**FIXTURE-STALE-NEUTRAL by construction** for already-committed cells (verified by reading the digest
+code, then confirmed by the post-batch `golden verify` output being byte-identical).
 
 **R2 — `engine-logsub-parity.test.ts`, the largest and hardest.** NOT a CLI freeze: these are per-case
 SCALAR assertions (maxHRΔ, logSub/logIndel/logHR, final params/BL/MSA bit-identity) against TS library
@@ -927,6 +1067,34 @@ Holmes-Rubin outside-pass association), so it is no longer a refusal but an ordi
 SELF-gated skips
 (`ledger-dynamodb-store`, `_diag_reattach_forward_breakdown`); and every composition whose refusal
 message asserts a parity fact (those need their own live gate, per the Batch-H rule).
+
+**R9 additions from R1e batch 1 (2026-11-20).** ⚠ Note that these introduce a SECOND refusal reason
+alongside "known-wrong on one side": **NON-FREEZABLE** (the answer is right but not reproducible, or
+the question is not expressible).  Both must be refused, but only the first is a correctness
+statement — do not conflate them when reading this list.
+1. **`import` × `manifest.json`, all 13 cells — NON-FREEZABLE.** MEASURED non-deterministic: a
+   wall-clock `timestamp` plus the absolute out-dir embedded twice.  Refuse until **H5** makes the
+   generator deterministic AT SOURCE.
+2. **`resume-cross-tier`, all 7 four-leg families + the 2 codon cells, as RESUME cells —
+   NON-EXPRESSIBLE.** A two-invocation `--checkpoint`-then-`--resume` sequence; `run_cell` spawns one
+   process.  Leg 1 alone is expressible and 3 of the 7 already exist as `mcmc/{base-dna,gtr,gamma4}`;
+   the other 4 (`--sample-indel`, `--sample-cat`, `--mixdom`, `--sample-raser`) belong in R1a.
+3. **`resume-cross-tier --summed-out-msa` — KNOWN-WRONG** (the classic reason): it pins a TS DEFECT by
+   design — TS writes an unresumable checkpoint, exits 0, then dies `unknown StateSlot kind:
+   'AncestralSeqs'`, while the native refuses the write upfront.  Never mintable.
+4. **`resume-cross-tier` legs 3 and 4 generally** — they assert a TS BEHAVIOUR, not a native answer.
+5. **`launch`, all 3 cells — WRONG TRANCHE, not refused on merit.** Its oracle is NATIVE
+   (`native launch == native mcmc`; its own header says "NOT asserted here: native launch == *TS*
+   launch"), so there is no TS certification to transcribe and `golden mint` would refuse for the
+   right reason.  **R5 rehome.**
+6. **`validate-composition` (8) + the error halves of `score-msa` (5), `consensus-tree` (3),
+   `posterior-predictive` (4), `model-finder` (1), `consensus-alignment` (1), `init` (1), `import` (1),
+   `calibrate-weights` (1), `treeless-bionj` (1), `rate4site` (1) — ~27 tests, BLOCKED ON H3**, not
+   refused on merit.  Freeze as ONE stderr/exit-code increment together with R1a's `flag-surface` +
+   `latent-state-refusals`, so the layer is designed once.
+7. **`init --aligner {fsa, profile-nj}` as SEPARATE cells — VACUOUS.** Measured byte-identical to
+   `viterbi-sl` on the suite's fixture (sha `158051ce9e03802f` ×3).  One cell is frozen and the
+   collapse is RECORDED in it; see the hazard table's flag-axis row.
 
 ### Risks, and the mechanical defences actually in place
 **R-A (dominant): freezing a wrong value canonises a bug — permanently and invisibly.** A golden has

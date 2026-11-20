@@ -1,0 +1,11 @@
+ModelFinder sweep — 5 nucleotide sequences, 50 sites; ranked by BIC
+
+rank	model	k	lnL	BIC	dBIC
+1	JC69	0	-162.683	325.367	0.000
+2	K80	1	-162.664	329.240	3.873
+3	JC69+G	1	-162.729	329.370	4.004
+4	K80+G	2	-162.709	333.241	7.874
+5	HKY85	4	-162.654	340.956	15.589
+6	HKY85+G	5	-162.698	344.957	19.590
+
+Best model: JC69  (BIC = 325.367, lnL = -162.683, k = 0)

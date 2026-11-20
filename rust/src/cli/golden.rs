@@ -86,7 +86,8 @@ pub struct CellSpec {
     /// The subcommand argv in TOKEN form.  Path-bearing arguments use tokens so the digest is
     /// location-independent and the same cell verifies from any checkout:
     /// `{{in:<name>}}` → an input copied under `inputs/`, `{{out}}` / `{{trace}}` / `{{hash}}` /
-    /// `{{stats}}` → per-run temporary files.  `--reproducible` is supplied by the harness, not here.
+    /// `{{stats}}` / `{{outprefix}}` / `{{file:<tag>}}` → per-run temporary paths (see
+    /// [`render_sink_token`]).  `--reproducible` is supplied by the harness, not here.
     #[serde(default)]
     pub argv: Vec<String>,
     /// Input files this cell is minted against, copied into the golden tree (never referenced across
@@ -94,7 +95,21 @@ pub struct CellSpec {
     /// edited, and that directory is the one Phase 4 deletes).
     #[serde(default)]
     pub inputs: Vec<InputRef>,
-    /// Which artifact layers this cell freezes, in check order.
+    /// Which artifact layers this cell freezes, **in check order** (most discriminating first).
+    ///
+    /// A layer name is a TAG, resolved to bytes by the pure [`collect_layer`]:
+    /// * `"trajectory-digest"` / `"out.sto"` / `"trace.tsv"` / `"move-stats.tsv"` — the `mcmc`
+    ///   family's four sinks, written by the `{{hash}}` / `{{out}}` / `{{trace}}` / `{{stats}}` tokens;
+    /// * `"stdout.txt"` — the process's own standard output (what a subcommand's answer usually IS);
+    /// * `"outprefix:<suffix>"` — the file at `<the {{outprefix}} path><suffix>`, e.g.
+    ///   `outprefix:.clades.tsv`;
+    /// * `"file:<tag>"` — the file at the `{{file:<tag>}}` path, e.g. `file:emit-model.json`.
+    ///
+    /// ★ The last two tie the layer name to the ARGV TOKEN that produced the path, so there is no
+    /// second list to keep in step with `argv` — a missing token is reported by name instead of
+    /// silently freezing nothing.  ⛔ `input_digest` deliberately does NOT cover `layers` (verified:
+    /// [`input_digest`] hashes `argv ‖ exec_mode ‖ inputs`), which is what makes generalising the
+    /// layer machinery FIXTURE-STALE-neutral for already-committed cells.
     #[serde(default)]
     pub layers: Vec<String>,
     /// Non-vacuity requirements, RE-MEASURED on every verify (see [`NonVacuity`]).
@@ -153,6 +168,173 @@ pub struct NonVacuity {
     /// `runner::summarize_acceptance`, so an owner's own mover is covered collectively.
     #[serde(default)]
     pub term_operator_proposed_at_least: u32,
+    /// CONTENT-based requirements, for cells with no `--move-stats` to read.
+    ///
+    /// ★ Why this exists: the three fields above are move-stats-only, and a SUBCOMMAND produces no
+    /// move-stats at all — so for a `cli`-family cell `require` would be empty and the cell would
+    /// "pass forever", which is the exact failure mode this struct exists to prevent.
+    ///
+    /// ⚠ And the honest statement of what a content check buys when the same layer is also frozen
+    /// byte-for-byte: on a plain verify it is IMPLIED by the byte comparison.  Its value is that it
+    /// SURVIVES A REGEN.  `golden regen --reason` rewrites the frozen bytes; the declared content
+    /// requirements stay, so a re-baseline that lands on a DEGENERATE answer (a perfect score, a
+    /// single-clade consensus, a gapless warm start) FAILS instead of being blessed.  It is also the
+    /// auditable statement of what the cell is for, readable without diffing the artifact.
+    #[serde(default)]
+    pub content: Vec<ContentCheck>,
+}
+
+impl NonVacuity {
+    /// Does this cell declare ANY instrument at all?  A cell with none passes forever.
+    pub fn is_empty(&self) -> bool {
+        self.proposed.is_empty()
+            && self.accepted.is_empty()
+            && self.term_operator_proposed_at_least == 0
+            && self.content.is_empty()
+    }
+}
+
+/// One content-based non-vacuity requirement: PURE DATA (a tag plus readable parameter fields),
+/// dispatched to a registry of pure `fn`s by [`eval_content_check`].
+///
+/// ⛔ Deliberately not a stored predicate closure: a buried parameter is a parameter you cannot read
+/// back off the fixture, and this struct is serialised into `INDEX.json` where a reviewer must be able
+/// to see exactly what is being required.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct ContentCheck {
+    /// The predicate tag.  One of the five in [`eval_content_check`]; an UNKNOWN tag is a hard
+    /// failure, never a silent pass.
+    pub check: String,
+    /// The layer whose bytes the predicate reads.  Must be one of the cell's declared `layers`.
+    pub layer: String,
+    /// `layer-min-occurrences` / `layer-absent`: the substring.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub needle: String,
+    /// `layer-*-column-*`: the 0-based TAB-separated column index.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub column: usize,
+    /// `layer-min-occurrences` / `layer-min-lines` / the two column predicates: the minimum count.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub at_least: usize,
+    /// `layer-numeric-column-rows-below`: the strict upper bound.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub below: f64,
+    /// ★ MANDATORY: the MEASURED value at mint and why it proves the cell exercised its subject.  A
+    /// requirement whose rationale is not written down is one nobody can tell from decoration.
+    pub why: String,
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// The content-predicate REGISTRY: five pure functions keyed by `check`.
+///
+/// Each is single-purpose, and each REFUSES a vacuous parameterisation (a zero `at_least`, a missing
+/// needle) rather than passing — a requirement that cannot fail is worse than no requirement, because
+/// it reads as coverage.
+pub fn eval_content_check(c: &ContentCheck, bytes: &[u8]) -> Result<String, String> {
+    let text = String::from_utf8_lossy(bytes);
+    // Rows of a TAB-separated layer: every line that HAS the requested column.  The header is not
+    // skipped positionally — it is excluded by the numeric parse, so a layer with a leading prose
+    // banner (a `model-finder` table) needs no special case.
+    let numeric_col = |col: usize| -> Vec<f64> {
+        text.lines()
+            .filter_map(|l| l.split('\t').nth(col))
+            .filter_map(|v| v.trim().parse::<f64>().ok())
+            .collect()
+    };
+    match c.check.as_str() {
+        "layer-min-occurrences" => {
+            if c.needle.is_empty() || c.at_least == 0 {
+                return Err(format!(
+                    "content check {:?} on layer {:?} is VACUOUS as declared (needle {:?}, at_least {}) \
+                     — a requirement that cannot fail reads as coverage it does not provide",
+                    c.check, c.layer, c.needle, c.at_least
+                ));
+            }
+            let n = text.matches(c.needle.as_str()).count();
+            if n < c.at_least {
+                return Err(format!(
+                    "layer {:?} contains {:?} {n}× but ≥{} is required.\n    why: {}",
+                    c.layer, c.needle, c.at_least, c.why
+                ));
+            }
+            Ok(format!("{:?}×{n}", c.needle))
+        }
+        "layer-absent" => {
+            if c.needle.is_empty() {
+                return Err(format!("content check {:?} on layer {:?} has no needle", c.check, c.layer));
+            }
+            if text.contains(c.needle.as_str()) {
+                return Err(format!(
+                    "layer {:?} CONTAINS {:?}, which this cell requires to be absent.\n    why: {}",
+                    c.layer, c.needle, c.why
+                ));
+            }
+            Ok(format!("no {:?}", c.needle))
+        }
+        "layer-min-lines" => {
+            if c.at_least == 0 {
+                return Err(format!("content check {:?} on layer {:?} requires at_least ≥ 1", c.check, c.layer));
+            }
+            let n = text.lines().filter(|l| !l.trim().is_empty()).count();
+            if n < c.at_least {
+                return Err(format!(
+                    "layer {:?} has {n} non-empty line(s) but ≥{} are required.\n    why: {}",
+                    c.layer, c.at_least, c.why
+                ));
+            }
+            Ok(format!("{n} lines"))
+        }
+        "layer-distinct-numeric-column-values-at-least" => {
+            if c.at_least < 2 {
+                return Err(format!(
+                    "content check {:?} on layer {:?} requires at_least ≥ 2 (a single distinct value is \
+                     the degenerate case it exists to exclude)",
+                    c.check, c.layer
+                ));
+            }
+            let mut keys: Vec<u64> = numeric_col(c.column).iter().map(|v| v.to_bits()).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            if keys.len() < c.at_least {
+                return Err(format!(
+                    "layer {:?} column {} has {} distinct numeric value(s) but ≥{} are required — the \
+                     quantity this cell exists to discriminate is CONSTANT.\n    why: {}",
+                    c.layer,
+                    c.column,
+                    keys.len(),
+                    c.at_least,
+                    c.why
+                ));
+            }
+            Ok(format!("col{} {} distinct", c.column, keys.len()))
+        }
+        "layer-numeric-column-rows-below" => {
+            if c.at_least == 0 {
+                return Err(format!("content check {:?} on layer {:?} requires at_least ≥ 1", c.check, c.layer));
+            }
+            let n = numeric_col(c.column).iter().filter(|v| **v < c.below).count();
+            if n < c.at_least {
+                return Err(format!(
+                    "layer {:?} has {n} row(s) with column {} < {} but ≥{} are required.\n    why: {}",
+                    c.layer, c.column, c.below, c.at_least, c.why
+                ));
+            }
+            Ok(format!("col{}<{} ×{n}", c.column, c.below))
+        }
+        other => Err(format!(
+            "unknown content check {other:?} on layer {:?}.  An unrecognised tag is a HARD failure, not \
+             a skip: a fixture declaring a predicate the harness does not implement would otherwise be \
+             asserted by nothing.  Implemented: layer-min-occurrences, layer-absent, layer-min-lines, \
+             layer-distinct-numeric-column-values-at-least, layer-numeric-column-rows-below",
+            c.layer
+        )),
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -588,12 +770,13 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<String>) {
 
 // ───────────────────────────────────────────────────────────── running a cell
 
-/// What one run of a cell produced.
+/// What one run of a cell produced: the bytes of every layer it could collect, keyed by LAYER NAME.
+///
+/// ★ A generic map rather than the four fixed sinks the `mcmc` family needed, because every
+/// `cli`-family cell freezes something that is NOT one of those four — a subcommand's stdout, an
+/// `-o <prefix>` sidecar, an `--emit-*` file.
 pub struct RunOutput {
-    pub trajectory_digest: String,
-    pub out_sto: Vec<u8>,
-    pub trace_tsv: Vec<u8>,
-    pub move_stats_tsv: Vec<u8>,
+    pub layers: BTreeMap<String, Vec<u8>>,
     pub inputs: Vec<InputDigest>,
     pub argv_rendered: Vec<String>,
 }
@@ -601,21 +784,97 @@ pub struct RunOutput {
 impl RunOutput {
     /// Bytes of a named layer.
     pub fn layer(&self, layer: &str) -> Option<&[u8]> {
-        match layer {
-            "trajectory-digest" => Some(self.trajectory_digest.as_bytes()),
-            "out.sto" => Some(&self.out_sto),
-            "trace.tsv" => Some(&self.trace_tsv),
-            "move-stats.tsv" => Some(&self.move_stats_tsv),
-            _ => None,
-        }
+        self.layers.get(layer).map(|v| v.as_slice())
+    }
+    /// The `-o` output, for the mint's TS-equality gate.  Empty when the cell has no `{{out}}` sink.
+    pub fn out_sto(&self) -> &[u8] {
+        self.layer("out.sto").unwrap_or(&[])
+    }
+    pub fn trace_tsv(&self) -> &[u8] {
+        self.layer("trace.tsv").unwrap_or(&[])
     }
     pub fn move_stats(&self) -> Vec<MoveStat> {
-        parse_move_stats(&String::from_utf8_lossy(&self.move_stats_tsv))
+        parse_move_stats(&String::from_utf8_lossy(self.layer("move-stats.tsv").unwrap_or(&[])))
     }
     /// `log_likelihood` column as 16-hex `f64::to_bits()`.
     pub fn log_likelihood_hex(&self) -> Vec<String> {
-        trace_log_likelihood_hex(&String::from_utf8_lossy(&self.trace_tsv))
+        trace_log_likelihood_hex(&String::from_utf8_lossy(self.trace_tsv()))
     }
+}
+
+/// The per-run path a sink TOKEN renders to, or `None` when the token is not a sink.
+///
+/// Single-sourced so the renderer (here), the collector ([`collect_layer`]) and the TS minting driver
+/// cannot disagree about where a sink lands.
+pub fn render_sink_token(tok: &str, work: &Path) -> Option<PathBuf> {
+    match tok {
+        "{{out}}" => Some(work.join("out.sto")),
+        "{{trace}}" => Some(work.join("trace.tsv")),
+        "{{hash}}" => Some(work.join("trajectory.hash")),
+        "{{stats}}" => Some(work.join("move-stats.tsv")),
+        // A PREFIX, not a file: three subcommands take `-o <prefix>` and write `<prefix>.<ext>`.
+        "{{outprefix}}" => Some(work.join("prefix")),
+        t if t.starts_with("{{file:") && t.ends_with("}}") => {
+            Some(work.join(format!("file-{}", &t[7..t.len() - 2])))
+        }
+        _ => None,
+    }
+}
+
+/// Resolve a LAYER tag to the bytes the run produced for it.  Pure dispatch on the tag; the
+/// `outprefix:` / `file:` forms derive their path from the ARGV TOKEN that created it, so a cell
+/// cannot declare a layer whose sink it forgot to pass without being told which token is missing.
+fn collect_layer(layer: &str, spec: &CellSpec, work: &Path, stdout: &[u8]) -> Result<Vec<u8>, String> {
+    let rd = |p: PathBuf| -> Vec<u8> { std::fs::read(p).unwrap_or_default() };
+    let needs = |tok: &str| -> Result<PathBuf, String> {
+        if !spec.argv.iter().any(|a| a == tok) {
+            return Err(format!(
+                "cell {} declares layer {layer:?}, whose bytes come from the {tok} sink, but its argv \
+                 never passes that token",
+                spec.id
+            ));
+        }
+        render_sink_token(tok, work)
+            .ok_or_else(|| format!("cell {}: {tok} is not a sink token", spec.id))
+    };
+    match layer {
+        // The digest is 16 hex chars in a file; it is frozen INLINE, trimmed.
+        "trajectory-digest" => Ok(String::from_utf8_lossy(&rd(needs("{{hash}}")?)).trim().as_bytes().to_vec()),
+        "out.sto" => Ok(rd(needs("{{out}}")?)),
+        "trace.tsv" => Ok(rd(needs("{{trace}}")?)),
+        "move-stats.tsv" => Ok(rd(needs("{{stats}}")?)),
+        "stdout.txt" => Ok(stdout.to_vec()),
+        _ => {
+            if let Some(suffix) = layer.strip_prefix("outprefix:") {
+                let p = needs("{{outprefix}}")?;
+                let mut s = p.into_os_string();
+                s.push(suffix);
+                return Ok(rd(PathBuf::from(s)));
+            }
+            if let Some(tag) = layer.strip_prefix("file:") {
+                return Ok(rd(needs(&format!("{{{{file:{tag}}}}}"))?));
+            }
+            Err(format!("cell {}: unknown layer tag {layer:?}", spec.id))
+        }
+    }
+}
+
+/// The frozen artifact's file name under `cells/<family>/`, derived from the layer tag.
+///
+/// ⚠ The four `mcmc` layer names must keep producing their EXISTING names (`<stem>.out.sto`,
+/// `<stem>.trace.tsv`, `<stem>.move-stats.tsv`) or the four committed cells' `artifacts[].file`
+/// entries would stop resolving.
+pub fn layer_file_name(stem: &str, layer: &str) -> String {
+    if let Some(suffix) = layer.strip_prefix("outprefix:") {
+        // `outprefix:.clades.tsv` → `<stem>.clades.tsv`.
+        return format!("{stem}{}", if suffix.starts_with('.') { suffix.to_string() } else { format!(".{suffix}") });
+    }
+    if let Some(tag) = layer.strip_prefix("file:") {
+        return format!("{stem}.{tag}");
+    }
+    let ext = layer.rsplit('.').next().unwrap_or("txt");
+    let base = layer.trim_end_matches(&format!(".{ext}"));
+    format!("{stem}.{base}.{ext}")
 }
 
 /// Run one cell by SPAWNING the binary (the frozen artifact is the CLI's output, so the CLI is what
@@ -634,19 +893,15 @@ pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result
             sha256: sha256_hex(&bytes),
         });
     }
-    let out_p = work.join("out.sto");
-    let trace_p = work.join("trace.tsv");
-    let hash_p = work.join("trajectory.hash");
-    let stats_p = work.join("move-stats.tsv");
 
     let mut argv: Vec<String> = Vec::with_capacity(spec.argv.len() + 1);
     argv.push("--reproducible".to_string());
     for tok in &spec.argv {
+        if let Some(p) = render_sink_token(tok, work) {
+            argv.push(path_str(&p));
+            continue;
+        }
         argv.push(match tok.as_str() {
-            "{{out}}" => path_str(&out_p),
-            "{{trace}}" => path_str(&trace_p),
-            "{{hash}}" => path_str(&hash_p),
-            "{{stats}}" => path_str(&stats_p),
             t if t.starts_with("{{in:") && t.ends_with("}}") => {
                 let name = &t[5..t.len() - 2];
                 let ir = spec
@@ -673,15 +928,19 @@ pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result
             String::from_utf8_lossy(&out.stderr)
         ));
     }
-    let rd = |p: &Path| -> Vec<u8> { std::fs::read(p).unwrap_or_default() };
-    Ok(RunOutput {
-        trajectory_digest: String::from_utf8_lossy(&rd(&hash_p)).trim().to_string(),
-        out_sto: rd(&out_p),
-        trace_tsv: rd(&trace_p),
-        move_stats_tsv: rd(&stats_p),
-        inputs,
-        argv_rendered: argv,
-    })
+    let mut layers: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for layer in &spec.layers {
+        layers.insert(layer.clone(), collect_layer(layer, spec, work, &out.stdout)?);
+    }
+    // `move-stats.tsv` drives the non-vacuity counters even when the cell does not FREEZE it, so
+    // collect it whenever the sink is present.  (Without this a cell that passes `--move-stats` but
+    // freezes only `out.sto` would report "proposed 0 times" instead of the real counters.)
+    if spec.argv.iter().any(|a| a == "{{stats}}") {
+        layers
+            .entry("move-stats.tsv".into())
+            .or_insert_with(|| std::fs::read(work.join("move-stats.tsv")).unwrap_or_default());
+    }
+    Ok(RunOutput { layers, inputs, argv_rendered: argv })
 }
 
 fn path_str(p: &Path) -> String {
@@ -690,9 +949,20 @@ fn path_str(p: &Path) -> String {
 
 // ───────────────────────────────────────────────────────────── verifying a cell
 
-/// The layer check order: most discriminating first.  Measured — see the module docs: `out.sto` is
-/// blind to an ExecMode change on 4/4 cells of the first tranche, the trajectory digest catches all 4.
-pub const LAYER_ORDER: [&str; 4] = ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"];
+/// The `mcmc` family's layer check order: most discriminating first.  Measured — see the module docs:
+/// `out.sto` is blind to an ExecMode change on 4/4 cells of the first tranche, the trajectory digest
+/// catches all 4.
+///
+/// ⚠ This is now the DOCUMENTED order for that family rather than the harness's only order: the check
+/// order is per-cell DATA (`CellSpec::layers`), because a `cli`-family cell freezes layers that are not
+/// in this list at all.  `golden_mcmc.rs` pins every `mcmc` cell's `layers` against this constant, so
+/// the measured ordering rationale cannot drift away from the cells it was measured on.
+pub const MCMC_LAYER_ORDER: [&str; 4] = ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"];
+
+/// Layers the TypeScript CLI has NO counterpart for, so a mint cannot claim TS witnessed them.  Their
+/// cross-tier anchor is elsewhere (`native-cli-trajectory-hash.test.ts` for the digest; the TS
+/// acceptance table, recorded as text in `minted.non_vacuity_at_mint`, for the counters).
+pub const NATIVE_ONLY_LAYERS: [&str; 2] = ["trajectory-digest", "move-stats.tsv"];
 
 /// Verify one cell.  STALENESS IS CHECKED BEFORE THE BINARY IS EVEN RUN, so a changed question can
 /// never be reported as a regression.
@@ -728,7 +998,7 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
         };
     }
 
-    // ── (2) run and compare, layer by layer, in LAYER_ORDER.
+    // ── (2) run and compare, layer by layer, in the cell's DECLARED check order.
     let run = match run_cell(bin, root, spec, work) {
         Ok(r) => r,
         Err(e) => {
@@ -742,11 +1012,10 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
             }
         }
     };
-    for layer in LAYER_ORDER {
+    for layer in spec.layers.iter().map(String::as_str) {
+        // `load_cell` already refused a cell that declares a layer it does not freeze, so the artifact
+        // must be present; `continue` here would be a silent skip of a declared layer.
         let Some(a) = cell.artifacts.iter().find(|a| a.layer == layer) else { continue };
-        if !spec.layers.iter().any(|l| l == layer) {
-            continue;
-        }
         let golden: Vec<u8> = match (&a.file, &a.value) {
             (Some(f), _) => match std::fs::read(root.join(f)) {
                 Ok(b) => b,
@@ -834,6 +1103,40 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
                      all counters: {}",
                     spec.require.term_operator_proposed_at_least,
                     fmt_stats(&stats)
+                ),
+            };
+        }
+    }
+    // ── (4) CONTENT non-vacuity, for cells with no move-stats to read (every subcommand).  Evaluated
+    //        against the FRESH run, so it is re-measured rather than remembered, and it survives a
+    //        `golden regen` that rewrites the frozen bytes.
+    for c in &spec.require.content {
+        if !spec.layers.iter().any(|l| l == &c.layer) {
+            return Verdict::GoldenUntrusted {
+                id: spec.id.clone(),
+                reason: format!(
+                    "content check {:?} reads layer {:?}, which this cell does not declare (declared: {})",
+                    c.check,
+                    c.layer,
+                    spec.layers.join(", ")
+                ),
+            };
+        }
+        let Some(bytes) = run.layer(&c.layer) else {
+            return Verdict::EngineChanged {
+                id: spec.id.clone(),
+                layer: "non-vacuity".into(),
+                detail: format!("  layer {:?} produced no bytes to run the content checks against", c.layer),
+            };
+        };
+        if let Err(e) = eval_content_check(c, bytes) {
+            return Verdict::EngineChanged {
+                id: spec.id.clone(),
+                layer: "non-vacuity".into(),
+                detail: format!(
+                    "  content requirement {:?} FAILED: {e}\n  A frozen golden that exercises nothing \
+                     passes forever; that is why this is a failure and not a warning.",
+                    c.check
                 ),
             };
         }
@@ -1030,12 +1333,13 @@ pub fn trace_log_likelihood_hex(tsv: &str) -> Vec<String> {
 /// implementation and cannot drift between a TS driver and the Rust verifier) but stamp DIFFERENT
 /// provenance, which is what keeps them from being conflated.
 pub enum WriteMode {
-    /// Certify against the TypeScript CLI.  `ts_output` is the TS CLI's own `-o` bytes and
-    /// `ts_trace` its `--trace` bytes; the writer REFUSES unless they equal the native bytes it is
-    /// about to freeze.  The certification is therefore a checked fact, not a claim.
+    /// Certify against the TypeScript CLI.  `ts_layers` holds the TS CLI's own bytes PER LAYER (its
+    /// `-o` output under `"out.sto"`, its `--trace` under `"trace.tsv"`, its stdout under
+    /// `"stdout.txt"`, an `-o <prefix>` sidecar under `"outprefix:<suffix>"`, …); the writer REFUSES
+    /// unless **every** frozen layer either has TS bytes that EQUAL the native bytes, or is one of
+    /// [`NATIVE_ONLY_LAYERS`].  The certification is therefore a checked fact, not a claim.
     Mint {
-        ts_output: Vec<u8>,
-        ts_trace: Option<Vec<u8>>,
+        ts_layers: BTreeMap<String, Vec<u8>>,
         gate_at_mint: String,
         cross_checks: Vec<String>,
         git_sha: String,
@@ -1058,7 +1362,7 @@ pub fn write_cell(
 ) -> Result<GoldenCell, String> {
     // ── the certification gate: for a mint, the native bytes MUST equal the TS CLI's.
     let (oracle, gate, checks, git_sha, date, mut history) = match &mode {
-        WriteMode::Mint { ts_output, ts_trace, gate_at_mint, cross_checks, git_sha, date } => {
+        WriteMode::Mint { ts_layers, gate_at_mint, cross_checks, git_sha, date } => {
             if gate_at_mint.trim().is_empty() {
                 return Err("mint refused: --gate is mandatory — a cell may only freeze a value a LIVE \
                             differential gate was asserting green"
@@ -1069,27 +1373,71 @@ pub fn write_cell(
                             single-oracle when there is no independent oracle)"
                     .into());
             }
-            if ts_output != &run.out_sto {
+            // ★ A cell with NO non-vacuity instrument passes forever.  `require` is move-stats-only, so
+            // a SUBCOMMAND cell must declare `require.content`; refused here rather than discovered
+            // later as a cell nobody can tell from decoration.
+            if spec.require.is_empty() {
                 return Err(format!(
-                    "mint refused for {}: the TS CLI's output is NOT byte-identical to the native \
-                     output this mint would freeze (TS {} bytes sha256 {}, native {} bytes sha256 {}).  \
-                     A cell that cannot be shown equal to TS cannot be minted — that is the defence \
-                     against quietly blessing a native-only answer.",
-                    spec.id,
-                    ts_output.len(),
-                    sha256_hex(ts_output),
-                    run.out_sto.len(),
-                    sha256_hex(&run.out_sto)
+                    "mint refused for {}: the cell declares NO non-vacuity requirement at all (no \
+                     `require.proposed`/`accepted`/`term_operator_proposed_at_least`, no \
+                     `require.content`).  A frozen golden that exercises nothing passes forever.",
+                    spec.id
                 ));
             }
-            if let Some(tt) = ts_trace {
-                if tt != &run.trace_tsv {
+            // ★ EVERY frozen layer must be accounted for: TS-certified (bytes supplied AND equal) or a
+            // declared native-only artifact.  The previous `_ => "rust-regen"` fall-through would have
+            // stamped an UNCERTIFIED provenance onto a mint, i.e. a cell asserting a false fact about
+            // its own oracle.
+            for layer in &spec.layers {
+                let native = run
+                    .layer(layer)
+                    .ok_or_else(|| format!("cell {}: the run produced no bytes for layer {layer:?}", spec.id))?;
+                let native_only = NATIVE_ONLY_LAYERS.contains(&layer.as_str());
+                match (ts_layers.get(layer), native_only) {
+                    (Some(_), true) => {
+                        return Err(format!(
+                            "mint refused for {}: TS bytes were supplied for layer {layer:?}, but that \
+                             layer is declared NATIVE-ONLY (the TS CLI has no counterpart for it).  One \
+                             of the two statements is wrong — do not record a TS certification the \
+                             reference cannot give.",
+                            spec.id
+                        ));
+                    }
+                    (None, false) => {
+                        return Err(format!(
+                            "mint refused for {}: layer {layer:?} has NO reference bytes, and it is not \
+                             one of the declared native-only layers ({}).  Supply them with \
+                             `--ts-layer {layer}=<file>` (or `--ts-output` / `--ts-trace`), or the freeze \
+                             would be an uncertified native answer.",
+                            spec.id,
+                            NATIVE_ONLY_LAYERS.join(", ")
+                        ));
+                    }
+                    (Some(ts), false) if ts.as_slice() != native => {
+                        return Err(format!(
+                            "mint refused for {}: the TS CLI's {layer:?} is NOT byte-identical to the \
+                             native bytes this mint would freeze (TS {} bytes sha256 {}, native {} bytes \
+                             sha256 {}).  A cell that cannot be shown equal to TS cannot be minted — that \
+                             is the defence against quietly blessing a native-only answer.",
+                            spec.id,
+                            ts.len(),
+                            sha256_hex(ts),
+                            native.len(),
+                            sha256_hex(native)
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            // Reference bytes for a layer the cell does not freeze are a sign the driver and the index
+            // disagree about what is being certified.
+            for layer in ts_layers.keys() {
+                if !spec.layers.iter().any(|l| l == layer) {
                     return Err(format!(
-                        "mint refused for {}: the TS CLI's TRACE is not byte-identical to the native \
-                         trace (TS sha256 {}, native sha256 {}).",
+                        "mint refused for {}: reference bytes were supplied for layer {layer:?}, which \
+                         this cell does not freeze (frozen: {})",
                         spec.id,
-                        sha256_hex(tt),
-                        sha256_hex(&run.trace_tsv)
+                        spec.layers.join(", ")
                     ));
                 }
             }
@@ -1140,38 +1488,38 @@ pub fn write_cell(
         .ok_or_else(|| format!("{} has no file stem", cell_path.display()))?
         .to_string();
 
-    // ── the frozen artifacts.  `trajectory-digest` is 16 chars ⇒ inline; the rest are sibling files.
+    // ── the frozen artifacts, IN THE CELL'S DECLARED CHECK ORDER.  `trajectory-digest` is 16 chars ⇒
+    //    inline; the rest are sibling files named by `layer_file_name`.
     let mut artifacts: Vec<Artifact> = Vec::new();
-    for layer in LAYER_ORDER {
-        if !spec.layers.iter().any(|l| l == layer) {
-            continue;
-        }
+    for layer in spec.layers.iter().map(String::as_str) {
         let bytes = run.layer(layer).ok_or_else(|| format!("unknown layer {layer}"))?.to_vec();
         if bytes.is_empty() {
             return Err(format!(
                 "cell {} declares layer {layer} but the run produced NO bytes for it — the argv is \
                  probably missing the corresponding `{{{{out}}}}`/`{{{{trace}}}}`/`{{{{hash}}}}`/\
-                 `{{{{stats}}}}` token",
+                 `{{{{stats}}}}`/`{{{{outprefix}}}}`/`{{{{file:…}}}}` token",
                 spec.id
             ));
         }
-        let certified_by = match layer {
-            // `-o` and `--trace` are compared to the TS CLI's own output by the mint gate above.
-            "out.sto" | "trace.tsv" if matches!(mode, WriteMode::Mint { .. }) => "ts-cli",
-            // ★ NATIVE-ONLY artifacts.  The TS CLI has no `--trajectory-hash` or `--move-stats`
-            // counterpart, so the mint CANNOT and does not claim TS certification for them.  Their
-            // cross-tier anchor is `native-cli-trajectory-hash.test.ts` (native == wasm per move) and,
-            // for the counters, the TS acceptance table recorded in `minted.non_vacuity_at_mint`.
-            "trajectory-digest" | "move-stats.tsv" => "native-self",
-            _ => "rust-regen",
+        // ★ DERIVED from the mint gate above, not restated: TS bytes were REQUIRED and CHECKED for
+        // every layer that is not declared native-only, so a layer's provenance follows from which
+        // side witnessed it.  (The former `_ => "rust-regen"` fall-through could stamp an uncertified
+        // provenance onto a mint — a cell asserting a false fact about its own oracle.)
+        let certified_by = match &mode {
+            WriteMode::Mint { .. } if !NATIVE_ONLY_LAYERS.contains(&layer) => "ts-cli",
+            // The TS CLI has no `--trajectory-hash` or `--move-stats` counterpart, so the mint CANNOT
+            // and does not claim TS certification for them.  Their cross-tier anchor is
+            // `native-cli-trajectory-hash.test.ts` (native == wasm per move) and, for the counters, the
+            // TS acceptance table recorded in `minted.non_vacuity_at_mint`.
+            WriteMode::Mint { .. } => "native-self",
+            WriteMode::Regen { .. } if NATIVE_ONLY_LAYERS.contains(&layer) => "native-self",
+            WriteMode::Regen { .. } => "rust-regen",
         }
         .to_string();
         let (file, value) = if layer == "trajectory-digest" {
             (None, Some(String::from_utf8_lossy(&bytes).trim().to_string()))
         } else {
-            let ext = layer.rsplit('.').next().unwrap_or("txt");
-            let base = layer.trim_end_matches(&format!(".{ext}"));
-            let name = format!("{stem}.{base}.{ext}");
+            let name = layer_file_name(&stem, layer);
             std::fs::write(dir.join(&name), &bytes)
                 .map_err(|e| format!("write {}: {e}", dir.join(&name).display()))?;
             let rel = cell_path
@@ -1190,7 +1538,7 @@ pub fn write_cell(
             bytes: frozen.len(),
             certified_by,
             columns: if layer == "trace.tsv" {
-                trace_column_policy(&String::from_utf8_lossy(&run.trace_tsv))
+                trace_column_policy(&String::from_utf8_lossy(run.trace_tsv()))
             } else {
                 Vec::new()
             },
@@ -1345,16 +1693,29 @@ mod tests {
             argv: vec!["mcmc".into()],
             inputs: vec![],
             layers: vec!["out.sto".into()],
-            require: NonVacuity::default(),
+            require: NonVacuity {
+                content: vec![ContentCheck {
+                    check: "layer-min-occurrences".into(),
+                    layer: "out.sto".into(),
+                    needle: "ACGT".into(),
+                    at_least: 1,
+                    why: "unit fixture".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
             probe: None,
             trust: "single-oracle".into(),
             note: String::new(),
         };
+        let sto = b"# STOCKHOLM 1.0\nA ACGT\n//\n".to_vec();
         let run = RunOutput {
-            trajectory_digest: "0123456789abcdef".into(),
-            out_sto: b"# STOCKHOLM 1.0\nA ACGT\n//\n".to_vec(),
-            trace_tsv: Vec::new(),
-            move_stats_tsv: b"move\taccepted\tproposed\n".to_vec(),
+            layers: [
+                ("out.sto".to_string(), sto.clone()),
+                ("move-stats.tsv".to_string(), b"move\taccepted\tproposed\n".to_vec()),
+            ]
+            .into_iter()
+            .collect(),
             inputs: vec![],
             argv_rendered: vec![],
         };
@@ -1364,8 +1725,7 @@ mod tests {
                 &spec,
                 &run,
                 WriteMode::Mint {
-                    ts_output: ts.to_vec(),
-                    ts_trace: None,
+                    ts_layers: [("out.sto".to_string(), ts.to_vec())].into_iter().collect(),
                     gate_at_mint: gate.into(),
                     cross_checks: checks,
                     git_sha: "sha".into(),
@@ -1381,15 +1741,15 @@ mod tests {
         assert!(e.contains("NOT byte-identical"), "{e}");
         assert!(e.contains("cannot be minted"), "{e}");
         // (b) no gate ⇒ refused.
-        let e = mint(&run.out_sto, "   ", ok_checks()).expect_err("must refuse");
+        let e = mint(&sto, "   ", ok_checks()).expect_err("must refuse");
         assert!(e.contains("--gate is mandatory"), "{e}");
         // (c) no cross-checks ⇒ refused.
-        let e = mint(&run.out_sto, "suite :: test", vec![]).expect_err("must refuse");
+        let e = mint(&sto, "suite :: test", vec![]).expect_err("must refuse");
         assert!(e.contains("--cross-check is mandatory"), "{e}");
         // (d) a refused mint must have written NOTHING.
         assert!(!dir.join(&spec.file).exists(), "a refused mint must not write the cell");
         // (e) the matching case succeeds and is stamped ts-cli.
-        let cell = mint(&run.out_sto, "suite :: test", ok_checks()).expect("must mint");
+        let cell = mint(&sto, "suite :: test", ok_checks()).expect("must mint");
         assert_eq!(cell.minted.oracle, "ts-cli");
         assert_eq!(cell.question.exec_mode, "Audit");
         assert_eq!(cell.artifacts.len(), 1);
@@ -1417,6 +1777,196 @@ mod tests {
         assert_eq!(re.history.len(), 1, "the re-baseline must leave a record");
         assert!(re.history[0].prior_artifacts.contains("out.sto="), "{:?}", re.history[0]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ The mint gate, generalised: a layer that is NOT one of [`NATIVE_ONLY_LAYERS`] and for which no
+    /// reference bytes were supplied must be REFUSED, not quietly stamped with a provenance nobody
+    /// checked.  (The former `_ => "rust-regen"` fall-through would have written exactly that — a cell
+    /// asserting a false fact about its own oracle, which is this tier's dominant risk re-entering
+    /// through the writer.)  The three symmetric mistakes are gated together, because each of them is a
+    /// disagreement between the index and the minting driver about WHAT is being certified.
+    #[test]
+    fn mint_refuses_an_uncertified_or_mis_declared_layer() {
+        let dir = std::env::temp_dir().join(format!("evm-mintlayers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/cli")).expect("mkdir");
+
+        let spec = |layers: Vec<&str>| CellSpec {
+            id: "cli/unit".into(),
+            family: "cli".into(),
+            file: "cells/cli/unit.json".into(),
+            argv: vec!["score-msa".into()],
+            inputs: vec![],
+            layers: layers.into_iter().map(String::from).collect(),
+            require: NonVacuity {
+                content: vec![ContentCheck {
+                    check: "layer-min-occurrences".into(),
+                    layer: "stdout.txt".into(),
+                    needle: "TCS".into(),
+                    at_least: 1,
+                    why: "unit fixture".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            probe: None,
+            trust: "single-oracle".into(),
+            note: String::new(),
+        };
+        let stdout = b"TCS 0.375\n".to_vec();
+        let run = |layers: Vec<(&str, Vec<u8>)>| RunOutput {
+            layers: layers.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+        };
+        let go = |spec: &CellSpec, run: &RunOutput, ts: Vec<(&str, Vec<u8>)>| {
+            write_cell(
+                &dir,
+                spec,
+                run,
+                WriteMode::Mint {
+                    ts_layers: ts.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                    gate_at_mint: "suite :: test".into(),
+                    cross_checks: vec!["ts-only".into()],
+                    git_sha: "sha".into(),
+                    date: "2026-11-20".into(),
+                },
+                None,
+            )
+        };
+
+        // (a) a frozen layer with NO reference bytes ⇒ refused by name, naming the flag to use.
+        let e = go(&spec(vec!["stdout.txt"]), &run(vec![("stdout.txt", stdout.clone())]), vec![])
+            .expect_err("must refuse an uncertified layer");
+        assert!(e.contains("has NO reference bytes"), "{e}");
+        assert!(e.contains("--ts-layer stdout.txt="), "the refusal must name the flag: {e}");
+
+        // (b) reference bytes for a NATIVE-ONLY layer ⇒ refused: the TS CLI has no counterpart, so one
+        //     of the two statements is wrong.
+        let e = go(
+            &spec(vec!["stdout.txt", "move-stats.tsv"]),
+            &run(vec![("stdout.txt", stdout.clone()), ("move-stats.tsv", b"move\n".to_vec())]),
+            vec![("stdout.txt", stdout.clone()), ("move-stats.tsv", b"move\n".to_vec())],
+        )
+        .expect_err("must refuse TS bytes for a native-only layer");
+        assert!(e.contains("declared NATIVE-ONLY"), "{e}");
+
+        // (c) reference bytes for a layer the cell does NOT freeze ⇒ refused.
+        let e = go(
+            &spec(vec!["stdout.txt"]),
+            &run(vec![("stdout.txt", stdout.clone())]),
+            vec![("stdout.txt", stdout.clone()), ("out.sto", b"x".to_vec())],
+        )
+        .expect_err("must refuse TS bytes for an unfrozen layer");
+        assert!(e.contains("this cell does not freeze"), "{e}");
+
+        // (d) a cell with NO non-vacuity instrument at all ⇒ refused: it would pass forever.
+        let mut bare = spec(vec!["stdout.txt"]);
+        bare.require = NonVacuity::default();
+        let e = go(&bare, &run(vec![("stdout.txt", stdout.clone())]), vec![("stdout.txt", stdout.clone())])
+            .expect_err("must refuse a cell with no instrument");
+        assert!(e.contains("NO non-vacuity requirement"), "{e}");
+
+        // (e) the correct declaration mints, and EVERY layer's provenance is the side that witnessed it.
+        let cell = go(
+            &spec(vec!["stdout.txt", "move-stats.tsv"]),
+            &run(vec![("stdout.txt", stdout.clone()), ("move-stats.tsv", b"move\n".to_vec())]),
+            vec![("stdout.txt", stdout.clone())],
+        )
+        .expect("must mint");
+        let by = |l: &str| cell.artifacts.iter().find(|a| a.layer == l).unwrap().certified_by.clone();
+        assert_eq!(by("stdout.txt"), "ts-cli");
+        assert_eq!(by("move-stats.tsv"), "native-self");
+        // The artifact order follows the cell's DECLARED check order, not a hardcoded list.
+        assert_eq!(
+            cell.artifacts.iter().map(|a| a.layer.as_str()).collect::<Vec<_>>(),
+            vec!["stdout.txt", "move-stats.tsv"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The layer-tag → frozen-file-name derivation.  The four `mcmc` names are PINNED, because changing
+    /// one would orphan a committed cell's `artifacts[].file`.
+    #[test]
+    fn layer_file_names_are_derived_and_the_mcmc_four_are_pinned() {
+        assert_eq!(layer_file_name("base-dna", "out.sto"), "base-dna.out.sto");
+        assert_eq!(layer_file_name("base-dna", "trace.tsv"), "base-dna.trace.tsv");
+        assert_eq!(layer_file_name("base-dna", "move-stats.tsv"), "base-dna.move-stats.tsv");
+        assert_eq!(layer_file_name("x", "stdout.txt"), "x.stdout.txt");
+        assert_eq!(layer_file_name("ct", "outprefix:.clades.tsv"), "ct.clades.tsv");
+        assert_eq!(layer_file_name("mf", "file:emit-model.json"), "mf.emit-model.json");
+    }
+
+    /// Every content predicate must FAIL on the degenerate input it exists to exclude, and a VACUOUS
+    /// parameterisation (a zero count, a missing needle) must be refused rather than passing — a
+    /// requirement that cannot fail reads as coverage it does not provide.  An UNKNOWN tag is a hard
+    /// failure too, so a fixture cannot declare a predicate the harness does not implement and still
+    /// report OK.
+    #[test]
+    fn content_checks_fail_on_the_degenerate_case_and_refuse_vacuous_parameters() {
+        let c = |check: &str, f: fn(&mut ContentCheck)| {
+            let mut x = ContentCheck {
+                check: check.into(),
+                layer: "L".into(),
+                why: "measured at mint".into(),
+                ..Default::default()
+            };
+            f(&mut x);
+            x
+        };
+
+        // layer-min-occurrences
+        let occ = c("layer-min-occurrences", |x| {
+            x.needle = "anc_".into();
+            x.at_least = 2;
+        });
+        assert!(eval_content_check(&occ, b"anc_4 x\nanc_5 y\n").is_ok());
+        let e = eval_content_check(&occ, b"anc_4 x\n").expect_err("1 < 2 must fail");
+        assert!(e.contains("1×") && e.contains("measured at mint"), "{e}");
+        let e = eval_content_check(&c("layer-min-occurrences", |x| x.needle = "a".into()), b"a")
+            .expect_err("at_least 0 is vacuous");
+        assert!(e.contains("VACUOUS"), "{e}");
+
+        // layer-absent
+        let abs = c("layer-absent", |x| x.needle = "TCS:   1.0000".into());
+        assert!(eval_content_check(&abs, b"TCS:   0.3750\n").is_ok());
+        assert!(eval_content_check(&abs, b"TCS:   1.0000\n").is_err());
+        assert!(eval_content_check(&c("layer-absent", |_| {}), b"x").is_err(), "no needle must refuse");
+
+        // layer-min-lines — blank lines do NOT count (a `model-finder` table has two).
+        let ml = c("layer-min-lines", |x| x.at_least = 3);
+        assert!(eval_content_check(&ml, b"a\n\nb\n\nc\n").is_ok());
+        assert!(eval_content_check(&ml, b"a\n\nb\n").is_err());
+        assert!(eval_content_check(&c("layer-min-lines", |_| {}), b"a\n").is_err());
+
+        // layer-distinct-numeric-column-values-at-least — the HEADER is excluded by the numeric parse,
+        // not positionally, so a leading prose banner needs no special case.
+        let dc = c("layer-distinct-numeric-column-values-at-least", |x| {
+            x.column = 1;
+            x.at_least = 2;
+        });
+        assert!(eval_content_check(&dc, b"banner line\nname\tBIC\na\t1.5\nb\t2.5\n").is_ok());
+        let e = eval_content_check(&dc, b"name\tBIC\na\t1.5\nb\t1.5\n").expect_err("constant column");
+        assert!(e.contains("is CONSTANT"), "{e}");
+        assert!(
+            eval_content_check(&c("layer-distinct-numeric-column-values-at-least", |x| x.at_least = 1), b"x")
+                .is_err(),
+            "at_least 1 is the degenerate case this predicate exists to exclude"
+        );
+
+        // layer-numeric-column-rows-below
+        let nb = c("layer-numeric-column-rows-below", |x| {
+            x.column = 0;
+            x.below = 1.0;
+            x.at_least = 2;
+        });
+        assert!(eval_content_check(&nb, b"support\tn\n0.6000\t3\n0.6000\t3\n").is_ok());
+        let e = eval_content_check(&nb, b"support\tn\n1.0000\t3\n1.0000\t3\n").expect_err("all at 1.0");
+        assert!(e.contains("0 row(s)"), "{e}");
+
+        // An unimplemented tag is a HARD failure, never a skip.
+        let e = eval_content_check(&c("layer-vibes", |_| {}), b"x").expect_err("unknown tag");
+        assert!(e.contains("HARD failure"), "{e}");
     }
 
     /// The verdict classes must stay distinct — the whole design rests on a regen not being able to

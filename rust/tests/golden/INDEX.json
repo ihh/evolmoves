@@ -661,6 +661,209 @@
       },
       "trust": "high-precision",
       "note": "The 5x5 log-space TKF91 joint pair-HMM transition matrix at the PRODUCTION default indel rates (lambda = 0.01, mu = 0.011 \u2014 the values in lg.json, ecm-rest.json and the modelless path alike) at an ordinary branch length.  The D row carries `log gamma`, and `gamma = 1 - mu*beta/(lambda*(1-alpha))` subtracts two near-equal O(1) quantities, so its condition number is ~2/((mu-lambda)t) \u2014 which at these rates is ~1e4 even at t = 1.  The bound is that condition number times eps, derived, parameter-dependent."
+    },
+    {
+      "id": "cli/score-msa",
+      "family": "cli",
+      "file": "cells/cli/score-msa.json",
+      "argv": [
+        "score-msa",
+        "--test", "{{in:test}}",
+        "--reference", "{{in:ref}}"
+      ],
+      "inputs": [
+        { "token": "test", "file": "inputs/87cf2281be75a41c/score-msa-test.fa" },
+        { "token": "ref", "file": "inputs/a40e58655c7b0029/score-msa-ref.fa" }
+      ],
+      "layers": ["stdout.txt"],
+      "require": {
+        "content": [
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stdout.txt",
+            "needle": "common taxa scored:         4",
+            "at_least": 1,
+            "why": "MEASURED at mint: the scorer reports `common taxa scored:         4`, so it actually matched all four taxa across the two files.  If the taxon intersection ever collapsed, this cell would still be byte-comparing two outputs -- of a run that scored nothing."
+          },
+          {
+            "check": "layer-absent",
+            "layer": "stdout.txt",
+            "needle": "TCS (total-column score):   1.0000",
+            "why": "MEASURED at mint: TCS is 0.3750 (3 of 8 reference columns recovered).  A PERFECT recovery would make this cell an identity check exercising none of the column-matching logic, so the perfect line is required to be ABSENT."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "score-msa is a PURE function of its two input files (no engine run, no RNG), so the whole answer is its stdout.  The partial-recovery pair from native-cli-score-msa.test.ts: the test alignment mis-places a few gaps relative to the reference, giving SPS 0.6458 / precision 0.7381 / TCS 0.3750.  DETERMINISM: MEASURED byte-stable across repeat runs and PATH-INDEPENDENT (the human report names no file), so no normalization is needed and none is applied.  ExecMode-INSENSITIVE -- see golden_cli.rs for why the ExecMode control is deliberately not inherited into this family."
+    },
+    {
+      "id": "cli/consensus-tree",
+      "family": "cli",
+      "file": "cells/cli/consensus-tree.json",
+      "argv": [
+        "consensus-tree",
+        "-i", "{{in:trace}}",
+        "-m", "{{in:model}}",
+        "-o", "{{outprefix}}",
+        "-q"
+      ],
+      "inputs": [
+        { "token": "trace", "file": "inputs/8f7335eba61da62a/consensus-tree-trace.sto" },
+        { "token": "model", "file": "inputs/678da9bb876df430/jc69-dna.json" }
+      ],
+      "layers": ["outprefix:.clades.tsv", "outprefix:.nex", "outprefix:.nwk"],
+      "require": {
+        "content": [
+          {
+            "check": "layer-numeric-column-rows-below",
+            "layer": "outprefix:.clades.tsv",
+            "column": 0,
+            "below": 1.0,
+            "at_least": 2,
+            "why": "MEASURED at mint: two clade rows at support 0.6000 (3 of the 5 posterior samples).  This is the instrument that distinguishes a real posterior from a degenerate one -- if every clade had support 1.0 the five samples would all share one topology and the maximum-clade-credibility search would have had nothing to choose between."
+          },
+          {
+            "check": "layer-min-lines",
+            "layer": "outprefix:.clades.tsv",
+            "at_least": 3,
+            "why": "MEASURED at mint: 3 non-empty lines = the header plus the two non-trivial clades {A,B} and {C,D}.  A one-line file would mean the clade census found nothing."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "outprefix:.nex",
+            "needle": "MCC tree from 5 posterior samples",
+            "at_least": 1,
+            "why": "MEASURED at mint: the NEXUS comment records `MCC tree from 5 posterior samples`, so every record of the trace was read.  A truncated read would still produce a well-formed tree."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "The maximum-clade-credibility readout over a 5-record posterior trace (3 records ((A,B),(C,D)), 2 records ((A,C),(B,D))), verbatim the fixture of native-cli-consensus-tree.test.ts.  MEASURED SCOPE NOTE: `-o <prefix>` SUPPRESSES stdout entirely (0 bytes), so one invocation cannot freeze both stdout and the sidecars.  Nothing is lost by freezing the `-o` form: the stdout-only invocation emits the MCC Newick and that is BYTE-IDENTICAL to the frozen `.nwk` layer (104 bytes, cmp-equal, measured at mint), so `.nwk` IS the stdout answer.  Layer order is richest-numeric-content first (.clades.tsv carries every clade + its support + four branch-length quantiles; .nex adds the clade-credibility objective; .nwk is a subset of .nex) -- NOT a measured discrimination ranking, because this family is ExecMode-insensitive so no perturbation exists to rank layers against.  DETERMINISM: all three artifacts MEASURED byte-stable across repeat runs, path-independent, and carrying no clock or version string."
+    },
+    {
+      "id": "cli/consensus-alignment",
+      "family": "cli",
+      "file": "cells/cli/consensus-alignment.json",
+      "argv": [
+        "consensus-alignment",
+        "-i", "{{in:trace}}",
+        "-m", "{{in:model}}",
+        "-o", "{{outprefix}}",
+        "-q"
+      ],
+      "inputs": [
+        { "token": "trace", "file": "inputs/5f71951f6c386bb8/consensus-alignment-trace.sto" },
+        { "token": "model", "file": "inputs/678da9bb876df430/jc69-dna.json" }
+      ],
+      "layers": ["outprefix:.reliabilities.tsv", "outprefix:.fasta"],
+      "require": {
+        "content": [
+          {
+            "check": "layer-numeric-column-rows-below",
+            "layer": "outprefix:.reliabilities.tsv",
+            "column": 1,
+            "below": 1.0,
+            "at_least": 3,
+            "why": "MEASURED at mint: 3 of 10 consensus columns carry reliability 0.950000.  THIS IS THE LOAD-BEARING INSTRUMENT: the decoded FASTA has ZERO gaps on this trace, so the suite's own `stdout.length > 0` check is VACUOUS and a byte-freeze alone could not tell a real column-DAG decode from the over-easy identity answer.  A file in which every reliability were 1.000000 would mean every posterior sample agreed on every column, i.e. the column DAG had nothing to decide."
+          },
+          {
+            "check": "layer-min-lines",
+            "layer": "outprefix:.reliabilities.tsv",
+            "at_least": 11,
+            "why": "MEASURED at mint: 11 non-empty lines = the header plus 10 consensus columns, matching the input alignment width.  Fewer would mean the decoder dropped columns."
+          },
+          {
+            "check": "layer-min-lines",
+            "layer": "outprefix:.fasta",
+            "at_least": 8,
+            "why": "MEASURED at mint: 8 non-empty lines = 4 FASTA headers plus 4 sequence lines, i.e. all four leaves survived the decode."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "The Herman et al. 2015 column-DAG MEA consensus decode over a REAL posterior trace of alignments (the default --method mea / --objective tcs).  INPUT PROVENANCE: the trace is the committed output of `mcmc -i <4-leaf divergent DNA> -m jc69-dna.json --iterations 400 --samples <trace> --thinning 20 -s 42 -q`, the exact setup of native-cli-consensus-alignment.test.ts, and native --samples == TS --samples is MEASURED BYTE-IDENTICAL for it (4967 bytes, 20 records) -- so committing the trace fixes the question without privileging either tier.  A REAL trace (rather than a hand-authored leaf-only one) is required: without internal-node rows BuildMSA cannot reconstruct leaf homology and every residue falls into its own column.  MEASURED SCOPE NOTE: as with consensus-tree, `-o <prefix>` suppresses stdout, and the stdout-only invocation is BYTE-IDENTICAL to the frozen `.fasta` layer (56 bytes, cmp-equal at mint).  DETERMINISM: both artifacts byte-stable across repeat runs, path-independent, ExecMode-insensitive."
+    },
+    {
+      "id": "cli/model-finder",
+      "family": "cli",
+      "file": "cells/cli/model-finder.json",
+      "argv": [
+        "model-finder",
+        "-i", "{{in:dna}}",
+        "--models", "JC69,K80,HKY85",
+        "--schemes", "base,+G",
+        "-q",
+        "--emit-model", "{{file:emit-model.json}}"
+      ],
+      "inputs": [
+        { "token": "dna", "file": "inputs/6ee170a4b382083c/model-finder-dna.fa" }
+      ],
+      "layers": ["stdout.txt", "file:emit-model.json"],
+      "require": {
+        "content": [
+          {
+            "check": "layer-distinct-numeric-column-values-at-least",
+            "layer": "stdout.txt",
+            "column": 4,
+            "at_least": 6,
+            "why": "MEASURED at mint: the BIC column (tab index 4 of the ranked table) holds 6 DISTINCT values spanning 325.367 to 344.957 over the 3 models x 2 rate schemes.  A constant IC column would mean the sweep ranked nothing -- the free continuous parameters were never fitted -- while the table still looked plausible.  The banner and winner lines carry no tabs and are excluded by the numeric parse, so no positional header skip is needed."
+          },
+          {
+            "check": "layer-min-lines",
+            "layer": "stdout.txt",
+            "at_least": 9,
+            "why": "MEASURED at mint: 9 non-empty lines = the banner, the table header, 6 ranked rows and the winner line.  Fewer would mean candidates were dropped from the menu."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "file:emit-model.json",
+            "needle": "\"treeScale\"",
+            "at_least": 1,
+            "why": "MEASURED at mint: the emitted hint carries `\"treeScale\"`, the FITTED nuisance parameter, so the coordinate-wise golden-section optimiser actually ran rather than emitting an unfitted menu entry."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "The F2.7 ModelFinder information-criterion sweep: 3 nucleotide models x {base,+G} fitted on ONE shared BioNJ guide tree and ranked by BIC, plus the --emit-model winner hint.  Verbatim the argv of native-cli-model-finder.test.ts's `--emit-model JSON (DNA, full-precision fitted params)` cell, on its well-conditioned 5-sequence DNA fixture.  CAVEAT CARRIED FORWARD FROM THE SUITE: the sweep's guide tree comes from substitution-only ML pairwise distances whose Newton step uses a matrix exponential; both tiers now route that through the SHARED Pade-13 (ts/timetree/expm.ts expmPade13 <-> rust/src/numerics/matexp_pade.rs expm_pade13), which is why this is byte-identical today and why this cell is the regression guard for that fix.  The suite also names a BioNJ pair-selection near-tie on PATHOLOGICALLY near-saturated input as a deferral of the expm-reproducibility class; this fixture does not exercise it.  Expect this to be the first cell anyone wants to regen.  DETERMINISM: stdout + emit JSON MEASURED byte-stable, path-independent, ExecMode-insensitive.  Slowest cell in the family at ~0.18 s."
+    },
+    {
+      "id": "cli/init",
+      "family": "cli",
+      "file": "cells/cli/init.json",
+      "argv": [
+        "init",
+        "-i", "{{in:unaligned}}",
+        "-m", "{{in:model}}",
+        "--aligner", "viterbi-sl",
+        "-s", "42",
+        "-o", "{{out}}",
+        "-q"
+      ],
+      "inputs": [
+        { "token": "unaligned", "file": "inputs/242f712aed868d65/init-unaligned.fa" },
+        { "token": "model", "file": "inputs/fcb4bf97a56f84b8/init-gtr-dna.json" }
+      ],
+      "layers": ["out.sto"],
+      "require": {
+        "content": [
+          {
+            "check": "layer-min-occurrences",
+            "layer": "out.sto",
+            "needle": "anc_",
+            "at_least": 4,
+            "why": "MEASURED at mint: 4 occurrences of `anc_` -- the two internal nodes anc_4 and anc_5 each appear once in the #=GF NH Newick and once as an alignment row.  Zero would mean BioNJ built no internal structure and the warm start degenerated to a bare leaf set."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "out.sto",
+            "needle": "-",
+            "at_least": 2,
+            "why": "MEASURED at mint: exactly 2 gap characters.  The input rows are 50/49/49/50 residues long, so a GAPLESS output is only possible if the aligner did nothing; this is the instrument that the Viterbi-at-t_ML + single-linkage warm start actually aligned something.  (The Newick line contains no `-`: every branch length is positive and none is written in exponent form.)"
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "The I4 warm-start pipeline at its DEFAULT aligner (viterbi-sl): a BioNJ guide tree from pairwise ML distances, then Viterbi at t_ML plus single-linkage, emitted as a Stockholm with the internal rows present.  MEASURED SCOPE NOTE -- ONE cell, not three: on this suite's own fixture the three --aligner values viterbi-sl, fsa and profile-nj produce the SAME sha256 (158051ce9e03802f), so freezing all three would cost three cells, buy nothing, AND make an --aligner-ignored regression invisible.  The flag IS wired -- on a deliberately divergent fixture the three diverge (5dfa28.. / f5c178.. / cce361.., 53/57/53 columns) -- so the collapse is a property of this fixture, not of the implementation.  DETERMINISM: the pipeline's only RNG is select_pairs, and with <= 16 sequences under the `auto` strategy it takes select_pairs_full (no RNG at all); the output is MEASURED byte-stable, path-independent and ExecMode-insensitive."
     }
   ]
 }

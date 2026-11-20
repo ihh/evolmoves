@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "id": "cli/model-finder",
+  "question": {
+    "argv": [
+      "model-finder",
+      "-i",
+      "{{in:dna}}",
+      "--models",
+      "JC69,K80,HKY85",
+      "--schemes",
+      "base,+G",
+      "-q",
+      "--emit-model",
+      "{{file:emit-model.json}}"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "dna",
+        "file": "inputs/6ee170a4b382083c/model-finder-dna.fa",
+        "sha256": "6ee170a4b382083c288e7e593663f9183722346464d757cc3addc9fd106c9270"
+      }
+    ],
+    "input_digest": "fdf71cff5b3aa1b8e20100cc4337ee168170d428196170c78f73ff119a47998d"
+  },
+  "artifacts": [
+    {
+      "layer": "stdout.txt",
+      "file": "cells/cli/model-finder.stdout.txt",
+      "value": null,
+      "sha256": "8cee4a445c64c28f14685cd505a66ca0cd7b0d2abd13a23c41168d71ad4e96e5",
+      "bytes": 355,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "file:emit-model.json",
+      "file": "cells/cli/model-finder.emit-model.json",
+      "value": null,
+      "sha256": "50ae771db31416684e0c41983a9cdf368c3def5de9facc3d1c79e60884d8f967",
+      "bytes": 261,
+      "certified_by": "ts-cli"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-11-20",
+    "oracle": "ts-cli",
+    "git_sha": "40dae69bde6a5a66d88472ab32e189dab9f7f70a",
+    "gate_at_mint": "ts/__tests__/native-cli-model-finder.test.ts :: \"--emit-model JSON (DNA, full-precision fitted params)\"",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+      "exec-mode-insensitive: stdout AND the emit-model JSON are byte-identical with and without --reproducible (measured; pinned by golden_cli.rs)"
+    ],
+    "non_vacuity_at_mint": ""
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}
