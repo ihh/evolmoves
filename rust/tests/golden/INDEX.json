@@ -117,6 +117,550 @@
       },
       "trust": "single-oracle",
       "note": "A substitution factor-OVERRIDE owner (GY94 ω) at A=61, with the realigning topology mover live at the default weight — the exact shape `0da62b26` fixed, where the native codon loader returned a dummy ZERO rate matrix so the align proposal's base generator was exp(0)=I. Verbatim argv of native-cli-default-weights-parity's `--sample-gy-omega (DEFAULT weights => reattachMtm live)` cell. NB `omegaSlide` is PROPOSED once and accepted zero times at 20 iterations, so only `term_operator_proposed_at_least: 1` is required of the owner move; the cell's subject (the codon align/topology proposal base) is covered by reattachMtm's accepts."
+    },
+    {
+      "id": "kernel/expm-cat189-degenerate-t0.3",
+      "family": "kernel",
+      "file": "cells/kernel/expm-cat189-degenerate-t0.3.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "cat-poisson",
+            "pi": [
+              0.04699426260246383,
+              0.04139244485995699,
+              0.009706283815939683,
+              0.1631367052508438,
+              0.03928654439413995,
+              0.03718599102510777,
+              0.1457070020274632,
+              0.016913185034111242,
+              0.08400314204694323,
+              0.03859675993148612,
+              0.032746289725074686,
+              0.02826641402001931,
+              0.1499445452396306,
+              0.02924027400245492,
+              3.304483039134377e-61,
+              0.018236538416700376,
+              0.08376888999841851,
+              0.010327368901667723,
+              0.02337101520602363,
+              0.0011763435015543465
+            ]
+          },
+          "t": 0.3
+        }
+      },
+      "trust": "high-precision",
+      "note": "\u2605 #189, as a CELL.  A sampled CAT-Poisson profile with one component at 3.3e-61: the de-symmetrisation amplifies P_sym's fixed absolute round-off by 1/sqrt(pi_min) = 1.7e30, and the eigensolve route returns entries of order 1e13 \u2014 transition `probabilities` 13 orders above 1, which is what produced the reported logL = +4817 at exit 0.  The shipped engine takes the Pade arm here (PI_COND_FLOOR fires), so this cell is the regression guard FOR THAT GUARD, measured from outside the test suite that installed it."
+    },
+    {
+      "id": "kernel/expm-cat189-degenerate-t1",
+      "family": "kernel",
+      "file": "cells/kernel/expm-cat189-degenerate-t1.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "cat-poisson",
+            "pi": [
+              0.04699426260246383,
+              0.04139244485995699,
+              0.009706283815939683,
+              0.1631367052508438,
+              0.03928654439413995,
+              0.03718599102510777,
+              0.1457070020274632,
+              0.016913185034111242,
+              0.08400314204694323,
+              0.03859675993148612,
+              0.032746289725074686,
+              0.02826641402001931,
+              0.1499445452396306,
+              0.02924027400245492,
+              3.304483039134377e-61,
+              0.018236538416700376,
+              0.08376888999841851,
+              0.010327368901667723,
+              0.02337101520602363,
+              0.0011763435015543465
+            ]
+          },
+          "t": 1.0
+        }
+      },
+      "trust": "high-precision",
+      "note": "The #189 profile at a second branch length, so the cell is not a single-t coincidence."
+    },
+    {
+      "id": "kernel/expm-ecm61-t0.3",
+      "family": "kernel",
+      "file": "cells/kernel/expm-ecm61-t0.3.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "model-file",
+            "file": "inputs/f91d6ccdd8b23063/ecm-rest.json"
+          },
+          "t": 0.3
+        }
+      },
+      "trust": "high-precision",
+      "note": "\u2605 #191, as a CELL.  The real ECM codon generator at A=61 and ORDINARY pi (4.8e-3) and ORDINARY t \u2014 the configuration where `nalgebra::symmetric_eigen` was measured ~3 orders less accurate than LAPACK on the same algebra.  The ONLY cell in this family that reaches #191: the Felsenstein composition cell does NOT (the per-peel-step error is 0.013 of its bound), which is why the matrix-level instrument is the one that matters."
+    },
+    {
+      "id": "kernel/expm-gtr-dna4-t0.3",
+      "family": "kernel",
+      "file": "cells/kernel/expm-gtr-dna4-t0.3.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "gtr",
+            "pi": [
+              0.3,
+              0.2,
+              0.25,
+              0.25
+            ],
+            "exch": [
+              1.0,
+              2.5,
+              0.9,
+              1.1,
+              3.2,
+              0.8
+            ],
+            "normalize": true
+          },
+          "t": 0.3
+        }
+      },
+      "trust": "high-precision",
+      "note": "A 4-state GTR DNA generator at four branch lengths spanning nine decades.  The small-t values pin the #187 / task-#190-stage-1 `expm1` identity-explicit form, whose predecessor obtained an O(t) off-diagonal by cancelling the O(1) `U U^T = I` part and was therefore O(1)-wrong at t = 1e-13."
+    },
+    {
+      "id": "kernel/expm-gtr-dna4-t1",
+      "family": "kernel",
+      "file": "cells/kernel/expm-gtr-dna4-t1.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "gtr",
+            "pi": [
+              0.3,
+              0.2,
+              0.25,
+              0.25
+            ],
+            "exch": [
+              1.0,
+              2.5,
+              0.9,
+              1.1,
+              3.2,
+              0.8
+            ],
+            "normalize": true
+          },
+          "t": 1.0
+        }
+      },
+      "trust": "high-precision",
+      "note": "A 4-state GTR DNA generator at four branch lengths spanning nine decades.  The small-t values pin the #187 / task-#190-stage-1 `expm1` identity-explicit form, whose predecessor obtained an O(t) off-diagonal by cancelling the O(1) `U U^T = I` part and was therefore O(1)-wrong at t = 1e-13."
+    },
+    {
+      "id": "kernel/expm-gtr-dna4-t1e-05",
+      "family": "kernel",
+      "file": "cells/kernel/expm-gtr-dna4-t1e-05.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "gtr",
+            "pi": [
+              0.3,
+              0.2,
+              0.25,
+              0.25
+            ],
+            "exch": [
+              1.0,
+              2.5,
+              0.9,
+              1.1,
+              3.2,
+              0.8
+            ],
+            "normalize": true
+          },
+          "t": 1e-05
+        }
+      },
+      "trust": "high-precision",
+      "note": "A 4-state GTR DNA generator at four branch lengths spanning nine decades.  The small-t values pin the #187 / task-#190-stage-1 `expm1` identity-explicit form, whose predecessor obtained an O(t) off-diagonal by cancelling the O(1) `U U^T = I` part and was therefore O(1)-wrong at t = 1e-13."
+    },
+    {
+      "id": "kernel/expm-gtr-dna4-t1e-09",
+      "family": "kernel",
+      "file": "cells/kernel/expm-gtr-dna4-t1e-09.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "gtr",
+            "pi": [
+              0.3,
+              0.2,
+              0.25,
+              0.25
+            ],
+            "exch": [
+              1.0,
+              2.5,
+              0.9,
+              1.1,
+              3.2,
+              0.8
+            ],
+            "normalize": true
+          },
+          "t": 1e-09
+        }
+      },
+      "trust": "high-precision",
+      "note": "A 4-state GTR DNA generator at four branch lengths spanning nine decades.  The small-t values pin the #187 / task-#190-stage-1 `expm1` identity-explicit form, whose predecessor obtained an O(t) off-diagonal by cancelling the O(1) `U U^T = I` part and was therefore O(1)-wrong at t = 1e-13."
+    },
+    {
+      "id": "kernel/expm-lg08-t0.3",
+      "family": "kernel",
+      "file": "cells/kernel/expm-lg08-t0.3.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "model-file",
+            "file": "inputs/9293e049bc16b475/lg.json"
+          },
+          "t": 0.3
+        }
+      },
+      "trust": "high-precision",
+      "note": "The production LG08 protein generator (A=20, well-conditioned pi) at four branch lengths.  The `t = 1e-9` and `1e-5` cells are the ones the pre-#190 form failed; the ordinary ones are the regression floor."
+    },
+    {
+      "id": "kernel/expm-lg08-t1",
+      "family": "kernel",
+      "file": "cells/kernel/expm-lg08-t1.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "model-file",
+            "file": "inputs/9293e049bc16b475/lg.json"
+          },
+          "t": 1.0
+        }
+      },
+      "trust": "high-precision",
+      "note": "The production LG08 protein generator (A=20, well-conditioned pi) at four branch lengths.  The `t = 1e-9` and `1e-5` cells are the ones the pre-#190 form failed; the ordinary ones are the regression floor."
+    },
+    {
+      "id": "kernel/expm-lg08-t1e-05",
+      "family": "kernel",
+      "file": "cells/kernel/expm-lg08-t1e-05.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "model-file",
+            "file": "inputs/9293e049bc16b475/lg.json"
+          },
+          "t": 1e-05
+        }
+      },
+      "trust": "high-precision",
+      "note": "The production LG08 protein generator (A=20, well-conditioned pi) at four branch lengths.  The `t = 1e-9` and `1e-5` cells are the ones the pre-#190 form failed; the ordinary ones are the regression floor."
+    },
+    {
+      "id": "kernel/expm-lg08-t1e-09",
+      "family": "kernel",
+      "file": "cells/kernel/expm-lg08-t1e-09.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "model-file",
+            "file": "inputs/9293e049bc16b475/lg.json"
+          },
+          "t": 1e-09
+        }
+      },
+      "trust": "high-precision",
+      "note": "The production LG08 protein generator (A=20, well-conditioned pi) at four branch lengths.  The `t = 1e-9` and `1e-5` cells are the ones the pre-#190 form failed; the ordinary ones are the regression floor."
+    },
+    {
+      "id": "kernel/expm-zero-generator-is-exactly-identity",
+      "family": "kernel",
+      "file": "cells/kernel/expm-zero-generator-is-exactly-identity.json",
+      "probe": {
+        "probe": "reversible-expm",
+        "params": {
+          "generator": {
+            "kind": "zero",
+            "pi": [
+              0.079066,
+              0.055941,
+              0.041977,
+              0.053052,
+              0.012937,
+              0.040767,
+              0.071586,
+              0.057337,
+              0.022355,
+              0.062157,
+              0.099081,
+              0.0646,
+              0.022951,
+              0.042302,
+              0.04404,
+              0.061197,
+              0.053287,
+              0.012066,
+              0.034155,
+              0.069147
+            ]
+          },
+          "t": 0.37
+        }
+      },
+      "trust": "high-precision",
+      "note": "\u2605 The `+I` zero-generator defect, as a CELL.  TS folded the invariant class as an identically-ZERO DenseRateMatrix and read it through the generic reversible eigensolve; the `sqrt(pi)` multiply-divide round-trip `P_ii = (1/sqrt(pi_i)) * 1 * sqrt(pi_i)` returns 1 - 2^-53 wherever pi_i makes it lossy (three of LG08's twenty states), giving a log-transition diagonal of -1.11e-16 instead of exactly 0, t-INDEPENDENTLY.  \u26a0 HONESTY: the Rust PRODUCTION +I path does not reach `ReversibleExp` (`PeelSpec::block_rev(PeelBlock::Invariant)` is `None` and writes the exact identity) and TS was fixed by short-circuiting `DenseRateMatrix.zeroGen`.  So this cell asserts a KERNEL property currently bypassed by two independent guards on two tiers \u2014 which is exactly what a frozen cell is for: it fails the day either bypass regresses."
+    },
+    {
+      "id": "kernel/gamma-rates-k1-is-exactly-one",
+      "family": "kernel",
+      "file": "cells/kernel/gamma-rates-k1-is-exactly-one.json",
+      "probe": {
+        "probe": "gamma-rates",
+        "params": {
+          "k": 1,
+          "alpha": 0.37
+        }
+      },
+      "trust": "high-precision",
+      "note": "The `--gamma 1` collapse.  Both tiers short-circuit K=1 by their own explicit tests (TS `isPureGammaK1` returns the BASE dense Q untouched; Rust `MixtureCfg::is_trivial()` makes `peel_blocks() == 1`), and `yang_gamma_rates(1, alpha) == [1.0]` for every alpha is what makes those two short-circuits agree.  Exact, so there is no margin to erode."
+    },
+    {
+      "id": "kernel/gamma-rates-k4-a0.05",
+      "family": "kernel",
+      "file": "cells/kernel/gamma-rates-k4-a0.05.json",
+      "probe": {
+        "probe": "gamma-rates",
+        "params": {
+          "k": 4,
+          "alpha": 0.05
+        }
+      },
+      "trust": "high-precision",
+      "note": "\u2605 The survey's headline small-alpha case: at alpha = 0.05 the smallest of K equal-area quantiles of Gamma(alpha, 1/alpha) is ~4.8e-17, and the engine's bisection -- which stops at an ABSOLUTE `|hi - lo| < 1e-14*(1 + |mid|)` -- resolves none of its significant digits, returning ~3.4e-13 instead (a RELATIVE error of ~7000x).  The cell exists to settle, by measurement rather than by argument, whether that is a DEFECT or merely a weak PROMISE: the bound is derived from the bisection's own declared tolerance, so the cell passes iff the engine delivers what it says it delivers.  \u26a0 Either outcome is informative, and the severity question is separate: the consumer is `exp(Q*r_k*t)`, which is ~I for either value, so the reachable consequence is through the `r/mean` renormalisation."
+    },
+    {
+      "id": "kernel/gamma-rates-k4-a0.1",
+      "family": "kernel",
+      "file": "cells/kernel/gamma-rates-k4-a0.1.json",
+      "probe": {
+        "probe": "gamma-rates",
+        "params": {
+          "k": 4,
+          "alpha": 0.1
+        }
+      },
+      "trust": "high-precision",
+      "note": "\u2605 SMALL alpha, where the bisection's ABSOLUTE tolerance becomes a huge RELATIVE one: the smallest of K equal-area quantiles of Gamma(alpha, 1/alpha) is astronomically small, so a 1e-14-absolute bracket resolves none of its significant digits.  alpha is sampled by `alphaSlide` under an Exp prior and settable directly with `--gamma-alpha`, so this is a REACHABLE configuration, not a corner.  The derived bound is the honest statement of what the shipped bisection promises."
+    },
+    {
+      "id": "kernel/gamma-rates-k4-a0.5",
+      "family": "kernel",
+      "file": "cells/kernel/gamma-rates-k4-a0.5.json",
+      "probe": {
+        "probe": "gamma-rates",
+        "params": {
+          "k": 4,
+          "alpha": 0.5
+        }
+      },
+      "trust": "high-precision",
+      "note": "The K=4 Yang median-quantile rates at an ordinary shape.  The engine locates each quantile by an 80-iteration bisection with an ABSOLUTE tolerance `|hi - lo| < 1e-14 * (1 + |mid|)`; the bound below is derived from that declared tolerance rather than from a round number, which is what makes the small-alpha cell below a measurement and not an opinion."
+    },
+    {
+      "id": "kernel/gamma-rates-k4-a1",
+      "family": "kernel",
+      "file": "cells/kernel/gamma-rates-k4-a1.json",
+      "probe": {
+        "probe": "gamma-rates",
+        "params": {
+          "k": 4,
+          "alpha": 1.0
+        }
+      },
+      "trust": "high-precision",
+      "note": "The K=4 Yang median-quantile rates at an ordinary shape.  The engine locates each quantile by an 80-iteration bisection with an ABSOLUTE tolerance `|hi - lo| < 1e-14 * (1 + |mid|)`; the bound below is derived from that declared tolerance rather than from a round number, which is what makes the small-alpha cell below a measurement and not an opinion."
+    },
+    {
+      "id": "kernel/gamma-rates-k4-a2",
+      "family": "kernel",
+      "file": "cells/kernel/gamma-rates-k4-a2.json",
+      "probe": {
+        "probe": "gamma-rates",
+        "params": {
+          "k": 4,
+          "alpha": 2.0
+        }
+      },
+      "trust": "high-precision",
+      "note": "The K=4 Yang median-quantile rates at an ordinary shape.  The engine locates each quantile by an 80-iteration bisection with an ABSOLUTE tolerance `|hi - lo| < 1e-14 * (1 + |mid|)`; the bound below is derived from that declared tolerance rather than from a round number, which is what makes the small-alpha cell below a measurement and not an opinion."
+    },
+    {
+      "id": "kernel/log-expm-zero-generator-is-exactly-log-identity",
+      "family": "kernel",
+      "file": "cells/kernel/log-expm-zero-generator-is-exactly-log-identity.json",
+      "probe": {
+        "probe": "reversible-log-expm",
+        "params": {
+          "generator": {
+            "kind": "zero",
+            "pi": [
+              0.079066,
+              0.055941,
+              0.041977,
+              0.053052,
+              0.012937,
+              0.040767,
+              0.071586,
+              0.057337,
+              0.022355,
+              0.062157,
+              0.099081,
+              0.0646,
+              0.022951,
+              0.042302,
+              0.04404,
+              0.061197,
+              0.053287,
+              0.012066,
+              0.034155,
+              0.069147
+            ]
+          },
+          "t": 0.37
+        }
+      },
+      "trust": "high-precision",
+      "note": "The log-space twin of the zero-generator cell.  `log_exp_at` is what the Felsenstein peel consumes directly, and a diagonal of -1.11e-16 instead of exactly 0 is a t-INDEPENDENT per-node, per-column error in the invariant class's CLV.  Same honesty caveat as the exp cell: the Rust production +I path writes the exact identity without reaching this function, so the cell guards the KERNEL against a regression of that bypass."
+    },
+    {
+      "id": "kernel/rate-matrix-cat189",
+      "family": "kernel",
+      "file": "cells/kernel/rate-matrix-cat189.json",
+      "probe": {
+        "probe": "rate-matrix",
+        "params": {
+          "generator": {
+            "kind": "cat-poisson",
+            "pi": [
+              0.04699426260246383,
+              0.04139244485995699,
+              0.009706283815939683,
+              0.1631367052508438,
+              0.03928654439413995,
+              0.03718599102510777,
+              0.1457070020274632,
+              0.016913185034111242,
+              0.08400314204694323,
+              0.03859675993148612,
+              0.032746289725074686,
+              0.02826641402001931,
+              0.1499445452396306,
+              0.02924027400245492,
+              3.304483039134377e-61,
+              0.018236538416700376,
+              0.08376888999841851,
+              0.010327368901667723,
+              0.02337101520602363,
+              0.0011763435015543465
+            ]
+          }
+        }
+      },
+      "trust": "high-precision",
+      "note": "The #189 profile's CAT-Poisson generator.  The generator is FINE \u2014 rows sum to zero, detailed balance holds, entries are ordinary \u2014 which is what localises #189 to the de-symmetrisation rather than to the model."
+    },
+    {
+      "id": "kernel/rate-matrix-ecm61",
+      "family": "kernel",
+      "file": "cells/kernel/rate-matrix-ecm61.json",
+      "probe": {
+        "probe": "rate-matrix",
+        "params": {
+          "generator": {
+            "kind": "model-file",
+            "file": "inputs/f91d6ccdd8b23063/ecm-rest.json"
+          }
+        }
+      },
+      "trust": "high-precision",
+      "note": "The ECM codon generator (A=61), of whose 3660 off-diagonals 3134 are EXACTLY ZERO (codon pairs needing two or more nucleotide substitutions).  Those zeros are compared like every other entry: an absolute metric handles an exact zero correctly, which is the reason this family never uses a relative-to-the-row-maximum one."
+    },
+    {
+      "id": "kernel/rate-matrix-lg08",
+      "family": "kernel",
+      "file": "cells/kernel/rate-matrix-lg08.json",
+      "probe": {
+        "probe": "rate-matrix",
+        "params": {
+          "generator": {
+            "kind": "model-file",
+            "file": "inputs/9293e049bc16b475/lg.json"
+          }
+        }
+      },
+      "trust": "high-precision",
+      "note": "The production LG08 generator itself: off-diagonals from `subrate`, negative diagonal, then the #163 unit-rate rescale.  This cell BISECTS the expm pipeline \u2014 if it passes and the `expm-lg08-*` cells fail, the error is in the exponential, not in the generator."
+    },
+    {
+      "id": "kernel/tkf91-joint-log-prod-t0.35",
+      "family": "kernel",
+      "file": "cells/kernel/tkf91-joint-log-prod-t0.35.json",
+      "probe": {
+        "probe": "tkf91-joint-log",
+        "params": {
+          "lambda": 0.01,
+          "mu": 0.011,
+          "t": 0.35
+        }
+      },
+      "trust": "high-precision",
+      "note": "The 5x5 log-space TKF91 joint pair-HMM transition matrix at the PRODUCTION default indel rates (lambda = 0.01, mu = 0.011 \u2014 the values in lg.json, ecm-rest.json and the modelless path alike) at an ordinary branch length.  The D row carries `log gamma`, and `gamma = 1 - mu*beta/(lambda*(1-alpha))` subtracts two near-equal O(1) quantities, so its condition number is ~2/((mu-lambda)t) \u2014 which at these rates is ~1e4 even at t = 1.  The bound is that condition number times eps, derived, parameter-dependent."
+    },
+    {
+      "id": "kernel/tkf91-joint-log-prod-t1",
+      "family": "kernel",
+      "file": "cells/kernel/tkf91-joint-log-prod-t1.json",
+      "probe": {
+        "probe": "tkf91-joint-log",
+        "params": {
+          "lambda": 0.01,
+          "mu": 0.011,
+          "t": 1.0
+        }
+      },
+      "trust": "high-precision",
+      "note": "The 5x5 log-space TKF91 joint pair-HMM transition matrix at the PRODUCTION default indel rates (lambda = 0.01, mu = 0.011 \u2014 the values in lg.json, ecm-rest.json and the modelless path alike) at an ordinary branch length.  The D row carries `log gamma`, and `gamma = 1 - mu*beta/(lambda*(1-alpha))` subtracts two near-equal O(1) quantities, so its condition number is ~2/((mu-lambda)t) \u2014 which at these rates is ~1e4 even at t = 1.  The bound is that condition number times eps, derived, parameter-dependent."
     }
   ]
 }

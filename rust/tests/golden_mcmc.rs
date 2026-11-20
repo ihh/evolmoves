@@ -131,7 +131,10 @@ fn golden_index_is_in_sync_with_the_cell_files_on_disk() {
 #[test]
 fn every_golden_cell_is_certified_and_audit_minted() {
     let (idx, root) = load();
-    for spec in &idx.cells {
+    // ⚠ `mcmc` only: a `kernel` cell freezes a high-precision ORACLE plus its derivation, not artifact
+    // bytes, and its provenance rule is deliberately DIFFERENT (`gate_at_mint` cannot apply to a cell
+    // that CREATES evidence no gate had).  Its own gates live in `golden_kernel.rs`.
+    for spec in idx.cells.iter().filter(|c| c.family == "mcmc") {
         let cell = load_cell(&root, spec).unwrap_or_else(|v| panic!("{v}"));
         assert_eq!(cell.build.exec_mode, "Audit", "{}", spec.id);
         assert_eq!(cell.question.exec_mode, "Audit", "{}", spec.id);
@@ -171,7 +174,10 @@ fn every_golden_cell_is_certified_and_audit_minted() {
 fn single_oracle_cells_are_a_declared_countable_list() {
     let (idx, root) = load();
     let mut single: Vec<&str> = Vec::new();
-    for spec in &idx.cells {
+    // The THREE-level census (including `high-precision`) plus the kernel-coverage matrix lives in
+    // `golden_kernel.rs::golden_trust_census_counts_all_three_levels_and_prints_kernel_coverage`; this
+    // one stays the mcmc family's own countable list.
+    for spec in idx.cells.iter().filter(|c| c.family == "mcmc") {
         let cell = load_cell(&root, spec).unwrap_or_else(|v| panic!("{v}"));
         let ts_only = cell.minted.cross_checks.iter().any(|c| c == "ts-only");
         assert_eq!(
@@ -186,9 +192,9 @@ fn single_oracle_cells_are_a_declared_countable_list() {
         }
     }
     eprintln!(
-        "golden: {} of {} cells are SINGLE-ORACLE (TS was the only witness): {}",
+        "golden: {} of {} mcmc cells are SINGLE-ORACLE (TS was the only witness): {}",
         single.len(),
-        idx.cells.len(),
+        idx.cells.iter().filter(|c| c.family == "mcmc").count(),
         single.join(", ")
     );
 }
@@ -525,6 +531,82 @@ fn golden_fails_as_untrusted_when_the_certification_is_missing() {
     }
 }
 
+/// ★ `golden regen` / `golden mint` on a `kernel` cell must refuse BY NAME, with the TRUE reason.
+///
+/// The capability was always closed in substance — `write_kernel_cell` takes no `WriteMode`, so no
+/// regen path exists in the library at all — but the driver routed `--cell kernel/...` into THIS
+/// family's loader, so the user saw *"the cell file does not parse: missing field `argv`"*.  Exit 1, so
+/// nothing was blessed; but the message asserted a FALSE fact (the cell parses perfectly — it was
+/// handed to the wrong parser) and omitted the one thing a reader needs: that there is no legitimate
+/// re-baseline of a mathematical truth, which is precisely WHY the path is absent.  This repo's
+/// Pattern 8, inside the mechanism built to stop a wrong answer being blessed.
+///
+/// Pinned on the MESSAGE, not merely on the exit code: an exit code cannot say which guard fired, and
+/// this project has been bitten by exactly that circularity (a refusal pinned on `status != 0`
+/// survived a release while asserting something false).  Three things are asserted per verb — the true
+/// reason is stated, the old FALSE claim is gone, and the cell on disk is byte-unchanged.
+#[test]
+fn golden_regen_and_mint_refuse_a_kernel_cell_by_name() {
+    let (idx, root) = load();
+    let spec = idx.cells.iter().find(|c| c.family == "kernel").expect("a kernel cell must exist").clone();
+    let before = std::fs::read(root.join(&spec.file)).expect("the kernel cell file must be readable");
+    let ip = index_path().to_string_lossy().to_string();
+
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            "regen",
+            &["--reason", "testing the refusal"],
+            &[
+                "has NO regen path",
+                "no legitimate re-baseline of a mathematical truth",
+                "ENGINE INACCURATE",
+                "mint-kernel",
+            ],
+        ),
+        ("mint", &["--ts-output", "/dev/null", "--gate", "none"], &["mints an `mcmc` cell", "mint-kernel"]),
+    ];
+
+    for (verb, extra, needles) in cases {
+        let mut argv: Vec<String> = vec![
+            "golden".into(),
+            (*verb).into(),
+            "--index".into(),
+            ip.clone(),
+            "--cell".into(),
+            spec.id.clone(),
+            "--git-sha".into(),
+            "0000000".into(),
+            "--date".into(),
+            "2026-11-20".into(),
+        ];
+        argv.extend(extra.iter().map(|s| (*s).to_string()));
+        let st = std::process::Command::new(BIN).args(&argv).output().expect("spawn");
+        let err = String::from_utf8_lossy(&st.stderr).to_string();
+        assert!(!st.status.success(), "[{verb}] a kernel cell must not be re-baselined; stderr: {err}");
+        assert_eq!(st.status.code(), Some(1), "[{verb}] refusal exit code; stderr: {err}");
+        for n in *needles {
+            assert!(err.contains(n), "[{verb}] the refusal must say {n:?}, got:\n{err}");
+        }
+        // ⛔ The OLD, FALSE claim. `argv` is the field the `mcmc` parser demanded of a cell that has
+        // none; if this needle ever comes back, the verb is being dispatched to the wrong parser again.
+        assert!(
+            !err.contains("does not parse"),
+            "[{verb}] the refusal claims the cell does not parse — it parses; it reached the wrong \
+             parser.  Dispatch on `spec.probe.is_some()`.\n{err}"
+        );
+        assert!(
+            !err.contains("missing field"),
+            "[{verb}] the refusal names a missing field of a DIFFERENT family's schema:\n{err}"
+        );
+        // Nothing blessed, nothing touched.
+        assert_eq!(
+            std::fs::read(root.join(&spec.file)).expect("read back"),
+            before,
+            "[{verb}] the frozen cell was MODIFIED by a refused re-baseline"
+        );
+    }
+}
+
 /// Editing the frozen bytes out from under the cell's own recorded sha256 must be refused, so a
 /// hand-tweaked artifact cannot pass as a mint.
 #[test]
@@ -566,15 +648,35 @@ fn the_harness_spawns_only_the_native_binary() {
     // ⚠ Every needle is ASSEMBLED AT RUNTIME from halves, so the scanner's own source lines do not
     // trip the scan.  (The first version of this test failed on itself — a small but real reminder that
     // a source-text guard must not be stated in the text it guards.)
-    let banned: Vec<String> = [("\"np", "x\""), ("\"no", "de\""), ("\"ts", "x\""), ("npm", " run"), ("evolmoves", ".ts")]
-        .iter()
-        .map(|(a, b)| format!("{a}{b}"))
-        .collect();
+    // ⛔ WIDENED for the `kernel` family's GENERATION-TIME dependency.  A needle list that covered
+    // TypeScript but not python/mpmath would be a textbook [[hand-maintained-list-drift-class]]
+    // instance — the very class this repo keeps finding — so the python needles land in the SAME
+    // change as the family that introduces them.
+    let banned: Vec<String> = [
+        ("\"np", "x\""),
+        ("\"no", "de\""),
+        ("\"ts", "x\""),
+        ("npm", " run"),
+        ("evolmoves", ".ts"),
+        // ★ The python needles are QUOTED-COMMAND / QUOTED-PATH shaped, exactly like the TS ones — a
+        // spawn target or an `include_str!` argument — NOT bare library names.  A bare `mpmath`
+        // needle was tried first and was WRONG: a verify-path test legitimately asserts that a cell's
+        // recorded `derivation.tool` NAMES mpmath, which is a provenance assertion, not a dependency.
+        // Needling the bare word would have forced an allow-list, i.e. the very
+        // [[hand-maintained-list-drift-class]] this widening exists to avoid.
+        ("\"pyth", "on"),
+        (".p", "y\""),
+    ]
+    .iter()
+    .map(|(a, b)| format!("{a}{b}"))
+    .collect();
     let spawn_needle = format!("{}{}", "Command:", ":new");
     let allowed_needle = format!("{spawn_needle}(BIN)");
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut checked = 0;
+    let mut spawners = 0;
+    let mut spawn_free = 0;
     for e in std::fs::read_dir(&dir).expect("read tests/").filter_map(Result::ok) {
         let p = e.path();
         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -605,7 +707,27 @@ fn the_harness_spawns_only_the_native_binary() {
             "{name}: every process spawn must target the native binary (BIN = CARGO_BIN_EXE_evolmoves); \
              found {spawns} spawn(s), {allowed} of them targeting BIN"
         );
-        assert!(allowed >= 1, "{name}: the harness must actually spawn the native binary");
+        if allowed == 0 {
+            // ★ A family that spawns NOTHING is a STRONGER independence claim than one that spawns the
+            // binary, and `zero` is an absolute rather than an allow-list, so it cannot drift.  But it
+            // must be genuine: no process module may even be referenced.
+            // The child-process TYPE, so an aliased import is caught too.  (Deliberately not
+            // `std::process`, which legitimately appears for `process::id()`.)
+            let proc_ty = format!("{}{}", "Comm", "and");
+            assert!(
+                !src.lines().any(|l| !l.trim_start().starts_with("//") && l.contains(proc_ty.as_str())),
+                "{name}: spawns nothing yet references the child-process type — a spawn under an alias \
+                 is still a spawn"
+            );
+            spawn_free += 1;
+        } else {
+            spawners += 1;
+        }
     }
     assert!(checked >= 1, "no golden_*.rs files found in {}", dir.display());
+    assert!(spawners >= 1, "at least one golden_*.rs must actually spawn the native binary");
+    eprintln!(
+        "golden harness independence: {checked} file(s) scanned, {spawners} spawn only BIN, \
+         {spawn_free} spawn NOTHING"
+    );
 }

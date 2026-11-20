@@ -1785,4 +1785,30 @@ pub(crate) enum GoldenCmd {
         #[arg(long, default_value = "unknown")]
         date: String,
     },
+    /// Create a HIGH-PRECISION reference fixture: freeze an arbitrary-precision value computed offline
+    /// by a committed generator script, so one kernel's accuracy is asserted against arithmetic that
+    /// shares no code with this program.  Refuses unless the generator's checksum matches the committed
+    /// file, the frozen value satisfies its own declared structural properties, the independent
+    /// cross-check and higher-precision recomputation agreed everywhere, and this program's own answer
+    /// is already inside the derived bound.
+    MintKernel {
+        #[arg(long, default_value = "rust/tests/golden/INDEX.json")]
+        index: String,
+        /// Fixture id to create (must already be declared in the index, with a probe block).
+        #[arg(long)]
+        cell: String,
+        /// The generator's output bundle for this fixture: the reference value, its provenance and the
+        /// derivation of its tolerance.
+        #[arg(long)]
+        oracle: String,
+        /// MANDATORY: the test or write-up that motivated this fixture.  Unlike `mint --gate` this is
+        /// context, not certification — a high-precision fixture creates evidence no test had, which is
+        /// its reason to exist; what certifies it is the committed generator plus the cross-checks.
+        #[arg(long = "motivated-by")]
+        motivated_by: String,
+        #[arg(long = "git-sha", default_value = "unknown")]
+        git_sha: String,
+        #[arg(long, default_value = "unknown")]
+        date: String,
+    },
 }

@@ -7,6 +7,11 @@ pub mod build_info;
 // independence from TypeScript, which is a native-CLI concern by construction.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod golden;
+// The `kernel` family of the golden harness: frozen HIGH-PRECISION references, so a kernel defect that
+// BOTH tiers share has an instrument that can see it.  Native-only for the same reason as `golden`
+// (it reads the frozen tree from the filesystem); unlike `golden` it spawns NOTHING.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod golden_probes;
 pub mod plugin_descriptors;
 pub mod manifest_builder;
 pub mod launch;

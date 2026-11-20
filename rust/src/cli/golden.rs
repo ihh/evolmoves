@@ -87,18 +87,38 @@ pub struct CellSpec {
     /// location-independent and the same cell verifies from any checkout:
     /// `{{in:<name>}}` → an input copied under `inputs/`, `{{out}}` / `{{trace}}` / `{{hash}}` /
     /// `{{stats}}` → per-run temporary files.  `--reproducible` is supplied by the harness, not here.
+    #[serde(default)]
     pub argv: Vec<String>,
     /// Input files this cell is minted against, copied into the golden tree (never referenced across
     /// it — a golden that points at `ts/__tests__/__data__/` silently changes question if that file is
     /// edited, and that directory is the one Phase 4 deletes).
+    #[serde(default)]
     pub inputs: Vec<InputRef>,
     /// Which artifact layers this cell freezes, in check order.
+    #[serde(default)]
     pub layers: Vec<String>,
     /// Non-vacuity requirements, RE-MEASURED on every verify (see [`NonVacuity`]).
+    #[serde(default)]
     pub require: NonVacuity,
-    /// `"independent"` (an independent oracle exists, named in `minted.cross_checks`) or
+    /// ★ PRESENT ⇒ this is a `kernel`-family cell: the question is a KERNEL VALUE at named inputs,
+    /// evaluated IN PROCESS and compared to a frozen HIGH-PRECISION reference, instead of a CLI
+    /// invocation whose artifact bytes are frozen.  Absent ⇒ the `mcmc` family's `argv` + `inputs`
+    /// question, unchanged.
+    ///
+    /// ⚠ The discriminant is the PRESENCE of this field rather than an `#[serde(tag)]` enum wrapping
+    /// `argv`/`inputs`, and that is a deliberate, narrow choice: restructuring the question would move
+    /// the four committed `mcmc` cells' `input_digest`s, turning them all FIXTURE STALE at a moment
+    /// when re-minting them requires the TypeScript reference — i.e. it would break a green tier to
+    /// satisfy a shape preference.  The addition is purely additive, so those four cells are
+    /// byte-untouched.  Behaviour is still dispatched by TAG (`ProbeSpec::probe` into
+    /// [`crate::cli::golden_probes::probe_impl`]'s registry of pure `fn`s), never by a stored closure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<crate::cli::golden_probes::ProbeSpec>,
+    /// `"independent"` (an independent oracle exists, named in `minted.cross_checks`),
     /// `"single-oracle"` (TS was the only witness — the honest statement of how much of the freeze
-    /// rests on one implementation).
+    /// rests on one implementation) or `"high-precision"` (a `kernel` cell with an independent
+    /// arbitrary-precision oracle AND a second algorithmically different route; DERIVED, never merely
+    /// declared — see [`crate::cli::golden_probes::required_trust`]).
     pub trust: String,
     /// Free text: what this cell exists to exercise.
     pub note: String,
@@ -273,6 +293,31 @@ pub enum Verdict {
     IndexDesync { detail: String },
     /// Refused at load: never certified, or minted outside the Audit tier.
     GoldenUntrusted { id: String, reason: String },
+    /// ★ `kernel` family only: the answer is WRONG, measured against something that is NOT the engine.
+    ///
+    /// ⛔ A SEPARATE variant from [`Verdict::EngineChanged`] because the correct responses are
+    /// OPPOSITE.  `ENGINE CHANGED` means "the answer moved; the golden cannot tell a fix from a bug" ⇒
+    /// investigate, then revert or `regen --reason`.  `ENGINE INACCURATE` means "the answer is wrong
+    /// against an independent high-precision reference" ⇒ **never** regen: there is no legitimate
+    /// re-baseline of a mathematical truth, and the only correct responses are to fix the engine or to
+    /// widen the bound WITH A NEW DERIVATION (itself a question change ⇒ `FIXTURE STALE` next run).
+    /// Reusing `EngineChanged` would put a wrong answer one `--reason` away from being blessed — the
+    /// dominant risk re-entering through the verdict enum.
+    EngineInaccurate {
+        id: String,
+        probe: String,
+        index: usize,
+        label: String,
+        fraction_of_bound: f64,
+        detail: String,
+    },
+    /// A cell that DECLARES the engine is outside its bound today, naming where the item is tracked.
+    /// Printed and COUNTED on every run (never silently green), exit 0 (never red forever).
+    KnownDefect { id: String, tracked_as: String, fraction_of_bound: f64, detail: String },
+    /// ★ The other half of the bidirectional assertion: a declared known defect that now PASSES.  The
+    /// defect was fixed, so the DECLARATION is now the lie — a hard failure until it is removed.  This
+    /// is what keeps "red by design" from being the thing that quietly rots.
+    KnownDefectResolved { id: String, tracked_as: String, fraction_of_bound: f64 },
 }
 
 impl Verdict {
@@ -287,7 +332,16 @@ impl Verdict {
             Verdict::EngineChanged { .. } => "ENGINE CHANGED",
             Verdict::IndexDesync { .. } => "INDEX DESYNC",
             Verdict::GoldenUntrusted { .. } => "GOLDEN UNTRUSTED",
+            Verdict::EngineInaccurate { .. } => "ENGINE INACCURATE",
+            Verdict::KnownDefect { .. } => "KNOWN DEFECT",
+            Verdict::KnownDefectResolved { .. } => "KNOWN DEFECT RESOLVED",
         }
+    }
+
+    /// A `KNOWN DEFECT` is a DECLARED, tracked, counted failure — it does not fail the tier (it would
+    /// be red forever), but it is never reported as a pass either.
+    pub fn is_declared_defect(&self) -> bool {
+        matches!(self, Verdict::KnownDefect { .. })
     }
 }
 
@@ -316,6 +370,29 @@ impl std::fmt::Display for Verdict {
                 f,
                 "GOLDEN UNTRUSTED [{id}]: refused at load — {reason}.  A value nobody validated cannot \
                  be frozen, and a non-Audit float is not a cross-tier fact."
+            ),
+            Verdict::EngineInaccurate { id, probe, index, label, fraction_of_bound, detail } => write!(
+                f,
+                "ENGINE INACCURATE [{id}]: the {probe} kernel is WRONG against an INDEPENDENT \
+                 high-precision reference — {fraction_of_bound:.3e}× the derived bound at entry \
+                 {index} [{label}].\n{detail}\n  ⛔ DO NOT regenerate this cell.  There is no \
+                 legitimate re-baseline of a mathematical truth: fix the engine, or widen the bound \
+                 WITH A NEW DERIVATION (which is a question change, and will report FIXTURE STALE)."
+            ),
+            Verdict::KnownDefect { id, tracked_as, fraction_of_bound, detail } => write!(
+                f,
+                "KNOWN DEFECT [{id}]: the engine is outside this cell's bound by \
+                 {fraction_of_bound:.3e}×, AS DECLARED.\n{detail}\n  tracked as: {tracked_as}\n  \
+                 This is a declared, counted failure — not a pass, and not a regression."
+            ),
+            Verdict::KnownDefectResolved { id, tracked_as, fraction_of_bound } => write!(
+                f,
+                "KNOWN DEFECT RESOLVED [{id}]: this cell DECLARES a known defect, but the engine is now \
+                 INSIDE its bound ({fraction_of_bound:.3} of it).  The defect was fixed, so the \
+                 declaration is now the lie — DELETE the `known_defect` block from the cell (and \
+                 close out the tracked item).\n  tracked as: {tracked_as}\n  ★ This failure is \
+                 deliberate: it is the half of the bidirectional assertion that stops a red-by-design \
+                 fixture from rotting into a permanent exception."
             ),
         }
     }
@@ -1269,6 +1346,7 @@ mod tests {
             inputs: vec![],
             layers: vec!["out.sto".into()],
             require: NonVacuity::default(),
+            probe: None,
             trust: "single-oracle".into(),
             note: String::new(),
         };

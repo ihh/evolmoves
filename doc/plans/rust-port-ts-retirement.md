@@ -690,6 +690,144 @@ distinct CLI exit codes 0/2/1/3/4, so a stale fixture can never be tallied as a 
   §27 ×4, §A0 ×3, §18.1 ×3, §X5a ×2, §X2 ×2, §BMTR ×2, §87 ×2, and one each of §X1/§X3/§X4a/§X4b/§X5b/
   §88/§89A/§89B/§89C/§90A/§90D/C2a/§I1-runner-R6.
 
+### T4.ABS (T4.2 increment 2) — SHIPPED 2026-11-20: the `kernel` family, an ABSOLUTE oracle
+
+**Why a second family rather than more `mcmc` cells.** Every CLI-level correctness gate here is
+DIFFERENTIAL, and TypeScript reaches the engine over wasm, so a KERNEL defect is SHARED by both legs
+and the comparison is blind to it BY CONSTRUCTION. Three such defects shipped under a green suite
+(#189's `exp(Q·t)` entries at `8.4e13` and `logL = +4817` at exit 0; #191's A=61 eigensolve; the `+I`
+zero-generator's `−1.11e-16` log diagonal). ⛔ **And an `mcmc` golden cannot see them either** — it
+freezes whatever the engine said, so a wrong-but-stable engine mints a wrong-but-stable golden, which
+is this tranche's own stated limitation ("a golden has zero statistical power about correctness"). The
+missing instrument is an **ABSOLUTE** reference: a value computed by an implementation that shares no
+code with the engine, to precision far beyond f64.
+
+**What shipped.** `rust/src/cli/golden_probes.rs` (the family: probes, bounds, invariants, load/verify/
+mint), `scripts/golden/reference/kernel_oracles.py` (the mpmath generator — GENERATION-TIME ONLY),
+`evolmoves golden mint-kernel`, exit codes **5** (ENGINE INACCURATE) and **6** (KNOWN DEFECT RESOLVED),
+`rust/tests/golden_kernel.rs` (16 integration tests) + 7 lib unit tests, **24 frozen cells**
+(1.2 MB). ADDITIVE: the four `mcmc` cells are byte-untouched, `cargo test --features cli` went
+**266 → 289** (+23 = 16 + 7, nothing moved), and both wasm artifacts are **BYTE-IDENTICAL after a full
+`npm run build:wasm`** (sha256 `694eb02bd212de42…` before and after).
+
+**Five probes, each a defect this repo shipped:** `reversible-expm` · `reversible-log-expm` ·
+`rate-matrix` · `gamma-rates` · `tkf91-joint-log`. Generators are tagged pure data (`model-file` /
+`gtr` / `cat-poisson` / `zero`), so the #189 profile (`π_min = 3.3e-61`) is expressible verbatim.
+
+**Tolerance discipline (the thing to get right).** `Bound` is a two-variant closed enum:
+`Exact { why }` — **no number at all**, bit equality, used wherever the truth is representable — or
+`Derived { formula }`, a TAG into `bound_allowed`, so the fixture carries only the oracle-supplied
+INPUTS and every coefficient lives in Rust source next to the test, with the argument in words in
+`derivation.bound_argument`. `kernel_fixtures_contain_no_chosen_tolerance` makes that a CHECKED
+property, including a per-formula allow-list of readable inputs so an unread numeric input (a tolerance
+by the back door) is refused. Every verify prints `worst <frac> of bound` **on a pass too**.
+
+**MEASURED, worst `|engine − truth| / derived bound` at mint (2026-11-20):**
+
+| cell family | result |
+|---|---|
+| `expm-gtr-dna4` t ∈ {1e-9, 1e-5, 0.3, 1.0} | 0.250 / 0.250 / 0.145 / 0.140 |
+| `expm-lg08` t ∈ {1e-9, 1e-5, 0.3, 1.0} | 0.100 / 0.050 / 0.245 / 0.184 |
+| `expm-cat189` (the #189 profile) t ∈ {0.3, 1.0} | 0.097 / 0.033 — the shipped `PI_COND_FLOOR` Padé arm, confirmed from OUTSIDE the test suite that installed it |
+| `rate-matrix` lg08 / ecm61 / cat189 | 0.040 / 0.014 / 0.047 |
+| `gamma-rates` k=4, α ∈ {0.1, 0.5, 1, 2} · k=1 | 0.358 / 0.401 / 0.207 / 0.383 · EXACT |
+| **`expm-ecm61` t=0.3** | **425× over bound** — #191, `|Δ| = 1.198e-11` at `P[15][36]` |
+| **`expm`/`log-expm` zero-generator** | **EXACT-bound mismatch** at `P[9][9]`, `P[10][10]`, `P[16][16]` |
+| **`tkf91-joint-log` t ∈ {0.35, 1.0}** | **96× / 30× over bound** — `log γ`, `|Δ| = 4.9e-11 / 5.4e-12` at `T[D][I]` |
+| **`gamma-rates` k=4, α=0.05** | **1.686× / 1.305× over bound** at `r[0]` / `r[3]` |
+
+Worst GREEN cell **0.401** of bound, closest declared defect **1.686×** ⇒ a **4.2× gap**, pinned by
+`the_bound_separates_good_implementations_from_the_declared_defects`. So the bound both separates and
+has headroom — it is not knife-edge and it is not a fence. ⚠ The α = 0.05 cell is the CLOSEST CALL in
+the family and it narrowed that gap from 74.6× to 4.2×; recorded rather than smoothed over, because
+4.2× is the honest margin and the next increment should know it.
+
+**The red-on-arrival decision, resolved by SYNTHESISING the two scoping documents, which conflicted.**
+Scope A recommended landing the failing fixtures with a new `KnownDefect` verdict; scope B said a
+known-failing reference "belongs on the R9 refuse-by-name list or as an `#[ignore]`d documented-defect
+cell, never as a silently red fixture, because red-by-design is how a fixture gets regenerated away".
+Both concerns are real, so the mechanism satisfies both: a declaration is **SCOPED** (named entry
+labels, or an explicit `whole_value: true` — an empty scope is refused as an omission), **printed and
+COUNTED on every run** (never silently green, exit 0 so never red forever), **never excuses an
+undeclared entry** (anything outside the scope over the bound is a hard `ENGINE INACCURATE`), and
+**fails loudly the day the defect is fixed** (`KNOWN DEFECT RESOLVED`, exit 6). ⛔ Option (d),
+weakening the bound until ECM passes, is REJECTED BY NAME in the fixture itself: `1.2e-11` is not a
+bound anyone derived, it is the number the defect happens to produce.
+
+**TWO NEW candidate defects, first MEASURED by this tier** (both shared by TS and Rust, so every
+differential gate is blind to them — the thesis of the tier, demonstrated rather than argued):
+
+1. **`tkf91-joint-log` `log γ`.** `compute_tkf_indel_logs` takes `log γ = ln(γ)` with
+   `γ = 1 − μβ/(λ(1−α))`, so the cancellation is fully exposed — unlike `log_beta`, which IS computed
+   from the well-conditioned `log λ + log e1 − log denom_mix`. At the PRODUCTION defaults
+   (λ = 0.01, μ = 0.011) the breach is **96× at t = 0.35 and 30× at t = 1.0**. Remedy, per the standing
+   anti-clamp instruction: write γ in an `expm1` form with **no branch**, retiring both the magic
+   `(5μ+2λ)/6` Taylor constant and the `(μ−λ)t < 1e-6` cliff. ⚠ The claim is about the QUANTITY; the
+   downstream effect on `logL` is a separate measurement and is deliberately NOT asserted.
+2. **`yang_gamma_rates` at small α — ★ AND IT CORRECTS THE FRAMING THE SURVEY CARRIED.** The survey's
+   headline was a RELATIVE error of ~7000× at α = 0.05 (engine `3.37259332353645776e-13` vs truth
+   `4.812394300520985766624634e-17`, reproduced here to every digit). Against the bisection's OWN
+   declared absolute tolerance the breach is only **1.686×**. So the right statement is neither "7000×
+   wrong" nor "fine": the engine very nearly delivers what `inv_reg_lower_inc_gamma` promises, and the
+   PROMISE is what is weak at small α. **A relative metric would have reported a four-order emergency;
+   the derived absolute bound reports 1.7×** — which is exactly why this family's metric is absolute.
+   Remedy: a RELATIVE stop condition, uniformly accurate through the small-α limit, no threshold.
+   α is sampled by `alphaSlide` and settable with `--gamma-alpha`, so the configuration is REACHABLE.
+
+**Provenance — the `gate_at_mint` rule CANNOT be copied, and saying so is the point.** A
+high-precision cell CREATES evidence no gate had; naming a gate as its authority would be a Pattern-8
+lie. The rule's PURPOSE (*the cell must not be the sole author of its own authority*) is preserved by a
+mandatory `Derivation`: a committed generator whose **sha256 is recomputed IN RUST at mint AND at
+load**; `method` + `dps`; `dps_hi` + a REQUIRED-EMPTY `dps_hi_disagreements` list; a MANDATORY
+`cross_checks[]` of algorithmically different high-precision routes, each with a required-empty
+disagreement list and at least one at the full 25 digits; `bound_argument` in words; and `invariants`
+asserted on the FROZEN value with **neither the engine nor the oracle** (★ the `stochastic` check alone
+would have caught #189's `8.4e13` entry). `minted.motivated_by` survives with a DIFFERENT meaning —
+context, not authority. ⛔ **The honest limit, in the module docs:** for an `mcmc` cell the mint-time
+re-check is a FULL re-verification; here it is a set of NECESSARY CONDITIONS, because Rust cannot
+re-derive a 60-digit reference. That is a real weakening and it is exactly why the second
+algorithmically different route is MANDATORY rather than nice-to-have.
+
+**Measured facts the next increment should NOT re-derive:**
+- **mpmath `eigsy` is NOT the right mandatory cross-check for a model-file generator, and the reason is
+  informative.** Its deviation from the primary route is **flat at 8.2e-18 across dps 60/100/140** — no
+  precision closes it — because it answers the FORCE-SYMMETRISED question: `ReversibleExp::new` averages
+  `S`'s off-diagonals, and a model file's `subrate` satisfies detailed balance only to f64 accuracy, so
+  `max|S_ij − S_ji|` is **6.1e-17 (LG08) / 7.1e-17 (ECM)** and EXACTLY 0 for a `build_gtr_q` generator.
+  That measured asymmetry is now a TERM in the `expm-backward-stable` bound (recomputed in Rust, never
+  frozen), the eigen route's deviation is what CALIBRATES it, and the mandatory cross-check is
+  `expm(method='pade')` — a rational approximant with a LINEAR SOLVE versus a truncated polynomial with
+  no division — which agrees at all 25 digits on **every** fixture.
+- **The question digest is SEPARATE from `input_digest`, deliberately.** Generalising the existing
+  function would have moved the four committed `mcmc` cells' digests, turning them all FIXTURE STALE at
+  a moment when re-minting them requires TypeScript — i.e. breaking a green tier to satisfy a shape
+  preference. `kernel_question_digest` covers `probe ‖ params ‖ oracle_method ‖ dps ‖ bound`, because
+  changing what was computed, or what is being ASSERTED, changes what is being asked. ★ That also makes
+  widening a bound non-silent: it reports STALE and forces a re-mint with the new derivation on record.
+- **No new crate, and a `[dev-dependencies]` arbitrary-precision crate is DECLINED too** — the lib IS
+  the wasm `cdylib`, and `BuildInfo.float_deps` is asserted at exactly 4. The oracle is FROZEN DATA in
+  three representations (`values_dec` 25 digits, `values_hex` correctly-rounded bits,
+  `round_residual_ulp`), so every comparison is f64 arithmetic; the loader CHECKS that
+  `parse(values_dec) == values_hex` and that `|residual| ≤ 0.5` ULP.
+- **TS-independence RE-VERIFIED by measurement with the new family present, not inherited:**
+  `env -i PATH=<empty dir> ./target/release/deps/golden_kernel-<hash> --test-threads=1` ⇒ **16 passed,
+  exit 0**, and `golden_mcmc-<hash>` ⇒ **12 passed, exit 0** (control: not even `sh` resolves under that
+  PATH). ⚠ Run the ALREADY-BUILT binaries — `env -i PATH=<empty> cargo test` fails `linker 'cc' not
+  found`, exit 101, a toolchain artifact with nothing to do with TypeScript.
+- **The scanner was WIDENED in the same change** (else it is a [[hand-maintained-list-drift-class]]
+  instance), and the first attempt was WRONG in an instructive way: a BARE `mpmath` needle tripped on a
+  verify-path test that legitimately asserts a cell's recorded `derivation.tool` NAMES mpmath — a
+  provenance assertion, not a dependency. The needles are therefore QUOTED-COMMAND / QUOTED-PATH shaped
+  (`"python`, `.py"`), exactly like the TS ones; the kernel family additionally asserts
+  `Command::new` count == **0** (an absolute, not an allow-list, so it cannot drift) and zero
+  `include_str!`/`include_bytes!`. ⚠ The scanner tripped on ITSELF twice more (`"Command:"` as a needle
+  half, and the generator's `.py` path as a literal) — a source-text guard must not be stated in the
+  text it guards, and the generator path is now DERIVED from the cells.
+- **Cost:** the whole kernel tier verifies in **0.07 s**; generation is ~10 min one-off, dominated by
+  the two A=61 ECM cells. **ECM is frozen at ONE `t` (0.3), not two** — a 61×61 cell is 3721 entries in
+  three representations (~330 KB) and a second branch length adds a data point rather than a distinct
+  question; `t = 1.0` is reachable by regenerating with `--only ecm61`. Named, not silently taken.
+
 ### Remaining — ENUMERATED BY NAME. Nothing here is "and the rest".
 
 **R1 — the 48 TS-ORACLE `native-cli-*` suites.** None is yet fully frozen; two are partially anchored

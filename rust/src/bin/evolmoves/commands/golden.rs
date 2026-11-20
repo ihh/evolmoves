@@ -5,8 +5,12 @@
 //! single Rust-side writer.  All the logic lives in `evolmoves::cli::golden`; this module is argv glue
 //! plus the four-way exit discipline.
 //!
-//! Exit codes: `0` all OK · `1` ENGINE CHANGED · `2` FIXTURE STALE · `3` INDEX DESYNC · `4` GOLDEN
-//! UNTRUSTED.  Distinct codes so a script cannot tally a changed question as a regression.
+//! Exit codes: `0` all OK (or a DECLARED known defect) · `1` ENGINE CHANGED · `2` FIXTURE STALE ·
+//! `3` INDEX DESYNC · `4` GOLDEN UNTRUSTED · `5` ENGINE INACCURATE · `6` KNOWN DEFECT RESOLVED.
+//! Distinct codes so a script cannot tally a changed question as a regression — and so the `kernel`
+//! family's "wrong against an independent high-precision reference" can never be confused with the
+//! `mcmc` family's "the answer moved", whose correct responses are opposite (the first must NEVER be
+//! regenerated away).
 
 #[allow(unused_imports)]
 use crate::*;
@@ -14,6 +18,7 @@ use crate::*;
 use evolmoves::cli::golden::{
     self, load_index, run_cell, verify_cell, write_cell, CellSpec, GoldenIndex, Verdict, WriteMode,
 };
+use evolmoves::cli::golden_probes::{self as probes, OracleBundle};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn run(cmd: Cmd) {
@@ -33,6 +38,9 @@ pub(crate) fn run(cmd: Cmd) {
         GoldenCmd::Regen { index, cell, reason, git_sha, date } => {
             regen(&index, &cell, &reason, &git_sha, &date)
         }
+        GoldenCmd::MintKernel { index, cell, oracle, motivated_by, git_sha, date } => {
+            mint_kernel(&index, &cell, &oracle, &motivated_by, &git_sha, &date)
+        }
     }
 }
 
@@ -45,7 +53,20 @@ fn code(v: &Verdict) -> i32 {
         Verdict::FixtureStale { .. } => 2,
         Verdict::IndexDesync { .. } => 3,
         Verdict::GoldenUntrusted { .. } => 4,
+        // ⛔ Its OWN code, because its correct response is the OPPOSITE of ENGINE CHANGED's: never
+        // regen.  A shared code would let a script (or a human) treat "wrong" as "moved".
+        Verdict::EngineInaccurate { .. } => 5,
+        // A DECLARED, tracked, counted failure — printed loudly, but not red forever.
+        Verdict::KnownDefect { .. } => 0,
+        // The declaration is now the lie: hard failure until it is removed.
+        Verdict::KnownDefectResolved { .. } => 6,
     }
+}
+
+/// The repository root, derived from the golden ROOT (`<repo>/rust/tests/golden`).  Needed because a
+/// kernel cell's `derivation.generator` is a REPO-RELATIVE path whose sha256 is re-hashed at load.
+fn repo_root_of(golden_root: &Path) -> PathBuf {
+    golden_root.join("..").join("..").join("..")
 }
 
 fn load(index: &str) -> (GoldenIndex, PathBuf) {
@@ -85,14 +106,28 @@ fn verify(index: &str, filter: Option<&str>) {
                 continue;
             }
         }
-        let work = workdir(&spec.id);
-        let v = verify_cell(&bin, &root, spec, &work);
-        let _ = std::fs::remove_dir_all(&work);
-        *tally.entry(v.class()).or_default() += 1;
-        if v.is_ok() {
-            println!("ok       {}", spec.id);
+        // ★ Dispatched by the PRESENCE of a `probe` block: a kernel cell is verified IN PROCESS
+        // against a frozen high-precision reference (no spawn at all), an mcmc cell by spawning the
+        // binary and comparing artifact bytes.
+        let (v, report) = if spec.probe.is_some() {
+            probes::verify_kernel_cell(&root, &repo_root_of(&root), spec)
         } else {
-            println!("FAIL     {}  [{}]", spec.id, v.class());
+            let work = workdir(&spec.id);
+            let v = verify_cell(&bin, &root, spec, &work);
+            let _ = std::fs::remove_dir_all(&work);
+            (v, String::new())
+        };
+        *tally.entry(v.class()).or_default() += 1;
+        // The fraction-of-bound is printed on a PASS as well, so degradation is visible as
+        // "now at 0.47 of bound" rather than flipping silently from pass to fail.
+        let suffix = if report.is_empty() { String::new() } else { format!("  {report}") };
+        if v.is_ok() {
+            println!("ok       {}{suffix}", spec.id);
+        } else if v.is_declared_defect() {
+            println!("DECLARED {}  [{}]{suffix}", spec.id, v.class());
+            eprintln!("{v}\n");
+        } else {
+            println!("FAIL     {}  [{}]{suffix}", spec.id, v.class());
             eprintln!("{v}\n");
             worst = worst.max(code(&v));
         }
@@ -126,6 +161,11 @@ fn mint(
 ) {
     let (idx, root) = load(index);
     let spec = spec_of(&idx, cell);
+    // ★ The SAME `probe`-presence dispatch `verify` uses — see `regen` below for why routing a kernel
+    // cell into this family's loader is a correctness problem and not a cosmetic one.
+    if spec.probe.is_some() {
+        die(probes::mint_refused_for_kernel_cell(&spec.id));
+    }
     let bin = bin_path();
     let work = workdir(&spec.id);
     let run = run_cell(&bin, &root, spec, &work).unwrap_or_else(|e| die(format!("golden mint: {e}")));
@@ -161,6 +201,15 @@ fn mint(
 fn regen(index: &str, cell: &str, reason: &str, git_sha: &str, date: &str) {
     let (idx, root) = load(index);
     let spec = spec_of(&idx, cell);
+    // ⛔ Dispatch on the PRESENCE of a `probe` block, exactly as `verify` does.  Without this a
+    // `golden regen --cell kernel/...` was handed to the `mcmc` loader and refused with "the cell file
+    // does not parse: missing field `argv`" — exit 1, so nothing was ever blessed, but the message
+    // asserted a FALSE fact (the cell parses; it reached the wrong parser) and said nothing about the
+    // real reason the path is absent.  Pattern 8 inside the mechanism that exists to stop a wrong
+    // answer being blessed; §7.4 of `doc/findings/absolute-reference-tier-2026-11-19.md`.
+    if spec.probe.is_some() {
+        die(probes::regen_refused_for_kernel_cell(&spec.id));
+    }
     let bin = bin_path();
     let prior = golden::load_cell(&root, spec).unwrap_or_else(|v| die(format!("golden regen: {v}")));
     let work = workdir(&spec.id);
@@ -193,4 +242,49 @@ fn report(c: &evolmoves::cli::golden::GoldenCell) {
         println!("  {:<18} {} ({} bytes, certified_by={})", a.layer, a.sha256, a.bytes, a.certified_by);
     }
     println!("counters  {}", c.minted.non_vacuity_at_mint);
+}
+
+/// `golden mint-kernel` — freeze a HIGH-PRECISION reference cell from a generator bundle.
+///
+/// The bundle comes from `scripts/golden/reference/kernel_oracles.py` (mpmath, generation-time only).
+/// Every safeguard lives in [`probes::write_kernel_cell`], which refuses a mint whose engine value is
+/// outside the bound, whose generator sha256 does not match the file on disk, whose frozen value
+/// violates its own declared structural invariants, or whose written cell cannot be LOADED back.
+fn mint_kernel(index: &str, cell: &str, oracle: &str, motivated_by: &str, git_sha: &str, date: &str) {
+    let (idx, root) = load(index);
+    let spec = spec_of(&idx, cell);
+    let txt = std::fs::read_to_string(oracle)
+        .unwrap_or_else(|e| die(format!("golden mint-kernel: read --oracle {oracle}: {e}")));
+    let bundle: OracleBundle = serde_json::from_str(&txt)
+        .unwrap_or_else(|e| die(format!("golden mint-kernel: parse {oracle}: {e}")));
+    let written = probes::write_kernel_cell(
+        &root,
+        &repo_root_of(&root),
+        spec,
+        &bundle,
+        git_sha,
+        date,
+        motivated_by,
+    )
+    .unwrap_or_else(|e| die(format!("golden mint-kernel: {e}")));
+    println!("cell       {}", written.id);
+    println!("probe      {} {}", written.question.probe, written.question.params);
+    println!("oracle     {} @ dps {} (hi {})", written.oracle.method, written.oracle.dps, written.oracle.dps_hi);
+    println!("generator  {} sha256 {}", written.derivation.generator, written.derivation.generator_sha256);
+    println!("bound      {:?}", written.oracle.bound);
+    println!("values     {} frozen, invariants [{}]", written.oracle.values_dec.len(), written.oracle.invariants.join(", "));
+    for r in &written.oracle.cross_checks {
+        println!("cross      {} @dps={} ({} sig figs, {} disagreements)", r.method, r.dps, r.sig_digits, r.disagreements.len());
+    }
+    println!(
+        "engine     worst {:.3} of bound @ {} [{}] (err {:.3e}, allowed {:.3e})",
+        written.engine_at_mint.worst_fraction_of_bound.unwrap_or(f64::INFINITY),
+        written.engine_at_mint.worst_index,
+        written.engine_at_mint.worst_label,
+        written.engine_at_mint.worst_abs_error,
+        written.engine_at_mint.worst_allowed
+    );
+    if let Some(k) = &written.known_defect {
+        println!("⚠ DECLARED KNOWN DEFECT  {}  (tracked as: {})", k.id, k.tracked_as);
+    }
 }
