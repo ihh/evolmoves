@@ -215,14 +215,28 @@ RESOLVED as conditioning). Tasks #186/#187/#188/#189 closed, #190 stages 1-2 shi
   easy win only — "I'm not THAT fussed about a 1e-6 error in codon probabilities"** (and the real
   figure is milder still). It is also invisible to every gate by construction, since all are
   differential and both tiers share the eigensolve — it needs an ABSOLUTE reference.
-- **#192 (APPROVED to try, 2026-11-19): an `exp_at` result memo.** Measured **7.7-9.7× t-reuse** in
-  fixed-generator chains (~90% of `exp_at` calls want a matrix the run already built, clustered in
-  the reattach K-try loop / candidate scoring / align folds). Speeds the INCUMBENT, and would make a
-  targeted large-`n` Padé route cheap enough that #191 could ride along for free. ⚠ Carry the three
-  measured caveats: the 7.7-9.7× used key `(n,t)` so it is an upper bound away from single-generator
-  runs; `--sample-cat` mints 1 964 generators over 200 iterations so its hit rate may be ~0; and
-  memory is n² f64 per entry (3.2 kB at A=20, 30 kB at A=61, **1.28 MB at A=400**) so capacity must
-  be per-`n`.
+- **#192 — an `exp_at` result memo: MEASURED, then DECLINED (Ian, 2026-11-19). ⛔ Do not re-open on
+  the old premise.** Finding `doc/findings/exp-at-result-memo-declined-2026-11-19.md`. The reuse was
+  real (89-90% at A=4/A=20 on true `(Q,t)` pairs, so the prior 7.7-9.7x figure was not inflated by
+  its `(n,t)` key) — but the CEILING is `share x hit`, and ★ **the `exp_at` SHARE figure in
+  circulation was wrong by 3-10x**: quoted ~3-4% / ~10% / ~33% at A=4/20/61, **measured 0.34% / 3.2%
+  / 17.6%** (AUDIT) and **0.28% / 2.6% / 9.6%** (the production FAST default), two independent routes
+  agreeing within 15%. So "7.7-9.7x reuse" describes CALLS, not TIME. Achievable: 1.003x (DNA),
+  **1.029x (A=20, the main workload)**, 1.063x (CAT), 1.156x/1.078x (codon), 1.000x (n=400). Six of
+  eight cells under 1.03x, and A=20 sits in the exact band where this repo has already measured THREE
+  allocation-shaped refactors as neutral and reverted them.
+  ★ **THREE FINDINGS KEPT REGARDLESS.** (a) A NEW SILENT-WRONG-ANSWER HAZARD any future cache here
+  must handle: `exp_at_inner` branches on `detgemm::is_reproducible()` (detgemm vs nalgebra BLAS =
+  DIFFERENT BYTES) and `ExecModeGuard` mutates that mode MID-PROCESS at 6 sites, so **any memo of a
+  value downstream of `is_reproducible()` needs an EXEC-MODE TAG in its key** or it hands Audit bytes
+  to a Throughput caller. (b) CAT is the SECOND-BEST case, not the loss predicted: its 0.379 hit
+  ceiling is structural (unchanged from C=64 to C=16384) but its share is the highest at A=20 (15.7%,
+  since it rebuilds a per-class F81 generator per DP class — 231 calls/iter vs 102) — **hit rate is
+  the seductive number, share is the binding one**. (c) The n=400 TKF-DP pair peel is where the
+  runtime actually is (**>=68.5% of its chain**, 31 ms/call) and is cache-hostile in BOTH layers: hit
+  rate EXACTLY 0 below C=512 = 655 MB, and `felsenstein_paired.rs:222` calls `ReversibleExp::new`
+  directly with ~100 distinct generators over ~100 calls, so a decomposition cache would miss too.
+  It needs a different algorithmic idea, not a cache.
 - **Also in this batch:** **#188** — a non-positive or non-finite move-weight total now fails BY NAME
   at the one site computing it. ★ The logged symptom (an `Option::unwrap` panic at zero) was 1 of 3:
   `--weight-scale nan --sample-indel` **exits 0** running the LAST term-op 40/40 iterations, and

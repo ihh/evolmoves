@@ -350,7 +350,16 @@ every `exp_at` call the real chains actually made: **96.7-100% of all calls are 
 100%, prot18 base 96.8%, codon6 99.7%, `--sample-cat` ~100%). Weighted mean squaring count < 0.05, so
 the distributional term contributes <1%. Going from `t=0.3` to `t=30` adds only 1.25×/1.54×/1.68×
 (A=4/20/61). **The regime that dominates is ALPHABET SIZE**, through two channels that multiply: the
-per-call ratio rises 9.2× → 21.6× with `n`, and `exp_at`'s share of chain time rises ~3% → ~33%.
+per-call ratio rises 9.2× → 21.6× with `n`, and `exp_at`'s share of chain time rises with `n` too.
+⚠ **CORRECTED 2026-11-19 (same day):** the share figures back-solved in this section (~3-4% at A=4,
+~10% at A=20, ~33% at A=61) are **3-10× TOO HIGH**. Directly measured two independent ways in the
+#192 investigation: **0.34% / 3.2% / 17.6%** (Audit) and **0.28% / 2.6% / 9.6%** (the production
+FAST default). The back-solve divided an end-to-end delta by a per-call delta, which attributes to
+`exp_at` every second-order effect of swapping the routine (cache pressure, inlining, allocation).
+**Prefer a direct measurement over a back-solve for any share-of-runtime figure.** The Padé verdict
+is unaffected — a SMALLER share makes Padé's end-to-end cost ratios smaller but its per-call
+penalty and the break-even argument are untouched, and the recommendation was already 'do not
+adopt'. See `doc/findings/exp-at-result-memo-declined-2026-11-19.md`.
 
 ### ★ What the measurement found instead: a live A=61 accuracy defect (task #191)
 
