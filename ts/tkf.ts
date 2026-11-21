@@ -710,7 +710,8 @@ export type TKFProbs = {
  * (`d = μ−λ`, `φ(x) = eˣ−1−x`; see the derivation at the γ site below).  A sum of
  * two NON-NEGATIVE terms, so it never cancels — but it contains `e^{λt}`, so it
  * OVERFLOWS to `+Infinity` once `λt > ~709.78`.  Callers must pair it with
- * {@link tkfGammaAlphaS}, which is exact across that boundary.
+ * {@link tkfLogGammaS}, which evaluates `log S` in log space and so is finite
+ * across that boundary.
  *
  * Mirrored operation-for-operation by `rust/src/kernels/tkf92.rs tkf_gamma_s`.
  */
@@ -720,42 +721,52 @@ function tkfGammaS(lambda: Real, muMinusLam: Real, t: Real): Real {
 }
 
 /**
- * `α·S`, the γ numerator, EXACT at every representable `t` — the quantity
- * {@link tkfGammaS} alone cannot deliver.
+ * `log φ(x) = log(eˣ − 1 − x)`, evaluated WITHOUT EVER FORMING `eˣ`.
  *
- * `α = e^{−μt}` underflows to 0 for `μt > ~745.13` while `S ∼ d·e^{λt}` overflows
- * for `λt > ~709.78`, and WHICH COMES FIRST depends on `μ/λ`, so both failure
- * shapes are reachable on a real chain:
- *   - `α` first (`μ/λ > 745.13/709.78 ≈ 1.0498`): `0 · ∞ = NaN` — loud.
- *   - `S` first (`μ/λ < 1.0498`): `finite · ∞ = +∞`, which `clamp01` turns into
- *     **γ = 1** and `log(+∞)` turns into **log γ = +∞** — a log-probability above
- *     zero, with the sign of the true limit (`γ → 0`) INVERTED.  Silent, and so
- *     strictly worse than the NaN.  Measured over 378 cells of that window.
- * Testing `α === 0` is therefore NOT a fix: it misses the second shape entirely.
+ * Two representations of one analytic function, switched at the SAME `|x| = 1`
+ * boundary {@link expm1MinusX} already owns — so no new constant is introduced,
+ * and each arm is exact on its own side:
+ *   - `x ≥ 1` — `log φ(x) = x + log1p(−(1+x)·e^{−x})`.  `eˣ` never appears;
+ *     `e^{−x}` decays, so the `log1p` argument is a small negative number
+ *     (exactly 0 once `x > ~745`, where the correction is far below `ulp(x)`
+ *     anyway).  This is the arm that makes the function total: it is finite for
+ *     EVERY finite `x`, including the `x = λt > 709.78` at which `φ(x)` itself
+ *     overflows to `+Infinity`.
+ *   - `x < 1` — `φ(x)` is itself representable there (`φ(x) ≤ e−2` for
+ *     `0 < x < 1`, and `φ(x) = |x| − (1−eˣ) ≤ |x|` for `x ≤ 0`, so no overflow
+ *     is possible), so take its log directly off the cancellation-free
+ *     {@link expm1MinusX}.
  *
- * The repair is an exact algebraic rewrite, not a threshold.  From
- * `α·e^{λt} = e^{−dt}`, the overflowing product telescopes to
- *
- *   α·S = d·(e^{−dt} − α(1+λt)) + λ·α·φ(−dt)
- *
- * every term of which is BOUNDED (`e^{−dt} ≤ 1`, and the exponential `α` beats
- * both linear factors).  That form in turn CANCELS as `t → 0` (both terms → `1−dt`,
- * leaving an `O(t²)` result from `O(1)` operands) — precisely where the direct
- * product is exactly representable.  So the two forms are selected on
- * REPRESENTABILITY, each exact on its own side, with no fitted constant: the
- * predicate is `Number.isFinite`, which carries no number at all.
- *
- * Measured against 80-digit mpmath: BIT-IDENTICAL to the direct product in 744 of
- * 744 representable `(λ, μ/λ, t)` cells, and ≤ 3.53e-15 relative over the 378
- * window cells + every cell where the direct product is non-finite (0 remaining).
- *
- * Mirrored operation-for-operation by `rust/src/kernels/tkf92.rs tkf_gamma_alpha_s`.
+ * Mirrored operation-for-operation by
+ * `rust/src/kernels/tkf92.rs log_exp_m1_minus_x`.
  */
-function tkfGammaAlphaS(lambda: Real, muMinusLam: Real, t: Real, alpha: Real, sGamma: Real): Real {
-    const direct = alpha * sGamma;
-    if (Number.isFinite(direct)) return direct;
-    return muMinusLam * (Util.exp(-muMinusLam * t) - alpha * (1 + lambda * t))
-         + lambda * alpha * expm1MinusX(-muMinusLam * t);
+function logExpm1MinusX(x: Real): Real {
+    if (x >= 1) return x + Util.log1p(-((1 + x) * Util.exp(-x)));
+    return Util.log(expm1MinusX(x));
+}
+
+/**
+ * `log S` — the LOG of {@link tkfGammaS}, read off the same two-term structure in
+ * log space: `log S = logsumexp(log d + log φ(λt), log λ + log φ(−dt))`.
+ *
+ * This is the arm for `λt > ~709.78`, where `φ(λt)` overflows so `S` is not
+ * representable even though `log S` (and `log γ`) are perfectly ordinary numbers.
+ * Because {@link logExpm1MinusX} never forms `eˣ`, every intermediate here is
+ * finite for every finite `(λ, d, t)`, and the result is exact in the sense that
+ * matters: a few ULP of the dominant summand `λt`.
+ *
+ * ⚠ Deliberately NOT used where `S` is representable: there the separated
+ * `log α + log S` form is kept bit-for-bit, so this repair cannot re-baseline the
+ * ordinary regime (see the γ block below).
+ *
+ * Mirrored operation-for-operation by
+ * `rust/src/kernels/tkf92.rs tkf_log_gamma_s`.
+ */
+function tkfLogGammaS(lambda: Real, muMinusLam: Real, t: Real): Real {
+    return logAddExp(
+        Util.log(muMinusLam) + logExpm1MinusX(lambda * t),
+        Util.log(lambda) + logExpm1MinusX(-muMinusLam * t),
+    );
 }
 
 export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = false): TKFProbs {
@@ -833,24 +844,14 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
     }
 
     const one_minus_alpha = 1 - alpha;
-    // γ = 1 − μβ/(λ(1−α)), evaluated CANCELLATION-FREE as
-    //   γ = α·S / (denomMix·(1−α)),  S = d·φ(λt) + λ·φ(−dt),  φ(x) = eˣ−1−x, d = μ−λ
-    // (see the log-space block below for the derivation and the measurements).
-    // The old form subtracted two nearly-equal numbers and switched to an
-    // O(t²) two-term Taylor series below `(μ−λ)t < 1e-6`; this one has no
-    // branch and no fitted constant.  Degenerate κ≥1 (d ≤ 0) keeps the
-    // κ→1 limit γ→0 that the log-space block below uses.  The α·S product is
-    // routed through `tkfGammaAlphaS`, which is exact on BOTH sides of the
-    // `λt > ~709.78` overflow boundary — see its doc comment; evaluating
-    // `alpha * sGamma` inline here gave NaN (α underflows first) or a silent
-    // γ = 1 (S overflows first) at large t.
-    const _d = mu - lambda;
-    const gamma = _d <= 0 || one_minus_alpha === 0
-        ? 0
-        : clamp01(
-            tkfGammaAlphaS(lambda, _d, t, alpha, tkfGammaS(lambda, _d, t))
-            / ((_d + lambda * -Util.expm1(-_d * t)) * one_minus_alpha),
-          );
+    // REAL-SPACE γ is assembled in the log block below, where `sGamma`/`denomMix`
+    // already exist — the two must agree on which of α·S's two representations is
+    // in play, and only one of them (the log one) can express the regime where
+    // `S` overflows.  Declared here so the `return` shape is unchanged.
+    //
+    // NB the Rust twin `compute_tkf_indel_logs` has NO real-space γ at all (its one
+    // consumer was `log γ`); this field is TS-only, so there is no mirror to keep.
+    let gamma: Real;
 
     const nu = r + (1 - r) * (lambda / muSafe);
 
@@ -905,6 +906,7 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
         // before, so no golden shifts.
         logBeta = 0; log1mBeta = -Infinity;
         logGamma = -Infinity; log1mGamma = 0;
+        gamma = 0;
     } else {
         const E1          = -Util.expm1(-muMinusLam * t);
         const denomMix    = muMinusLam + lambda * E1;
@@ -948,23 +950,49 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
         // `log(+∞) = +∞` made this `logGamma = +∞` — a log-probability above
         // zero, with the true limit's sign (log γ → −∞) INVERTED, flowing
         // straight into the triad `drow` entries.  Silent, and invisible to a
-        // DIFFERENTIAL gate because both tiers shared the expression.  So the
-        // SEPARATED `logα + log S` form (kept where S is representable, since it
-        // also avoids underflowing the product when α is tiny and S modest) is
-        // paired with a single `log(α·S)` taken from the exact bounded identity
-        // in `tkfGammaAlphaS` where it is not.  Representability is the
-        // predicate; both arms are exact; no fitted constant appears.
+        // DIFFERENTIAL gate because both tiers shared the expression.
+        //
+        // ⛔ The REAL-SPACE repair that first replaced it (`α·S = d·(e^{−dt} −
+        // α(1+λt)) + λ·α·φ(−dt)`, an exact but BOUNDED rearrangement of the
+        // overflowing product) traded the `+∞` for a `−∞`: it forms the PRODUCT
+        // `α·S`, which UNDERFLOWS once `e^{−dt}` does, so past `dt > ~745` it fell
+        // through to `−∞` for a `log γ` that log space represents perfectly well
+        // (measured: λ=0.01, μ/λ=1.1, t=1e6 gave `α·S = 0` ⇒ `−∞` against a true
+        // `log γ = −1002.397895`).  The lesson is the general one: do not form a
+        // product in real space in order to take its log.  So the
+        // non-representable arm now evaluates `log S` DIRECTLY in log space via
+        // `tkfLogGammaS`, and `logα = −μt` is exact at every `t`, making `logγ`
+        // finite wherever it is representable at all.
+        //
+        // The SEPARATED `logα + log S` form is kept BIT-FOR-BIT where `S` is
+        // representable (it also avoids underflowing the product when α is tiny
+        // and S modest), so this is a repair of the unrepresentable corner and
+        // never a re-baseline.  Representability is the predicate; both arms are
+        // exact; no fitted constant appears.
+        //
+        // `sGamma === 0` keeps its own arm BEFORE the representability test: it is
+        // the `t → 0` degeneracy, where `log S = −∞` AND `log1mAlpha = −∞`, so
+        // routing it through the subtraction would give `(−∞) − (−∞) = NaN`.
         const sGamma = tkfGammaS(lambda, muMinusLam, t);
         if (sGamma === 0) {
             logGamma = -Infinity;
         } else if (Number.isFinite(sGamma)) {
             logGamma = logAlpha + Util.log(sGamma) - logDenomMix - log1mAlpha;
         } else {
-            const alphaS = tkfGammaAlphaS(lambda, muMinusLam, t, alpha, sGamma);
-            logGamma = alphaS > 0
-                ? Util.log(alphaS) - logDenomMix - log1mAlpha
-                : -Infinity;
+            logGamma = logAlpha + tkfLogGammaS(lambda, muMinusLam, t) - logDenomMix - log1mAlpha;
         }
+        // REAL-SPACE γ (a TS-only field; the Rust twin exposes logs only).  Where
+        // `S` is representable this is the pre-existing quotient, operation for
+        // operation — `α·S / (denomMix·(1−α))` with `denomMix = d + λ·E1` — so the
+        // ordinary regime is BIT-UNCHANGED.  Where it is not, the only route to the
+        // value is through the log, and `exp(logγ)` delivers it to ~|logγ|·eps
+        // relative (e.g. 9.652274402494816e-4 at λ=0.01, μ=0.01001, t=7.1e4, where
+        // the overflowing product gave `+∞` ⇒ clamp01 ⇒ a silent γ = 1).
+        gamma = one_minus_alpha === 0
+            ? 0
+            : Number.isFinite(sGamma)
+                ? clamp01(alpha * sGamma / (denomMix * one_minus_alpha))
+                : clamp01(Util.exp(logGamma));
         // log(1−γ) = log μ + log E1 − log denomMix − log(1−α) needs no φ and
         // contains no e^{λt}: every factor is bounded and well-conditioned, so
         // it is unaffected by the overflow above (verified, not assumed — all

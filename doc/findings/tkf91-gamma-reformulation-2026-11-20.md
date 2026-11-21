@@ -4,6 +4,9 @@
 ONE re-baseline batch, since each costs the same fixed golden-re-mint + backstop overhead.
 **Predecessor** `doc/findings/absolute-reference-tier-2026-11-19.md` (T4.ABS), which first MEASURED
 both defects by comparing the engine against mpmath instead of against TypeScript.
+**Spec** the `\secref{logspace}` LaTeX amendment this fix required was **APPROVED + APPLIED
+2026-11-21** (build clean, zero undefined references); the proposal is archived at
+`doc/archive/proposals/tkf-gamma-expm1-latex-amendment.md`, whose §4 records the as-applied scope.
 
 Both defects are **ACCURACY** defects, not detailed-balance defects: a slightly wrong `log γ` is a
 slightly wrong *target*, and the sampler remains exactly reversible with respect to that perturbed
@@ -177,11 +180,18 @@ reachable, which is why this was fixed rather than declined.
 
 ## 3. What the cliff removal bought, structurally
 
-Two magic constants and two thresholds are **gone**, not relocated:
+Two magic constants and two thresholds are **gone, not relocated, from the two `f64` tiers** (TS and
+Rust — the definitive reference and the production engine). ⚠ **Scope correction, 2026-11-21: an
+earlier version of this section claimed the sweep was complete and it was not** — see "What still
+carries the retired scheme" below. The claim was refuted by a one-line `grep`, which is worse than no
+claim; the bullets are now scoped to the tiers actually swept.
 
-* `(5μ + 2λ)/6` — the Taylor correction coefficient. `grep` for it now returns only the comment
-  explaining its removal.
-* `(μ−λ)t < 1e-6` — the γ cliff, in both the real-space and log-space arms, on both tiers.
+* `(5μ + 2λ)/6` — the Taylor correction coefficient. Gone from `ts/tkf.ts` and
+  `rust/src/kernels/tkf92.rs`. (The earlier wording — "`grep` for it now returns only the comment
+  explaining its removal" — was **false**: see below.)
+* `(μ−λ)t < 1e-6` — the γ cliff, in both the real-space and log-space arms, **on the two `f64`
+  tiers**. (The earlier wording said "on both tiers", which undercounts the project's own
+  three-tier hierarchy — CLAUDE.md lists WebGPU/WGSL as a *paired* production acceleration tier.)
 * `1e-14·(1 + |mid|)` — the absolute bracket tolerance, replaced by a relative one.
 * Real-space `γ` is **deleted from Rust entirely**: `TkfIndelLogs` exposes only logs, and its one
   consumer was `log(γ)`, which the new form computes directly.
@@ -193,6 +203,59 @@ branch returned `logGamma = −∞`, i.e. γ = 0. The new TS real-space form ret
 matching the log block. Impact is nil in practice (κ ≥ 1 is a transient boundary proposal that the
 κ-prior rejects, and `TKFProbs.gamma` has no consumer outside `tkf.ts`), so this is recorded as a
 consistency improvement rather than a fixed bug.
+
+### What still carries the retired scheme — ★ ALL CLOSED 2026-11-21
+
+Named rather than left to a future `grep`, because the completeness claim above went stale within a
+day of being written. **Every item below is now fixed**; they are retained as the diagnosis trail, and
+a repo-wide `git grep` over 2082 files confirms no executable instance of the `(5μ+2λ)/6` coefficient,
+the `1e-6` cliff, a γ-path Taylor branch, or `log1mexp(−log γ)` survives in any tier. The surviving
+textual mentions are all either "this is what was retired" or a different function.
+
+1. **`webgpu/kernels/wgsl/triad_transfer_build.wgsl` — ★ PORTED 2026-11-21.** It was LIVE EXECUTABLE
+   CODE carrying the whole retired scheme verbatim, in a tier this finding's own completeness claim
+   had not counted. ⚠ Two things worth keeping from the port: (a) **the f64 repair is WRONG for f32** —
+   a bounded `α·S` product is *subnormal* in f32 (1.9e-44 at λ=1, μ=1.2, t=100, against a minimum
+   normal of 1.18e-38), so that tier keeps the separated `log α + log S` and takes
+   `log S = log d + λt` asymptotically, selecting on the INPUTS rather than on `is_finite` because
+   WGSL leaves an overflowed f32 *indeterminate*; (b) **all four pre-existing parity cells sat at
+   `(μ−λ)t ≥ 2.5e-4`, `λt ≤ 0.4`, so the retired branch was never once executed by the harness that
+   certified the kernel** — its green PASS asserted nothing about it. Three cells were added (κ→1,
+   `λt ≫ ln f32max`, and the production crossover), each proven to bite against the pre-port kernel,
+   and all 9 now pass GPU-validated on real hardware. The original measurement below stands as the
+   diagnosis. The `(μ−λ)t < 1e-6` threshold twice (real-space γ at `:86`, log-space at `:105`), the
+   `(5μ+2λ)/6` coefficient at `:87` and `:106`, the cancelling closed form `1 − μβ/(λ(1−α))` at `:91`,
+   and `log1mexp_f(-log_gamma)` at `:112` — the exact line the LaTeX amendment deleted. This now
+   contradicts the *definitive spec*, whose new intro paragraph states that no identity subtracts
+   nearly-equal quantities and none selects on the magnitude of a rate or a branch length.
+   **Measured** (lines 43-116 transcribed into `numpy` `float32`, including the shader's own
+   `expm1_f`/`log1p_f`/`log1mexp_f` series and its `f32` `ln 2` literal, vs mpmath `dps=60`, at the
+   production λ=0.01/μ=0.011): worst `|Δ log γ| = 2.390e-02` at `t = 1.001e-3` — **~24× over the
+   kernel's own declared `atol 1e-3`** (`:13`) — and `1.320e-02` at `t = 1e-3`. The cliff is directly
+   visible: `log γ` **jumps `2.590e-02` across the threshold while the truth moves `2.000e-03`**, and
+   the bracketing pair is `9.99e-4` (Taylor arm, `|Δ| = 2.4e-08`, fine) vs `1.001e-3` (closed-form
+   arm, `|Δ| = 2.4e-02`) — reproducing this finding's own "**the closed-form side is the bad one**"
+   result, one tier over. *Mitigating:* the dispatcher is imported only by its own parity harness
+   (`ts/webgpu/scripts/run-triad-transfer-parity.ts`) and `scripts/test-gpu.sh`, nothing in the
+   production path, so no shipped run is affected today; and the `clamp(…,0,1)` at `:91` means this
+   tier carries #193 but is **immune to #196** (it cannot return `log γ = +∞`).
+2. **Two PRESCRIPTIVE port specs that would propagate the retired scheme to the next tier** —
+   `doc/plans/jax-port.md` (§"Special-case: γ catastrophic cancellation at small `(μ-λ)·t`", which
+   gives the Python verbatim and instructs "Mirror it in JAX … with the same threshold and the same
+   Taylor coefficients") and `doc/plans/rust-port-mixfrag-port-spec.md:46`/`:101`. This is the
+   mechanism by which the WGSL copy exists, aimed at the next tier. ⚠ `jax-port.md` also
+   mis-identifies its own regression test — and worse than "wrong file". It says "The TS regression
+   test for this is `ts/__tests__/_diag_triad_logT_underflow.test.ts` … Per the project's
+   bug-propagation policy, this regression test exists in every implementation tier." That file
+   sweeps `TriadHMM` `logT[Dm→IM]` for an **underflow**, contains no γ-cliff assertion, and in fact
+   asserts **nothing**: all six of its `expect` calls are `expect(true).toBe(true)` (it is a
+   `_diag_`-prefixed printout). So the cited policy is satisfied by a test that cannot fail — the
+   γ cliff has never had a regression test on any tier.
+
+Neither is a shipped-run defect; both are documentation/tier debt against a now-definitive spec.
+Production-path check, verified: `ts/webgpu/dispatchers/triad.ts` (which owns the only
+`triadTransferScanWebGPU` export) is imported by **exactly one** file repo-wide — its own harness,
+`ts/webgpu/scripts/run-triad-transfer-parity.ts`.
 
 The two surviving `== 0.0` tests are **exact-zero tests on computed quantities** (the house
 `if e1 == 0.0 { NEG_INF }` idiom), not epsilon guards: `S == 0 ⟺ γ` underflows to 0 (which also
@@ -379,10 +442,16 @@ particular cell they happened to name.
   `_diag_pswm_isolation` (branch length 100281 at λ=0.03), because a chain with no branch-length
   prior has no mechanism stopping a length runaway. The `|x| ≥ 1` arm is not merely exercised, it
   OVERFLOWS there, and that assumption is exactly why the overflow shipped.
-* **No LaTeX amendment is proposed here.** `doc/tex` specs γ's *definition*, which is unchanged; the
-  evaluation order is an implementation concern. The existing "Calculations in log space" section
-  does, however, still describe the retired `1e-6` threshold and its error analysis, so it is now
-  **stale** and wants a proposed amendment — flagged, not edited.
+* **The LaTeX amendment WAS proposed, approved and APPLIED (2026-11-21).** This bullet originally read
+  "no LaTeX amendment is proposed here… flagged, not edited", on the reasoning that `doc/tex` specs
+  γ's *definition* while the evaluation order is an implementation concern. That reasoning was wrong
+  about this passage: `\secref{logspace}` is specifically the *evaluation* subsection and it specified
+  the retired `1e-6` threshold NORMATIVELY, in a two-case `\begin{cases}` display — not merely in
+  prose. The amendment (proposal now at `doc/archive/proposals/tkf-gamma-expm1-latex-amendment.md`)
+  replaced the displays, the intro paragraph that introduced the threshold parameter, and the error
+  analysis. ★ An adversarial four-lens verification of that amendment then found three FALSE claims in
+  the first rendering of it — see §8 — so the amendment as it stands is the corrected text, not the
+  originally drafted one.
 
 ---
 
@@ -467,6 +536,25 @@ the bounded identity where it is not.
 not underflowed, so the guard does not fire (γ stays 1), and at larger `t` in that same regime it
 *does* fire and returns 0 where the truth is 5.81e-4. Wrong in both directions. Measured.
 
+### ★ FOLLOW-UP TO THE FOLLOW-UP: the bounded product UNDERFLOWS — `−∞` where the truth is finite (open, 2026-11-21)
+
+Found by the `\secref{logspace}` LaTeX verification, not by a test. The repair above fixed the
+`+∞` but introduced its mirror image: the bounded identity is overflow-free, and it is also
+**UNDERFLOW-prone**, because past the onset its dominant term is `d·e^{−dt}` and `e^{−dt}`
+underflows to 0 once `dt > ~745`. The log path then takes `log(0) = −∞` for a `log γ` that is
+perfectly finite. **MEASURED** at `λ = 0.01`, `μ/λ = 1.1`, `t = 1e6` (so `dt = 1000`): the f64
+bounded product is exactly `0.0` ⇒ `log γ = −∞`, against mpmath `dps = 60` truth
+**`−1002.397895`** — and the truth is not even extreme, it is `ln(d) − dt − ln(D)` to the digit.
+Same shape as #196 (a limit replaced by an infinity) with the sign flipped, and for the same
+reason: the *product* is bounded above but nothing bounds it away from zero.
+
+**The fix is to evaluate `log S` in LOG SPACE** rather than to take a log of a product computed in
+real space — `log γ = log α + log S − log D − log(1−α)` with `log S` assembled from the logs of its
+two bounded terms, which at `dt = 1000` gives `ln(0.001) − 1000 + 4.5099 = −1002.397895` with no
+intermediate below the f64 range at all. The real-space `α·S` identity stays where it is exact
+(small `t`); it is only the *log* consumer that must stop routing through it. Another agent owns
+the code change; recorded here so the defect is not re-discovered from the `−∞`.
+
 ### Measured against 80-digit mpmath
 
 * **BIT-IDENTICAL to the direct product in 744 of 744** representable `(λ, μ/λ, t)` cells, for both
@@ -474,7 +562,9 @@ not underflowed, so the guard does not fire (γ stays 1), and at larger `t` in t
   unchanged, and the two logHR goldens' shift is attributable to §1 alone (confirmed: the
   regenerated `bl` iter-5 hex `603845d8d9afe9bf` is exactly what the pre-repair tree produced; the
   fixtures' longest branch is 2.01/2.31, far below the onset).
-* **0 non-finite results** over the sweep, vs **216** for the pre-repair form.
+* **0 non-finite results** over the sweep, vs **216** for the pre-repair form. ⚠ Scoped by the
+  sweep's own grid, which tops out below `dt ≈ 745`: extend it and the `−∞` of the subsection above
+  appears. "0 non-finite" is a statement about that grid, not about the whole domain.
 * Over **378 cells of the `S`-overflows-first window**, worst relative error **3.53e-15**; the
   pre-repair form is wrong in **all 378**.
 

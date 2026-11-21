@@ -61,8 +61,8 @@ fn clamp01(x: f64) -> f64 {
 /// `S = d·φ(λt) + λ·φ(−dt)` — the TKF91 γ numerator's cancellation-free kernel
 /// (`d = μ−λ`, `φ(x) = eˣ−1−x`; derivation at the γ site below).  A sum of two
 /// NON-NEGATIVE terms, so it never cancels — but it contains `e^{λt}`, so it
-/// OVERFLOWS to `+inf` once `λt > ~709.78`.  Pair it with [`tkf_gamma_alpha_s`],
-/// which is exact across that boundary.
+/// OVERFLOWS to `+inf` once `λt > ~709.78`.  Pair it with [`tkf_log_gamma_s`],
+/// which evaluates `log S` in log space and so is finite across that boundary.
 ///
 /// Mirrors `ts/tkf.ts tkfGammaS` operation-for-operation.
 #[inline]
@@ -70,46 +70,50 @@ fn tkf_gamma_s(lambda: f64, mu_minus_lam: f64, t: f64) -> f64 {
     mu_minus_lam * exp_m1_minus_x(lambda * t) + lambda * exp_m1_minus_x(-mu_minus_lam * t)
 }
 
-/// `α·S`, the γ numerator, EXACT at every representable `t` — the quantity
-/// [`tkf_gamma_s`] alone cannot deliver.
+/// `log φ(x) = log(eˣ − 1 − x)`, evaluated WITHOUT EVER FORMING `eˣ`.
 ///
-/// `α = e^{−μt}` underflows to 0 for `μt > ~745.13` while `S ∼ d·e^{λt}` overflows for
-/// `λt > ~709.78`, and WHICH COMES FIRST depends on `μ/λ`, so both failure shapes are
-/// reachable on a real chain:
-///   * `α` first (`μ/λ > 745.13/709.78 ≈ 1.0498`): `0 · inf = NaN` — loud.
-///   * `S` first (`μ/λ < 1.0498`): `finite · inf = +inf`, so `log(+inf)` made
-///     `log_gamma = +inf` — a log-probability above zero, with the true limit's sign
-///     (`log γ → −inf`) INVERTED, feeding `drow` at `:157`/`:253`.  Silent, and so
-///     strictly worse than the NaN.  Measured over 378 cells of that window.
-/// Testing `α == 0.0` is therefore NOT a fix: it misses the second shape entirely.
+/// Two representations of one analytic function, switched at the SAME `|x| = 1`
+/// boundary [`exp_m1_minus_x`] already owns — so no new constant is introduced, and
+/// each arm is exact on its own side:
+///   * `x ≥ 1` — `log φ(x) = x + log1p(−(1+x)·e^{−x})`.  `eˣ` never appears; `e^{−x}`
+///     decays, so the `log1p` argument is a small negative number (exactly 0 once
+///     `x > ~745`, where the correction is far below `ulp(x)` anyway).  This is the
+///     arm that makes the whole function total: it is finite for EVERY finite `x`,
+///     including the `x = λt > 709.78` at which `φ(x)` itself overflows to `+inf`.
+///   * `x < 1` — `φ(x)` is itself representable there (`φ(x) ≤ e−2` for `0 < x < 1`,
+///     and `φ(x) = |x| − (1−eˣ) ≤ |x|` for `x ≤ 0`, so no overflow is possible), so
+///     take its log directly off the cancellation-free [`exp_m1_minus_x`].
 ///
-/// The repair is an exact algebraic rewrite, not a threshold.  From `α·e^{λt} = e^{−dt}`,
-/// the overflowing product telescopes to
-///
-/// ```text
-///   α·S = d·(e^{−dt} − α(1+λt)) + λ·α·φ(−dt)
-/// ```
-///
-/// every term of which is BOUNDED (`e^{−dt} ≤ 1`, and the exponential `α` beats both
-/// linear factors).  That form in turn CANCELS as `t → 0` (both terms → `1−dt`, leaving
-/// an `O(t²)` result from `O(1)` operands) — precisely where the direct product is
-/// exactly representable.  So the two forms are selected on REPRESENTABILITY, each exact
-/// on its own side, with no fitted constant: the predicate is `is_finite`, which carries
-/// no number at all.
-///
-/// Measured against 80-digit mpmath: BIT-IDENTICAL to the direct product in 744 of 744
-/// representable `(λ, μ/λ, t)` cells, and ≤ 3.53e-15 relative over the 378 window cells
-/// plus every cell where the direct product is non-finite (0 remaining).
-///
-/// Mirrors `ts/tkf.ts tkfGammaAlphaS` operation-for-operation.
+/// Mirrors `ts/tkf.ts logExpm1MinusX` operation-for-operation.
 #[inline]
-fn tkf_gamma_alpha_s(lambda: f64, mu_minus_lam: f64, t: f64, alpha: f64, s_gamma: f64) -> f64 {
-    let direct = alpha * s_gamma;
-    if direct.is_finite() {
-        return direct;
+fn log_exp_m1_minus_x(x: f64) -> f64 {
+    if x >= 1.0 {
+        x + (-((1.0 + x) * (-x).dexp())).dln_1p()
+    } else {
+        exp_m1_minus_x(x).dln()
     }
-    mu_minus_lam * ((-mu_minus_lam * t).dexp() - alpha * (1.0 + lambda * t))
-        + lambda * alpha * exp_m1_minus_x(-mu_minus_lam * t)
+}
+
+/// `log S` — the LOG of [`tkf_gamma_s`], read off the same two-term structure in log
+/// space: `log S = logsumexp(log d + log φ(λt), log λ + log φ(−dt))`.
+///
+/// This is the arm for `λt > ~709.78`, where `φ(λt)` overflows so `S` is not
+/// representable even though `log S` (and `log γ`) are perfectly ordinary numbers.
+/// Because [`log_exp_m1_minus_x`] never forms `eˣ`, every intermediate here is finite
+/// for every finite `(λ, d, t)`, and the result is EXACT in the sense that matters: a
+/// few ULP of the dominant summand `λt`.
+///
+/// ⚠ Deliberately NOT used where `S` is representable: there the separated
+/// `log α + log S` form is kept bit-for-bit, so this repair cannot re-baseline the
+/// ordinary regime (see the γ site below).
+///
+/// Mirrors `ts/tkf.ts tkfLogGammaS` operation-for-operation.
+#[inline]
+fn tkf_log_gamma_s(lambda: f64, mu_minus_lam: f64, t: f64) -> f64 {
+    log_add_exp(
+        mu_minus_lam.dln() + log_exp_m1_minus_x(lambda * t),
+        lambda.dln() + log_exp_m1_minus_x(-mu_minus_lam * t),
+    )
 }
 
 fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
@@ -181,23 +185,33 @@ fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
     // this `log_gamma = +inf` — a log-probability above zero, with the true limit's sign
     // (log γ → −inf) INVERTED, flowing straight into `drow_i = p.log_gamma` at `:157`
     // and `:253`.  Silent, and invisible to a DIFFERENTIAL gate because the TS twin
-    // shared the expression.  So the SEPARATED `log α + log S` form (kept where S is
-    // representable, since it also avoids underflowing the product when α is tiny and S
-    // modest) is paired with a single `log(α·S)` from the exact bounded identity in
-    // [`tkf_gamma_alpha_s`] where it is not.  Representability is the predicate; both
-    // arms are exact; no fitted constant appears.
+    // shared the expression.
+    //
+    // ⛔ The REAL-SPACE repair that first replaced it (`α·S = d·(e^{−dt} − α(1+λt)) +
+    // λ·α·φ(−dt)`, an exact but BOUNDED rearrangement of the overflowing product) traded
+    // the `+inf` for a `−inf`: it forms the PRODUCT `α·S`, which UNDERFLOWS once `e^{−dt}`
+    // does, so past `dt > ~745` it fell through to a `−inf` for a `log γ` that log space
+    // represents perfectly well (measured: λ=0.01, μ/λ=1.1, t=1e6 gave `α·S = 0` ⇒ `−inf`
+    // against a true `log γ = −1002.397895`).  The lesson is the general one: do not form a
+    // product in real space in order to take its log.  So the non-representable arm now
+    // evaluates `log S` DIRECTLY in log space via [`tkf_log_gamma_s`], and `log α = −μt` is
+    // exact at every `t`, making `log γ` finite wherever it is representable at all.
+    //
+    // The SEPARATED `log α + log S` form is kept BIT-FOR-BIT where `S` is representable
+    // (it also avoids underflowing the product when α is tiny and S modest), so this is a
+    // repair of the unrepresentable corner and never a re-baseline.  Representability is
+    // the predicate; both arms are exact; no fitted constant appears.
+    //
+    // `s_gamma == 0.0` keeps its own arm BEFORE the representability test: it is the
+    // `t → 0` degeneracy, where `log S = −inf` AND `log_1m_alpha = −inf`, so routing it
+    // through the subtraction would give `(−inf) − (−inf) = NaN`.
     let s_gamma = tkf_gamma_s(lambda, mu_minus_lam, t);
     let log_gamma = if s_gamma == 0.0 {
         NEG_INF
     } else if s_gamma.is_finite() {
         log_alpha + s_gamma.dln() - log_denom_mix - log_1m_alpha
     } else {
-        let alpha_s = tkf_gamma_alpha_s(lambda, mu_minus_lam, t, exp_neg_mu_t, s_gamma);
-        if alpha_s > 0.0 {
-            alpha_s.dln() - log_denom_mix - log_1m_alpha
-        } else {
-            NEG_INF
-        }
+        log_alpha + tkf_log_gamma_s(lambda, mu_minus_lam, t) - log_denom_mix - log_1m_alpha
     };
     // log(1−γ) = log μ + log e1 − log denom_mix − log(1−α) needs no φ and contains no
     // e^{λt}: every factor is bounded and well-conditioned, so it is unaffected by the
@@ -491,11 +505,31 @@ mod tests {
                     p.log_1m_gamma
                 );
             }
-            // t → ∞: γ → 0, so log γ → −inf.  Checked WELL past the overflow onset.
+            // t → ∞: γ → 0, so log γ → −inf.  ⚠ CORRECTED: this used to assert
+            // `far.log_gamma == NEG_INF` at t = 1e12, which PINNED THE DEFECT — the
+            // limit is `−inf` but at any FINITE `t` the value is a finite number, and
+            // the only reason the pre-fix code returned `−inf` here is that it formed
+            // the real-space product `α·S` and underflowed it.  Measured at λ=0.01,
+            // μ=0.011, t=1e12 the truth is `log γ = −1.0000000024e9`, which the fixed
+            // code now returns.  So the assertion is the STRONGER one: hugely negative,
+            // still finite, and equal to the independent asymptote.
             let far = compute_tkf_indel_logs(lambda, mu, 1e12);
-            assert_eq!(
-                far.log_gamma, NEG_INF,
-                "log_gamma must reach the t→∞ limit −inf at lambda={lambda} mu={mu}"
+            let d_far = mu - lambda;
+            let denom_far = d_far + lambda * -((-d_far * 1e12).dexp_m1());
+            let asym_far = d_far.dln() - denom_far.dln() - d_far * 1e12;
+            assert!(
+                far.log_gamma.is_finite() && far.log_gamma < -1e5,
+                "log_gamma at t=1e12 must be finite and hugely negative at \
+                 lambda={lambda} mu={mu}; got {}",
+                far.log_gamma
+            );
+            let bound_far = 8.0 * f64::EPSILON * (mu * 1e12).max(asym_far.abs()).max(1.0);
+            assert!(
+                (far.log_gamma - asym_far).abs() <= bound_far,
+                "log_gamma at t=1e12 = {} vs asymptote {asym_far} at lambda={lambda} \
+                 mu={mu} (|Δ| {:e} > bound {bound_far:e})",
+                far.log_gamma,
+                (far.log_gamma - asym_far).abs()
             );
         }
     }
@@ -533,32 +567,204 @@ mod tests {
         }
     }
 
-    /// `α·S` must agree BIT-FOR-BIT with the direct product wherever the direct product
-    /// is representable — the bounded identity is a repair for the unrepresentable
-    /// corner, never a re-baseline of the ordinary regime.
+    /// `log φ(x) = log(eˣ − 1 − x)` against a HIGH-PRECISION reference, across both
+    /// representations and straight through the `|x| = 1` crossover.
+    ///
+    /// ⚠ This test REPLACES a TAUTOLOGICAL one.  Its predecessor
+    /// (`tkf_gamma_alpha_s_is_bit_identical_where_the_direct_product_is_representable`)
+    /// computed `direct = alpha * s`, `continue`d when it was non-finite, and then
+    /// asserted that `tkf_gamma_alpha_s(..)` equalled `direct` — but that function
+    /// OPENED with `let direct = alpha * s_gamma; if direct.is_finite() { return
+    /// direct; }`, so the assertion was unfailable by construction.  Its own
+    /// `assert!(checked > 300)` vacuity guard counted CELLS, not BRANCHES, so it never
+    /// noticed; and the "BIT-IDENTICAL in 744 of 744 representable cells" claim that
+    /// rested on it was therefore unsupported.  Lesson: a non-vacuity guard must count
+    /// the thing the assertion discriminates, which here is the BRANCH TAKEN.
+    ///
+    /// References: `scripts`-free scratch generator `oracle.py`/`refs.py` on mpmath at
+    /// **dps 60**, printed to 22 significant digits; verified dps-STABLE (`log S` moves
+    /// by ≤ 1.3e-58 between dps 60 and dps 120).
+    ///
+    /// Tolerance DERIVED, not fitted: the `x ≥ 1` arm is `x + log1p(−(1+x)e^{−x})`, an
+    /// exact `x` plus a correction of magnitude `≤ (1+x)e^{−x}`, so its absolute error
+    /// is a few ULP of `max(|x|, |log φ|)`; the `x < 1` arm is one `dln` of the
+    /// cancellation-free `exp_m1_minus_x`, i.e. a few ULP of its own result.  Measured
+    /// worst coefficient **1.75**; the bound uses 16, i.e. ~9× headroom.
     #[test]
-    fn tkf_gamma_alpha_s_is_bit_identical_where_the_direct_product_is_representable() {
-        let mut checked = 0usize;
-        for &lambda in &[1e-4_f64, 1e-3, 0.01, 0.1, 1.0, 10.0] {
-            for &ratio in &[1.0000001_f64, 1.001, 1.01, 1.1, 1.5, 2.0, 10.0] {
+    fn log_exp_m1_minus_x_matches_high_precision_through_both_arms() {
+        // (x, log φ(x) — mpmath dps 60)
+        let cells = [
+            (-1000.0_f64, 6.906754778648553518554_f64),
+            (-2.5, 0.4587435964886685927126),
+            (-1.0000001, -0.999999828171826916557),
+            (-1.0, -1.0),                 // log(e⁻¹ − 1 + 1) = −1 EXACTLY
+            (-0.9999999, -1.000000171828192608367),
+            (-0.25, -3.547352702230541891041),
+            (0.25, -3.380647484002578829143),
+            (0.9999999, -0.3308935074251833425601), // series arm, one ULP below …
+            (1.0, -0.3308932682040545335661),       // … the x ≥ 1 arm: no step here
+            (1.0000001, -0.3308930289829451070922),
+            (2.5, 2.161308810064698201103),
+            (40.0, 39.99999999999999982582),
+            (709.78, 709.78),
+            (710.0, 710.0),
+            (1000.0, 1000.0),
+            (1e4, 1e4),
+        ];
+        let mut arm_hi = 0usize;
+        let mut arm_lo = 0usize;
+        for &(x, want) in &cells {
+            if x >= 1.0 { arm_hi += 1 } else { arm_lo += 1 }
+            let got = log_exp_m1_minus_x(x);
+            let bound = 16.0 * f64::EPSILON * want.abs().max(x.abs()).max(1.0);
+            assert!(
+                (got - want).abs() <= bound,
+                "log phi({x}): got {got}, mpmath {want} (|Δ| {:e} > bound {bound:e})",
+                (got - want).abs()
+            );
+        }
+        // NON-VACUITY, counting BRANCHES not cells: both representations are exercised.
+        assert!(arm_hi >= 6 && arm_lo >= 6, "one arm unexercised ({arm_hi} hi / {arm_lo} lo)");
+        // And the whole point of the `x ≥ 1` arm: it is finite exactly where φ itself
+        // is NOT.  If `exp_m1_minus_x` ever stops overflowing here, this helper's
+        // reason to exist has changed and the γ site must be revisited.
+        assert!(
+            !exp_m1_minus_x(1000.0).is_finite() && log_exp_m1_minus_x(1000.0).is_finite(),
+            "phi(1000) must overflow while log phi(1000) stays finite; got \
+             phi={} log_phi={}",
+            exp_m1_minus_x(1000.0),
+            log_exp_m1_minus_x(1000.0)
+        );
+    }
+
+    /// `tkf_log_gamma_s` — the log-space `log S` arm — against HIGH-PRECISION mpmath,
+    /// at nine `(λ, μ, t)` cells EVERY ONE OF WHICH is past the `e^{λt}` overflow onset
+    /// (asserted per cell, so the sweep cannot drift out of the arm it tests).
+    ///
+    /// This is the gate for the SECOND defect in this family.  #196 replaced a `+inf`
+    /// with a BOUNDED REAL-SPACE PRODUCT `α·S` and logged that; the product UNDERFLOWS,
+    /// so past the onset the code returned `log γ = −inf` for a value log space
+    /// represents perfectly well (λ=0.01, μ/λ=1.1, t=1e6: `α·S = 0` ⇒ `−inf`, truth
+    /// `log γ = −1002.397895`).  Evaluating `log S` directly removes the product.
+    ///
+    /// Tolerance DERIVED: `log S = logsumexp(ln d + log φ(λt), ln λ + log φ(−dt))`, and
+    /// `log φ(λt) = λt + O((1+λt)e^{−λt})`, so the absolute error is a few ULP of the
+    /// dominant summand — bounded by `k·eps·max(λt, |ln d|, |ln λ|, 1)`.  Measured worst
+    /// coefficient **0.72**; the bound uses 8, i.e. ~11× headroom.  (Reference
+    /// generator: mpmath dps 60, cross-checked dps-stable to 1.3e-58 and against an
+    /// independent closed-form γ route.)
+    #[test]
+    fn tkf_log_gamma_s_matches_high_precision_past_the_overflow_onset() {
+        // (lambda, mu, t, log S — mpmath dps 60, 22 significant digits)
+        let cells = [
+            (0.01_f64, 0.011_f64, 1e5_f64, 993.0922447210178629479_f64),
+            (0.01, 0.01001, 1e5, 988.4870745350297715799),
+            (0.01, 0.011, 1e6, 9993.092244721017862948),
+            (0.5, 0.55, 3000.0, 1497.004267726446009007),
+            (0.01, 0.01001, 7.1e4, 698.4870745350297715799), // λt = 710, just past onset
+            (1e-4, 0.00011, 1e8, 9988.48707453502977158),
+            (1.0, 2.0, 1000.0, 1000.0),
+            (0.08, 0.11, 1e4, 796.4934421026800183234), // the tkf-log-probs fixture rates
+            (0.1, 0.2, 1e4, 997.697414907005954316),
+        ];
+        for &(lambda, mu, t, want) in &cells {
+            let d = mu - lambda;
+            // NON-VACUITY, per cell: S itself must be unrepresentable here, i.e. this
+            // cell really does exercise the arm under test.
+            assert!(
+                !tkf_gamma_s(lambda, d, t).is_finite(),
+                "cell (lambda={lambda}, mu={mu}, t={t:e}) is supposed to be past the S \
+                 overflow onset; if S is finite here this guard has gone vacuous"
+            );
+            let got = tkf_log_gamma_s(lambda, d, t);
+            let scale = (lambda * t).max(d.dln().abs()).max(lambda.dln().abs()).max(1.0);
+            let bound = 8.0 * f64::EPSILON * scale;
+            assert!(
+                (got - want).abs() <= bound,
+                "log S at lambda={lambda} mu={mu} t={t:e}: got {got}, mpmath {want} \
+                 (|Δ| {:e} > bound {bound:e})",
+                (got - want).abs()
+            );
+        }
+    }
+
+    /// ★ THE DOMAIN-EDGE GUARD, and the reason `log γ ≤ 0` was not enough.
+    ///
+    /// `−inf ≤ 0` is TRUE, so the #196 gates — which assert exactly that — were blind
+    /// to the underflow this test exists to catch, by construction.  A log-probability
+    /// at a FINITE branch length is a FINITE number unless the probability is exactly
+    /// zero, and `γ = α·S/(D·(1−α))` is zero only at `t = 0`; so over a spectrum of
+    /// strictly positive `t` the assertion must be `is_finite()`, not `≤ 0`.
+    ///
+    /// The spectrum is laid out in units of `1/λ` so that it straddles BOTH failure
+    /// points at once, for both rate ratios:
+    ///   * the `e^{λt}` OVERFLOW onset at `λt ≈ 709.78` (709 / 710 / 711 bracket it);
+    ///   * the `α·S` UNDERFLOW point at `d·t ≈ 745`, which is `λt ≈ 7450` at μ/λ = 1.1
+    ///     and `λt ≈ 7.45e5` at μ/λ = 1.001 — hence those two landmarks in the list.
+    /// All three regimes (representable `S`, overflowed `S` with representable `α·S`,
+    /// overflowed `S` with underflowed `α·S`) are therefore visited.
+    #[test]
+    fn log_gamma_is_finite_and_negative_straddling_both_failure_points() {
+        // λt landmarks: the overflow onset, and d·t = 745 at each ratio.
+        let lambda_t = [
+            500.0_f64, 709.0, 709.78, 710.0, 711.0, 1000.0, 7449.0, 7450.0, 7451.0, 1e4,
+            1e5, 7.45e5, 1e6, 1e7, 1e10,
+        ];
+        let mut seen_representable_s = 0usize;
+        let mut seen_overflowed_s = 0usize;
+        for &lambda in &[1e-4_f64, 0.01, 0.5] {
+            for &ratio in &[1.1_f64, 1.001] {
                 let mu = lambda * ratio;
                 let d = mu - lambda;
-                for &t in &[1e-300_f64, 1e-20, 1e-8, 1e-4, 0.35, 1.0, 10.0, 100.0, 1e3, 1e4] {
-                    let s = tkf_gamma_s(lambda, d, t);
-                    let alpha = (-mu * t).dexp();
-                    let direct = alpha * s;
-                    if !direct.is_finite() {
-                        continue;
-                    }
-                    assert_eq!(
-                        tkf_gamma_alpha_s(lambda, d, t, alpha, s).to_bits(),
-                        direct.to_bits(),
-                        "alpha*S moved at lambda={lambda} mu={mu} t={t:e}"
+                for &lt in &lambda_t {
+                    let t = lt / lambda;
+                    let p = compute_tkf_indel_logs(lambda, mu, t);
+                    let where_ = format!(
+                        "lambda={lambda} mu/lambda={ratio} lambda*t={lt:e} d*t={:e}",
+                        d * t
                     );
-                    checked += 1;
+                    if tkf_gamma_s(lambda, d, t).is_finite() {
+                        seen_representable_s += 1;
+                    } else {
+                        seen_overflowed_s += 1;
+                    }
+                    assert!(
+                        p.log_gamma.is_finite(),
+                        "log_gamma = {} is not finite at {where_} — a log-probability at a \
+                         finite branch length.  NB `log_gamma <= 0` passes for -inf, which \
+                         is exactly how the underflow survived the #196 gates.",
+                        p.log_gamma
+                    );
+                    assert!(
+                        p.log_gamma <= 0.0,
+                        "log_gamma = {} > 0 at {where_}",
+                        p.log_gamma
+                    );
+                    // INDEPENDENT reference where the asymptote is valid (d·t ≫ 1):
+                    //   γ → (d/D)·e^{−dt},  D = d + λ(1−e^{−dt})
+                    // — a closed form that shares no code with the φ/log-φ machinery.
+                    if d * t > 50.0 {
+                        let denom = d + lambda * -((-d * t).dexp_m1());
+                        let asym = d.dln() - denom.dln() - d * t;
+                        // Same ULP-of-largest-summand argument as above; `log α = −μt`
+                        // is the biggest term in the assembly.  Measured worst 0.76 of
+                        // this bound over the 90 cells here.
+                        let bound = 8.0 * f64::EPSILON * (mu * t).max(asym.abs()).max(1.0);
+                        assert!(
+                            (p.log_gamma - asym).abs() <= bound,
+                            "log_gamma = {} vs asymptote {asym} at {where_} (|Δ| {:e} > \
+                             bound {bound:e})",
+                            p.log_gamma,
+                            (p.log_gamma - asym).abs()
+                        );
+                    }
                 }
             }
         }
-        assert!(checked > 300, "bit-identity sweep went vacuous ({checked} cells)");
+        assert!(
+            seen_representable_s > 0 && seen_overflowed_s > 0,
+            "the spectrum must straddle the overflow onset ({seen_representable_s} \
+             representable / {seen_overflowed_s} overflowed)"
+        );
     }
 }

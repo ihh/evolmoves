@@ -108,9 +108,33 @@ chosen number: it is the ABSOLUTE bracket tolerance `inv_reg_lower_inc_gamma` it
 (`|hi−lo| < 1e-14·(1+|mid|)` after 80 bisections), propagated through `r = x/α`, plus the mean
 renormalisation.
 
+> **RE-DERIVED 2026-11-21, because #194 retired the mechanism this bound modelled.** The stop
+> condition is now RELATIVE (`|hi−lo| < 1e-14·lo`), so the bracket term is relative and `α` cancels
+> out of it; what carries the small-α amplification instead is the fact that the bisection brackets the
+> root of the *computed* `P`, whose own declared `1e-15` convergence test is magnified by
+> `1/s`, `s = d(log P)/d(log x) → α`. New form, with every coefficient a tolerance the shipped code
+> declares: **`bound = (tol + δ_P/α + (k+3)·u)·|r_k|`, `tol = 1e-14`, `δ_P = 1e-15`.** ★ The `1/α`
+> stand-in for `1/s` is MEASURED, not assumed: `s_k < α` at every quantile and as low as `0.40·α` at
+> `α = 2`, so the WHOLE bound is understated by at most **1.20×** across the five cells, against
+> `δ_P = 1e-15` being ~20–45× the few ULP the series actually achieves — a conservatism in the same
+> direction and larger.
+
 **`tkf-gamma-cancellation`** (2 cells): `8·u·(1+κ_γ)`, `κ_γ = (1−γ)/γ`. Derived: the subtrahend of
 `γ = 1 − μβ/(λ(1−α))` IS `1−γ`, so `d(log γ)/d(log(1−γ)) = −(1−γ)/γ` and a half-ULP error in the
 subtrahend lands in `log γ` magnified by exactly that; the 8 is the entry's flop count.
+
+> **RENAMED `tkf-log-assembly` and RE-DERIVED 2026-11-21, because #193 deleted the subtraction.** The
+> engine now computes `log γ = log α + log S − log D − log(1−α)` with `S = d·φ(λt) + λ·φ(−dt)`, a sum
+> of two NON-NEGATIVE terms, so there is no cancellation left to condition and a condition-number
+> bound describes a program that no longer exists. The replacement is a FLOP COUNT, because the
+> reformulated assembly is `O(u)` uniformly: **`bound = 36·u·log_mag_max + 16·u`**, where
+> `log_mag_max` is a new oracle input (the largest `|ln|` the assembly touches) and
+> `36 = m + (m−1)·m` at `m = 6` primitive logs per entry, `16` the argument-rounding floor. ⚠
+> `log_mag_max` is taken over the INTERMEDIATES, not the answers: `|log S| = 18.8` at `t = 0.35` where
+> no entry exceeds 6.4. The re-derivation TIGHTENS the allowance 6.6× (5.10e-13 → 7.70e-14 at
+> `t = 0.35`). ⚠ Also corrected here: the retired prose's `κ_γ ≈ 1e4 even at t = 1` was wrong by 50×
+> in its own terms — `κ_γ = 2/(λt)`, MEASURED at 572.9 (`t = 0.35`) and 201.5 (`t = 1`), now carried
+> as `diagnostics.cancelling_form_kappa_gamma` rather than asserted in prose.
 
 ### 3.3 Structural invariants on the FROZEN value — neither engine nor oracle
 
@@ -569,9 +593,17 @@ spellings of the same fact are a small readability cost.
 
 ## 9. Two candidate defects first measured by this tier
 
-Neither is fixed. Both are kernel changes on paths TypeScript reaches over wasm, i.e. deliberate
-cross-tier re-baselines, and the increment was required to be byte-neutral. Both are DECLARED, SCOPED
-and tracked in `doc/plans/rust-port-ts-retirement.md` Tranche 4.
+> **RESOLVED 2026-11-20 (#193 / #194) — see
+> `doc/findings/tkf91-gamma-reformulation-2026-11-20.md`; both subsections below are retained as the
+> diagnosis trail.** All four cells now verify OK and their `KnownDefect` declarations are deleted;
+> the sentence "Neither is fixed" below describes the state AT THIS PASS, 2026-11-19.
+
+Neither is fixed *as of this pass*. Both are kernel changes on paths TypeScript reaches over wasm,
+i.e. deliberate cross-tier re-baselines, and the increment was required to be byte-neutral. Both are
+DECLARED, SCOPED and tracked in `doc/plans/rust-port-ts-retirement.md` Tranche 4.
+
+> **RESOLVED 2026-11-20 (#193) — see `doc/findings/tkf91-gamma-reformulation-2026-11-20.md`; retained
+> as the diagnosis trail.**
 
 **(1) TKF91 `log γ` — 96.2× over bound at `t = 0.35`, 30.0× at `t = 1.0`, at the PRODUCTION default
 indel rates.** `compute_tkf_indel_logs` takes `log γ = ln(γ)` with `γ = 1 − μβ/(λ(1−α))`, so the
@@ -587,6 +619,9 @@ well-conditioned quantity — so the identification of the single bad entry is c
 an `expm1` form with NO branch, retiring both the magic `(5μ+2λ)/6` Taylor constant and the
 `(μ−λ)t < 1e-6` cliff. The declaration is scoped to `T[D][I]`, so the other 24 entries — the whole M
 row and `log β` — stay asserted at full strength.
+
+> **RESOLVED 2026-11-20 (#194) — see `doc/findings/tkf91-gamma-reformulation-2026-11-20.md`; retained
+> as the diagnosis trail.**
 
 **(2) `yang_gamma_rates` at small α — and the measurement CORRECTS the framing it arrived with.** The
 survey's headline was a RELATIVE error of ~7000× on the smallest rate at α = 0.05 (engine

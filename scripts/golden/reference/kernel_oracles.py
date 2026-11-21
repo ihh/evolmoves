@@ -552,10 +552,22 @@ def tkf91_joint_log(lam, mu, t) -> list:
     `main.tex` closed forms at high precision.
 
     INDEPENDENT-ARITHMETIC, and that is the right instrument here: the known failure mode is
-    catastrophic CANCELLATION in a correct formula (`gamma = 1 - mu*beta/(lambda*(1-alpha))`
-    subtracts two near-equal O(1) quantities), not a wrong formula.  Note the absence of any
-    threshold / Taylor branch — at 60 digits the closed form needs none, which is precisely what
-    makes it a reference for a tier that has one."""
+    catastrophic CANCELLATION in a correct formula, not a wrong formula.  This oracle evaluates
+    `gamma = 1 - mu*beta/(lambda*(1-alpha))` LITERALLY — the cancelling form the engine used to
+    carry — because at 60 digits the cancellation is harmless, so the reference stays a transcription
+    of `main.tex` rather than a second implementation of whatever the engine currently does.  ⛔ That
+    independence is the point and must NOT be "improved" by porting the engine's reformulation here:
+    an oracle that shares the engine's algebra can no longer witness the engine's conditioning.
+
+    ⚠ As of #193 (2026-11-20) the ENGINE no longer carries the cancellation either: both f64 tiers
+    compute `log gamma = log alpha + log S - log D - log(1-alpha)` with
+    `S = d*expm1mx(lambda*t) + lambda*expm1mx(-d*t)`, unbranched on the magnitude of `(mu-lambda)*t`
+    (the old `1e-6` cliff and its `(5mu+2lambda)/6` Taylor coefficient are deleted).  So this
+    docstring's earlier claim — that the absence of a threshold here is what makes it a reference
+    "for a tier that has one" — is retired: the two formulations now agree to ~1e-15 and the cells
+    that measured 96x / 30x verify well inside their bound.  The oracle's value is unchanged; only
+    the reason it is valuable has moved, from "catches the cliff" to "is derived independently of
+    the engine's algebra, whatever that algebra is"."""
     kappa = lam / mu
     alpha = mp.e ** (-mu * t)
     num = lam * (mp.e ** (-lam * t) - mp.e ** (-mu * t))
@@ -606,11 +618,43 @@ def oracle_tkf91_joint_log(_root: str, params: dict) -> dict:
     out = freeze(a)
     out["labels"] = labels
     out["shape"] = [5, 5]
-    # kappa_gamma: the condition number of `1 - mu*beta/(lambda*(1-alpha))`, i.e. how much a relative
-    # perturbation of the subtrahend is magnified in `gamma`.  Computed, not guessed: the subtrahend
-    # is `1 - gamma`, so d(log gamma)/d(log(1-gamma)) = -(1-gamma)/gamma.
+    # log_mag_max: the largest |natural log| the ENGINE's assembly touches.  Every entry of this
+    # matrix is a recursive sum of at most six of these logs, so this one scalar bounds every
+    # summand's magnitude AND every log's own rounding (a libm `ln` errs by at most ~1 ulp of its
+    # RESULT) — which is what `bound_allowed("tkf-log-assembly")` needs.  Computed, not guessed, and
+    # over the FULL intermediate list rather than over the frozen entries: `log S` is -18.8 at
+    # t = 0.35 where no ENTRY exceeds -6.4, so a max over the answers alone would understate the
+    # dominant term by 3x.  (`S` is the engine's `d*phi(lambda t) + lambda*phi(-d t)`; these cells
+    # take the representable arm, where `S` is formed and logged directly.)
     gamma = tkf_gamma(lam, mu, t)
-    out["bound_inputs"] = {"kappa_gamma": float((1 - gamma) / gamma), "gamma": float(gamma)}
+    d = mu - lam
+    alpha = mp.e ** (-mu * t)
+    e1 = -mp.expm1(-d * t)
+    denom_mix = d + lam * e1
+    s_val = d * (mp.expm1(lam * t) - lam * t) + lam * (mp.expm1(-d * t) + d * t)
+    beta = lam * e1 / denom_mix
+    kappa = lam / mu
+    mags = [
+        mu * t,                        # |log alpha|
+        abs(mp.log(1 - alpha)),
+        abs(mp.log(lam)), abs(mp.log(mu)), abs(mp.log(d)),
+        abs(mp.log(e1)), abs(mp.log(denom_mix)), abs(mp.log(s_val)),
+        abs(mp.log(kappa)), abs(mp.log(1 - kappa)),
+        abs(mp.log(beta)), abs(mp.log(1 - beta)),
+        abs(mp.log(gamma)), abs(mp.log(1 - gamma)),
+    ] + [abs(x) for x in a if x > mp.mpf("-inf")]
+    out["bound_inputs"] = {"log_mag_max": float(max([mpf(1)] + mags))}
+    # DIAGNOSTIC, not a bound input: the condition number the RETIRED cancelling form paid.
+    # `kappa_gamma = (1-gamma)/gamma = -d(log gamma)/d(log(1-gamma))`, i.e. how much a relative
+    # perturbation of `1 - mu*beta/(lambda*(1-alpha))`'s subtrahend was magnified in `log gamma`.  It
+    # is MEASURED at 572.9 (t = 0.35) and 201.5 (t = 1.0) at the production rates -- i.e. `2/(lambda*t)`,
+    # which is why #193 was a 96x / 30x breach.  ⚠ The retired prose claimed "~1e4 even at t = 1" and
+    # that was ARITHMETICALLY WRONG by 50x in its own terms (`2/(0.01*1) = 200`); the figures above are
+    # read off this diagnostic, not asserted.  The shipped form subtracts nothing, so the number no
+    # longer enters the bound; it is kept as the measure of what the reformulation bought, and the
+    # oracle still evaluates that form.
+    out["cancelling_form_kappa_gamma"] = float((1 - gamma) / gamma)
+    out["gamma"] = float(gamma)
     out["dps_hi_disagreements"] = hi
     out["cross_checks"] = [
         run("expm1 reformulation of the cancelling pieces at dps=60", DPS, SIG, cross),
@@ -876,10 +920,13 @@ def cells() -> list[dict]:
             "invariants": ["mean-1"],
             "note":
                 "The K=4 Yang median-quantile rates at an ordinary shape.  The engine locates each "
-                "quantile by an 80-iteration bisection with an ABSOLUTE tolerance "
-                "`|hi - lo| < 1e-14 * (1 + |mid|)`; the bound below is derived from that declared "
-                "tolerance rather than from a round number, which is what makes the small-alpha cell "
-                "below a measurement and not an opinion.",
+                "quantile by a geometric bracket and a RELATIVE stop condition "
+                "`|hi - lo| < 1e-14 * lo` (#194, 2026-11-20; the predecessor was ABSOLUTE, "
+                "`1e-14*(1 + |mid|)`, and returned the bracket MIDPOINT for any root far below it).  "
+                "The bound below is derived from that declared stop condition plus "
+                "`reg_lower_inc_gamma`'s own declared `1e-15` convergence test, rather than from a "
+                "round number -- which is what makes the small-alpha cell below a measurement and "
+                "not an opinion.",
             "covers": ["mcmc/gamma4"],
             "motivated_by": "the +Gamma rate-mixture path frozen by mcmc/gamma4",
             "known_defect": None,
@@ -891,12 +938,15 @@ def cells() -> list[dict]:
         "bound": {"kind": "derived", "formula": "gamma-bisection"},
         "invariants": ["mean-1"],
         "note":
-            "★ SMALL alpha, where the bisection's ABSOLUTE tolerance becomes a huge RELATIVE one: the "
-            "smallest of K equal-area quantiles of Gamma(alpha, 1/alpha) is astronomically small, so a "
-            "1e-14-absolute bracket resolves none of its significant digits.  alpha is sampled by "
-            "`alphaSlide` under an Exp prior and settable directly with `--gamma-alpha`, so this is a "
-            "REACHABLE configuration, not a corner.  The derived bound is the honest statement of what the "
-            "shipped bisection promises.",
+            "★ SMALL alpha, the regime that broke the PREDECESSOR bisection: the smallest of K "
+            "equal-area quantiles of Gamma(alpha, 1/alpha) is astronomically small, so the retired "
+            "ABSOLUTE `1e-14*(1 + |mid|)` bracket resolved none of its significant digits.  #194 "
+            "replaced it with a RELATIVE stop, which is uniformly accurate through alpha -> 0 and needs "
+            "no threshold; what survives is the `1/alpha` amplification INHERENT to the inverse problem "
+            "(`P ~ x^alpha` means `rel(x) = rel(P)/alpha`), which the bound now carries explicitly.  "
+            "alpha is sampled by `alphaSlide` under an Exp prior and settable directly with "
+            "`--gamma-alpha`, so this is a REACHABLE configuration, not a corner.  The derived bound is "
+            "the honest statement of what the shipped quantile routine promises.",
         "covers": [],
         "motivated_by": "surfaced by the T4.ABS oracle survey (scope A, section 5.2)",
         "known_defect": None,
@@ -909,46 +959,21 @@ def cells() -> list[dict]:
         "bound": {"kind": "derived", "formula": "gamma-bisection"},
         "invariants": ["mean-1"],
         "note":
-            "★ The survey's headline small-alpha case: at alpha = 0.05 the smallest of K equal-area "
-            "quantiles of Gamma(alpha, 1/alpha) is ~4.8e-17, and the engine's bisection -- which stops at "
-            "an ABSOLUTE `|hi - lo| < 1e-14*(1 + |mid|)` -- resolves none of its significant digits, "
-            "returning ~3.4e-13 instead (a RELATIVE error of ~7000x).  The cell exists to settle, by "
-            "measurement rather than by argument, whether that is a DEFECT or merely a weak PROMISE: the "
-            "bound is derived from the bisection's own declared tolerance, so the cell passes iff the "
-            "engine delivers what it says it delivers.  ⚠ Either outcome is informative, and the "
-            "severity question is separate: the consumer is `exp(Q*r_k*t)`, which is ~I for either value, "
-            "so the reachable consequence is through the `r/mean` renormalisation.",
+            "★ The survey's headline small-alpha case, AND THE CELL THAT PAID FOR ITSELF.  At "
+            "alpha = 0.05 the smallest of K equal-area quantiles of Gamma(alpha, 1/alpha) is "
+            "~4.8e-17; the PREDECESSOR bisection stopped at an ABSOLUTE `|hi - lo| < 1e-14*(1 + "
+            "|mid|)`, resolved none of its significant digits and returned ~3.4e-13 (a RELATIVE "
+            "error of ~7000x, an ABSOLUTE breach of 1.686x of the then-derived bound).  The cell "
+            "existed to settle by measurement whether that was a DEFECT or a weak PROMISE; the "
+            "answer was `a weak promise, and a reachable one`, and #194 (2026-11-20) replaced the "
+            "stop condition with a RELATIVE one.  The cell now verifies well INSIDE a bound "
+            "re-derived from the new stop condition, which is the outcome a red-on-arrival cell is "
+            "supposed to be able to reach.  ⚠ The severity question stayed separate and is still "
+            "not asserted here: the consumer is `exp(Q*r_k*t)`, which is ~I for either value, so "
+            "the reachable consequence was always through the `r/mean` renormalisation.",
         "covers": [],
-        "motivated_by": "surfaced by the T4.ABS oracle survey (scope A, section 5.2)",
-        "known_defect": {
-            "id": "yang-gamma-quantile-absolute-tolerance-at-small-alpha",
-            "tracked_as":
-                "doc/plans/rust-port-ts-retirement.md, Tranche 4 (T4.ABS).  NEW, and first MEASURED by "
-                "this cell at mint.  `inv_reg_lower_inc_gamma` bisects to an ABSOLUTE "
-                "`|hi - lo| < 1e-14*(1 + |mid|)`, which at small alpha is a bracket wider than the root "
-                "itself.  The uniform remedy (Ian`s standing anti-clamp instruction) is a RELATIVE stop "
-                "condition, which is uniformly accurate through the small-alpha limit and needs no "
-                "threshold.  That is a kernel change on a path TypeScript reaches over wasm -- and the "
-                "TS twin `inverseRegularizedLowerIncompleteGamma` declares the same absolute tolerance, "
-                "so it is a deliberate cross-tier re-baseline, not this test-tier increment`s call.",
-            "note":
-                "★ MEASURED, AND IT CORRECTS THE FRAMING THE SURVEY CARRIED.  The survey`s headline was "
-                "a RELATIVE error of ~7000x on the smallest rate (engine 3.37259332353645776e-13 vs "
-                "truth 4.812394300520985766624634e-17 -- reproduced here to every digit).  Against the "
-                "bisection`s OWN declared tolerance, however, the breach is only **1.686x** at r[0] and "
-                "1.305x at r[3]: the absolute error is ~3.4e-13 and the derived allowance is "
-                "`1e-14*(1+alpha*r)/alpha` = 2.0e-13.  So the right statement is neither `7000x wrong` "
-                "nor `fine`: the engine very nearly delivers what its bisection promises, and the "
-                "PROMISE is what is weak at small alpha.  A relative-error metric would have reported a "
-                "four-order emergency; the derived absolute bound reports a 1.7x breach, and that "
-                "difference is exactly why this family`s metric is absolute.  ⚠ Severity is a separate "
-                "measurement and is NOT asserted here: the consumer is `exp(Q*r_k*t)`, which is ~I for "
-                "either value, so the reachable consequence is the ~8e-14 relative perturbation of ALL "
-                "K rates through the `r/mean` renormalisation -- canary scale, not emergency scale.  "
-                "alpha is sampled by `alphaSlide` under an Exp prior and settable with `--gamma-alpha`, "
-                "so the configuration is REACHABLE.",
-            "labels": ["r[0]", "r[3]"],
-        },
+        "motivated_by": "surfaced by the T4.ABS oracle survey (scope A, section 5.2); FIXED by #194",
+        "known_defect": None,
     })
 
     # ── O1b: the generator construction, bisecting the expm pipeline. ───────────────────────────
@@ -979,48 +1004,35 @@ def cells() -> list[dict]:
             "known_defect": None,
         })
 
-    # ── O4: the TKF91 joint matrix, where gamma's cancellation lives. ───────────────────────────
+    # ── O4: the TKF91 joint matrix, where gamma's conditioning lives. ───────────────────────────
     for t, tag in [(0.35, "t0.35"), (1.0, "t1")]:
         out.append({
             "id": f"kernel/tkf91-joint-log-prod-{tag}",
             "probe": "tkf91-joint-log",
             "params": {"lambda": 0.01, "mu": 0.011, "t": t},
-            "bound": {"kind": "derived", "formula": "tkf-gamma-cancellation"},
+            "bound": {"kind": "derived", "formula": "tkf-log-assembly"},
             "invariants": ["log-probs-nonpositive"],
             "note":
                 "The 5x5 log-space TKF91 joint pair-HMM transition matrix at the PRODUCTION default "
                 "indel rates (lambda = 0.01, mu = 0.011 — the values in lg.json, ecm-rest.json and the "
-                "modelless path alike) at an ordinary branch length.  The D row carries `log gamma`, and "
-                "`gamma = 1 - mu*beta/(lambda*(1-alpha))` subtracts two near-equal O(1) quantities, so "
-                "its condition number is ~2/((mu-lambda)t) — which at these rates is ~1e4 even at t = 1.  "
-                "The bound is that condition number times eps, derived, parameter-dependent.",
+                "modelless path alike) at an ordinary branch length.  ★ THE CELL THAT PAID FOR ITSELF: "
+                "the D row carries `log gamma`, and the engine USED to compute it as "
+                "`ln(1 - mu*beta/(lambda*(1-alpha)))` — a subtraction of two near-equal O(1) "
+                "quantities whose condition number `(1-gamma)/gamma = 2/(lambda*t)` is MEASURED (see "
+                "`diagnostics.cancelling_form_kappa_gamma`) at 572.9 here at t = 0.35 and 201.5 at "
+                "t = 1 — which this cell measured at 96.2x (t = 0.35) and 30.0x (t = 1.0) over its "
+                "then-derived bound AT THE DEFAULT RATES.  #193 (2026-11-20) replaced it with the "
+                "cancellation-free "
+                "`log gamma = log alpha + log S - log D - log(1-alpha)`, "
+                "`S = d*phi(lambda t) + lambda*phi(-d t)`, `phi(x) = e^x - 1 - x`, whose two O(t) terms "
+                "cancel SYMBOLICALLY so that nothing cancels in floating point.  The bound below is "
+                "re-derived for THAT assembly (a flop count over logs, no condition number), and the "
+                "ORACLE deliberately still evaluates the cancelling form — see "
+                "`tkf91_joint_log`'s docstring: an oracle that adopted the engine's reformulation "
+                "could no longer witness the engine's conditioning.",
             "covers": ["mcmc/base-dna", "mcmc/gtr", "mcmc/gamma4", "mcmc/gy94-codon"],
-            "motivated_by": "surfaced by the T4.ABS oracle survey (scope A, section 5.1)",
-            "known_defect": {
-                "id": "tkf91-log-gamma-cancellation",
-                "tracked_as":
-                    "doc/plans/rust-port-ts-retirement.md, Tranche 4 (T4.ABS).  NEW, and first MEASURED "
-                    "by this cell at mint: `compute_tkf_indel_logs` takes `log gamma = ln(gamma)` with "
-                    "`gamma = 1 - mu*beta/(lambda*(1-alpha))`, so the cancellation is fully exposed -- "
-                    "unlike `log_beta`, which IS computed from the well-conditioned model formula "
-                    "`log lambda + log e1 - log denom_mix`.  The uniform remedy (Ian`s standing "
-                    "anti-clamp instruction: reformulate, do not threshold) is to write gamma in an "
-                    "`expm1` form with NO branch at all, retiring both the magic `(5mu+2lambda)/6` "
-                    "Taylor constant and the `(mu-lambda)t < 1e-6` cliff.  That is a KERNEL change on a "
-                    "path TypeScript reaches over wasm, i.e. a deliberate cross-tier re-baseline, so it "
-                    "is not this test-tier increment`s call.",
-                "note":
-                    "MEASURED AT MINT against an independent 60-digit evaluation of the same closed "
-                    "forms: at t = 0.35, engine -6.35250800979494645 vs truth "
-                    "-6.352508009844006197274252 (|delta| = 4.91e-11, 96.2x the derived bound); at "
-                    "t = 1.0, engine -5.31076470547825341 vs truth -5.310764705472864423583208 "
-                    "(|delta| = 5.39e-12, 30.0x).  ★ The declaration is SCOPED to T[D][I] -- the one "
-                    "entry carrying `log gamma` -- so the other 24 entries of the matrix, including the "
-                    "whole M row and the well-conditioned `log beta`, are still asserted at full "
-                    "strength.  ⚠ The claim is about the QUANTITY, not about a chain: the downstream "
-                    "effect on logL is a separate measurement and is deliberately NOT asserted here.",
-                "labels": ["T[D][I]"],
-            },
+            "motivated_by": "surfaced by the T4.ABS oracle survey (scope A, section 5.1); FIXED by #193",
+            "known_defect": None,
         })
     return out
 
@@ -1081,7 +1093,12 @@ def main() -> int:
                 "dps_hi": DPS_HI,
                 "dps_hi_disagreements": orc["dps_hi_disagreements"],
                 "cross_checks": orc["cross_checks"],
-                "diagnostics": {k: orc[k] for k in ("sym_eigen_worst_abs_dev", "sym_asym") if k in orc},
+                "diagnostics": {
+                    k: orc[k]
+                    for k in ("sym_eigen_worst_abs_dev", "sym_asym", "gamma",
+                              "cancelling_form_kappa_gamma")
+                    if k in orc
+                },
                 "invariants": c["invariants"],
             },
             "derivation": {
@@ -1153,9 +1170,12 @@ BOUND_ARGUMENTS = {
         "order of magnitude more headroom than the asymmetry residual needs.  (iii) Folding it in "
         "leaves the bound TIGHTER than naming it would, so the choice can only ever produce a false "
         "FAIL, never a false PASS -- and the margin between good implementations and the declared "
-        "defects (worst green cell 0.401 of bound, closest declared defect 1.686x) is this family's "
-        "headline property and is printed on every run, so it is not widened for a term that changes no "
-        "verdict (ECM61 would read 415.6x instead of 425.2x).  The asymmetry is not discarded: `sym_asym` "
+        "defects is this family's headline property, printed LIVE on every run (and pinned by "
+        "`the_bound_separates_good_implementations_from_the_declared_defects`, which reads the green "
+        "side from a fresh verify precisely so no figure has to be quoted here and go stale -- as the "
+        "figures that used to be quoted here did, the moment #193/#194 fixed three declared cells).  "
+        "So it is not widened for a term that changes no verdict (ECM61 would read 415.6x instead of "
+        "425.2x).  The asymmetry is not discarded: `sym_asym` "
         "and the symmetrised-EIGEN route's deviation from the primary route ride along as DIAGNOSTICS "
         "(per cell, in `oracle.diagnostics` -- read them there rather than from this shared text).  "
         "That deviation is 8.2e-18 at LG08 t=0.3 and 7.9e-18 at ECM t=0.3, and on the f64-reversible "
@@ -1175,22 +1195,63 @@ BOUND_ARGUMENTS = {
         "purely relative bound would be wrong for the 3134 exactly-zero ECM off-diagonals, whose true "
         "value is 0 and whose relative error is therefore undefined.",
     "gamma-bisection":
-        "PER ENTRY, absolute: bound = tol*(1 + alpha*|r_k|)/alpha + (k+2)*eps*|r_k|, with "
-        "tol = 1e-14, the ABSOLUTE bracket tolerance the engine's own `inv_reg_lower_inc_gamma` declares "
-        "(`|hi - lo| < 1e-14*(1 + |mid|)` after 80 bisections).  Term 1 is that tolerance propagated "
-        "through `r = x/alpha`, using `x_k ~ alpha*r_k`; term 2 is the mean renormalisation (a k-term sum, "
-        "a division, a division).  ⚠ The bound is therefore a statement of what the shipped bisection "
-        "PROMISES, not of what a good quantile routine could deliver: at small alpha it is enormous in "
-        "relative terms, and making that visible is the cell's job.",
-    "tkf-gamma-cancellation":
+        "PER ENTRY, absolute, but assembled from three RELATIVE terms because every error source here is "
+        "relative: bound = (tol + delta_p/alpha + (k+3)*eps)*|r_k|.  ⚠ RE-DERIVED 2026-11-21 for the "
+        "RELATIVE stop condition #194 shipped; the predecessor derivation "
+        "(`tol*(1 + alpha*|r_k|)/alpha + (k+2)*eps*|r_k|`) was a statement about the ABSOLUTE bracket "
+        "`|hi - lo| < 1e-14*(1 + |mid|)` the engine no longer uses, i.e. a bound on a program that no "
+        "longer exists.  Neither coefficient is chosen; both are tolerances the shipped code DECLARES.  "
+        "TERM 1, tol = 1e-14: `inv_reg_lower_inc_gamma` stops at `|hi - lo| < 1e-14*lo` and returns the "
+        "bracket MIDPOINT, so the returned `x` differs from the root of the COMPUTED P by at most "
+        "`(hi-lo)/2 < (tol/2)*lo <= (tol/2)*x` -- a RELATIVE error, with alpha cancelling out entirely; "
+        "the derivation keeps the full tol rather than tol/2, the same conservative convention the "
+        "predecessor used.  (The 80-iteration cap is no longer binding either: the geometric bracket "
+        "starts at `hi = 2*lo`, so arithmetic bisection is already relative and ~47 iterations reach "
+        "1e-14 at ANY alpha.)  TERM 2, delta_p/alpha with delta_p = 1e-15: the bisection brackets the "
+        "root of the COMPUTED P, and `reg_lower_inc_gamma` declares its own convergence test at 1e-15 "
+        "(`term < sum*1e-15` for the series, `|delta - 1| < 1e-15` for the Lentz continued fraction).  A "
+        "relative error delta in P displaces the root by `delta / s`, `s = d(log P)/d(log x)`, and for "
+        "the small quantiles `P(a,x) ~ x^a/Gamma(a+1)` gives `s -> a` -- so the amplification is `1/alpha` "
+        "and it is INHERENT to the inverse problem, not an artefact of the bracket (the engine's own "
+        "`inv_reg_lower_inc_gamma` doc states exactly this).  ★ MEASURED, so the simplification is not "
+        "taken on faith: the true sensitivity is `s_k < alpha` at every quantile, as low as `0.40*alpha` "
+        "at alpha = 2, so using the limiting `1/alpha` UNDERSTATES term 2 by up to 5x; but term 1 "
+        "dominates there, so the WHOLE bound is understated by at most 1.20x over the five cells "
+        "(1.03x at alpha = 0.05, 1.09x at 0.1, 1.20x at 0.5, 1.19x at 1, 1.16x at 2), against a measured "
+        "margin of at least 2.2x -- and delta_p = 1e-15 is itself ~20-45x the few ULP the series actually "
+        "achieves, a conservatism in the SAME direction and larger.  TERM 3, (k+3)*eps: the division "
+        "`r = x/alpha` plus the mean renormalisation (a k-term sum and two divisions).  ⚠ The bound is "
+        "therefore still a statement of what the shipped quantile routine PROMISES, not of what a "
+        "perfect one could deliver -- that framing is unchanged by #194; what changed is that the promise "
+        "is now uniformly relative instead of degenerating at small alpha.",
+    "tkf-log-assembly":
         "ABSOLUTE on each log-probability, because the consumer ADDS it: bound = "
-        "c*eps*(1 + kappa_gamma), c = 8 (the entry is a sum of at most three logs, each of a quantity "
-        "formed by a handful of flops).  kappa_gamma = (1-gamma)/gamma is the condition number of "
-        "`gamma = 1 - mu*beta/(lambda*(1-alpha))` with respect to a relative perturbation of its "
-        "subtrahend: the subtrahend IS 1-gamma, so d(log gamma)/d(log(1-gamma)) = -(1-gamma)/gamma, and a "
-        "half-ULP error in the subtrahend lands in log gamma magnified by exactly that.  At the "
-        "production rates (lambda = 0.01, mu = 0.011) gamma ~ lambda*t/2, so kappa_gamma ~ 2/(lambda*t) "
-        "~ 1e4 even at t = 1: the cancellation is not a corner case, it is the default configuration.",
+        "c1*eps*log_mag_max + c2*eps, c1 = 36, c2 = 16.  ⚠ RE-DERIVED 2026-11-21.  The predecessor "
+        "(`c*eps*(1 + kappa_gamma)`, kappa_gamma = (1-gamma)/gamma = 2/(lambda*t), MEASURED at 572.9 and "
+        "201.5 on these two cells -- the retired prose's `~1e4` was wrong by 50x in its own terms) was the "
+        "condition number of `gamma = 1 - mu*beta/(lambda*(1-alpha))` with respect to a relative "
+        "perturbation of its subtrahend.  #193 DELETED that subtraction: both f64 tiers now compute "
+        "`log gamma = log alpha + log S - log D - log(1-alpha)` with "
+        "`S = d*phi(lambda t) + lambda*phi(-d t)`, `phi(x) = e^x - 1 - x`, a sum of two NON-NEGATIVE "
+        "terms, so there is no cancellation left to condition and the old bound described a program that "
+        "no longer exists.  THE NEW DERIVATION IS A FLOP COUNT, not a condition number, because the "
+        "reformulated assembly is O(eps) uniformly.  Every entry of the matrix is a recursive sum of at "
+        "most m = 6 primitive logs (the deepest is the D row: `log gamma` or `log(1-gamma)` is itself a "
+        "4-term sum, and the entry adds `log kappa` and one of `log alpha` / `log(1-alpha)` on top).  For "
+        "a recursive sum of m terms, |computed - exact| <= sum|e_i| + (m-1)*eps*sum|x_i|.  (a) Each log's "
+        "OWN rounding is at most one ulp of its RESULT, <= eps*|x_i|, giving m*eps*sum... bounded by "
+        "m*eps*log_mag_max.  (b) Each log's ARGUMENT carries the relative error of a handful of flops "
+        "(an `expm1`; `D = d + lambda*e1`; the two `phi` evaluations inside S; `kappa = lambda/mu`), and "
+        "a relative error in the argument enters the log ABSOLUTELY: <= 16*eps in total across the six, "
+        "which is c2.  (c) The summation adds (m-1)*eps*sum|x_i| <= 5*eps*m*log_mag_max = "
+        "30*eps*log_mag_max.  Hence c1 = m + (m-1)*m = 6 + 30 = 36.  log_mag_max is an ORACLE output: the "
+        "largest |natural log| the assembly touches, over the full intermediate list and not over the "
+        "frozen answers -- MEASURED, `|log S| = 18.8` at t = 0.35 where no ENTRY exceeds 6.4, so a max "
+        "over the answers would understate the dominant term by 3x.  ⚠ `sum|x_i| <= m*log_mag_max` is "
+        "measurably pessimistic (the real ratio is ~1.7 on these cells, not 6), so this bound is ~3.5x "
+        "looser than a per-entry accounting would give; it is kept because one scalar per cell is "
+        "checkable and a per-entry term list would couple the fixture to the engine's assembly order.  "
+        "The slack is reported, not hidden: every verify prints `worst <frac> of bound`.",
 }
 
 

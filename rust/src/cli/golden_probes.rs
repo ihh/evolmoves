@@ -357,7 +357,7 @@ pub const BOUND_FORMULAS: [&str; 4] = [
     "expm-backward-stable",
     "rate-matrix-construction",
     "gamma-bisection",
-    "tkf-gamma-cancellation",
+    "tkf-log-assembly",
 ];
 
 /// The formula each tag EVALUATES, written once, in ASCII, immediately above the `match` that
@@ -375,8 +375,8 @@ pub const BOUND_FORMULAS: [&str; 4] = [
 pub const BOUND_FORMULA_EXPR: [(&str, &str); 4] = [
     ("expm-backward-stable", "bound = n*eps*(1 + ||S||_2*t) + (n+2)*eps*||Q||_inf*t"),
     ("rate-matrix-construction", "bound = (n+2)*eps*|truth| + n*eps*scale"),
-    ("gamma-bisection", "bound = tol*(1 + alpha*|r_k|)/alpha + (k+2)*eps*|r_k|"),
-    ("tkf-gamma-cancellation", "bound = c*eps*(1 + kappa_gamma)"),
+    ("gamma-bisection", "bound = (tol + delta_p/alpha + (k+3)*eps)*|r_k|"),
+    ("tkf-log-assembly", "bound = c1*eps*log_mag_max + c2*eps"),
 ];
 
 /// The per-entry allowance.
@@ -407,8 +407,11 @@ pub const BOUND_FORMULA_EXPR: [(&str, &str); 4] = [
 /// anywhere here and 0% on the gtr fixtures; term 1's `p(n) = n` is a conservative stand-in whose
 /// slack is measured (a good implementation uses ≤ 12% of term 1, leaving ~88% unused); and folding
 /// leaves the bound TIGHTER, so it can only cause a false FAIL, never a false PASS, while naming it
-/// would erode the family's headline separation (worst green cell 0.401 of bound vs the closest
-/// declared defect at 1.686×) for a term that changes no verdict.  `sym_asym` and the
+/// would erode the family's headline separation for a term that changes no verdict.  ⚠ No figure for
+/// that separation is quoted here on purpose: the two that used to be
+/// (`worst green 0.401` / `closest declared defect 1.686×`) BOTH went stale the moment #193/#194
+/// fixed three declared cells, so the authority is the live print from
+/// [`the_bound_separates_good_implementations_from_the_declared_defects`].  `sym_asym` and the
 /// symmetrised-eigen route's deviation ride along as `Oracle::diagnostics` — the EVIDENCE that the
 /// folded residual is the size claimed.  ⚠ Keep this paragraph, the ASCII shape in
 /// [`BOUND_FORMULA_EXPR`] and the generator's `BOUND_ARGUMENTS` prose saying the SAME thing: an
@@ -424,27 +427,64 @@ pub const BOUND_FORMULA_EXPR: [(&str, &str); 4] = [
 /// `n·u·scale` — which is why the absolute term is present at all: a purely relative bound is wrong for
 /// the 3134 exactly-zero ECM off-diagonals, whose relative error is undefined.
 ///
-/// **`gamma-bisection`** (per entry)
+/// **`gamma-bisection`** (per entry; absolute, assembled from three RELATIVE terms)
 /// ```text
-/// bound = tol·(1 + α·|r_k|)/α  +  (k+2)·u·|r_k|,   tol = 1e-14
+/// bound = (tol + δ_P/α + (k+3)·u)·|r_k|,   tol = 1e-14,  δ_P = 1e-15
 /// ```
-/// `tol` is not a chosen number: it is the ABSOLUTE bracket tolerance the engine's own
-/// `inv_reg_lower_inc_gamma` DECLARES (`|hi − lo| < 1e-14·(1 + |mid|)` after 80 bisections).  Term 1 is
-/// that tolerance propagated through `r = x/α` using `x_k ≈ α·r_k`; term 2 is the mean renormalisation
-/// (a `k`-term sum and two divisions).  ⚠ So the bound states what the shipped bisection PROMISES, not
-/// what a good quantile routine could deliver — at small `α` it is enormous in relative terms, and
-/// making that visible is the cell's job.
+/// ⚠ **RE-DERIVED 2026-11-21 for the stop condition #194 shipped.**  The predecessor
+/// (`tol·(1 + α|r_k|)/α + (k+2)·u·|r_k|`) was a bound on an ABSOLUTE bracket
+/// (`|hi − lo| < 1e-14·(1 + |mid|)`) that `inv_reg_lower_inc_gamma` no longer uses — i.e. a statement
+/// about a program that no longer exists.  Neither coefficient is chosen; both are tolerances the
+/// shipped code DECLARES.
+/// *Term 1.* The stop is `|hi − lo| < tol·lo` and the return value is the bracket MIDPOINT, so the
+/// returned `x` differs from the root of the COMPUTED `P` by at most `(hi−lo)/2 < (tol/2)·x` — a
+/// RELATIVE error, with `α` cancelling out of it entirely.  (Kept as the full `tol`, not `tol/2`: the
+/// same conservative convention the predecessor used.)
+/// *Term 2.* The bisection brackets the root of the COMPUTED `P`, and `reg_lower_inc_gamma` declares
+/// its own convergence test at `1e-15` (`term < sum·1e-15` for the series, `|δ − 1| < 1e-15` for the
+/// Lentz continued fraction).  A relative error `δ` in `P` displaces the root by `δ/s` with
+/// `s = d(log P)/d(log x)`, and `P(a,x) ≈ xᵃ/Γ(a+1)` gives `s → a` at the small quantiles — so the
+/// amplification is `1/α`, INHERENT to the inverse problem rather than an artefact of the bracket
+/// (`inv_reg_lower_inc_gamma`'s own doc comment states exactly this).
+/// *Term 3.* The division `r = x/α` plus the mean renormalisation (a `k`-term sum and two divisions).
+/// **★ MEASURED, so the `1/α` simplification is not taken on faith:** the true sensitivity is
+/// `s_k < α` at every quantile and as low as `0.40·α` at `α = 2`, so term 2 is understated by up to 5×
+/// there — but term 1 dominates, so the WHOLE bound is understated by at most **1.20×** over the five
+/// cells (1.03/1.09/1.20/1.19/1.16 at `α` = 0.05/0.1/0.5/1/2) against a measured margin of ≥ 2.2×, and
+/// `δ_P = 1e-15` is itself ~20–45× the few ULP the series actually achieves — a conservatism in the
+/// SAME direction and larger.  ⚠ The bound still states what the shipped routine PROMISES, not what a
+/// perfect one could deliver; what #194 changed is that the promise is now uniformly relative instead
+/// of degenerating at small `α`.
 ///
-/// **`tkf-gamma-cancellation`** (ABSOLUTE on each log-probability, because the consumer ADDS it)
+/// **`tkf-log-assembly`** (ABSOLUTE on each log-probability, because the consumer ADDS it)
 /// ```text
-/// bound = 8·u·(1 + κ_γ),    κ_γ = (1 − γ)/γ
+/// bound = 36·u·log_mag_max + 16·u
 /// ```
-/// `κ_γ` is the condition number of `γ = 1 − μβ/(λ(1−α))` with respect to a relative perturbation of
-/// its subtrahend: the subtrahend IS `1 − γ`, so `d(log γ)/d(log(1−γ)) = −(1−γ)/γ`, and a half-ULP
-/// error in the subtrahend lands in `log γ` magnified by exactly that.  The `8` is the entry's own flop
-/// count (a sum of at most three logs of quantities formed by a handful of operations).  At the
-/// production rates (`λ = 0.01`, `μ = 0.011`) `γ ≈ λt/2`, so `κ_γ ≈ 2/(λt) ≈ 1e4` even at `t = 1`: the
-/// cancellation is the DEFAULT configuration, not a corner.
+/// ⚠ **RE-DERIVED 2026-11-21.**  The predecessor was `8·u·(1 + κ_γ)`, `κ_γ = (1−γ)/γ = 2/(λt)` — the
+/// condition number of `γ = 1 − μβ/(λ(1−α))` w.r.t. a relative perturbation of its subtrahend,
+/// MEASURED at 572.9 (`t = 0.35`) and 201.5 (`t = 1`) at the production rates and carried as
+/// `diagnostics.cancelling_form_kappa_gamma`.  (⚠ The retired prose said `≈ 1e4 even at t = 1`, which
+/// was wrong by 50× in its own terms — `2/(0.01·1) = 200`.  Quoted figures in this family are read off
+/// a diagnostic or a live verify for exactly that reason.)  **#193 deleted that subtraction:** both f64 tiers now compute
+/// `log γ = log α + log S − log D − log(1−α)` with `S = d·φ(λt) + λ·φ(−dt)`, `φ(x) = eˣ − 1 − x`, a sum
+/// of two NON-NEGATIVE terms, so there is no cancellation left to condition.  The new derivation is
+/// therefore a FLOP COUNT, not a condition number, because the reformulated assembly is `O(u)`
+/// uniformly.
+/// Every entry is a recursive sum of at most `m = 6` primitive logs (the deepest is the D row:
+/// `log γ` / `log(1−γ)` is itself a 4-term sum and the entry adds `log κ` and one of
+/// `log α` / `log(1−α)`).  For a recursive sum, `|Σ̂ − Σ| ≤ Σ|e_i| + (m−1)·u·Σ|x_i|`:
+/// (a) each log's own rounding is ≤ 1 ulp of its RESULT ≤ `u·|x_i|` ⇒ `m·u·log_mag_max`;
+/// (b) each log's ARGUMENT carries a handful of flops' relative error, which enters the log
+/// ABSOLUTELY ⇒ `16·u` in total across the six (an `expm1`; `D = d + λ·e1`; the two `φ`s inside `S`;
+/// `κ = λ/μ`) — that is the second coefficient;
+/// (c) the summation adds `(m−1)·u·Σ|x_i| ≤ 5·u·m·log_mag_max = 30·u·log_mag_max`.
+/// Hence `36 = m + (m−1)·m`.  `log_mag_max` is an ORACLE output: the largest `|ln|` the assembly
+/// touches, over the full INTERMEDIATE list and not over the frozen answers — measured, `|log S| = 18.8`
+/// at `t = 0.35` where no ENTRY exceeds 6.4, so a max over the answers alone would understate the
+/// dominant term by 3×.  ⚠ `Σ|x_i| ≤ m·log_mag_max` is measurably pessimistic (the real ratio is ~1.7
+/// on these cells, not 6), so the bound is ~3.5× looser than a per-entry accounting; one scalar per
+/// cell is checkable, whereas a per-entry term list would couple the fixture to the engine's assembly
+/// order.  The slack is reported rather than hidden — every verify prints `worst <frac> of bound`.
 pub fn bound_allowed(
     formula: &str,
     inputs: &BTreeMap<String, f64>,
@@ -471,12 +511,15 @@ pub fn bound_allowed(
             if !(alpha > 0.0) {
                 return Err("bound gamma-bisection: alpha must be positive".into());
             }
-            const TOL: f64 = 1e-14; // `inv_reg_lower_inc_gamma`'s own declared bracket tolerance.
-            Ok(TOL * (1.0 + alpha * truth.abs()) / alpha + (k + 2.0) * U * truth.abs())
+            // `inv_reg_lower_inc_gamma`'s own declared RELATIVE stop (`|hi − lo| < 1e-14·lo`) …
+            const TOL: f64 = 1e-14;
+            // … and `reg_lower_inc_gamma`'s own declared convergence test, amplified by 1/α.
+            const DELTA_P: f64 = 1e-15;
+            Ok((TOL + DELTA_P / alpha + (k + 3.0) * U) * truth.abs())
         }
-        "tkf-gamma-cancellation" => {
-            let kappa = need("kappa_gamma")?;
-            Ok(8.0 * U * (1.0 + kappa.abs()))
+        "tkf-log-assembly" => {
+            let l = need("log_mag_max")?.abs();
+            Ok(36.0 * U * l + 16.0 * U)
         }
         other => Err(format!("unknown bound formula {other:?} (registered: {})", BOUND_FORMULAS.join(", "))),
     }
@@ -1749,7 +1792,7 @@ mod tests {
             ("expm-backward-stable", &[("n", 20.0), ("s_norm", 2.1162), ("t", 0.3)]),
             ("rate-matrix-construction", &[("n", 20.0)]),
             ("gamma-bisection", &[("k", 4.0), ("alpha", 1.0)]),
-            ("tkf-gamma-cancellation", &[("kappa_gamma", 1.0e4)]),
+            ("tkf-log-assembly", &[("log_mag_max", 18.816)]),
         ];
         for f in BOUND_FORMULAS {
             let (_, ins) = cases.iter().find(|(name, _)| *name == f).expect("every formula needs a case");
@@ -1764,6 +1807,53 @@ mod tests {
             }
         }
         assert!(bound_allowed("not-a-formula", &inputs(&[]), &a, 0.0).is_err());
+    }
+
+    /// ★ The two bounds RE-DERIVED on 2026-11-21 (`#193`/`#194` retired the mechanisms their
+    /// predecessors modelled), pinned EXACTLY — the same discipline as
+    /// `the_expm_bound_tracks_its_derivation`, and for the same reason: §7.1 of
+    /// `doc/findings/absolute-reference-tier-2026-11-19.md` is a written derivation that drifted from
+    /// its implementation, and the only thing that stops that is an equality test recomputing the
+    /// declared terms.  ⛔ These must also fail if a bound is widened by a round number: the
+    /// coefficients are a flop count (`36 = m + (m−1)·m` at `m = 6`; `16` argument ULPs) and two
+    /// tolerances the shipped kernels DECLARE (`1e-14` the relative bracket stop, `1e-15` the
+    /// series/continued-fraction convergence test) — not numbers anyone picked.
+    #[test]
+    fn the_re_derived_bounds_are_exactly_their_declared_terms() {
+        let a = aux(5, 0.0, 0.0, 0.0);
+        // `tkf-log-assembly`: linear in `log_mag_max`, with the `16·u` argument floor at L = 0.
+        let tkf = |l: f64| {
+            bound_allowed("tkf-log-assembly", &inputs(&[("log_mag_max", l)]), &a, 0.0).unwrap()
+        };
+        assert_eq!(tkf(0.0), 16.0 * U, "the argument-rounding floor must survive at log_mag_max = 0");
+        assert_eq!(tkf(18.816), 36.0 * U * 18.816 + 16.0 * U, "exactly the two declared terms");
+        assert!(tkf(18.816) > tkf(16.712), "the allowance must grow with the largest |log| it covers");
+        // ⛔ And it must NOT carry the retired condition number: at the production rates `κ_γ` is
+        // 572.9 (t = 0.35), so the predecessor `8·u·(1 + κ_γ)` allowed 5.10e-13 where this allows
+        // 7.70e-14 — the re-derivation TIGHTENED the bound 6.6×, and this threshold separates the two.
+        assert!(tkf(18.816) < 2.0e-13, "the retired kappa_gamma term must be gone (it allowed 5.1e-13)");
+        // `gamma-bisection`: purely RELATIVE in the truth, the signature of #194's relative stop — the
+        // predecessor's `tol/α` term was ABSOLUTE and so did NOT vanish with `r_k`.
+        let gb = |alpha: f64, k: f64, r: f64| {
+            bound_allowed("gamma-bisection", &inputs(&[("k", k), ("alpha", alpha)]), &a, r).unwrap()
+        };
+        assert_eq!(gb(0.05, 4.0, 0.0), 0.0, "a relative bound must vanish at r_k = 0");
+        assert_eq!(gb(0.05, 4.0, 4.0), (1e-14 + 1e-15 / 0.05 + 7.0 * U) * 4.0, "exactly three terms");
+        assert_eq!(gb(0.05, 4.0, 8.0), 2.0 * gb(0.05, 4.0, 4.0), "exactly proportional to |r_k|");
+        assert!(gb(0.05, 4.0, 1.0) > gb(2.0, 4.0, 1.0), "the 1/alpha amplification must be present");
+        assert!(bound_allowed("gamma-bisection", &inputs(&[("k", 4.0), ("alpha", 0.0)]), &a, 1.0).is_err());
+        // ★ And `rate-matrix-construction`, the one formula that had no exact pin at all — added here
+        // so ALL FOUR are pinned to their declared terms, which is what makes a silent coefficient
+        // change impossible.  ⚠ This is the protection that matters, because the cell's
+        // `question_digest` covers the formula's TAG, not its arithmetic: re-deriving a bound under an
+        // unchanged tag (as `gamma-bisection` just was) does NOT move the digest, and the re-mint was
+        // forced by the generator's sha256 instead.  A Rust-only coefficient edit would move neither.
+        let rm = aux(20, 0.0, 0.0, 1.5);
+        assert_eq!(
+            bound_allowed("rate-matrix-construction", &inputs(&[("n", 20.0)]), &rm, 0.25).unwrap(),
+            22.0 * U * 0.25 + 20.0 * U * 1.5,
+            "rate-matrix-construction must be EXACTLY (n+2)*u*|truth| + n*u*scale"
+        );
     }
 
     /// The `expm-backward-stable` allowance must GROW with `t` and with the norms it is derived from —

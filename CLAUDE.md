@@ -83,17 +83,17 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-20)
+## Current state (last updated 2026-11-21)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **440 suites / 4969 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **440 suites / 4971 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
 `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
 plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 2 skipped of 366 suites, 3202 passed /
-7 skipped of 3209 tests, ~5 min** — re-measured 2026-11-20 (+2 tests over the 2026-11-19 figure of 3200/3207 =
-the #196 `log γ ≤ 0` domain-edge guards in `tkf.test.ts`) (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 2 skipped of 366 suites, 3204 passed /
+7 skipped of 3211 tests, ~5 min** — re-measured 2026-11-21 (+4 over the 2026-11-19 figure of 3200/3207 = the
+#196 `log γ ≤ 0` guards plus the #196-followup finite-and-negative guards, both in `tkf.test.ts`) (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
 3191/3198 tests = `desym-single-source` (9), the task-#190 stage-2 TS drift guard).  Historical note: the 3190/3197 recorded before
 2026-10-31 was 1 test short of what the stated tier-1 recipe actually collects, and neither gate added by the +I zero-generator
 batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
@@ -115,7 +115,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **312 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 219, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 312 later the same day = the #193/#194/#196 γ batch — 3 `kernels::tkf92` domain-edge guards plus 6 in `numerics::{math,gamma}`) + the CI det-math clippy gate
+Rust: **315 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 231, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin)) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -192,11 +192,22 @@ candidate defects T4.ABS declared red-on-arrival. Tasks #193/#194 closed, #196 c
   **DECLINED:** a single-form `ψ` alternative (uniformly valid, branch-free) is equally accurate but
   moves **300 of 744** cells by a ULP — a re-baseline of everything already validated, for a shape
   preference.
-- ⚠ **The LaTeX `\secref{logspace}` now DISAGREES with the code.** A written amendment proposal sits
-  at `doc/proposals/tkf-gamma-expm1-latex-amendment.md`, **AWAITING APPROVAL**; no LaTeX is touched.
-  The normal spec-first ordering was **INVERTED** here (both fixes were approved and executed as
-  numerical-accuracy work on measured evidence; the spec implication surfaced afterwards) — flagged in
-  the proposal as a process point rather than smoothed over.
+- **The `\secref{logspace}` LaTeX amendment is APPROVED + APPLIED (Ian, 2026-11-21)** — proposal archived
+  at `doc/archive/proposals/tkf-gamma-expm1-latex-amendment.md`; build clean (zero undefined
+  references/citations/multiply-defined). FOUR regions: the new macro `\expmmx`; the intro paragraph
+  (`\eps`-threshold sentence → `\expmmx`/`e_1` + "no identity subtracts nearly-equal quantities, none
+  selects on a rate or branch length"); **both displayed identities**, whose `\begin{cases}` splits on
+  `(\delrate−\insrate)\ell ≥ \eps'` collapse to single expressions (+ an `S` display + exact-zero
+  boundaries); and the prose → three paragraphs (error model / symbolic cancellation / the
+  `\insrate\ell > 709.78` representability caveat). ★ The proposal quoted only the PROSE, so the applied
+  scope was LARGER — recorded there as a scope correction. No macro was removed (`\eps` is still used at
+  18 FSA posterior-threshold sites). Spec-first was **INVERTED** here (both fixes shipped as measured
+  accuracy work; the spec implication surfaced after) — a process point, not smoothed over.
+  ⚠ **STILL OPEN: `webgpu/kernels/wgsl/triad_transfer_build.wgsl` carries the whole retired scheme
+  verbatim** ⇒ contradicts the now-definitive spec; worst `|Δ log γ| = 2.39e-02`, ~24× over its own
+  declared `atol 1e-3`. Harness-only (one importer) ⇒ no shipped run affected. Detail + the two
+  PRESCRIPTIVE port-spec copies that would propagate it: the finding's "What still carries the retired
+  scheme".
 - ⚠ **OPERATIONAL, costly to rediscover:** `engine-logsub-parity` was killed twice at *exactly* 258912
   log bytes — a **background-task wall-clock limit (~65 min) terminating the process group**, not a
   crash and not the `native-cli-tkfdp` timeout. Launching it `setsid`-detached survived and completed
@@ -544,6 +555,9 @@ and after — so the TS leg cannot have moved), and all five live differential j
   requires); `init --aligner {fsa,profile-nj}` as separate cells.
 
 ### T4.ABS — the ABSOLUTE oracle: 24 frozen HIGH-PRECISION kernel references, and TWO new candidate defects (2026-11-20)
+★ **BOTH candidate defects CLOSED 2026-11-20 by the γ batch (#193/#194) — see the γ-batch landmark above;
+this section is retained as the diagnosis trail, so read its "Remedy:" clauses as what was then proposed
+and has since shipped.**
 Plan `doc/plans/rust-port-ts-retirement.md` → `T4.ABS (T4.2 increment 2)`. **The instrument the repo did
 not have.** Every CLI-level correctness gate here is DIFFERENTIAL, and TS reaches the engine over wasm,
 so a KERNEL defect is SHARED by both legs and the comparison is blind to it BY CONSTRUCTION — three
@@ -577,13 +591,17 @@ implementation sharing NO code with the engine, to precision far beyond f64.
   `expm-lg08` 0.100/0.050/0.245/0.184; `expm-cat189` (the #189 profile) 0.097/0.033 — confirming the
   shipped `PI_COND_FLOOR` Padé arm from OUTSIDE the suite that installed it; `rate-matrix`
   lg08/ecm61/cat189 0.040/0.014/0.047; `gamma-rates` k=4 α∈{0.1,0.5,1,2} 0.358/0.401/0.207/0.383, k=1
-  EXACT. **Worst green 0.401, closest declared defect 1.686× ⇒ a 4.2× gap** (pinned): the bound
-  separates AND has headroom. ⚠ The α=0.05 cell is the CLOSEST CALL in the family and it narrowed that
-  gap from 74.6× to 4.2× — recorded rather than smoothed over, because a 4.2× gap is the honest margin.
-- **SIX DECLARED, SCOPED failures across FOUR tracked items.** `expm-ecm61` t=0.3 **425×** over bound (#191,
+  EXACT. The at-mint gap was **worst green 0.401 vs closest declared 1.686× ⇒ 4.2×**, the α=0.05 cell
+  being the closest call. ★ **SUPERSEDED — a LIVE `golden verify` (2026-11-21) reads worst green 0.250,
+  closest declared 425× ⇒ a gap of 1.70e3×**, because #193/#194 took the two `tkf91-joint-log` cells to
+  0.003/0.005 and α=0.05 to 0.002. Re-emit from `golden verify`, never from these frozen `at_mint`
+  numbers — `rust/tests/golden_kernel.rs`'s module doc carries the live table and the separation test
+  now reads the green side live for exactly that reason.
+- **SIX DECLARED, SCOPED failures across FOUR tracked items — ★ now THREE across TWO** (#193/#194 closed
+  the γ ones and their declarations are deleted). `expm-ecm61` t=0.3 **425×** over bound (#191,
   `|Δ| = 1.198e-11` at `P[15][36]` — independently reproducing the finding's figure to 4 digits);
   `expm`/`log-expm` zero-generator EXACT-bound mismatch at **`P[9][9]`, `P[10][10]`, `P[16][16]`** (the
-  three states the `+I` finding names, confirmed byte-for-byte); `tkf91-joint-log` **96× / 30×**;
+  three states the `+I` finding names, confirmed byte-for-byte). CLOSED: `tkf91-joint-log` **96× / 30×**;
   `gamma-rates` α=0.05 **1.686× / 1.305×**.
 - **★ THE RED-ON-ARRIVAL DECISION, resolved by SYNTHESISING two scope docs that CONFLICTED.** One
   recommended a `KnownDefect` verdict; the other said a known-failing reference must never be "a
@@ -602,7 +620,8 @@ implementation sharing NO code with the engine, to precision far beyond f64.
   engine's" ⇒ **never regen**; fix the engine, or widen the bound WITH A NEW DERIVATION (itself a
   question change ⇒ `FIXTURE STALE` next run). Reusing `EngineChanged` would put a wrong answer one
   `--reason` away from being blessed. `WriteMode::Regen` is refused outright for this family.
-- **★ TWO NEW CANDIDATE DEFECTS, first MEASURED here** — both shared by TS and Rust, so every
+- **★ TWO NEW CANDIDATE DEFECTS, first MEASURED here (both FIXED 2026-11-20 — #193 / #194; the two
+  "Remedy:" clauses below are what shipped, not open work)** — both shared by TS and Rust, so every
   differential gate is blind to them (the tier's thesis, demonstrated). **(1) TKF91 `log γ`:**
   `compute_tkf_indel_logs` takes `ln(γ)` with `γ = 1 − μβ/(λ(1−α))`, exposing the cancellation — unlike
   `log_beta`, computed from the well-conditioned `log λ + log e1 − log denom_mix`. At the PRODUCTION
@@ -4360,6 +4379,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | Concept (LaTeX section) | LaTeX macro | TypeScript |
 |---|---|---|
 | TKF probabilities (sec "TKF91 model transition probabilities") | `\tkfprobabilities` → $(\alpha,\beta,\gamma)$ | `tkf.ts`: `ComputeTKFProbs()` → `TKFProbs` |
+| **TKF91 log-space identities** (`\secref{logspace}`, "Calculations in log space") — the `\log\gamma` / `\log(1-\gamma)` forms, cancellation-free, **no threshold and no fitted constant** (#193/#196, amended 2026-11-21) | `\expm` = `expm1`, `\expmmx` = `expm1mx`($x$)=$e^x\!-\!1\!-\!x$; $S$, $D$, $e_1$ | `ts/tkf.ts`: `tkfGammaS`, `tkfLogGammaS`, `logExpm1MinusX` (inside `ComputeTKFProbs`); `ts/mathutil.ts`: `expm1MinusX`. Rust twins `rust/src/kernels/tkf92.rs`: `tkf_gamma_s`, `tkf_log_gamma_s`, `log_exp_m1_minus_x`, `compute_tkf_indel_logs`; `rust/src/numerics/math.rs`: `exp_m1_minus_x`. The plain `\expm` is the library primitive: TS `Math.expm1`, Rust **`DetMath::dexp_m1`** (`numerics/detm.rs`) — ⛔ bare `f64::exp_m1` is clippy-banned at `rust/clippy.toml:16` and CI-gated, so one spec macro has four code spellings and a rename must move all four. All THREE tiers now carry the amended identity: `webgpu/kernels/wgsl/triad_transfer_build.wgsl` was ported 2026-11-21 (f32 `expm1mx_f` + the asymptotic `log S`; ⛔ f32 cannot use a bounded `α·S` product — it is SUBNORMAL there) |
 | Root length distribution (sec "TKF92 equilibrium length distribution") | `\rootlengthprob` | Used implicitly in joint HMM normalization |
 | Joint pair HMM matrix (sec "TKF92 joint pair HMM transition matrix") | `\jointpairmatrix` | `tkf.ts`: `TKF92JointPairHMM` constructor builds transition matrix |
 | Joint pair HMM (sec "TKF92 joint pair HMM") | `\jointpairhmm` | `tkf.ts`: `TKF92JointPairHMM` class (extends `SmidePairHMM`) |

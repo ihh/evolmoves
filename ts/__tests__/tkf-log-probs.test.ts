@@ -33,15 +33,22 @@ describe('TKFProbs log-form robustness', () => {
         { t: 0.1,    label: 'normal' },
         { t: 1e-3,   label: 'small'  },
         { t: 1e-5,   label: 'small'  },
-        { t: 1e-8,   label: 'tiny — Taylor boundary' },
+        { t: 1e-8,   label: 'tiny — real-form precision floor' },
     ])('log-form matches log(real-form) at $label t = $t', ({ t }) => {
         const p = ComputeTKFProbs(params, t);
         // The log-form is the reference: at small t, real-form 1-α, β, γ lose
         // significant digits (catastrophic cancellation / near-equilibrium tail).
         // Comparing log(real) to logForm therefore caps our agreement at the
-        // real-form's precision floor — about 6-7 digits at t ~ 1e-5, worse at
-        // the Taylor boundary t ~ 1e-8.  Tighter checks live in the
-        // analytic-limit tests below at t = 1e-12, 1e-15, 1e-18.
+        // real-form's precision floor — about 6-7 digits at t ~ 1e-5, worse
+        // still at t ~ 1e-8.  Tighter checks live in the analytic-limit tests
+        // below at t = 1e-12, 1e-15, 1e-18.
+        //
+        // NB t = 1e-8 was once labelled "the Taylor boundary".  There is no
+        // boundary any more: per \secref{logspace}, log γ is one expm1mx
+        // expression over the whole domain with no threshold and no fitted
+        // constant (#193).  The t = 1e-8 row is simply the smallest t in this
+        // sweep, i.e. where log(real-form) — the *comparand*, not the log form
+        // — has lost the most significance.
         const tol = t >= 1e-3 ? 10 : t >= 1e-5 ? 6 : 4;
         if (p.alpha > 0)  expect(p.logAlpha).toBeCloseTo(Math.log(p.alpha), tol);
         if (p.alpha < 1)  expect(p.log1mAlpha).toBeCloseTo(Math.log(1 - p.alpha), tol);

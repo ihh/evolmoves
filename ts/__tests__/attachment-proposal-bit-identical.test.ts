@@ -59,8 +59,8 @@
  * mismatch), i.e. NO accept flipped.  Worst |Δ logHR| 5.68e-14 (iter 18, nni).  One of the eight
  * is a logHR at the ULP floor of a Gibbs move (2.78e-15 → 2.66e-15), whose large RELATIVE change
  * carries no information — the absolute figure is the meaningful one.  The companion overflow
- * repair (`tkfGammaAlphaS`) is NOT involved here: it only engages for λt > ~709.78 and this
- * fixture's longest branch is 2.31.  Pins the cancellation-free γ.
+ * repair (the log-space `tkfLogGammaS` arm) is NOT involved here: it only engages for
+ * λt > ~709.78 and this fixture's longest branch is 2.31.  Pins the cancellation-free γ.
  *
  * Fast-suite regression (no underscore prefix): must run every commit.
  */

@@ -26,6 +26,26 @@ import {
 export const TRIAD_NSTATES = 13;
 
 /**
+ * Pack `triad_transfer_build.wgsl`'s `BuildParams` uniform.
+ *
+ * SINGLE-SOURCED because the packing carries a numerical obligation that a
+ * second hand-written copy would drift away from: the fifth word is
+ * **d = μ − λ, differenced HERE in f64 and rounded once**.  λ and μ reach the
+ * shader already rounded to f32, so near κ = λ/μ → 1 their f32 difference has
+ * lost most of its significant digits (at λ=0.2, μ=0.2000002 it is 3.1% out),
+ * and d feeds log(μ−λ) in log(1−β), log(1−κ) and both γ arms — see the
+ * `BuildParams` comment in the kernel for the measured error.
+ *
+ * Eight words, not five: the uniform address space rounds a 20-byte struct up
+ * to 32, and `uniformBuffer` sizes the buffer from the array's byteLength.
+ */
+export function packTriadBuildParams(
+    lambda: number, mu: number, r: number, tempIndel: number,
+): Float32Array {
+    return new Float32Array([lambda, mu, r, tempIndel, mu - lambda, 0, 0, 0]);
+}
+
+/**
  * Build + compose the per-position triad matrices on the GPU.
  *
  * @param host       resolved WebGPU host
@@ -50,7 +70,7 @@ export async function triadTransferScanWebGPU(
     const ellBuf = storageBuffer(host, 'triad-ell', ellPairs);
     const bufA = emptyStorageBuffer(host, 'triad-A', L * ss * 4);
     const bufB = emptyStorageBuffer(host, 'triad-B', L * ss * 4);
-    const buildParams = uniformBuffer(host, 'triad-build-params', new Float32Array([lambda, mu, r, tempIndel]));
+    const buildParams = uniformBuffer(host, 'triad-build-params', packTriadBuildParams(lambda, mu, r, tempIndel));
 
     // --- 1. transfer-build → bufA ---
     const buildMod = device.createShaderModule({ label: 'triad-transfer', code: await loadShaderAsync('triad_transfer_build.wgsl') });

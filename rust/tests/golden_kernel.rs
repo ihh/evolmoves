@@ -23,21 +23,43 @@
 //! * EVERY entry is compared; the worst is reported WITH ITS FRACTION OF THE BOUND on a pass as well,
 //!   so degradation shows as "now at 0.47 of bound" instead of flipping silently.
 //!
-//! ## MEASURED at mint, 2026-11-20 (`worst |engine − truth| / derived bound`)
+//! ## MEASURED by a LIVE `evolmoves golden verify`, 2026-11-21 (`worst |engine − truth| / derived bound`)
+//! ⚠ These are the fractions a verify prints NOW, not the `at_mint` provenance frozen in each cell —
+//! the two diverge the moment a defect is fixed without re-minting, which is what #193/#194 did on
+//! 2026-11-20 (the three γ cells below went green with `at_mint` still reading 96.242 / 29.960 /
+//! 1.686).  Re-emit this table from `golden verify`; do not hand-edit it.
 //! ```text
-//! expm-gtr-dna4   t=1e-9 0.250  1e-5 0.250  0.3 0.145  1.0 0.140
-//! expm-lg08       t=1e-9 0.100  1e-5 0.050  0.3 0.245  1.0 0.184
-//! expm-cat189     t=0.3  0.097  1.0  0.033          (the #189 profile; PI_COND_FLOOR routes it to Padé)
-//! rate-matrix     lg08   0.040  ecm61 0.014  cat189 0.047
-//! gamma-rates k=4 α=0.1  0.358  0.5 0.401  1.0 0.207  2.0 0.383   ·  k=1 EXACT
+//! expm-gtr-dna4    t=1e-9 0.250  1e-5 0.250  0.3 0.145  1.0 0.140
+//! expm-lg08        t=1e-9 0.100  1e-5 0.050  0.3 0.245  1.0 0.184
+//! expm-cat189      t=0.3  0.097  1.0  0.033         (the #189 profile; PI_COND_FLOOR routes it to Padé)
+//! rate-matrix      lg08   0.040  ecm61 0.014  cat189 0.047
+//! gamma-rates k=4  α=0.05 0.135  0.1 0.467  0.5 0.075  1.0 0.257  2.0 0.139   ·  k=1 EXACT
+//! tkf91-joint-log  t=0.35 0.023  1.0 0.013
 //! ───────────────────────────── DECLARED, tracked failures ─────────────────────────────
 //! expm-ecm61      t=0.3   425×  over bound   (#191, |Δ| = 1.198e-11 at P[15][36])
 //! expm/log-expm zero-gen  EXACT-bound mismatch at P[9][9], P[10][10], P[16][16] (lossy √π round-trip)
-//! tkf91-joint-log t=0.35  96×   t=1.0 30×    (log γ cancellation; |Δ| = 4.9e-11 / 5.4e-12 at T[D][I])
 //! ```
-//! The green cells sit at 0.013–0.40 of their bounds — an order of magnitude of headroom, so the
-//! bound is not knife-edge — while the three declared items are 30–425× over it.  That separation is
-//! the whole claim, and [`the_bound_separates_good_implementations_from_the_declared_defects`] pins it.
+//! ★ **Was SIX declared cells across FOUR tracked items; now THREE across TWO** — the two
+//! `tkf91-joint-log` cells (96× / 30×, log γ cancellation) and `gamma-rates k=4 α=0.05` (1.686×, the
+//! absolute bisection stop) are GREEN as of the γ batch, #193 / #194 (commit `42468cda`), and their
+//! declarations are deleted.
+//!
+//! ⚠ **The seven γ fractions above moved on 2026-11-21 and NOT because the engine moved** — both of
+//! those bounds were RE-DERIVED, because #193/#194 retired the mechanisms the old derivations
+//! modelled (a condition number for a subtraction that no longer happens; an ABSOLUTE bracket the
+//! bisection no longer uses).  A bound change is a QUESTION change, so all 24 cells were re-minted.
+//! Both re-derivations TIGHTEN: `tkf-log-assembly` allows 7.70e-14 at `t = 0.35` where
+//! `tkf-gamma-cancellation` allowed 5.10e-13 (6.6×), and `gamma-bisection` dropped from 2.43e-13 to
+//! 1.41e-16 at `α = 0.05` (1720×, because the new stop condition is relative and `α` cancels out of
+//! the bracket term).  The ENGINE's measured errors are unchanged by the re-derivation — they are the
+//! post-#193/#194 values, e.g. `tkf91` `|Δ| = 1.78e-15` at `t = 0.35` against 4.91e-11 before.
+//!
+//! The green cells sit at 0.013–0.467 of their bounds while the closest declared item is 425× over
+//! it — a separation of **910×**.  That separation is the whole claim, and
+//! [`the_bound_separates_good_implementations_from_the_declared_defects`] pins it, reading the green
+//! side from a live verify for exactly the reason in the ⚠ above.  ⚠ The worst green cell is now
+//! `gamma-rates k=4 α=0.1` at 0.467, up from 0.401: a tighter bound buys a stronger instrument and
+//! less headroom, and that trade is reported rather than smoothed over.
 #![cfg(feature = "cli")]
 
 use evolmoves::cli::golden::{self, CellSpec, GoldenIndex, Verdict};
@@ -278,7 +300,11 @@ fn kernel_fixtures_contain_no_chosen_tolerance() {
         ("expm-backward-stable", &["n", "s_norm", "t"]),
         ("rate-matrix-construction", &["n"]),
         ("gamma-bisection", &["k", "alpha"]),
-        ("tkf-gamma-cancellation", &["kappa_gamma", "gamma"]),
+        // ⚠ `tkf-log-assembly` reads exactly ONE input, and that is deliberate: its predecessor
+        // `tkf-gamma-cancellation` was allowed BOTH `kappa_gamma` (which the formula read) and
+        // `gamma` (which it did not), so the allow-list was admitting an unread number — the very
+        // thing this test exists to refuse.  Keep it minimal; `gamma` now rides as a DIAGNOSTIC.
+        ("tkf-log-assembly", &["log_mag_max"]),
     ];
     let mut n_exact = 0;
     for spec in kernel_specs(&idx) {

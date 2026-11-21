@@ -208,11 +208,87 @@ describe('TKF92 Model Tests', () => {
             throw new Error(`log1mGamma = ${q.log1mGamma} exceeds the ${ulpBound} ULP bound at ${where}`);
           }
         }
-        // t → ∞ limits, checked WELL past the overflow onset.
+        // t → ∞ limits, checked WELL past the overflow onset.  ⚠ CORRECTED: this used
+        // to assert `far.logGamma === -Infinity`, which PINNED THE DEFECT — γ → 0 is a
+        // LIMIT, but at any FINITE t log γ is a finite number, and the only reason the
+        // pre-fix code returned −∞ here is that it formed the real-space product α·S and
+        // underflowed it.  Measured at λ=0.01, μ=0.011, t=1e12 the truth is
+        // log γ = −1.0000000024e9, which the fixed code now returns.  So the assertion
+        // becomes the STRONGER one: finite, hugely negative, and equal to the independent
+        // asymptote ln d − ln(d + λ(1−e^{−dt})) − d·t.  (Real-space γ = 0 still holds —
+        // exp(−1e9) underflows — so that line is unchanged.)
         const far = ComputeTKFProbs(p, 1e12, true);
         expect(far.gamma).toBe(0);
-        expect(far.logGamma).toBe(-Infinity);
+        expect(Number.isFinite(far.logGamma)).toBe(true);
+        expect(far.logGamma).toBeLessThan(-1e5);
+        const dFar = mu - lambda;
+        const asymFar = Math.log(dFar)
+          - Math.log(dFar + lambda * -Math.expm1(-dFar * 1e12)) - dFar * 1e12;
+        // Absolute bound = a few ULP of the largest summand in the assembly (logα = −μt).
+        const farBound = 8 * Number.EPSILON * Math.max(mu * 1e12, Math.abs(asymFar), 1);
+        if (!(Math.abs(far.logGamma - asymFar) <= farBound)) {
+          throw new Error(`logGamma at t=1e12, λ=${lambda} μ=${mu}: got ${far.logGamma}, `
+            + `asymptote ${asymFar} (|Δ| ${Math.abs(far.logGamma - asymFar)} > ${farBound})`);
+        }
       }
+    });
+
+    // ★ THE DOMAIN-EDGE GUARD, and the reason `logGamma <= 0` was not enough.
+    //
+    // `-Infinity <= 0` is TRUE, so the #196 gates — which assert exactly that — were
+    // blind BY CONSTRUCTION to the UNDERFLOW that the #196 repair itself introduced:
+    // it replaced the `+∞` with a bounded REAL-SPACE PRODUCT `α·S` and logged that,
+    // and the product underflows once e^{−dt} does, so past `dt > ~745` the code
+    // returned `logGamma = -Infinity` for a value log space represents perfectly well
+    // (measured λ=0.01, μ/λ=1.1, t=1e6: `α·S = 0` ⇒ `−∞` against a true
+    // log γ = −1002.397895).  A log-probability at a FINITE branch length is a FINITE
+    // number unless the probability is exactly zero, and γ = α·S/(D·(1−α)) is zero
+    // only at t = 0 — so over a spectrum of strictly positive t the assertion has to
+    // be `Number.isFinite`, not `<= 0`.
+    //
+    // The spectrum is laid out in units of 1/λ so it straddles BOTH failure points at
+    // once, for both rate ratios:
+    //   • the e^{λt} OVERFLOW onset at λt ≈ 709.78 (709 / 710 / 711 bracket it);
+    //   • the α·S UNDERFLOW point at d·t ≈ 745, i.e. λt ≈ 7450 at μ/λ = 1.1 and
+    //     λt ≈ 7.45e5 at μ/λ = 1.001 — hence those two landmarks in the list.
+    // All three regimes (representable S; overflowed S with representable α·S;
+    // overflowed S with underflowed α·S) are therefore visited.
+    it('logGamma is finite and negative straddling BOTH the overflow onset and the α·S underflow point', async () => {
+      const lambdaT = [500, 709, 709.78, 710, 711, 1000, 7449, 7450, 7451,
+                       1e4, 1e5, 7.45e5, 1e6, 1e7, 1e10];
+      let cells = 0;
+      for (const lambda of [1e-4, 0.01, 0.5]) {
+        for (const ratio of [1.1, 1.001]) {
+          const mu = lambda * ratio;
+          const d = mu - lambda;
+          const p: TKF92Params = { sub: rateMatrix, indel: { lambda, mu, r: 0.5 } };
+          for (const lt of lambdaT) {
+            const t = lt / lambda;
+            const q = ComputeTKFProbs(p, t, true);
+            const where = `λ=${lambda} μ/λ=${ratio} λt=${lt} dt=${d * t}`;
+            if (!Number.isFinite(q.logGamma)) {
+              throw new Error(`logGamma = ${q.logGamma} is not finite at ${where} — a `
+                + `log-probability at a finite branch length.  NB \`logGamma <= 0\` passes `
+                + `for -Infinity, which is exactly how the underflow survived #196.`);
+            }
+            if (!(q.logGamma <= 0)) throw new Error(`logGamma = ${q.logGamma} > 0 at ${where}`);
+            // INDEPENDENT reference where the asymptote is valid (d·t ≫ 1):
+            //   γ → (d/D)·e^{−dt},  D = d + λ(1−e^{−dt})
+            // — a closed form sharing no code with the φ / log-φ machinery.
+            if (d * t > 50) {
+              const asym = Math.log(d)
+                - Math.log(d + lambda * -Math.expm1(-d * t)) - d * t;
+              const bound = 8 * Number.EPSILON * Math.max(mu * t, Math.abs(asym), 1);
+              if (!(Math.abs(q.logGamma - asym) <= bound)) {
+                throw new Error(`logGamma = ${q.logGamma} vs asymptote ${asym} at ${where} `
+                  + `(|Δ| ${Math.abs(q.logGamma - asym)} > bound ${bound})`);
+              }
+            }
+            cells++;
+          }
+        }
+      }
+      expect(cells).toBe(3 * 2 * lambdaT.length);
     });
 
     // Past the overflow onset the correct γ is NOT the t→∞ limit — in the
@@ -238,6 +314,39 @@ describe('TKF92 Model Tests', () => {
         const relLog = Math.abs(q.logGamma - Math.log(want)) / Math.abs(Math.log(want));
         if (!(relLog < 1e-9)) {
           throw new Error(`logγ at λ=${lambda} μ=${mu} t=${t}: got ${q.logGamma}, mpmath ${Math.log(want)}`);
+        }
+      }
+    });
+
+    // The cells where real-space γ UNDERFLOWS to 0 but log γ is an ordinary number —
+    // i.e. exactly where the #196 bounded-product repair returned `-Infinity`.  Real γ
+    // cannot discriminate here (it is 0 both before and after the fix), so the
+    // assertion has to be on log γ, against a HIGH-PRECISION reference.
+    //
+    // References: mpmath at dps 60, printed to 22 significant digits; verified
+    // dps-STABLE (log S moves ≤ 1.3e-58 between dps 60 and dps 120) and cross-checked
+    // against the independent asymptote ln(d/D) − d·t (agreeing to ≤ 1e-117).
+    //
+    // Tolerance DERIVED, not fitted: the assembly is
+    // logα + log S − log denomMix − log(1−α) with logα = −μt the dominant summand, so
+    // its ABSOLUTE error is a few ULP of max(μt, |log S|).  Measured worst coefficient
+    // 0.76; the bound uses 8, i.e. ~10× headroom.
+    it('logGamma is accurate where real-space γ has underflowed to 0 (the #196 −∞ regime)', async () => {
+      // λ,  μ,       t,     log γ (mpmath dps 60),  pre-fix value
+      const cells: Array<[number, number, number, number, string]> = [
+        [0.01, 0.011,   1e6,   -1002.397895272799257934, '-Infinity'],
+        [1e-4, 0.00011, 1e8,   -1002.397895272799637084, '-Infinity'],
+        [1.0,  2.0,     1000,  -1000.693147180559945309, '-Infinity'],
+        [0.5,  0.55,    3000,   -152.3978952727985029634, 'finite (bounded-product arm)'],
+        [0.01, 0.01001, 1e5,      -7.450660860294897888369, 'finite (bounded-product arm)'],
+      ];
+      for (const [lambda, mu, t, want, prefix] of cells) {
+        const q = ComputeTKFProbs({ sub: rateMatrix, indel: { lambda, mu, r: 0.5 } }, t, true);
+        const bound = 8 * Number.EPSILON * Math.max(mu * t, Math.abs(want), 1);
+        if (!(Math.abs(q.logGamma - want) <= bound)) {
+          throw new Error(`logγ at λ=${lambda} μ=${mu} t=${t}: got ${q.logGamma}, `
+            + `mpmath ${want} (|Δ| ${Math.abs(q.logGamma - want)} > bound ${bound}); `
+            + `pre-fix this cell read ${prefix}`);
         }
       }
     });

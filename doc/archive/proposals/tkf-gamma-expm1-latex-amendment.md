@@ -1,6 +1,17 @@
 # LaTeX amendment PROPOSAL — `\secref{logspace}`'s TKF91 `γ` Taylor regime
 
-**Status: PROPOSED, awaiting approval. No LaTeX has been edited.** Per CLAUDE.md the main body is
+**APPROVED + APPLIED 2026-11-21** (Ian). `doc/tex/main.tex` `\subsubsection{Calculations in log
+space}` now carries the `\expmmx` form; the build is clean (`cd doc/tex && make` exits 0, zero
+undefined references / citations / multiply-defined labels). The LaTeX edit was still uncommitted
+when this file was archived, so it lands **in the following commit** rather than a hash quotable
+here. Moved to `doc/archive/proposals/` per the CLAUDE.md doc-hierarchy taxonomy.
+
+⚠ **The applied scope was LARGER than the passage quoted in §1 below** — see §4 for what actually
+changed and why the proposal's own downstream list was incomplete.
+
+---
+
+**Status (as proposed): PROPOSED, awaiting approval. No LaTeX has been edited.** Per CLAUDE.md the main body is
 amended only by written proposal + explicit approval, and this passage is in the main body (not under
 the phylodynamics / substitution / decoding standing exemptions).
 
@@ -133,24 +144,104 @@ at `+∞` for `λℓ > 709.78` until it was repaired; the spec text below descri
 notation (the house `\insrate`/`\delrate`/`\branchlen` macros rather than the `λ/μ/ℓ` shorthand used
 here) and verify the build completes with zero undefined references.
 
-## 4. Downstream updates required if approved
+## 4. Downstream updates — AS APPLIED (2026-11-21)
 
-* **`doc/tex/main.tex`** — the paragraph above. `\eps'` may become unused; check before removing its
-  `\newcommand`.
-* **No `\eqref` or `\secref` targets are removed**, so no cross-reference breaks. The Taylor display is
-  unnumbered.
-* **Code: already done** (`rust/src/kernels/tkf92.rs`, `rust/src/numerics/math.rs`, and the TS twins
-  `ts/tkf.ts` / `ts/mathutil.ts`); this proposal only brings the spec into line, so the normal
-  spec-first ordering is **inverted here**. That inversion is itself worth flagging: #193 was
-  approved and executed as a numerical-accuracy fix on measured evidence, and the LaTeX implication
-  surfaced only afterwards. If you would rather the spec had been amended first, that is a process
-  correction I should take for the next numerics fix of this shape.
-* **Tests:** `ts/__tests__/tkf-log-probs.test.ts` has a "Taylor boundary t = 1e-8" case that still
-  passes (both arms now use the same identity) but whose *name* now describes a boundary that no
-  longer exists — rename when the spec lands.
+### 4.0 ⚠ Two things this section got wrong or incomplete
+
+**(i) `\eps'` needed no macro removal — the check it asked for returns "no".** The proposal said
+"`\eps'` may become unused; check before removing its `\newcommand`." MEASURED: there was never an
+`\eps'` macro to remove. `\eps` is `\newcommand\eps{\varepsilon}` (`main.tex:165`), a
+general-purpose macro, and `\eps'` in the retired `\begin{cases}` conditions was simply `\eps`
+followed by a prime. `\eps` itself is still used at **18 sites** in `main.tex` — all of them the
+FSA / forward-backward *posterior threshold* (`\forwardbackwarddense`, `\pairposteriors`,
+`\initialalignmentpipeline`, and the `\eps = 10^{-2}` default), entirely unrelated to the retired
+`γ` threshold. So **no macro was removed**, and removing one would have broken the FSA appendix.
+
+**(ii) §1 quoted only the PROSE paragraph; the applied scope was larger.** The two displayed
+identities for `\log\gamma` and `\log(1-\gamma)` were **two-case `\begin{cases}` splits** gated on
+`(\delrate - \insrate)\ell \geq \eps'`, and the paragraph *introducing* `\eps` as "a small
+parameter chosen to bound the loss of significance" was a third threshold-carrying region. Replacing
+only the quoted prose would have left the spec self-contradicting: narrative text saying "no
+threshold is used" sitting directly above two displayed equations that select on one. Recording this
+as a **scope correction**, not smoothing it over: a proposal for a numerics passage must quote every
+region that mentions the retired mechanism, including displayed equations, not just the paragraph
+that *justifies* it.
+
+### 4.1 What actually changed in `doc/tex/main.tex`
+
+Four regions, all inside `\subsubsection{Calculations in log space}` (`\seclabel{logspace}`) except
+the macro:
+
+1. **New macro** `\newcommand\expmmx{\mbox{\tt expm1mx}}` at `main.tex:162`, immediately after the
+   existing `\expm`, with the comment `expm1mx(x) = e^x - 1 - x`.
+2. **The intro paragraph** of `\paragraph{TKF91 probabilities.}` — the "Let `\eps > 0` be a small
+   parameter…" sentence is replaced by the definitions of `\expmmx(x) = e^x - 1 - x` and
+   `e_1 = -\expm(-(\delrate - \insrate)\ell)`, plus two explicit claims: no identity subtracts two
+   nearly-equal quantities, and none selects on the magnitude of a rate or a branch length.
+3. **The two displayed identities** — both `\begin{cases}` splits collapse to single expressions
+   (`\log\gamma = \log\alpha + \log S - \log D - \log(1-\alpha)`;
+   `\log(1-\gamma) = \log\delrate + \log e_1 - \log D - \log(1-\alpha)`), `D` is restated as
+   `(\delrate - \insrate) + \insrate e_1`, a display for `S` is added, and the exact-zero boundary
+   values (`S = 0 \Rightarrow \log\gamma = -\infty`; `e_1 = 0 \Rightarrow \log(1-\gamma) = 0`) are
+   stated as exact tests rather than tolerances. The `\logonemexp(-\log\gamma)` line is gone (the
+   macro itself survives — the new prose still names it, to say why it is *not* used here).
+4. **The prose paragraph** → three paragraphs: the double-cancellation error model (§2a), the
+   symbolic-cancellation argument for the `\expmmx` form, and the representability caveat for
+   `\insrate\ell > 709.78` with the bounded rearrangement (§3's last block).
+
+### 4.2 Cross-references and build
+
+**No `\eqref` or `\secref` target was removed** (the Taylor display was unnumbered), so nothing
+broke. One reference was **added**: `\secref{warmstart-decoderchoice}` in the new error-model
+paragraph — target verified present at `main.tex:5857`. Build: `cd doc/tex && make` exits 0 with
+zero undefined references, zero undefined citations and zero multiply-defined labels.
+
+### 4.3 Code, tests, findings
+
+* **Code: was already done** (`rust/src/kernels/tkf92.rs`, `rust/src/numerics/math.rs`, and the TS
+  twins `ts/tkf.ts` / `ts/mathutil.ts`), shipped in `42468cda`; this proposal only brought the spec
+  into line, so the normal spec-first ordering was **inverted here**. That inversion is worth
+  flagging: #193 was approved and executed as a numerical-accuracy fix on measured evidence, and the
+  LaTeX implication surfaced only afterwards — a process correction to take for the next numerics
+  fix of this shape.
+* **Tests: renamed, not re-asserted.** `ts/__tests__/tkf-log-probs.test.ts`'s `t = 1e-8` case was
+  labelled `'tiny — Taylor boundary'`, naming a boundary that no longer exists. Renamed to
+  `'tiny — real-form precision floor'`, which is what the case now measures (at `t = 1e-8` the
+  tolerance is the *real-form's* loss of significance, and the `γ` assertions are skipped by the
+  pre-existing `\delrate t \geq 10^{-8}` guard). The assertions are byte-unchanged and the suite
+  still passes.
 * **Findings:** `doc/findings/tkf91-gamma-reformulation-2026-11-20.md` records the measurements this
-  proposal cites.
-* **`\cite`:** none needed; the `expm1` identity is elementary.
+  proposal cites, and now records this approval + the archived path.
+* **`\cite`:** none needed; the `expm1` identity is elementary. Unchanged.
+
+### 4.4 ⚠ Still open after this amendment — the WGSL tier contradicts the now-definitive spec
+
+The completeness sweep run alongside this archival found that **`webgpu/kernels/wgsl/triad_transfer_build.wgsl`
+still implements the entire retired scheme verbatim**: the `(\delrate - \insrate) t < 10^{-6}`
+threshold twice (real-space `γ` at `:86`, log-space at `:105`), the magic `(5\delrate + 2\insrate)/6`
+coefficient at `:87` and `:106`, the cancelling closed form at `:91`, and
+`log1mexp_f(-log_gamma)` at `:112` — exactly the line this amendment deleted. That directly
+contradicts the new intro paragraph's two claims. Measured by transcribing lines 43-116 into `numpy`
+`float32` (including the shader's own `expm1_f` / `log1p_f` / `log1mexp_f` series and its `f32` `ln 2`
+literal `0.6931472`) and comparing to mpmath at `dps = 60`, at the production rates
+(`\insrate = 0.01`, `\delrate = 0.011`): worst `|Δ \log\gamma| = 2.390 \times 10^{-2}` at
+`t = 1.001 \times 10^{-3}`, i.e. **~24× over that kernel's own declared `atol 1e-3`**
+(`triad_transfer_build.wgsl:13`), and `1.320 \times 10^{-2}` at `t = 10^{-3}` exactly. The
+discontinuity is directly visible: across the threshold the kernel's `\log\gamma` **jumps
+`2.590 \times 10^{-2}` while the truth moves `2.000 \times 10^{-3}`** — an order of magnitude more
+motion than the function actually has. The two `t` values bracketing the cliff are `9.99 \times 10^{-4}`
+(Taylor arm, `|Δ| = 2.4 \times 10^{-8}`, i.e. *fine*) and `1.001 \times 10^{-3}` (closed-form arm,
+`|Δ| = 2.4 \times 10^{-2}`), reproducing #193's finding that **the closed-form side is the bad one**.
+⚠ These are transcribed-`f32` figures, not a GPU execution, so the GPU's own `exp`/`log` may shift the
+last digits; the `10^{-2}`-vs-`atol 10^{-3}` conclusion is far larger than that uncertainty. (A
+phase-1 pass of the same transcription reported `1.061 \times 10^{-2}` as the worst; my grid includes
+`t = 1.001 \times 10^{-3}` and finds the peak there instead — the discrepancy is grid choice, not
+method, and both land in the same `10^{-2}` class.) Mitigating: the dispatcher is
+imported only by its own parity harness and `scripts/test-gpu.sh`, nothing in the production path, and
+the `clamp(...,0,1)` at `:91` means that tier cannot reproduce #196's `\log\gamma = +\infty`. Two
+**prescriptive** copies also survive and would propagate the retired scheme to the next tier:
+`doc/plans/jax-port.md` and `doc/plans/rust-port-mixfrag-port-spec.md`. These are tracked outside this
+proposal; the spec is the authority and the WGSL kernel is the lagging tier.
 
 ## 5. What is NOT proposed
 

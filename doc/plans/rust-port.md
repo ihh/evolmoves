@@ -411,7 +411,7 @@ remains the default there.
 
 | TS commit | Bug | Rust regression |
 |---|---|---|
-| `3113111` | TKF92 γ cancellation at small `(μ−λ)t` (two-term Taylor below 1e-6) | `tkf92.rs` probs |
+| `3113111` | TKF92 γ cancellation at small `(μ−λ)t`.  ⚠ The June fix (a two-term Taylor below `(μ−λ)t = 1e-6`) is itself RETIRED as of 2026-11-20 (#193/#196): it was accurate only to `O(t²)`, so it moved the answer across its own threshold.  The binding requirement is now the branch-free `expm1` identity of `\secref{logspace}` — see `doc/plans/jax-port.md` §15 for the statement a new tier must implement, and do NOT port the Taylor form. | `tkf92.rs` `compute_tkf_indel_logs` + the `tkf91-joint-log` oracle cell |
 | `bfd13cf` | Real-space transition underflow at extreme branch lengths | every transition matrix built in log space |
 | `c25f524` | Banded-envelope connectivity | `envelope.rs` |
 | `16a5a59` | `ComposeTriadPath` ambiguity → NaN logHR | NaN returns `Err`, never `f64::NAN` |

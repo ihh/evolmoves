@@ -66,8 +66,8 @@
  * mismatch), i.e. NO accept flipped.  Worst |Δ logHR| 4.62e-14 (iter 5, pruneGraft).  Two of the
  * six are logHRs at the ULP floor of a Gibbs move (−1.44e-15 → −9.99e-16), whose large RELATIVE
  * change carries no information — the absolute figure is the meaningful one.  The companion
- * overflow repair (`tkfGammaAlphaS`) is NOT involved here: it only engages for λt > ~709.78 and
- * this fixture's longest branch is 2.01.  Pins the cancellation-free γ.
+ * overflow repair (the log-space `tkfLogGammaS` arm) is NOT involved here: it only engages for
+ * λt > ~709.78 and this fixture's longest branch is 2.01.  Pins the cancellation-free γ.
  *
  * Underscore-omitted from the filename per CLAUDE.md convention: this is
  * a *fast* suite regression, not a stat test — it must run every commit.

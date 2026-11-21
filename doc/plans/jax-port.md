@@ -135,8 +135,9 @@ jax/
     __init__.py
     types.py            Newtypes + jaxtyping aliases (§6, §7)
     bins.py             LengthBin enum + ceil_to_bin + mask helpers (§8)
-    pairhmm.py          ComputeTKFProbs (α, β, γ with two-term-Taylor switch
-                         at small (μ-λ)·t); buildTKF91JointMatrixLog;
+    pairhmm.py          ComputeTKFProbs (α, β, γ; γ via the branch-free
+                         expm1 identity of §15 — NOT a Taylor switch);
+                         buildTKF91JointMatrixLog;
                          buildTKF91CondMatrixLog; TKF92JointPairHMM
                          (boundary-preserving r-correction); 13-state
                          TriadHMM (built via TKF91 × TKF91 product)
@@ -640,28 +641,83 @@ weights into a categorical sampler.
 
 ### Special-case: γ catastrophic cancellation at small `(μ-λ)·t`
 
-`ComputeTKFProbs` must reproduce the recently-fixed (commit
-`3113111`, 2026-06-03) two-term Taylor switch for γ:
+⛔ **The two-term Taylor switch this section used to prescribe is RETIRED
+(2026-11-20, tasks #193/#196).  Do not implement it.**  Earlier revisions gave
+the recipe verbatim — `gamma_taylor_threshold = 1e-6`,
+`correction = (5*mu + 2*lambda)*t/6`, `log_1m_gamma = log1mexp(-log_gamma)` —
+and instructed this tier to reproduce it "with the same threshold and the same
+Taylor coefficients".  That instruction is how a retired scheme propagated into
+a third tier (`webgpu/kernels/wgsl/triad_transfer_build.wgsl` carried a copy
+until it was ported on 2026-11-21).  The code block is gone; the fragments are
+named above only so a reader can RECOGNISE a surviving copy in some other tier,
+not as something to transcribe.
 
-```python
-gamma_taylor_threshold = 1e-6
-if (mu - lambda_) * t < gamma_taylor_threshold:
-    # Two-term Taylor: γ = (λt/2) · (1 - (5μ + 2λ)t/6).
-    correction = (5 * mu + 2 * lambda_) * t / 6
-    log_gamma = jnp.log(lambda_) + jnp.log(t) - jnp.log(2.0) + jnp.log1p(-correction)
-    log_1m_gamma = log1mexp(-log_gamma)  # log(1 - γ) via expm1
-else:
-    # Closed form: γ = 1 - μβ/(λ(1-α)).  Catastrophic cancellation
-    # at small (μ-λ)·t; safe outside the threshold band.
-    ...
+**The authority is `doc/tex/main.tex` §"Calculations in log space"
+(`\secref{logspace}`) — read it, not this file, and not another tier's source.**
+In outline, with `d = μ−λ`, `α = e^{−μt}`, `e1 = −expm1(−dt)`,
+`D = d + λ·e1` and `φ(x) = eˣ − 1 − x`:
+
+```
+S          = d·φ(λt) + λ·φ(−dt)                 # two NON-NEGATIVE terms
+log γ      = log α + log S − log D − log(1−α)
+log(1−γ)   = log μ + log e1 − log D − log(1−α)
 ```
 
-The TS regression test for this is
-`ts/__tests__/_diag_triad_logT_underflow.test.ts` (a `_diag_`-prefix
-diagnostic test).  Mirror it in JAX as `test_compute_tkf_probs.py`
-with the same threshold and the same Taylor coefficients.  Per the
-project's bug-propagation policy, this regression test exists in
-every implementation tier.
+There is **no branch on `(μ−λ)t` and no fitted constant.**  The two `O(t)`
+terms `dλt` and `−λdt` cancel *symbolically* inside `S`, so nothing cancels in
+floating point; the retired form instead evaluated `1 − μβ/(λ(1−α))`, a
+difference of two nearly-equal numbers, and the threshold existed only to hide
+that — at the cost of switching to an expression accurate just to `O(t²)`, i.e.
+moving the ANSWER discontinuously across the threshold.  `log(1−γ)` needs no
+`φ` at all and must NOT be recovered as `log1mexp(−log γ)`, which would inherit
+γ's error.
+
+Boundary values are exact-zero tests on computed quantities, not epsilon
+guards: `S == 0 ⟹ log γ = −∞` (this subsumes the old explicit `t == 0` case),
+and `e1 == 0 ⟹ log(1−γ) = 0`.
+
+Two implementation obligations a new tier must decide **explicitly**, because
+both bite at the format's own limits rather than at the model's:
+
+* `φ` needs its own cancellation-free implementation (`expm1(x) − x` would
+  re-introduce the cancellation, since `expm1(x) → x`).  See
+  `ts/mathutil.ts expm1MinusX` / `rust/src/numerics/math.rs exp_m1_minus_x`:
+  the Maclaurin series `Σ_{n≥2} xⁿ/n!` for `|x| < 1`, the direct difference
+  otherwise.  These are two representations of one analytic function and agree
+  throughout the overlap — unlike a Taylor cliff.
+* `S` contains `e^{λt}` and therefore **overflows** (f64 at `λt > 709.78`, f32
+  at `88.72`), and `log(+∞) = +∞` yields a log-probability ABOVE ZERO with the
+  true limit's sign inverted — silent, and invisible to any differential gate
+  that compares two tiers sharing the expression (that was #196).
+  ⛔ **Do NOT fix it with the bounded real-space identity**
+  `α·S = d·(e^{−dt} − α(1+λt)) + λ·α·φ(−dt)`.  That was the first repair and it
+  is RETIRED: it forms the PRODUCT `α·S`, which UNDERFLOWS, so past the onset it
+  returns `log γ = −∞` for a value log space represents perfectly well (measured
+  at `λ = 0.01`, `μ/λ = 1.1`, `t = 1e6`: `α·S = 0` against a true
+  `log γ = −1002.397895`).  #196's `+∞` was simply traded for a `−∞`.
+  The f64 tiers instead never form the product: where `S` is not finite they
+  evaluate `log S` directly as
+  `logsumexp(log d + log φ(λt), log λ + log φ(−dt))` with
+  `log φ(x) = x + log1p(−(1+x)e^{−x})` for `x ≥ 1`, and assemble
+  `log γ = log α + log S − log D − log(1−α)`; `log α = −μt` is exact at every
+  `t`, so the result is finite wherever `log γ` is.  The f32 WGSL tier keeps the
+  same separated form but takes `log S = log d + λt` asymptotically past its
+  boundary (f32 cannot use the bounded product at all — `α·S` is *subnormal*
+  there), and selects on the INPUTS rather than on `is_finite`, because WGSL
+  leaves an overflowed f32 indeterminate.  Pick per format and write down which,
+  with the error argument.  ⚠ The authority is `\secref{logspace}`, which
+  explicitly warns against any expression that first forms `α·S`.
+
+Regression tests: `ts/__tests__/tkf-log-probs.test.ts` and
+`ts/__tests__/_diag_triad_logT_underflow.test.ts` (TS),
+`rust/src/kernels/tkf92.rs` unit tests + the `tkf91-joint-log` cell of the
+high-precision kernel oracle (`rust/tests/golden_kernel.rs`, which has an
+mpmath reference independent of every tier), and the `near-equal κ→1` /
+`long branch λt≫ln(f32 max)` cells of
+`ts/webgpu/scripts/run-triad-transfer-parity.ts` (WGSL).  Per the project's
+bug-propagation policy a tier-local test exists in every tier — but note that
+the differential ones cannot see a defect the tiers SHARE, which is why the
+mpmath cell is the one that caught this class.
 
 ## 16. Runtime checking strategy
 

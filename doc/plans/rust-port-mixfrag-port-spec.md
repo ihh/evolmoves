@@ -43,8 +43,12 @@ ComputeTKFProbs(params,t,transitionsOnly=true) [tkf.ts:708]: uses λ,μ (r inert
   t<-1e-9 throw else clamp0. logAlpha=-μt; log1mAlpha=(μt==0)?-inf:log1mexp(μt). muSafe=max(μ,1e-300); kappa=λ/muSafe.
   muMinusLam=μ-λ. If <=0: logBeta=0,log1mBeta=-inf,logGamma=-inf,log1mGamma=0.
   Else: E1=-expm1(-muMinusLam·t); denomMix=muMinusLam+λ·E1; logBeta=log(λ)+logE1−logDenomMix; log1mBeta=log(muMinusLam)−logDenomMix.
-   γ Taylor if muMinusLam·t<1e-6: correction=(5μ+2λ)t/6; logGamma=(t==0)?-inf:log(λ)+log(t)−Math.LN2(0.6931471805599453)+log1p(-correction);
-     log1mGamma=logGamma==-inf?0:log1mexp(-logGamma). Else logGamma=gamma==0?-inf:log(gamma); log1mGamma=log1p(-gamma) [real gamma from closed forms lines 771-790].
+   ⛔ γ: the Taylor-below-1e-6 recipe this line used to give is RETIRED (2026-11-20, #193/#196) — NOT a port target.  Current, branch-free, no fitted constant
+     (authority: `\secref{logspace}`; code: ts/tkf.ts computeTKFProbs == rust/src/kernels/tkf92.rs compute_tkf_indel_logs):
+     S=tkfGammaS(λ,d,t)=d·φ(λt)+λ·φ(−dt) with φ=expm1MinusX (series Σ_{n≥2}xⁿ/n! for |x|<1, else expm1(x)−x);
+     logGamma = S==0 ? -inf : isFinite(S) ? logAlpha+log(S)−logDenomMix−log1mAlpha : log(tkfGammaAlphaS(...))−logDenomMix−log1mAlpha
+       [tkfGammaAlphaS = d·(e^{−dt} − α(1+λt)) + λ·α·φ(−dt), the bounded form for λt>709.78 where S overflows and log(+inf) would give a POSITIVE log-prob];
+     log1mGamma = logE1==-inf ? 0 : log(μ)+logE1−logDenomMix−log1mAlpha  (NOT log1mexp(−logGamma), which inherits γ's error).
 
 ## 3. logMixFragPairGapProb(matLog, pairwise, lenX, lenY) → per-branch gap score
 n=len; F=(n-2)/3. twoF=2F. localToMat[s]= s<F? I0+s : D0+(s-F).
@@ -98,7 +102,7 @@ Rust IndelOverride::log_indel returns untempered Σ; engine applies 1/T_indel ou
 - marginal → machine-precision = tkf92RootLengthLogProb (op structure differs).
 Port bit-identity is vs THIS TS path, not TKF92.
 
-## 8. LANDMINES: logSumExp≠logAddExp (different sites); ComputeTKFProbs removable singularities (μ<=λ branch, γ Taylor @<1e-6 w/ Math.LN2,
+## 8. LANDMINES: logSumExp≠logAddExp (different sites); ComputeTKFProbs removable singularities (μ<=λ branch, γ's S==0/E1==0 exact-zero tests + the S-overflow arm (NOT the retired Taylor@1e-6),
  t<0, muSafe, log1mexp); log1p/expm1 (never log(1-x)); W(0,0)=all-NINF; ===NINF guards change which adds happen; left-assoc sums;
  canonical order; cache is score-preserving (Rust need not replicate — from-scratch is bit-identical); ComputeTKFProbs transitionsOnly=true.
 

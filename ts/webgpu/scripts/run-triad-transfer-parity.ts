@@ -9,7 +9,7 @@
  */
 import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { tryGetHost, storageBuffer, emptyStorageBuffer, uniformBuffer, readBufferF32, loadShader } from '../host';
-import { triadTransferScanWebGPU } from '../dispatchers/triad';
+import { triadTransferScanWebGPU, packTriadBuildParams } from '../dispatchers/triad';
 import { TriadHMM, TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
@@ -95,7 +95,7 @@ async function runCase(
 
     const ellBuf = storageBuffer(host, 'ell', ell);
     const outBuf = emptyStorageBuffer(host, 'out-mats', NPOS * 169 * 4);
-    const paramsBuf = uniformBuffer(host, 'build-params', new Float32Array([lambda, mu, r, tempIndel]));
+    const paramsBuf = uniformBuffer(host, 'build-params', packTriadBuildParams(lambda, mu, r, tempIndel));
 
     const module = host.device.createShaderModule({ label: 'triad-transfer', code: loadShader('triad_transfer_build.wgsl') });
     const pipeline = host.device.createComputePipeline({
@@ -117,12 +117,24 @@ async function runCase(
 
     const params = makeParams(lambda, mu, r, tempIndel);
     let maxAbs = 0, nMismatch = 0, firstMsg = '';
+    // STRUCTURAL check, independent of the atol: every entry is a log-probability,
+    // so none may exceed 0.  This is the #196 signature (`log γ = +∞` from
+    // `log(S)` with S overflowed) and it is NOT caught by an abs-tolerance on
+    // probabilistically-appreciable entries — the corrupted entry is one whose
+    // true value sits far below the −15 skip floor.  Asserted on BOTH tiers so
+    // it cannot pass vacuously (if the f64 reference ever violates it, that is
+    // reported too rather than silently defining the bar).
+    let maxCpuEntry = -Infinity, maxGpuEntry = -Infinity;
     for (let p = 0; p < NPOS; p++) {
         const cpu = new TriadHMM(params, positions[p][0], positions[p][1]).tLog; // 13×13
         for (let i = 0; i < 13; i++) {
             for (let j = 0; j < 13; j++) {
                 const c = cpu[i][j];
                 const g = gpuFloat(gpu[p * 169 + i * 13 + j]);
+                if (Number.isFinite(c) && c > maxCpuEntry) maxCpuEntry = c;
+                if (Number.isFinite(g) && g > maxGpuEntry) maxGpuEntry = g;
+                if (Number.isNaN(g)) { nMismatch++; if (!firstMsg) firstMsg = `NaN p${p}(${i},${j}) cpu=${c}`; continue; }
+                if (g > 1e-3) { nMismatch++; if (!firstMsg) firstMsg = `log-prob above zero p${p}(${i},${j}) gpu=${g.toExponential(3)} cpu=${c}`; continue; }
                 const cFin = Number.isFinite(c), gFin = Number.isFinite(g);
                 if (cFin !== gFin) { nMismatch++; if (!firstMsg) firstMsg = `finiteness p${p}(${i},${j}) cpu=${c} gpu=${g}`; continue; }
                 if (cFin && gFin) {
@@ -139,8 +151,9 @@ async function runCase(
             }
         }
     }
-    if (nMismatch === 0) { console.log(`  ${label}: OK (maxAbs=${maxAbs.toExponential(2)})`); return true; }
-    console.log(`  ${label}: MISMATCH (${nMismatch} entries, maxAbs=${maxAbs.toExponential(2)}) ${firstMsg}`);
+    const tops = `maxEntry cpu=${maxCpuEntry.toExponential(2)} gpu=${maxGpuEntry.toExponential(2)}`;
+    if (nMismatch === 0) { console.log(`  ${label}: OK (maxAbs=${maxAbs.toExponential(2)}, ${tops})`); return true; }
+    console.log(`  ${label}: MISMATCH (${nMismatch} entries, maxAbs=${maxAbs.toExponential(2)}, ${tops}) ${firstMsg}`);
     return false;
 }
 
@@ -154,6 +167,36 @@ async function main() {
     ok = (await runCase(host, 'r=0      λ=0.1 μ=0.105 r=0', 0.1, 0.105, 0.0, 1.0, positions)) && ok;
     ok = (await runCase(host, 'high-r   λ=0.2 μ=0.25 r=0.8', 0.2, 0.25, 0.8, 1.0, positions)) && ok;
     ok = (await runCase(host, 'tempered T_ind=1.5', 0.1, 0.12, 0.4, 1.5, positions)) && ok;
+    // --- DOMAIN-EDGE cells for the γ identity (added with the #193/#196 port) ---
+    // Every case above sits at (μ−λ)t ≥ 2.5e-4 and λt ≤ 0.4, i.e. in the ORDINARY
+    // interior, so none of them exercises either edge of the γ computation.  The
+    // two below do, and each FAILS against the pre-port kernel (measured):
+    //
+    //  * near-equal rates (κ = λ/μ → 1, reachable by the indel κ slide) with λt
+    //    APPRECIABLE.  This is the region the retired `(μ−λ)t < 1e-6` Taylor
+    //    branch covered, and where its O(t²) two-term series moved the ANSWER:
+    //    pre-port it is off by 5.0e-2 in log γ at ~50× the 1e-3 tolerance, while
+    //    γ ≈ 0.08 is a thoroughly appreciable transition probability.
+    //  * long branch, λt past f32's own exp range (e^x overflows at x > 88.72,
+    //    8× earlier than f64's 709.78).  Pre-port the closed form
+    //    `1 − μβ/(λ(1−α))` cancels to EXACTLY 0 here (1 − 1.0), so log γ collapses
+    //    to the −∞ sentinel where the truth is −25.8 — a finiteness mismatch.
+    ok = (await runCase(host, 'near-equal κ→1 λ=0.2 μ=0.2000002', 0.2, 0.2000002, 0.4, 1.0,
+        [[1.0, 0.5], [0.5, 1.0], [2.0, 0.2], [0.2, 2.0]])) && ok;
+    ok = (await runCase(host, 'long branch λt≫ln(f32 max) λ=1 μ=1.2', 1.0, 1.2, 0.4, 1.0,
+        [[120.0, 0.5], [200.0, 1.0], [0.5, 120.0]])) && ok;
+    //  * the PRODUCTION indel defaults (λ=0.01, μ=0.011) at short branch lengths
+    //    STRADDLING (μ−λ)t = 1e-6, i.e. t ≈ 1e-3.  Taken from the independent
+    //    mpmath measurement in
+    //    doc/findings/tkf91-gamma-reformulation-2026-11-20.md, which transcribed
+    //    this kernel's pre-port f32 arithmetic and found worst
+    //    |Δ log γ| = 2.390e-02 at t = 1.001e-3 — 24× this kernel's atol — while
+    //    t = 9.99e-4 (one ulp-ish to the other side, on the retired Taylor arm)
+    //    was fine at 2.4e-08.  So the discriminating point is the CLOSED-FORM
+    //    side of the retired threshold, and it is reachable at the shipped
+    //    default rates, not only at the κ → 1 extreme above.
+    ok = (await runCase(host, 'production λ=0.01 μ=0.011 across (μ−λ)t=1e-6', 0.01, 0.011, 0.4, 1.0,
+        [[1.001e-3, 1.001e-3], [9.99e-4, 9.99e-4], [1.0e-3, 2.0e-3], [1.0e-2, 1.0e-3]])) && ok;
     // Full GPU chain (transfer-build → prefix-scan) vs CPU log-semiring composition.
     ok = (await runChainCase(host, 'chain basic', 0.1, 0.12, 0.4, 1.0, positions)) && ok;
     ok = (await runChainCase(host, 'chain high-r', 0.2, 0.25, 0.8, 1.0, positions)) && ok;

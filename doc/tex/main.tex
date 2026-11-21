@@ -159,6 +159,7 @@
 \newcommand\eliminatestates{{\tt EliminateStates}}
 % Numerical primitives used by §"Calculations in log space".
 \newcommand\expm{\mbox{\tt expm1}}        % expm1(x) = e^x - 1
+\newcommand\expmmx{\mbox{\tt expm1mx}}    % expm1mx(x) = e^x - 1 - x
 \newcommand\logonemexp{\mbox{\tt log1mexp}} % log1mexp(x) = log(1 - exp(-x)) for x > 0
 \newcommand\logsumexpop{\mbox{\tt logsumexp}}
 \newcommand\eps{\varepsilon}
@@ -2336,60 +2337,110 @@ be computed directly from log-space identities.
 
 \paragraph{TKF91 probabilities.}
 The base probabilities $\alpha, \beta, \gamma$ of
-\secref{tkftransitions} have the following log-space identities,
-valid for all $\ell \geq 0$.  Let $\eps > 0$ be a small parameter
-chosen to bound the loss of significance in the closed-form
-expressions for $\gamma$ and $1{-}\gamma$ at small $\delrate \ell$
-(see below for choice).
+\secref{tkftransitions} have the following log-space identities, valid
+for all $\ell \geq 0$ on the domain $0 < \insrate < \delrate$ in which
+the equilibrium length distribution of \secref{tkfeqmlen} exists.
+Write
+\[
+  \expm(x) = e^x - 1, \qquad
+  \expmmx(x) = e^x - 1 - x, \qquad
+  e_1 = -\expm(-(\delrate - \insrate)\ell).
+\]
+$\expm$ and $\logonemexp$ are standard library primitives.  $\expmmx$
+is not: it must be evaluated \emph{without} first forming $e^x - 1$,
+because $\expm(x) \to x$ as $x \to 0$, so the difference
+$\expm(x) - x$ loses the entire result.  Summing the Maclaurin series
+$\sum_{n \geq 2} x^n / n!$ for $|x| < 1$ and taking the difference
+directly for $|x| \geq 1$ satisfies this; the two representations
+agree to within a few units in the last place throughout their
+overlap, so the changeover alters no value.  Given that, none of the
+identities below subtracts two nearly-equal quantities, and none
+selects between expressions on an accuracy threshold.
 
 \begin{eqnarray*}
   \log \alpha       & = & -\delrate \ell \\
   \log (1 - \alpha) & = & \log\bigl(-\expm\bigl(-\delrate \ell\bigr)\bigr)
                           \;\;=\;\; \logonemexp(\delrate \ell) \\
-  \log \beta        & = & \log \insrate \;+\; \log\bigl(-\expm\bigl(-(\delrate - \insrate) \ell\bigr)\bigr)
-                          \;-\; \log D \\
+  \log \beta        & = & \log \insrate \;+\; \log e_1 \;-\; \log D \\
   \log (1 - \beta)  & = & \log(\delrate - \insrate) \;-\; \log D \\
-  \log \gamma       & = & \begin{cases}
-                          \log\bigl( 1 - \delrate \beta / (\insrate (1 - \alpha)) \bigr) & (\delrate - \insrate) \ell \geq \eps' \\
-                          \log \insrate + \log \ell - \log 2 \;+\; \log\bigl(1 - (5\delrate + 2\insrate)\ell/6\bigr) & (\delrate - \insrate) \ell < \eps'
-                          \end{cases} \\
-  \log (1 - \gamma) & = & \begin{cases}
-                          \log\bigl( \delrate \beta / (\insrate (1 - \alpha)) \bigr) & (\delrate - \insrate) \ell \geq \eps' \\
-                          \logonemexp(-\log \gamma) & (\delrate - \insrate) \ell < \eps'
-                          \end{cases}
+  \log \gamma       & = & \log \alpha \;+\; \log S \;-\; \log D \;-\; \log (1 - \alpha) \\
+  \log (1 - \gamma) & = & \log \delrate \;+\; \log e_1 \;-\; \log D \;-\; \log (1 - \alpha)
 \end{eqnarray*}
-where $D = (\delrate - \insrate) + \insrate \cdot (-\expm(-(\delrate - \insrate) \ell))$
-is the denominator of the closed-form $\beta$.
-
-The Taylor regime is necessary because the closed form
-$\gamma = 1 - \delrate \beta / (\insrate (1-\alpha))$ suffers
-catastrophic cancellation when both $\beta$ and $1{-}\alpha$ are small.
-The numerator of $\gamma$ in the closed form,
-$\insrate(1{-}\alpha) - \delrate\beta$, is genuinely $O(\ell^2)$ while
-both terms separately are $O(\ell)$.  The relative error of the
-subtraction in IEEE-754 double precision is
-$\sim u / ((\delrate - \insrate) \ell)$, where $u \approx 10^{-16}$ is
-the unit roundoff.  At $(\delrate - \insrate)\ell \approx \sqrt{u}$ the
-closed form loses half its significant digits, and at
-$(\delrate - \insrate)\ell \lesssim 10^{-9}$ it rounds to exactly zero.
-The two-term Taylor expansion
+where $D = (\delrate - \insrate) + \insrate e_1$ is the denominator of
+the closed-form $\beta$, and
 \[
-  \gamma \;=\; \frac{\insrate \ell}{2}
-              - \frac{\insrate(5\delrate + 2\insrate)\ell^2}{12}
-              + O(\ell^3)
+  S \;=\; (\delrate - \insrate)\,\expmmx(\insrate \ell)
+       \;+\; \insrate\,\expmmx(-(\delrate - \insrate) \ell).
 \]
-has relative error $O((\delrate + \insrate)^2 \ell^2)$.  We use the
-closed form only above the threshold $\eps' \approx 10^{-6}$, chosen so
-that the closed-form relative error
-$u / ((\delrate - \insrate) \ell) \leq u / \eps' = 10^{-10}$ is well
-below double-precision noise, and use the two-term Taylor below.  At
-the crossover the Taylor's error
-$\sim (\delrate + \insrate)^2 (\eps' / (\delrate - \insrate))^2$ is
-also comfortably below noise for typical parameters
-(e.g.\ $\delrate, \insrate \sim 0.01$--$1.0$).  Note: the threshold
-gates on $(\delrate - \insrate) \ell$, not on $\delrate \ell$, because
-the cancellation depth scales with the gap between rates, not with
-either rate alone.
+At the boundaries, $S = 0$ gives $\log \gamma = -\infty$ and $e_1 = 0$
+gives $\log (1 - \gamma) = 0$.  These are exact-zero tests on the
+computed quantities, not tolerances.
+
+The $\gamma$ identity is written this way because the closed form
+$\gamma = 1 - \delrate \beta / (\insrate (1-\alpha))$ cannot be
+evaluated directly.  Its numerator
+$\insrate(1{-}\alpha) - \delrate\beta$ is genuinely $O(\ell^2)$ while
+both terms separately are $O(\ell)$, and a second cancellation is
+hidden inside $\beta$, whose numerator
+$\insrate(e^{-\insrate \ell} - e^{-\delrate \ell})$ is itself a
+difference of nearly equal quantities.  The two compound: the relative
+error of the direct evaluation in IEEE-754 double precision is
+$\sim 2u / (\insrate \ell)^2$, where $u \approx 2.2 \times 10^{-16}$
+is the machine epsilon.  The governing scale is $\insrate \ell$: the
+error grows without bound as $\insrate \ell \to 0$, is invariant under
+a common rescaling of $\insrate$, $\delrate$ and $1/\ell$ that holds
+$\insrate \ell$ and $\delrate / \insrate$ fixed, and falls off only
+for $\delrate \gg \insrate$, where the inner cancellation is shallow.
+At the rates this kernel uses by default
+($\insrate = 0.01$, $\delrate = 1.1 \insrate$) the direct evaluation
+has already lost five significant digits at $\insrate \ell = 10^{-5}$,
+i.e.\ at $\ell = 10^{-3}$, which is the warm-start branch-length floor
+of \secref{warmstart-decoderchoice}.
+
+Substituting $\beta = \insrate e_1 / D$ and
+$\delrate = (\delrate - \insrate) + \insrate$ collapses that numerator
+over the exponentials to $\gamma = \alpha S' / (D (1 - \alpha))$ with
+\[
+  S' \;=\; (\delrate - \insrate)\,\expm(\insrate \ell)
+        \;+\; \insrate\,\expm(-(\delrate - \insrate) \ell).
+\]
+The two $O(\ell)$ contributions of $S'$, namely
+$(\delrate - \insrate)\insrate\ell$ from the first term and
+$-\insrate(\delrate - \insrate)\ell$ from the second, cancel
+\emph{symbolically}, so replacing each $\expm$ by $\expmmx$ subtracts
+exactly the two terms that annihilate and leaves $S' = S$ with no
+floating-point cancellation at all: since $\expmmx(x) \geq 0$ for
+every real $x$, $S$ is a sum of two non-negative terms.
+$\log(1 - \gamma)$ needs no $\expmmx$, because every factor of
+$\delrate e_1 / (D (1 - \alpha))$ is separately well conditioned; it
+is therefore four exact logarithms rather than $\logonemexp$ applied
+to a $\gamma$ that has already lost precision.  The relative error of
+both identities is $O(u)$ uniformly in $\insrate \ell$.
+
+$S$ contains $e^{\insrate \ell}$, which exceeds the double-precision
+range once $\insrate \ell$ approaches $710$ --- a chain that samples
+branch lengths under no length prior does reach this.  Where $S$ is
+not a finite double, $\log S$ is therefore evaluated directly, without
+forming $S$:
+\[
+  \log S \;=\; \logsumexpop\bigl(
+      \log(\delrate - \insrate) + \log \expmmx(\insrate \ell),\;
+      \log \insrate + \log \expmmx(-(\delrate - \insrate) \ell)
+    \bigr),
+\]
+in which the first summand is evaluated as
+$\log \expmmx(x) = x + \log\bigl(1 - (1 + x)e^{-x}\bigr)$, exact for
+the $x \gg 1$ that reaching this branch implies, and the second needs
+no special treatment because its argument is negative.  Note that
+$\log \gamma$ is assembled from $\log \alpha
+= -\delrate \ell$, which is exact at every $\ell$, so this form is
+finite wherever $\log \gamma$ itself is representable --- unlike any
+expression that first forms the product $\alpha S$, which underflows
+to zero once $(\delrate - \insrate)\ell$ exceeds about $745$ and would
+report $\log \gamma = -\infty$ for a value that log space represents
+perfectly well.  The selection is on \emph{representability} --- whether
+$S$ evaluated to a finite double --- not on an accuracy threshold, and
+both branches are exact on their own side.
 
 \paragraph{Joint pair HMM transition matrix.}
 The TKF92 joint pair HMM transition matrix $\jointpairmatrix$

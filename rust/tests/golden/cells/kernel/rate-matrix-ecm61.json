@@ -15186,15 +15186,15 @@
   },
   "derivation": {
     "generator": "scripts/golden/reference/kernel_oracles.py",
-    "generator_sha256": "857df2af7e5892e714ce2e416622a0b2a023712dfc5f8af5695e52461ba46a4a",
+    "generator_sha256": "66962890fe4f8e1227d831a9578500225a005474aa038603709e1465fb701e0f",
     "tool": "mpmath 1.3.0, python 3.8.10",
     "bound_argument": "PER ENTRY, absolute: bound = (n+2)*eps*|truth| + n*eps*scale, where `scale` is the largest |Q_ij| in the matrix.  The off-diagonals come from one JSON read and (at most) one division by `rate = -sum_i pi_i Q_ii`, an n-term sum: (n+1) roundings relative, plus one for the division, so (n+2)*eps RELATIVE on each off-diagonal.  The diagonal is an n-term sum of those, whose ABSOLUTE error is n*eps*scale — which is why the bound carries an absolute term as well; a purely relative bound would be wrong for the 3134 exactly-zero ECM off-diagonals, whose true value is 0 and whose relative error is therefore undefined."
   },
   "known_defect": null,
   "minted": {
-    "date": "2026-11-20",
+    "date": "2026-11-21",
     "oracle": "high-precision",
-    "git_sha": "22215a1d",
+    "git_sha": "a648c0a7",
     "motivated_by": "rust/src/io/mod.rs load_model_dense_json (#163 unit-rate rescale)",
     "cross_checks": [
       "exchangeability round-trip Q_ij = (Q_ij/pi_j)*pi_j at dps=60 (detailed balance) @dps=60 (agrees to 25 sig figs)",
