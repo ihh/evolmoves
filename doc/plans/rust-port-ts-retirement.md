@@ -733,8 +733,8 @@ by the back door) is refused. Every verify prints `worst <frac> of bound` **on a
 | `gamma-rates` k=4, α ∈ {0.1, 0.5, 1, 2} · k=1 | 0.358 / 0.401 / 0.207 / 0.383 · EXACT |
 | **`expm-ecm61` t=0.3** | **425× over bound** — #191, `|Δ| = 1.198e-11` at `P[15][36]` |
 | **`expm`/`log-expm` zero-generator** | **EXACT-bound mismatch** at `P[9][9]`, `P[10][10]`, `P[16][16]` |
-| **`tkf91-joint-log` t ∈ {0.35, 1.0}** | **96× / 30× over bound** — `log γ`, `|Δ| = 4.9e-11 / 5.4e-12` at `T[D][I]` |
-| **`gamma-rates` k=4, α=0.05** | **1.686× / 1.305× over bound** at `r[0]` / `r[3]` |
+| ~~**`tkf91-joint-log` t ∈ {0.35, 1.0}**~~ | ~~96× / 30× over bound~~ → **RESOLVED 2026-11-20** (#193): now **0.003 / 0.005** of bound, `|Δ| = 1.8e-15 / 8.9e-16` |
+| ~~**`gamma-rates` k=4, α=0.05**~~ | ~~1.686× / 1.305× over bound~~ → **RESOLVED 2026-11-20** (#194): now **0.002** of bound, `|Δ| = 4.4e-16` |
 
 Worst GREEN cell **0.401** of bound, closest declared defect **1.686×** ⇒ a **4.2× gap**, pinned by
 `the_bound_separates_good_implementations_from_the_declared_defects`. So the bound both separates and
@@ -755,7 +755,20 @@ weakening the bound until ECM passes, is REJECTED BY NAME in the fixture itself:
 bound anyone derived, it is the number the defect happens to produce.
 
 **TWO NEW candidate defects, first MEASURED by this tier** (both shared by TS and Rust, so every
-differential gate is blind to them — the thesis of the tier, demonstrated rather than argued):
+differential gate is blind to them — the thesis of the tier, demonstrated rather than argued).
+★ **BOTH ARE NOW FIXED AND THEIR DECLARATIONS CLEARED (2026-11-20, tasks #193/#194 CLOSED)** — see
+`doc/findings/tkf91-gamma-reformulation-2026-11-20.md`. `golden verify` went `KNOWN DEFECT=6 OK=27`
+→ **`KNOWN DEFECT=3 OK=30`, exit 0**, and the red-on-arrival mechanism completed its cycle: the first
+run after the fix exited **6 (KNOWN DEFECT RESOLVED)** and named the three cells whose declaration had
+become the lie. The three surviving declarations are the out-of-scope ones (#191 `expm-ecm61` 425.246,
+and the two zero-generator cells at inf), unchanged at their `at_mint` values — so the fix did not
+leak. The re-baseline was measured as **zero accept flips**: `out.sto` and `move-stats.tsv` UNCHANGED
+on all four `mcmc` cells, every structural trace column exactly `0.0`, only the reported
+`log_likelihood` moving by ≤ 2.81e-11; and native == TS CLI stayed byte-identical after a full
+`npm run build:wasm`. The descriptions below are retained as the diagnosis trail.
+⚠ One statement in item 2 is **WRONG and is corrected by the fix work: there is NO `--gamma-alpha`
+flag on either tier.** α is always sampled (`Exp(1)` at `sampleInitial`, then slid), which makes the
+small-α regime MORE reachable than "settable", not less: `P(α < 0.05) ≈ 4.9%` from the prior alone.
 
 1. **`tkf91-joint-log` `log γ`.** `compute_tkf_indel_logs` takes `log γ = ln(γ)` with
    `γ = 1 − μβ/(λ(1−α))`, so the cancellation is fully exposed — unlike `log_beta`, which IS computed

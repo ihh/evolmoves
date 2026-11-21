@@ -41,7 +41,7 @@
   "minted": {
     "date": "2026-11-20",
     "oracle": "ts-cli",
-    "git_sha": "40dae69bde6a5a66d88472ab32e189dab9f7f70a",
+    "git_sha": "e852b798181450a444b0a18888349592b90cb326",
     "gate_at_mint": "ts/__tests__/native-cli-score-msa.test.ts :: \"partial human: native stdout == TS stdout byte-for-byte\"",
     "cross_checks": [
       "ts-only",

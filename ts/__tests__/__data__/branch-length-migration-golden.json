@@ -72,7 +72,7 @@
   {
     "iter": 5,
     "moveType": "pruneGraft",
-    "logHR_bits": "c03645d8d9afe9bf",
+    "logHR_bits": "603845d8d9afe9bf",
     "accepted": false,
     "branches": {
       "2": "00000068b877a93f",
@@ -100,7 +100,7 @@
   {
     "iter": 7,
     "moveType": "alignSubtree",
-    "logHR_bits": "48554f07263614c0",
+    "logHR_bits": "3e554f07263614c0",
     "accepted": false,
     "branches": {
       "2": "00000068b877a93f",
@@ -142,7 +142,7 @@
   {
     "iter": 10,
     "moveType": "pruneGraft",
-    "logHR_bits": "409b95052beee4bf",
+    "logHR_bits": "209b95052beee4bf",
     "accepted": false,
     "branches": {
       "2": "00000068b877a93f",
@@ -184,7 +184,7 @@
   {
     "iter": 13,
     "moveType": "alignSubtree",
-    "logHR_bits": "00fcb7534cb07cbf",
+    "logHR_bits": "0005b8534cb07cbf",
     "accepted": true,
     "branches": {
       "2": "e0ec3c5ca04caa3f",
@@ -380,7 +380,7 @@
   {
     "iter": 27,
     "moveType": "pruneGraftAlign",
-    "logHR_bits": "4853f039d75f1ac0",
+    "logHR_bits": "3c53f039d75f1ac0",
     "accepted": false,
     "branches": {
       "2": "8b4ea0a6882fec3f",
@@ -408,7 +408,7 @@
   {
     "iter": 29,
     "moveType": "alignSubtree",
-    "logHR_bits": "000000000000dabc",
+    "logHR_bits": "000000000000d2bc",
     "accepted": true,
     "branches": {
       "2": "8b4ea0a6882fec3f",

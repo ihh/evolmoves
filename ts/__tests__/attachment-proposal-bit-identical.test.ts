@@ -50,6 +50,18 @@
  * `logHR_bits` ONLY (no `accepted` / `moveType` flip — verified decision-preserving).  Pins the
  * detgemm-reduction behaviour.  ([[native-wasm-bit-identity]].)
  *
+ * RE-BASELINED 2026-11-20: the TKF91 `γ` reformulation (#193) replaced the catastrophically
+ * cancelling `1 − μβ/(λ(1−α))` — and its `(μ−λ)t < 1e-6` two-term Taylor cliff — with the
+ * cancellation-free `α·S/(denomMix·(1−α))`, `S = d·φ(λt) + λ·φ(−dt)` (verified EXACT against
+ * 80-digit mpmath).  `γ` is in the indel transition matrix, so every scored path density moves at
+ * the ULP: 8/40 records shifted in `logHR_bits` ONLY — `moveType`, `accepted` and `branches` are
+ * ALL unchanged across all 40 records (measured field by field, not read off the first jest
+ * mismatch), i.e. NO accept flipped.  Worst |Δ logHR| 5.68e-14 (iter 18, nni).  One of the eight
+ * is a logHR at the ULP floor of a Gibbs move (2.78e-15 → 2.66e-15), whose large RELATIVE change
+ * carries no information — the absolute figure is the meaningful one.  The companion overflow
+ * repair (`tkfGammaAlphaS`) is NOT involved here: it only engages for λt > ~709.78 and this
+ * fixture's longest branch is 2.31.  Pins the cancellation-free γ.
+ *
  * Fast-suite regression (no underscore prefix): must run every commit.
  */
 import * as fs from 'fs';

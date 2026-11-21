@@ -103,19 +103,45 @@ export function regularizedLowerIncompleteGamma(a: Real, x: Real): Real {
 }
 
 /** Inverse of `regularizedLowerIncompleteGamma(a, ·)` — finds `x ≥ 0`
- *  such that `P(a, x) = p`.  Bisection (~50 iters → ~1e-15 abs in `x`). */
+ *  such that `P(a, x) = p`, by a GEOMETRIC bracket (double up, then halve
+ *  down) and a RELATIVE stop condition.  Mirrored operation-for-operation
+ *  by `rust/src/numerics/gamma.rs inv_reg_lower_inc_gamma`.
+ *
+ *  The stop condition is relative — `hi − lo < 1e-14·lo` — and the bracket
+ *  geometric, because the root behaves like `(p·a·Γ(a))^(1/a)` and so spans
+ *  the whole exponent range as `a → 0`: at `a = 0.02, p = 0.0625` it is
+ *  `1.2e-58`.  The previous ABSOLUTE condition `hi − lo < 1e-14·(1+|mid|)`
+ *  was satisfied as soon as the bracket was narrower than ~1e-14 in
+ *  absolute terms, so for any root far below that it returned the bracket
+ *  MIDPOINT — and since `lo` started at 0, the first few `p` values of a
+ *  `yangGammaRates` grid all returned the SAME number (`yangGammaRates(8,
+ *  0.02)` gave FOUR bit-identical rates where the true values span
+ *  `1.2e-58 … 2.2e-16`).  The 80-iteration cap was equally binding:
+ *  arithmetic bisection of `[0,1]` bottoms out at `2⁻⁸⁰ ≈ 8e-25`, so no
+ *  iteration count could have reached `1e-58`.
+ *
+ *  Halving `hi` until `P(a,lo) < p` makes the initial bracket ratio exactly
+ *  2, after which arithmetic bisection is already relative (each step
+ *  halves `(hi−lo)/lo`), so ~47 of the 80 iterations suffice at any `a`.
+ *  Measured ≤ 4.8e-14 relative for every `(α,K)` with `α ∈ [0.01, 5]`
+ *  against 60-digit mpmath; see
+ *  doc/findings/tkf91-gamma-reformulation-2026-11-20.md. */
 export function inverseRegularizedLowerIncompleteGamma(a: Real, p: Real): Real {
     if (p <= 0) return 0;
     if (p >= 1) return Infinity;
-    // Bracket: lower = 0; upper grown geometrically until P(a, hi) ≥ p.
-    let lo = 0;
+    // Bracket geometrically: grow `hi` above the root, then shrink `lo` below it.
     let hi = Math.max(1, 2 * a);
     while (regularizedLowerIncompleteGamma(a, hi) < p) hi *= 2;
+    let lo = hi;
+    while (regularizedLowerIncompleteGamma(a, lo) >= p) {
+        hi = lo;
+        lo *= 0.5;
+    }
+    // Now `P(a,lo) < p ≤ P(a,hi)` with `hi === 2*lo`.
     for (let iter = 0; iter < 80; iter++) {
+        if (hi - lo < 1e-14 * lo) break;
         const mid = 0.5 * (lo + hi);
-        if (hi - lo < 1e-14 * (1 + Math.abs(mid))) return mid;
-        const pMid = regularizedLowerIncompleteGamma(a, mid);
-        if (pMid < p) lo = mid;
+        if (regularizedLowerIncompleteGamma(a, mid) < p) lo = mid;
         else hi = mid;
     }
     return 0.5 * (lo + hi);

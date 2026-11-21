@@ -1,5 +1,5 @@
 
-import { Integer, Real, Util, logSumExp, log1mexp, logAddExp, RandomNumberGenerator } from "./mathutil";
+import { Integer, Real, Util, logSumExp, log1mexp, logAddExp, expm1MinusX, RandomNumberGenerator } from "./mathutil";
 import { RateMatrix, DenseRateMatrix, BlockyRateMatrix, TabulatedRateMatrix } from "./submat";
 import { yangGammaRates } from "./substmodels/gamma";
 import { PairHMM, PairHMMStateType, StateIndex, EmissionFunction, StateTypeFunction } from './hmm';
@@ -705,6 +705,59 @@ export type TKFProbs = {
  * console.log('Alpha (survival):', probs.alpha);
  * ```
  */
+/**
+ * `S = d·φ(λt) + λ·φ(−dt)` — the TKF91 γ numerator's cancellation-free kernel
+ * (`d = μ−λ`, `φ(x) = eˣ−1−x`; see the derivation at the γ site below).  A sum of
+ * two NON-NEGATIVE terms, so it never cancels — but it contains `e^{λt}`, so it
+ * OVERFLOWS to `+Infinity` once `λt > ~709.78`.  Callers must pair it with
+ * {@link tkfGammaAlphaS}, which is exact across that boundary.
+ *
+ * Mirrored operation-for-operation by `rust/src/kernels/tkf92.rs tkf_gamma_s`.
+ */
+function tkfGammaS(lambda: Real, muMinusLam: Real, t: Real): Real {
+    return muMinusLam * expm1MinusX(lambda * t)
+         + lambda * expm1MinusX(-muMinusLam * t);
+}
+
+/**
+ * `α·S`, the γ numerator, EXACT at every representable `t` — the quantity
+ * {@link tkfGammaS} alone cannot deliver.
+ *
+ * `α = e^{−μt}` underflows to 0 for `μt > ~745.13` while `S ∼ d·e^{λt}` overflows
+ * for `λt > ~709.78`, and WHICH COMES FIRST depends on `μ/λ`, so both failure
+ * shapes are reachable on a real chain:
+ *   - `α` first (`μ/λ > 745.13/709.78 ≈ 1.0498`): `0 · ∞ = NaN` — loud.
+ *   - `S` first (`μ/λ < 1.0498`): `finite · ∞ = +∞`, which `clamp01` turns into
+ *     **γ = 1** and `log(+∞)` turns into **log γ = +∞** — a log-probability above
+ *     zero, with the sign of the true limit (`γ → 0`) INVERTED.  Silent, and so
+ *     strictly worse than the NaN.  Measured over 378 cells of that window.
+ * Testing `α === 0` is therefore NOT a fix: it misses the second shape entirely.
+ *
+ * The repair is an exact algebraic rewrite, not a threshold.  From
+ * `α·e^{λt} = e^{−dt}`, the overflowing product telescopes to
+ *
+ *   α·S = d·(e^{−dt} − α(1+λt)) + λ·α·φ(−dt)
+ *
+ * every term of which is BOUNDED (`e^{−dt} ≤ 1`, and the exponential `α` beats
+ * both linear factors).  That form in turn CANCELS as `t → 0` (both terms → `1−dt`,
+ * leaving an `O(t²)` result from `O(1)` operands) — precisely where the direct
+ * product is exactly representable.  So the two forms are selected on
+ * REPRESENTABILITY, each exact on its own side, with no fitted constant: the
+ * predicate is `Number.isFinite`, which carries no number at all.
+ *
+ * Measured against 80-digit mpmath: BIT-IDENTICAL to the direct product in 744 of
+ * 744 representable `(λ, μ/λ, t)` cells, and ≤ 3.53e-15 relative over the 378
+ * window cells + every cell where the direct product is non-finite (0 remaining).
+ *
+ * Mirrored operation-for-operation by `rust/src/kernels/tkf92.rs tkf_gamma_alpha_s`.
+ */
+function tkfGammaAlphaS(lambda: Real, muMinusLam: Real, t: Real, alpha: Real, sGamma: Real): Real {
+    const direct = alpha * sGamma;
+    if (Number.isFinite(direct)) return direct;
+    return muMinusLam * (Util.exp(-muMinusLam * t) - alpha * (1 + lambda * t))
+         + lambda * alpha * expm1MinusX(-muMinusLam * t);
+}
+
 export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = false): TKFProbs {
     // A negative branch length is always invalid — no TKF process runs backwards
     // in time.  Without this guard a negative `t` (e.g. a move that proposes an
@@ -780,14 +833,24 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
     }
 
     const one_minus_alpha = 1 - alpha;
-    // γ = 1 - μβ/(λ(1-α)).  The closed form catastrophically cancels for
-    // small (μ-λ)t; the same Taylor switch as the log-space γ below keeps
-    // both forms consistent.  See doc/tex/main.tex §"Calculations in log space".
-    const _gammaTaylorThreshold = 1e-6;
-    const gamma = (mu - lambda) * t < _gammaTaylorThreshold
-        ? clamp01((lambda * t / 2) * (1 - (5 * mu + 2 * lambda) * t / 6))
-        : one_minus_alpha === 0 ? 0
-        : clamp01(1 - (mu * beta) / (lambda * one_minus_alpha));
+    // γ = 1 − μβ/(λ(1−α)), evaluated CANCELLATION-FREE as
+    //   γ = α·S / (denomMix·(1−α)),  S = d·φ(λt) + λ·φ(−dt),  φ(x) = eˣ−1−x, d = μ−λ
+    // (see the log-space block below for the derivation and the measurements).
+    // The old form subtracted two nearly-equal numbers and switched to an
+    // O(t²) two-term Taylor series below `(μ−λ)t < 1e-6`; this one has no
+    // branch and no fitted constant.  Degenerate κ≥1 (d ≤ 0) keeps the
+    // κ→1 limit γ→0 that the log-space block below uses.  The α·S product is
+    // routed through `tkfGammaAlphaS`, which is exact on BOTH sides of the
+    // `λt > ~709.78` overflow boundary — see its doc comment; evaluating
+    // `alpha * sGamma` inline here gave NaN (α underflows first) or a silent
+    // γ = 1 (S overflows first) at large t.
+    const _d = mu - lambda;
+    const gamma = _d <= 0 || one_minus_alpha === 0
+        ? 0
+        : clamp01(
+            tkfGammaAlphaS(lambda, _d, t, alpha, tkfGammaS(lambda, _d, t))
+            / ((_d + lambda * -Util.expm1(-_d * t)) * one_minus_alpha),
+          );
 
     const nu = r + (1 - r) * (lambda / muSafe);
 
@@ -821,11 +884,13 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
     //   γ = 1 - μβ/(λ(1-α)); the closed form suffers catastrophic
     //   cancellation when (μ-λ)·t is small.  The relative error of the
     //   subtraction is ~u / ((μ-λ)·t); it rounds to 0 when (μ-λ)·t ≲ 1e-9.
-    //   For (μ-λ)·t < ε' = 1e-6 we use the two-term Taylor expansion
-    //     γ = (λt/2) · (1 - (5μ + 2λ)t/6) + O(t³),
-    //   with log(1-γ) computed via log1mexp(-log γ) for stability.
+    //   It is therefore NOT evaluated in that form at all: the γ block
+    //   below uses the cancellation-free α·S/(denomMix·(1−α)) identity,
+    //   with NO threshold and NO Taylor series (the (μ-λ)t < 1e-6 switch
+    //   this comment used to describe was removed — it changed the ANSWER
+    //   discontinuously across the threshold).
     //   See doc/tex/main.tex §"Calculations in log space" for the
-    //   derivation and threshold analysis.
+    //   derivation.
     const logAlpha    = -mu * t;
     const log1mAlpha  = mu * t === 0 ? -Infinity : log1mexp(mu * t);
     const muMinusLam  = mu - lambda;
@@ -847,24 +912,66 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
         const logDenomMix = Util.log(denomMix);
         logBeta     = Util.log(lambda) + logE1 - logDenomMix;
         log1mBeta   = Util.log(muMinusLam) - logDenomMix;
-        const gammaTaylorThreshold = 1e-6;
-        if (muMinusLam * t < gammaTaylorThreshold) {
-            // Two-term Taylor: γ = (λt/2) · (1 - (5μ + 2λ)t/6).  The leading
-            // λt/2 is computed in log space (log λ + log t − log 2) to avoid
-            // overflow/underflow; the correction factor (1 − (5μ+2λ)t/6) is
-            // small enough to evaluate directly and feed to log1p.
-            const correction = (5 * mu + 2 * lambda) * t / 6;  // small, positive
-            if (t === 0) {
-                logGamma = -Infinity;
-            } else {
-                logGamma = Util.log(lambda) + Util.log(t) - Math.LN2
-                         + Util.log1p(-correction);
-            }
-            log1mGamma = logGamma === -Infinity ? 0 : log1mexp(-logGamma);
+        // γ, CANCELLATION-FREE — no branch on (μ−λ)t, no Taylor constant.
+        //
+        //   γ = 1 − μβ/(λ(1−α)),  β = λ·E1/denomMix,  so
+        //   1−γ = μ·E1/(denomMix·(1−α))
+        //
+        // Writing γ = [denomMix·(1−α) − μ·E1] / [denomMix·(1−α)] over the
+        // exponentials and using d + λ = μ (d = μ−λ) collapses it to
+        //
+        //   γ = α·S/(denomMix·(1−α)),  S = d·φ(λt) + λ·φ(−dt),  φ(x) = eˣ−1−x
+        //
+        // (verified against 80-digit mpmath over 175 (λ, μ/λ, t) cells to
+        // 9.8e-92, i.e. EXACT; see
+        // doc/findings/tkf91-gamma-reformulation-2026-11-20.md).  The point of
+        // the φ form is that the two O(t) terms d·λt and −λ·dt cancel
+        // SYMBOLICALLY, so nothing cancels in floating point: φ ≥ 0 for every
+        // real argument and d, λ > 0 in this branch, making S a sum of two
+        // NON-NEGATIVE terms.  The old form evaluated 1 − μβ/(λ(1−α)) — a
+        // difference of two nearly-equal numbers — and papered over it with a
+        // (μ−λ)t < 1e-6 switch to a two-term Taylor series accurate only to
+        // O(t²), which moved the ANSWER discontinuously across the threshold.
+        //
+        // log(1−γ) needs no φ at all: every factor is well-conditioned, so it
+        // is four exact logs instead of log1p(−γ) inheriting γ's cancellation.
+        //
+        // The `=== 0` tests are EXACT-zero tests on computed quantities
+        // (the house `E1 === 0 ? -Infinity` idiom), not epsilon guards:
+        //   - S === 0 ⟺ γ underflows to 0 ⟺ log γ = −∞.  It subsumes the old
+        //     explicit t === 0 case and keeps (−μt)+(−∞)−…−(−∞) from being NaN:
+        //     S > 0 implies μt > 0 (S ≈ λdμt²/2 underflows well before μt does),
+        //     so log1mAlpha is finite whenever this branch is taken.
+        //   - E1 === 0 ⟺ 1−γ rounds to exactly 1 ⟺ log(1−γ) = 0.
+        //
+        // ★ `S` OVERFLOWS for λt > ~709.78 (it contains e^{λt}), and
+        // `log(+∞) = +∞` made this `logGamma = +∞` — a log-probability above
+        // zero, with the true limit's sign (log γ → −∞) INVERTED, flowing
+        // straight into the triad `drow` entries.  Silent, and invisible to a
+        // DIFFERENTIAL gate because both tiers shared the expression.  So the
+        // SEPARATED `logα + log S` form (kept where S is representable, since it
+        // also avoids underflowing the product when α is tiny and S modest) is
+        // paired with a single `log(α·S)` taken from the exact bounded identity
+        // in `tkfGammaAlphaS` where it is not.  Representability is the
+        // predicate; both arms are exact; no fitted constant appears.
+        const sGamma = tkfGammaS(lambda, muMinusLam, t);
+        if (sGamma === 0) {
+            logGamma = -Infinity;
+        } else if (Number.isFinite(sGamma)) {
+            logGamma = logAlpha + Util.log(sGamma) - logDenomMix - log1mAlpha;
         } else {
-            logGamma   = gamma === 0 ? -Infinity : Util.log(gamma);
-            log1mGamma = Util.log1p(-gamma);
+            const alphaS = tkfGammaAlphaS(lambda, muMinusLam, t, alpha, sGamma);
+            logGamma = alphaS > 0
+                ? Util.log(alphaS) - logDenomMix - log1mAlpha
+                : -Infinity;
         }
+        // log(1−γ) = log μ + log E1 − log denomMix − log(1−α) needs no φ and
+        // contains no e^{λt}: every factor is bounded and well-conditioned, so
+        // it is unaffected by the overflow above (verified, not assumed — all
+        // four terms are finite for every t at which this branch is taken).
+        log1mGamma = logE1 === -Infinity
+            ? 0
+            : Util.log(mu) + logE1 - logDenomMix - log1mAlpha;
     }
 
     return {

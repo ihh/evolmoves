@@ -352,10 +352,35 @@ fn the_bound_separates_good_implementations_from_the_declared_defects() {
     let mut declared: Vec<(String, f64)> = Vec::new();
     for spec in kernel_specs(&idx) {
         let cell = probes::load_kernel_cell(&root, &repo_root(), spec).unwrap_or_else(|v| panic!("{v}"));
-        let f = cell.engine_at_mint.worst_fraction_of_bound.unwrap_or(f64::INFINITY);
         if cell.known_defect.is_some() {
-            declared.push((spec.id.clone(), f));
+            // For a DECLARED defect the at-mint fraction is the right number: the declaration exists
+            // because the cell was over bound when it was written, and `load_kernel_cell` already
+            // refuses a declaration whose cell now passes (KNOWN DEFECT RESOLVED).
+            declared.push((
+                spec.id.clone(),
+                cell.engine_at_mint.worst_fraction_of_bound.unwrap_or(f64::INFINITY),
+            ));
         } else {
+            // ⚠ For a GREEN cell the at-mint fraction is NOT the right number, and using it was a
+            // latent bug: `engine_at_mint` is frozen mint-time PROVENANCE, so a cell minted against a
+            // broken engine keeps its over-bound at-mint value forever — even after the defect is
+            // fixed and its declaration correctly deleted.  That is exactly what happened when #193
+            // and #194 were fixed (2026-11-20): three cells went green with `at_mint` still reading
+            // 96.242 / 29.960 / 1.686, and this assertion failed on CORRECT fixtures.  The separation
+            // claim is about where the engine sits relative to the bound NOW, so read it from a live
+            // verify (~0.07 s for the whole family) rather than from history.
+            let (v, report) = probes::verify_kernel_cell(&root, &repo_root(), spec);
+            assert!(
+                matches!(v, Verdict::Ok),
+                "{} carries no known-defect declaration, so it must verify OK; got {}:\n{report}",
+                spec.id,
+                v.class()
+            );
+            let f = report
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or_else(|| panic!("{}: cannot read the fraction out of {report:?}", spec.id));
             green.push((spec.id.clone(), f));
         }
     }
@@ -697,24 +722,52 @@ fn kernel_fails_when_a_declared_known_defect_is_actually_fixed() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// ★ A declared defect must never EXCUSE an undeclared entry.  Re-point the `tkf91` declaration at a
-/// different entry and the real one (`T[D][I]`) becomes a hard ENGINE INACCURATE — which is what makes
-/// a scoped declaration stronger than "this cell is known to fail".
+/// ★ A declared defect must never EXCUSE an undeclared entry.  Re-point a SCOPED declaration at a
+/// different entry and the real one becomes a hard ENGINE INACCURATE — which is what makes a scoped
+/// declaration stronger than "this cell is known to fail".
+///
+/// ⚠ Unlike its two siblings, this test CANNOT synthesize its subject: it needs a cell with a real
+/// over-bound entry to expose once the scope is moved off it, and a green cell has none.  So it is
+/// anchored to a LIVE scoped declaration, which makes it the one mechanism test that a defect fix can
+/// invalidate — it was previously anchored to `tkf91-joint-log-prod-t0.35` and broke when #193 was
+/// fixed (2026-11-20).  The anchor is now the zero-generator cell (the lossy `√π` round-trip), chosen
+/// because `expm-ecm61-t0.3` (#191) declares `whole_value` rather than labels and so cannot exercise
+/// the SCOPED path at all.  The guard below fails with that explanation rather than a bare `expect`,
+/// so whoever fixes the zero-generator defect is told what to do: re-point this anchor at any other
+/// cell with a labelled declaration.
 #[test]
 fn a_declared_known_defect_does_not_excuse_an_undeclared_entry() {
+    const ANCHOR: &str = "kernel/expm-zero-generator-is-exactly-identity";
     let root = clone_tree("scope");
     let (idx, _) = golden::load_index(&root.join("INDEX.json")).expect("load");
-    let spec = spec_in(&idx, "kernel/tkf91-joint-log-prod-t0.35").clone();
+    let spec = spec_in(&idx, ANCHOR).clone();
     let mut cell = read_cell(&root, &spec);
-    let k = cell.known_defect.as_mut().expect("this cell declares a known defect");
-    assert_eq!(k.labels, vec!["T[D][I]".to_string()], "fixture drift: the declared scope moved");
-    k.labels = vec!["T[M][M]".into()]; // a well-conditioned entry that is nowhere near the bound
+    let k = cell.known_defect.as_mut().unwrap_or_else(|| {
+        panic!(
+            "{ANCHOR} no longer declares a known defect.  This mechanism test needs a LIVE cell with \
+             a LABEL-SCOPED declaration (it re-points the scope and asserts the real entry is still \
+             reported); it cannot synthesize one, because a green cell has no over-bound entry to \
+             expose.  If this defect was just fixed, re-point ANCHOR at another cell whose \
+             `known_defect` uses `labels` (NOT `whole_value`)."
+        )
+    });
+    assert!(!k.labels.is_empty() && !k.whole_value, "{ANCHOR} must be LABEL-scoped: {k:?}");
+    // Derive the declared entry from the cell instead of hardcoding it, so a change of scope inside
+    // the declaration cannot silently make this test assert the wrong label.
+    let declared = cell.engine_at_mint.worst_label.clone();
+    assert!(k.labels.contains(&declared), "the cell's worst entry {declared} is not in its own declared scope {:?}", k.labels);
+    // A well-conditioned entry: on the zero generator `exp(0·t) = I`, so the [0][0] diagonal is
+    // exactly 1 and sits at 0 of the EXACT bound.  If this label were not an entry of the probe's
+    // output the loader would refuse with "not an entry of this probe's output", failing loudly.
+    let repointed = "P[0][0]".to_string();
+    assert_ne!(repointed, declared, "the re-pointed scope must be a DIFFERENT entry");
+    k.labels = vec![repointed.clone()];
     write_back(&root, &spec, &cell);
     match probes::verify_kernel_cell(&root, &repo_root(), &spec).0 {
         Verdict::EngineInaccurate { label, detail, .. } => {
-            assert_eq!(label, "T[D][I]", "the UNDECLARED entry must be the one reported");
+            assert_eq!(label, declared, "the UNDECLARED entry must be the one reported");
             assert!(detail.contains("OUTSIDE the declared scope"), "{detail}");
-            assert!(detail.contains("declared scope: T[M][M]"), "{detail}");
+            assert!(detail.contains(&format!("declared scope: {repointed}")), "{detail}");
         }
         other => panic!(
             "an undeclared over-bound entry must be ENGINE INACCURATE even on a known-defect cell, got \
@@ -727,6 +780,14 @@ fn a_declared_known_defect_does_not_excuse_an_undeclared_entry() {
 
 /// A `known_defect` must declare EXACTLY ONE scope — a named entry list or an explicit `whole_value`.
 /// An empty scope is an omission rather than a decision, and it would silently cover nothing.
+///
+/// ★ This test SYNTHESIZES its declaration on a GREEN cell (the
+/// `kernel_fails_when_a_declared_known_defect_is_actually_fixed` pattern) rather than borrowing a live
+/// one.  It used to read the `tkf91-joint-log-prod-t0.35` declaration, and when #193 was fixed and
+/// that declaration correctly deleted, this test died on `.expect("declares a defect")` — a MECHANISM
+/// test taken out by the very event it exists to survive.  The scope rules it checks are enforced at
+/// LOAD time and are purely about the declaration's shape, so no live defect is needed: a synthetic
+/// declaration on a passing cell exercises them identically, and can never be invalidated by a fix.
 #[test]
 fn kernel_refuses_a_known_defect_with_no_declared_scope() {
     for (name, mutate) in [
@@ -735,19 +796,26 @@ fn kernel_refuses_a_known_defect_with_no_declared_scope() {
             k.whole_value = false;
         }) as fn(&mut probes::KnownDefect)),
         ("both scopes", |k: &mut probes::KnownDefect| {
-            k.labels = vec!["T[D][I]".into()];
-            k.whole_value = true;
+            k.whole_value = true; // `labels` is already the cell's own worst label
         }),
         ("a label that matches nothing", |k: &mut probes::KnownDefect| {
-            k.labels = vec!["T[NOPE][NOPE]".into()];
+            k.labels = vec!["NO[SUCH][ENTRY]".into()];
             k.whole_value = false;
         }),
     ] {
         let root = clone_tree(&format!("scopegate-{}", name.replace(' ', "-")));
         let (idx, _) = golden::load_index(&root.join("INDEX.json")).expect("load");
-        let spec = spec_in(&idx, "kernel/tkf91-joint-log-prod-t0.35").clone();
+        let spec = spec_in(&idx, "kernel/expm-lg08-t0.3").clone();
         let mut cell = read_cell(&root, &spec);
-        mutate(cell.known_defect.as_mut().expect("declares a defect"));
+        assert!(cell.known_defect.is_none(), "fixture drift: this cell is supposed to be GREEN");
+        cell.known_defect = Some(probes::KnownDefect {
+            id: "synthetic".into(),
+            tracked_as: "a control, not a real item".into(),
+            note: "a declaration whose SCOPE is malformed".into(),
+            labels: vec![cell.engine_at_mint.worst_label.clone()],
+            whole_value: false,
+        });
+        mutate(cell.known_defect.as_mut().expect("just set"));
         write_back(&root, &spec, &cell);
         match probes::load_kernel_cell(&root, &repo_root(), &spec) {
             Err(Verdict::GoldenUntrusted { reason, .. }) => assert!(

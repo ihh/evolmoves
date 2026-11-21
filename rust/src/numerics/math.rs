@@ -64,6 +64,44 @@ pub fn log_1m_exp(x: Real) -> Real {
     }
 }
 
+/// `φ(x) = e^x − 1 − x`, accurate to a few ULP for EVERY `x`.  Match
+/// `ts/mathutil.ts expm1MinusX` operation-for-operation.
+///
+/// Needed because the TKF91 `γ` numerator is a sum of two `φ`s whose LINEAR terms
+/// cancel symbolically (`\secref{tkfgamma}`); evaluating it as `expm1(x) − x` would
+/// re-introduce exactly the cancellation the reformulation removes, since
+/// `expm1(x) → x` as `x → 0`.
+///
+/// TWO REPRESENTATIONS OF ONE ANALYTIC FUNCTION, not a clamp and not a truncation:
+///   * `|x| ≥ 1` — the direct difference.  `|expm1(x)| / |φ(x)| ≤ 2.4` there, so the
+///     subtraction costs at most ~2 ULP.
+///   * `|x| < 1` — the Maclaurin series `Σ_{n≥2} xⁿ/n!`, summed until the running
+///     term is below the partial sum's own ULP.  No fixed term count and no fitted
+///     constant: the series IS the function.
+/// The arms agree to ≤ 6e-16 RELATIVE throughout the overlap (pinned by
+/// `expm1_minus_x_arms_agree_at_the_crossover`), so the crossover introduces no step
+/// — unlike a Taylor *cliff*, which switches to an expression that is only
+/// `O(x²)`-accurate and therefore changes the ANSWER discontinuously.
+#[inline]
+pub fn exp_m1_minus_x(x: Real) -> Real {
+    if x.abs() >= 1.0 {
+        return x.dexp_m1() - x;
+    }
+    // Σ_{n≥2} xⁿ/n!, built as term_{n+1} = term_n · x/(n+1) from term_2 = x²/2.
+    let mut term = x * x / 2.0;
+    let mut sum = term;
+    let mut n = 3.0;
+    for _ in 0..40 {
+        term *= x / n;
+        if term == 0.0 || term.abs() < sum.abs() * 1e-17 {
+            break;
+        }
+        sum += term;
+        n += 1.0;
+    }
+    sum
+}
+
 /// `log 2F1(a, b; c; z)` for NON-POSITIVE-integer `a, b` (a terminating series) in
 /// log space.  Port of `ts/mathutil.ts logHypergeom2F1` — the gap-probability
 /// hypergeometric.  The caller guarantees `a ≤ 0`, `b ≤ 0`, `c ≥ 1`.
@@ -120,5 +158,64 @@ mod tests {
         assert!((log_1m_exp(1.0) - (1.0_f64 - (-1.0_f64).dexp()).dln()).abs() < 1e-15);
         assert!(log_1m_exp(0.0).is_infinite() && log_1m_exp(0.0) < 0.0);
         assert!(log_1m_exp(-1.0).is_nan());
+    }
+
+    /// The two `exp_m1_minus_x` representations must agree THROUGHOUT the overlap, so the
+    /// `|x| = 1` switch introduces no step in the answer.  This is what distinguishes a
+    /// change of representation from a Taylor CLIFF (the thing #193 removed): a cliff's
+    /// arms disagree by `O(x²)`, which is a discontinuity in the value.
+    #[test]
+    fn expm1_minus_x_arms_agree_at_the_crossover() {
+        // Re-derive the far arm explicitly so the test does not just call the function twice.
+        let direct = |x: f64| x.dexp_m1() - x;
+        for &x in &[
+            1.0, -1.0, 0.9999999, -0.9999999, 1.0000001, -1.0000001, 0.9, -0.9, 1.1, -1.1,
+        ] {
+            let got = exp_m1_minus_x(x);
+            let rel = (got - direct(x)).abs() / direct(x).abs();
+            assert!(
+                rel < 1e-14,
+                "arms disagree at x={x}: series/far={got:e} vs direct={:e} (rel {rel:e})",
+                direct(x)
+            );
+        }
+    }
+
+    /// `exp_m1_minus_x` must beat the naive `expm1(x) − x` for SMALL `x` — the whole reason
+    /// it exists.  Reference: `x²/2 · (1 + x/3)` is itself accurate to `O(x²)` relative at
+    /// `|x| ≤ 1e-5`, which is ample to expose a cancelling implementation.
+    #[test]
+    fn expm1_minus_x_is_cancellation_free_where_the_naive_form_is_not() {
+        for &x in &[1e-5, -1e-5, 1e-8, -1e-8, 1e-11, -1e-11] {
+            let reference = x * x / 2.0 * (1.0 + x / 3.0);
+            let good = (exp_m1_minus_x(x) - reference).abs() / reference.abs();
+            assert!(good < 1e-10, "series arm inaccurate at x={x}: rel {good:e}");
+        }
+        // And the naive form really is the thing being avoided: at x = 1e-11 it is
+        // catastrophically wrong (its relative error is ~2·eps/|x| ≈ 4e-5), so a future
+        // "simplification" back to `expm1(x) - x` fails this assertion loudly.
+        let x = 1e-11;
+        let reference = x * x / 2.0 * (1.0 + x / 3.0);
+        let naive_rel = ((x.dexp_m1() - x) - reference).abs() / reference.abs();
+        assert!(
+            naive_rel > 1e-6,
+            "the naive expm1(x)-x is supposed to be badly wrong at x={x} (rel {naive_rel:e}); \
+             if it is not, this guard has gone vacuous"
+        );
+    }
+
+    /// `φ(0) = 0` exactly, and `φ ≥ 0` everywhere (the property that makes the TKF91 `γ`
+    /// numerator a sum of NON-NEGATIVE terms, i.e. cancellation-free).
+    #[test]
+    fn expm1_minus_x_is_zero_at_zero_and_never_negative() {
+        assert_eq!(exp_m1_minus_x(0.0), 0.0);
+        for k in -60..60 {
+            let x = (k as f64) * 0.25;
+            assert!(
+                exp_m1_minus_x(x) >= 0.0,
+                "phi({x}) = {} is negative",
+                exp_m1_minus_x(x)
+            );
+        }
     }
 }

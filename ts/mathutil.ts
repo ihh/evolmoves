@@ -67,6 +67,43 @@ export function log1mexp(x: Real): Real {
 }
 
 /**
+ * φ(x) = e^x − 1 − x, accurate to a few ulp for EVERY x.  Mirrored
+ * operation-for-operation by `rust/src/numerics/math.rs exp_m1_minus_x`
+ * (bit-identical under WASM, where both bind the same libm).
+ *
+ * Needed because the TKF91 γ numerator is a sum of two φ's whose LINEAR
+ * terms cancel symbolically (doc/tex §"Calculations in log space");
+ * evaluating it as `expm1(x) − x` would re-introduce exactly the
+ * cancellation the reformulation removes, since expm1(x) → x as x → 0.
+ *
+ * TWO REPRESENTATIONS OF ONE ANALYTIC FUNCTION — not a clamp, not a
+ * truncation:
+ *   - |x| ≥ 1: the direct difference.  |expm1(x)|/|φ(x)| ≤ 2.4 there, so
+ *     the subtraction costs at most ~2 ulp.
+ *   - |x| < 1: the Maclaurin series Σ_{n≥2} xⁿ/n!, summed until the
+ *     running term falls below the partial sum's own ulp.  No fixed term
+ *     count and no fitted constant: the series IS the function.
+ * The arms agree to ≤ 6e-16 relative throughout the overlap, so the
+ * crossover introduces no step — unlike a Taylor *cliff*, which switches
+ * to an expression only O(x²)-accurate and so changes the ANSWER
+ * discontinuously.
+ */
+export function expm1MinusX(x: Real): Real {
+  if (Math.abs(x) >= 1) return Util.expm1(x) - x;
+  // Σ_{n≥2} xⁿ/n!, built as term_{n+1} = term_n · x/(n+1) from term_2 = x²/2.
+  let term = x * x / 2;
+  let sum = term;
+  let n = 3;
+  for (let i = 0; i < 40; i++) {
+    term *= x / n;
+    if (term === 0 || Math.abs(term) < Math.abs(sum) * 1e-17) break;
+    sum += term;
+    n += 1;
+  }
+  return sum;
+}
+
+/**
  * Numerically stable log(exp(a) + exp(b)) for two arguments.  Equivalent to
  * `logSumExp([a, b])` but doesn't allocate an array.  Either argument may be
  * `-Infinity`; the result is the other.

@@ -155,6 +155,92 @@ describe('TKF92 Model Tests', () => {
       expect(at_huge.beta).toBeCloseTo(kappa, 10);
       expect(at_huge.gamma).toBe(0);
     });
+
+    // ★ logGamma is a LOG-PROBABILITY: ≤ 0 everywhere, and → −∞ (not +∞) as
+    // t → ∞, because γ → 0.  THIS IS THE ASSERTION THAT WAS MISSING, and its
+    // absence is how a +∞ shipped: γ's cancellation-free numerator
+    // S = d·φ(λt) + λ·φ(−dt) contains e^{λt}, so it OVERFLOWS for λt > ~709.78,
+    // and log(+∞) = +∞ then inverted the sign of the limit.  No differential
+    // gate could see it — the Rust twin shares the expression, so
+    // engine-logsub-parity was comparing +∞ to +∞ in that regime.
+    //
+    // BOTH rate regimes are exercised because WHICH of α's underflow and S's
+    // overflow comes first depends on μ/λ, and the two produce DIFFERENT
+    // failures:
+    //   • μ = 1.1λ (the production defaults, μ/λ > 745.13/709.78 ≈ 1.0498):
+    //     α underflows first ⇒ the direct product is 0·∞ = NaN (loud).
+    //   • μ = 1.001λ (μ/λ < 1.0498): S overflows first ⇒ finite·∞ = +∞, which
+    //     clamp01 turns into γ = 1 — SILENT, and in a regime where the correct
+    //     γ is still an ordinary number (9.65e-4 at λ=0.01, t=7.1e4), so the
+    //     obvious `alpha === 0` guard is wrong here too (it would give 0).
+    it('gamma and logGamma stay probabilities past the e^{λt} overflow onset, in both rate regimes', async () => {
+      const regimes: Array<[number, number]> = [
+        [0.01, 0.011],     // production defaults: α underflows first ⇒ was NaN
+        [0.01, 0.01001],   // μ = 1.001λ:          S overflows first ⇒ was +∞ / γ = 1
+        [0.1, 0.2],        // the fixture above
+        [1.0, 1.000001],
+      ];
+      const ts = [0, 1e-300, 1e-100, 1e-20, 1e-12, 1e-8, 1e-4, 0.01, 0.35, 1.0,
+                  10.0, 100.0, 1e3, 1e4, 7.1e4, 1e5, 1e6, 1e8, 1e12];
+      for (const [lambda, mu] of regimes) {
+        const p: TKF92Params = { sub: rateMatrix, indel: { lambda, mu, r: 0.5 } };
+        for (const t of ts) {
+          const q = ComputeTKFProbs(p, t, true);
+          const where = `λ=${lambda} μ=${mu} t=${t}`;
+          expect(Number.isFinite(q.gamma)).toBe(true);
+          expect(q.gamma).toBeGreaterThanOrEqual(0);
+          expect(q.gamma).toBeLessThanOrEqual(1);
+          // A log-probability: never NaN, never above 0.
+          expect(Number.isNaN(q.logGamma)).toBe(false);
+          if (!(q.logGamma <= 0)) throw new Error(`logGamma = ${q.logGamma} > 0 at ${where}`);
+          // log(1−γ) is the sum log μ + log E1 − log denomMix − log(1−α), so its
+          // ABSOLUTE error is a few ULP of the largest summand — and where the true
+          // value is ~0⁻ that rounds microscopically POSITIVE.  Measured worst
+          // +2.27e-13 (λ=1e-4, t=1e-300, where the summands reach ~700) and
+          // ≤ 1.4e-87 for any reachable branch length t ∈ [1e-9, 1e3].  That is a
+          // pre-existing property of the four-log form, a different class from the
+          // +∞ this test exists to catch, so the bound is DERIVED from the summand
+          // scale rather than asserted as ≤ 0 (which would be false) or clamped.
+          expect(Number.isNaN(q.log1mGamma)).toBe(false);
+          const ulpBound = 64 * Number.EPSILON
+                         * Math.max(1, Math.abs(q.log1mAlpha), Math.abs(q.logAlpha));
+          if (!(q.log1mGamma <= ulpBound)) {
+            throw new Error(`log1mGamma = ${q.log1mGamma} exceeds the ${ulpBound} ULP bound at ${where}`);
+          }
+        }
+        // t → ∞ limits, checked WELL past the overflow onset.
+        const far = ComputeTKFProbs(p, 1e12, true);
+        expect(far.gamma).toBe(0);
+        expect(far.logGamma).toBe(-Infinity);
+      }
+    });
+
+    // Past the overflow onset the correct γ is NOT the t→∞ limit — in the
+    // S-overflows-first regime it is an ordinary number that the pre-fix code
+    // replaced with 1 (and an `alpha === 0` guard would replace with 0).  These
+    // references are 80-digit mpmath, so this is an ABSOLUTE check, not a
+    // differential one (see doc/findings/tkf91-gamma-reformulation-2026-11-20.md).
+    it('gamma is ACCURATE past the overflow onset, not merely finite', async () => {
+      const cells: Array<[number, number, number, number]> = [
+        // λ,    μ,        t,      γ (mpmath, dps 60)
+        [0.01, 0.01001, 7.1e4, 9.652274402494815911e-4],
+        [0.01, 0.01001, 1e5,   5.8105748745882834601e-4],
+        [0.01, 0.01001, 1e6,   4.5356632318104901647e-8],
+        [0.01, 0.011,   7.1e4, 1.329532933864834269e-32],
+        [0.01, 0.011,   1e5,   3.3818872509283163189e-45],
+      ];
+      for (const [lambda, mu, t, want] of cells) {
+        const q = ComputeTKFProbs({ sub: rateMatrix, indel: { lambda, mu, r: 0.5 } }, t, true);
+        const rel = Math.abs(q.gamma - want) / want;
+        if (!(rel < 1e-9)) {
+          throw new Error(`γ at λ=${lambda} μ=${mu} t=${t}: got ${q.gamma}, mpmath ${want} (rel ${rel})`);
+        }
+        const relLog = Math.abs(q.logGamma - Math.log(want)) / Math.abs(Math.log(want));
+        if (!(relLog < 1e-9)) {
+          throw new Error(`logγ at λ=${lambda} μ=${mu} t=${t}: got ${q.logGamma}, mpmath ${Math.log(want)}`);
+        }
+      }
+    });
   });
 
   describe('TKF92JointPairHMM', () => {

@@ -74,16 +74,6 @@
     "tool": "mpmath 1.3.0, python 3.8.10",
     "bound_argument": "PER ENTRY, absolute: bound = tol*(1 + alpha*|r_k|)/alpha + (k+2)*eps*|r_k|, with tol = 1e-14, the ABSOLUTE bracket tolerance the engine's own `inv_reg_lower_inc_gamma` declares (`|hi - lo| < 1e-14*(1 + |mid|)` after 80 bisections).  Term 1 is that tolerance propagated through `r = x/alpha`, using `x_k ~ alpha*r_k`; term 2 is the mean renormalisation (a k-term sum, a division, a division).  ⚠ The bound is therefore a statement of what the shipped bisection PROMISES, not of what a good quantile routine could deliver: at small alpha it is enormous in relative terms, and making that visible is the cell's job."
   },
-  "known_defect": {
-    "id": "yang-gamma-quantile-absolute-tolerance-at-small-alpha",
-    "tracked_as": "doc/plans/rust-port-ts-retirement.md, Tranche 4 (T4.ABS).  NEW, and first MEASURED by this cell at mint.  `inv_reg_lower_inc_gamma` bisects to an ABSOLUTE `|hi - lo| < 1e-14*(1 + |mid|)`, which at small alpha is a bracket wider than the root itself.  The uniform remedy (Ian`s standing anti-clamp instruction) is a RELATIVE stop condition, which is uniformly accurate through the small-alpha limit and needs no threshold.  That is a kernel change on a path TypeScript reaches over wasm -- and the TS twin `inverseRegularizedLowerIncompleteGamma` declares the same absolute tolerance, so it is a deliberate cross-tier re-baseline, not this test-tier increment`s call.",
-    "note": "★ MEASURED, AND IT CORRECTS THE FRAMING THE SURVEY CARRIED.  The survey`s headline was a RELATIVE error of ~7000x on the smallest rate (engine 3.37259332353645776e-13 vs truth 4.812394300520985766624634e-17 -- reproduced here to every digit).  Against the bisection`s OWN declared tolerance, however, the breach is only **1.686x** at r[0] and 1.305x at r[3]: the absolute error is ~3.4e-13 and the derived allowance is `1e-14*(1+alpha*r)/alpha` = 2.0e-13.  So the right statement is neither `7000x wrong` nor `fine`: the engine very nearly delivers what its bisection promises, and the PROMISE is what is weak at small alpha.  A relative-error metric would have reported a four-order emergency; the derived absolute bound reports a 1.7x breach, and that difference is exactly why this family`s metric is absolute.  ⚠ Severity is a separate measurement and is NOT asserted here: the consumer is `exp(Q*r_k*t)`, which is ~I for either value, so the reachable consequence is the ~8e-14 relative perturbation of ALL K rates through the `r/mean` renormalisation -- canary scale, not emergency scale.  alpha is sampled by `alphaSlide` under an Exp prior and settable with `--gamma-alpha`, so the configuration is REACHABLE.",
-    "labels": [
-      "r[0]",
-      "r[3]"
-    ],
-    "whole_value": false
-  },
   "minted": {
     "date": "2026-11-20",
     "oracle": "high-precision",
