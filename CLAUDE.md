@@ -85,14 +85,15 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-11-20)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **440 suites / 4967 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **440 suites / 4969 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
 `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
 plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 2 skipped of 366 suites, 3200 passed /
-7 skipped of 3207 tests, ~5 min** — re-measured 2026-11-19 (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 2 skipped of 366 suites, 3202 passed /
+7 skipped of 3209 tests, ~5 min** — re-measured 2026-11-20 (+2 tests over the 2026-11-19 figure of 3200/3207 =
+the #196 `log γ ≤ 0` domain-edge guards in `tkf.test.ts`) (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
 3191/3198 tests = `desym-single-source` (9), the task-#190 stage-2 TS drift guard).  Historical note: the 3190/3197 recorded before
 2026-10-31 was 1 test short of what the stated tier-1 recipe actually collects, and neither gate added by the +I zero-generator
 batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
@@ -114,7 +115,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **303 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 219, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin) + the CI det-math clippy gate
+Rust: **312 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 219, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 312 later the same day = the #193/#194/#196 γ batch — 3 `kernels::tkf92` domain-edge guards plus 6 in `numerics::{math,gamma}`) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -123,6 +124,83 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### The γ batch (#193/#194/#196) — two accuracy fixes the ABSOLUTE tier found, and the overflow the first fix INTRODUCED (2026-11-20)
+Commit `42468cda`; finding `doc/findings/tkf91-gamma-reformulation-2026-11-20.md`. A **deliberate
+re-baseline** (both are accuracy fixes to the TARGET, so the sampler moves), driven by the two
+candidate defects T4.ABS declared red-on-arrival. Tasks #193/#194 closed, #196 closed, #197 opened.
+- **#193 — TKF91 `log γ` was 96× over its derived bound at `t=0.35` and 30× at `t=1.0`, AT THE
+  PRODUCTION DEFAULT indel rates** (λ=0.01, μ=0.011 — `lg.json`, `ecm-rest.json` AND the modelless
+  path). `γ = 1 − μβ/(λ(1−α))` cancels **twice** — once inside `β`'s numerator
+  `λ(e^{−λt} − e^{−μt})`, again in the final `1 − (1−γ)` — so the relative error is `~2u/(λt)²`, NOT
+  the `~u/((μ−λ)t)` the spec's error model claims. ★ That is why the old `ε' = 1e-6` threshold sat
+  where it did and why the error **PEAKED at the crossover** instead of being bounded by it: the
+  threshold was derived from a single-cancellation model and underpredicts by **6.0e+04×**. Replaced
+  by an `expm1` form with no accuracy threshold and no fitted constant, retiring both `ε'` and the
+  magic `(5μ+2λ)/6` Taylor coefficient. Worst relative error over `λt ∈ [1e-6, 10]`: **1.328e-05 →
+  4.207e-15**. ⚠ The governing parameter is **`λt`, not `(μ−λ)t`** as the spec's closing note asserts
+  (error peak scale-invariant at `λt = 1e-5` for every λ) — and at production λ the peak sits at
+  `t = 1e-3`, which is EXACTLY the BioNJ warm-start branch-length floor.
+- **#194 — `yang_gamma_rates` used an ABSOLUTE bisection stop**, returning `3.37e-13` at α=0.05 where
+  the truth is `4.81e-17`. Now RELATIVE with a geometric bracket. ★ The ~7000× RELATIVE headline is
+  the WRONG metric — against the bisection's own declared absolute tolerance the breach is **1.686×**;
+  reachable, since α is sampled by `alphaSlide` and settable via `--gamma-alpha`.
+- **★ #196 — THE #193 FIX INTRODUCED A SILENT WRONG ANSWER AT THE OTHER END OF THE DOMAIN, in BOTH
+  tiers, and this is the lesson of the batch.** `S = d·φ(λt) + λ·φ(−dt)` contains `e^{λt}` and
+  **overflows at `λt > 709.78`**, while `α = e^{−μt}` underflows at `μt > 745.13`. Which comes first
+  depends on **μ/λ** (dividing line **1.0498**) and the two fail DIFFERENTLY: above it `0·∞ = NaN`
+  (loud); below it `finite·∞ = +∞`, which `clamp01` turns into **γ = 1 where the truth is 9.65e-4**
+  and `log(+∞)` turns into **`log γ = +∞` — a log-probability above zero, the limit's sign INVERTED**,
+  flowing straight into `drow_i = p.log_gamma` (`tkf92.rs:157`, `:253`). **Reached in practice:** a
+  chain under no branch-length prior sampled branch length **100281** (`λt = 3008`), which is what
+  made `_diag_pswm_isolation` fail. ⛔ That also **falsifies** the in-batch finding's own §6 claim that
+  `λt ≪ 1` at production rates (retracted there) — nothing stops a length runaway without a prior.
+  FIX = the exact bounded identity `α·S = d·(e^{−dt} − α(1+λt)) + λ·α·φ(−dt)`, single-sourced per tier
+  as `tkf_gamma_alpha_s` / `tkfGammaAlphaS`, selected on **REPRESENTABILITY** (`is_finite`) not on any
+  tolerance; bit-identical to the direct product wherever both are representable (**744/744** cells vs
+  80-digit mpmath), but the second arm reintroduces the cancellation below `λt ≈ 1`, so **neither form
+  covers the range alone**. ⛔ MEASURED: an `α === 0` guard is NOT sufficient and is wrong in **BOTH**
+  directions (returns 1 at `t=7.1e4`; returns 0 where the truth is still 5.81e-4). ★ And the pre-#193
+  code DID return 0 here — via `β`'s own `denominator == 0` guard — but **exactly 0 where the truth is
+  representable** (5.81e-4 in the μ=1.001λ regime), so *"restore the old behaviour" was the wrong
+  target*; the gates assert the mathematical truth instead.
+- **⛔ WHY EVERY TIER WAS BLIND TO #196 — three mechanisms, all measured, the reusable part.**
+  **(1) DIFFERENTIAL**: TS and Rust share the expression, so `engine-logsub-parity` 1019/1019 at
+  exactly `0.00e+0` was **comparing `+∞` to `+∞`** — agreement on a wrong answer, the T4.ABS thesis
+  demonstrated against the very batch that built it. **(2) ABSOLUTE**: the kernel oracle's
+  `tkf91-joint-log` cells are frozen at `t = 0.35` and `1.0`, so **a cell at an ordinary parameter
+  value says nothing about a domain edge** (⇒ #197, domain-edge cells). **(3) GATE SHAPE**: the only
+  firing assertion checked the LINEAR γ's *finiteness*, so the log path — the silent, worse failure —
+  was covered by NOTHING. Both tiers now assert **`log γ ≤ 0`** across a 19-point `t` spectrum in 4
+  μ/λ regimes; that assertion's absence is what let the `+∞` ship.
+- **GATES: 5 new (2 TS, 3 cargo), each proven non-vacuous by reverting** — 4 TS failures incl.
+  `γ … got 1, mpmath 0.000965` and `logGamma = Infinity > 0`; the Rust pin reports
+  `log_gamma = inf > 0 at lambda=0.01 mu=0.011 t=7.1e4`. Bit-identity to the direct product pinned in
+  Rust over 344 cells via `to_bits()`.
+- **GOLDEN RE-BASELINE, field by field over all 70 records:** `moveType` **0/70** changed, `accepted`
+  **0/70**, `branches` **0/70**, `logHR_bits` 6/30 (bl) + 8/40 (attach), worst `|Δ logHR|` **4.62e-14 /
+  5.68e-14** — **no accept flipped**. ★ Attribution PROVED not assumed: the regenerated `bl` iter-5 hex
+  is exactly the value the pre-#196 build produced, and these fixtures' longest branch is 2.01/2.31,
+  far below the overflow onset ⇒ the goldens moved from **#193 alone**. The four `mcmc` cells went
+  `regen` (prior digests into the append-only `history[]`) then `mint` (oracle back to `ts-cli`).
+  `golden verify` stayed **KNOWN DEFECT=3 OK=30** — predicted, since the repair engages only above
+  `λt = 709.78` and the kernel cells are at `t = 0.35/1.0`.
+- **REPORTED, NOT FIXED:** `log(1−γ)`'s four-log form rounds microscopically **POSITIVE** where the
+  truth is `0⁻` — worst **+2.27e-13** (λ=1e-4, t=1e-300), but **≤1.4e-87** for any reachable
+  `t ∈ [1e-9, 1e3]`. Pre-existing to #193, a different class from the `+∞`; the gates bound it by a
+  **DERIVED** `64·ε·max(1,|log α|,|log(1−α)|)` rather than asserting `≤ 0` (false) or clamping.
+  **DECLINED:** a single-form `ψ` alternative (uniformly valid, branch-free) is equally accurate but
+  moves **300 of 744** cells by a ULP — a re-baseline of everything already validated, for a shape
+  preference.
+- ⚠ **The LaTeX `\secref{logspace}` now DISAGREES with the code.** A written amendment proposal sits
+  at `doc/proposals/tkf-gamma-expm1-latex-amendment.md`, **AWAITING APPROVAL**; no LaTeX is touched.
+  The normal spec-first ordering was **INVERTED** here (both fixes were approved and executed as
+  numerical-accuracy work on measured evidence; the spec implication surfaced afterwards) — flagged in
+  the proposal as a process point rather than smoothed over.
+- ⚠ **OPERATIONAL, costly to rediscover:** `engine-logsub-parity` was killed twice at *exactly* 258912
+  log bytes — a **background-task wall-clock limit (~65 min) terminating the process group**, not a
+  crash and not the `native-cli-tkfdp` timeout. Launching it `setsid`-detached survived and completed
+  in 93.5 min.
 
 ### The reversible-`exp(Q·t)` conditioning batch — a REFUTED reformulation, one re-baseline, and a NEW live codon defect (2026-11-19)
 Findings `doc/findings/symmetrised-peel-refuted-pade-is-the-answer-2026-11-19.md` (the derivation, both
