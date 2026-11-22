@@ -226,7 +226,7 @@ graph TD
   W12["W12 UNIT<br/>the 299 pure-TS unit<br/>suites (D13 / D-B)"]
 
   W6N["W6.A-numerics<br/>(-9, -13)"]
-  W11N["W11-numerics<br/>O5 (-1), O4b (-6)<br/>D-D / D-G"]
+  W11N["W11-numerics<br/>O5 (W11-1)<br/>D-D"]
 
   W1 --> W3
   W2 --> W3
@@ -252,12 +252,13 @@ and the refusal halves of **51 of 73** `native-cli-*` suites have no freeze shap
 
 ★ **TWO EDGES ADDED BY THE 2026-11-22 DECISIONS, and one node split out.** **`W12 → W10` is NEW and
 SOLID**, carrying **D13** (D-B). And **`W11-numerics → W3` is NEW and SOLID**: the perf ladder was wholly
-dotted because no perf item gated a freeze, but **O5 (W11-1, decided D-D) and O4b (W11-6, decided D-G)
-BOTH MOVE FLOATS**, so RULE 1 binds on them exactly as it binds on W6.A-9/-13 — they must land BEFORE the
-cells they move, i.e. before W3's freeze, not in the Phase-F tail. The rest of W11 stays dotted and
-capacity-driven. ⛔ **O4b's case is the sharper one and it is the largest sequencing consequence in the
-plan**: changing the RNG changes the DRAW STREAM, so it changes every trajectory, not a float here and
-there — see §3 W11-6.
+dotted because no perf item gated a freeze, but **O5 (W11-1, decided D-D) MOVES EVERY FLOAT IN EVERY
+TIER** — it fixes the Audit summation order — so RULE 1 binds on it exactly as it binds on W6.A-9/-13: it
+must land BEFORE the cells it moves, i.e. before W3's freeze, not in the Phase-F tail. ★ **That single
+edge is the plan's largest sequencing consequence**: it moves an increment out of Phase F into Phase B,
+creates the B-6b re-baseline window, and adds an ENTRY CONDITION to Phase C (§6). The rest of W11 stays
+dotted and capacity-driven. ⚠ **W11-6 (O4b, drop MT19937) is NO LONGER a node here** — it is RELEGATED to
+an unscheduled future cleanup (owner, 2026-11-22; §3 W11-6), so it no longer drives any edge.
 
 ⚠ **FOUR EDGES WERE CORRECTED because the graph disagreed with the prose, and a graph that disagrees with
 the prose is worse than no graph.** `W4 → W3` is **DOTTED** (W4 gives a TRUSTWORTHINESS argument and Phase C
@@ -758,7 +759,8 @@ after ~150 `mcmc` + 263 `engine` cells exist. With #193/#196/#194 now SHIPPED (W
 CLOSED (D-L CONFIRMED, owner 2026-11-22: option (ii), *"Yes, (ii) is correct."*): the declaration is NOT
 flipped and the SCORING is fixed, so the `--summed-out-msa --gtr` cell is a **parity** cell, not a refusal
 cell. The sequencing obligation survives because the fix must land before the freeze. (T-20 tracks it as
-**#7**; the sequencing half, briefly numbered #15, is folded into that row.)
+**#7**, with its sequencing half folded into that row. ⚠ A superseded draft briefly numbered that half
+"#15" — ★ **T-20 #15 is NOT this item**; it is the O4b timing row, now closed by relegation.)
 
 ### ★ W6.A-2 — DECIDED AND CONFIRMED: fix the SCORING, do NOT flip the declaration (D-L)
 
@@ -963,12 +965,17 @@ reading allowed), `adapt-weights` with an untracked move, `slice-branch × owner
 | ★ **#194 `yang_gamma_rates` relative stop condition** — same: listed open in an earlier draft | **SHIPPED.** `numerics/gamma.rs:90` "The stop condition is relative — `hi − lo < 1e-14·lo`"; `:179` `inv_reg_lower_inc_gamma_is_relatively_accurate_at_small_a` asserts `rel < 1e-11` and its own message names what an ABSOLUTE bracket returns instead. ⚠ Also corrects a claim the draft carried: **there is NO `--gamma-alpha` flag on either tier** (only `--weight-gamma-alpha`); α is ALWAYS sampled (`Exp(1)` at `sampleInitial`, then slid), which makes the small-α regime MORE reachable than "settable", since `P(α < 0.05) ≈ 4.9%` from the prior alone |
 | `golden verify` reported as `KNOWN DEFECT=6 OK=27` | **STALE** — the #193/#194 fixes CLEARED three declarations and the red-on-arrival mechanism completed its cycle (the first post-fix run exited **6, KNOWN DEFECT RESOLVED**, naming the three cells whose declaration had become the lie). MEASURED now: **3** cells carry a non-empty `known_defect` ⇒ `KNOWN DEFECT=3 OK=30` |
 
-#### W6.D — two READOUT/TRIAGE items with no home in any tranche
+#### W6.D — three items with no home in any tranche (two READOUT/TRIAGE + the snapshot format version)
+
+⚠ **W6.D is the catch-all its header names: items that are real, small, and belong to no tranche.**
+**W6.D-3 is NOT a capability port** (it has no TS counterpart), so it does not belong in W6.B, whose
+register admits only PORT / DROPPED-BECAUSE / NARROWING dispositions under D-C.
 
 | # | Item | Size | Disposition needed |
 |---|---|---|---|
 | W6.D-1 | ★ **the `MCMCTrace.errorCounts` / `MCMCConfig.strictMoves` fault channel has NO native equivalent** — a per-move-type counter of errors raised inside a proposal kernel, plus a strict mode that re-throws instead of counting. MEASURED: `grep -rn 'errorCounts\|strictMoves' rust/src/` ⇒ **1** hit; the live TS consumers are `ts/experiments/*` diagnostics. It is a DIAGNOSTIC readout that disappears silently at deletion | S | **PORT** (a `--move-errors <file>` sibling of `--move-stats`, which exists precisely because the native binary prints nothing on success) **or DECLARE DROPPED with the user-visible consequence** — today a kernel fault is tallied and surfaced; natively there is no channel for it at all |
 | W6.D-2 | **burn-in adaptation residue** — the old `burnIn>0` multi-boundary σ/K/S adaptation was shipped at CO-4, but whether any residue survives is UNMEASURED | S | **TRIAGE FIRST**: re-measure a `burnIn>0` chain native-vs-TS at `--trace --thinning 1` (T-13) before sizing anything. It is listed so the unknown is tracked rather than forgotten |
+| ★ **W6.D-3** | ★ **a `Snapshot` FORMAT-VERSION field, refused BY NAME on mismatch — the groundwork the owner asked for when relegating O4b** (*"perhaps adding a snapshot field into the plan to lay the ground for doing it more safely later"*, 2026-11-22). ✔ MEASURED: `Snapshot` has **no version field** and **no `deny_unknown_fields`**; the resume path (`commands/mcmc.rs:2630-2639`) checks, in order, struct shape → **`fingerprint` equality (`:2633`)** → **`rng_hex` word count (`:2637`)** — so a future format change surfaces either as the misleading *"written for a different model/seed/weights"* (if the clap surface also moved, since the fingerprint is the canonicalised deny-filtered `Cmd::Mcmc`) or as the internal *"MTState hex has N words, expected 624"*. ⛔ **Neither says the format changed.** ⇒ add `version: u32` (`#[serde(default)]`, so an un-versioned legacy checkpoint deserializes and can then be refused with a WRITTEN message rather than serde's generic `missing field`), and refuse a mismatch BEFORE the fingerprint comparison | **XS** | ⇒ **DO IT.** ★ **Not conditional on O4b** — it is a prerequisite of EVERY snapshot-format change, and the plan already schedules two: **W9-6** (record the exec mode in the checkpoint; `snapshot.rs` has no exec-mode field) and **W9-7** (keep the snapshot engine-agnostic for cross-ENGINE resume). ⛔ **Done condition, all three parts:** (1) a version field is present and written; (2) a mismatched version is refused BY NAME with a message that says *the format changed*; (3) a test proves the version refusal fires **BEFORE** the `fingerprint` check — because the measured order is what makes today's diagnostic misleading, so an untested ordering reintroduces the defect. ★ **No re-baseline, and that is a checked property not a hope:** the field is additive and every committed cell's `input_digest` covers `argv ‖ exec_mode ‖ inputs`, not snapshot contents; the two-step resume cells (W3.A-8) compare LEGS to each other, so a new key in both legs' snapshots moves no frozen byte. ⚠ **Schedule it EARLY (Phase A)** — before W9-6/-7 touch `snapshot.rs`, and before the resume cells freeze, so the version is in the format the cells freeze rather than added under them |
 
 ---
 
@@ -1155,8 +1162,8 @@ contract — maps onto it **directly** (W9-0).
 | W9-3 | **re-cut `EngineHandle` over `NativeRunConfig`.** The resident-stepping API that would solve W9-2 exists (`step()`, `current_log_target()`, `branch_lengths_json()`, `indel_rates()`) but its constructor `engine_handle_new` (`wasm_api.rs:3028`) is a **~40-POSITIONAL-ARGUMENT** legacy signature covering only base TKF92 + GTR + the +I/+Γ mixture — no substitution owners, no Mode-2, no trait-CTMC, no BMTR, no CAT/cmixture | M | a real config runs through the handle | ★ 40 positionals is the same anti-pattern the no-closures rule targets, read the other way |
 | W9-4 | **the engine emits the full `FromWorker` set**, including the three payloads the TS worker currently COMPUTES: `LiveSnapshot` (ladderized leaf+ancestral rows, per-row tree x-coords, parent indices, the K-draw ancestral boil), `RunSummary.classEss` (per-move-class ESS + wall-clock), `ResultsMsg` (MEA consensus alignment, MCC tree plain + clade-annotated, MEA/MCC scores, per-column reliabilities) | L | the dashboard renders identically | ⚠ the native binary prints NOTHING on a successful run today; `--move-stats` was the first machine-readable counter output. Threading progress emission through the run loop afterwards is invasive |
 | W9-5 | **`evolmoves capabilities --json`** — the supported plugin set, version, build fingerprint, available exec modes, AND the detected GPU adapter + which optional wgpu capabilities are actually enabled (f64, push constants, timestamp queries, subgroups, buffer limits) | S | the web stops hardcoding a drifting support list | `build-info` (`commands/build_info.rs`, 28 lines) is the seam; it carries no plugin set, no exec-mode list, no GPU query |
-| W9-6 | **record the exec mode IN the output artifact AND in the checkpoint**, so audit-tier eligibility is a checkable property of the artifact rather than an assumption in UI code | S | — | ⚠ changes output/snapshot CONTENTS, which the desktop requirements flag as "the expensive kind to revisit". `snapshot.rs` (82 lines) has no exec-mode field. The golden tier already refuses a non-Audit cell at load, so the harness wants this too |
-| W9-7 | **keep `MCMCSnapshot` engine-agnostic** ⇒ cross-ENGINE resume (start in the browser on wasm, finish natively) | M | a browser-written checkpoint resumes natively byte-identically | UNVERIFIED whether any cross-engine resume test exists; the whole resume family is native-vs-native. "Free to preserve, expensive to remove once present." Entangled with the TS-exact `manifestDigest` (W6.B) |
+| W9-6 | **record the exec mode IN the output artifact AND in the checkpoint**, so audit-tier eligibility is a checkable property of the artifact rather than an assumption in UI code | S | — | ⚠ changes output/snapshot CONTENTS, which the desktop requirements flag as "the expensive kind to revisit". `snapshot.rs` (82 lines) has no exec-mode field. The golden tier already refuses a non-Audit cell at load, so the harness wants this too. ★ **Sequence AFTER W6.D-3** — it is a snapshot-format change, and W6.D-3 is what makes such a change diagnosable |
+| W9-7 | **keep `MCMCSnapshot` engine-agnostic** ⇒ cross-ENGINE resume (start in the browser on wasm, finish natively) | M | a browser-written checkpoint resumes natively byte-identically | UNVERIFIED whether any cross-engine resume test exists; the whole resume family is native-vs-native. "Free to preserve, expensive to remove once present." Entangled with the TS-exact `manifestDigest` (W6.B). ★ **Also sequence AFTER W6.D-3**: a second snapshot-format consumer is exactly the case a format version exists for |
 | W9-8 | **`ts/ledger/epoch.ts`** — the block PRODUCER (`:193` `await runMCMC(...)`) must carry the epoch contract (genesis checkpoint, bit-exact resume from {state, rngState}, one block per epoch) across to Rust | L | a signed block is produced with no `ts/mcmc-runner` import | the resume PRIMITIVE exists engine-side; what is missing is the checkpoint/block assembly above it |
 | W9-9 | **`scripts/mcp-server.ts` / `ts/agent/tools.ts`** (75 eager `ts/` files) — re-point at the native binary or the wasm engine via the existing `RunHost` injection seam (`ts/agent/tools.ts:363` `export interface RunHost`, `:379` `setRunHost`) | M | `npm run mcp` works with no kernel import | ★ the RunHost seam is the pattern to generalise; one Rust-backed run host serves both the MCP server and the web agent path |
 | W9-10 | **the web Playwright determinism gate** (`web/playwright/determinism-gate.spec.ts`) has NO Rust leg (`grep -n 'native\|rust\|engine_'` returns nothing) — its oracle is `ts/ledger/determinism-harness.runDeterminismHashVector`. Successor: compare the browser hash vector against the native `--trajectory-hash`, already gated native-vs-wasm | S | the gate passes with a Rust oracle | turns a TS-oracle gate into a cross-tier one |
@@ -1203,58 +1210,72 @@ is substantially RIGHT for a reason the briefing does not give.**
 
 ★ **Accurate restatement of "mined out":** the CPU bit-safe lane and the GPU lane are mined out *by
 measurement*. What remains is (a) #32 constant-factor hygiene, which is the same shape as FOUR
-measured-neutral-or-worse attempts in this repo, (b) O4a/O4b, which are maintainability and a flag-day
-respectively with no measured perf claim attached, and (c) O5, which is a reproducibility item.
+measured-neutral-or-worse attempts in this repo, (b) O4a, which is maintainability with no measured perf
+claim attached (⚠ **O4b is RELEGATED — off the schedule entirely**, W11-6 below), and (c) O5, which is a
+reproducibility item.
 
 | # | Increment | Size | Status / note |
 |---|---|---|---|
-| W11-1 | ★ **O5 / item 25 — a fixed shared summation order for the Audit tier, MOVED OUT of the perf plan and INTO this one** | XL | **This is the item the owner most needs to decide, and it is not in the perf plan's natural home.** `exec_mode.rs:5-16` gives Audit TWO justifications: (a) "every numeric path reproduces the TS expression tree bit-for-bit" and (b) "native⇔wasm bit-identical, ledger-safe". **(a) DIES with TS. (b) SURVIVES and is load-bearing** — the web UI stays JS by directive, so wasm remains a production engine, and the ledger audit tier is evolbrew's reproducibility firewall. ★ **The consequence nobody has written down:** what PINS the audit summation order TODAY is `engine-logsub-parity` — **1019 jest cases over 263 blocks** against the TS reference, spanning every model family. The native⇔wasm trajectory hash **CANNOT see a source-level reassociation**, because native and wasm are the SAME Rust source compiled to two targets (a reassociation moves both); it only catches TARGET divergence (FMA, BLAS dispatch, libm), which `detgemm` + `detm` already close by construction. So deleting TS removes the only broad instrument over the audit fold order. ⚠ **CORRECTION — the "4 `mcmc` cells + 24 kernel cells" successor count is computed against TODAY's estate, not the post-Phase-C one, and the "cheaper after Phase 4" reasoning INVERTS the instrument dependency.** By Phase F the estate is **~150+ `mcmc`/`cli` cells + 263 `engine` cells + ~49 `kernel` cells** (§4.0's granularity rule), so a post-deletion fold-order change is a **regen of ~460 cells with no certifying oracle** — and the `kernel` family **REFUSES `WriteMode::Regen` outright**. So the Phase-F placement buys MECHANICAL cheapness at the price of making the change UNVERIFIABLE, which is the opposite of O5's stated purpose. ★ **DECIDED — T-20 #5 (D-D, owner 2026-11-22): OPTION (a) — LAND O5 BEFORE DELETION.** *"if 'land O5 before deletion' solves this issue, then just do that."* ⇒ **O5 MOVES OUT OF PHASE F and into the pre-deletion phases** (§6: Phase B/C, under RULE 1 — the new `W11-numerics → W3` graph edge), landing while the **1019 `engine-logsub-parity` jest cases over 263 blocks** still pin the audit fold order against an independent implementation. ⛔ **Option (b) is now REJECTED**: regenerating ~460 cells on engine authority alone is T-2's canonisation hazard, and the `kernel` family REFUSES `WriteMode::Regen` outright, so (b) was not even uniformly available. **THE ACCEPTED COST, stated so nobody re-discovers it as a surprise: a CROSS-TIER RE-BASELINE — TS + wasm + native + every parity family move together.** Concretely: `npm run build:wasm` in the same change (T-4 — a native-only rebuild leaves the TS leg on old code, three incidents); the `engine-logsub-parity` backstop re-run in full (~95 min) as the CERTIFYING measurement, not a formality; the 4 committed `mcmc` cells + 5 `cli` cells re-minted with TS still present; and the `kernel` family re-verified (⛔ NOT regenerated — a fold-order change that moves a `kernel` cell's value is an `EngineInaccurate` signal to investigate, since mpmath did not move). ★ **And the ORDERING WITHIN the pre-deletion window matters: O5 must land BEFORE W3's freeze, not merely before deletion** — a cell frozen pre-O5 and re-baselined post-O5 is the same unverifiable regen one phase earlier |
+| W11-1 | ★ **O5 / item 25 — a fixed shared summation order for the Audit tier, MOVED OUT of the perf plan and INTO this one** | XL | ★ **DECIDED (D-D) — and with O4b relegated this is the plan's LARGEST SEQUENCING CONSEQUENCE: the only item whose placement adds a graph edge (§2 `W11-numerics → W3`), creates a phase slot (B-6b) and adds an entry condition to Phase C.** It was also not in the perf plan's natural home. `exec_mode.rs:5-16` gives Audit TWO justifications: (a) "every numeric path reproduces the TS expression tree bit-for-bit" and (b) "native⇔wasm bit-identical, ledger-safe". **(a) DIES with TS. (b) SURVIVES and is load-bearing** — the web UI stays JS by directive, so wasm remains a production engine, and the ledger audit tier is evolbrew's reproducibility firewall. ★ **The consequence nobody has written down:** what PINS the audit summation order TODAY is `engine-logsub-parity` — **1019 jest cases over 263 blocks** against the TS reference, spanning every model family. The native⇔wasm trajectory hash **CANNOT see a source-level reassociation**, because native and wasm are the SAME Rust source compiled to two targets (a reassociation moves both); it only catches TARGET divergence (FMA, BLAS dispatch, libm), which `detgemm` + `detm` already close by construction. So deleting TS removes the only broad instrument over the audit fold order. ⚠ **CORRECTION — the "4 `mcmc` cells + 24 kernel cells" successor count is computed against TODAY's estate, not the post-Phase-C one, and the "cheaper after Phase 4" reasoning INVERTS the instrument dependency.** By Phase F the estate is **~150+ `mcmc`/`cli` cells + 263 `engine` cells + ~49 `kernel` cells** (§4.0's granularity rule), so a post-deletion fold-order change is a **regen of ~460 cells with no certifying oracle** — and the `kernel` family **REFUSES `WriteMode::Regen` outright**. So the Phase-F placement buys MECHANICAL cheapness at the price of making the change UNVERIFIABLE, which is the opposite of O5's stated purpose. ★ **DECIDED — T-20 #5 (D-D, owner 2026-11-22): OPTION (a) — LAND O5 BEFORE DELETION.** *"if 'land O5 before deletion' solves this issue, then just do that."* ⇒ **O5 MOVES OUT OF PHASE F and into the pre-deletion phases** (§6: Phase B/C, under RULE 1 — the new `W11-numerics → W3` graph edge), landing while the **1019 `engine-logsub-parity` jest cases over 263 blocks** still pin the audit fold order against an independent implementation. ⛔ **Option (b) is now REJECTED**: regenerating ~460 cells on engine authority alone is T-2's canonisation hazard, and the `kernel` family REFUSES `WriteMode::Regen` outright, so (b) was not even uniformly available. **THE ACCEPTED COST, stated so nobody re-discovers it as a surprise: a CROSS-TIER RE-BASELINE — TS + wasm + native + every parity family move together.** Concretely: `npm run build:wasm` in the same change (T-4 — a native-only rebuild leaves the TS leg on old code, three incidents); the `engine-logsub-parity` backstop re-run in full (~95 min) as the CERTIFYING measurement, not a formality; the 4 committed `mcmc` cells + 5 `cli` cells re-minted with TS still present; and the `kernel` family re-verified (⛔ NOT regenerated — a fold-order change that moves a `kernel` cell's value is an `EngineInaccurate` signal to investigate, since mpmath did not move). ★ **And the ORDERING WITHIN the pre-deletion window matters: O5 must land BEFORE W3's freeze, not merely before deletion** — a cell frozen pre-O5 and re-baselined post-O5 is the same unverifiable regen one phase earlier |
 | W11-2 | **#32 / items 17 + 11 — constant-factor hygiene** (4 traceback front-inserts at `align/kernels.rs:537,883` + `align/triad.rs:203,240`; a per-call `Vec::with_capacity` in `numerics/math.rs:113` `log_hypergeom_2f1`; ~28 per-call `vec!`s in `kernels/holmes_rubin.rs:39-128,171-346,371-417`; the per-candidate `FelsensteinUpDownScratch::new` in `score_edge`) | M | ⚠ **MEASURE-FIRST with a pre-registered abandon criterion and an explicit expect-neutral prior.** This is the SAME SHAPE as three items this repo has already measured neutral and reverted: history-overlay B1 (−0.4% to −3.2%, mostly noise), B2b (change `[-0.89%, +0.52%, +2.03%]`, p=0.50, reverted), and the #192 `exp_at` result memo (achievable 1.029× at A=20, declined). All three were allocation/indirection-shaped |
 | W11-3 | **item 12 — the `TreeLayout` half** (the double-compute half is done: `tree.rs:117-120` `postorder_from_dir` exists with 51 call sites; plain `postorder(` still at 25, `directed_topology(` at 109, `canonical_root(` at 80; `grep -rn 'TreeLayout\|struct Layout' rust/src/` returns NOTHING) | S | bit-neutral, low value |
 | W11-4 | **item 18 — 5 Mode-2 RK4 integrators → one generic `rk4_step`** (`grep -rn 'fn rk4\|rk4_generic'` returns nothing; k1/k2/k3/k4 still inlined at `densities.rs:1112, 1231, 1888`) | S | ~60 lines, no perf. The §29 Mode-2 parity re-run is the whole price |
 | W11-5 | **O4a / item 15 — finish the one-serde-struct config.** `NativeRunConfig` exists, but **5 JSON STRING CHANNELS survive inside the native path**: `adapt_json` (`run.rs:284`), `tkfdp_json` (`:377`), `trait_json` (`:384`), `mode2_json` (`:390`) and an ASSEMBLED `format!`-concatenated `x5_json` (`:620-694`); `grep -c '_json' rust/src/engine/run.rs` = 32; `grep -rn 'fn parse_.*_json' rust/src/ \| wc -l` = 20; and `EngineState::new` is still called with ~50 positional args (`run.rs:1091`) | L | half-done, and the remaining half is a maintainability + Phase-4-codegen prerequisite, **not** a perf win. No measured perf claim was ever attached to it |
-| W11-6 | ★ **APPROVED-IN-PRINCIPLE (D-G, owner 2026-11-22) — AND IT CARRIES THE LARGEST SEQUENCING CONSEQUENCE IN THE PLAN, WHICH WAS NOT WRITTEN DOWN BEFORE. O4b / item 26 — drop the MT19937 byte-compat RNG + the per-move fork** | XL | ⛔ **See the dedicated block below the table — do NOT plan this from this row alone.** The owner's grant: *"yes you can drop the MT19937 RNG once it's no longer needed for TypeScript compliance. As long as we have a stable reproducible robust RNG, it doesn't need to be the exact same one as TypeScript uses once TypeScript is no longer in play."* ⇒ the permission is real; the TIMING is now the whole question, because **changing the RNG changes the DRAW STREAM, hence EVERY trajectory — not a float here and there** |
+| W11-6 | ⛔ **NOT AN INCREMENT. RELEGATED (owner, 2026-11-22) — O4b / item 26, drop the MT19937 byte-compat RNG + the per-move fork** | — | ⛔ **OFF THE SCHEDULE, in no phase, and NOT a decision point.** *"we can relegate it to a possible future low-benefit cleanup operation and take it off the plan, perhaps adding a snapshot field into the plan to lay the ground for doing it more safely later."* ⇒ see the block below for the measured benefit/cost, the reason it has no deadline, and the safe route if it is ever revived. The one piece that IS being done is the `Snapshot` format-version field (**W6.D-3**) |
 | W11-7 | **commit a criterion baseline.** The benches exist (`rust/benches/{engine_chain,engine_external}.rs`, wired at `Cargo.toml:96-110`) but there is **no committed baseline**: `git check-ignore -v rust/target/criterion/engine_chain_dna4_len20_n100/p2-pre/estimates.json` resolves to `rust/.gitignore:1:/target`, and `engine_chain.rs:14` says "NOT a CI gate". ⚠ Additionally the quoted `p2-pre` figures (dna4 54 ms / protein8 840 ms) in CLAUDE.md and the bench header are **STALE BY ~2×** — re-measured 40.25 / 416.80 ms | S | if a perf lane survives at all, this is its cheapest prerequisite. Any future A/B against "p2-pre" on a fresh checkout silently has no baseline |
 | W11-9 | ★ **the n=400 TKF-DP PAIR PEEL — where the runtime actually is, and the one unclosed perf question** | L | #192 MEASURED it at **≥68.5% of an n=400 chain, 31 ms/call**, and cache-hostile in BOTH layers (hit rate EXACTLY 0 below C=512 = 655 MB; `felsenstein_paired.rs:222` calls `ReversibleExp::new` directly with ~100 distinct generators over ~100 calls, so a decomposition cache misses too). ⛔ Its own finding's conclusion is "it needs a different algorithmic idea, not a cache" ⇒ this is NOT a W11-2-shaped item and the T-11 expect-neutral prior does not apply. Listed so the perf ladder's CLOSURE is complete rather than appearing mined out while its largest measured hot spot has no row |
 | W11-8 | **#49 — unify the align-proposal emission on sampled params** (`override → proposalSub` hook) | L | ⚠ **its blocker IS TS.** Today it is a cross-tier behaviour change: both tiers must move together or every override-owner parity gate reds, so it costs a coordinated TS+Rust edit plus a re-baseline of ~10 owner families. After Phase 4 it is a Rust-only change plus a golden re-freeze. **Sequence it AFTER retirement.** It is a mixing INEFFICIENCY, not a correctness bug (the proposal is a free choice) |
 
-### ⚠⚠ W11-6 / O4b — the SEQUENCING CONSEQUENCE (D-G). Read this before scheduling it.
+### W11-6 / O4b — ⛔ RELEGATED: a future low-benefit cleanup, NOT SCHEDULED
 
-★ **Owner decision (2026-11-22): dropping MT19937 is APPROVED once TS is out of play** — *"As long as we
-have a stable reproducible robust RNG, it doesn't need to be the exact same one as TypeScript uses once
-TypeScript is no longer in play."* ⛔ **But the consequence the permission does NOT settle, and which is
-the largest in the plan: an RNG change changes the DRAW STREAM, so it changes EVERY TRAJECTORY.** It is
-not a reassociation that moves a logL by a ULP and might flip a late accept — it is a different move
-sequence from iteration 1. Therefore:
+★ **Owner, 2026-11-22, settling it:** *"we can relegate it to a possible future low-benefit cleanup
+operation and take it off the plan, perhaps adding a snapshot field into the plan to lay the ground for
+doing it more safely later."* ⇒ **O4b is in NO phase, is NOT a decision point, and is NOT an open
+question.** The groundwork the owner asked for is **W6.D-3** (the `Snapshot` format-version field), which
+IS scheduled.
 
-- ⛔ **EVERY frozen `mcmc` cell and EVERY `engine` cell whose question involves a chain is invalidated.**
-  By Phase C that is **~150+ `mcmc`/`cli` cells + 263 `engine` cells**. A `kernel` cell is *not* affected
-  (a probe is a pure `(generator, t)` → matrix question with no draws), which is the one piece of good news
-  and also why the `kernel` family's `Regen` refusal does not block this.
-- ⛔ **SO IT MUST LAND BEFORE W3's FREEZE, OR NEVER.** Landing it after the freeze forces a regen of ~460
-  cells **with NO certifying oracle** — which is precisely the outcome **D-D just rejected for O5**, arriving
-  through a different door. The two decisions must be read together.
-- ★ **RECOMMENDATION: combine O4b with O5 in ONE pre-deletion re-baseline window**, so the programme pays
-  for **one** cross-tier re-baseline rather than two. Both move floats/streams; both need TS present to
-  certify; both need `npm run build:wasm` in the same change (T-4) and the full ~95-min
-  `engine-logsub-parity` backstop as the certifying measurement. Doing them separately doubles the most
-  expensive measurement in the repo and doubles the window in which the estate is mid-re-baseline.
-- ⇒ **O4b is a PHASE-A/B DECISION POINT, not a Phase-F cleanup.** The two live options are: **(α) land it
-  early, with O5, in one combined re-baseline** (recommended); or **(β) never** — decline it and keep
-  MT19937 permanently, which costs only the simplification and a modest throughput gain (the plan's own
-  assessment: "the weakest benefit/cost ratio in the ladder"). ⛔ **There is no viable (γ) "do it later"**:
-  after the freeze it is unverifiable, and the permission's own precondition ("once TypeScript is no longer
-  in play") is exactly the moment the certifying instrument disappears. **That tension is the finding** —
-  the grant's natural reading ("do it after retirement") is the one timing that cannot be certified.
+⛔ **RETRACTION, because leaving it would misdirect the next reader.** An earlier draft of this block
+called O4b *"the largest sequencing consequence in the plan"*. **That claim is WITHDRAWN** — an item off
+the schedule cannot be the plan's largest sequencing consequence, and leaving the superlative here would
+point attention at a non-item. ★ **The largest sequencing consequence is now W11-1 (O5), moved pre-freeze
+by D-D**: it alone adds the `W11-numerics → W3` edge (§2), creates the B-6b re-baseline window, moves an
+increment out of Phase F, and adds an entry condition to Phase C (§6).
 
-★ **WHAT THE REPLACEMENT MUST PRESERVE — measured at HEAD, not assumed.**
+**WHY RELEGATED — benefit and cost, both measured.**
+
+| | Measured |
+|---|---|
+| **Benefit** | **189 lines** of compatibility code (`rust/src/numerics/rng.rs`), whose own header states its ONLY purpose: *"so the Rust engine draws the IDENTICAL f64 stream as the TS reference for a given integer seed"* ⇒ the justification **evaporates** at retirement. Plus **~2.5 KB of checkpoint state** per snapshot (`rng_hex` = 5000 hex chars = `mti` + 624 words), and marginally better generator quality |
+| **Cost** | a **re-baseline of ~460 frozen cells** — ~150+ `mcmc`/`cli` + 263 `engine` — because an RNG change moves the **DRAW STREAM**, hence every trajectory from iteration 1. Not a ULP that might flip a late accept: a different move sequence. (A `kernel` cell is NOT affected — a probe is a pure `(generator, t)` → matrix question with no draws.) |
+| **Deadline** | **none.** Keeping MT19937 costs nothing but the 189 lines; the engine stays deterministic and reproducible either way ⇒ nothing forces a date, which is what makes relegation available at all |
+
+★ **THE INSIGHT THAT MUST SURVIVE THE RELEGATION, because it generalises beyond this item.** *Neither
+bit-identity nor a golden fixture can certify a draw-stream change, by construction:* cross-tier parity
+compares draw streams, which differ **by definition** after the change; and a golden freezes exactly one
+stream, so it reports "changed" and can say nothing about whether the new stream is right. ⇒ **The only
+instrument that can certify it is the STATISTICAL tier (DB / flux / SBC)**, which validates that the
+sampler targets the correct distribution *regardless of which stream it walks*. ⛔ **So an RNG swap's real
+dependency is W5 — the Rust-native stat tier, funded by D-A — NOT TS's presence.** The earlier reading
+("its only certifiable window is pre-freeze, shared with O5") named the wrong instrument and therefore the
+wrong window. Recorded as **§8 T-22**, because it applies to ANY future change that moves a draw stream.
+
+★ **THE SAFE ROUTE, if it is ever revived.** (1) **Freeze the estate with MT19937 still in place** — i.e.
+Phase C proceeds unchanged, which is what relegation buys. (2) **Port the stat tier (W5)**, so a
+distributional instrument exists. (3) **Swap the generator.** (4) **Re-validate STATISTICALLY** — the
+DB/flux/SBC suites must pass on the new stream; that is the certification. (5) **Re-mint the chain-bearing
+cells as a DECLARED re-baseline**, whose `--reason` names the stat tier as its authority — ⛔ *not*
+cross-tier agreement, which is unavailable by construction (T-22), and *not* engine authority alone, which
+is T-2's canonisation hazard. ⚠ Steps 3-5 are still **XL**, and still a flag-day; relegation does not make
+them cheap, it makes them optional and un-deadlined.
+
+★ **WHAT A REPLACEMENT WOULD HAVE TO PRESERVE — measured at HEAD, kept so a revival starts from facts.**
 
 | Property | Measured fact | Obligation on the replacement |
 |---|---|---|
-| byte-compat with npm `mersennetwister` | ✔ `rust/src/numerics/rng.rs:1-12` states it explicitly; `:35-47`'s JS 16×16 split multiply ("avoids the JS 32-bit float-mult overflow") is the mechanism; `N = 624`, `M = 397` | ⇒ **DROPPED on purpose.** This is the entire point of O4b and the only property the decision releases |
+| byte-compat with npm `mersennetwister` | ✔ `rust/src/numerics/rng.rs:1-12` states it explicitly; `:35-47`'s JS 16×16 split multiply ("avoids the JS 32-bit float-mult overflow") is the mechanism; `N = 624`, `M = 397` | ⇒ **the one property a revival would release** — it is the entire point of O4b, and the only reason the 189 lines exist |
 | determinism + reproducibility | the Audit tier's whole premise | ⇒ **PRESERVED, non-negotiable** — same seed ⇒ same stream, native == wasm. ⚠ note the replacement must be bit-identical ACROSS TARGETS too (the `detgemm`/`detm` discipline), so a `rand` crate default that compiles differently on wasm32 is not automatically acceptable |
-| ★ **the CHECKPOINT FORMAT** | ✔ `Snapshot.rng_hex: String` holds the FULL MT state as **5000 hex chars** = `mti` (8) + 624 words × 8 (`rng.rs save_state_hex`/`from_hex`, `:69-97`) | ⇒ ★ **A REPLACEMENT CHANGES THE CHECKPOINT FORMAT. Resume compatibility across the change is a NAMED SUB-ITEM of W11-6**, not an afterthought |
-| ⛔ **snapshot versioning** | ✔ **`Snapshot` has NO version field.** Measured: `grep -n 'version' rust/src/bin/evolmoves/snapshot.rs` ⇒ **nothing**; the 21 fields are `iter`, `num_iterations`, `history`, `node_names`, `rng_hex`, `fingerprint`, `alphabet`, `model` + 13 `Option` owner blocks | ⇒ ★ **THE FAILURE MODE IS DIAGNOSABLE BUT MISLEADING, and that is worth fixing in the same change.** ✔ `from_hex` DOES hard-error on a wrong word count (`"MTState hex has {n} words, expected 624"`), so an old checkpoint cannot be silently misread — good. ⛔ **But `Snapshot.fingerprint` is DERIVED FROM THE CLAP FIELD SET, which an RNG swap does NOT change**, so the run-identity interlock **PASSES** and the user then gets an RNG-internals parse error instead of "this checkpoint predates an engine change". ⇒ **add a `Snapshot` format version in the same commit**, and refuse an older one BY NAME |
+| ★ **the CHECKPOINT FORMAT** | ✔ `Snapshot.rng_hex: String` holds the FULL MT state as **5000 hex chars** = `mti` (8) + 624 words × 8 (`rng.rs save_state_hex`/`from_hex`, `:69-97`; the length is asserted in-tree at `rng.rs:175`) | ⇒ ★ **A REPLACEMENT CHANGES THE CHECKPOINT FORMAT.** Resume compatibility across the change is the reason **W6.D-3** exists and is scheduled independently of this relegated item |
+| ⛔ **snapshot versioning** | ✔ **`Snapshot` has NO version field.** Measured: `grep -n 'version' rust/src/bin/evolmoves/snapshot.rs` ⇒ **nothing**; the 21 fields are `iter`, `num_iterations`, `history`, `node_names`, `rng_hex`, `fingerprint`, `alphabet`, `model` + 13 `Option` owner blocks (each `#[serde(default)]`), and the derive carries **no `deny_unknown_fields`** ⇒ unknown JSON keys are SILENTLY IGNORED | ⇒ ★ **DONE SEPARATELY, AS W6.D-3** — it is groundwork for every snapshot-format change, not just this one, so it does not wait on a relegated item. ✔ **MEASURED resume check ORDER** (`commands/mcmc.rs:2630-2639`): read file → `serde_json::from_str` (**struct shape only** — `rng_hex` is typed `String`, so serde validates nothing about its length) → **`fingerprint` equality (`:2633`)** → **`from_hex` word-count validation (`:2637`)**, whose comment says it exists only to pre-empt the engine's `from_state` panic. ⇒ the diagnostic is skewed **both** ways and neither is the right message: if the change also touches the clap surface the fingerprint moves (it is the canonicalised JSON of the deny-filtered `Cmd::Mcmc`, `:3020-3031`) and `:2633` fires FIRST with the misleading *"written for a different model/seed/weights"*; if it does not, control reaches `:2637` and the user gets the accurate-but-internal *"MTState hex has N words, expected 624"*. **Neither says "this checkpoint predates a format change."** |
 
 ⛔ **O3d / realign-winner-only is DISPROVEN and DROPPED (Ian, 2026-10-23)** and has been re-proposed at
 least twice. ⚠ The optimization plan's row 23 and §(4) still point at
@@ -1639,13 +1660,13 @@ it"* — so the plan's obligation is to state the new size accurately, not to hi
 
 | Phase | Pre-decision | Now | What changed |
 |---|---|---|---|
-| A unblock | ≈ M | ≈ M **+ S** | + **W5-6** and **W12-0**, the two successor registers that turn "all of them" into burn-downs; + the **O4b/O5 decision point** (D-G) |
-| B long poles | ≈ L each | ≈ **L–XL** each | + **W11-1 (O5)** moved IN from Phase F by D-D, + **W11-6 (O4b)** as a decision point with a combined re-baseline window |
+| A unblock | ≈ M | ≈ M **+ S** | + **W5-6** and **W12-0**, the two successor registers that turn "all of them" into burn-downs; + **W6.D-3** (XS, the snapshot format version) |
+| B long poles | ≈ L each | ≈ **L–XL** each | + **W11-1 (O5)** moved IN from Phase F by D-D, with the B-6b re-baseline window it needs |
 | C freeze | ≈ XL | ≈ XL (unchanged) | W3's own size is untouched; what changed is that O5 must land *inside or before* it |
 | D parity + spec | ≈ L–XL | ★ **≈ XL+, and it is now CO-CRITICAL with C** | **W6.B FUNDED** (D-C) ⇒ `--families` XL at 0% ported is on the path; **W5-5 FIXED at 114** (D-A) ⇒ bigger than the pre-decision XL, because 35–46 TS-side references port too |
 | ★ **(new) W12** | — | **XL, the largest single item** | **D-B**: 299 suites / ~2292 blocks, no mechanical dumper. Larger in blocks than W3.A + W3.B + W5 combined |
 | E delete | ≈ L | ≈ L (unchanged) | its ENTRY CONDITIONS changed (below), not its size |
-| F after | ≈ M–XL | ≈ **M** | **O5 and O4b both LEAVE Phase F** (D-D, D-G) — the two items that made it expensive |
+| F after | ≈ M–XL | ≈ **M** | **O5 LEAVES Phase F by schedule** (D-D) and **O4b leaves the plan altogether** (RELEGATED) — the two items that made it expensive. ⇒ what remains is **W11-8 + W6.A-10's faithfulness half**, genuinely **M** |
 
 ⇒ **The honest summary: the critical path gained three funded long poles (W6.B, W5, W12) and lost its two
 cheapest get-out clauses.** Phase E is now gated on *execution* of all three, where before it was gated on
@@ -1653,18 +1674,26 @@ cheapest get-out clauses.** Phase E is now gated on *execution* of all three, wh
 
 ⛔ **RULE 1 — THE NUMERICS RULE, binding on the whole schedule: *no change that moves a float — or a DRAW
 STREAM — may land AFTER the freeze of a cell it moves, because its certifying oracle is being deleted.***
-★ **The binding list GREW from two to four on 2026-11-22**, and the two new entries are the biggest:
+★ **The binding list GREW from two to THREE on 2026-11-22**, and the new entry is the biggest:
 
 | Item | What it moves | Must land before |
 |---|---|---|
 | **W6.A-13** (#198, `log(1−κ)`) | `logIndel` on the indel-sampling path | every `--sample-indel` cell (§3 W6.A) |
 | **W6.A-9** (T0.1/#101, trait prior fold) | `maxHRΔ` — exactly what W3.B freezes | **W3.B-4** (§A5), hence its W3.B-0 dump |
 | ★ **W11-1 (O5)** — NEW, by **D-D** | the Audit SUMMATION ORDER ⇒ every float in every tier | **W3's freeze.** Certified by the 1019 `engine-logsub-parity` cases while TS exists |
-| ★ **W11-6 (O4b)** — NEW, by **D-G** | the **DRAW STREAM** ⇒ **every trajectory**, hence ~150+ `mcmc`/`cli` + 263 `engine` cells | **W3's freeze, or never.** ⇒ combine with O5 in ONE re-baseline window (§3 W11-6) |
+
+⚠ **KEEP the rule's "or a DRAW STREAM" clause — it is correct and generally applicable — but note that
+NOTHING CURRENTLY SCHEDULED TRIGGERS THAT HALF.** The only stream-moving item the plan ever carried was
+W11-6 (O4b), now RELEGATED (§3 W11-6). ⛔ The clause stays because the next stream-moving proposal must
+meet it, not because an instance is live — and ★ for a stream the certifying instrument is the STAT tier,
+not cross-tier parity, which is the correction §3 W11-6 and **T-22** record. ⛔ Do not delete a correct
+general rule because its only instance left the plan.
 
 ⇒ RULE 1 moves W6.A-13 / W6.A-9 out of "Phase D, in parallel with C" into Phase B, and moves
-**W11-1 / W11-6 out of Phase F** into the same window. ★ **That is the single largest schedule change the
-decisions caused**, and it is why §2 gained a `W11-numerics → W3` solid edge.
+**W11-1 out of Phase F** into the same window. ★ **That is the single largest schedule change the
+decisions caused — and, with O4b relegated, W11-1 is the plan's largest SEQUENCING consequence outright**:
+it alone is why §2 gained a `W11-numerics → W3` solid edge, why B-6b exists, and why Phase C acquired an
+entry condition.
 
 ⛔ **RULE 2 — EVERY INCREMENT IS PLACED OR EXPLICITLY DEFERRED.** An earlier draft left eleven increments in
 no phase at all, two of them hard blockers of the deletion (W8-4, whose absence "breaks the web BUILD"; and
@@ -1682,14 +1711,13 @@ left unplaced** — W11 is dotted, so they are capacity-driven, said rather than
 | **W6.A-3, W6.A-5, W6.A-6** (the `--gpu` silent no-op; two one-flag gaps) | XS faithfulness repairs; `--gpu` violates a standing rule today |
 | **W10-5's loss register, FIRST DRAFT** | ⛔ it is D11's artifact and it gates Phase E. ★ **Its JOB CHANGED with D-C**: no longer "decide what to lose" but "enumerate the PORT work and prove nothing was missed", with PERMANENT NARROWING and DROPPED-BECAUSE empty by directive |
 | ★ **W5-6** (the 114-suite successor register) and ★ **W12-0** (the 299-suite census + classification) | **NEW, and they belong HERE.** D-A and D-C and D-B each committed to "all of them"; a commitment without a derived register is a commitment nobody can burn down or check. These two ARE how D12 and D13 are checked, and each needs a census test that fails on BOTH a missing and a STALE row (T-6) |
-| ★ **ASK THE OWNER T-20 #15** — O4b's α/β timing (W11-1 is settled by D-D; W11-6's SCHEDULE is not) | **NEW, and it is a QUESTION TO ASK, not a call to make.** D-G approved dropping MT19937 but its only certifiable window is pre-freeze, shared with O5 ⇒ **(α) combine with O5** or **(β) decline**. ⛔ Both are re-baseline/scope choices, which T-20's header reserves to the owner ⇒ **put it to the owner in Phase A and proceed on everything else while it is out**; it only BINDS at the start of Phase C, when the window shuts (§3 W11-6, §8 #15) |
+| ★ **W6.D-3** (the `Snapshot` FORMAT-VERSION field, refused by name before the fingerprint check) | **NEW — the groundwork the owner asked for when relegating O4b** (§3 W11-6), and it belongs HERE for two reasons of its own: it must land **before W9-6/-7 touch `snapshot.rs`** and **before the resume cells freeze** (W3.A-8), so the version is in the format those cells freeze rather than bolted on under them. **XS, no re-baseline** (additive; `input_digest` covers `argv ‖ exec_mode ‖ inputs`, not snapshot contents), and independent of every other row |
 
 **Buys:** a harness that can express a refusal; a CI that can pass; the cheapest absolute checks; two
-derived registers that make the three "all of them" commitments checkable; and the one scheduling question
-put to the owner early enough that its window has not shut.
+derived registers that make the three "all of them" commitments checkable; and a checkpoint format that can
+say *the format changed* before anything else changes it.
 
-⛔ **Phase A does NOT block on #15.** Every other Phase-A row is numerics-neutral and stream-neutral, so
-asking the question is not waiting for the answer. ★ And ⚠ **do the W6.A-2 byte-31 bisection here too** —
+★ **Phase A now blocks on NO owner question** — T-20's register is EMPTY (§8). ⚠ **Do the W6.A-2 byte-31 bisection here too** —
 not because it is a decision (it is DECIDED, D-L option (ii)) but because **that bisection IS its sizing
 step** (§8 #7), it is the plan's one UNSIZED funded increment, and it must land before W3.A-2 freezes a
 PARITY cell. Phase C's ordering cannot be committed with an unsized blocker inside it.
@@ -1704,7 +1732,7 @@ PARITY cell. Phase C's ordering cannot be committed with an unsized blocker insi
 | B-4 **in parallel** | **W8-1 → W8-1b → W8-2** (widen `OptionSpec`, decide the authored artifact, the atomic flip) → **W8-7** (the flip ORDER) → **W8-3, W8-4, W8-8, W8-9** | ⚠ **W8-3/-4 are the ACTUAL web-build prerequisites and were in no phase**; W8-4 breaks `cd web && npm run build`, so it goes LAST within W8 per W8-7. **W8-9** (the `plugin-registry-index` chain) is what makes §0 self-consistent with D1. Makes W1-6 unnecessary and turns `flag-surface` into a cargo census. **W8-5, W8-6** are XS riders |
 | B-5 **in parallel** | **W5-1** (`evolmoves simulate`) → **W5-3** (the GPU / large-alignment fixture) → **W5-2** (port the flux state LUMPING) | ★ W5-1 pays three ways at size S and **GENERATES W5-3** (which is S, and was referenced in Phase D without ever being placed). ⚠ **W5-2 was in no phase** and it is what makes T4.1's one shipped stat instrument TS-free |
 | B-6 **numerics, by RULE 1** | **W6.A-13** (#198) and **W6.A-9** (the trait prior fold) | ⛔ both MOVE A FLOAT, so both must land BEFORE the tranches they re-baseline (§3 W6.A's table). W6.A-9 is L and gates W3.B-4 ⇒ start it here, not in Phase D |
-| ★ B-6b **THE RE-BASELINE WINDOW** — NEW, by D-D (+ D-G if (α)) | **W11-1 (O5)** — the fixed shared Audit summation order — and, if option (α) is taken, **W11-6 (O4b)** in the SAME window | ⛔ **MOVED IN FROM PHASE F.** D-D: *"if 'land O5 before deletion' solves this issue, then just do that."* O5 must land while the **1019 `engine-logsub-parity` cases** still pin the fold order against an independent implementation; after W3's freeze it is a regen of ~460 cells on engine authority alone. ★ **Hold O5 and O4b in ONE window** so the programme pays for a single cross-tier re-baseline: `npm run build:wasm` in the same change (T-4), the full ~95-min backstop as the CERTIFYING measurement, the 9 committed `mcmc`/`cli` cells re-minted with TS present, and the `kernel` family **re-VERIFIED not regenerated** (mpmath did not move ⇒ a moved kernel value is `EngineInaccurate`, a signal, not a rebase). ⚠ If (α) is taken, add the `Snapshot` format-version field in the same commit (§3 W11-6) |
+| ★ B-6b **THE RE-BASELINE WINDOW** — NEW, by D-D | **W11-1 (O5)** — the fixed shared Audit summation order. ★ **ONE occupant.** (An earlier draft held a slot for W11-6/O4b here; it is RELEGATED, §3 W11-6, so the window still exists and is still pre-freeze — it just has nothing else in it) | ⛔ **MOVED IN FROM PHASE F.** D-D: *"if 'land O5 before deletion' solves this issue, then just do that."* O5 must land while the **1019 `engine-logsub-parity` cases** still pin the fold order against an independent implementation; after W3's freeze it is a regen of ~460 cells on engine authority alone. **The window's cost, paid once:** `npm run build:wasm` in the same change (T-4), the full ~95-min backstop as the CERTIFYING measurement, the 9 committed `mcmc`/`cli` cells re-minted with TS present, and the `kernel` family **re-VERIFIED not regenerated** (mpmath did not move ⇒ a moved kernel value is `EngineInaccurate`, a signal, not a rebase) |
 | B-7 **in parallel** | **W2-8** (the WGSL tier's oracle) | ★ a whole correctness tier that §0 wrongly declared a survivor; L, and invisible to every gate ⇒ it cannot be discovered later by a red build |
 | ★ B-8 **in parallel, the three funded long poles START here** | **W6.B** (D-C) — begin with the XL `--families` family, since it is the longest; **W5-5** (D-A) — begin with the batches whose TS-side reference ports most cheaply; **W12-1/-2** (D-B) — primitives first to shake out the shape, then one plugin per commit | ⛔ **These three CANNOT be Phase-D-only any more.** Pre-decision they were scope questions that Phase D could absorb; post-decision they are three funded XL items on a hard-blocking path, so they must run CONCURRENTLY with B and C rather than after them. ★ Their Phase-A registers (W10-5 / W5-6 / W12-0) are what make concurrent progress reviewable |
 
@@ -1732,10 +1760,14 @@ W5-3 fixture).
 ⛔ **Frozen fixtures are ADDITIVE in this phase.** Both a golden and its live differential twin must pass.
 A frozen value disagreeing with a green TS gate is INFORMATION — report it, never `golden regen` it away.
 
-⛔ **ENTRY CONDITION ADDED BY D-D / D-G: the re-baseline window (B-6b) must be CLOSED before the first
-`mcmc`/`engine` cell is frozen.** O5 — and O4b if option (α) was taken — land first; a cell frozen before
-them and re-baselined after is the same uncertified regen one phase earlier (§3 W11-1). If O4b took option
-(β) (declined), record that in writing here so a later reader does not re-open it as a Phase-F item.
+⛔ **ENTRY CONDITION ADDED BY D-D: the re-baseline window (B-6b) must be CLOSED before the first
+`mcmc`/`engine` cell is frozen.** O5 lands first; a cell frozen before it and re-baselined after is the
+same uncertified regen one phase earlier (§3 W11-1). ⚠ **And W6.D-3 should be in before the resume cells**
+(W3.A-8), so the two-step cells freeze a snapshot format that already carries its version.
+
+⚠ **O4b (drop MT19937) is NOT an entry condition and NOT a Phase-F item** — it is RELEGATED off the
+schedule (§3 W11-6). ⛔ Do not re-open it as a deadline here: the freeze is no longer its last chance,
+because its certifying instrument is the STAT tier (W5), not TS (T-22).
 
 **Buys:** D4 and D6. This is the phase that makes deletion possible.
 
@@ -1776,8 +1808,9 @@ ANSWER conditions, which is the whole character change:**
    named Rust home (the old condition, "T-20 #2 answered", is retired: it IS answered).
 3. **D13 / D-B:** **W12-0's census has no unclassified row** and W12-1..-7 are complete (a non-empty
    W12-7 residue is a W12-0 failure, not a deferral).
-4. **D-D / D-G:** the B-6b re-baseline window is CLOSED and recorded — O5 landed pre-freeze, and O4b is
-   either landed in that window (α) or declined in writing (β). ⛔ Neither may be carried into Phase F.
+4. **D-D:** the B-6b re-baseline window is CLOSED and recorded — **O5 landed pre-freeze**. ⛔ It may not be
+   carried into Phase F. ⚠ **O4b is NOT part of this condition** — it is RELEGATED off the schedule (§3
+   W11-6), so there is nothing to land or decline here.
 5. **D-L:** W6.A-2 is **EXECUTED** — ★ the decision itself is now CLOSED (option (ii), confirmed
    2026-11-22), so this is no longer an ANSWER condition: the condition is that the scoring fix has LANDED,
    the native refusal is LIFTED, and the `--summed-out-msa --gtr` **parity** cell is frozen.
@@ -1796,15 +1829,18 @@ npx vitest run`, `npm run typecheck`, **`npx jest` (tier-1, twelve patterns)**, 
 **W11-8** (#49 align-proposal emission — a Rust-only change plus a golden re-freeze instead of a
 coordinated TS+Rust edit) and **W6.A-10**'s faithfulness half (it evaporates). That is all that is left.
 
-⛔ **BOTH of the items that made this phase expensive have LEFT it, by owner decision on 2026-11-22:**
-- ★ **W11-1 (O5) → Phase B (B-6b), by D-D.** *"if 'land O5 before deletion' solves this issue, then just
-  do that."* The old "cheaper after Phase 4" argument was computed against a 28-cell estate; post-Phase-C
-  it is a regen of ~460 cells with no certifying oracle, and the `kernel` family refuses `Regen` outright.
-- ★ **W11-6 (O4b) → Phase B (B-6b) or NEVER, by D-G + its sequencing consequence.** The permission *"you
-  can drop the MT19937 RNG once it's no longer needed for TypeScript compliance"* reads naturally as "after
-  retirement", but ⛔ **an RNG change changes the DRAW STREAM ⇒ every trajectory ⇒ every chain-bearing
-  `mcmc` and `engine` cell**, so post-freeze is exactly the unverifiable regen D-D just rejected for O5.
-  **There is no "later" option** (§3 W11-6's α/β).
+⛔ **BOTH of the items that made this phase expensive have LEFT it, by owner decision on 2026-11-22 — but
+for DIFFERENT reasons, and the difference matters:**
+- ★ **W11-1 (O5) → Phase B (B-6b), by D-D — it MOVED, by schedule.** *"if 'land O5 before deletion' solves
+  this issue, then just do that."* The old "cheaper after Phase 4" argument was computed against a 28-cell
+  estate; post-Phase-C it is a regen of ~460 cells with no certifying oracle, and the `kernel` family
+  refuses `Regen` outright. ⇒ it is still ON the plan, just earlier.
+- ★ **W11-6 (O4b) → OFF THE PLAN ENTIRELY, RELEGATED.** *"we can relegate it to a possible future
+  low-benefit cleanup operation and take it off the plan."* ⛔ It did not move to another phase: it is in
+  **no phase**, is not a decision point, and is not an open question. Its measured benefit (189 lines,
+  ~2.5 KB of checkpoint state) does not pay for a ~460-cell re-baseline, and nothing forces a date. ★ Its
+  groundwork — the `Snapshot` format version — IS scheduled, as **W6.D-3** in Phase A. See §3 W11-6 for the
+  safe route if it is ever revived.
 
 **W11-2/-3/-4/-7/-9 remain deliberately unplaced** (W11 is dotted ⇒ capacity-driven), with **W11-5 pulled
 FORWARD into Phase B** if W2-1's five JSON-string channels prove awkward (W2-1's note).
@@ -1819,7 +1855,7 @@ FORWARD into Phase B** if W2-1's five JSON-string channels prove awkward (W2-1's
 | **Consumer repointing (old R8's one sentence) becomes a workstream with an owner decision** | the web app's COMPUTE PATH is the TS kernel: 92 eager `ts/` files / 41,181 LOC behind `sampler.worker.ts` |
 | **The descriptor inversion (old T4.3) moves EARLIER and is decoupled** | measured: the config layer's runtime closure is 1–3 files, so it never needed to wait for Phase 4 |
 | **O5 moves OUT of the perf plan INTO this one, and then OUT of Phase F into Phase B** | it is a reproducibility item that COSTS perf, and TS deletion removes the only broad instrument over the audit fold order ⇒ **D-D: land it before deletion**, while the 1019 `engine-logsub-parity` cases still pin the fold order |
-| ★ **O4b (drop MT19937) moves from "Phase F, open question" to "Phase B or never"** | **D-G** approved it, but an RNG change moves the DRAW STREAM, hence every trajectory and every chain-bearing cell ⇒ its only certifiable window is pre-freeze, shared with O5. The permission's natural reading ("after retirement") is the one timing that cannot be certified |
+| ★ **O4b (drop MT19937) moves from "Phase F, open question" to OFF THE PLAN — RELEGATED** | the owner relegated it to *"a possible future low-benefit cleanup operation"* (2026-11-22). Measured: 189 lines + ~2.5 KB of checkpoint state against a ~460-cell re-baseline, with no deadline either way. ★ **And the correction worth keeping:** a draw-stream change cannot be certified by bit-identity or by a golden at all — only by the STAT tier — so its real dependency was **W5**, never TS's presence (§3 W11-6, T-22). What survives on the plan is its groundwork, **W6.D-3** |
 | ★ **`_stat_` (114), the pure-TS unit estate (299) and the unported capability all move from "scope question" to "funded work"** | **D-A / D-B / D-C**: three implicit triages the pre-decision sizing rested on are gone. Phase D becomes co-critical with C; `--families` (XL, 0% ported) joins the critical path; **W12** exists at all |
 | **The 33 ungoverned cargo fixtures get a decision, not a to-do** | they run TS-free, so they survive deletion silently as the least-trustworthy frozen data in the repo |
 | **`faithfulness-nits`, `latent-state-refusals`, `profile-mixture-siblings` move from FREEZE to REHOME; `loadmodel`, `ordered-edges`, `options-spec`, `build-manifest` move from REHOME to FREEZE** | four suites each way: the old plan's R1a/R5 split was wrong in both directions |
@@ -1959,7 +1995,7 @@ delete the token.**
 | **INC-O3b** probspace sweep→consumer | ⚠ **SHIPPED and COMPLETE** (`:189` says so), across 3 sub-increments + tasks #156/#157 | the briefing lists it as unshipped |
 | ⛔ INC-O3d carried-scored / realign-winner-only | **DROPPED — DISPROVEN** (Ian, 2026-10-23) | re-proposed ≥2×. ⚠ `incremental-subst-clv.md`'s "headline win" framing is still unannotated |
 | INC-O4a JSON-boundary deletion | **W11-5** | maintainability + a Phase-4 codegen prerequisite; no perf claim |
-| INC-O4b drop MT19937 byte-compat | **W11-6** | XL flag-day. ★ **APPROVED (D-G, 2026-11-22)** — but ⛔ **it moves the DRAW STREAM, so it must land BEFORE W3's freeze or NEVER**; its only certifiable window is the pre-deletion one it shares with O5 (§6 B-6b). α/β is **T-20 #15, OPEN (owner)**. ⛔⛔ **LIVE CONTRADICTION, and it is the dangerous direction:** ✔ `rust-port-optimization-phase.md:197` still says O4b is *"only legal once TS is the follower (Phase 2+)"* — i.e. AFTER retirement, which is **the one timing that cannot be certified**. A reader who lands there reads permission for the uncertifiable schedule. ⇒ **§9.1 item 5b** re-points it NOW, not in Phase E |
+| INC-O4b drop MT19937 byte-compat | ⛔ **RELEGATED — the label still maps to §3 W11-6, which is now a recorded NON-ITEM, not an increment** | **RELEGATED-BECAUSE (owner, 2026-11-22):** *"a possible future low-benefit cleanup operation … take it off the plan."* Measured benefit 189 lines + ~2.5 KB of checkpoint state; measured cost a ~460-cell re-baseline (it moves the DRAW STREAM ⇒ every trajectory); no deadline either way ⇒ cost exceeds benefit and nothing forces a date. ⛔ **In NO phase; not a decision point; not an open question.** ★ Its groundwork IS scheduled: **W6.D-3**, the `Snapshot` format version. ⚠ **The stale sibling pointer is now harmless but still stale:** `rust-port-optimization-phase.md:197` says O4b is *"only legal once TS is the follower (Phase 2+)"* — that reading is no longer dangerous (nothing is scheduled to act on it) but it is wrong about the INSTRUMENT, since a stream change is certified by the stat tier, not by TS's presence (T-22) ⇒ still owed at **§9.1 item 5b**, now at ordinary priority |
 | **INC-O5** fixed audit summation order | ★ **W11-1 — MOVED OUT of the perf plan, and then OUT of Phase F** | it CHANGES numerics and COSTS perf; its job is reproducibility. ★ **DECIDED (D-D, 2026-11-22): land it BEFORE deletion** ⇒ Phase B's B-6b, under RULE 1. ⛔ The old "CHEAPER after Phase 4" note is RETRACTED: cheaper mechanically, but a regen of ~460 cells on engine authority alone |
 | INC-O6 / items 27–29 GPU-resident | **DROPPED — MEASURED DEAD** at three levels (O6a 0.85–0.92×, O6b 0.87–1.05× across taxa 4/8/16, O6g resident-ceiling still losing at 8 and 16 taxa) | ⛔ do not re-open O6c/O6d |
 | infra-prereq #5 perf harness with committed baselines | **W11-7** | ⚠ PARTIAL: benches exist, **no committed baseline** (`/target` is gitignored), and the quoted `p2-pre` figures are **stale by ~2×** |
@@ -2113,13 +2149,23 @@ native⇔wasm bit-identity contract** — a TARGET witness only (same source, tw
 blind to a source-level reassociation by construction (W11-1 says so). ⛔ **Never present (ii) or (iii) as
 evidence of correctness**, and when proposing a re-baseline, name which of the three you are relying on.
 
+**T-22 — ★ a change that moves a DRAW STREAM cannot be certified by bit-identity or by a golden, by
+construction — only by the STATISTICAL tier.** Cross-tier parity compares draw streams, which differ **by
+definition** after such a change; a golden freezes exactly one stream, so it can only report "changed". The
+stat tier (DB / flux / SBC) is the one instrument that validates the sampler targets the right distribution
+*regardless of which stream it walks*. ⇒ **A stream-moving proposal's real dependency is W5, not TS's
+presence**, and its re-baseline must name the stat tier as its authority. ⚠ This generalises past the item
+that produced it (O4b, relegated — §3 W11-6): it binds on ANY future reseeding, RNG swap, draw-order change,
+or extra/removed draw inside a move.
+
 **T-20 — scope reductions, re-baselines and main-body LaTeX amendments are the owner's call.** ⇒ **Do not
-resolve one by proceeding.** ★ **STATUS, 2026-11-22: all fourteen ORIGINAL rows are DECIDED and none needs
-re-confirmation — but one of those decisions RAISED A NEW QUESTION, so the register is NOT empty: #15
-(O4b's α/β timing) is OPEN and is owed before Phase C.** #7 (D-L) was the last ORIGINAL one open — the mechanism the owner first named would have
-discharged it as a CAPABILITY LOSS, which the owner's own #14 decision (D-C) forbids, so it was put back and
-**CONFIRMED the same day: option (ii), *"Yes, (ii) is correct."*** ⇒ **no ORIGINAL row needs a re-reading;
-#15 is the one live question, and it exists because #9's decision created it.** ⚠ **Also
+resolve one by proceeding.** ★ **STATUS, 2026-11-22: THE REGISTER IS EMPTY. All fifteen rows are DECIDED,
+and none needs re-confirmation.** #7 (D-L) was the last ORIGINAL one open — the mechanism the owner first
+named would have discharged it as a CAPABILITY LOSS, which the owner's own #14 decision (D-C) forbids, so it
+was put back and **CONFIRMED the same day: option (ii), *"Yes, (ii) is correct."*** **#15 was the one row
+#9's decision had CREATED, and it is now CLOSED too — by RELEGATION** (the owner took the item off the plan
+rather than scheduling or declining it, a third disposition the row had not offered). ⇒ **nothing in this
+register is owed before any phase**, and **Phase A no longer waits on an owner answer.** ⚠ **Also
 DISCHARGED earlier and not to be re-raised:** the TKF91 `log γ` re-baseline (#193/#196, shipped with zero
 accept flips). ⛔ **The rows are KEPT, not deleted, so the reasoning survives** — a decided row still
 records what was traded away, and §7.5's "open question" cross-references resolve here.
@@ -2135,13 +2181,13 @@ records what was traded away, and §7.5's "open question" cross-references resol
 | ~~6~~ | The 33 ungoverned cargo fixtures: upgrade (L) or declare legacy by name (S)? | ★ **DECIDED (D-E, 2026-11-22): UPGRADE (W3.C-1).** `Derivation` + `Bound{Exact\|Derived}`, no chosen tolerances; W3.C-2 rejected. ⛔ RE-PROVENANCE the existing bytes, do NOT regenerate them | §3 W3.C |
 | ~~7~~ | Should `summed-out` declare `ownsSubstitution`? | ★ **DECIDED + CONFIRMED (D-L, owner 2026-11-22): option (ii) — *"Yes, (ii) is correct."*** ⇒ ⛔ **do NOT flip the declaration; FIX THE SCORING** so the composition agrees across tiers and stays available. *How it got here, kept because the trap is the point:* the first instruction was *"if adding ownsSubstitution to the summed-out mode fixes this problem (which it intuitively seems like it should), then do that"*; ✔ **MEASURED, the flip "fixes" it by making BOTH tiers REFUSE `--summed-out-msa --gtr` — i.e. by removing the composition ⇒ a CAPABILITY LOSS that D-C (#14, same day) forbids** — so the conflict was put back to the owner rather than resolved by proceeding, and (ii) was confirmed. CLAUDE.md's Batch-G reading is therefore UPHELD (`ts/ancestral-target.ts` reads `p.sub` at 7 sites, incl. `:184-185` ⇒ a folded generator composes by construction; *"the declaration is correct; the missing guard was native-side"*). ⛔ **(i) is REJECTED — do not re-propose it.** ⚠ The increment is **UNSIZED** until the byte-31 divergence is root-caused (that bisection IS the sizing step); it must still land BEFORE W3.A-2, which now freezes a **PARITY** cell | §3 W6.A-2 |
 | ~~8~~ | `decoding.tex`'s governance status is unrecorded | ★ **DECIDED (D-F, 2026-11-22): STANDING EXEMPTION**, like `phylodynamics.tex` and `substitution.tex` — *"decoding.tex can have a standing exemption like phylodynamics.tex and substitution.tex."* ⇒ no per-change proposal, provided it stays in the quarantined file and never touches the main body. ⚠ CLAUDE.md must record it (§9). ⚠ `tkfdp-reversibility-note.tex` is NOT covered — resolve it as "outside the spec build" | §5.1, §3 W7 |
-| ~~9~~ | O4b: drop the MT19937 byte-compat RNG, or decline? | ★ **APPROVED (D-G, 2026-11-22)** — *"yes you can drop the MT19937 RNG once it's no longer needed for TypeScript compliance … it doesn't need to be the exact same one as TypeScript uses once TypeScript is no longer in play."* ⛔ **BUT the sequencing consequence is the largest in the plan and was not written down: an RNG change moves the DRAW STREAM ⇒ EVERY trajectory ⇒ every chain-bearing `mcmc`/`engine` cell. So it must land BEFORE W3's freeze, or NEVER** — post-freeze is the uncertified ~460-cell regen #5 just rejected. ⇒ the α/β TIMING is **NOT the executor's — it is row #15, OPEN**. Named sub-items: the CHECKPOINT FORMAT changes (`Snapshot.rng_hex` is 5000 hex chars = mti + 624 words) and ✔ **`Snapshot` has NO version field**, while `fingerprint` (derived from the clap field set) does NOT change ⇒ add a format version in the same commit | §3 W11-6, §6 B-6b |
+| ~~9~~ | O4b: drop the MT19937 byte-compat RNG, or decline? | ★ **APPROVED IN PRINCIPLE (D-G, 2026-11-22)** — *"yes you can drop the MT19937 RNG once it's no longer needed for TypeScript compliance … it doesn't need to be the exact same one as TypeScript uses once TypeScript is no longer in play."* ⇒ **the permission stands and is not withdrawn.** ⛔ **But the SCHEDULE was then settled separately, and the answer was NEITHER branch this row anticipated: RELEGATED** (row #15) — off the plan, no deadline, because 189 lines + ~2.5 KB of checkpoint state does not pay for a ~460-cell re-baseline. ★ Its named sub-item **IS being done anyway**: a `Snapshot` format version (**W6.D-3**), since `Snapshot` has no version field and the resume path's check order makes any format change mis-diagnose | §3 W11-6, §3 W6.D-3 |
 | ~~10~~ | Adopt the generated wasm `.d.ts`? | ★ **DECIDED (D-H, 2026-11-22): ADOPT IT** — *"build step or committed copy, whichever is cleaner."* ⇒ **BUILD STEP**, because ✔ CI ALREADY runs `npm run build:wasm:node` (`ci.yml:66`) BEFORE `npm run typecheck` (`:84`), with wasm-pack installed at `:57-60` — so the generated `.d.ts` is already on disk at typecheck time and the "gitignored `/pkg`" blocker is not one; a committed copy would be a second artifact asserting a fact about a first, i.e. drift re-introduced to escape ten hand-written interfaces. Retires all **10** module-shaped `WasmModule`-class interfaces across **9** `ts/wasm/` files | §3 W9-13/-13b |
 | ~~11~~ | Refusal identity: needle-set + exit code, or byte-frozen stderr? | ★ **DECIDED (D-I, 2026-11-22): needle-set + exit code, as designed.** Exit code frozen byte-exact + a declared needle set; full stderr RECORDED-not-compared; `layer-absent: "panicked at"` mandatory | §3 W1-2 |
 | ~~12~~ | A=61 ECM at a second `t` — worth ~330 KB? | ⛔ **DECLINED (D-J, 2026-11-22): "not worth 330kb."** ⚠ Keep the measured note: the ONE existing ecm61 cell is the DECLARED-RED one (#191, 425× over bound) ⇒ the decline must not be read as "ECM is covered" | §4.3, §3 W4-6 |
 | ~~13~~ | The `io` family: in-process `golden_io.rs` or a `__parse-*` debug trio? | ★ **DECIDED (D-K, 2026-11-22): in-process `golden_io.rs`.** Absorbs `rust-newick-parity`, `rust-decimal-year-parity`, `rust-stockholm-annotations-parity`, `engine-io-parity` (+ the plan's fifth, `engine-simulator-parity`, whose "needs a spawnable surface" blocker the in-process choice removes). The debug trio is rejected | §3 W2-4 |
 
-| **15** | ★★ **OPEN QUESTION (owner) — raised BY #9's own decision, 2026-11-22.** O4b's α/β **timing**: **(α)** drop MT19937 in Phase B's B-6b window, combined with O5 into ONE cross-tier re-baseline, or **(β)** never drop it? | ⏳ **OPEN. Owed before the first `mcmc`/`engine` cell is frozen in Phase C** — after that there is no third option (§3 W11-6). ⛔ **Do not resolve it by proceeding:** both branches are what T-20's own header reserves. (α) buys a cross-tier re-baseline (TS + wasm + native + every parity family) **plus** a `Snapshot` format-version field, in a window the programme is paying for anyway (D-D already bought it for O5); (β) permanently forgoes a change the owner APPROVED in principle (#9 / D-G). ⚠ **#9 is the APPROVAL and it stands; this row is only the SCHEDULE**, and only because the plan proves the two are inseparable. Ask it as one question with both costs, at the start of Phase A | §3 W11-6, §6 Phase A + B-6b |
+| ~~15~~ | O4b's **timing**: land it in Phase B's re-baseline window, or never? (Raised by #9's own decision, 2026-11-22) | ★ **CLOSED THE SAME DAY — RELEGATED** (owner): *"we can relegate it to a possible future low-benefit cleanup operation and take it off the plan, perhaps adding a snapshot field into the plan to lay the ground for doing it more safely later."* ⇒ **neither branch; a THIRD disposition the row had not offered.** O4b is in NO phase, is not a decision point, and is not owed before Phase C. ★ **TWO corrections this closure forces, both kept:** (a) the claim that O4b was *"the largest sequencing consequence in the plan"* is **RETRACTED** — that is **W11-1 (O5)**, which D-D moved pre-deletion; (b) the premise that its *"only certifiable window is pre-freeze, shared with O5"* named the **wrong instrument** — a draw-stream change cannot be certified by cross-tier parity or by a golden at all, so its real dependency is **W5 (the stat tier)**, not TS's presence ⇒ **T-22**, and the safe route is recorded at §3 W11-6 | §3 W11-6, §3 W6.D-3, §8 T-22 |
 
 ⚠ **Not an owner question, a MEASUREMENT obligation** (so it is not costed onto the decision list):
 the `--gtr --invariable --gamma 4` 1-ULP residual in §4.5 must be re-checked against task #184's
@@ -2166,7 +2212,7 @@ this plan replaces.
 | 3 | **`doc/plans/decoding-warm-start-and-consensus.md`** | A one-line note that **D-F makes `decoding.tex` proposal-free**, so its spec work is cheaper. ⚠ Measured: that plan still says *"It sits in the main body, so it needs a proposal"* (`:237`) and opens W8 with a four-item main-body proposal (`:323-327`) — **both still CORRECT** (D-F covers the appendix, not the main body), so the note must say which half the exemption frees, not that the proposal is unnecessary | **OWED.** It is the ACTIVE plan that benefits most from D-F (cross-referenced from §7.1), and it also inherits **S-S3 / W6.A-16**'s >16-sequence fixture requirement |
 | 4 | **`doc/proposals/incremental-subst-clv.md`** | Annotate the DISPROVEN "headline win" framing (O3d, Ian 2026-10-23) | **OWED** (W10-4c carries it; listed because it is outside this file) |
 | 5 | **`doc/plans/roadmap.md` §2**, the F2.8 row only | It reads `~` on the strength of a **TS** implementation while the Rust side is **0%** | **OWED, and D-C makes it URGENT rather than cosmetic**: F2.8 is now funded and ON the critical path, so a row implying it is nearly done actively misleads anyone planning work. XS. (The full §2 audit stays at W10-4b) |
-| **5b** | ★ **the FOUR sibling plans that still have no pointer here**: `rust-port-optimization-phase.md`, `rust-port.md`, `rust-port-phase1-closeout.md`, `roadmap.md` | A one-line "⇒ sequencing is now governed by `doc/plans/rust-endgame.md` §6" at the top of each | **OWED NOW, not at W10-4c — because ONE of them is actively WRONG in the dangerous direction.** ✔ MEASURED: `grep -c rust-endgame` ⇒ **0 in all four**, while ✔ `rust-port-optimization-phase.md:197` tells a reader O4b is *"only legal once TS is the follower (Phase 2+)"* — the post-retirement timing §7.3 proves **cannot be certified**. ⛔ A stale pointer that merely under-informs can wait for Phase E; one that grants permission for an uncertifiable re-baseline cannot. XS (4 lines) |
+| **5b** | ★ **the FOUR sibling plans that still have no pointer here**: `rust-port-optimization-phase.md`, `rust-port.md`, `rust-port-phase1-closeout.md`, `roadmap.md` | A one-line "⇒ sequencing is now governed by `doc/plans/rust-endgame.md` §6" at the top of each | **STILL OWED NOW** (✔ MEASURED: `grep -c rust-endgame` ⇒ **0 in all four**), but ⚠ **its stated urgency is CORRECTED, downward.** The old rationale was that `rust-port-optimization-phase.md:197` — O4b is *"only legal once TS is the follower (Phase 2+)"* — "grants permission for an uncertifiable re-baseline". With **O4b RELEGATED** (§3 W11-6) nothing is scheduled to act on that sentence, so it is no longer the dangerous direction; and the line is wrong about the INSTRUMENT anyway, since a draw-stream change is certified by the STAT tier, not by TS's presence (**T-22**). ⇒ the pointer is still owed on its own merits (four live plans with no route to the governing order, XS, 4 lines) rather than as a hazard — and the O4b sentence wants a *"RELEGATED, see rust-endgame §3 W11-6"* annotation when the pointer lands |
 
 ### 9.2 Owed AT RETIREMENT — ⛔ explicitly NOT NOW
 
