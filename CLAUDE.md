@@ -85,24 +85,25 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-11-21)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **439 suites / 4965 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **438 suites / 4964 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
 `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
 plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 1 skipped of 365 suites, 3204 passed /
-1 skipped of 3205 tests, ~5 min** — re-measured 2026-11-21.  ★ The SKIP COUNT IS NOW ENUMERATED, after
-it had been carried in the headline for weeks as "7 skipped" with only the 2 skipped SUITES documented
-and the 7 skipped TESTS never listed: it was **6** in `ledger-dynamodb-store` (needs DynamoDB Local) +
-**1** in `_diag_reattach_forward_breakdown`.  Per Ian (2026-11-21) *"it's preferable to move them to a
-different tier rather than skip them"*, `ledger-dynamodb-store` **moved to `npm run test:env`** — the
-tier its sibling `ledger-sqlite-store` already sat in, and where it belongs anyway (CLAUDE.md's own note
-that it "can keep jest from exiting" made it actively harmful here).  ⚠ The remaining 1 has NO tier to
-move to: `_diag_reattach_forward_breakdown` gates on a wasm export `engine_reattach_forward_probe` that
-**grep confirms was never implemented**, so it has never run once, and the ~1e-14 residual it was built
-to diagnose was CLOSED by the Class A-F elimination (2026-09-27).  DELETION recommended, awaiting Ian;
-it is a permanently-skipped test asserting nothing (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 of 364 suites, 3204 of 3204
+tests, ZERO SKIPS, ~5 min** — re-measured 2026-11-21.  ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
+carried "7 skipped" for weeks with only the 2 skipped SUITES documented and the 7 skipped TESTS never listed.
+Measured, it was **6** in `ledger-dynamodb-store` (needs DynamoDB Local) + **1** in
+`_diag_reattach_forward_breakdown`.  Per Ian (2026-11-21) *"it's preferable to move them to a different tier
+rather than skip them"*: the 6 **moved to `npm run test:env`** — the tier its sibling `ledger-sqlite-store`
+already sat in, where it is RUN with its setup rather than skipped, and where it belongs anyway (the old note
+that it "can keep jest from exiting" made it actively harmful in the default run).  The 1 is **DELETED** — it
+had NO tier to move to: it gated on a wasm export `engine_reattach_forward_probe` that `grep` finds NOWHERE,
+so it had never run once, and the ~1e-14 reattachMtm logHR residual it was built to diagnose was CLOSED by the
+Class A-F elimination (2026-09-27) through other means.  ⚠ The TS interface it read, `PGAForwardBreakdown`
+(`ts/mcmc.ts:2391`), is LIVE and STAYS — `ts/multifamily-sharedtree.ts` consumes it.
+(Earlier: +1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
 3191/3198 tests = `desym-single-source` (9), the task-#190 stage-2 TS drift guard).  Historical note: the 3190/3197 recorded before
 2026-10-31 was 1 test short of what the stated tier-1 recipe actually collects, and neither gate added by the +I zero-generator
 batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
