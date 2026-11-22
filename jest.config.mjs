@@ -48,6 +48,7 @@ export default {
     '/ts/benchmarks/spec\\.ts$',
     '/benchmarks\\.test\\.ts$',
     '/ledger-sqlite-store\\.test\\.ts$',
+    '/ledger-dynamodb-store\\.test\\.ts$',
     '/mcp-server\\.test\\.ts$',
   ],
 };

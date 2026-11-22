@@ -85,15 +85,24 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-11-21)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **440 suites / 4971 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **439 suites / 4965 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
 native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
 config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
 `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
 plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 2 skipped of 366 suites, 3204 passed /
-7 skipped of 3211 tests, ~5 min** — re-measured 2026-11-21 (+4 over the 2026-11-19 figure of 3200/3207 = the
-#196 `log γ ≤ 0` guards plus the #196-followup finite-and-negative guards, both in `tkf.test.ts`) (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 passed / 1 skipped of 365 suites, 3204 passed /
+1 skipped of 3205 tests, ~5 min** — re-measured 2026-11-21.  ★ The SKIP COUNT IS NOW ENUMERATED, after
+it had been carried in the headline for weeks as "7 skipped" with only the 2 skipped SUITES documented
+and the 7 skipped TESTS never listed: it was **6** in `ledger-dynamodb-store` (needs DynamoDB Local) +
+**1** in `_diag_reattach_forward_breakdown`.  Per Ian (2026-11-21) *"it's preferable to move them to a
+different tier rather than skip them"*, `ledger-dynamodb-store` **moved to `npm run test:env`** — the
+tier its sibling `ledger-sqlite-store` already sat in, and where it belongs anyway (CLAUDE.md's own note
+that it "can keep jest from exiting" made it actively harmful here).  ⚠ The remaining 1 has NO tier to
+move to: `_diag_reattach_forward_breakdown` gates on a wasm export `engine_reattach_forward_probe` that
+**grep confirms was never implemented**, so it has never run once, and the ~1e-14 residual it was built
+to diagnose was CLOSED by the Class A-F elimination (2026-09-27).  DELETION recommended, awaiting Ian;
+it is a permanently-skipped test asserting nothing (+1 suite / +9 tests over the 2026-10-31 figure of 363/365 suites,
 3191/3198 tests = `desym-single-source` (9), the task-#190 stage-2 TS drift guard).  Historical note: the 3190/3197 recorded before
 2026-10-31 was 1 test short of what the stated tier-1 recipe actually collects, and neither gate added by the +I zero-generator
 batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledger-dynamodb-store` needs DynamoDB, and
@@ -117,7 +126,9 @@ the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `nativ
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
 Rust: **315 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 231, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin)) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
-`ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints.
+(`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
+the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
+summary, suspect a stray process rather than this suite.)
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and

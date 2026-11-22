@@ -27,7 +27,7 @@
     "provenance": "node scripts/emit-kernel-provenance.mjs",
     "gpu": "bash scripts/gpu.sh",
     "gpu:check": "bash scripts/gpu.sh scripts/gpu-probe.ts",
-    "test:env": "jest --testPathPattern='benchmarks\\.test|ledger-sqlite-store|mcp-server' --testPathIgnorePatterns='/node_modules/'",
+    "test:env": "jest --testPathPattern='benchmarks\\.test|ledger-sqlite-store|ledger-dynamodb-store|mcp-server' --testPathIgnorePatterns='/node_modules/'",
     "test:stat": "jest --testPathPattern='_stat_' --testPathIgnorePatterns='/node_modules/|/_ultrastat_|/\\.claude/'",
     "test:ultrastat": "jest --testPathPattern='_ultrastat_' --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "test:all": "jest --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
