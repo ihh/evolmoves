@@ -1,6 +1,65 @@
 # Rust-port Phase 3→4: feature-parity closeout → retire TS
 
-**Status: ACTIVE (opened 2026-10-25).** The engine + native CLI are bit-identical to TS across the whole
+> # ⛔ SUPERSEDED — DO NOT FOLLOW THIS AS A PLAN
+>
+> **Superseded 2026-11-22 by `doc/plans/rust-endgame.md`**, which is the authoritative map from HEAD to
+> the all-Rust version. That plan carries forward this one's tranches, its R1–R9 enumeration and its risk
+> register (its §7 maps every label here to a successor) and **corrects** the counts, statuses and
+> mechanisms that had drifted.
+>
+> **This file is RETAINED for its measurement trail and its per-finding dispositions** — the Tranche-0
+> audit table, the T2/T4 batch records, the per-item evidence — which several live findings and CLAUDE.md
+> landmarks still cite. ⛔ **It is NOT a to-do list, its `Status: ACTIVE` header is void, and its ordering
+> no longer governs.** Read a status here only through `rust-endgame.md` §7.
+>
+> ⛔⛔ **IN PARTICULAR: the IN-BODY "Next, in order" LISTS ARE VOID — they are the most dangerous text in
+> this file**, because they read as an actionable queue rather than as a status claim. ✔ There is exactly
+> **ONE** below this banner — `grep -n 'Next, in order'` on this file finds it, inside R1e (*"batch 2 =
+> `calibrate-weights` + `import-sidecars` + `build-manifest`;
+> batch 3 = `options-spec` + the H3 stderr-layer increment; batch 4 = H5, then `import-manifest`"*),
+> reachable because task #195 ("R1e batch 1") is marked completed, so "R1e batch 2" looks like the obvious
+> next action. ⛔ **It is not.** That ordering is SUPERSEDED: `rust-endgame.md` §6 puts the stderr/exit-code
+> layer (this file's "H3", there **W1-1 + W1-2**) **FIRST, as the programme's first increment**, precisely
+> because ✔ **51 of 73 `native-cli-*` suites assert a non-zero exit and not one of those assertions is
+> expressible today** — the largest blocked population in the programme, which this file sized at
+> "~27 tests over 11 suites" and filed in batch 3. ⇒ **the batch order here is inverted relative to the
+> governing plan. Take the first increment from `rust-endgame.md` §6, never from a "Next, in order" line
+> here.**
+>
+> ⚠ **KNOWN-DRIFTED CLAIMS in this file** — named so a reader who lands here anyway is warned. All
+> corrections are `rust-endgame.md`'s, with its own commands/`file:line` citations; they are recorded here
+> as pointers, not re-measured in this banner:
+> - **`engine-logsub-parity` 1012/1012** (opening line, and repeated throughout) — really **1019**.
+> - **"~45 native-cli byte-identity gates"** (opening line) — really **73** suites on disk, of which a
+>   measured **59** are TS-dependent and **14** TS-free (`rust-endgame.md` §1.2 carries the command).
+> - **"Phase-2 perf is mined out … GPU dead"** (opening line) — **contradicted**: `doc/plans/rust-port-optimization-phase.md`
+>   is still an active plan with a standing backlog, and `rust-endgame.md`'s **W11** pulls open items
+>   (O4b, O5, constant-factor hygiene) out of it onto the critical path.
+> - **R1's "the 48 TS-oracle `native-cli-*` suites"** — the by-name enumeration is **incomplete by four**
+>   (⇒ 52 named: `tranche0-guards`, `zero-move-weight`, `invariable-zero-generator`, `mixdom-exch-parity`
+>   were never folded in), against the measured 59 TS-dependent of 73.
+> - **R5's "the 21 Rust-oracle suites — rehome, do not freeze"** — **EIGHT mis-filed, not four**:
+>   `options-spec`, `build-manifest`, `loadmodel`, `ordered-edges` have an in-process TS **library** oracle
+>   (so they belong in the FREEZE), and `parity`, `move-weights`, `trajectory-hash`,
+>   `invariable-zero-generator` are TS-dependent too. `build-manifest`/`options-spec` are **filed in BOTH**
+>   R5 and R1e. The R1a/R5 split is wrong in both directions (four suites move each way).
+> - **T2.3, T2.6 and T2.7 sit in the open-item bullet list but are SHIPPED** per the records elsewhere
+>   (T2.3 = task #146 / the CO-5b final-target + data-informed-CAT batch; T2.6 = Batch B3, where the
+>   `--sample-raser` × `batchReattach` and × dated-topology refusals were LIFTED; **T2.7's own text says
+>   `✅ SHIPPED`** while the bullet remains in the open list).
+> - **The MutSel × reattachMtm SELF-CONTRADICTION:** `:74-76` records the "known divergence" note as
+>   **RETIRED** (byte-identical at default weights, seeds 7/11/42, non-vacuous — CLAUDE.md Batch C ④),
+>   while T2.9 at `:532` still carries it as a **"★ OPEN FINDING (surfaced, decision pending)"** with a
+>   detgemm-hole hypothesis. The retirement is the current record; the OPEN FINDING text is stale.
+>
+> ⚠ **Not archived yet, deliberately.** `doc/plans/README.md`'s lifecycle rule would move a superseded
+> plan to `doc/archive/`, but that move **IS** `rust-endgame.md`'s increment **W10-4c** (Phase E: `git mv`
+> + repoint every in-repo reference, with `grep -rn 'rust-port-ts-retirement' doc/ CLAUDE.md` resolving
+> only to the archive path as its acceptance criterion). Moving it early would execute a plan increment
+> and split it from the reference-repointing it is paired with, while this file is still cited as the
+> plan-of-record by three live findings and several CLAUDE.md landmarks. ⇒ it stays here until W10-4c.
+
+**Status: VOID — see the SUPERSEDED banner above. (Was: ACTIVE, opened 2026-10-25.)** The engine + native CLI are bit-identical to TS across the whole
 move/model space (engine-logsub-parity 1012/1012 @ 0.00e+0; ~45 native-cli byte-identity gates). Phase-2 perf
 is mined out (O2d 2.18× + O2e 1.39× bit-neutral; O2c/O2f `--fast` SIMD; allocs neutral; GPU dead). What's left
 before TS can be retired (Phase 4) is **feature parity + test-tier independence** — the gaps a user would LOSE

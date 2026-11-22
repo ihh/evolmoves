@@ -3,10 +3,23 @@
 **Status: ACTIVE (opened 2026-11-21). SUPERSEDES `doc/plans/rust-port-ts-retirement.md`** — that plan's
 tranches, its R1–R9 enumeration and its risk register are all carried forward here (§7 maps every label),
 but its counts, several of its statuses and three of its stated mechanisms have drifted and are corrected
-rather than inherited. This document is the authoritative map from HEAD `4dc8533c` to the all-Rust version.
+rather than inherited. This document is the authoritative map from `4dc8533c` to the all-Rust version.
+⚠ `4dc8533c` is **HEAD~1**, not HEAD: HEAD is `9b9a5235`, the DOCS-ONLY commit that added this file
+(✔ `git show --stat 9b9a5235` ⇒ **this file only, 1 file changed**), so **every `✔` figure below still
+holds at HEAD**. Re-check with `git log --oneline -2` before trusting that sentence again.
 **DONE = the TypeScript MCMC kernel and the TypeScript CLI are deleted from the repo, every correctness
 claim they used to witness is witnessed by a Rust-hosted instrument instead, and the web UI (which stays
 TypeScript by directive) runs against the wasm engine.**
+
+★ **THE SCOPE PRINCIPLE, in the owner's words (2026-11-22): "the goal here is Rust-native for everything
+below the web layer, so let's embrace that."** Every decision in this document is now read against that
+sentence. Three consequences were decided on the same day and they are the largest scope statements in the
+plan: **all 114** `_stat_`/`_ultrastat_` suites get a Rust home (D-A, §3 W5), **all 299** pure-TS
+kernel/plugin unit suites get a Rust home (D-B, §3 W12), and **W6.B is FUNDED — no capability losses**
+(D-C, §3 W6.B). ⛔ **The programme is correspondingly larger than the pre-decision draft assumed, and §6
+states the new sizes in plain words rather than absorbing them silently.** The owner accepted the cost
+explicitly — *"I realize it's a mammoth task"*, *"Yes it's a big task but we need to do it"* — so the
+plan's job is to state it accurately, not to shrink it.
 
 ---
 
@@ -26,7 +39,9 @@ Acceptance conditions. Each is checkable by a command, not by reading prose.
 | D8 | The web UI builds and runs with **no `ts/` KERNEL import**: `web/src` imports only generated descriptor data + the wasm engine + the named app-layer survivors | `grep -rhoE "from '(\.\./)+ts/" web/src` returns only modules in W9's **bucket (b)** or **bucket (c)** table. ⚠ **D8 is UNSATISFIABLE against the old "§0 exemption list" reading** — measured, `web/src` value-imports **45** `ts/` modules of which only **10** are on that list (§1.4) |
 | D9 | CI actually runs the three heavy tiers and can pass | §9 W10-3: the current `ci.yml` cannot (evidence below) |
 | D10 | `doc/tex/` has no section contradicted by live code, and the "what is the executable spec" question (§5) is answered in writing | §5's checklist — ★ **ANSWERED by owner decision, 2026-11-21: Rust becomes the executable spec** (§5.5) |
-| **D11** | ★ **Every capability reachable from the TS CLI at HEAD is either reachable natively, or carries a written, owner-approved entry in the LOSS REGISTER** (W10-5's three-disposition register, §3 W6.B) | the register has no unclassified refusal: `commands/mcmc.rs`'s ~45 by-name refusals each map to PORT / PERMANENT NARROWING / DROPPED-BECAUSE. ⛔ **Without D11 the plan permits deleting the TS CLI while `--families`/`--family-workers`/`--shared-tree` (XL, 0% ported), `--auto`/`--chains`/`--asdsf` (L, 0%), `--rung-concurrency>1`, `--adapt-ladder`, `--s-coup`/`--ladder-coup`, 9 resume models, 6 replica models, `--bmtr-defer-pendant`, a finite `--forward-memory-budget`, `--weight-cat-topology`, `--subst-model` and `--nn-log-trajectories` are refused by name** — i.e. the retirement silently NARROWS the product, which is the one thing CLAUDE.md's faithful-port directive forbids. This is the largest owner decision in the plan (T-20 #14) and it dwarfs several that were already on the list |
+| **D11** | ★ **DECIDED (D-C, owner 2026-11-22): NO CAPABILITY LOSSES. Every capability reachable from the TS CLI at HEAD is reachable NATIVELY.** *"Again, same answer. Yes it's a big task but we need to do it. No capability losses."* ⇒ W6.B is FUNDED and hard-blocks W10 | the three-disposition register (W10-5, §3 W6.B) still exists and still covers every one of `commands/mcmc.rs`'s ~45 by-name refusals — but ⛔ **its PERMANENT NARROWING and DROPPED-BECAUSE columns are now EMPTY BY DIRECTIVE**, with exactly one standing exception: `--sample-dynfield` and its 26-flag family, which is a PRE-EXISTING owner directive (§0's "Stays" table), not a loss incurred here. So the register's job changes from *classify* to *enumerate the PORT work and prove nothing was missed*: every refusal maps to **PORT**, or to a DROPPED-BECAUSE whose premise is demonstrably gone (e.g. a `__data__`-only TS path), and a proposed PERMANENT NARROWING now requires an explicit owner exception against this decision. ⇒ `--families`/`--family-workers`/`--shared-tree` (**XL, 0% ported**) is now ON the critical path |
+| **D12** | ★ **DECIDED (D-A, owner 2026-11-22): all 114 `_stat_`/`_ultrastat_` suites have a Rust home.** *"I'd say all of them."* | §3 W5: the Rust-native DB/SBC/flux tier covers every suite the TS tier covered; nothing is written off. The register of per-suite successors has no empty cell and no "dropped" row |
+| **D13** | ★ **DECIDED (D-B, owner 2026-11-22): all 299 pure-TS kernel/plugin unit suites (~2292 blocks) have a Rust home.** *"Again: all of them. I realize it's a mammoth task, but the goal here is Rust-native for everything below the web layer, so let's embrace that."* | §3 **W12** (its own workstream, with a sub-tranching rule — it is the largest single item in the plan). Checked the same way as D4: the per-suite successor table has no empty cell |
 
 **What explicitly does NOT change.**
 
@@ -62,7 +77,7 @@ it as checked is not — that is exactly the drift this document replaces (the o
 | `native-cli-*` | ✔ **73 suites**; ≈ **741 tests** | ~37 min | `npx jest native-cli- --runInBand` | ⚠ the suite count is verifiable in seconds; the 741 needs the 37-min run and is the one tier figure nobody re-measured here. Times out under full parallelism |
 | cargo | ✔ **315** | ~2 min | `cargo test --release --features cli -- --list \| grep -c ': test$'` ⇒ **315** | ⛔ **the `grep -rc '#\[test\]'` derivation does NOT reproduce it** and the plan previously showed the wrong arithmetic. Full accounting: 333 grep hits − **1** doc-comment occurrence (`golden_mcmc.rs:4`) = 332 test fns; − **16** gpu-gated (12 in `rust/tests/wgpu_*.rs`, 3 in `engine/tests.rs:1165/1243/1323`, 1 in `wgpu_host.rs:156`) = **316** under a DEBUG `--features cli`; − **1** more (`engine/topology/carried_clv.rs:243` is `#[cfg(all(test, debug_assertions))]`) = **315** in RELEASE. ★ So the CI tier and the mint tier run DIFFERENT TEST SETS by one — see W10-3 / MINOR-3 |
 | golden | ✔ **33 cells** (`python3 -c "import json;print(len(json.load(open('rust/tests/golden/INDEX.json'))['cells']))"` ⇒ 24 `kernel` + 5 `cli` + 4 `mcmc`); 39 `#[test]` across `golden_{mcmc,cli,kernel}.rs` | 0.5 s | `./rust/target/release/evolmoves golden verify` | ✔ ⇒ **`KNOWN DEFECT=3 OK=30`**, exit 0 (re-measured 2026-11-21). ⚠ the `6 / 27` figure is PRE-#193/#194 and must not be re-inherited |
-| `_stat_` / `_ultrastat_` | ≈ 106 + 8 files / ~165 blocks | 30+ min | `npm run test:stat` | ✔ 59 of 114 import `../mcmc` or `../mcmc-runner` directly |
+| `_stat_` / `_ultrastat_` | ✔ **114 files** (106 + 8) / ~165 blocks | 30+ min | `npm run test:stat` | ✔ 59 of 114 import `../mcmc` or `../mcmc-runner` directly. ★ **ALL 114 get a Rust home (D12 / D-A)** — this tier is no longer a triage population. ✔ And **35–46 of them carry a TS-side REFERENCE COMPUTATION** (an exact grid enumeration, an importance sampler, a quadrature, a bilinear interpolant), so the reference needs porting too, not just the driver: `grep -lE 'importance\|logSumExp.*grid\|enumerat\|exact grid\|gridPosterior\|quadrature\|interpolant' ts/__tests__/_stat_*.test.ts ts/__tests__/_ultrastat_*.test.ts \| wc -l` ⇒ **35**; widening the needle to a bare `grid` ⇒ **46**. ⛔ Quote the command, not the number — the two needle sets differ by 11 and both are defensible |
 | web vitest | ≈ 17 files (~124 tests) | fast | `cd web && npx vitest run` | **not in any R-item of the old plan**; 14 import `ts/` |
 | web Playwright determinism | ✔ 1 spec | — | `cd web && npm run test:determinism` | oracle = `ts/ledger/determinism-harness`, **no Rust leg** |
 | ⚠ **WGSL / WebGPU parity** (a tier §0 wrongly declared a survivor) | ✔ **21 `run-*.ts` scripts, 18 with a TS-kernel oracle, 13 wired into `test:webgpu`** | GPU-only | `npm run test:webgpu` | ⛔ **in NEITHER typecheck NOR jest NOR CI** ⇒ its death is silent. ⇒ **W2-8**, and `ts/webgpu` must be an explicit item in W10-2's per-batch gate |
@@ -91,7 +106,7 @@ the old plan never recorded.
 
 | Class | Files | Blocks | Disposition |
 |---|---|---|---|
-| pure TS (subject IS TS code) | ~426 | ~2635 | of these, **299 kernel/plugin unit suites / ~2292 blocks** die with the kernel and are absent from the old plan's R-enumeration |
+| pure TS (subject IS TS code) | ~426 | ~2635 | of these, **299 kernel/plugin unit suites / ~2292 blocks** die with the kernel and are absent from the old plan's R-enumeration. ★ **ALL 299 get a Rust home (D13 / D-B) ⇒ workstream W12** — the largest single item in the programme |
 | `native-cli-*` TS-DEPENDENT (spawn the TS CLI ∪ import a TS module) | **59** | **273** | FREEZE targets (W3.A). 4 of them are ALSO two-hop ⇒ see the trio note below |
 | `native-cli-*` TS-FREE | **14** | — | REHOME to cargo (§4.2's last row), with the ONE exception in the rule below |
 | TS-CLI e2e only | **17 `cli-*.test.ts` + `cli.test.ts` = 18** | ~191 | ⚠ `ls ts/__tests__/cli-*.test.ts \| wc -l` is **17**; the 18th is `cli.test.ts` (a real TS-CLI e2e suite, ~275 s), which the `cli-*` glob does NOT match. **Say "the 17 `cli-*.test.ts` suites plus `cli.test.ts`" everywhere** — W10-2 is a deletion-ORDER instruction and a glob that misses a 275-second suite leaves it behind. Tests the artifact being deleted, but W10-2 must classify each (some SUBJECTS survive ⇒ W10-1b) |
@@ -156,43 +171,40 @@ distinction overstates the work by ~an order of magnitude.
 | ⚠ `ts/ledger/plugin-provenance.ts` | ✔ **32** | — | ★ **a §0 SURVIVOR that reaches 9 D1 targets.** `ts/ledger/ledger-client.ts:13` imports it, and it imports `plugin-registry-index` ⇒ the browser-side ledger chain pulls `priors`/`history`/`msa`/`submat`/`felsenstein`/`smide`/`hmm`/`envelope`/`desym`. The SERVER side does not (10/12). ⇒ **W8-9** |
 | `ts/plugin-registry-index.ts` | ✔ **29** (+21 lazy) | — | ⛔ the "1 file ⇒ decoupled" claim is about `plugin-registry.ts`; the artifact the web and `scripts/emit-registry.ts` actually import is the INDEX, at 29 |
 
-★ **"The web UI stays TS" and "retire the TS kernel" WERE in direct tension; the tension is now RESOLVED
-IN DIRECTION by owner decision (2026-11-21): "the web will just import Rust."** The web app stays
-TypeScript — it is React/TSX and that was never in question — but it must stop importing the TS **kernel**.
-The old plan's R8 disposes of this in one sentence ("the web UI stays TS by directive, so its suites stay"),
-which addresses the TESTS and not the RUNTIME. What remains is SCOPE, not direction (§3 W9).
+★ **"The web UI stays TS" and "retire the TS kernel" WERE in direct tension; RESOLVED IN DIRECTION by owner
+decision (2026-11-21): "the web will just import Rust."** The web app stays TypeScript — React/TSX, never in
+question — but it must stop importing the TS **kernel**. The old plan's R8 disposes of this in one sentence
+addressing the TESTS, not the RUNTIME. What remains is SCOPE, not direction (§3 W9).
 
-★ **The decisive measurement, and it reconciles the two figures that looked contradictory.** `web/src`
-imports **50 distinct `ts/` modules**, of which **45 are VALUE imports** and 5 are type-only (`ledger/block`,
+★ **The decisive measurement, reconciling two figures that looked contradictory.** `web/src` imports **50
+distinct `ts/` modules**, of which **45 are VALUE imports** and 5 are type-only (`ledger/block`,
 `mcmc-runner`, `options-spec`, `priors`, `tkf` — erased at build, free). The **92 eager files / 41,181 LOC**
 figure is the TRANSITIVE closure of ONE entry point (`sampler.worker.ts`); the 45 is the DIRECT distinct
-module set across all of `web/src`. Both are right and they measure different things.
-⚠ **An earlier relay said "38 value imports"; MEASURED it is 45** — re-derive with:
-```
-grep -rnE "from '(\.\./)+ts/" web/src --include=*.ts --include=*.tsx   # classify: drop `import type`
-```
-★ **The decisive single line is `web/src/sampler.worker.ts:17`** — `import { buildAnalysisConfig } from
-'../../ts/run-analysis'`, the TS ORCHESTRATION ROOT, which pulls `ts/tkf` (`tkf92ParamsFromState`),
-`ts/mcmc` (`makeTKFLogLikelihood`) and `ts/mcmc-runner`; `:35` adds `runEpoch` from `ts/ledger/epoch` →
-`runMCMC`. ⇒ **the web runs the TS kernel today**, with wasm merely accelerating inner loops.
+module set across all of `web/src`. Both are right and measure different things. ⚠ an earlier relay said
+"38"; re-derive with `grep -rnE "from '(\.\./)+ts/" web/src --include=*.ts --include=*.tsx`, dropping
+`import type`. ★ **The decisive single line is `web/src/sampler.worker.ts:17`** — `buildAnalysisConfig` from
+`ts/run-analysis`, the TS ORCHESTRATION ROOT, pulling `ts/tkf`, `ts/mcmc` and `ts/mcmc-runner`; `:35` adds
+`runEpoch` from `ts/ledger/epoch` → `runMCMC`. ⇒ **the web runs the TS kernel today**, with wasm merely
+accelerating inner loops.
 
-⚠ **MATERIAL CORRECTION to D8's old "returns only survivors from the §0 exemption list" check.** Of the 45
-value-imported modules: **12** are on the D1/D2 DELETE lists (`run-analysis`, `history`, `msa`, `submat`,
-`ancestral`, `substmodels/codon`, `moves/move-registry`, `moves/move-descriptor`, `fsa/bionj`,
-`fsa/bionj-history`, `fsa/distance`, `fsa/fitch`), **10** are on §0's exemption list (the 8 `ts/ledger/*`
-+ `plugin-registry` + `plugin-registry-index`), and **23 are on NEITHER** — so D8 failed today for 23
-modules with no stated disposition. W9's three-bucket table is that disposition.
+⚠ **MATERIAL CORRECTION to D8's old "returns only survivors from the §0 exemption list" check.** Of the 45:
+**12** are on the D1/D2 DELETE lists (`run-analysis`, `history`, `msa`, `submat`, `ancestral`,
+`substmodels/codon`, `moves/move-registry`, `moves/move-descriptor`, `fsa/{bionj,bionj-history,distance,fitch}`),
+**10** are on §0's exemption list (the 8 `ts/ledger/*` + `plugin-registry` + `plugin-registry-index`), and
+**23 are on NEITHER** — so D8 failed today for 23 modules with no stated disposition. W9's three-bucket
+table is that disposition.
 
 ### 1.5 CI
 
 ⚠ **CI as configured cannot pass.** `.github/workflows/ci.yml`'s final step is bare `npm test` with
-`timeout-minutes: 60`. `grep -n 'testPathIgnorePatterns\|engine-logsub\|native-cli\|runInBand' .github/workflows/ci.yml`
-returns **nothing**, and `jest.config.mjs`'s `testPathIgnorePatterns` excludes only `/_stat_`, `/_ultrastat_`,
-`/.claude/`, `/__test_helpers__/`, `/ts/webgpu/`, `/web/` and the four env-dependent files — **not** the
-~95-min `engine-logsub-parity` tier nor the ~37-min `native-cli-` tier, both of which CLAUDE.md records as
-timing out under full jest parallelism anyway. This is a structural read of the config against measured
-suite times; I did not observe a red build (the workflow does not fire on this branch's pushes), so treat
-the *consequence* as UNVERIFIED and the *configuration facts* as measured.
+`timeout-minutes: 60`; `grep -n 'testPathIgnorePatterns\|engine-logsub\|native-cli\|runInBand'` over it
+returns **nothing**, and `jest.config.mjs`'s `testPathIgnorePatterns` excludes neither the ~95-min
+`engine-logsub-parity` tier nor the ~37-min `native-cli-` tier — both of which CLAUDE.md records as timing
+out under full jest parallelism anyway. ⚠ This is a structural read of the config against measured suite
+times; I did not observe a red build (the workflow does not fire on this branch), so the *consequence* is
+UNVERIFIED and the *configuration facts* are measured. ✔ **One CI fact IS load-bearing elsewhere and is
+measured: `ci.yml:57-60` installs the wasm toolchain and `:66` runs `npm run build:wasm:node` BEFORE `:84`'s
+`npm run typecheck`** — which is why **D-H**'s build-step option costs nothing new (§3 W9-13b).
 
 ---
 
@@ -210,9 +222,11 @@ graph TD
   W8["W8 INVERT<br/>descriptor/options<br/>source-of-truth (H-F)"]
   W9["W9 REPOINT<br/>web / ledger-epoch / MCP<br/>off the TS kernel"]
   W10["W10 DELETE<br/>the deletion + CI tiers<br/>+ doc migration"]
-  W11["W11 PERF<br/>the parallel tail<br/>(incl. O5)"]
+  W11["W11 PERF<br/>the parallel tail"]
+  W12["W12 UNIT<br/>the 299 pure-TS unit<br/>suites (D13 / D-B)"]
 
   W6N["W6.A-numerics<br/>(-9, -13)"]
+  W11N["W11-numerics<br/>O5 (-1), O4b (-6)<br/>D-D / D-G"]
 
   W1 --> W3
   W2 --> W3
@@ -224,27 +238,40 @@ graph TD
   W8 --> W10
   W9 --> W10
   W6 --> W10
+  W12 --> W10
   W6N --> W3
+  W11N --> W3
   W7 -.-> W10
   W11 -.-> W10
 ```
 
 **Legend.** Solid arrow = hard blocker (the target cannot be completed without the source). Dotted = should
-land before the deletion but does not gate it mechanically. **W7, W8, W9 and W11 are mutually
+land before the deletion but does not gate it mechanically. **W7, W8, W9, W11 and W12 are mutually
 parallel.** W1 is the single highest-leverage unblocker: without it a refusal cell is literally unrunnable
 and the refusal halves of **51 of 73** `native-cli-*` suites have no freeze shape.
 
-⚠ **FOUR EDGES WERE CORRECTED because the graph disagreed with the prose — and a graph that disagrees with
-the prose is worse than no graph.** **`W4 → W3` is now DOTTED** (W4's header says "Why it UNBLOCKS" and gives
-a TRUSTWORTHINESS argument, W3.B calls the two "the SAME work item", Phase C says "interleaved" — and
-interleaved is not blocking; the old solid edge would have required all ~25 new kernel cells, incl. the
-L-sized W4-7, to precede the FIRST freeze, which Phase C explicitly does not do). **`W1 → W5` is now DOTTED**
-(no W5 increment states any W1 dependency). **`W6 → W3` is REPLACED by `W6.A-numerics → W3` (solid) plus the
-per-cell RULE** stated once in §6 and per-item in W6.A — the blanket edge was contradicted by §6 putting W6 in
-Phase D "in parallel with C". **`W6 → W10` is NEW and SOLID**, carrying D11.
+★ **TWO EDGES ADDED BY THE 2026-11-22 DECISIONS, and one node split out.** **`W12 → W10` is NEW and
+SOLID**, carrying **D13** (D-B). And **`W11-numerics → W3` is NEW and SOLID**: the perf ladder was wholly
+dotted because no perf item gated a freeze, but **O5 (W11-1, decided D-D) and O4b (W11-6, decided D-G)
+BOTH MOVE FLOATS**, so RULE 1 binds on them exactly as it binds on W6.A-9/-13 — they must land BEFORE the
+cells they move, i.e. before W3's freeze, not in the Phase-F tail. The rest of W11 stays dotted and
+capacity-driven. ⛔ **O4b's case is the sharper one and it is the largest sequencing consequence in the
+plan**: changing the RNG changes the DRAW STREAM, so it changes every trajectory, not a float here and
+there — see §3 W11-6.
 
-Critical path: **W1 → W2 → W3 → W10**, with **W4 interleaved** and **W5, W6, W8, W9 as parallel hard
-blockers of W10**. ⚠ **W9's scope decision (T-20 #1) is the LONGEST-LEAD item ON that path** — see W9.
+⚠ **FOUR EDGES WERE CORRECTED because the graph disagreed with the prose, and a graph that disagrees with
+the prose is worse than no graph.** `W4 → W3` is **DOTTED** (W4 gives a TRUSTWORTHINESS argument and Phase C
+interleaves the two; a solid edge would have required all ~25 new kernel cells, incl. the L-sized W4-7, to
+precede the FIRST freeze); `W1 → W5` is **DOTTED** (no W5 increment states a W1 dependency); `W6 → W3` is
+**REPLACED by `W6.A-numerics → W3`** (solid) plus the per-cell RULE 1 — the blanket edge contradicted W6
+sitting in Phase D; and `W6 → W10` is **SOLID**, carrying D11.
+
+Critical path: **W1 → W2 → W3 → W10**, with **W4 interleaved** and **W5, W6, W8, W9, W12 as parallel hard
+blockers of W10**. ⚠ **The LONG POLE HAS MOVED.** Before 2026-11-22 it was W9's scope cut; now there are
+**three co-equal long poles on the path, all three funded by decision rather than scoped down**:
+**W6.B** (D-C — `--families` alone is XL at 0% ported), **W5** (D-A — all 114 stat suites, 35–46 of them
+needing their TS reference ported too) and **W12** (D-B — 299 suites / ~2292 blocks). W9-15 remains the
+longest *unresolved-scope* item, but it is no longer the largest *known* one.
 
 ---
 
@@ -277,7 +304,7 @@ So W1-1 is not a batch-3 increment — it is the programme's first increment.
 | # | Increment | Size | Gate | Done when |
 |---|---|---|---|---|
 | W1-1 | **stderr / stdout / exit-code layer** (old H3), **in BOTH drivers plus a declared provenance rule for the refusal family**. (a) `RunOutput` gains `stdout`/`stderr`/`exit_code` — free from the existing `Command::output()`, which already has `out.stderr` and `out.status.code()` and discards them; `run_cell` stops requiring success (`golden.rs:922`); `CellSpec` gains `expect_exit: Option<i32>`; check order `exit-code` → `stderr.txt` → `stdout.txt`. (b) ⚠ **`scripts/golden/mint.ts` dies on a non-zero exit on BOTH legs too** (`:265` native, `:273` TS), so minting a refusal cell is blocked in the TS driver as well — the old sizing named only `golden.rs`. (c) ⛔ **the mint CERTIFICATION gate REFUSES these layers until its policy is extended**: `NATIVE_ONLY_LAYERS` is exactly `["trajectory-digest", "move-stats.tsv"]` (`golden.rs:965`), and `:1395`/`:1413` refuse any layer not in that list which has no TS reference bytes, while `:1509` stamps `certified_by = "ts-cli"` only for such layers. ⛔ **And the rule they would have to satisfy — "TS bytes must EQUAL the native bytes" — is IMPOSSIBLE for stderr**: the repo's own practice is **195** `stderr…toContain` needles vs **5** `toBe`, precisely because the two tiers' messages differ. ⇒ **the refusal family gets its OWN provenance rule**: `exit-code` is TS-certified by equality of the CODE; `stderr.txt` is declared native-only / `recorded`, with the TS-message needle recorded SEPARATELY and COUNTED, never claimed as TS-byte-certified. Without (c) the family silently falls back to exactly the uncertified stamp T4.ABS closed | **M** (not S+S) | cargo: a refusal cell runs and FAILS on a changed exit code; a perturbed needle fails; a mint that claims `ts-cli` for `stderr.txt` is REFUSED | the 33 committed cells' `input_digest` are byte-unmoved (see ⛔ below) |
-| W1-2 | **refusal identity** (the brittleness answer). A refusal cell freezes `exit-code` byte-exact plus a **declared needle set** via the existing `ContentCheck` predicates (`layer-min-occurrences` positive, `layer-absent` negative); the full stderr is stored as a RECORDED-not-compared artifact. `CellSpec.layer_policy: BTreeMap<String,String>` (`frozen` default / `recorded`); `load_cell` REFUSES a `recorded` layer with no content check, since it would assert nothing. A `recorded` layer that differs prints a counted informational line, never a verdict | S | a message copy-edit does NOT turn the tier red; a message DELETION does | `not.toContain('panicked at')` is MANDATORY on every refusal cell |
+| W1-2 | ★ **DECIDED (D-I, owner 2026-11-22): needle-set + exit code, as designed — build it.** **refusal identity** (the brittleness answer). A refusal cell freezes `exit-code` byte-exact plus a **declared needle set** via the existing `ContentCheck` predicates (`layer-min-occurrences` positive, `layer-absent` negative); the full stderr is stored as a RECORDED-not-compared artifact. `CellSpec.layer_policy: BTreeMap<String,String>` (`frozen` default / `recorded`); `load_cell` REFUSES a `recorded` layer with no content check, since it would assert nothing. A `recorded` layer that differs prints a counted informational line, never a verdict | S | a message copy-edit does NOT turn the tier red; a message DELETION does | `not.toContain('panicked at')` is MANDATORY on every refusal cell |
 | W1-3 | **path normalisation** (old H4) by TOKEN-REVERSE SUBSTITUTION: before freezing or comparing a text layer, replace every rendered absolute path with the token that produced it, DERIVED from the render map. Declared per layer (`normalize: ["paths"]`) so a raw-byte layer says so | S | a cell frozen in one work dir verifies in another | `import` stdout and the error-stderr layers become freezable |
 | W1-4 | **`{{outdir}}`** — an empty per-run DIRECTORY sink (`import -o` is a dir, not a file or a prefix) | XS | `import-sidecars` cell mints | — |
 | W1-5 | **`import` provenance AT SOURCE** (old H5). `import`'s `manifest.json` carries a wall-clock `"timestamp"` and the absolute out-dir **twice**. ⛔ The fix is to make the GENERATOR deterministic, copying the shape `__build-manifest` already has (the three fields PINNED IN ITS INPUT CONFIG). ⛔ NOT a `volatile_fields` redaction list — that would be a fresh hand-maintained-list drift redacting the output of the thing under test | S | two runs 60 s apart are byte-identical | `import-manifest` becomes mintable |
@@ -299,11 +326,17 @@ all.** Stated so a future reader does not "fix" `mint.ts` symmetrically.
 `grep -rn 'golden\|GOLDEN' .github/workflows/` returns nothing, so there is no explicit `golden verify`
 step — but verification happens. What is genuinely unguarded is **re-baselining** (W1-7).
 
-**Open question for the owner ⇒ T-20 #11** (byte-freeze stderr, or needle-set + exit code?). The argument for
-the latter: a refusal-message copy-edit is a frequent legitimate change across ~330 `die()` sites, and a byte
-freeze reports it as ENGINE CHANGED — the wrong word — whose natural response is a regen, i.e. R-B re-entering
-through the most-edited surface in the binary. ✔ The repo's live practice agrees: **195** `stderr…toContain`
-vs **5** `toBe(`.
+★ **DECIDED — T-20 #11 (D-I, owner 2026-11-22): the needle-set + exit-code shape is CONFIRMED AS DESIGNED.**
+A refusal cell freezes the exit code byte-exact plus a declared needle set; the full stderr is a
+RECORDED-not-compared artifact. The reasoning the decision ratifies: a refusal-message copy-edit is a
+frequent legitimate change across ~330 `die()` sites, and a byte freeze reports it as ENGINE CHANGED — the
+wrong word — whose natural response is a regen, i.e. R-B re-entering through the most-edited surface in the
+binary. ✔ The repo's live practice agrees: **195** `stderr…toContain` vs **5** `toBe(`.
+⛔ **The consequences are unchanged and all three remain MANDATORY**: `load_cell` REFUSES a `recorded`
+layer carrying no content check (it would assert nothing); `layer-absent: "panicked at"` is mandatory on
+every refusal cell; and W1-1(c)'s separate provenance rule stands — `exit-code` is TS-certified by equality
+of the CODE, `stderr.txt` is declared native-only / `recorded`, and the TS-message needle is recorded
+SEPARATELY and COUNTED, never claimed as TS-byte-certified.
 
 ---
 
@@ -317,19 +350,18 @@ a stated successor; this one has none. ⚠ **ONE number, by name** — the membe
 paired with the W2-6b census so it cannot go stale; "16" was an arithmetic slip and must not be re-inherited.
 
 ★ **Framing decision this workstream rests on: the wasm tier needs to lose its ORACLE, not its HOST.**
-`web/src/sampler.worker.ts` loads the wasm and `web/` has 17 vitest suites, and the web UI stays TypeScript
-BY DIRECTIVE — so Node plus a JS wasm loader survive Phase 4 by construction. "Retire TS" means retire the
-TS KERNEL and the TS CLI. A Node-hosted wasm harness whose oracle is a frozen Rust-side value is TS-free in
+`web/src/sampler.worker.ts` loads the wasm, `web/` has 17 vitest suites, and the web UI stays TypeScript BY
+DIRECTIVE — so Node plus a JS wasm loader survive Phase 4 by construction. "Retire TS" means retire the TS
+KERNEL and the TS CLI; a Node-hosted wasm harness whose oracle is a frozen Rust-side value is TS-free in
 substance.
 
 ⛔ **REJECT wholesale wasm goldens** (a wasm golden freezes the same possibly-wrong value as the native one
 and adds a second artifact to regen) **and REJECT a `wasmtime` dev-dependency.** ⚠ The old plan's stated
-reason for the latter (`BuildInfo.float_deps` is asserted at exactly 4) is **WRONG**: `float_deps` is a
-hardcoded four-NAME list in `rust/build.rs:76` (`["libm","wide","nalgebra","serde_json"]`) whose versions are
-looked up in `Cargo.lock`, so a dev-dep leaves it at 4 and `build_info.rs:176`'s `assert_eq!(…, 4)` green.
-The real reason is stronger: wasm-bindgen exports take and return **JS values** (`wasm_api.rs:318` returns
-`Option<DenseReversibleExpWasm>`, a JS class handle), so a raw Rust host would reimplement the bindgen ABI
-and would then be testing a DIFFERENT artifact than the one shipped.
+reason for the latter (`BuildInfo.float_deps` asserted at exactly 4) is **WRONG** — `float_deps` is a
+hardcoded four-NAME list in `rust/build.rs:76` whose versions come from `Cargo.lock`, so a dev-dep leaves
+`build_info.rs:176`'s `assert_eq!(…, 4)` green. The real reason is stronger: wasm-bindgen exports take and
+return **JS values** (`wasm_api.rs:318` returns a JS class handle), so a raw Rust host would reimplement the
+bindgen ABI and would be testing a DIFFERENT artifact than the one shipped.
 
 ⚠ **CORRECTION to R3's membership — it is 14, not 19.** Five of the listed suites are not wasm-kernel-parity
 questions:
@@ -381,25 +413,23 @@ are TS-INTERNAL and out of scope, as R3 said.)
 | W2-1 | **`evolmoves mcmc --dump-engine-config <file>`** — write the RESOLVED engine question (history, `q_row_major`, `pi`, config) as JSON, i.e. exactly the four arguments `engine_run_mcmc_native` takes. Needs `Serialize` on `NativeRunConfig` (`run.rs:192-194` derives only `Deserialize, Default, Clone`; ✔ **68** fields) + its **✔ 21 `*Wire` sub-structs** — NOT ~12: `submodels/config.rs` **14**, `mixdom.rs` **3**, `timetree/state.rs` **3**, `submodels/tkfdp.rs` **1**. ⚠ **And one structural wrinkle: `NativeRunConfig` carries FIVE nested JSON STRING channels** — `adapt_json` (`run.rs:284`), `tkfdp_json` (`:377`), `trait_json`, `mode2_json` and the `format!`-ASSEMBLED `x5_json` — so a dumped config is JSON-inside-JSON-strings | M | cargo round-trip `from_str(to_string(x)) == x` field-for-field, **comparing the five embedded strings BYTE-WISE**, + byte-stability across two invocations of the same argv (`serde_json` `preserve_order` is already on per `BuildInfo`, so map order is stable) | ★ The no-closures HARD RULE is what makes this possible: a config of readable fields is dumpable, a config of stored closures is not. ★ **SYNERGY: W11-5 (O4a) deletes the five string channels and makes this dump clean ⇒ W2-1 is a reason to pull W11-5 FORWARD out of the perf tail, not leave it there** |
 | W2-2 | ★ **the wasm-tier gate as ONE number per golden cell.** A Node harness (`scripts/wasm-tier/verify.mjs`, ~150 lines, importing no `ts/` kernel module) reads `rust/tests/golden/INDEX.json` and for every `mcmc`-family cell: runs the native binary with `--reproducible --dump-engine-config`, feeds those exact bytes to `engine_run_mcmc_native_trajectory_hash` (already exists, `wasm_api.rs:1746`), asserts the digest EQUALS the cell's frozen trajectory-digest layer | M | (a) FAILS on a one-field-perturbed config; (b) FAILS on a stale `rust/pkg` — ⚠ **THE STALENESS GATE NEEDS A SUB-STEP, because the artifact it would compare against is GITIGNORED.** ✔ `npm run provenance` DOES exist (`node scripts/emit-kernel-provenance.mjs`, run by `build:wasm` after both `wasm-pack` targets) but it writes `ts/ledger/kernel-provenance.generated.ts`, which `.gitignore:38` EXCLUDES — and `rust/.gitignore` excludes `/pkg` and `/pkg-web`. So **there is no committed wasm provenance record today** ⇒ *W2-2 sub-step: commit one* (a small JSON holding the two wasm sha256s + the git commit, written by the same script). T-4 (a native-only rebuild leaves the wasm leg on old code — three incidents) is why this cannot be left to inference: it is the single most load-bearing assertion in W2; (c) asserts >0 cells ran, so an empty filter is a failure not a pass | asserts native == wasm over the WHOLE engine — every move, every kernel, the whole accept stream — in one comparison, against a value the golden tier has already provenanced |
 | W2-3 | **7 new kernel probes** for the suites whose TS half is a genuine SECOND IMPLEMENTATION of a number: `expm-pade`, `holmes-rubin-estep`, `pair-column`, `felsenstein-updown`, `smide-forward`, `gap-prob`, `tkf92-triad`. Each = a new fn in `golden_probes.rs`'s `probe_impl` registry + a `PROBE_KINDS` entry + an mpmath generator section | L | the family's existing structural non-vacuity (`Bound::Derived{formula}` must be in `bound_allowed`; non-empty `cross_checks` with ≥1 at full precision; `kernel_fixtures_contain_no_chosen_tolerance`) | see W4 — this is shared work |
-| W2-4 | **a new `io` golden family** for the 5 text-in/text-out suites with no numeric oracle question: `rust-newick-parity`, `rust-decimal-year-parity`, `rust-stockholm-annotations-parity`, `engine-io-parity`, `engine-simulator-parity`. Driven IN-PROCESS by `rust/tests/golden_io.rs` (no spawn, no path normalisation, reusing `golden_probes.rs`'s shape) | M | `require.content`: for newick, `layer-min-occurrences` on an internal-node label + `layer-absent` on `NaN`; for the simulator, `layer-min-lines >= leaf count` AND `layer-min-occurrences` of a gap character (a gapless simulated history is the degenerate answer) | ⚠ four of the five have NO native CLI surface — the exports are wasm-only. In-process avoids inventing one |
+| W2-4 | ★ **DECIDED (D-K, owner 2026-11-22): "in-process `golden_io.rs`."** **a new `io` golden family** for the text-in/text-out suites with no numeric oracle question. The FOUR the owner's decision names it absorbing are **`rust-newick-parity`, `rust-decimal-year-parity`, `rust-stockholm-annotations-parity`, `engine-io-parity`**; the plan's own fifth, **`engine-simulator-parity`**, joins them — the in-process choice is precisely what removes its "needs a spawnable surface" blocker, so W5-1's `evolmoves simulate` remains useful (W5-3's fixture, W3.C's provenanced generator) but is no longer a PREREQUISITE here. Driven IN-PROCESS by `rust/tests/golden_io.rs` (no spawn, no path normalisation, reusing `golden_probes.rs`'s shape) ⇒ the `__parse-{newick,date,stockholm-annotations}` debug trio is **REJECTED** — it would have added three hidden CLI surfaces to answer a question an in-process call already answers | M | `require.content`: for newick, `layer-min-occurrences` on an internal-node label + `layer-absent` on `NaN`; for the simulator, `layer-min-lines >= leaf count` AND `layer-min-occurrences` of a gap character (a gapless simulated history is the degenerate answer) | ⚠ four of the five have NO native CLI surface — the exports are wasm-only. In-process avoids inventing one |
 | W2-5 | **`ordered_edges` normative-contract freeze** — the hardest R3 cell. `native-cli-ordered-edges.test.ts:31`'s oracle is `[...parseNewick(nwk).tree]`, a **JavaScript `Set` insertion order** — a language artifact, not an algorithm. After TS deletion there is nothing to compare against | S | the frozen order + a cargo test that `ordered_edges` reproduces it | ⚠ **MUST be done BEFORE TS is deleted** or the contract is unrecoverable. It is load-bearing: `SimulateHistory`'s BFS rng order depends on it |
 | W2-6 | **wasm export census** — a cargo test asserting every NUMERIC `wasm_bindgen` export is named in either the harness coverage list or an in-source allow-list with a written reason. ⚠ **"167 `pub fn`" is NOT REPRODUCIBLE and must be replaced by a NAMED population + its grep**, because the census's assertion IS the hand-maintained-list defence and it has to be derivable. ✔ Measured in `rust/src/wasm_api.rs`: **181** `pub fn` (any), **134** `^pub fn` (top-level free functions), **159** `#[wasm_bindgen` attributes, **79** `^pub fn engine_`; and `rust/pkg/evolmoves.d.ts` carries **134** `export function` — which is why 134 and "167" were conflated. ⇒ **the census asserts over the 134 top-level `pub fn`** (the set that becomes a `.d.ts` export), with the 79 `engine_*` as its named subset | S | add a fake export ⇒ census fails; remove a real one ⇒ the STALE allowance fails | the hand-maintained-list-drift defence applied to the harness's own coverage claim (precedents: `the_cli_mirror_covers_every_capability_assert`, `every_golden_family_has_a_cargo_gate_file`) |
 | W2-6b | **the R3 successor census** — a cargo test asserting that every suite matching the R3 predicate (imports BOTH a `ts/wasm/*` shim or an `engine_*` export AND a `ts/` kernel module) is named in the 14-row table above with a successor, failing on a MISSING row AND on a STALE one | S | add a fake wasm-parity suite ⇒ census fails; delete a real one ⇒ the stale row fails | ★ T-6 applied to this plan's OWN enumeration — the mechanism by which the old R1 went stale by four |
 | W2-7 | **split the TWO-HOP TRIO: `native-cli-{parity, move-weights, trajectory-hash}`** — each gets a FROZEN `mcmc`/`cli` cell (the config-construction question) **and** a rehome (the cross-target question, discharged by W2-2) | L | per-row mapping recorded per suite; the frozen half mints BEFORE the rehome half lands | ⚠ see ⛔ below. `parity` is 71 tests and ~20 TS config modules; `move-weights` 2; `trajectory-hash` 5 |
 | **W2-8** | ★ **the WGSL / WebGPU tier's ORACLE — a named sibling of H-A, absent from every prior plan.** ✔ **18 of 21 `ts/webgpu/scripts/run-*.ts` import the TS kernel as their oracle** (`run-bmtr-batched-weights-parity.ts:18-26` → `../../mcmc`, `../../reattach-marginal`, `../../mcmc-runner`, `../../history`, `../../submat`, `../../tkf`; `run-smide-parity.ts:23` → `../../smide`; `run-fsa-viterbi-parity.ts:15-16` → `../../fsa/*`), **13** are wired into `npm run test:webgpu`, plus `test:replica-parallel` / `test:linspace-proposal` / `profile:forward`. Delete the kernel and **the WGSL shaders lose their only per-kernel parity oracle**. ⛔ W5-4 (a statistical flux re-proof on the native wgpu lane) is a REFUTING instrument on a DIFFERENT host, not a replacement. Shape: the same as W2-2 — re-point each script's oracle at a FROZEN Rust-side value, and since WGSL is **f32** the bound must be **DERIVED, not chosen** (the `Bound::Derived{formula}` discipline, which is what makes the existing hardcoded `1e-3` tolerances suspect) | **L** | per-script: the oracle import set contains no `ts/` kernel module; a perturbed frozen value fails; the derived f32 bound is a `bound_allowed` tag with its argument in words | ⛔ **AND `ts/webgpu` must be an EXPLICIT item in W10-2's per-batch gate** — it is in neither typecheck (`tsconfig.typecheck.json:40`) nor jest (`jest.config.mjs:47`) nor CI, so its breakage is invisible to every gate the deletion walk currently runs |
 
-⛔ **W2-7 MUST NOT be converted before its golden cells are minted.** ⚠ **CORRECTION to R5:** R5 says of its
-21 suites "Their ORACLE is Rust; only the HOST is jest." That is **false for all three two-hop suites**
-(measured: each imports TS config-construction modules — see §1.2's trio note), most starkly for
-`native-cli-parity`: it
-imports ~20 TS modules to CONSTRUCT the engine config — `parseTreeAndMSA`, `mixtureParamsFromRateMatrix`,
-`gtrParamsFromRateMatrix`, `loadMixDomD3f1`, `betaLadder`, `defaultOmegaGrid`, `nucFreqsFromCodonEqm`,
-`foregroundBranchSet`, `parsePartition`, `resolveClades`, `buildClusterContext`, `blockyRateMatrixFromJSON`
-and more — i.e. it re-derives in TypeScript what `commands/mcmc.rs` derives in Rust. It answers TWO
-questions and they split cleanly: (1) *does the native build the right config?* → a frozen `mcmc` cell at
-those argv, TS-certified while TS still exists; (2) *does the engine agree across targets?* → W2-2. A plain
-"port the driver to cargo" would **silently drop (1)** for every argv combination this suite covers and no
-other does.
+⛔ **W2-7 MUST NOT be converted before its golden cells are minted.** ⚠ **CORRECTION to R5**, which says of
+its 21 suites "Their ORACLE is Rust; only the HOST is jest" — **false for all three two-hop suites**
+(measured, §1.2's trio note), most starkly `native-cli-parity`, which imports ~20 TS modules to CONSTRUCT
+the engine config (`parseTreeAndMSA`, `mixtureParamsFromRateMatrix`, `gtrParamsFromRateMatrix`,
+`loadMixDomD3f1`, `betaLadder`, `defaultOmegaGrid`, `nucFreqsFromCodonEqm`, `foregroundBranchSet`,
+`parsePartition`, `resolveClades`, `buildClusterContext`, `blockyRateMatrixFromJSON`, …) — i.e. it
+re-derives in TypeScript what `commands/mcmc.rs` derives in Rust. It answers TWO questions that split
+cleanly: (1) *does the native build the right config?* → a frozen `mcmc` cell at those argv, TS-certified
+while TS exists; (2) *does the engine agree across targets?* → W2-2. A plain "port the driver to cargo"
+would **silently drop (1)** for every argv combination this suite covers and no other does.
 
 ★ **detgemm-fingerprint-parity has NO TS oracle at all** — five hardcoded decimal strings, identical to the
 native cargo test `detgemm::detgemm_fingerprint_matches_validated_wasm`; TypeScript supplies only a host that
@@ -414,9 +444,10 @@ whose reassociated `dot_fast_reassoc` is gated on `!is_audit()` at RUNTIME, and 
 that Throughput is deliberately not cross-tier bit-identical. So native == wasm covers Audit; Throughput and
 GPU-f32 are W5's job. That division is the honest statement, not a gap.
 
-**Open question for the owner ⇒ T-20 #13**: W2-4 needs `engine-simulator-parity` to have a spawnable or
-in-process surface (W5-1 adds `evolmoves simulate` anyway) — in-process `golden_io.rs` (recommended), or a
-`__parse-{newick,date,stockholm-annotations}` debug trio on the `__parse-options` precedent?
+★ **DECIDED — T-20 #13 (D-K, owner 2026-11-22): "in-process `golden_io.rs`."** The `__parse-*` debug trio
+on the `__parse-options` precedent is rejected. ⛔ One obligation the choice does NOT remove: a new family
+needs a `golden_<family>.rs` or `every_golden_family_has_a_cargo_gate_file` fails — so `golden_io.rs` must
+land with its `INDEX.json` family row in the SAME commit (§4.1).
 
 ---
 
@@ -513,14 +544,27 @@ authority; the freeze gives it stability.
 
 #### W3.C — re-provenance the 33 ungoverned cargo fixtures (old R4)
 
+★ **DECIDED (D-E, owner 2026-11-22): UPGRADE. W3.C-1 is the plan; W3.C-2 (declare legacy) is REJECTED.**
+These are the cells most at risk of R-A — a TS dump with no recorded gate, no recorded toolchain, a chosen
+tolerance — and the decision takes the right answer at its real price (~L, not the ~S of a declaration).
+⛔ **The existing constraint is UNCHANGED and is the load-bearing half of the decision: the upgrade
+RE-PROVENANCES THE EXISTING BYTES and does NOT regenerate them.** Re-generating a frozen value from the
+engine it certifies is exactly what the `EngineInaccurate` / `FIXTURE STALE` discipline forbids (§4, T-2),
+so "upgrade" means *attach a `Derivation` and a `Bound` to the bytes already on disk*, and the gate below
+asserts the 33 artifact bodies are BYTE-UNCHANGED by the work.
+
 | # | Increment | Size | Done when |
 |---|---|---|---|
-| W3.C-1 | Bring `rust/tests/fixtures/*.json` (33) under `Derivation` + `Bound{Exact\|Derived}`, fold into `INDEX.json`, replace `ATOL=1e-9`/`1e-12` with hex-exact or a DERIVED bound; also `rust/src/testdata/i5_{sequence,iupac}_fixture.json` and `rust/tests/data/o3c-prefill/{config,history,pi,q}.json`. ⛔ **The upgrade RE-PROVENANCES THE EXISTING BYTES — it does NOT re-generate them.** Record the TS generator's sha retroactively (`ts/experiments/rust-port/gen-{,fsa-}fixtures.ts`) or declare it unrecoverable; re-generating a frozen value from the engine it certifies is exactly what the `EngineInaccurate` / `FIXTURE STALE` discipline forbids (§4, T-2). ⇒ **W5-1's `evolmoves simulate` is the provenanced generator for NEW fixtures ONLY** | L | no chosen tolerance survives; every cell has a generator sha; the 33 artifact bodies are BYTE-UNCHANGED by the upgrade |
-| W3.C-2 | Or: **declare them legacy BY NAME** with a written reason, in one place, and gate that the list cannot grow | S | — |
+| W3.C-1 | ★ **CHOSEN (D-E).** Bring `rust/tests/fixtures/*.json` (33) under `Derivation` + `Bound{Exact\|Derived}`, fold into `INDEX.json`, replace `ATOL=1e-9`/`1e-12` with hex-exact or a DERIVED bound; also `rust/src/testdata/i5_{sequence,iupac}_fixture.json` and `rust/tests/data/o3c-prefill/{config,history,pi,q}.json`. ⛔ **The upgrade RE-PROVENANCES THE EXISTING BYTES — it does NOT re-generate them.** Record the TS generator's sha retroactively (`ts/experiments/rust-port/gen-{,fsa-}fixtures.ts`) or declare it unrecoverable; re-generating a frozen value from the engine it certifies is exactly what the `EngineInaccurate` / `FIXTURE STALE` discipline forbids (§4, T-2). ⇒ **W5-1's `evolmoves simulate` is the provenanced generator for NEW fixtures ONLY** | L | no chosen tolerance survives; every cell has a generator sha; the 33 artifact bodies are BYTE-UNCHANGED by the upgrade |
+| W3.C-2 | ⛔ **REJECTED (D-E).** Would have declared them legacy BY NAME with a written reason, in one place, gating that the list cannot grow. Kept as a row so the reasoning survives: it is the ~S option, and it buys honesty without buying trust — the `ATOL = 1e-9` comparisons would have stayed, on quantities this repo pins at `toBe(0)` elsewhere | — | n/a |
 
-**Open question for the owner ⇒ T-20 #6**: W3.C-1 (upgrade, ~L) vs W3.C-2 (declare legacy, ~S). These are the
-cells most at risk of R-A — a TS dump with no recorded gate, no recorded toolchain, a chosen tolerance.
-Upgrading is the right answer and the expensive one.
+★ **DECIDED — T-20 #6 (D-E): UPGRADE (W3.C-1, ~L).** The kept-but-rejected W3.C-2 row records what was
+traded away. ⚠ **One sub-item the decision makes mandatory rather than optional:** the retroactive
+generator sha for `ts/experiments/rust-port/gen-{,fsa-}fixtures.ts` must either be RECORDED or declared
+UNRECOVERABLE IN WRITING per cell — "upgrade" cannot leave a `Derivation` with an empty provenance field,
+because `trust` is DERIVED and a cell with no earning evidence would silently take the weakest level while
+LOOKING governed. And ⚠ the generators live under `ts/experiments/`, inside the Phase-4 deletion target
+(⇒ W8-8's relocation obligation applies to them too).
 
 ---
 
@@ -558,7 +602,7 @@ are ONE-SIDED**.
 | W4-3 | **`rate-matrix` `gtr` + `zero` generators** | XS | the probe that BISECTS the expm pipeline exists only for lg08/ecm61/cat189 — it is missing its two simplest, exactly-known generators. A `zero` cell is `Exact` with no tolerance at all | cheapest gap in the programme |
 | W4-4 | **`gamma-rates` at k ∈ {2,3,8,16} and α > 2** | XS | only k ∈ {1,4} and α ≤ 2; α is sampled by a log-RW `alphaSlide` ⇒ unbounded above | ★ **a REGRESSION-GUARD cell for a SHIPPED fix** (#194's relative stop condition, `numerics/gamma.rs:90`), not a live defect — which is a STRONGER reason for the cell than "close a defect", because the fix currently has one cargo test (`:179`) and no absolute cell at a NEW α |
 | W4-5 | **`tkf91-joint-log` at more rate pairs, incl. the `λt > 709` edge** | S | frozen at ONE pair (λ=0.01, μ=0.011) × t ∈ {0.35, 1.0}; **#196** found `log γ = +∞` at `λt > 709` in BOTH tiers | ★ same: **#193/#196 are SHIPPED** (`kernels/tkf92.rs:112`, `:209-214`, pinned at `:471`), so this cell ADDS absolute coverage at the overflow edge the rewrite introduced-and-fixed. ⛔ Do not re-read it as re-opening the defect |
-| W4-6 | **A=61 ECM at a second `t`** | S | frozen at ONE `t` (0.3) and **that cell is the declared-red one** (#191, 425× over bound). Named-and-declined on size (~330 KB/cell) | **OPEN QUESTION (owner):** worth 330 KB? |
+| W4-6 | ⛔ **DECLINED (D-J, owner 2026-11-22): "not worth 330kb."** The A=61 ECM second-`t` cell is NOT added | — | — | ⚠ **Keep the measured note so the decline is not read as "ECM is covered": the ONE existing ecm61 cell (`t = 0.3`) is the DECLARED-RED one** — #191, `|Δ| = 1.198e-11` at `P[15][36]`, **425.246× over bound**. So A=61 expm has exactly one absolute cell and that cell is a declared defect. The `t = 1.0` point remains reachable ad hoc via `--only ecm61` without freezing 3721 entries × three representations (~330 KB); and the row that DOES grow A=61 coverage cheaply is `rate-matrix` ecm61, which is already frozen and GREEN at 0.014 of bound |
 | W4-7 | **the 7 new probes** (= W2-3): `expm-pade`, `holmes-rubin-estep`, `pair-column`, `felsenstein-updown`, `smide-forward`, `gap-prob`, `tkf92-triad` | L | ★ whole kernel surfaces have NO absolute probe: the Felsenstein column peel, SMIDE Forward, Triad Forward, `logGapProb`/2F1, the Holmes-Rubin E-step, the RK4 tree-prior ODEs, Padé expm, block-Gibbs, MEA, `det_log_sum_exp` | sub-batch by probe |
 | W4-8 | ★ **three nearly-free INVARIANTS the existing `check_invariant` registry can carry with NO mpmath** | S | `updown`: inside × outside = the column probability at every node. The H-R expected-count matrix has row/column conservation identities. `pair-column` reduces to the single-sequence column probability when one sequence is empty | **land these FIRST** — they would have caught the #189 class |
 
@@ -594,6 +638,50 @@ reference — which is exactly why the second, algorithmically different route i
 `../mcmc-runner` directly**. Per `[[reason-dont-experiment-for-db]]` these REFUTE rather than prove — but
 deleting them removes the only refutation instrument the project has.
 
+### ★ OWNER DECISION (2026-11-22) — D-A: ALL 114 GET A RUST HOME. W5 IS NO LONGER A TRIAGE EXERCISE.
+
+> *"I'd say all of them. Rust should generally be faster than TypeScript, and never slower (if it is then
+> something's wrong), so we should be able to replicate any statistical tests we did in TS."*
+
+⇒ **T-20 #2 is answered and W5-5's scope is FIXED at 114. Nothing is written off.** The three options the
+plan offered — (a) port all, (b) port a named subset and drop the rest with reasons, (c) keep `_stat_` as
+the one TS exemption — resolve to **(a)**; (b) and (c) are rejected, and (c) additionally contradicted D1.
+⇒ the "which of the 114 are load-bearing?" question that gated the START of Phase E is retired; what
+remains is SEQUENCING, not scope.
+
+★ **RECORD THE PERFORMANCE PREMISE AS A TESTABLE CLAIM, NOT AN ASSUMPTION — this is the decision's own
+falsifiable content.** The owner's reasoning rests on *"Rust should generally be faster than TypeScript,
+and never slower (if it is then something's wrong)"*. The plan therefore adopts it as an **ASSERTION UNDER
+TEST**: ⛔ **if a ported stat suite runs SLOWER in Rust than its TS original, that is a DEFECT TO
+INVESTIGATE, not a reason to drop the suite.** Obligations that follow:
+- each ported suite records its TS wall-clock and its Rust wall-clock **in the port commit**, so the claim
+  accumulates evidence instead of being re-argued per suite;
+- a Rust-slower result is written up (which tier, which kernel, what shape) before any scope is touched —
+  the repo's own `[[rust-port-asymptotic-check]]` and T-11 history say an allocation- or
+  marshalling-shaped regression is the likely cause, and both are fixable;
+- ⚠ **the premise does NOT extend to the STATISTICAL cost.** A DB/flux/SBC gate's runtime is dominated by
+  the number of MCMC iterations its variance budget requires, which is a property of the QUESTION, not of
+  the language. A suite that is 30 minutes in TS because it needs 10⁶ draws stays ~30 minutes' worth of
+  draws in Rust divided by the speedup — faster, but not cheap. Size the tier on iterations, not on files.
+
+★ **AND THE CONSEQUENCE FOR THE REFERENCE SIDE, which "all of them" includes.** ✔ **35–46 of the 114 carry
+a TS-side REFERENCE COMPUTATION** — an exact grid enumeration, a self-normalised importance sampler, a
+numerical quadrature, or a bilinear interpolant — and those references are *the oracle*, not the driver.
+Porting the driver alone would leave a Rust chain compared against a TypeScript truth, i.e. the TS
+dependency intact at the only point that matters. **Derive the list, never quote it:**
+```
+grep -lE 'importance|logSumExp.*grid|enumerat|exact grid|gridPosterior|quadrature|interpolant' \
+     ts/__tests__/_stat_*.test.ts ts/__tests__/_ultrastat_*.test.ts | wc -l    # ⇒ 35
+grep -lE 'importance|enumerat|quadrature|interpolant|grid' \
+     ts/__tests__/_stat_*.test.ts ts/__tests__/_ultrastat_*.test.ts | wc -l    # ⇒ 46 (wider needle)
+```
+The two needle sets differ by 11 and both are defensible, so the figure is a RANGE with its commands. ★ The
+useful sub-observation: these references are mostly SMALL, SELF-CONTAINED numerical code (a grid sum, an IS
+estimator) with no kernel dependency — the easiest part of W5 to port and the part that cannot be skipped.
+⚠ And some already have a Rust-side peer worth reusing rather than re-porting: the `kernel` family's
+mpmath generators (`scripts/golden/reference/kernel_oracles.py`) are the precedent for a
+GENERATION-TIME-ONLY reference living inside the trust machinery.
+
 ⚠ **CORRECTION: T4.1's one "already shipped" instrument is TS-kernel-hosted.** The old plan calls the
 `--sample-histories` flux re-proof "the O0d-3 shape, already shipped" (`:604`) as if TS-independent. It is
 not: `ts/__tests__/_stat_db_engine_reattach.test.ts:31-38` imports `../sequence`, `../history` (`History`,
@@ -608,7 +696,8 @@ So T4.1's shipped instrument dies with TS unless the lumping is ported.
 | W5-3 | ★ **the GPU/large-alignment fixture** (old H-C) | S | see the four gates + the DISTINCT-COLUMN requirement below | — |
 | W5-4 | **a `--features cli,gpu` build lane + a GPU-f32 flux re-proof** on the W5-3 fixture | M | MANDATORY non-vacuity: (a) assert the GPU path actually OFFLOADED via a COUNTER, not an inference; (b) assert ≥1 ACCEPT FLIPPED vs the Audit run on the same seed. If either is unmet, report "job 2 has no GPU half" — **not** a GPU null | the only available statement about a tier where byte-freezing cannot apply by construction |
 | W5-4b | ★ **a THROUGHPUT-tier flux re-proof** — named separately because **Throughput is the native CLI's DEFAULT** and it had no numbered instrument | S | same two non-vacuity gates in spirit, but ⚠ the accept-flip gate is **NOT guaranteed here**: `[[o0d3-rust-direct-db-reproof]]` MEASURED configs where `--fast` and `--reproducible` give IDENTICAL trajectories, so a cell must either demonstrate a flip on its fixture or declare itself a (useful) DEGENERATE-AGREEMENT cell | ⛔ W2-2 is AUDIT-ONLY by construction (`dot_fast_reassoc` is gated on `!is_audit()` at runtime), and byte-freezing cannot apply to a deliberately non-cross-tier mode ⇒ a DB/flux statement is the only instrument the default tier can have |
-| W5-5 | **port the DB/flux gates** that cover a shipped sampler surface, in batches by move family | XL | each batch: the Rust-direct flux/SBC reproduces the TS gate's verdict | **OPEN QUESTION (owner):** which of the 114 are load-bearing? See below |
+| W5-5 | ★ **SCOPE FIXED BY D-A: port ALL 114 `_stat_`/`_ultrastat_` suites**, in batches by move family / model family, **each batch carrying its own TS-side reference** where it has one (35–46 of them do) | **XL — and bigger than the pre-decision XL.** The pre-decision XL assumed a chosen subset; this is the full tier plus its oracles. Treat it as the programme's second-largest item after W12, and sub-tranche it the same way (§3 W12's rule) | per batch: the Rust-direct flux/SBC/DB reproduces the TS gate's VERDICT (not its bytes — a statistical gate's numbers move with the RNG; its verdict must not), the TS and Rust wall-clocks are both recorded, and a Rust-slower cell is FILED, not dropped | ⛔ **No suite is written off.** A suite whose premise is genuinely gone (e.g. it tests a `--sample-dynfield` surface omitted by directive) is a DROPPED-BECAUSE row in the successor register with its reason — which is the ONLY admissible empty cell, and `dynfield-history-wasm-parity`'s precedent (W2's table) is the shape |
+| W5-6 | ★ **the per-suite SUCCESSOR REGISTER for the 114**, derived not hand-written: one row per `_stat_`/`_ultrastat_` file naming its Rust home (a cargo test, a `#[ignore]`d heavy lane, or a DROPPED-BECAUSE reason) **plus whether its reference is TS-side** | S | a cargo (or script) census that fails on BOTH a missing row and a STALE one — T-6 applied to this register exactly as W2-6b applies it to the 14-row wasm table | ⛔ **D12 is checked against this register**, so it must exist before Phase E, not after. Write it EARLY (Phase A/B): it is the artifact that turns "all of them" from a directive into a burn-down |
 
 ⚠ **CORRECTION to H-C: the ≥500-column fixture EXISTS.** `ts/__tests__/__data__/attach-locus/syfa-0.before.fasta`
 is 22 rows × **913 columns** of protein (syfa-5/-10/-15 at 837–866). The work is "promote + sanitise", not
@@ -631,10 +720,10 @@ batched dispatch would be INVISIBLE (T-3's hazard reappearing inside the instrum
 ⚠ At ~700–900 columns this is no longer a 0.1 s cell ⇒ budget it for an `#[ignore]`d tranche alongside
 `--sample-tkfdp`.
 
-**Open question for the owner ⇒ T-20 #2**, the largest unsized item in the programme (114 files):
-(a) port all DB/flux/SBC gates (XL, months); (b) port a NAMED subset chosen by which sampler surfaces are
-reachable from the CLI, and write down the rest as dropped with reasons; (c) keep `_stat_` as the one TS
-exemption, which contradicts D1. ⛔ **W5 hard-blocks W10, so Phase E cannot START without an answer.**
+★ **ANSWERED — T-20 #2 (D-A, owner 2026-11-22): option (a), port ALL of them.** (b) a named subset and
+(c) a `_stat_` TS exemption are both REJECTED. ⛔ **W5 still hard-blocks W10**, but the blocker is now
+EXECUTION, not an unanswered scope question: Phase E's entry condition changes from *"T-20 #2 answered"* to
+*"the W5-6 successor register has no empty cell"* (§6 Phase E).
 
 ---
 
@@ -665,14 +754,99 @@ after ~150 `mcmc` + 263 `engine` cells exist. With #193/#196/#194 now SHIPPED (W
 | **W6.A-13** (#198, `log(1−κ)` → a cancellation-free form) | every `--sample-indel` cell — it moves `logIndel` on the indel-sampling path | W3.A-2's `indel-kappa-max` cell, the `resume-cross-tier --sample-indel` two-step cell, and any `engine` block in §A0 / §I1 that samples λ/μ/r |
 | **W6.A-9** (T0.1 / #101, the `trait_prior` fold) | CLI-INVISIBLE (`-o` and all 1200 trace rows byte-identical) but it **moves `maxHRΔ`, which is precisely what W3.B freezes** | **W3.B-4** (§A5 trait-CTMC a–d) — and therefore the W3.B-0 dump of those blocks |
 
-⛔ **And the decision in T-20 #15 (whether W6.A-2's `ownsSubstitution` flip happens) must be resolved BEFORE
-W3.A-2**, because flipping it newly refuses `--summed-out-msa --gtr` ⇒ a frozen parity cell would become a
-frozen refusal cell, i.e. a different question.
+⛔ **W6.A-2 must still land BEFORE W3.A-2** — the cell's identity depends on it. ★ But the QUESTION is now
+CLOSED (D-L CONFIRMED, owner 2026-11-22: option (ii), *"Yes, (ii) is correct."*): the declaration is NOT
+flipped and the SCORING is fixed, so the `--summed-out-msa --gtr` cell is a **parity** cell, not a refusal
+cell. The sequencing obligation survives because the fix must land before the freeze. (T-20 tracks it as
+**#7**; the sequencing half, briefly numbered #15, is folded into that row.)
+
+### ★ W6.A-2 — DECIDED AND CONFIRMED: fix the SCORING, do NOT flip the declaration (D-L)
+
+★ **CONFIRMED by the owner, 2026-11-22, verbatim: *"Yes, (ii) is correct."*** ⇒ **OPTION (ii).** ⛔ **Do
+NOT add `ownsSubstitution` to the `summed-out` descriptor**: that would make both tiers REFUSE
+`--summed-out-msa --gtr`, which is a capability loss decision **D-C** forbids. Instead **FIX THE SCORING**
+so the composition AGREES across tiers and STAYS AVAILABLE, and keep the declaration as CLAUDE.md's
+Batch-G analysis says it should be. This is no longer an open decision; what remains is execution.
+
+**How the decision was reached** (the owner's first instruction was *"if adding `ownsSubstitution` to the
+summed-out mode fixes this problem (which it intuitively seems like it should), then do that"* — the INTENT
+was accepted, the MECHANISM was flagged as breaching the owner's own D-C, and the conflict was put back to
+the owner, who confirmed (ii)). The evidence below is KEPT, because the mechanism trap is the reason the
+naive fix must not be re-attempted; all four facts are citable at HEAD:
+
+1. ✔ **The native binary ALREADY refuses `--summed-out-msa --gtr` by name**, inside the single-array
+   claimant refusal block in `rust/src/bin/evolmoves/commands/mcmc.rs` (≈`:2142`), with the reason quoted
+   verbatim: *"the summed-out ancestral density reads the FOLDED generator params.sub, and the composition
+   is a MEASURED SILENT native-vs-TS divergence (both tiers exit 0, outputs differ at byte 31)"*. So the
+   SYMPTOM is already discharged on the native side; the open item was only ever the TS DECLARATION.
+2. ✔ **Flipping `ownsSubstitution` makes `checkFactorExclusivity` refuse the composition on the TS side
+   TOO.** ✔ `ts/factor-registry.ts`'s `summed-out` descriptor carries `ownsIndel: true`,
+   `exclusiveGroup: 'indel-factor'`, `factorComposition: 'override-single-class'` and **no
+   `ownsSubstitution`**; adding it enrols the plugin in the substitution-claimant census. ⇒ the flip
+   "fixes the problem" by making both tiers agree **TO REFUSE** — i.e. **by REMOVING the composition.**
+3. ⛔ **That is a CAPABILITY LOSS, which decision D-C ("No capability losses", D11) forbids.** `--gtr` and
+   `--summed-out-msa` compose on the TS tier today; after the flip they compose nowhere.
+4. ⚠ **And CLAUDE.md's Batch-G record settles the declaration question THE OPPOSITE WAY** — *"settled the
+   opposite way from its framing as drift … The declaration is correct; the missing guard was
+   native-side."* Its argument is measurable and it VERIFIES: ✔ `ts/ancestral-target.ts` reads `p.sub` /
+   `params.sub` at **seven** sites (`:139`, `:184`, `:185`, `:186`, `:201`, `:214`, `:215`, `:216`), so **a
+   FOLDED generator composes by construction**, and TS's override-collision check
+   (`validateLikelihoodOverrideOwnership`) operates on the override MAPS, not on the boolean.
+   ★ **The sharpest form of the conflict: the native refusal cites "reads the FOLDED generator params.sub"
+   as the REASON TO REFUSE, while the Batch-G analysis cites the same fact as the reason it COMPOSES.** One
+   fact, two opposite readings, and nothing in the repo adjudicated between them — which is why this needed
+   the owner and not an agent. ★ **The owner adjudicated it: Batch-G's reading stands, the refusal's does
+   not — the composition is legitimate and the native refusal is the thing to retire.**
+
+**The two options as put to the owner, both sized. ⇒ (ii) CHOSEN.**
+
+| | Option | What it does | Cost | D-C compliant? |
+|---|---|---|---|---|
+| (i) | ⛔ **REJECTED — flip the declaration** | both tiers refuse `--summed-out-msa --gtr`; the native refusal becomes faithful by construction; `owner_caps_match_plugin_registry`'s `summed_out` exemption is retired | **XS** (one descriptor field + the Rust row + re-baselining `native-cli-summed-out`/`owner-caps` refusal pins) | ⛔ **NO** — it discharges the item as a LOSS, so it needs an explicit owner EXCEPTION against D-C. ⛔ **NOT GRANTED: the owner chose (ii).** Do not re-propose it |
+| (ii) | ★ **fix the SCORING so the composition AGREES across tiers and stays available** | find and close the byte-31 divergence, lift the native refusal, keep the declaration as Batch-G says it should be | **M** — the work is a bisection, not a redesign: the divergence is a *measured* `-o` difference on a short run (so T-13 applies: compare `--trace --thinning 1`, assert per-iteration max\|Δ\| `=== 0`), and the suspects are enumerable — the summed-out realign arm's DECOUPLED BASE is `ProposalSpace::decoupled_base(TargetSpace)`, which B3 Phase 2 *moved* (it changed this composition "from one wrong answer to another"), plus the `summed_out_ell` target's own generator read. ⚠ It is NOT free and it is NOT XS; budget it as a Tranche-0-grade faithfulness bisection with its own gate | ✔ **YES** |
+
+**Why (ii), in one line:** (i) satisfies the letter of *"then do that"* by deleting the capability the
+owner's other decision the same day forbids deleting, while (ii) satisfies the INTENT (*fix this problem*)
+and the directive (*no capability losses*) together — and it is the option the repo's own written analysis
+of the declaration already points at. ★ **The owner agreed: *"Yes, (ii) is correct."***
+
+#### ⚠ The increment is UNSIZED until the byte-31 divergence is ROOT-CAUSED
+
+⛔ **The "M" in the table is the estimate that was offered WITH the option, not a sized plan.** A faithfulness
+bisection cannot be sized before its cause is known — the suspects below span "one generator read" to "the
+decoupled-base seam is wrong for this owner", which is an XS-to-L spread. ⇒ **sub-item 1 IS the sizing step,
+and nothing after it may be scheduled until it reports.**
+
+1. ★ **ROOT-CAUSE the divergence first — this is the entry condition for the rest.** Reproduce
+   `--summed-out-msa --gtr` with the native refusal temporarily lifted, native `--reproducible` vs
+   `npx tsx ts/cli/evolmoves.ts`. ⛔ **T-13 applies: `-o` is the WRONG INSTRUMENT** — compare
+   `--trace --thinning 1` byte-for-byte AND assert per-iteration max|ΔlogL| `=== 0`, and read non-vacuity off
+   the TS stderr acceptance table (the native prints nothing on success). Report the FIRST divergent iteration
+   and the per-iteration Δ before proposing a fix, then SIZE the remaining sub-items against it.
+   ⚠ Check wasm currency first (T-4): a native-only rebuild leaves the TS leg on old code.
+2. Fix the scoring at its source. ⚠ **Enumerated suspects, not a diagnosis:** the summed-out realign arm's
+   DECOUPLED BASE `ProposalSpace::decoupled_base(TargetSpace)`, which B3 Phase 2 *moved* (it took this
+   composition "from one wrong answer to another", so the seam is implicated but not convicted); and the
+   `summed_out_ell` target's own generator read. ⛔ Do not fix by narrowing: no clamp, no refusal, no
+   mixture-restriction (CLAUDE.md's anti-clamp rule, and D-C).
+3. **Lift the native refusal** in the `commands/mcmc.rs` single-array claimant block (≈`:2142`) and **keep the
+   TS declaration as-is** — `ownsSubstitution` stays UNSET, and `owner_caps_match_plugin_registry`'s
+   `summed_out` exemption therefore STAYS. ⚠ Both are now load-bearing choices, not oversights; annotate them
+   so a future audit does not "fix" them into option (i).
+4. **Gate it** as a Tranche-0-grade cell: native-vs-TS at DEFAULT move weights, `--trace --thinning 1` AND
+   `-o`, non-vacuous, with the pre-fix divergence recorded in the cell's comment.
+5. **Then** W3.A-2 may freeze `--summed-out-msa --gtr` as a **PARITY** cell. ⛔ Not before: a cell frozen
+   while the refusal is live would freeze the wrong question.
+
+⚠ **The sibling compositions are NOT in scope and are NOT decided by D-L.** `--summed-out-msa × {--gamma,
+--invariable, --sample-indel, --sample-cmixture}` are separate refusals with their own premises (several
+measured, not assumed); D-C puts them under W6.B's PORT register, not under this item. ⛔ Do not quietly widen
+W6.A-2 to cover them, and do not infer from "(ii) is correct here" that each sibling refusal is also wrong.
 
 | # | Item | Size | Evidence | Status note |
 |---|---|---|---|---|
 | W6.A-1 | **the TS Mode-2 wrapper-slot crash.** TS throws on `--time-tree × {--mixdom, --sample-mixdom}` (`withIndelOrdering(mixdom): the 'indel.ordering' slot is unset`) and on `--time-tree × --summed-out-msa` (`withAncestralSeqs(...): the 'ancestral.sequences' slot is unset`). A hard crash on a composition the ENGINE supports; the native refuses by name and the gate PINS the TS throw so it fails when TS is fixed | S | native refusals live at `commands/mcmc.rs:1952`, `:1955`; the re-seed loop is `ts/mcmc-runner.ts:3964-3971` | ⚠ **THE PLAN'S STATED MECHANISM IS NOT SUPPORTABLE AS WRITTEN and must be re-derived before anyone fixes it.** The plan says the wrapper-owned slot "is not covered" because it is not in a term's declared `stateSchema`. It **IS**: `ts/indel-ordering.ts:238` declares `stateSchema: [{ slotName: INDEL_ORDERING_SLOT, kind: BRANCH_PATHS_KIND }]` and `:241` supplies `sampleInitial`; `ts/ancestral-target.ts:196` likewise. The loop skips a term only when `schema.every(e => currentExtra.has(e.slotName))`, so it should seed both. The CRASH is real (pinned by a gate); its cause is elsewhere — likely an initial-likelihood / tree-mode resolution ordering |
-| W6.A-2 | **the `summed-out` `ownsSubstitution` DECLARATION.** It installs a substitution factor OVERRIDE but declares no `ownsSubstitution`, so the owner mutual-exclusion census does not separate it from a real substitution owner and BOTH claim the factor | S | `ts/factor-registry.ts:379-383` (`ownsIndel: true`, no `ownsSubstitution`); the Rust `summed_out` row is likewise exempted in `owner_caps_match_plugin_registry` | Batch H discharged the SYMPTOM (the claimant class is refused by name); the DECLARATION is untouched. Flipping it makes `checkFactorExclusivity` newly refuse `--summed-out-msa --gtr` ⇒ **OPEN QUESTION (owner):** a TS-side modelling decision, not a fix |
+| W6.A-2 | ★ **DECIDED + CONFIRMED (D-L, owner 2026-11-22: option (ii), *"Yes, (ii) is correct."*) — see the dedicated block ABOVE this table.** ⛔ **Do NOT flip the `summed-out` `ownsSubstitution` declaration** (it would make both tiers REFUSE `--summed-out-msa --gtr` ⇒ a capability loss D-C forbids); **FIX THE SCORING** so the composition agrees across tiers and stays available | ⚠ **UNSIZED** — the offered estimate was M, but the sizing step IS the root-cause bisection (sub-item 1); not schedulable before it reports | ✔ `ts/factor-registry.ts`'s `summed-out` descriptor (`ownsIndel: true`, `exclusiveGroup: 'indel-factor'`, no `ownsSubstitution` — and it STAYS that way); the Rust `summed_out` row is likewise exempted in `owner_caps_match_plugin_registry` (exemption STAYS); the live native refusal at `commands/mcmc.rs:~2142` (to be LIFTED); ✔ `ts/ancestral-target.ts` reads `p.sub` at **7** sites, incl. `:184-185` ⇒ a folded generator composes by construction | Batch H discharged the SYMPTOM (the claimant class is refused by name); the DECLARATION is CORRECT and untouched — CLAUDE.md's Batch-G record, *"the declaration is correct; the missing guard was native-side"*, is the reading the owner upheld. ⛔ Still must land BEFORE W3.A-2: the cell is now a **PARITY** cell, and freezing it while the refusal is live would freeze the wrong question |
 | W6.A-3 | **`--gpu {felsenstein,both}` WITHOUT `--reproducible`, on a non-gpu build, is a SILENT NO-OP** — accepted, exit 0, EMPTY stderr, no reader of the policy, because the sole consumer is `#[cfg(feature = "gpu")]` and compiles out. A faithfulness defect by the project's own no-silent-fallback rule | XS | ⚠ **CORRECTED, narrower than the first reading.** ✔ At `main.rs:59-73`: `set_gpu_policy(gpu)` IS unconditional (`:69`), but **`set_mode(ExecMode::GpuF32)` is INSIDE `if gpu_on`** (`:70-71`), and the same block already **REFUSES `--gpu × --reproducible/--ledger` BY NAME with exit 1** (`:65-68`). So the silent-no-op claim holds ONLY without `--reproducible`. ⚠ And the resulting mode is **`GpuF32`, not `Throughput`** (`set_reproducible` is not called at all on that branch, `:73` is the `else`); "byte-identical to plain Throughput" is an **INFERENCE** from `is_audit()` being false in both, NOT a measurement — no A/B command was recorded. The only reader is `engine/likelihood.rs:1340` inside a `cfg(gpu)` block | Two siblings fall out of the same read, both ✔ verified: `gpu_smide()` has **ZERO call sites** (`exec_mode.rs:174` is only its definition — and `:31` admits it in a comment) so `--gpu both ≡ --gpu felsenstein`; and `set_gpu_fels_min_cols` (`likelihood.rs:1310`) has no caller and no flag, so the 500-column crossover cannot be lowered |
 | W6.A-4 | **`marginal-likelihood` is missing 36 TS flags and RENAMES 7**, so essentially every TS `marginal-likelihood` command line fails natively with clap exit 2, and the native stepping-stone runs **treeScale+branchSlide only** | M | python diff of `options_spec_data.json` (41 flags) vs the clap `MarginalLikelihood` variant (17): MISSING = the whole move-weight set, the pendant/attach set, the BMTR set, the envelope set, `--scale-bound`, `--json`; RENAMED = `--rungs→--mcmc-k`, `--alpha→--mcmc-alpha`, `--num-iter-per-rung→--iters-per-rung`, `--burn-in-per-rung→--burnin-per-rung`, `--bootstrap-replicates→--bootstrap`, `--prior-rate→--bl-prior-rate`, `--weight-slide→--weight-branch`. `commands/marginal_likelihood.rs:1632` wires only `w_tree_scale`/`w_branch_slide` and hardcodes `w_batch_reattach: 0.0` | ★ The old inventory called this "marginal-likelihood reduced move-set". It is much bigger: the flag NAMES diverge, so even the shared concepts are not callable |
 | W6.A-5 | **`init --strict-input`** undefined in the native clap ⇒ clap exit 2 | XS | python diff: init ts=15 nat=14, MISSING `strict-input`; the `Init` variant in `args.rs` has no such field | `--strict-input` IS implemented for `mcmc` (`commands/mcmc.rs:339`), so this is one-flag wiring |
@@ -686,33 +860,60 @@ frozen refusal cell, i.e. a different question.
 | W6.A-15 | **`--time-tree` auto-imply fires SILENTLY natively** where TS prints `impliesTimeTreeMessage`, because the Rust plugin-descriptor struct does not expose that field | XS | `commands/mcmc.rs:318-328` says so in its own comment; the `--strict-clock` and `--calibrate`/`--constraint` rules DO carry their messages | blocked by W8 |
 | W6.A-16 | ★ **FSA pair subsampling: a LIVE native-vs-TS divergence in a shipped path** (= `spec-s4` / **S-S3**'s part (ii)). `fsa/pipeline.rs:719-720` passes `select_pairs(n_seqs, &mut rng, strategy, 16, 2.0)` under a comment claiming those are "defaults the pipeline leaves unset" — ⚠ **MEASURED FALSE**: the TS caller leaves `c` UNSET, so `pair_selection.ts:119` takes the AUTO arm `c = AUTO_TARGET_DEGREE / ln N` with `AUTO_TARGET_DEGREE = 22`. At N=20: TS `c = 7.34 ⇒ p = 1.10` saturates to FULL pairs; Rust `c = 2.0 ⇒ p = 0.30` | S | **needs a >16-sequence TREELESS fixture** (⇒ shares W5-3; see §4.4's two-dimension requirement) | **FIX = pass the TS auto rule and DELETE the false comment.** Reachable from `init` (`commands/init.rs:16`) **and** from the treeless `mcmc` warm start (`model.rs:291`). ⚠ **Invisible to every current gate**: the only `cli/init` cell sits on a fixture where all three `--aligner` values give the SAME sha256. ★ The TS source itself rejects the constant-c rule by name: "c=2 … **starves the annealer and collapses deep MSAs to ≈1 residue/column**" — so this is a mis-score, not a tuning preference. ⚠ Not contradicted by the old plan's "`mcmc` REFUSES unaligned input": that statement is about the `--aligner` FLAG being `init`-only; the pair SELECTION still runs on the treeless warm-start path |
 
-#### W6.B — unported capability (refused by name today; each is a real loss)
+#### W6.B — unported capability ⇒ ★ **FUNDED (D-C). This is now the critical path's long pole.**
 
-⛔ **W6.B NOW HARD-BLOCKS W10 (the graph edge `W6 → W10`), carrying acceptance condition D11.** W6's own
-goal is "Nothing a user can do today is lost", and before this revision **no D-condition, no graph edge and
-no open question required any of it before the deletion** — so the plan as written permitted shipping the
-retirement with the whole table below silently refused. That is a product NARROWING, which CLAUDE.md's
-faithful-port directive forbids. The gate is not "finish W6.B"; it is **D11: every refused item carries a
-written, owner-approved disposition.** ⇒ **T-20 #14 is the decision: ship with NAMED LOSSES, or FUND W6.B** —
-and if the latter, `--families` (XL) moves ONTO the critical path and Phase E slips by months.
+### ★ OWNER DECISION (2026-11-22) — D-C: NO CAPABILITY LOSSES. W6.B IS FUNDED.
 
-⚠ **THIS TABLE IS THE LARGE ITEMS ONLY — it is NOT the refusal inventory.** Measured against the
-2026-10-26 inventory, the native binary refuses ~45 items by name and this table carries ~17 of them.
+> *"Again, same answer. Yes it's a big task but we need to do it. No capability losses."*
+
+⇒ **T-20 #14 is answered: FUND W6.B.** W6.B hard-blocks W10 (the graph edge `W6 → W10`) and carries
+acceptance condition **D11**, whose wording is now "every capability reachable from the TS CLI at HEAD is
+reachable NATIVELY" rather than "…or carries an approved loss entry".
+
+⛔ **AND THE PLAIN CONSEQUENCE, stated loudly because it reorders the programme: `--families` /
+`--family-workers` / `--shared-tree` / `--shared-topology-{moves,beta,mtm}` is XL at 0% ported and is now
+ON THE CRITICAL PATH. Phase E slips by the length of this table.** The pre-decision draft could have
+shipped the retirement with the whole table silently refused; it cannot now. The XL/L items the decision
+funds, named so the size is not re-discovered later:
+
+| Funded, by size | Items |
+|---|---|
+| **XL** | `--families` / `--family-workers` / `--shared-tree` (+ the three `--shared-topology-*`) — F2.8, 0% ported; **and** `owner-fixed-alignment-narrowings`, the largest item in the ~28-row tail below |
+| **L** | `--auto` / `--chains` / `--asdsf`; `--rung-concurrency > 1`; the 9 missing native RESUME models; the 6 missing native `--replica` models |
+| **M** | `--adapt-ladder`; `--s-coup` / `--ladder-coup`; `--replica` × readouts; `--replica` × `--checkpoint`/`--resume`; periodic `--snapshot-interval`; `--bmtr-defer-pendant`; finite `--forward-memory-budget`; `--weight-cat-topology` + TKF-DP co-sampling |
+| **S** | TS-exact `manifestDigest`; `--subst-model`; `--nn-log-trajectories` |
+
+★ **The three-disposition register (W10-5) SURVIVES THE DECISION but its job changes.** It is still the
+D11 artifact and it must still cover every one of `commands/mcmc.rs`'s ~45 by-name refusals — but:
+
+| Disposition | Status after D-C |
+|---|---|
+| **PORT** | ★ the DEFAULT, and now effectively the only one. Each row needs a size + a sequencing note |
+| **PERMANENT NARROWING** | ⛔ **EMPTY BY DIRECTIVE.** A proposed entry here is a request for an explicit owner EXCEPTION against D-C, not a disposition an agent may take |
+| **DROPPED-BECAUSE** | ⛔ **EMPTY BY DIRECTIVE except where the PREMISE IS DEMONSTRABLY GONE** — a `__data__`-only TS path, or a surface omitted by a pre-existing directive. The ONE standing exception is **`--sample-dynfield` + its 26-flag family**, which is a pre-existing owner directive (§0 "Stays"), NOT a loss incurred here. `--trace-dashboard` likewise (post-run tooling, deliberately not ported) |
+
+⚠ **Two rows in the ~28-item tail need re-reading under D-C, because their disposition was going to be a
+narrowing:** finite **`--max-branch-length`** (a PINNED **TS** defect — TS mis-carries `logL` across a
+cap reversion, so "port it" means port the CORRECT behaviour and retire the pin, which D-C makes the
+required direction and which becomes FREE the day TS is gone); and the five **`summed-out ×`** narrowings
+(whose own sibling, `--summed-out-msa --gtr`, is D-L — now DECIDED as *fix the scoring, keep the
+composition* — so they must be sequenced after it, not before: its root-cause bisection may well explain
+some of them, and ⛔ D-L does NOT itself decide them, §3 W6.A-2's closing note says so).
+
+⚠ **THE TABLE BELOW IS THE LARGE ITEMS ONLY — it is NOT the refusal inventory.** Measured against the
+2026-10-26 inventory, the native binary refuses ~45 items by name and that table carries ~17 of them.
 ⛔ **Every refusal needs a CAPABILITY disposition, which W3.A-7 does not supply** (W3.A-7 gives each
-refusal a CELL — "it still refuses, with this message" — which says nothing about whether it SHOULD).
-The complete register is **W10-5's re-scoped #170**, and it must assign every refused item exactly one
-of three dispositions:
+refusal a CELL — "it still refuses, with this message" — which says nothing about whether it SHOULD; and
+under D-C, for all but the two directive exceptions, a refusal cell is a TEMPORARY freeze of a state the
+programme is committed to changing, which W10-1's manifest must say per cell). The complete register is
+**W10-5's re-scoped #170**.
 
-| Disposition | Meaning | Obligation |
-|---|---|---|
-| **PORT** | the capability is intended; this table's rows are the sized ones | a size + a sequencing note |
-| **PERMANENT NARROWING** | declared, accepted, will not be ported | the USER-VISIBLE consequence written in the register AND in the refusal message |
-| **DROPPED-BECAUSE** | the premise is gone (e.g. the item is a `__data__`-only TS path) | the reason, once, in the register |
-
-★ **~28 items are absent from the table below with no disposition yet — the register must cover them all:**
+★ **~28 items are absent from the table below with no disposition yet — the register must cover them all,
+and under D-C almost every one of them is a PORT:**
 `owner-fixed-alignment-narrowings` (XL, the largest), `checkpoint × adapt-weights`, finite
-`--max-branch-length` (⚠ a PINNED TS defect ⇒ a PERMANENT NARROWING *while TS exists*, and a free capability
-the day it does not), `adapt-weights` with an untracked move, `slice-branch × owner`,
+`--max-branch-length` (⚠ a PINNED TS defect; under D-C it is a **PORT of the CORRECT behaviour** + retire
+the pin, and it becomes free the day TS is gone — NOT the "permanent narrowing while TS exists" an earlier
+reading allowed), `adapt-weights` with an untracked move, `slice-branch × owner`,
 `rate4site × column owner`, the five `summed-out ×` narrowings, `owner × trait-ctmc`,
 `gaps-as-missing × m·A`, `extended-obs × m·A`, `treeless-electric-monk`,
 `{mutsel,cmixture} × Mode-2 dated topology`, `branch-site-omega-alignsubtree` + the `moving` wire,
@@ -774,9 +975,20 @@ the day it does not), `adapt-weights` with an untracked move, `slice-branch × o
 ### W7 — SPEC: complete and de-stale `doc/tex`
 
 See §5 for the full inventory, the proposal/exemption split, and the executable-spec question. Summary of
-the workstream: 10 under-specced capabilities (1 free under a standing exemption, 7 needing main-body
-proposals, 2 needing a waiver decision), 7 staleness items (one of which is also a LIVE tier divergence),
-0 broken cross-references, 11 orphan algorithm labels.
+the workstream: 10 under-specced capabilities, 7 staleness items (one of which is also a LIVE tier
+divergence), 0 broken cross-references, 11 orphan algorithm labels.
+
+★ **UPDATED BY D-F (owner 2026-11-22): `decoding.tex` now has a STANDING EXEMPTION**, like
+`phylodynamics.tex` and `substitution.tex` — *"decoding.tex can have a standing exemption like
+phylodynamics.tex and substitution.tex."* So the proposal/exemption split is now **THREE standing
+exemptions + one waiver + per-change proposal for `main.tex` / `ledger.tex` / `batch-reattach.tex`**, and
+**decoding-related spec work needs NO per-change proposal** provided it stays in the quarantined
+`doc/tex/decoding.tex` and never touches the main body (§5.1). ⇒ the under-specced tally re-reads as
+**2 free under a standing exemption** (S-U1 substitution, S-U10 phylodynamics) **plus every decoding item
+free**, 7 needing main-body proposals, 1 (S-U6) needing a waiver decision. ✔ **The grant IS recorded in
+CLAUDE.md** (a concurrent change the same day) ⇒ §9.1 item 1 discharged; what remains owed is the one-line
+note in `doc/plans/decoding-warm-start-and-consensus.md` (§9.1 item 3), and ⚠ that note must say the
+exemption frees the APPENDIX, not the main-body items that plan still needs a proposal for.
 
 **Why it is dotted, not solid.** No spec item mechanically blocks a deletion. But D10 is an acceptance
 condition, and one spec item (`spec-s4` = **S-S3**, FSA pair subsampling) is a live port defect found *by*
@@ -950,9 +1162,10 @@ contract — maps onto it **directly** (W9-0).
 | W9-10 | **the web Playwright determinism gate** (`web/playwright/determinism-gate.spec.ts`) has NO Rust leg (`grep -n 'native\|rust\|engine_'` returns nothing) — its oracle is `ts/ledger/determinism-harness.runDeterminismHashVector`. Successor: compare the browser hash vector against the native `--trajectory-hash`, already gated native-vs-wasm | S | the gate passes with a Rust oracle | turns a TS-oracle gate into a cross-tier one |
 | W9-11 | **the 17 web vitest suites** — 14 import into `ts/` (run-analysis, agent/tools, plugin-registry-index, manifest-builder, diagnostics, history, tree, sequence, fsa/*, ledger/*). A **fifth oracle tier absent from R1–R9** | M | `cd web && npx vitest run` green with no deleted import | fold this tier into the suite inventory alongside tier-1 / engine-logsub / native-cli / cargo |
 | W9-12 | **`ts/browser.ts` — delete or make load-bearing.** Nothing imports it (only `package.json`'s `exports['.'].browser` points at it); `web/src` imports `../../ts/*` directly. Worse, its header at `:24-26` asserts `ts/mcmc-runner.ts` is "kept excluded for the v1 in-browser surface", which is false in effect — the worker reaches mcmc-runner via `run-analysis` (`ts/run-analysis.ts:45`) and `ledger/epoch` | XS | — | ⚠ a stale claimed invariant with no enforcing consumer is `[[hand-maintained-list-drift-class]]` in doc form |
-| W9-13 | **the wasm `.d.ts` decision.** wasm-pack generates `rust/pkg/evolmoves.d.ts` (79 KB, **134** typed exports) and `rust/pkg-web/evolmoves.d.ts` (108 KB) on every build, and **no `ts/` file imports those types**. Typing is instead carried by **NINE hand-written `WasmModule` interfaces** against **167** `pub fn` in `wasm_api.rs`, over a loader typed `Record<string, unknown>` (`ts/wasm/wasm-loader.ts:60`) | M | a Rust signature change is a TS compile error | ⚠ BLOCKER: `rust/.gitignore` excludes `/pkg` and `/pkg-web`, so adopting the generated types needs a build step or a committed copy. **OPEN QUESTION (owner)** |
+| W9-13 | ★ **DECIDED (D-H, owner 2026-11-22): "adopt the generated wasm `.d.ts` instead of handwritten types. Build step or committed copy, whichever is cleaner." ⇒ BUILD STEP (chosen on the merits below).** wasm-pack generates `rust/pkg/evolmoves.d.ts` (79 KB, ✔ **134** typed exports) and `rust/pkg-web/evolmoves.d.ts` (108 KB) on every build, and **no `ts/` file imports those types**. Typing is instead carried by hand: ✔ **TEN module-shaped interfaces across NINE files** in `ts/wasm/` (`dynfield`/`felsenstein`/`mixdom`/`smide` `WasmModule`, `felsenstein-paired` `PairWasmModule`, `holmes-rubin` `WasmModule` **and** `WasmMixModule`, `fsa` `FsaWasmModule`, `submat` `SubmatWasmModule`, `symeig` `SymEigWasmModule`) over a loader typed `Record<string, unknown>` (`ts/wasm/wasm-loader.ts:60`) — **all TEN are retired by this decision** | M | a Rust signature change is a TS compile error — the whole point: today a `wasm_bindgen` signature change needs BOTH the Rust sig AND a hand-written interface edited, and the second is silently optional (`[[wasm-api-handwritten-interface]]`) | ⚠ the claimed "NINE hand-written `WasmModule` interfaces / 167 `pub fn`" figures were loose: it is **10 interfaces across 9 FILES**, and the export surface that becomes a `.d.ts` is the **134** top-level `pub fn` (W2-6 already corrected the 167) |
 | **W9-15** | ★ **the WASM INTERFACE increment — coarse-grained entry points + marshalling for all of bucket (a).** This is the scope the decision leaves open, and it is **L, not M**, justified: it is not porting (the Rust side exists — see above) but it must (i) design the coarse entry shape for ~23 fine-grained call sites across 2 worker files + `data-input.ts` + 6 panels, (ii) marshal `History` / `MSA` / tree structures across the boundary where the web today holds TS objects and calls methods on them, (iii) carry the THREE modules with no wasm counterpart (`proposal-models`, `tree-consensus`, `io/writers::historyToNewick`), and (iv) do it without a differential gate, because the TS halves are what is being deleted. It subsumes W9-2/-3/-4 as its sub-increments rather than replacing them | **L** | `grep -rhoE "from '(\.\./)+ts/" web/src` returns only buckets (b) and (c) (= D8); the dashboard renders identically; `cd web && npx vitest run` green | ⚠ if this is sized S or M by a future reader, they have mistaken "the Rust function exists" for "the interface exists" |
 | **W9-16** | ★ **the (c)→(a) dependency: `ts/ledger/determinism-harness` must call WASM.** Its premise is that a block is a pure function of `(manifest, checkpoint)`, i.e. a KERNEL-reproducibility assertion; with the kernel behind wasm it must assert about wasm. Bundles with W9-10 (the Playwright gate) and W9-8 (the block producer) | M | a signed block is produced and its hash vector verified with NO `ts/mcmc-runner` import, on both legs | ⛔ the ONE place "app-layer TS stays" and "no TS kernel" conflict. Leaving it implicit is how bucket (c) silently becomes a kernel carve-out |
+| W9-13b | ★ **the BUILD-STEP justification, recorded because D-H left the mechanism to me — and the premise the plan called a BLOCKER is NOT one.** ⚠ **MEASURED: CI ALREADY BUILDS THE WASM, BEFORE IT TYPECHECKS.** `.github/workflows/ci.yml:57-60` installs the wasm32 target + wasm-pack, `:66` runs **`npm run build:wasm:node`**, and `:84` runs `npm run typecheck` — in that order. So `rust/pkg/evolmoves.d.ts` is ALREADY ON DISK at typecheck time in CI and in any local `npm run build:wasm`, and "`/pkg` is gitignored ⇒ needs a build step or a committed copy" costs **nothing new**: the build step exists. ⇒ **BUILD STEP, in one sentence: a committed copy would be a second artifact asserting a fact about a first, which can go stale silently and would need its own parity test to not — i.e. `[[hand-maintained-list-drift-class]]` re-introduced to escape ten hand-written interfaces.** Three supporting notes: (a) `rust/.gitignore` excludes `/target`, `/pkg`, `/pkg-web`, `/pkg-node` — committing one `.d.ts` out of a gitignored tree is an exception future readers will not expect; (b) the generated file is 79 KB and churns on every signature change, so a committed copy is review noise with no review value; (c) ⚠ **ONE real obligation the build step carries and the committed copy would not: any consumer that typechecks WITHOUT a wasm build breaks.** `tsconfig.typecheck.json` must therefore keep the import resolvable — the clean shape is a path alias to `rust/pkg/evolmoves.d.ts` plus a **loud, named failure** if it is absent (`[[no-env-gating-no-silent-fallback]]`), never a `declare module` stub that would silently restore today's untyped surface | S | `npm run typecheck` fails with a NAMED message when `rust/pkg/` is absent, and passes after `npm run build:wasm`; deleting any one of the ten hand-written interfaces does not break the build (because nothing reads them any more) | ⚠ **the two `.d.ts` files are NOT identical** (79 KB node vs 108 KB web) ⇒ decide which the `ts/` types resolve against, or type against the node one and gate the web one separately; the web app imports the `pkg-web` build |
 | W9-14 | **`ts/mcmc-engine-driver.ts` (`runMCMCViaEngine`, 103 lines) has exactly ONE consumer: its own test.** It is the TS-side prototype of the web replacement — it drives a chain through `engine_run_mcmc_native` and reconstructs real `History` objects plus the readouts a harness consumes | S | a second, production consumer exists | ★ its header already documents the governing constraint: `MCMCConfig.priorTerms` are opaque closures that cannot be marshalled back into the engine's typed owner config, which is why the direct-config shape is mandatory |
 
 ---
@@ -995,15 +1208,53 @@ respectively with no measured perf claim attached, and (c) O5, which is a reprod
 
 | # | Increment | Size | Status / note |
 |---|---|---|---|
-| W11-1 | ★ **O5 / item 25 — a fixed shared summation order for the Audit tier, MOVED OUT of the perf plan and INTO this one** | XL | **This is the item the owner most needs to decide, and it is not in the perf plan's natural home.** `exec_mode.rs:5-16` gives Audit TWO justifications: (a) "every numeric path reproduces the TS expression tree bit-for-bit" and (b) "native⇔wasm bit-identical, ledger-safe". **(a) DIES with TS. (b) SURVIVES and is load-bearing** — the web UI stays JS by directive, so wasm remains a production engine, and the ledger audit tier is evolbrew's reproducibility firewall. ★ **The consequence nobody has written down:** what PINS the audit summation order TODAY is `engine-logsub-parity` — **1019 jest cases over 263 blocks** against the TS reference, spanning every model family. The native⇔wasm trajectory hash **CANNOT see a source-level reassociation**, because native and wasm are the SAME Rust source compiled to two targets (a reassociation moves both); it only catches TARGET divergence (FMA, BLAS dispatch, libm), which `detgemm` + `detm` already close by construction. So deleting TS removes the only broad instrument over the audit fold order. ⚠ **CORRECTION — the "4 `mcmc` cells + 24 kernel cells" successor count is computed against TODAY's estate, not the post-Phase-C one, and the "cheaper after Phase 4" reasoning INVERTS the instrument dependency.** By Phase F the estate is **~150+ `mcmc`/`cli` cells + 263 `engine` cells + ~49 `kernel` cells** (§4.0's granularity rule), so a post-deletion fold-order change is a **regen of ~460 cells with no certifying oracle** — and the `kernel` family **REFUSES `WriteMode::Regen` outright**. So the Phase-F placement buys MECHANICAL cheapness at the price of making the change UNVERIFIABLE, which is the opposite of O5's stated purpose. ⇒ **T-20 #5 must present BOTH costs with the right numbers:** **(a) land O5 BEFORE deletion**, while the 1019 jest cases still pin the fold order, and accept the cross-tier re-baseline cost (TS + wasm + native + every parity family); or **(b) keep Phase F and STATE IN WRITING that the resulting fold order is UNCERTIFIED and that ~460 cells are regenerated on ENGINE AUTHORITY ALONE** — i.e. T-2's canonisation hazard, accepted deliberately |
+| W11-1 | ★ **O5 / item 25 — a fixed shared summation order for the Audit tier, MOVED OUT of the perf plan and INTO this one** | XL | **This is the item the owner most needs to decide, and it is not in the perf plan's natural home.** `exec_mode.rs:5-16` gives Audit TWO justifications: (a) "every numeric path reproduces the TS expression tree bit-for-bit" and (b) "native⇔wasm bit-identical, ledger-safe". **(a) DIES with TS. (b) SURVIVES and is load-bearing** — the web UI stays JS by directive, so wasm remains a production engine, and the ledger audit tier is evolbrew's reproducibility firewall. ★ **The consequence nobody has written down:** what PINS the audit summation order TODAY is `engine-logsub-parity` — **1019 jest cases over 263 blocks** against the TS reference, spanning every model family. The native⇔wasm trajectory hash **CANNOT see a source-level reassociation**, because native and wasm are the SAME Rust source compiled to two targets (a reassociation moves both); it only catches TARGET divergence (FMA, BLAS dispatch, libm), which `detgemm` + `detm` already close by construction. So deleting TS removes the only broad instrument over the audit fold order. ⚠ **CORRECTION — the "4 `mcmc` cells + 24 kernel cells" successor count is computed against TODAY's estate, not the post-Phase-C one, and the "cheaper after Phase 4" reasoning INVERTS the instrument dependency.** By Phase F the estate is **~150+ `mcmc`/`cli` cells + 263 `engine` cells + ~49 `kernel` cells** (§4.0's granularity rule), so a post-deletion fold-order change is a **regen of ~460 cells with no certifying oracle** — and the `kernel` family **REFUSES `WriteMode::Regen` outright**. So the Phase-F placement buys MECHANICAL cheapness at the price of making the change UNVERIFIABLE, which is the opposite of O5's stated purpose. ★ **DECIDED — T-20 #5 (D-D, owner 2026-11-22): OPTION (a) — LAND O5 BEFORE DELETION.** *"if 'land O5 before deletion' solves this issue, then just do that."* ⇒ **O5 MOVES OUT OF PHASE F and into the pre-deletion phases** (§6: Phase B/C, under RULE 1 — the new `W11-numerics → W3` graph edge), landing while the **1019 `engine-logsub-parity` jest cases over 263 blocks** still pin the audit fold order against an independent implementation. ⛔ **Option (b) is now REJECTED**: regenerating ~460 cells on engine authority alone is T-2's canonisation hazard, and the `kernel` family REFUSES `WriteMode::Regen` outright, so (b) was not even uniformly available. **THE ACCEPTED COST, stated so nobody re-discovers it as a surprise: a CROSS-TIER RE-BASELINE — TS + wasm + native + every parity family move together.** Concretely: `npm run build:wasm` in the same change (T-4 — a native-only rebuild leaves the TS leg on old code, three incidents); the `engine-logsub-parity` backstop re-run in full (~95 min) as the CERTIFYING measurement, not a formality; the 4 committed `mcmc` cells + 5 `cli` cells re-minted with TS still present; and the `kernel` family re-verified (⛔ NOT regenerated — a fold-order change that moves a `kernel` cell's value is an `EngineInaccurate` signal to investigate, since mpmath did not move). ★ **And the ORDERING WITHIN the pre-deletion window matters: O5 must land BEFORE W3's freeze, not merely before deletion** — a cell frozen pre-O5 and re-baselined post-O5 is the same unverifiable regen one phase earlier |
 | W11-2 | **#32 / items 17 + 11 — constant-factor hygiene** (4 traceback front-inserts at `align/kernels.rs:537,883` + `align/triad.rs:203,240`; a per-call `Vec::with_capacity` in `numerics/math.rs:113` `log_hypergeom_2f1`; ~28 per-call `vec!`s in `kernels/holmes_rubin.rs:39-128,171-346,371-417`; the per-candidate `FelsensteinUpDownScratch::new` in `score_edge`) | M | ⚠ **MEASURE-FIRST with a pre-registered abandon criterion and an explicit expect-neutral prior.** This is the SAME SHAPE as three items this repo has already measured neutral and reverted: history-overlay B1 (−0.4% to −3.2%, mostly noise), B2b (change `[-0.89%, +0.52%, +2.03%]`, p=0.50, reverted), and the #192 `exp_at` result memo (achievable 1.029× at A=20, declined). All three were allocation/indirection-shaped |
 | W11-3 | **item 12 — the `TreeLayout` half** (the double-compute half is done: `tree.rs:117-120` `postorder_from_dir` exists with 51 call sites; plain `postorder(` still at 25, `directed_topology(` at 109, `canonical_root(` at 80; `grep -rn 'TreeLayout\|struct Layout' rust/src/` returns NOTHING) | S | bit-neutral, low value |
 | W11-4 | **item 18 — 5 Mode-2 RK4 integrators → one generic `rk4_step`** (`grep -rn 'fn rk4\|rk4_generic'` returns nothing; k1/k2/k3/k4 still inlined at `densities.rs:1112, 1231, 1888`) | S | ~60 lines, no perf. The §29 Mode-2 parity re-run is the whole price |
 | W11-5 | **O4a / item 15 — finish the one-serde-struct config.** `NativeRunConfig` exists, but **5 JSON STRING CHANNELS survive inside the native path**: `adapt_json` (`run.rs:284`), `tkfdp_json` (`:377`), `trait_json` (`:384`), `mode2_json` (`:390`) and an ASSEMBLED `format!`-concatenated `x5_json` (`:620-694`); `grep -c '_json' rust/src/engine/run.rs` = 32; `grep -rn 'fn parse_.*_json' rust/src/ \| wc -l` = 20; and `EngineState::new` is still called with ~50 positional args (`run.rs:1091`) | L | half-done, and the remaining half is a maintainability + Phase-4-codegen prerequisite, **not** a perf win. No measured perf claim was ever attached to it |
-| W11-6 | **O4b / item 26 — drop the MT19937 byte-compat RNG + the per-move fork** | XL | flag-day, changes-numerics project-wide. `numerics/rng.rs:35-47` still carries the JS 16×16 split multiply with the comment "avoids the JS 32-bit float-mult overflow" — the byte-compat is still load-bearing. **Only legal once TS is the follower.** Its gating cost is the ENTIRE corpus. Benefit = modest throughput + big simplification: the weakest benefit/cost ratio in the ladder. **OPEN QUESTION (owner):** sequence it after the goldens are broad enough to be the re-baseline target, or decline it? |
+| W11-6 | ★ **APPROVED-IN-PRINCIPLE (D-G, owner 2026-11-22) — AND IT CARRIES THE LARGEST SEQUENCING CONSEQUENCE IN THE PLAN, WHICH WAS NOT WRITTEN DOWN BEFORE. O4b / item 26 — drop the MT19937 byte-compat RNG + the per-move fork** | XL | ⛔ **See the dedicated block below the table — do NOT plan this from this row alone.** The owner's grant: *"yes you can drop the MT19937 RNG once it's no longer needed for TypeScript compliance. As long as we have a stable reproducible robust RNG, it doesn't need to be the exact same one as TypeScript uses once TypeScript is no longer in play."* ⇒ the permission is real; the TIMING is now the whole question, because **changing the RNG changes the DRAW STREAM, hence EVERY trajectory — not a float here and there** |
 | W11-7 | **commit a criterion baseline.** The benches exist (`rust/benches/{engine_chain,engine_external}.rs`, wired at `Cargo.toml:96-110`) but there is **no committed baseline**: `git check-ignore -v rust/target/criterion/engine_chain_dna4_len20_n100/p2-pre/estimates.json` resolves to `rust/.gitignore:1:/target`, and `engine_chain.rs:14` says "NOT a CI gate". ⚠ Additionally the quoted `p2-pre` figures (dna4 54 ms / protein8 840 ms) in CLAUDE.md and the bench header are **STALE BY ~2×** — re-measured 40.25 / 416.80 ms | S | if a perf lane survives at all, this is its cheapest prerequisite. Any future A/B against "p2-pre" on a fresh checkout silently has no baseline |
 | W11-9 | ★ **the n=400 TKF-DP PAIR PEEL — where the runtime actually is, and the one unclosed perf question** | L | #192 MEASURED it at **≥68.5% of an n=400 chain, 31 ms/call**, and cache-hostile in BOTH layers (hit rate EXACTLY 0 below C=512 = 655 MB; `felsenstein_paired.rs:222` calls `ReversibleExp::new` directly with ~100 distinct generators over ~100 calls, so a decomposition cache misses too). ⛔ Its own finding's conclusion is "it needs a different algorithmic idea, not a cache" ⇒ this is NOT a W11-2-shaped item and the T-11 expect-neutral prior does not apply. Listed so the perf ladder's CLOSURE is complete rather than appearing mined out while its largest measured hot spot has no row |
 | W11-8 | **#49 — unify the align-proposal emission on sampled params** (`override → proposalSub` hook) | L | ⚠ **its blocker IS TS.** Today it is a cross-tier behaviour change: both tiers must move together or every override-owner parity gate reds, so it costs a coordinated TS+Rust edit plus a re-baseline of ~10 owner families. After Phase 4 it is a Rust-only change plus a golden re-freeze. **Sequence it AFTER retirement.** It is a mixing INEFFICIENCY, not a correctness bug (the proposal is a free choice) |
+
+### ⚠⚠ W11-6 / O4b — the SEQUENCING CONSEQUENCE (D-G). Read this before scheduling it.
+
+★ **Owner decision (2026-11-22): dropping MT19937 is APPROVED once TS is out of play** — *"As long as we
+have a stable reproducible robust RNG, it doesn't need to be the exact same one as TypeScript uses once
+TypeScript is no longer in play."* ⛔ **But the consequence the permission does NOT settle, and which is
+the largest in the plan: an RNG change changes the DRAW STREAM, so it changes EVERY TRAJECTORY.** It is
+not a reassociation that moves a logL by a ULP and might flip a late accept — it is a different move
+sequence from iteration 1. Therefore:
+
+- ⛔ **EVERY frozen `mcmc` cell and EVERY `engine` cell whose question involves a chain is invalidated.**
+  By Phase C that is **~150+ `mcmc`/`cli` cells + 263 `engine` cells**. A `kernel` cell is *not* affected
+  (a probe is a pure `(generator, t)` → matrix question with no draws), which is the one piece of good news
+  and also why the `kernel` family's `Regen` refusal does not block this.
+- ⛔ **SO IT MUST LAND BEFORE W3's FREEZE, OR NEVER.** Landing it after the freeze forces a regen of ~460
+  cells **with NO certifying oracle** — which is precisely the outcome **D-D just rejected for O5**, arriving
+  through a different door. The two decisions must be read together.
+- ★ **RECOMMENDATION: combine O4b with O5 in ONE pre-deletion re-baseline window**, so the programme pays
+  for **one** cross-tier re-baseline rather than two. Both move floats/streams; both need TS present to
+  certify; both need `npm run build:wasm` in the same change (T-4) and the full ~95-min
+  `engine-logsub-parity` backstop as the certifying measurement. Doing them separately doubles the most
+  expensive measurement in the repo and doubles the window in which the estate is mid-re-baseline.
+- ⇒ **O4b is a PHASE-A/B DECISION POINT, not a Phase-F cleanup.** The two live options are: **(α) land it
+  early, with O5, in one combined re-baseline** (recommended); or **(β) never** — decline it and keep
+  MT19937 permanently, which costs only the simplification and a modest throughput gain (the plan's own
+  assessment: "the weakest benefit/cost ratio in the ladder"). ⛔ **There is no viable (γ) "do it later"**:
+  after the freeze it is unverifiable, and the permission's own precondition ("once TypeScript is no longer
+  in play") is exactly the moment the certifying instrument disappears. **That tension is the finding** —
+  the grant's natural reading ("do it after retirement") is the one timing that cannot be certified.
+
+★ **WHAT THE REPLACEMENT MUST PRESERVE — measured at HEAD, not assumed.**
+
+| Property | Measured fact | Obligation on the replacement |
+|---|---|---|
+| byte-compat with npm `mersennetwister` | ✔ `rust/src/numerics/rng.rs:1-12` states it explicitly; `:35-47`'s JS 16×16 split multiply ("avoids the JS 32-bit float-mult overflow") is the mechanism; `N = 624`, `M = 397` | ⇒ **DROPPED on purpose.** This is the entire point of O4b and the only property the decision releases |
+| determinism + reproducibility | the Audit tier's whole premise | ⇒ **PRESERVED, non-negotiable** — same seed ⇒ same stream, native == wasm. ⚠ note the replacement must be bit-identical ACROSS TARGETS too (the `detgemm`/`detm` discipline), so a `rand` crate default that compiles differently on wasm32 is not automatically acceptable |
+| ★ **the CHECKPOINT FORMAT** | ✔ `Snapshot.rng_hex: String` holds the FULL MT state as **5000 hex chars** = `mti` (8) + 624 words × 8 (`rng.rs save_state_hex`/`from_hex`, `:69-97`) | ⇒ ★ **A REPLACEMENT CHANGES THE CHECKPOINT FORMAT. Resume compatibility across the change is a NAMED SUB-ITEM of W11-6**, not an afterthought |
+| ⛔ **snapshot versioning** | ✔ **`Snapshot` has NO version field.** Measured: `grep -n 'version' rust/src/bin/evolmoves/snapshot.rs` ⇒ **nothing**; the 21 fields are `iter`, `num_iterations`, `history`, `node_names`, `rng_hex`, `fingerprint`, `alphabet`, `model` + 13 `Option` owner blocks | ⇒ ★ **THE FAILURE MODE IS DIAGNOSABLE BUT MISLEADING, and that is worth fixing in the same change.** ✔ `from_hex` DOES hard-error on a wrong word count (`"MTState hex has {n} words, expected 624"`), so an old checkpoint cannot be silently misread — good. ⛔ **But `Snapshot.fingerprint` is DERIVED FROM THE CLAP FIELD SET, which an RNG swap does NOT change**, so the run-identity interlock **PASSES** and the user then gets an RNG-internals parse error instead of "this checkpoint predates an engine change". ⇒ **add a `Snapshot` format version in the same commit**, and refuse an older one BY NAME |
 
 ⛔ **O3d / realign-winner-only is DISPROVEN and DROPPED (Ian, 2026-10-23)** and has been re-proposed at
 least twice. ⚠ The optimization plan's row 23 and §(4) still point at
@@ -1018,6 +1269,64 @@ CPU probspace peel is already `f64x4` SIMD + cache-resident.
 ⚠ **Two stale pointers in the optimization plan**: infra-prereq #4 and ladder O0d still name the
 `EVOLMOVES_ENGINE=ts|rust` backend switch, a mechanism its own `:64` records as PIVOTED (2026-10-22) to the
 direct-config driver because `MCMCConfig.priorTerms` are opaque closures.
+
+---
+
+### W12 — UNIT: a Rust home for the 299 pure-TS kernel/plugin unit suites (**the largest single item**)
+
+**Goal.** Every assertion the pure-TS unit estate makes about the kernel and the plugins is re-established
+against Rust. **✔ 299 suites / ~2292 `it`/`test` blocks** — measured in §1.2, and absent from the old
+plan's entire R1–R9 enumeration.
+
+### ★ OWNER DECISION (2026-11-22) — D-B: ALL 299 GET A RUST HOME.
+
+> *"Again: all of them. I realize it's a mammoth task, but the goal here is Rust-native for everything
+> below the web layer, so let's embrace that."*
+
+⇒ **T-20 #4 is answered, and the answer creates this workstream.** It was previously an open question in
+§7.5 with no home, no size and no increments — the single largest population in the test estate carried as
+a footnote. **Its own acceptance condition is D13.**
+
+**Why it is its own workstream and not a W3 or W5 tranche.** The estate splits into three assertion kinds
+and only two had homes: the DIFFERENTIAL ones (native-vs-TS ⇒ W3's freeze) and the STATISTICAL ones
+(DB/SBC/flux ⇒ W5). The third — **per-plugin / per-kernel SPEC-FAITHFULNESS unit assertions** — is the
+bulk: a reduction identity (`K=1` collapses to the base model, `ν=0` gives +Γ, flat fitness gives the pure
+mutation process), a reversibility check (`π_i Q_ij = π_j Q_ji`), a closed-form pin, a wiring/registration
+check, an input-validation refusal. ⛔ **These are not differential and not statistical: they assert that
+the implementation satisfies the SPEC, and under Decision 1 (§5.5, Rust = the executable spec) they are
+precisely the assertions the executable spec must carry.** A freeze cannot replace them — freezing what
+the engine currently says is the opposite of checking it against the spec (T-2).
+
+**Why it is honestly the biggest item in the plan.** ~2292 blocks against W3.A's ~273 and W3.B's 263. It
+is larger than W3.A + W3.B + W5's block count combined, and unlike W3 it has **no mechanical dumper**
+(W3.B-0's trick does not apply — a reduction identity is not a frozen value, it is a computation to be
+re-expressed). ⚠ Any future reader who sizes this below **XL** has mistaken "the Rust function exists" for
+"the assertion exists", which is the same error §3 W9-15 warns about.
+
+⛔ **THE SUB-TRANCHING RULE, binding — this must not be one commit, and it must not be 299 either.**
+Batch **BY SUBJECT MODULE**, in dependency order, each batch being one reviewable commit:
+
+| # | Increment | Size | Rule / gate |
+|---|---|---|---|
+| W12-0 | ★ **the per-suite CENSUS + classification, derived not hand-written.** One row per pure-TS suite: its SUBJECT module, its assertion kinds (reduction identity / invariant / closed-form pin / wiring / refusal / differential / statistical), whether its subject has a Rust counterpart, and its destination (a cargo test module, a W3 cell, a W5 batch, or a DROPPED-BECAUSE reason). ⛔ With a census test that fails on BOTH a missing and a STALE row (T-6) | M | **do this FIRST.** It is what turns "all of them" into a burn-down, and it is how the three assertion kinds get routed instead of being re-litigated per suite. **D13 is checked against it** |
+| W12-1 | **primitives**: `mathutil`, `sequence`, `tree`, `pairalign`, `iupac`, `gap-config`, `rng` | M | the cheapest batch and the one that shakes out the shape. ★ several already have Rust peers (`numerics/math.rs`, `sequence.rs`, `tree.rs`, `iupac.rs`, `numerics/rng.rs`) ⇒ re-express, do not re-derive |
+| W12-2 | **models**: `submat`, `substmodels/*` (codon, GY94, MutSel, RASER ×2, branch-ω, branch-site-ω, partition ×2, rate4site, mixfrag, mixdom, electric-monk, holmes-rubin, gtr-blockgibbs) | **XL** — the largest batch; sub-batch **one plugin per commit** | ★ this is where the REDUCTION IDENTITIES live and they are the highest-value assertions in the estate (`K=1`→base, `ν=0`→+Γ, flat fitness→mutation-only, `G=1`→M0, degenerate 2-class→M0, `C=1`→codon-site-ω). Each is a spec claim with an exact answer ⇒ an `Exact`-bound cargo test, no chosen tolerance |
+| W12-3 | **kernels**: `hmm`, `smide`, `tkf`, `felsenstein*`, `envelope`, `desym` | L | ⚠ overlaps W2-3/W4-7's probes — where an absolute probe exists, the unit assertion becomes an `invariants` entry on the probe rather than a second test (§3 W4-8's shape) |
+| W12-4 | **state + moves**: `history`, `msa`, `cigartree`, `moves/*`, `ancestral*`, `priors` | L | ⚠ the `priors.ts` suites are the ones whose SUBJECT is the closure-term architecture the Rust side deliberately does not have (the no-closures HARD RULE) ⇒ expect the highest DROPPED-BECAUSE density here, and require a written reason per drop |
+| W12-5 | **clusters + time-tree + phylogeo**: `cluster/*` (CAT, column-crp, dynfield), `timetree/*`, `phylogeo/*` | L | ⚠ the `dynfield` suites are the one population where DROPPED-BECAUSE is the DEFAULT, by the pre-existing `--sample-dynfield` directive — record it once, not per suite |
+| W12-6 | **io + analysis**: `io/*`, `consensus*`, `tree-consensus`, `model-finder`, `msa-score`, `diagnostics`, `trace-*`, `simulator`, `calibrate-weights` | M | ★ most have a Rust peer under `io/` or `analysis/` already ⇒ re-express. Several belong in the `io` golden family (W2-4) instead of as cargo unit tests — route via W12-0 |
+| W12-7 | **the residue**: everything W12-0 could not classify | S | ⛔ a NON-EMPTY residue at the end of W12 is a FAILURE of W12-0, not a new increment — it means the census let a suite through unclassified |
+
+★ **Three honest notes.** (1) **Not every block becomes a Rust test**: a suite asserting a TS-internal
+mechanism (a cache-disable hook, a module-absent fallback) has no Rust counterpart and is a
+DROPPED-BECAUSE with its reason — W2's table already sets that precedent for `column-memo` and
+`wasm-felsenstein-dedup-parity`. So the 2292 is an upper bound on the WORK, not a target count of tests.
+(2) **Overlap is real and should be exploited, not duplicated**: an assertion already discharged by a W3
+cell, a W4 probe invariant or a W5 batch is DISCHARGED — W12-0's census routes it there and records the
+pointer, which is also how W12 avoids becoming a third copy of the same checks. (3) ⚠ **The suites' own
+fixtures live under `ts/__tests__/__data__/`**, the directory W10-2 deletes ⇒ §4.4's content-addressing
+rule applies to W12 too, and W10-2's mechanical pre-condition (`grep -rn '__tests__/__data__'` empty)
+cannot pass until W12's batches have travelled their fixtures.
 
 ---
 
@@ -1095,7 +1404,7 @@ cargo-side assertion at all.
 
 | Probe | Frozen now | Planned additions | Why |
 |---|---|---|---|
-| `reversible-expm` | gtr-dna4 t∈{1e-9,1e-5,0.3,1.0}; lg08 t∈{1e-9,1e-5,0.3,1.0}; cat189-degenerate t∈{0.3,1}; ecm61 t=0.3 **(declared red, #191, 425× over bound)**; zero-generator (Exact) | ★ **lg08 t=1e-17** (W4-1); **t>1** cells (W4-2); ecm61 t=1.0 (W4-6, ~330 KB) | nothing below 1e-9 and nothing above 1.0 exists, although #190 measured the pre-fix form **2.1e+05** wrong at 1e-17 on LG08 |
+| `reversible-expm` | gtr-dna4 t∈{1e-9,1e-5,0.3,1.0}; lg08 t∈{1e-9,1e-5,0.3,1.0}; cat189-degenerate t∈{0.3,1}; ecm61 t=0.3 **(declared red, #191, 425× over bound)**; zero-generator (Exact) | ★ **lg08 t=1e-17** (W4-1); **t>1** cells (W4-2). ⛔ **ecm61 t=1.0 DECLINED (D-J, "not worth 330kb")** — so A=61 expm keeps exactly ONE absolute cell and it is the declared-red one | nothing below 1e-9 and nothing above 1.0 exists, although #190 measured the pre-fix form **2.1e+05** wrong at 1e-17 on LG08 |
 | `reversible-log-expm` | zero-generator (Exact) **(declared red at `P[9][9]`, `P[10][10]`, `P[16][16]` — the three `+I` states)** | match W4-1/-2 | — |
 | `rate-matrix` | lg08, ecm61, cat189 | ★ **`gtr` and `zero`** (W4-3) | this probe BISECTS the expm pipeline and is missing its two simplest generators; `zero` is `Exact` with no tolerance at all |
 | `gamma-rates` | k=1 (Exact); k=4 × α∈{0.05, 0.1, 0.5, 1, 2} — ⚠ **α=0.05's declaration was CLEARED when #194 shipped; it is GREEN now** | k∈{2,3,8,16}; α>2 (W4-4) | α is **always sampled** (`Exp(1)` then slid) ⇒ unbounded above, and `P(α<0.05) ≈ 4.9%` from the prior alone. ⚠ there is no `--gamma-alpha` flag |
@@ -1199,15 +1508,24 @@ shows SIX (`phylodynamics`, `substitution`, `nn-kernel`, `ledger`, `batch-reatta
 | `main.tex` | 8680 | **PER-CHANGE PROPOSAL** | the governing rule |
 | `ledger.tex` | 150 | **PER-CHANGE PROPOSAL** | — |
 | `batch-reattach.tex` | 110 | **PER-CHANGE PROPOSAL** | CLAUDE.md:3864-3865, explicitly "a per-change-approved amendment" |
-| `decoding.tex` | 369 (8 labels) | ⚠ **UNRECORDED** | no written grant exists in CLAUDE.md, which CLAUDE.md itself designates as the governing record |
+| `decoding.tex` | 369 (8 labels) | ★ **STANDING EXEMPTION — GRANTED (D-F, owner 2026-11-22)** | *"decoding.tex can have a standing exemption like phylodynamics.tex and substitution.tex."* ⇒ the same regime as those two: spec work lands WITHOUT a per-change proposal, **provided it stays in the quarantined `doc/tex/decoding.tex` and never touches the main body**, with an owner review of the appendix at the end of the programme. ✔ **RECORDED IN CLAUDE.md** (the governing record) by a concurrent change the same day — verified: `grep -c 'EXCEPTIONAL standing exemption' CLAUDE.md` ⇒ **3** ⇒ **§9.1 item 1 is DISCHARGED**, so this row is no longer "unrecorded" |
 | ⚠ `tkfdp-reversibility-note.tex` | **782** (14 `section`/`seclabel` hits) | ⚠ **OUTSIDE THE SPEC BUILD** | ✔ **`main.tex` does NOT `\input` it** ⇒ excluding it from the build is DEFENSIBLE, but §5.1 is presented as the governance inventory of `doc/tex/` and a SECOND, LARGER file with the identical "no recorded status" problem was simply absent. ⛔ **The "all 7 `.tex`" grep scope also means the staleness / under-spec audit below never READ it** — so any claim of the form "0 hits across every `.tex`" is scoped to the build set, not the directory |
 
-- **OPEN QUESTION (owner).** `decoding.tex` — the MEA / progressive-decoding family that W3.A's `cli`
-  cells (`consensus-tree`, `consensus-alignment`) freeze against — has no recorded governance status, **and
-  `tkfdp-reversibility-note.tex` (782 lines, standalone) has the same gap**. I am not asserting either is
-  unexempt; only that no grant is written down. Confirm their status, or budget a proposal per edit. ⇒ **the
-  honest resolution for the note is probably "standalone working document, outside the spec build", stated
-  once in §5.1 so the exclusion is a choice.**
+- ★ **ANSWERED — T-20 #8 (D-F, owner 2026-11-22): `decoding.tex` gets a STANDING EXEMPTION, like
+  `phylodynamics.tex` and `substitution.tex`.** The MEA / progressive-decoding family that W3.A's `cli`
+  cells (`consensus-tree`, `consensus-alignment`) freeze against — and that
+  `doc/plans/decoding-warm-start-and-consensus.md` is actively working in — is now spec-editable without a
+  per-change proposal, **on the same two conditions the other two exemptions carry: the spec stays in the
+  quarantined file, and the main body is NEVER touched.** ⇒ there are now **THREE standing exemptions**
+  (phylodynamics, substitution, decoding) + ONE amendment waiver (`nn-kernel.tex`) + per-change proposal
+  for `main.tex`, `ledger.tex` and `batch-reattach.tex`. ★ **Consequence for the plan: every `decoding.tex`
+  item in §5 is now proposal-FREE**, the same relief S-U1 and S-U10 already enjoy — which makes the
+  decoding/warm-start work and W7's spec items cheaper, not just unblocked.
+  ⚠ **STILL OPEN, and NOT covered by this grant: `tkfdp-reversibility-note.tex` (782 lines, standalone).**
+  ✔ `main.tex` does not `\input` it, so it is outside the spec build entirely. ⇒ **the honest resolution is
+  "standalone working document, outside the spec build", stated once in §5.1 so the exclusion is a CHOICE**
+  — recorded here as a one-line doc fix, not an owner decision, since a file the build never reads cannot
+  contradict the spec.
 
 ### 5.2 Under-specced (the code does something the spec does not describe)
 
@@ -1279,21 +1597,23 @@ than asked:**
    (`main.tex:3561` NAMED TS; `main.tex:3373`, `substitution.tex:668`, `:680` UNNAMED) must each be
    rewritten, since one of them names the tier being deleted.
 
-The analysis that led here is kept below, because the options' COSTS are what make the decision legible.
-
-**Measured, so the decision is informed, not abstract.** ✔ **861 `\secref{…}` sites across 254 files in
-`ts/` vs 44 across 19 in `rust/src/`** (~20× denser in TS); CLAUDE.md's cross-reference table is 117 rows
-of which **83 cite a `.ts` file and 4 cite Rust** ⇒ **~95% of spec→code traceability is a TypeScript
-artifact** (⇒ W7-1/-2). The spec also already appeals to an implementation in SIX places, inconsistently:
-NAMED TS at `main.tex:3561` ("as confirmed by the criterion-free flux test … in the TypeScript
-implementation"); NAMED JAX at `main.tex:8090`; UNNAMED "the reference implementation" at `main.tex:3373`,
-`substitution.tex:668`, `:680`; plus `decoding.tex:24` naming an external Python reference in a comment.
-
-| Option | What it means | Consequence |
-|---|---|---|
-| ★ **(A) Rust becomes the executable spec**, doctrine unchanged ("LaTeX is definitive; Rust is the bug") | ★ **CHOSEN.** Cheapest conceptually | ⚠ **and the cost is real and accepted:** Rust is the PRODUCTION engine, so the role that made TS safe — an independent implementation with no perf pressure — disappears. Every future numerics optimisation becomes a change to the executable spec, and the T4.ABS absolute oracle becomes the ONLY thing between the spec and the engine. ⇒ consequences 1 and 4 above |
-| **(B) the spec becomes self-contained**: no appeal to any implementation; the frozen goldens + the mpmath oracle are the executable artifacts | no appeal to any implementation; precedent at `main.tex:8090`, where the spec names a per-appendix numerical authority **(recommended, had (A) not been chosen)** | the 3 unnamed appeals and the 1 named-TS evidence claim must each be rewritten to state the FACT rather than cite the tier (`main.tex:3561`'s flux number would become a measured constant with a provenance note, like the T4.ABS derivations) — ★ **an obligation (A) inherits anyway**, see consequence 5 |
-| **(C) a third independent tier** (revive the JAX port, or treat the wasm build as independent) | preserves the differential instrument | CLAUDE.md's amended tier table already demotes JAX to "not on the critical path", and the wasm build is the SAME Rust source ⇒ this is really "revive JAX", a large standing cost |
+**The analysis that led here, compressed — the options' COSTS are what make the decision legible.**
+✔ **861 `\secref{…}` sites across 254 files in `ts/` vs 44 across 19 in `rust/src/`** (~20× denser in TS);
+CLAUDE.md's cross-reference table is 117 rows of which **83 cite a `.ts` file and 4 cite Rust** ⇒ **~95% of
+spec→code traceability is a TypeScript artifact** (⇒ W7-1/-2). The spec already appeals to an implementation
+in SIX places, inconsistently: NAMED TS at `main.tex:3561`; NAMED JAX at `:8090`; UNNAMED "the reference
+implementation" at `:3373`, `substitution.tex:668`, `:680`; plus `decoding.tex:24` naming an external Python
+reference in a comment. The three options and what each cost:
+**★ (A) Rust becomes the executable spec**, doctrine unchanged — **CHOSEN**, cheapest conceptually, and
+⚠ the cost is real and accepted: Rust is the PRODUCTION engine, so the role that made TS safe (an
+independent implementation with no perf pressure) disappears, every future numerics optimisation becomes a
+change to the executable spec, and the T4.ABS oracle becomes the ONLY thing between spec and engine
+(⇒ consequences 1 and 4). **(B) the spec becomes self-contained** — no appeal to any implementation, the
+frozen goldens + mpmath as the executable artifacts; precedent at `main.tex:8090`; *recommended had (A) not
+been chosen*, and ★ its obligation (rewrite the 3 unnamed appeals + the 1 named-TS evidence claim as FACTS
+with provenance) is **inherited by (A) anyway** (consequence 5). **(C) a third independent tier** — really
+"revive JAX", since the wasm build is the same Rust source; CLAUDE.md's tier table already demotes JAX to
+"not on the critical path" ⇒ a large standing cost for a preserved differential instrument.
 
 ⛔ **Two things are mechanical and are now INCREMENTS, not observations** (the decision made them so):
 (i) the 861 TS `\secref` annotations are the spec's traceability and need a stated disposition ⇒ **W7-1**;
@@ -1308,16 +1628,48 @@ burn-down-able rather than open-ended.
 
 Sizes are **estimates**. XS ≈ <1 day, S ≈ 1–3 days, M ≈ 1 week, L ≈ 2–4 weeks, XL ≈ >1 month.
 
-⛔ **RULE 1 — THE NUMERICS RULE, binding on the whole schedule: *no change that moves a float may land
-AFTER the freeze of a cell it moves, because its certifying oracle is being deleted.*** The affected items
-are **W6.A-13** and **W6.A-9** only (the other two shipped — W6.C); each names the tranche it gates in
-§3 W6.A. This moves them OUT of "Phase D, in parallel with C" and INTO Phase B.
+### ★ THE PROGRAMME IS NOW SUBSTANTIALLY LARGER THAN THE PRE-DECISION DRAFT ASSUMED. Said plainly.
 
-⛔ **RULE 2 — EVERY INCREMENT IS PLACED OR EXPLICITLY DEFERRED.** An earlier draft left **eleven named
-increments in no phase at all, two of them HARD BLOCKERS of the deletion** (W8-4, which the plan itself
-identifies as the one whose absence "breaks the web BUILD"; and W5-5, its own "largest unsized item"). The
-placements below are therefore exhaustive, and **W11-2/-3/-4/-7/-9 are the only increments deliberately
-left unplaced** — W11 is dotted, so they are capacity-driven, and that is said rather than implied.
+The 2026-11-22 decisions **D-A** (all 114 stat suites), **D-B** (all 299 unit suites) and **D-C** (no
+capability losses) each converted the plan's largest *open scope question* into *committed work*. Before
+them, the plan's own sizing rested on three implicit triages — a chosen subset of `_stat_`, a footnote for
+the 299, and a loss register that could absorb the unported capability. **All three are gone.** The owner
+accepted the cost in terms — *"I realize it's a mammoth task"*, *"Yes it's a big task but we need to do
+it"* — so the plan's obligation is to state the new size accurately, not to hide it in per-item rows.
+
+| Phase | Pre-decision | Now | What changed |
+|---|---|---|---|
+| A unblock | ≈ M | ≈ M **+ S** | + **W5-6** and **W12-0**, the two successor registers that turn "all of them" into burn-downs; + the **O4b/O5 decision point** (D-G) |
+| B long poles | ≈ L each | ≈ **L–XL** each | + **W11-1 (O5)** moved IN from Phase F by D-D, + **W11-6 (O4b)** as a decision point with a combined re-baseline window |
+| C freeze | ≈ XL | ≈ XL (unchanged) | W3's own size is untouched; what changed is that O5 must land *inside or before* it |
+| D parity + spec | ≈ L–XL | ★ **≈ XL+, and it is now CO-CRITICAL with C** | **W6.B FUNDED** (D-C) ⇒ `--families` XL at 0% ported is on the path; **W5-5 FIXED at 114** (D-A) ⇒ bigger than the pre-decision XL, because 35–46 TS-side references port too |
+| ★ **(new) W12** | — | **XL, the largest single item** | **D-B**: 299 suites / ~2292 blocks, no mechanical dumper. Larger in blocks than W3.A + W3.B + W5 combined |
+| E delete | ≈ L | ≈ L (unchanged) | its ENTRY CONDITIONS changed (below), not its size |
+| F after | ≈ M–XL | ≈ **M** | **O5 and O4b both LEAVE Phase F** (D-D, D-G) — the two items that made it expensive |
+
+⇒ **The honest summary: the critical path gained three funded long poles (W6.B, W5, W12) and lost its two
+cheapest get-out clauses.** Phase E is now gated on *execution* of all three, where before it was gated on
+*answers* about them.
+
+⛔ **RULE 1 — THE NUMERICS RULE, binding on the whole schedule: *no change that moves a float — or a DRAW
+STREAM — may land AFTER the freeze of a cell it moves, because its certifying oracle is being deleted.***
+★ **The binding list GREW from two to four on 2026-11-22**, and the two new entries are the biggest:
+
+| Item | What it moves | Must land before |
+|---|---|---|
+| **W6.A-13** (#198, `log(1−κ)`) | `logIndel` on the indel-sampling path | every `--sample-indel` cell (§3 W6.A) |
+| **W6.A-9** (T0.1/#101, trait prior fold) | `maxHRΔ` — exactly what W3.B freezes | **W3.B-4** (§A5), hence its W3.B-0 dump |
+| ★ **W11-1 (O5)** — NEW, by **D-D** | the Audit SUMMATION ORDER ⇒ every float in every tier | **W3's freeze.** Certified by the 1019 `engine-logsub-parity` cases while TS exists |
+| ★ **W11-6 (O4b)** — NEW, by **D-G** | the **DRAW STREAM** ⇒ **every trajectory**, hence ~150+ `mcmc`/`cli` + 263 `engine` cells | **W3's freeze, or never.** ⇒ combine with O5 in ONE re-baseline window (§3 W11-6) |
+
+⇒ RULE 1 moves W6.A-13 / W6.A-9 out of "Phase D, in parallel with C" into Phase B, and moves
+**W11-1 / W11-6 out of Phase F** into the same window. ★ **That is the single largest schedule change the
+decisions caused**, and it is why §2 gained a `W11-numerics → W3` solid edge.
+
+⛔ **RULE 2 — EVERY INCREMENT IS PLACED OR EXPLICITLY DEFERRED.** An earlier draft left eleven increments in
+no phase at all, two of them hard blockers of the deletion (W8-4, whose absence "breaks the web BUILD"; and
+W5-5). The placements below are exhaustive, and **W11-2/-3/-4/-7/-9 are the only increments deliberately
+left unplaced** — W11 is dotted, so they are capacity-driven, said rather than implied.
 
 ### Phase A — unblock the harness and CI (≈ M)
 
@@ -1328,25 +1680,37 @@ left unplaced** — W11 is dotted, so they are capacity-driven, and that is said
 | **W1-3, W1-4, W1-5, W1-7** (path normalisation, `{{outdir}}`, **`import` provenance at source**, the regen guardrail) | small, and each unblocks a named tranche. ⚠ **W1-5 was in NO phase** and it is what lifts §4.5's `import × manifest.json` refusal |
 | **W4-8** (the three no-mpmath invariants) + **W4-1, W4-2, W4-3** (the XS domain-edge cells) | ★ free or XS, they would have caught the #189 class, and W4 is now load-bearing (Decision 1) |
 | **W6.A-3, W6.A-5, W6.A-6** (the `--gpu` silent no-op; two one-flag gaps) | XS faithfulness repairs; `--gpu` violates a standing rule today |
-| **W10-5's loss register, FIRST DRAFT** | ⛔ it is D11's artifact and it gates Phase E; drafting it early is what turns T-20 #14 from a surprise into a decision |
+| **W10-5's loss register, FIRST DRAFT** | ⛔ it is D11's artifact and it gates Phase E. ★ **Its JOB CHANGED with D-C**: no longer "decide what to lose" but "enumerate the PORT work and prove nothing was missed", with PERMANENT NARROWING and DROPPED-BECAUSE empty by directive |
+| ★ **W5-6** (the 114-suite successor register) and ★ **W12-0** (the 299-suite census + classification) | **NEW, and they belong HERE.** D-A and D-C and D-B each committed to "all of them"; a commitment without a derived register is a commitment nobody can burn down or check. These two ARE how D12 and D13 are checked, and each needs a census test that fails on BOTH a missing and a STALE row (T-6) |
+| ★ **ASK THE OWNER T-20 #15** — O4b's α/β timing (W11-1 is settled by D-D; W11-6's SCHEDULE is not) | **NEW, and it is a QUESTION TO ASK, not a call to make.** D-G approved dropping MT19937 but its only certifiable window is pre-freeze, shared with O5 ⇒ **(α) combine with O5** or **(β) decline**. ⛔ Both are re-baseline/scope choices, which T-20's header reserves to the owner ⇒ **put it to the owner in Phase A and proceed on everything else while it is out**; it only BINDS at the start of Phase C, when the window shuts (§3 W11-6, §8 #15) |
 
-**Buys:** a harness that can express a refusal; a CI that can pass; the cheapest absolute checks; a written
-statement of what the retirement would cost the user.
+**Buys:** a harness that can express a refusal; a CI that can pass; the cheapest absolute checks; two
+derived registers that make the three "all of them" commitments checkable; and the one scheduling question
+put to the owner early enough that its window has not shut.
+
+⛔ **Phase A does NOT block on #15.** Every other Phase-A row is numerics-neutral and stream-neutral, so
+asking the question is not waiting for the answer. ★ And ⚠ **do the W6.A-2 byte-31 bisection here too** —
+not because it is a decision (it is DECIDED, D-L option (ii)) but because **that bisection IS its sizing
+step** (§8 #7), it is the plan's one UNSIZED funded increment, and it must land before W3.A-2 freezes a
+PARITY cell. Phase C's ordering cannot be committed with an unsized blocker inside it.
 
 ### Phase B — the two long poles start, in parallel (≈ L each)
 
 | Track | What | Why now |
 |---|---|---|
 | B-1 **wasm oracle** | **W2-1** (`--dump-engine-config`) → **W2-2** (the one-number wasm-tier gate) → **W2-6** (the export census) | ★ Until this exists, deleting TS removes the wasm tier's only oracle. It also discharges the old R6 (the trajectory digest's missing second witness) and replaces `detgemm-fingerprint-parity`'s unique contribution |
-| B-2 **repointing** | **W9-0** (record the epoch/resume premise) → **W9-1** (generated protocol) → **W9-5** (`capabilities --json`) → **W9-6** (exec mode in artifacts) → **W9-15** (the wasm interface, subsuming W9-2/-3/-4) → **W9-16** (the ledger determinism harness onto wasm) → **W9-7/-8/-9/-10/-11/-12/-13/-14** | ⚠ **CORRECTED, in the direction that UNDER-stated risk.** The old note said "starting the small, decision-free pieces now keeps the decision from being on the critical path" — **it does not.** W9 is a HARD BLOCKER of W10, so the W9 scope decision **IS on the critical path**: the chosen option (a) requires **W9-15 (L)** on top of W9-2 (L) / W9-3 (M) / W9-4 (L), the longest unresolved chain in the plan. Starting W9-1/-5/-6 only keeps the SMALL pieces from waiting. ★ With Decision 2 the DIRECTION is settled; what remains on the path is SCOPE. **Decide W9-15's cut by the START of Phase C**, or Phase E slips by its length |
+| B-2 **repointing** | **W9-0** (record the epoch/resume premise) → **W9-1** (generated protocol) → **W9-5** (`capabilities --json`) → **W9-6** (exec mode in artifacts) → **W9-15** (the wasm interface, subsuming W9-2/-3/-4) → **W9-16** (the ledger determinism harness onto wasm) → **W9-7/-8/-9/-10/-11/-12/-13/-14** | ⚠ **CORRECTED, in the direction that UNDER-stated risk.** The old note said "starting the small, decision-free pieces now keeps the decision from being on the critical path" — **it does not.** W9 is a HARD BLOCKER of W10, so the W9 scope decision **IS on the critical path**: the chosen option (a) requires **W9-15 (L)** on top of W9-2 (L) / W9-3 (M) / W9-4 (L), the longest unresolved chain in the plan. Starting W9-1/-5/-6 only keeps the SMALL pieces from waiting. ★ With Decision 2 the DIRECTION is settled; what remains on the path is SCOPE. **Decide W9-15's cut by the START of Phase C**, or Phase E slips by its length. ★ **WHO decides it: the EXECUTOR, inside an already-decided boundary** — the floor is the **bucket-(a) list of 23 modules** (§3's three-bucket split), **12 of which have no choice at all** because they are also on the D1/D2 delete lists. So the "cut" is a sequencing/granularity call over the other 11, not a scope reduction. ⛔ **The one escalation trigger:** if a proposed cut would leave a bucket-(a) module unreachable from the web, that is a CAPABILITY LOSS ⇒ **D-C forbids it** ⇒ it becomes an owner question, not an executor cut |
 | B-3 **in parallel, decision-free** | **W2-5** (`ordered_edges` normative freeze) | ⚠ **MUST precede TS deletion or the contract is unrecoverable.** Do it early so it cannot be forgotten |
 | B-4 **in parallel** | **W8-1 → W8-1b → W8-2** (widen `OptionSpec`, decide the authored artifact, the atomic flip) → **W8-7** (the flip ORDER) → **W8-3, W8-4, W8-8, W8-9** | ⚠ **W8-3/-4 are the ACTUAL web-build prerequisites and were in no phase**; W8-4 breaks `cd web && npm run build`, so it goes LAST within W8 per W8-7. **W8-9** (the `plugin-registry-index` chain) is what makes §0 self-consistent with D1. Makes W1-6 unnecessary and turns `flag-surface` into a cargo census. **W8-5, W8-6** are XS riders |
 | B-5 **in parallel** | **W5-1** (`evolmoves simulate`) → **W5-3** (the GPU / large-alignment fixture) → **W5-2** (port the flux state LUMPING) | ★ W5-1 pays three ways at size S and **GENERATES W5-3** (which is S, and was referenced in Phase D without ever being placed). ⚠ **W5-2 was in no phase** and it is what makes T4.1's one shipped stat instrument TS-free |
 | B-6 **numerics, by RULE 1** | **W6.A-13** (#198) and **W6.A-9** (the trait prior fold) | ⛔ both MOVE A FLOAT, so both must land BEFORE the tranches they re-baseline (§3 W6.A's table). W6.A-9 is L and gates W3.B-4 ⇒ start it here, not in Phase D |
+| ★ B-6b **THE RE-BASELINE WINDOW** — NEW, by D-D (+ D-G if (α)) | **W11-1 (O5)** — the fixed shared Audit summation order — and, if option (α) is taken, **W11-6 (O4b)** in the SAME window | ⛔ **MOVED IN FROM PHASE F.** D-D: *"if 'land O5 before deletion' solves this issue, then just do that."* O5 must land while the **1019 `engine-logsub-parity` cases** still pin the fold order against an independent implementation; after W3's freeze it is a regen of ~460 cells on engine authority alone. ★ **Hold O5 and O4b in ONE window** so the programme pays for a single cross-tier re-baseline: `npm run build:wasm` in the same change (T-4), the full ~95-min backstop as the CERTIFYING measurement, the 9 committed `mcmc`/`cli` cells re-minted with TS present, and the `kernel` family **re-VERIFIED not regenerated** (mpmath did not move ⇒ a moved kernel value is `EngineInaccurate`, a signal, not a rebase). ⚠ If (α) is taken, add the `Snapshot` format-version field in the same commit (§3 W11-6) |
 | B-7 **in parallel** | **W2-8** (the WGSL tier's oracle) | ★ a whole correctness tier that §0 wrongly declared a survivor; L, and invisible to every gate ⇒ it cannot be discovered later by a red build |
+| ★ B-8 **in parallel, the three funded long poles START here** | **W6.B** (D-C) — begin with the XL `--families` family, since it is the longest; **W5-5** (D-A) — begin with the batches whose TS-side reference ports most cheaply; **W12-1/-2** (D-B) — primitives first to shake out the shape, then one plugin per commit | ⛔ **These three CANNOT be Phase-D-only any more.** Pre-decision they were scope questions that Phase D could absorb; post-decision they are three funded XL items on a hard-blocking path, so they must run CONCURRENTLY with B and C rather than after them. ★ Their Phase-A registers (W10-5 / W5-6 / W12-0) are what make concurrent progress reviewable |
 
 **Buys:** the wasm tier keeps an oracle; the WGSL tier keeps one; the descriptor authorship moves; the one
-irrecoverable contract is frozen; the two float-moving repairs land before anything freezes them.
+irrecoverable contract is frozen; **every float-moving AND stream-moving change lands before anything
+freezes it**; and the three funded long poles are under way rather than queued behind the freeze.
 
 ### Phase C — freeze (≈ XL, the bulk)
 
@@ -1355,9 +1719,11 @@ folded/owner bulk) → **W3.A-7** (the refusal halves of 51 suites, now expressi
 (the two-step shape + the resume-continuity gate + the transitivity note; ★ do these BEFORE the resume
 tranche, not after, or the resume cells freeze leg 1 and the contract is lost) →
 **W3.A-3/-4/-5/-6** → **W3.B-0** (⛔ the case dumper FIRST — without it W3.B-1 is XL) → **W3.B-1..5**
-(`engine-logsub-parity`, sub-tranched; ⛔ never one commit) → **W3.C-1 or W3.C-2** (T-20 #6: upgrade or
-declare) → **W4-4/-5/-6/-7** (the remaining absolute additions, interleaved with W3.B because for ~5 probes
-they are the same work; ★ required before Phase E under Decision 1, not "as capacity allows") →
+(`engine-logsub-parity`, sub-tranched; ⛔ never one commit) → **W3.C-1** (★ **DECIDED, D-E: UPGRADE** — the
+33 ungoverned fixtures get `Derivation` + `Bound`, ⛔ re-provenanced NOT regenerated; W3.C-2 rejected) →
+**W4-4/-5/-7** (the remaining absolute additions — ⛔ **W4-6 DECLINED by D-J, "not worth 330kb"** —
+interleaved with W3.B because for ~5 probes they are the same work; ★ required before Phase E under
+Decision 1, not "as capacity allows") →
 **W2-3, W2-4, W2-6b, W2-7** (⚠ all four were in NO phase: W2-3 == W4-7's probes, **W2-4** is the new `io`
 family, **W2-6b** is the census that stops the 14-row table going stale, **W2-7** is the two-hop-trio split
 at L — and W2 is a hard blocker of W10) → **W5-4, W5-4b** (the GPU-f32 and Throughput flux lanes, on the
@@ -1366,18 +1732,33 @@ W5-3 fixture).
 ⛔ **Frozen fixtures are ADDITIVE in this phase.** Both a golden and its live differential twin must pass.
 A frozen value disagreeing with a green TS gate is INFORMATION — report it, never `golden regen` it away.
 
+⛔ **ENTRY CONDITION ADDED BY D-D / D-G: the re-baseline window (B-6b) must be CLOSED before the first
+`mcmc`/`engine` cell is frozen.** O5 — and O4b if option (α) was taken — land first; a cell frozen before
+them and re-baselined after is the same uncertified regen one phase earlier (§3 W11-1). If O4b took option
+(β) (declined), record that in writing here so a later reader does not re-open it as a Phase-F item.
+
 **Buys:** D4 and D6. This is the phase that makes deletion possible.
 
-### Phase D — parity and spec, in parallel with C (≈ L–XL)
+### Phase D — parity, spec, and the three funded long poles — ★ CO-CRITICAL with C (≈ XL+)
+
+★ **RE-SIZED: this phase is no longer "parity and spec in parallel with C". D-A, D-B and D-C put three
+funded XL items in it, so it is co-critical with Phase C rather than alongside it** — and the three
+started in B-8 rather than waiting for C to finish.
 
 **W6.A-1/-2/-4/-7/-8/-14/-15** (the remaining Tranche-0-grade faithfulness; ⚠ **W6.A-13 and W6.A-9 have
-MOVED to Phase B** under RULE 1, and **W6.A-2's declaration decision must be resolved before W3.A-2**) —
-★ with **W6.A-16** (FSA pair subsampling) sequenced immediately after **W5-3**, since it is the one W6.A
-item that is BLOCKED on a fixture, and that fixture is W5-3's; **W5-5** (port the DB/flux gates) — ⛔ **it
-has a named phase now, and it is HERE, but Phase E CANNOT START until T-20 #2 (which of the 114 are
-load-bearing) has an ANSWER**, because W5 is a hard blocker of W10 and an XL with no scope is not a plan;
-**W6.B** (unported capability) driven by **D11 / T-20 #14**, with **W10-5's three-disposition register
-written BEFORE any W6.B porting** so nobody ports an item that should have been a declared narrowing;
+MOVED to Phase B** under RULE 1, and ★ **W6.A-2 is D-L, now DECIDED + CONFIRMED (option (ii): fix the
+SCORING, do NOT flip the declaration) — ⚠ UNSIZED until its root-cause bisection reports, and it must still
+land before W3.A-2**) — ★ with **W6.A-16** (FSA pair subsampling)
+sequenced immediately after **W5-3**, since it is the one W6.A item that is BLOCKED on a fixture, and that
+fixture is W5-3's;
+★ **W5-5** (ALL 114 `_stat_`/`_ultrastat_` suites — **scope FIXED by D-A**, bigger than the pre-decision
+XL because 35–46 TS-side references port too) — ⛔ **Phase E's entry condition is no longer "T-20 #2 has an
+answer" (it does) but "W5-6's successor register has no empty cell"**;
+★ **W6.B** (unported capability) — **FUNDED by D-C, hard-blocking W10, with `--families` XL at 0% ported
+on the critical path**; W10-5's register is still written first, but now to enumerate the PORT work rather
+than to decide what to lose (its NARROWING / DROPPED-BECAUSE columns are empty by directive);
+★ **W12-1..-7** (the 299 pure-TS unit suites — **D-B**, the largest single item; batched by subject module,
+never one commit, routed by W12-0's census so it does not duplicate W3/W4/W5);
 **W6.D** (the two readout/triage items) at any point;
 **W7-1/-2/-3** (the traceability increments promoted by Decision 1) and **§5** starting with **S-U10**
 (SEIR-PhyDyn, no proposal needed, retires a misleading sentence), then **S-S2 + S-U2 + S-S6** as one
@@ -1386,7 +1767,20 @@ prerequisite), then **S-U3/-U4/-U5**.
 
 ### Phase E — delete (≈ L)
 
-⛔ **ENTRY CONDITIONS: D11's loss register approved (T-20 #14), and T-20 #2 (W5-5's scope) answered.**
+⛔ **ENTRY CONDITIONS — REWRITTEN BY THE 2026-11-22 DECISIONS. They are now EXECUTION conditions, not
+ANSWER conditions, which is the whole character change:**
+1. **D11 / D-C:** every refused capability is PORTED, or carries a DROPPED-BECAUSE whose premise is
+   demonstrably gone, or has an explicit owner EXCEPTION against D-C. ⛔ W6.B complete, `--families`
+   included.
+2. **D12 / D-A:** **W5-6's register has no empty cell** — all 114 `_stat_`/`_ultrastat_` suites have a
+   named Rust home (the old condition, "T-20 #2 answered", is retired: it IS answered).
+3. **D13 / D-B:** **W12-0's census has no unclassified row** and W12-1..-7 are complete (a non-empty
+   W12-7 residue is a W12-0 failure, not a deferral).
+4. **D-D / D-G:** the B-6b re-baseline window is CLOSED and recorded — O5 landed pre-freeze, and O4b is
+   either landed in that window (α) or declined in writing (β). ⛔ Neither may be carried into Phase F.
+5. **D-L:** W6.A-2 is **EXECUTED** — ★ the decision itself is now CLOSED (option (ii), confirmed
+   2026-11-22), so this is no longer an ANSWER condition: the condition is that the scoring fix has LANDED,
+   the native refusal is LIFTED, and the `--summed-out-msa --gtr` **parity** cell is frozen.
 
 **W10-1** (the deletion manifest, derived from §7) → **W10-1b** (⚠ in no phase before, and the plan names
 it as a prerequisite: re-home `cli-wasm-load`'s no-silent-fallback assertion, whose SUBJECT `ts/wasm/`
@@ -1397,15 +1791,21 @@ Gate after every batch: `cargo test --release --features cli`, `golden verify`, 
 npx vitest run`, `npm run typecheck`, **`npx jest` (tier-1, twelve patterns)**, and an explicit
 `ts/webgpu` / `ts/experiments` check.
 
-### Phase F — after retirement, because they get cheaper (≈ M–XL)
+### Phase F — after retirement, because they get cheaper (≈ M) — ★ and it SHRANK
 
 **W11-8** (#49 align-proposal emission — a Rust-only change plus a golden re-freeze instead of a
-coordinated TS+Rust edit), **W6.A-10**'s faithfulness half (it evaporates), **W11-6** (O4b, legal only once
-TS is the follower).
-⚠ **W11-1 (O5) is NO LONGER automatically Phase F** — see §3 W11-1: the "cheaper after Phase 4" argument
-was computed against today's 28-cell estate, and post-Phase-C it is a regen of **~460 cells with no
-certifying oracle** (the `kernel` family refusing `Regen` outright). T-20 #5 now presents both placements
-with the right numbers; **if (a) is chosen it lands in Phase C, not here.**
+coordinated TS+Rust edit) and **W6.A-10**'s faithfulness half (it evaporates). That is all that is left.
+
+⛔ **BOTH of the items that made this phase expensive have LEFT it, by owner decision on 2026-11-22:**
+- ★ **W11-1 (O5) → Phase B (B-6b), by D-D.** *"if 'land O5 before deletion' solves this issue, then just
+  do that."* The old "cheaper after Phase 4" argument was computed against a 28-cell estate; post-Phase-C
+  it is a regen of ~460 cells with no certifying oracle, and the `kernel` family refuses `Regen` outright.
+- ★ **W11-6 (O4b) → Phase B (B-6b) or NEVER, by D-G + its sequencing consequence.** The permission *"you
+  can drop the MT19937 RNG once it's no longer needed for TypeScript compliance"* reads naturally as "after
+  retirement", but ⛔ **an RNG change changes the DRAW STREAM ⇒ every trajectory ⇒ every chain-bearing
+  `mcmc` and `engine` cell**, so post-freeze is exactly the unverifiable regen D-D just rejected for O5.
+  **There is no "later" option** (§3 W11-6's α/β).
+
 **W11-2/-3/-4/-7/-9 remain deliberately unplaced** (W11 is dotted ⇒ capacity-driven), with **W11-5 pulled
 FORWARD into Phase B** if W2-1's five JSON-string channels prove awkward (W2-1's note).
 
@@ -1418,13 +1818,24 @@ FORWARD into Phase B** if W2-1's five JSON-string channels prove awkward (W2-1's
 | **The wasm oracle (old R3) moves from a one-line "19 suites" entry to a co-equal long pole** | it is 285 blocks, 92% of them one 21,781-line file, and it was the only R-item with no named successor |
 | **Consumer repointing (old R8's one sentence) becomes a workstream with an owner decision** | the web app's COMPUTE PATH is the TS kernel: 92 eager `ts/` files / 41,181 LOC behind `sampler.worker.ts` |
 | **The descriptor inversion (old T4.3) moves EARLIER and is decoupled** | measured: the config layer's runtime closure is 1–3 files, so it never needed to wait for Phase 4 |
-| **O5 moves OUT of the perf plan INTO this one** | it is a reproducibility item that COSTS perf, and TS deletion removes the only broad instrument over the audit fold order |
+| **O5 moves OUT of the perf plan INTO this one, and then OUT of Phase F into Phase B** | it is a reproducibility item that COSTS perf, and TS deletion removes the only broad instrument over the audit fold order ⇒ **D-D: land it before deletion**, while the 1019 `engine-logsub-parity` cases still pin the fold order |
+| ★ **O4b (drop MT19937) moves from "Phase F, open question" to "Phase B or never"** | **D-G** approved it, but an RNG change moves the DRAW STREAM, hence every trajectory and every chain-bearing cell ⇒ its only certifiable window is pre-freeze, shared with O5. The permission's natural reading ("after retirement") is the one timing that cannot be certified |
+| ★ **`_stat_` (114), the pure-TS unit estate (299) and the unported capability all move from "scope question" to "funded work"** | **D-A / D-B / D-C**: three implicit triages the pre-decision sizing rested on are gone. Phase D becomes co-critical with C; `--families` (XL, 0% ported) joins the critical path; **W12** exists at all |
 | **The 33 ungoverned cargo fixtures get a decision, not a to-do** | they run TS-free, so they survive deletion silently as the least-trustworthy frozen data in the repo |
 | **`faithfulness-nits`, `latent-state-refusals`, `profile-mixture-siblings` move from FREEZE to REHOME; `loadmodel`, `ordered-edges`, `options-spec`, `build-manifest` move from REHOME to FREEZE** | four suites each way: the old plan's R1a/R5 split was wrong in both directions |
 
 ### ★ The FIRST increment
 
 **W1-1 + W1-2, in one commit: the stderr / stdout / exit-code layer plus the refusal-identity policy.**
+
+⚠ **Why ONE commit, when §3 sizes them M and S and W3.B says "⛔ never one commit"?** Those are different
+rules for different things. W3.B's is about **freezing data**, where each sub-tranche is independently
+reviewable. This is **harness plumbing**, and splitting it would ship a commit that is strictly worse than
+either end state: W1-1 alone makes `run_cell` stop rejecting a non-zero exit **without** the policy that
+says what a refusal cell must then assert — i.e. a window in which a refusal cell is mintable with no
+`layer-absent: "panicked at"` guard, which is exactly the "freezing a wrong value" risk the harness exists
+to prevent. It is also ONE `input_digest` change, and `input_digest` governs all 33 committed cells: paying
+that once is the whole reason for the `Some`-only conditional. ⇒ M+S together, deliberately.
 
 Concretely: add `stdout`/`stderr`/`exit_code` to `RunOutput` (free from the existing
 `Command::output()`); make `run_cell` stop returning `Err` on a nonzero exit; add
@@ -1474,7 +1885,7 @@ delete the token.**
 | T0.1 trait prior fold (#101) | **W6.A-9** | still open; 94 call sites + a 77-site seed path. ⛔ the `wip/t01-trait-fold-ungated` branch must not be merged |
 | T0.2 Dirichlet boundary (#102) | **W6.A-10** | DB question SETTLED BY PROOF. ★ half the remaining work evaporates at Phase 4 |
 | *(never folded into T0)* TS Mode-2 wrapper-slot crash | **W6.A-1** | ⚠ the plan's stated MECHANISM is not supportable as written (`indel-ordering.ts:238` DOES declare the slot) |
-| *(never folded into T0)* `summed-out` `ownsSubstitution` | **W6.A-2** | OPEN QUESTION (owner) — a declaration, not a fix |
+| *(never folded into T0)* `summed-out` `ownsSubstitution` | **W6.A-2** | ★ **DECIDED (D-L, owner 2026-11-22): the declaration STAYS; FIX THE SCORING.** No longer an open question — a faithfulness bisection, ⚠ UNSIZED until root-caused |
 | *(never folded into T0)* `tkfdp` capability-row gap | **DROPPED — already CLOSED** | ⚠ a `tkfdp` row exists at `move_classes.rs:717-733`; `:25` records it was added in Batch B2-d |
 | T1.1 `--weight-timevalid-slide[-mtm]` | ✔ shipped | `c81b1ee2` |
 | ≈ **shipped, no open work** (grouped so every label still LOOKS UP, without a row that says only "shipped") | T1.2 `--samples` · T2.1 `--calibrate-correction` · T2.2 `--final-target` (dense single-class) · T2.8 `--rate4site` under a rate mixture | ⚠ all four `≈` INHERITED-UNVERIFIED |
@@ -1509,7 +1920,7 @@ delete the token.**
 | R1e non-`mcmc` subcommands | **W3.A-6** (batch 1 of 4 shipped) | `posterior-predictive`'s PARITY half still has no shape |
 | R2 `engine-logsub-parity` | **W3.B** | ⚠ **1019 is the jest TEST-CASE count, not an assertion count — and the MISLABEL changes W3.B's sizing.** ✔ Measured: 21,781 lines, 213 `describe`, **263** source `it`/`test` blocks (loop-expanded into the 1019 cases), **1801** `expect(` calls. The three candidate freeze units differ by ~7×; **W3.B's unit is the BLOCK** (§4.0), so the family's target is 263 cells carrying ~1019 frozen fields. ⛔ Do not re-inherit "1019 assertions" |
 | R3 "the 19 TS-library ↔ wasm parity suites" | **W2** | ⚠ **it is 14 SUITES (305 blocks) + the 5 live `_diag_*` probes (7 blocks)** — ✔ one number, reconciled: 19 − 5 misclassifications = 14 (`dynfield-history-wasm-parity` DELETE — directive; `column-memo` + `wasm-felsenstein-dedup-parity` TS-internal ⇒ no successor; `gtr-pooled` ⇒ R7; `felsenstein-order-invariance` ⇒ REHOME), and the `_diag_*` probes are a SEPARATE population R3 listed in scope. ⛔ **"16 suites" was an arithmetic slip, now removed from both places it appeared.** ⚠ One membership subtlety worth keeping: `smide-forward-shim` lives in **`ts/wasm/__test__/`**, not `ts/__tests__/`, so a `ts/__tests__` census misses it. **Both populations are enumerated by name under W2, with a cargo census (W2-6b) so the enumeration cannot go stale.** ★ ~86% of the blocks are one file |
-| R4 the 33 unprovenanced cargo fixtures | **W3.C** | OPEN QUESTION (owner): upgrade or declare legacy |
+| R4 the 33 unprovenanced cargo fixtures | **W3.C-1** | ★ **DECIDED (D-E, 2026-11-22): UPGRADE.** `Derivation` + `Bound{Exact\|Derived}`; W3.C-2 (declare legacy) rejected; ⛔ re-provenance the bytes, never regenerate them |
 | R5 "the 21 Rust-oracle suites — rehome, do not freeze" | **W2-7** + **W3.A** split | ⚠ **EIGHT mis-filed, not four**: `options-spec`, `build-manifest`, `loadmodel`, `ordered-edges` have an in-process TS LIBRARY oracle; and `parity`, `move-weights`, `trajectory-hash`, `invariable-zero-generator` are TS-dependent too ⇒ MEASURED totals **59 TS-dependent / 14 TS-free**. ⚠ All three two-hop suites' TS halves are a second IMPLEMENTATION constructing the config, so a plain rehome would silently drop the config-construction check for every argv they cover. ⚠ The old plan also files `build-manifest`/`options-spec` in BOTH R5 (`:1044`) and R1e (`:967`, `:969`) |
 | R6 trajectory-digest cross-tier anchor | **W2-2** (discharged by it) | — |
 | R7 nothing to freeze (unported) | **W6.B** | `gtr-pooled` joins it |
@@ -1520,14 +1931,10 @@ delete the token.**
 | R-C stale conflated with regressed | structural already | four disjoint verdicts; staleness checked before the binary runs |
 | R-D provenance turning the tier red | structural already | provenance is DIAGNOSTIC, excluded from pass/fail on purpose |
 | R-E the freeze mistaken for a replacement | **§6 Phase C** | ADDITIVE until TS is actually retired |
-| H1 generic artifact layers | ≈ shipped (R1e batch 1) | — |
-| H2 `{{outprefix}}` / `{{file:<tag>}}` | ≈ shipped | — |
-| **H3** stdout/stderr/exit layer | **W1-1 + W1-2** | ⚠ **51 of 73 suites**, not ~11 ⇒ the FIRST increment |
+| ≈ **shipped, no open work** (grouped) | **H1** generic artifact layers (R1e batch 1) · **H2** `{{outprefix}}` / `{{file:<tag>}}` · **H6** content-based non-vacuity (5 pure predicate fns, each refusing a vacuous parameterisation) · **H7** `golden_cli.rs` + family census · **H8-tokens** | ⚠ all `≈` INHERITED-UNVERIFIED |
+| **H3** stdout/stderr/exit layer | **W1-1 + W1-2** | ⚠ **51 of 73 suites**, not ~11 ⇒ the FIRST increment. ★ W1-2's shape is **DECIDED (D-I)**: needle-set + exit code |
 | **H4** path normalisation | **W1-3** | — |
 | **H5** `import` provenance at source | **W1-5** | ⛔ not a redaction list |
-| H6 content-based non-vacuity | ≈ shipped | 5 pure predicate fns, each refusing a vacuous parameterisation |
-| H7 `golden_cli.rs` + family census | ≈ shipped | — |
-| H8-tokens | ≈ shipped | — |
 | **H8-shim** TS reference shim | **W1-6** | ⚠ obsolete if W8 lands first |
 | H9 ExecMode control absent for `cli` | shipped, premise pinned | ⚠ R1a–R1d are `mcmc`-shaped: the control APPLIES and is non-vacuous there |
 | **`{{outdir}}`** | **W1-4** | — |
@@ -1537,31 +1944,23 @@ delete the token.**
 
 | Old | New | Note |
 |---|---|---|
-| INC-O0a CI cargo + clippy · INC-O0c ExecMode split | ≈ shipped | ⚠ O0a shipped **two** clippy steps (lib + cli), not one |
+| ≈ **shipped, no open work** (grouped so every label still LOOKS UP, without a row apiece saying only "shipped") | **INC-O0a** CI cargo + clippy (⚠ **two** clippy steps, lib + cli, not one) · **INC-O0c** ExecMode split · **INC-O0d-1/-2** direct-config driver (⚠ infra-prereq #4 and ladder O0d still name the retired `EVOLMOVES_ENGINE` switch) · **INC-O1** dedup (items 6, 7, 8, 9, 16) · **item 13** `build_msa` Vec-by-node · **item 14** · **INC-O2a** resident `ReversibleExp` (~6–7%) · **INC-O2b** reattach K-hoist (~flat) · **INC-O2d** reattach edge-peel reuse (reattach 2.18×, chain 1.76×, **bit-neutral ⇒ all tiers**) · **INC-O2e** `pull_up_prob` exp hoist (1.39×) · **INC-O3a** falsy-zero root cause + perf Parts 1/2 · **INC-O3c** rayon edge-peel (1.46× on len-400 protein reattach-only) | ⚠ all `≈` INHERITED-UNVERIFIED |
 | INC-O0b trajectory-hash gate | ≈ shipped | ★ it CANNOT see a source-level audit reassociation (same source, two targets) ⇒ **W11-1**, and it is why D6 counts it as a TARGET witness only |
-| INC-O0d-1/-2 direct-config driver | ≈ shipped | ⚠ infra-prereq #4 and ladder O0d still name the retired `EVOLMOVES_ENGINE` env switch |
 | INC-O0d-3 Rust-direct DB re-proof | shipped, **but TS-hosted** ⇒ **W5-2** | ⚠ the plan calls it TS-independent; it imports 4 TS modules for the state lumping |
-| INC-O1 dedup (items 6, 7, 8, 9, 16) | ≈ shipped | — |
 | item 10 history overlay | A1+B1+B2a shipped; ⛔ **B2b REVERTED, never re-attempt**; B3 **W11** (measure first) | the item's premise was refuted by its own measurement |
 | item 11 obs-table Rc + scratch pool | **W11-2** | deferred-by-directive with a recorded scoping verdict |
 | item 12 topology dedup | **W11-3** | half done (`postorder_from_dir`, 51 sites); no `TreeLayout` exists |
-| item 13 `build_msa` Vec-by-node · item 14 | ≈ shipped | — |
 | item 15 one-serde-struct config | **W11-5** | ⚠ half done: 5 JSON string channels survive; `EngineState::new` still ~50 positionals |
 | **item 17** constant-factor hygiene | **W11-2** (= task #32) | ⚠ **the O2c LABEL was repurposed**; item 17 is NOT shipped |
 | item 18 RK4 generic | **W11-4** | — |
 | item 19 felsenstein builder trio | **DROPPED — shipped** under Batch B2 (`likelihood.rs:630` + 3 documented wrappers) | ⚠ cosmetic artifact: the two mixture wrappers carry DUPLICATED doc paragraphs (`:812-836`, `:852-864`) |
 | **item 20** degree-2 invariant-block carried-CLV peel ROOT-CAUSE repair (deferred) | **DROPPED — STALE-DONE** | ⚠ MEASURED: `grep -rn 'history_is_attach_degenerate' rust/src/` ⇒ **0** hits. The selection fallback it was about was removed by **O3a Part 1** (tasks #161/#162), so there is nothing left to restore. ⇒ a **W10-4 de-stale item**: CLAUDE.md's "Remaining P2" line still lists it |
-| INC-O2a resident `ReversibleExp` · INC-O2b reattach K-hoist | ≈ shipped | ~6–7% · ~flat |
 | **INC-O2c** | ⚠ **SHIPPED as the `--fast` f64x4 dot** (`87b73226`/`c1d12bb3`); the ladder text's item-17 content is **W11-2** | the briefing lists O2c as unshipped — label drift |
-| INC-O2d reattach edge-peel reuse | ≈ shipped | reattach 2.18×, chain 1.76×, **bit-neutral ⇒ all tiers** |
-| INC-O2e `pull_up_prob` exp hoist | ≈ shipped | 1.39× |
-| INC-O3a falsy-zero root cause + perf Parts 1/2 | ≈ shipped | — |
 | **INC-O3b** probspace sweep→consumer | ⚠ **SHIPPED and COMPLETE** (`:189` says so), across 3 sub-increments + tasks #156/#157 | the briefing lists it as unshipped |
-| INC-O3c rayon edge-peel | ≈ shipped | 1.46× on len-400 protein reattach-only |
 | ⛔ INC-O3d carried-scored / realign-winner-only | **DROPPED — DISPROVEN** (Ian, 2026-10-23) | re-proposed ≥2×. ⚠ `incremental-subst-clv.md`'s "headline win" framing is still unannotated |
 | INC-O4a JSON-boundary deletion | **W11-5** | maintainability + a Phase-4 codegen prerequisite; no perf claim |
-| INC-O4b drop MT19937 byte-compat | **W11-6** | XL flag-day; legal only once TS is the follower. OPEN QUESTION (owner) |
-| **INC-O5** fixed audit summation order | ★ **W11-1 — MOVED OUT of the perf plan** | it CHANGES numerics and COSTS perf; its job is reproducibility. ★ TS deletion removes the only broad instrument over the audit fold order, and it is CHEAPER after Phase 4 |
+| INC-O4b drop MT19937 byte-compat | **W11-6** | XL flag-day. ★ **APPROVED (D-G, 2026-11-22)** — but ⛔ **it moves the DRAW STREAM, so it must land BEFORE W3's freeze or NEVER**; its only certifiable window is the pre-deletion one it shares with O5 (§6 B-6b). α/β is **T-20 #15, OPEN (owner)**. ⛔⛔ **LIVE CONTRADICTION, and it is the dangerous direction:** ✔ `rust-port-optimization-phase.md:197` still says O4b is *"only legal once TS is the follower (Phase 2+)"* — i.e. AFTER retirement, which is **the one timing that cannot be certified**. A reader who lands there reads permission for the uncertifiable schedule. ⇒ **§9.1 item 5b** re-points it NOW, not in Phase E |
+| **INC-O5** fixed audit summation order | ★ **W11-1 — MOVED OUT of the perf plan, and then OUT of Phase F** | it CHANGES numerics and COSTS perf; its job is reproducibility. ★ **DECIDED (D-D, 2026-11-22): land it BEFORE deletion** ⇒ Phase B's B-6b, under RULE 1. ⛔ The old "CHEAPER after Phase 4" note is RETRACTED: cheaper mechanically, but a regen of ~460 cells on engine authority alone |
 | INC-O6 / items 27–29 GPU-resident | **DROPPED — MEASURED DEAD** at three levels (O6a 0.85–0.92×, O6b 0.87–1.05× across taxa 4/8/16, O6g resident-ceiling still losing at 8 and 16 taxa) | ⛔ do not re-open O6c/O6d |
 | infra-prereq #5 perf harness with committed baselines | **W11-7** | ⚠ PARTIAL: benches exist, **no committed baseline** (`/target` is gitignored), and the quoted `p2-pre` figures are **stale by ~2×** |
 | infra-prereq #6 shared summation-order spec | **W11-1** | no artifact exists |
@@ -1573,16 +1972,12 @@ delete the token.**
 | Task | New | Note |
 |---|---|---|
 | #32 constant-factor hygiene | **W11-2** | measure-first, expect-neutral prior |
-| #47 Rust-native stat tier | **W5** | on the critical path |
-| #49 align-proposal emission | **W11-8** | ★ sequence AFTER retirement |
-| #101 trait prior fold | **W6.A-9** | — |
-| #102 Dirichlet boundary | **W6.A-10** | half evaporates at Phase 4 |
-| #141 CO-6 native resume | **W6.B** | — |
-| #148 "give Rust first-class standalone tests" | **W3** + **W4** + **W5** | the umbrella this plan refines |
+| #47 Rust-native stat tier | **W5** | on the critical path. ★ **SCOPE FIXED (D-A, 2026-11-22): all 114 suites, nothing written off** ⇒ the task is no longer "choose a subset", and its performance premise ("Rust never slower") is recorded as a testable claim |
+| *(no old label)* the 299 pure-TS unit suites | ★ **W12** | **NEW workstream (D-B, 2026-11-22)**; acceptance condition **D13** |
+| straight 1:1 pointers (grouped so every label still LOOKS UP) | **#49** align-proposal emission ⇒ **W11-8** (★ sequence AFTER retirement) · **#101** trait prior fold ⇒ **W6.A-9** · **#102** Dirichlet boundary ⇒ **W6.A-10** (half evaporates at Phase 4) · **#141** CO-6 native resume ⇒ **W6.B** (★ now FUNDED by D-C) · **#148** "give Rust first-class standalone tests" ⇒ **W3 + W4 + W5 + W12** (the umbrella this plan refines; ★ **W12** added by D-B) · **#165** descriptor source-of-truth ⇒ **W8** | — |
 | #164 `--summed-out-msa` under a rate mixture | **CLOSE — SHIPPED** | ⚠ superseded by `commands/mcmc.rs:2065-2110` |
-| #165 descriptor source-of-truth | **W8** | — |
 | #169 TS-retirement programme | **this plan** | — |
-| #170 T-REF refusal inventory | **W10-5** (re-scope, do not re-run) | ⚠ has known-stale entries and predates three fix batches (incl. a written retraction of the `--calibrate` entry) |
+| #170 T-REF refusal inventory | **W10-5** (re-scope, do not re-run) | ⚠ has known-stale entries and predates three fix batches (incl. a written retraction of the `--calibrate` entry). ★ **Its JOB CHANGED with D-C**: it enumerates the PORT work and proves nothing was missed, rather than classifying losses — the NARROWING and DROPPED-BECAUSE columns are empty by directive |
 | #174 abstraction parity | **W10-5** (convert to a per-increment review criterion) | a standing POSTURE, not a finite task |
 | #175 LaTeX ↔ Rust name audit | **§5.4** + **W10-4** | ★ it is what makes CLAUDE.md's table writable at all ⇒ do it as part of the doc migration, not as a separate "later" |
 | #197 domain-edge kernel cells (opened 2026-11-21) | **W4-1..6** (W4-1/-2/-3 in Phase A, W4-4/-5/-6 in Phase C) | ⚠ its framing ("every current cell sits at an ordinary parameter value") is inaccurate: the edges are ONE-SIDED. ★ **RE-RANKED by Decision 1** — the absolute tier is now load-bearing, so these are required before Phase E, not "as capacity allows" |
@@ -1594,26 +1989,15 @@ delete the token.**
 
 | New item | Why it is new |
 |---|---|
-| **W9** (the whole workstream) | the web app's compute path is the TS kernel; R8 addressed only its tests |
-| **W9-1/-4/-5/-6/-7** | the five requests in `doc/plans/desktop-native-engine-requirements.md` appear in NO tranche |
-| **W9-8** (`ts/ledger/epoch.ts`) / **W9-9** (MCP) | kernel-bound consumers named nowhere |
-| **W9-11** (web vitest), **W9-10** (Playwright determinism) | a fifth oracle tier absent from R1–R9 |
-| **W9-13** (the unused generated wasm `.d.ts`) | 134 typed exports on disk, 9 hand-written interfaces instead |
-| **W9-12** (`ts/browser.ts` dead + asserting a false invariant) | — |
+| ★ **W9 (the WHOLE workstream)**, incl. **W9-1/-4/-5/-6/-7** (the five `desktop-native-engine-requirements.md` requests), **W9-8** (`ts/ledger/epoch.ts`) / **W9-9** (MCP), **W9-10/-11** (the Playwright determinism gate + the 17 web vitest suites), **W9-12** (`ts/browser.ts`), **W9-13** (the generated wasm `.d.ts`) | the web app's COMPUTE PATH is the TS kernel and R8 addressed only its TESTS. The sub-items: five desktop requests in NO tranche; two kernel-bound consumers named nowhere; **a FIFTH oracle tier absent from R1–R9**; a dead module asserting a false invariant; and ✔ **134** typed exports on disk against **10** hand-written interfaces across 9 files (⇒ **D-H**: adopt the generated `.d.ts` via a build step) |
 | **W10-3** (CI tiers) | CI as configured cannot pass |
-| **W6.A-4** (`marginal-likelihood` −36 flags, 7 renamed) | the COMPLETE-SURFACE test probes `mcmc` only |
-| **W6.A-7** (clap defaults vs spec defaults) | nothing guards ~375 scalars; one live divergence found |
-| **W6.A-8** (widen the surface test) | the mechanism that would have caught W6.A-4/-5/-6 |
-| **W5-1** (`evolmoves simulate`) | — |
-| **W5-2** (port the flux state lumping) | T4.1's shipped instrument has a TS leg |
-| **W2-5** (`ordered_edges` normative freeze) | ⚠ irrecoverable after deletion |
-| **W4-8** (the three no-mpmath invariants) | free, and would have caught #189 |
+| **W6.A-4/-7/-8** (`marginal-likelihood` −36 flags + 7 renamed; clap defaults vs spec defaults; widen the surface test) | the COMPLETE-SURFACE test probes `mcmc` ONLY — which is both why W6.A-4/-5/-6 were never seen and why W6.A-8 is the mechanism that would have caught them; and nothing guards ~375 clap scalars against the spec (one live divergence found) |
+| **W5-1** (`evolmoves simulate`) · **W5-2** (port the flux state lumping) | W5-1 pays three ways at size S; T4.1's "already shipped" instrument has a TS leg (`_stat_db_engine_reattach.test.ts:31-38`) |
+| **W2-5** (`ordered_edges` normative freeze) · **W4-8** (the three no-mpmath invariants) | ⚠ W2-5 is irrecoverable after deletion; W4-8 is free and would have caught #189 |
 | **W3.A-8/-9/-10** (the two-step cell shape, the resume-continuity cargo gate, the transitivity note) | the old plan pushed the two-invocation question onto the R9 refuse-list, so the resume CONTINUITY contract over 11 shipped families had no successor at all |
 | **W6.A-16** (FSA pair subsampling) | a LIVE native-vs-TS divergence found by the SPEC audit (`spec-s4`), invisible to every gate, with no increment in any tranche |
-| **W6.D-1/-2** (the `errorCounts`/`strictMoves` fault channel; the burn-in adaptation residue) | a readout that disappears silently, and an unmeasured residue |
-| **W10-1b** (re-home `cli-wasm-load`'s no-silent-fallback assertion) | ★ its SUBJECT (`ts/wasm/`) SURVIVES Phase 4; deleting the suite would un-enforce T-17 for every Node entry point |
-| **W10-4b** (the roadmap F2.8 row) / **W10-4c** (archive the superseded plan, annotate `incremental-subst-clv.md`) | the doc-hierarchy policy and the ⚑ "update these together" rule, neither of which the old plan's doc item covered |
-| **W11-9** (the n=400 TKF-DP pair peel) | ≥68.5% of an n=400 chain, measured, with no row in the perf ladder |
+| **W6.D-1/-2** (the `errorCounts`/`strictMoves` fault channel; the burn-in adaptation residue) · **W11-9** (the n=400 TKF-DP pair peel, ≥68.5% of an n=400 chain) | a readout that disappears silently, an unmeasured residue, and the perf ladder's largest measured hot spot with no row |
+| **W10-1b** (re-home `cli-wasm-load`'s no-silent-fallback assertion) · **W10-4b/-4c** (the roadmap F2.8 row; archive the superseded plan + annotate `incremental-subst-clv.md`) | ★ W10-1b's SUBJECT (`ts/wasm/`) SURVIVES Phase 4, so deleting the suite would un-enforce T-17 for every Node entry point; W10-4b/-4c are the doc-hierarchy policy and the ⚑ rule, neither covered by the old plan's doc item |
 | **W2-8** (the WGSL/WebGPU tier's oracle) | ★ 18 of 21 `run-*.ts` have a TS-kernel oracle, 13 are wired into `test:webgpu`, and the tier is in NEITHER typecheck NOR jest NOR CI — so §0 declared a survivor that dies with the kernel, invisibly |
 | **W8-1b** (DERIVE the options spec from clap) / **W8-9** (the `plugin-registry-index` chain) | the H-F window was undesigned: `toEqual` is symmetric so "flip the direction" is a no-op, the Rust `OptionSpec` reads 6 of 10 keys, and no increment said where the AUTHORED artifact lives |
 | **W9-15** (the wasm interface) / **W9-16** (the ledger determinism harness onto wasm) | Decision 2's residue: the Rust functions exist, the INTERFACE does not — and bucket (c)'s determinism harness asserts KERNEL reproducibility, so it must call wasm |
@@ -1623,7 +2007,8 @@ delete the token.**
 | **§4.5** (the refusal register) | R9's KNOWN-WRONG entries had no destination |
 | **W8-4** (`web/public/registry.json`) / **W8-5** (kernel-provenance) | two generated artifacts outside H-F |
 | **§5.4 N2/N3** (notation hazards) | — |
-| **the 299 pure-TS kernel/plugin unit suites (~2292 blocks)** | ★ the largest single population in the estate and absent from R1–R9. **OPEN QUESTION (owner):** which of their assertions must be re-established in Rust (W3/W5 cover the differential and statistical ones; the per-plugin spec-faithfulness unit assertions are a third category with no named home) |
+| **the 299 pure-TS kernel/plugin unit suites (~2292 blocks)** ⇒ ★ **W12** | ★ the largest single population in the estate and absent from R1–R9. ★ **ANSWERED (D-B, 2026-11-22): ALL of them get a Rust home** ⇒ this is no longer an open question but **workstream W12** with its own acceptance condition **D13**. W3/W5 cover the differential and statistical assertions; the third category — per-plugin SPEC-FAITHFULNESS unit assertions (reduction identities, reversibility checks, closed-form pins, wiring, refusals) — is W12's bulk, and under Decision 1 (Rust = the executable spec) it is exactly what the executable spec must carry |
+| **W5-6** (the 114-suite successor register) / **W12-0** (the 299-suite census) | ★ the two DERIVED registers the 2026-11-22 "all of them" decisions require: a commitment with no register is one nobody can burn down or check, and **D12/D13 are checked against them**. Each needs a census test failing on BOTH a missing and a STALE row (T-6) |
 
 ---
 
@@ -1729,32 +2114,70 @@ blind to a source-level reassociation by construction (W11-1 says so). ⛔ **Nev
 evidence of correctness**, and when proposing a re-baseline, name which of the three you are relying on.
 
 **T-20 — scope reductions, re-baselines and main-body LaTeX amendments are the owner's call.** ⇒ **Do not
-resolve one by proceeding.** The plan marks **13** of them, in rough order of consequence. ⚠ **Three are
-now DISCHARGED and must not be re-raised:** the TKF91 `log γ` re-baseline (#193/#196, shipped with zero
-accept flips); **#1** (the web repointing — *"the web will just import Rust"*, owner 2026-11-21, §3 W9);
-and **#3** (the executable spec — *"Rust is the new executable spec"*, owner 2026-11-21, §5.5). Two are
-NEW (#14; the `ownsSubstitution` sequencing folded into the existing #7). Net: **12 open.**
+resolve one by proceeding.** ★ **STATUS, 2026-11-22: all fourteen ORIGINAL rows are DECIDED and none needs
+re-confirmation — but one of those decisions RAISED A NEW QUESTION, so the register is NOT empty: #15
+(O4b's α/β timing) is OPEN and is owed before Phase C.** #7 (D-L) was the last ORIGINAL one open — the mechanism the owner first named would have
+discharged it as a CAPABILITY LOSS, which the owner's own #14 decision (D-C) forbids, so it was put back and
+**CONFIRMED the same day: option (ii), *"Yes, (ii) is correct."*** ⇒ **no ORIGINAL row needs a re-reading;
+#15 is the one live question, and it exists because #9's decision created it.** ⚠ **Also
+DISCHARGED earlier and not to be re-raised:** the TKF91 `log γ` re-baseline (#193/#196, shipped with zero
+accept flips). ⛔ **The rows are KEPT, not deleted, so the reasoning survives** — a decided row still
+records what was traded away, and §7.5's "open question" cross-references resolve here.
 
-| # | Question | Where |
-|---|---|---|
-| ~~1~~ | ★ **DECIDED (2026-11-21): repoint the web worker at the wasm engine.** The web stays TypeScript; the TS KERNEL goes. Residual question is SCOPE, now **W9-15**'s cut — not direction | §3 W9 |
-| 2 | ★ Which of the 114 `_stat_`/`_ultrastat_` suites must be re-established in Rust, and what is written off? ⛔ **Phase E cannot START without an answer** | §3 W5-5 |
-| ~~3~~ | ★ **DECIDED (2026-11-21): Rust becomes the executable spec**; LaTeX stays definitive and its amendment rule is unchanged; the mpmath oracle is the third corner ⇒ W4 is load-bearing and W7-1/-2/-3 exist | §5.5 |
-| 4 | ★ Which assertions of the 299 pure-TS kernel/plugin unit suites (~2292 blocks) need a Rust home? | §7.5 |
-| **14** | ★★ **Ship the retirement with NAMED CAPABILITY LOSSES, or FUND W6.B?** This is D11, and it is the largest decision in the plan — it dwarfs several already on this list. Funding it puts `--families` (XL, 0% ported) ON the critical path and slips Phase E by months; not funding it means the retirement NARROWS the product, which CLAUDE.md's faithful-port directive forbids. ⇒ the three-disposition register (PORT / PERMANENT NARROWING / DROPPED-BECAUSE) is the artifact either way | §0 D11, §3 W6.B |
-| 5 | O5: canonicalise and write down the Audit fold order, or accept the narrower instrument? | §3 W11-1 |
-| 6 | The 33 ungoverned cargo fixtures: upgrade (L) or declare legacy by name (S)? | §3 W3.C |
-| 7 | Should `summed-out` declare `ownsSubstitution`? (flipping it newly refuses `--summed-out-msa --gtr`) ⛔ **answer it BEFORE W3.A-2** — a frozen parity cell would become a frozen refusal cell, i.e. a different question | §3 W6.A-2 |
-| 8 | `decoding.tex`'s governance status is unrecorded — confirm, or budget a proposal per edit? | §5.1 |
-| 9 | O4b: drop the MT19937 byte-compat RNG after the goldens are broad enough, or decline? | §3 W11-6 |
-| 10 | Adopt the generated wasm `.d.ts` (needs a build step or a committed copy, `/pkg` is gitignored)? | §3 W9-13 |
-| 11 | Refusal identity: needle-set + exit code (recommended), or byte-frozen stderr? | §3 W1-2 |
-| 12 | A=61 ECM at a second `t` — worth ~330 KB? | §4.3 W4-6 |
-| 13 | The `io` family: in-process `golden_io.rs` (recommended) or a `__parse-*` debug trio? | §3 W2-4 |
+| # | Question | Decision | Where |
+|---|---|---|---|
+| ~~1~~ | the web repointing | ★ **DECIDED (2026-11-21)**: *"the web will just import Rust."* The web stays TypeScript; the TS KERNEL goes. Residual question is SCOPE, now **W9-15**'s cut — not direction | §3 W9 |
+| ~~2~~ | Which of the 114 `_stat_`/`_ultrastat_` suites must be re-established in Rust, and what is written off? | ★ **DECIDED (D-A, 2026-11-22): ALL OF THEM; nothing written off.** *"I'd say all of them. Rust should generally be faster than TypeScript, and never slower (if it is then something's wrong)."* ⇒ the performance premise is recorded as a TESTABLE CLAIM (a Rust-slower suite is a defect to investigate, not a reason to drop it); 35–46 of the 114 need their TS-side REFERENCE ported too; **D12**; Phase E's gate becomes W5-6's register | §0 D12, §3 W5 |
+| ~~3~~ | the executable spec | ★ **DECIDED (2026-11-21)**: Rust becomes the executable spec; LaTeX stays definitive and its amendment rule is unchanged; the mpmath oracle is the third corner ⇒ W4 is load-bearing and W7-1/-2/-3 exist | §5.5 |
+| ~~4~~ | Which assertions of the 299 pure-TS kernel/plugin unit suites (~2292 blocks) need a Rust home? | ★ **DECIDED (D-B, 2026-11-22): ALL OF THEM.** *"Again: all of them. I realize it's a mammoth task, but the goal here is Rust-native for everything below the web layer, so let's embrace that."* ⇒ **workstream W12** with a sub-tranching rule; **D13**; the largest single item in the plan | §0 D13, §3 W12 |
+| ~~14~~ | ★★ Ship the retirement with NAMED CAPABILITY LOSSES, or FUND W6.B? | ★★ **DECIDED (D-C, 2026-11-22): FUND W6.B. NO CAPABILITY LOSSES.** *"Again, same answer. Yes it's a big task but we need to do it. No capability losses."* ⇒ `--families` (XL, 0% ported) is ON the critical path; the register's PERMANENT NARROWING and DROPPED-BECAUSE columns are EMPTY BY DIRECTIVE (one standing exception: `--sample-dynfield`, a pre-existing directive) | §0 D11, §3 W6.B |
+| ~~5~~ | O5: canonicalise and write down the Audit fold order, or accept the narrower instrument? | ★ **DECIDED (D-D, 2026-11-22): land O5 BEFORE deletion** — option (a). *"if 'land O5 before deletion' solves this issue, then just do that."* Option (b) (Phase F + ~460 cells regenerated on engine authority) is REJECTED. Accepted cost: a cross-tier re-baseline (TS + wasm + native + every parity family) ⇒ Phase B's B-6b window, under RULE 1 | §3 W11-1, §6 B-6b |
+| ~~6~~ | The 33 ungoverned cargo fixtures: upgrade (L) or declare legacy by name (S)? | ★ **DECIDED (D-E, 2026-11-22): UPGRADE (W3.C-1).** `Derivation` + `Bound{Exact\|Derived}`, no chosen tolerances; W3.C-2 rejected. ⛔ RE-PROVENANCE the existing bytes, do NOT regenerate them | §3 W3.C |
+| ~~7~~ | Should `summed-out` declare `ownsSubstitution`? | ★ **DECIDED + CONFIRMED (D-L, owner 2026-11-22): option (ii) — *"Yes, (ii) is correct."*** ⇒ ⛔ **do NOT flip the declaration; FIX THE SCORING** so the composition agrees across tiers and stays available. *How it got here, kept because the trap is the point:* the first instruction was *"if adding ownsSubstitution to the summed-out mode fixes this problem (which it intuitively seems like it should), then do that"*; ✔ **MEASURED, the flip "fixes" it by making BOTH tiers REFUSE `--summed-out-msa --gtr` — i.e. by removing the composition ⇒ a CAPABILITY LOSS that D-C (#14, same day) forbids** — so the conflict was put back to the owner rather than resolved by proceeding, and (ii) was confirmed. CLAUDE.md's Batch-G reading is therefore UPHELD (`ts/ancestral-target.ts` reads `p.sub` at 7 sites, incl. `:184-185` ⇒ a folded generator composes by construction; *"the declaration is correct; the missing guard was native-side"*). ⛔ **(i) is REJECTED — do not re-propose it.** ⚠ The increment is **UNSIZED** until the byte-31 divergence is root-caused (that bisection IS the sizing step); it must still land BEFORE W3.A-2, which now freezes a **PARITY** cell | §3 W6.A-2 |
+| ~~8~~ | `decoding.tex`'s governance status is unrecorded | ★ **DECIDED (D-F, 2026-11-22): STANDING EXEMPTION**, like `phylodynamics.tex` and `substitution.tex` — *"decoding.tex can have a standing exemption like phylodynamics.tex and substitution.tex."* ⇒ no per-change proposal, provided it stays in the quarantined file and never touches the main body. ⚠ CLAUDE.md must record it (§9). ⚠ `tkfdp-reversibility-note.tex` is NOT covered — resolve it as "outside the spec build" | §5.1, §3 W7 |
+| ~~9~~ | O4b: drop the MT19937 byte-compat RNG, or decline? | ★ **APPROVED (D-G, 2026-11-22)** — *"yes you can drop the MT19937 RNG once it's no longer needed for TypeScript compliance … it doesn't need to be the exact same one as TypeScript uses once TypeScript is no longer in play."* ⛔ **BUT the sequencing consequence is the largest in the plan and was not written down: an RNG change moves the DRAW STREAM ⇒ EVERY trajectory ⇒ every chain-bearing `mcmc`/`engine` cell. So it must land BEFORE W3's freeze, or NEVER** — post-freeze is the uncertified ~460-cell regen #5 just rejected. ⇒ the α/β TIMING is **NOT the executor's — it is row #15, OPEN**. Named sub-items: the CHECKPOINT FORMAT changes (`Snapshot.rng_hex` is 5000 hex chars = mti + 624 words) and ✔ **`Snapshot` has NO version field**, while `fingerprint` (derived from the clap field set) does NOT change ⇒ add a format version in the same commit | §3 W11-6, §6 B-6b |
+| ~~10~~ | Adopt the generated wasm `.d.ts`? | ★ **DECIDED (D-H, 2026-11-22): ADOPT IT** — *"build step or committed copy, whichever is cleaner."* ⇒ **BUILD STEP**, because ✔ CI ALREADY runs `npm run build:wasm:node` (`ci.yml:66`) BEFORE `npm run typecheck` (`:84`), with wasm-pack installed at `:57-60` — so the generated `.d.ts` is already on disk at typecheck time and the "gitignored `/pkg`" blocker is not one; a committed copy would be a second artifact asserting a fact about a first, i.e. drift re-introduced to escape ten hand-written interfaces. Retires all **10** module-shaped `WasmModule`-class interfaces across **9** `ts/wasm/` files | §3 W9-13/-13b |
+| ~~11~~ | Refusal identity: needle-set + exit code, or byte-frozen stderr? | ★ **DECIDED (D-I, 2026-11-22): needle-set + exit code, as designed.** Exit code frozen byte-exact + a declared needle set; full stderr RECORDED-not-compared; `layer-absent: "panicked at"` mandatory | §3 W1-2 |
+| ~~12~~ | A=61 ECM at a second `t` — worth ~330 KB? | ⛔ **DECLINED (D-J, 2026-11-22): "not worth 330kb."** ⚠ Keep the measured note: the ONE existing ecm61 cell is the DECLARED-RED one (#191, 425× over bound) ⇒ the decline must not be read as "ECM is covered" | §4.3, §3 W4-6 |
+| ~~13~~ | The `io` family: in-process `golden_io.rs` or a `__parse-*` debug trio? | ★ **DECIDED (D-K, 2026-11-22): in-process `golden_io.rs`.** Absorbs `rust-newick-parity`, `rust-decimal-year-parity`, `rust-stockholm-annotations-parity`, `engine-io-parity` (+ the plan's fifth, `engine-simulator-parity`, whose "needs a spawnable surface" blocker the in-process choice removes). The debug trio is rejected | §3 W2-4 |
+
+| **15** | ★★ **OPEN QUESTION (owner) — raised BY #9's own decision, 2026-11-22.** O4b's α/β **timing**: **(α)** drop MT19937 in Phase B's B-6b window, combined with O5 into ONE cross-tier re-baseline, or **(β)** never drop it? | ⏳ **OPEN. Owed before the first `mcmc`/`engine` cell is frozen in Phase C** — after that there is no third option (§3 W11-6). ⛔ **Do not resolve it by proceeding:** both branches are what T-20's own header reserves. (α) buys a cross-tier re-baseline (TS + wasm + native + every parity family) **plus** a `Snapshot` format-version field, in a window the programme is paying for anyway (D-D already bought it for O5); (β) permanently forgoes a change the owner APPROVED in principle (#9 / D-G). ⚠ **#9 is the APPROVAL and it stands; this row is only the SCHEDULE**, and only because the plan proves the two are inseparable. Ask it as one question with both costs, at the start of Phase A | §3 W11-6, §6 Phase A + B-6b |
 
 ⚠ **Not an owner question, a MEASUREMENT obligation** (so it is not costed onto the decision list):
 the `--gtr --invariable --gamma 4` 1-ULP residual in §4.5 must be re-checked against task #184's
 recorded close before its cell is minted or refused. Measure; do not inherit either answer.
+
+---
+
+## 9. Doc-sync owed on acceptance of these decisions
+
+⛔ **This plan owns exactly ONE file (`doc/plans/rust-endgame.md`), so every change OUTSIDE it is LISTED
+here, never applied from here.** The ⚑ "update these together" rule is what makes this a register and not a
+wish-list: a decision recorded in a plan and NOT reflected in the governing documents is precisely the drift
+this plan replaces.
+
+### 9.1 Owed NOW — ★ and THREE ARE ALREADY DISCHARGED (by a concurrent change, 2026-11-22)
+
+| # | File | Change owed | Status / why now |
+|---|---|---|---|
+| 0 | **`CLAUDE.md`** — "Current state", + **`doc/plans/rust-port-ts-retirement.md`** header | ★ **THE ENTRY POINT: make this plan findable and the old one unfollowable.** A "Next step — EXECUTE `doc/plans/rust-endgame.md`" pointer at the top of "Current state" (naming the supersession, the *"Rust-native for everything below the web layer"* goal, the no-capability-losses directive, the ⚠ doc/tex-unchanged caveat, and §6/§8 as the start points); and a SUPERSEDED banner on the old plan replacing its `Status: ACTIVE` line | ✔ **DONE.** ⛔ **This was the load-bearing gap**: ✔ MEASURED before the change, `grep -c rust-endgame` returned **0** in CLAUDE.md, **0** in `doc/plans/README.md` and **0** in `rust-port-ts-retirement.md`, while the old plan still opened `**Status: ACTIVE**` — so an agent starting from a clean context would have found two plans, one marked ACTIVE, and followed the wrong one. The banner also names the old plan's drifted claims (1012 vs **1019**; "~45 native-cli gates" vs **73**; "Phase-2 perf is mined out" vs an active perf plan; R1's 48 incomplete by four; R5's eight mis-files; T2.3/T2.6/T2.7 open-but-shipped; the MutSel × reattachMtm self-contradiction) |
+| 1 | **`CLAUDE.md`** — the LaTeX-governance section | Record the `decoding.tex` **STANDING EXEMPTION** (D-F) alongside phylodynamics (2026-07-01) and substitution (2026-07-02), same conditions: quarantined file, main body NEVER touched, owner reviews at programme end | ✔ **DONE — verified at HEAD, not assumed.** `grep -c 'EXCEPTIONAL standing exemption' CLAUDE.md` ⇒ **3**, and the new paragraph quotes the grant verbatim and adds the tally *"THREE standing exemptions + ONE amendment waiver + per-change proposal for `main.tex`/`ledger.tex`/`batch-reattach.tex`"*. ⇒ **§5.1 and W7 are now consistent with the governing record** |
+| 2 | **`doc/plans/README.md`** | Record the SUPERSEDED status of `rust-port-ts-retirement.md` (⇒ `doc/archive/` at W10-4c) | ✔ **DONE** — a "Named plans worth calling out" section names this plan as the headline programme and the old one as superseded, **and states that the archive `git mv` is deliberately deferred to W10-4c so the move and its reference-repointing land as ONE change.** ★ That is a better disposition than §9's original "owed now", and it supersedes it |
+| 3 | **`doc/plans/decoding-warm-start-and-consensus.md`** | A one-line note that **D-F makes `decoding.tex` proposal-free**, so its spec work is cheaper. ⚠ Measured: that plan still says *"It sits in the main body, so it needs a proposal"* (`:237`) and opens W8 with a four-item main-body proposal (`:323-327`) — **both still CORRECT** (D-F covers the appendix, not the main body), so the note must say which half the exemption frees, not that the proposal is unnecessary | **OWED.** It is the ACTIVE plan that benefits most from D-F (cross-referenced from §7.1), and it also inherits **S-S3 / W6.A-16**'s >16-sequence fixture requirement |
+| 4 | **`doc/proposals/incremental-subst-clv.md`** | Annotate the DISPROVEN "headline win" framing (O3d, Ian 2026-10-23) | **OWED** (W10-4c carries it; listed because it is outside this file) |
+| 5 | **`doc/plans/roadmap.md` §2**, the F2.8 row only | It reads `~` on the strength of a **TS** implementation while the Rust side is **0%** | **OWED, and D-C makes it URGENT rather than cosmetic**: F2.8 is now funded and ON the critical path, so a row implying it is nearly done actively misleads anyone planning work. XS. (The full §2 audit stays at W10-4b) |
+| **5b** | ★ **the FOUR sibling plans that still have no pointer here**: `rust-port-optimization-phase.md`, `rust-port.md`, `rust-port-phase1-closeout.md`, `roadmap.md` | A one-line "⇒ sequencing is now governed by `doc/plans/rust-endgame.md` §6" at the top of each | **OWED NOW, not at W10-4c — because ONE of them is actively WRONG in the dangerous direction.** ✔ MEASURED: `grep -c rust-endgame` ⇒ **0 in all four**, while ✔ `rust-port-optimization-phase.md:197` tells a reader O4b is *"only legal once TS is the follower (Phase 2+)"* — the post-retirement timing §7.3 proves **cannot be certified**. ⛔ A stale pointer that merely under-informs can wait for Phase E; one that grants permission for an uncertifiable re-baseline cannot. XS (4 lines) |
+
+### 9.2 Owed AT RETIREMENT — ⛔ explicitly NOT NOW
+
+| # | File | Change owed | Why NOT now |
+|---|---|---|---|
+| 6 | **`CLAUDE.md`** — the "executable spec" rule + the implementation-tier table | Flip the doctrine to **Rust = the executable spec** (Decision 1, §5.5); the tier table's "Definitive correctness reference — TypeScript" row moves | ⛔ **TypeScript IS STILL the executable spec until it is deleted** — flipping now would contradict the mint policy (`gate_at_mint` must name a live green TS-differential test). ✔ **The concurrent CLAUDE.md change already STATES this deferral explicitly** (*"flips to Rust only when the retirement actually LANDS — not now"*), so the posture is recorded and only the flip itself remains ⇒ **W10-4(a)**, Phase E |
+| 7 | **`CLAUDE.md`** — the "Cross-Reference: LaTeX Specification to TypeScript" table | Title → **LaTeX ↔ Rust**; all 117 rows re-pointed (✔ **83** cite a `.ts` file, **4** cite Rust) | W7-1 is its PREREQUISITE and W7-3 (#175) is what makes the rows writable ⇒ **W7-2 / W10-4(a)** |
+| 8 | **`CLAUDE.md`** — "Current state" landmarks | The counts + tier recipe change at every batch (end state: no tier-1 kernel suites, no `engine-logsub-parity`, no `native-cli-*`). ★ **D-A/D-B/D-C also change what the landmark must SAY** — the stat and unit tiers become Rust tiers rather than disappearing | ⛔ a MOVING TARGET through Phases C–E ⇒ **W10-4(a)**, discharged once at the end. ★ **EXCEPTION — three DE-STALE items are wrong TODAY and may be fixed any time:** the "Remaining P2" line (still lists the dropped item-20 degenerate-peel repair), "66 native-cli suites" (✔ 73) and `KNOWN DEFECT=6` (✔ 3) |
+| 9 | **`README.md`** + **`doc/plugin-author-guide.md`** | README documents the TS CLI; every plugin-guide example is a TS closure-term, where post-retirement a plugin is a Rust tag + a registry entry | ⇒ **W10-4(b)/(d)**; the guide additionally depends on the no-closures pattern being the only one left, a Phase-E fact |
+| 10 | **agent memory** | Fold the four 2026-11-21/22 decisions into `[[all-rust-engine-public-protocol]]`, `[[phase4-no-ts-privilege-rust-authoritative]]`, `[[rust-port-governing-phase-plan]]`; DELETE stale entries naming TS as the reference tier | ⇒ **W10-4(e)**. ⚠ Memory is machine-local and does NOT travel with the code — which is why these decisions live in this repo file FIRST and in memory second |
+| 11 | **CLI `help:` strings** (`ts/options-spec.ts` → its Rust successor) | W8-3 moves their AUTHORSHIP, so CLAUDE.md's rule governing them (user-facing only; no `F2.x`, no `\secref`, no file paths, no "Mode 1 / Mode 2") must be re-stated against the new owner | ⇒ **W10-4(f)**, after W8 |
 
 ---
 

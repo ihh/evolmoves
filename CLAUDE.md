@@ -83,16 +83,43 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-21)
+## Current state (last updated 2026-11-22)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green — **438 suites / 4964 tests** (the SUM of the three tiers below), measured as three
-separately-run tiers (running them as one `npm test` is impractical: the ~93-min `engine-logsub-parity` backstop and the
-native-cli suites both time out under full jest parallelism — the CO-10 lesson.  ⚠ A **bare `npm test` runs EVERYTHING** — the
-config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent, NOT those two tiers.  And passing
-`--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so the tier-1 recipe must re-state all eleven config patterns
-plus `engine-logsub-parity native-cli-`, or it silently pulls in the hour-long `_stat_` suite):
+★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
+`doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
+measurement trail and per-finding dispositions (it carries a SUPERSEDED banner naming its drifted claims).
+The goal, in the owner's words (2026-11-22): **"Rust-native for everything below the web layer"** — **Rust
+becomes the executable spec**, the web UI stays TypeScript but **imports the Rust/wasm engine instead of the
+TS kernel**, and there are **NO capability losses** (every capability reachable from the TS CLI today stays
+reachable natively).
+⚠ **`doc/tex/` REMAINS the definitive specification and its amendment rule is UNCHANGED.** The "LaTeX is
+definitive / **TypeScript** is the executable spec" rule stated below flips to *Rust* **only when the
+retirement actually LANDS** — not now: until the TS kernel is deleted TypeScript still **is** the executable
+spec in fact, so a Rust-vs-TS disagreement is still a Rust bug.
+**Where to start:** the plan's **§6** (ordering, with reasoning) names the first increment and Phase A's
+entry conditions; **§8's T-20** register holds the owner decisions — all fourteen ORIGINAL rows are DECIDED,
+with the reasoning and the rejected options kept. ⚠ **The register is NOT empty: `#15` is OPEN** — the
+α/β *timing* of dropping the MT19937 RNG, a question `#9`'s own approval created, and it must be put to the
+owner in **Phase A** because its only certifiable window shuts when Phase C starts freezing cells.
+⛔ **Nothing else there is the executor's to settle by proceeding.**
+⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
+still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
+`#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
+§7.4**; read a task only through that table, and take the next increment from §6.
+
+The MCMC kernel is validated and all three test tiers are green — **438 suites / 4964 tests** (the SUM of the three tiers below), measured as three
+separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
+`npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
+NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
+lesson).  Use the explicit tier-1 recipe below.  And passing `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so
+that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
+`ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
+the hour-long `_stat_` suite):
 **(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 of 364 suites, 3204 of 3204
-tests, ZERO SKIPS, ~5 min** — re-measured 2026-11-21.  ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
+tests, ZERO SKIPS, ~5 min** — re-measured 2026-11-21.  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
+documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
+★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
 carried "7 skipped" for weeks with only the 2 skipped SUITES documented and the 7 skipped TESTS never listed.
 Measured, it was **6** in `ledger-dynamodb-store` (needs DynamoDB Local) + **1** in
 `_diag_reattach_forward_breakdown`.  Per Ian (2026-11-21) *"it's preferable to move them to a different tier
@@ -113,7 +140,9 @@ this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wa
 margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **73 suites / 741 tests, ~37 min** (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
+**(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
+seconds) **/ ≈741 tests, ~37 min** (⚠ the 741 is INHERITED-UNVERIFIED — it needs the full 37-min run and is the one tier
+figure nobody has re-measured; the SUM in the headline above carries that caveat with it) (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
 `native-cli-tranche0-guards` (53), the Tranche-0 guard-audit gate, + a net +1 in `native-cli-tuning-flags` where the vacuous
 `max-branch-length` PARITY cell became a refusal cell plus a `--max-seq-length` parity cell; before that, +1 suite / +15 tests on 2026-10-31:
 `native-cli-invariable-zero-generator`, the native-vs-**TS-CLI** per-iteration-trace +I gate; before that, +1 suite / +7 tests:
@@ -4285,6 +4314,22 @@ proposal, ON CONDITION that every such spec lives in the separate quarantined fi
 this appendix at the END of the program too. Does NOT extend to the main body. `refs.bib`
 additions are not spec edits (no proposal needed) but MUST leave the build with zero
 undefined-citation warnings (`cd doc/tex && make`).
+
+**EXCEPTIONAL standing exemption — decoding appendix (granted 2026-11-22).**
+The SAME quarantine deal for `doc/tex/decoding.tex` (Ian: *"decoding.tex can have a standing
+exemption like phylodynamics.tex and substitution.tex"*): advance approval to add spec sections
+WITHOUT a per-change proposal, ON CONDITION that every such spec lives in that separate
+quarantined file (`\input` by main.tex, sibling of the other two) and the main body is NEVER
+touched. He reviews this appendix at the END of the program too. ⚠ **Unlike the two above,
+this grant is scoped to the FILE, not to one build-out** — it was given as "decoding.tex can
+have a standing exemption", with no programme named, so do not re-scope it to the current
+MEA/warm-start/consensus work. Does NOT extend to the main body; the same
+zero-undefined-citation `refs.bib` condition applies.
+
+⇒ **THREE standing exemptions** (phylodynamics, substitution, decoding) + **ONE amendment
+waiver** (`nn-kernel.tex`, Ian 2026-07-02 — the same per-topic quarantine shape, recorded in the
+NN-kernel landmark above) + **per-change written proposal** for `main.tex`, `ledger.tex` and
+`batch-reattach.tex`. All six are `\input` by `main.tex`.
 
 ## Build & Test
 
