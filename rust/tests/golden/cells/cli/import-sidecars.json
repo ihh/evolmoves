@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "id": "cli/import-sidecars",
+  "question": {
+    "argv": [
+      "import",
+      "{{in:xml}}",
+      "-o",
+      "{{outdir}}"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "xml",
+        "file": "inputs/c008e3f691d4704e/m-coalescent-relaxed-clock.xml",
+        "sha256": "c008e3f691d4704e6855894ec05fd718bfb4cdf22eb9606bcc530c78b28f5673"
+      }
+    ],
+    "input_digest": "e2afc5f4565b75ae41494271bac70e991940faab358a7730da7989cf0cd7359f"
+  },
+  "artifacts": [
+    {
+      "layer": "outdir:input.sto",
+      "file": "cells/cli/import-sidecars.input.sto",
+      "value": null,
+      "sha256": "6b5f8511264e4bb77c06f53856913718ddfecc84cd5c5bd8ae9fab6d3248522e",
+      "bytes": 119,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "outdir:dates.tsv",
+      "file": "cells/cli/import-sidecars.dates.tsv",
+      "value": null,
+      "sha256": "1580fce62a2c6dba496c30a94e3898299863794630d91cbfbe1d3678be8338cf",
+      "bytes": 44,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "stderr.txt",
+      "file": "cells/cli/import-sidecars.stderr.txt",
+      "value": null,
+      "sha256": "ff7da0cdba8796d255abc1b9ad9c7576b7b31b3b0879363c6eb27777e9713ce5",
+      "bytes": 686,
+      "certified_by": "native-self"
+    },
+    {
+      "layer": "stdout.txt",
+      "file": "cells/cli/import-sidecars.stdout.txt",
+      "value": null,
+      "sha256": "7455db2cd1f3a377a882e3d0f4240049a97766f54ff52f70f6af53155a317b30",
+      "bytes": 25,
+      "certified_by": "ts-cli"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-11-24",
+    "oracle": "ts-cli",
+    "git_sha": "adb074ffbff98e6ce3f4305466123a06ff1a61d3",
+    "gate_at_mint": "ts/__tests__/native-cli-import-sidecars.test.ts :: import-A \"m-coalescent-relaxed-clock.xml: input.sto + dates.tsv + trait.tsv byte-identical\" (the SIDECAR layers; native == TS byte-for-byte on every sidecar the conversion writes) AND import-A2 \"stdout is token-equal across tiers, and every recorded ts_stderr_needle is in BOTH stderrs\" (the two PROCESS-STREAM layers). ⭐ import-A2 exists because a completeness critic MEASURED that import-A alone could not be this cell's evidence: it runs `import … -q`, which zeroes stderr (1086 B -> 0 B) and never reads stdout, while this cell's argv has no -q and freezes both. import-A2 RENDERS THE CELL'S OWN ARGV, so \"the gate asks the cell's question\" is true by construction.",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: ★ the import-A2 gate RENDERS THIS CELL'S OWN argv (from INDEX.json, not retyped), so the two cannot differ. ⛔ An earlier version of this string said 'this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)' -- the first clause was true and the conclusion was FALSE: the named gate passed an extra `-q`, which zeroes the very stderr layer this cell freezes. The driver's own check is one-directional (it looks only for native-only sinks in the CELL), so nothing caught it; a completeness critic did",
+      "sidecars-byte-identical: MEASURED, native == reference byte-for-byte on BOTH frozen sidecars (input.sto, dates.tsv) at the cell argv",
+      "stdout-token-form-certified: ★ MEASURED, the two legs RENDER INTO DIFFERENT DIRECTORIES so their RAW stdout differs by construction, while the TOKEN forms are EQUAL -- this cell is the end-to-end gate on the normalised-layer certification a completeness critic proved had none",
+      "stderr-needles-measured-in-the-reference: ★ MEASURED, the reference CLI emits the SAME two WARN sentences word for word (the UCLN clock mapping and the --electric-monk advice) plus the same `Wrote 3 file(s) to` summary; they are recorded needle-by-needle in minted.ts_stderr_needles and re-checked against BOTH tiers by import-A2 on every run. ⛔ This cell shipped with certified_by native-self and ZERO needles because the whole needle REQUIREMENT was gated on `is_refusal()` and this is the first non-refusal cell to freeze stderr -- the evidence existed and no mechanism asked for it (a completeness critic found it; the gate is now un-gated in both tiers)",
+      "manifest-DELIBERATELY-unfrozen: manifest.json carries a wall-clock timestamp + the absolute out-dir 2-3 times (3 on THIS fixture: options.input, options.dates, inputs[].inputAbsPath -- re-measured 2026-11-23, and the plan 4.5 row saying \"twice\" is an undercount), so it stays refused until W1-5 makes the generator deterministic at source"
+    ],
+    "non_vacuity_at_mint": "",
+    "ts_stderr_needles": [
+      "WARN: UCRelaxedClock (uncorrelated lognormal) → EvolMoves --time-tree UCLN relaxed clock",
+      "To reproduce BEAST's FIXED-alignment semantics add: --electric-monk.",
+      "Wrote 3 file(s) to "
+    ]
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

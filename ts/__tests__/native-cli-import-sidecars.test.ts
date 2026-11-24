@@ -75,3 +75,89 @@ maybe('import-A: native BEAST sidecars == TS CLI byte-for-byte', () => {
     }
   }, 60000);
 });
+
+/**
+ * import-A2: the GOLDEN CELL's own question, run through BOTH tiers.
+ *
+ * ⛔ WHY THIS EXISTS.  `rust/tests/golden/INDEX.json`'s `cli/import-sidecars` names import-A above as
+ * its `gate_at_mint`, and the golden harness's rule is that a freeze must be a TRANSCRIPTION of
+ * existing green differential evidence.  A completeness critic measured that import-A could not be
+ * that evidence for two of the cell's four layers: it runs `import … -q`, which ZEROES stderr (1086 B
+ * -> 0 B, measured) and it never reads stdout at all — while the cell's argv carries no `-q` and
+ * freezes BOTH streams.  So `stdout.txt` (the layer the cell advertises as the end-to-end gate on
+ * token-form certification) and `stderr.txt` rested on the mint's own run.
+ *
+ * ★ The argv is RENDERED FROM THE CELL rather than retyped, so "the gate asks the cell's question" is
+ * true BY CONSTRUCTION instead of being a claim in a `cross_checks` string — which is how it came to
+ * be false.  The needles likewise come from the cell's own `minted.ts_stderr_needles`, so this suite
+ * re-verifies the recorded cross-tier evidence on every run; before it, nothing re-checked those
+ * needles after the mint.
+ */
+const GOLDEN_ROOT = path.join(REPO, 'rust', 'tests', 'golden');
+const GOLDEN_CELL_ID = 'cli/import-sidecars';
+const goldenAvailable = fs.existsSync(NATIVE) && fs.existsSync(path.join(GOLDEN_ROOT, 'INDEX.json'));
+
+(goldenAvailable ? describe : describe.skip)('import-A2: the golden cell cli/import-sidecars, both tiers', () => {
+  const idx = JSON.parse(fs.readFileSync(path.join(GOLDEN_ROOT, 'INDEX.json'), 'utf-8'));
+  const spec = (idx.cells as Array<Record<string, unknown>>).find(c => c.id === GOLDEN_CELL_ID);
+  const cellPath = spec ? path.join(GOLDEN_ROOT, String(spec.file)) : '';
+  const cell = spec ? JSON.parse(fs.readFileSync(cellPath, 'utf-8')) : undefined;
+
+  test('the cell exists, freezes both process streams, and passes NO -q', () => {
+    expect(spec).toBeDefined();
+    const argv = spec!.argv as string[];
+    // The premise import-A violates, asserted rather than assumed: a quiet run has no stderr to freeze.
+    expect(argv).not.toContain('-q');
+    expect(argv).not.toContain('--quiet');
+    expect(spec!.layers as string[]).toEqual(expect.arrayContaining(['stdout.txt', 'stderr.txt']));
+  });
+
+  test("stdout is token-equal across tiers, and every recorded ts_stderr_needle is in BOTH stderrs", () => {
+    const argv = spec!.argv as string[];
+    const inputs = (spec!.inputs ?? []) as Array<{ token: string; file: string }>;
+    const nd = tmpdir('golden-n'); const td = tmpdir('golden-t');
+    // Render the cell's argv for one tier: {{in:…}} -> the content-addressed input, {{outdir}} -> a dir.
+    const render = (dir: string) => argv.map(t => {
+      if (t === '{{outdir}}') return path.join(dir, 'outdir');
+      const m = /^\{\{in:(.+)\}\}$/.exec(t);
+      if (m) {
+        const ir = inputs.find(i => i.token === m[1]);
+        expect(ir).toBeDefined();
+        return path.join(GOLDEN_ROOT, ir!.file);
+      }
+      return t;
+    });
+    try {
+      const nArgv = render(nd);
+      const tArgv = render(td);
+      // ⚠ The TS CLI's `import` takes the xml + flags WITHOUT the leading subcommand word (runTS adds
+      // it), so drop argv[0] for that leg only.  Everything else is the cell's argv verbatim.
+      expect(nArgv[0]).toBe('import');
+      const n = runNative(nArgv);
+      const t = runTS(tArgv.slice(1));
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+
+      // (a) stdout: `import` prints ONLY the manifest path, so the two legs differ by their out-dir BY
+      //     CONSTRUCTION and are equal exactly in TOKEN form — the certification shape the cell uses.
+      const tok = (text: string, dir: string) => text.split(path.join(dir, 'outdir')).join('{{outdir}}');
+      expect(n.stdout.trim().length).toBeGreaterThan(0);
+      expect(n.stdout).not.toBe(t.stdout);                               // raw differs: non-vacuity
+      expect(tok(n.stdout, nd)).toBe(tok(t.stdout, td));                 // token form agrees
+      expect(tok(n.stdout, nd)).toContain('{{outdir}}/manifest.json');
+
+      // (b) stderr: NATIVE-ONLY as a layer (the two tiers word the file list differently — native
+      //     absolute, TS `path.relative`), so the cross-tier evidence is the needle set the cell
+      //     records.  Read from the cell, not retyped here.
+      const needles = (cell.minted?.ts_stderr_needles ?? []) as string[];
+      expect(needles.length).toBeGreaterThan(0);
+      for (const needle of needles) {
+        expect(n.stderr).toContain(needle);
+        expect(t.stderr).toContain(needle);
+      }
+    } finally {
+      fs.rmSync(nd, { recursive: true, force: true });
+      fs.rmSync(td, { recursive: true, force: true });
+    }
+  }, 180000);
+});

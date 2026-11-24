@@ -317,6 +317,22 @@ fn golden_fails_as_engine_changed_when_the_execution_mode_changes() {
     for spec in idx.cells.iter().filter(|c| c.family == "mcmc" && !c.is_refusal()) {
         let cell = load_cell(&root, spec).unwrap_or_else(|v| panic!("{v}"));
         let w = work(&format!("fast-{}", spec.id.replace('/', "-")));
+        // ⛔ This control byte-compares RAW Throughput bytes against the FROZEN ones, and a layer that
+        // declares `normalize: ["paths"]` is frozen in TOKEN form — so such a cell would read as
+        // ExecMode-SENSITIVE for a reason that has nothing to do with the execution mode.  No `mcmc`
+        // chain cell declares normalisation today; pinning that premise is how this control stays
+        // honest if one ever does (the sibling `golden_cli.rs` control, where a normalised cell DOES
+        // exist, applies the map instead — the two answers differ because the two scopes differ).
+        for a in &cell.artifacts {
+            assert!(
+                !spec.normalizes_paths(&a.layer),
+                "{}: layer {} declares path normalisation, so its frozen bytes are in TOKEN form and \
+                 this control would report a false ExecMode sensitivity.  Apply the renderer's map \
+                 (as golden_cli.rs does) before extending the control to such a cell.",
+                spec.id,
+                a.layer
+            );
+        }
         let fast = run_without_reproducible(&root, spec, &w);
         let _ = std::fs::remove_dir_all(&w);
 
@@ -366,27 +382,20 @@ fn golden_fails_as_engine_changed_when_the_execution_mode_changes() {
 /// Run a cell WITHOUT `--reproducible` (so Throughput engages) and return `(digest, out.sto)`.
 /// Deliberately bypasses `golden::run_cell`, which always prepends `--reproducible`.
 fn run_without_reproducible(root: &Path, spec: &CellSpec, w: &Path) -> (String, String) {
-    let out_p = w.join("out.sto");
-    let argv: Vec<String> = spec
-        .argv
-        .iter()
-        .map(|t| match t.as_str() {
-            "{{out}}" => out_p.to_string_lossy().to_string(),
-            "{{trace}}" => w.join("trace.tsv").to_string_lossy().to_string(),
-            "{{hash}}" => w.join("h").to_string_lossy().to_string(),
-            "{{stats}}" => w.join("s").to_string_lossy().to_string(),
-            t if t.starts_with("{{in:") => {
-                let name = &t[5..t.len() - 2];
-                let ir = spec.inputs.iter().find(|i| i.token == name).expect("input token");
-                root.join(&ir.file).to_string_lossy().to_string()
-            }
-            t => t.to_string(),
-        })
-        .collect();
+    // ⚠ THROUGH the shared renderer, not a hand-written replica.  An earlier version of this function
+    // had its own `match` over the sink tokens — a THIRD copy of the render map, which an adversarial
+    // review found while checking `render_argv_with_paths`'s "two consumers" claim.  A replica here
+    // would have silently rendered `{{hash}}`/`{{stats}}` to DIFFERENT filenames than production
+    // (`h`/`s` rather than `trajectory.hash`/`move-stats.tsv`), which is exactly what it did.
+    let (argv, _paths) = golden::render_argv_with_paths(spec, root, w).expect("render the cell's argv");
+    let out_p = golden::render_sink_token("{{out}}", w).expect("the mcmc family always has an {{out}}");
     let st = std::process::Command::new(BIN).args(&argv).output().expect("spawn");
     assert!(st.status.success(), "fast run failed: {}", String::from_utf8_lossy(&st.stderr));
     (
-        std::fs::read_to_string(w.join("h")).unwrap_or_default(),
+        std::fs::read_to_string(
+            golden::render_sink_token("{{hash}}", w).expect("the mcmc family always has a {{hash}}"),
+        )
+        .unwrap_or_default(),
         std::fs::read_to_string(&out_p).unwrap_or_default(),
     )
 }

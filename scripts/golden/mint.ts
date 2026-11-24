@@ -114,6 +114,8 @@ const GATES: Record<string, string> = {
     'ts/__tests__/native-cli-combination-matrix.test.ts :: "--sample-tkfdp \u00d7 --gamma: mutually-exclusive message, no panic, TS-identical" (the MIX_CONFLICT row, which asserts the native exit 1 + the message + the absence of a panic AND the same message in the TS stderr)',
   'mcmc/narrow-replica-raser-persite':
     'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "--replica \u00d7 --sample-raser-persite: refused BY NAME (state not carried across a block boundary)"',
+  'cli/import-sidecars':
+    'ts/__tests__/native-cli-import-sidecars.test.ts :: import-A "m-coalescent-relaxed-clock.xml: input.sto + dates.tsv + trait.tsv byte-identical" (the SIDECAR layers; native == TS byte-for-byte on every sidecar the conversion writes) AND import-A2 "stdout is token-equal across tiers, and every recorded ts_stderr_needle is in BOTH stderrs" (the two PROCESS-STREAM layers). \u2b50 import-A2 exists because a completeness critic MEASURED that import-A alone could not be this cell\'s evidence: it runs `import \u2026 -q`, which zeroes stderr (1086 B -> 0 B) and never reads stdout, while this cell\'s argv has no -q and freezes both. import-A2 RENDERS THE CELL\'S OWN ARGV, so "the gate asks the cell\'s question" is true by construction.',
   'mcmc/narrow-profile-mixture-no-owner':
     'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "-m <profile-mixture> plain (no owner flag) \u2014 was a silent mis-score, exit 0: named refusal" (the mixCases row with args [], which asserts the native exit 1 + MIX_MSG + Deferred-by-name + the absence of a panic)',
 };
@@ -163,6 +165,14 @@ const CROSS_CHECKS: Record<string, string[]> = {
     "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
     'reference-refuses-identically: MEASURED, the reference CLI also exits 1 for this argv and its own stderr carries the same sentence (recorded needle-by-needle in minted.ts_stderr_needles, never as a byte certification)',
   ],
+  'cli/import-sidecars': [
+    'ts-only',
+    "gate-argv-identical: \u2605 the import-A2 gate RENDERS THIS CELL'S OWN argv (from INDEX.json, not retyped), so the two cannot differ. \u26d4 An earlier version of this string said 'this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)' -- the first clause was true and the conclusion was FALSE: the named gate passed an extra `-q`, which zeroes the very stderr layer this cell freezes. The driver's own check is one-directional (it looks only for native-only sinks in the CELL), so nothing caught it; a completeness critic did",
+    'sidecars-byte-identical: MEASURED, native == reference byte-for-byte on BOTH frozen sidecars (input.sto, dates.tsv) at the cell argv',
+    'stdout-token-form-certified: ★ MEASURED, the two legs RENDER INTO DIFFERENT DIRECTORIES so their RAW stdout differs by construction, while the TOKEN forms are EQUAL -- this cell is the end-to-end gate on the normalised-layer certification a completeness critic proved had none',
+    'stderr-needles-measured-in-the-reference: \u2605 MEASURED, the reference CLI emits the SAME two WARN sentences word for word (the UCLN clock mapping and the --electric-monk advice) plus the same `Wrote 3 file(s) to` summary; they are recorded needle-by-needle in minted.ts_stderr_needles and re-checked against BOTH tiers by import-A2 on every run. \u26d4 This cell shipped with certified_by native-self and ZERO needles because the whole needle REQUIREMENT was gated on `is_refusal()` and this is the first non-refusal cell to freeze stderr -- the evidence existed and no mechanism asked for it (a completeness critic found it; the gate is now un-gated in both tiers)',
+    'manifest-DELIBERATELY-unfrozen: manifest.json carries a wall-clock timestamp + the absolute out-dir 2-3 times (3 on THIS fixture: options.input, options.dates, inputs[].inputAbsPath -- re-measured 2026-11-23, and the plan 4.5 row saying "twice" is an undercount), so it stays refused until W1-5 makes the generator deterministic at source',
+  ],
   'mcmc/narrow-profile-mixture-no-owner': [
     'ts-only',
     "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
@@ -191,6 +201,7 @@ const TS_UNSUPPORTED_FLAGS: Record<string, string[]> = {
   'mcmc/refuse-tkfdp-gamma': [],
   'mcmc/narrow-replica-raser-persite': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
+  'cli/import-sidecars': [],
 };
 
 /** REFUSAL cells where the REFERENCE REFUSES TOO: needles that must be present in the reference's own
@@ -204,6 +215,16 @@ const TS_UNSUPPORTED_FLAGS: Record<string, string[]> = {
  *  a needle measured against its own stderr says exactly that, claiming nothing more. */
 const TS_STDERR_NEEDLES: Record<string, string[]> = {
   'mcmc/refuse-tkfdp-gamma': ['mutually exclusive (distinct substitution sub-models); choose one.'],
+  // ★ NOT a refusal cell.  `cli/import-sidecars` freezes `stderr.txt` because `import`'s WARNs are the
+  // only place the `--electric-monk` advice appears; `stderr.txt` is NATIVE-ONLY, so these needles are
+  // its ONLY cross-tier evidence.  All three MEASURED present in the reference's own stderr for the
+  // cell's argv (native 1116 B, reference 1148 B -- the file list differs, native absolute vs TS
+  // `path.relative`, which is why the layer is native-only rather than byte-certified).
+  'cli/import-sidecars': [
+    'WARN: UCRelaxedClock (uncorrelated lognormal) \u2192 EvolMoves --time-tree UCLN relaxed clock',
+    "To reproduce BEAST's FIXED-alignment semantics add: --electric-monk.",
+    'Wrote 3 file(s) to ',
+  ],
 };
 
 /** REFUSAL cells the REFERENCE DOES NOT SHARE — a DECLARED NARROWING.  ⚠ Each entry is a MEASURED fact
@@ -253,6 +274,7 @@ const GATE_STRIP_FLAGS: Record<string, string[]> = {
   'mcmc/refuse-tkfdp-gamma': [],
   'mcmc/narrow-replica-raser-persite': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
+  'cli/import-sidecars': [],
 };
 
 /** Mirrors `cli::golden::CellSpec::normalizes_paths`. */
@@ -272,6 +294,8 @@ function sinkPath(tok: string, work: string): string | undefined {
   if (tok === '{{hash}}') return path.join(work, 'trajectory.hash');
   if (tok === '{{stats}}') return path.join(work, 'move-stats.tsv');
   if (tok === '{{outprefix}}') return path.join(work, 'prefix');
+  // W1-4: a DIRECTORY sink (`import -o <dir>`).  Mirrors `cli::golden::render_sink_token`.
+  if (tok === '{{outdir}}') return path.join(work, 'outdir');
   if (tok.startsWith('{{file:') && tok.endsWith('}}')) {
     return path.join(work, `file-${tok.slice(7, -2)}`);
   }
@@ -290,6 +314,7 @@ function layerSource(layer: string, work: string): string | 'stdout' | 'stderr' 
   if (layer === 'move-stats.tsv') return path.join(work, 'move-stats.tsv');
   if (layer.startsWith('outprefix:')) return path.join(work, 'prefix') + layer.slice('outprefix:'.length);
   if (layer.startsWith('file:')) return path.join(work, `file-${layer.slice('file:'.length)}`);
+  if (layer.startsWith('outdir:')) return path.join(work, 'outdir', layer.slice('outdir:'.length));
   return die(`unknown layer tag ${JSON.stringify(layer)}`);
 }
 
@@ -439,14 +464,30 @@ for (const id of wanted) {
   const isRefusal = expectExit !== 0;
   const needles = TS_STDERR_NEEDLES[id] ?? [];
   const narrowing = DECLARED_NARROWINGS[id];
-  if (isRefusal && !narrowing && needles.length === 0) {
-    die(`cell ${id} is a refusal cell but declares neither TS_STDERR_NEEDLES (the reference refuses too) nor DECLARED_NARROWINGS (it does not).  One of the two is a MEASURED fact about the reference and the Rust writer re-checks it; neither can be omitted.`);
+  const freezesStderr = spec.layers.includes('stderr.txt');
+  // ★ The needle requirement is keyed on FREEZING STDERR, not on being a refusal.  `stderr.txt` is in
+  // NATIVE_ONLY_LAYERS — never byte-certified, because the two tiers word their diagnostics
+  // differently — so a needle set is the only cross-tier evidence it can ever have, and that is as true
+  // of a parity cell as of a refusal.  ⛔ It was gated on `isRefusal` until a completeness critic found
+  // the first non-refusal cell to freeze stderr shipping with NO evidence at all, while the reference
+  // emitted the same sentences word for word.  A DECLARED NARROWING is the one exemption (the reference
+  // does not refuse, so there is no shared refusal message to point at).
+  if (freezesStderr && !narrowing && needles.length === 0) {
+    die(
+      `cell ${id} freezes a stderr.txt layer but declares no TS_STDERR_NEEDLES.  That layer is NATIVE-ONLY, so needles MEASURED in the reference's own stderr are its ONLY cross-tier evidence — a frozen stderr with none asserts nothing about the reference at all.  ` +
+        (isRefusal
+          ? 'For a REFUSAL cell the alternative is DECLARED_NARROWINGS (the reference does not refuse here); one of the two is mandatory and the Rust writer re-checks whichever you declare.'
+          : 'A parity cell has no narrowing escape: measure what the reference prints for this argv and declare each shared sentence.'),
+    );
+  }
+  if (needles.length && !freezesStderr) {
+    die(`cell ${id} declares TS_STDERR_NEEDLES but freezes no stderr.txt layer (frozen: ${spec.layers.join(', ')}); there is nothing for them to corroborate.`);
   }
   if (narrowing && needles.length) {
     die(`cell ${id} declares BOTH a narrowing (the reference does NOT refuse) and reference refusal needles.  A run that succeeds has no refusal message.`);
   }
-  if (!isRefusal && (narrowing || needles.length)) {
-    die(`cell ${id} declares refusal provenance but expect_exit is ${spec.expect_exit ?? 'absent'}; both fields are statements about a REFUSAL.`);
+  if (!isRefusal && narrowing) {
+    die(`cell ${id} declares a DECLARED_NARROWING but expect_exit is ${spec.expect_exit ?? 'absent'}; a narrowing is a statement about a REFUSAL the reference does not share.`);
   }
 
   let tsStderrEvidence: string | undefined;
@@ -471,9 +512,35 @@ for (const id of wanted) {
     if (!natErr.trim()) {
       die(`cell ${id}: the native tier exited ${rn.status} with EMPTY stderr — a refusal with no message is the "unfaithful-permissive" shape, not a named deferral`);
     }
+  } else if (spec.layers.includes('stderr.txt')) {
+    // ★ The cell FREEZES stderr, so stderr is part of the ANSWER, not noise.  `import` is the live
+    // case: it writes WARN lines about converted semantics (e.g. "add --electric-monk to reproduce
+    // BEAST's FIXED-alignment semantics") and a summary of the files it wrote — information worth
+    // pinning, and precisely the kind that regresses silently.
+    //
+    // ⛔ Declared per cell rather than allowed per cell: an allowance TABLE would be a hand-maintained
+    // list (T-6), whereas "the cell freezes it" is a fact already in the index, so the two cannot drift.
+    // The cell's own `require.content` needles are what assert the stderr says the right thing.
+    if (!natErr.trim()) {
+      die(`cell ${id}: freezes a stderr.txt layer but the native run wrote NOTHING to stderr — the layer would be empty and assert nothing`);
+    }
+    // ⛔ NO `panicked at` needle here, and that asymmetry with the refusal branch is PRINCIPLED rather
+    // than dropped — an adversarial review raised the omission and a verifier REFUTED it by
+    // reproduction, which is worth recording so the next reader does not re-add a guard that cannot
+    // fire.  For a cell with no `expect_exit` the guard of record is the EXIT-CODE equality above
+    // (`rn.status !== expectExit`, which runs BEFORE every stderr branch and dumps the stderr it saw):
+    // this crate is built `panic = "unwind"`, so a panic exits 101, and 101 !== 0 dies there.  The
+    // explicit needle exists on the REFUSAL branch precisely because a refusal DECLARES a non-zero
+    // exit, so exit-code equality can no longer separate a declared exit 1 from a crash at 101.
   } else {
     const noise = natErr.split('\n').filter((l) => l.trim() && !l.startsWith('note: '));
-    if (noise.length) die(`cell ${id}: native wrote unexpected stderr:\n  ${noise.join('\n  ')}`);
+    if (noise.length) {
+      die(
+        `cell ${id}: native wrote unexpected stderr:\n  ${noise.join('\n  ')}\n` +
+          `  ⇒ If that output is part of this subcommand's ANSWER (import's conversion WARNs are), add ` +
+          `"stderr.txt" to the cell's layers — then it is frozen and asserted rather than ignored.`,
+      );
+    }
   }
 
   const tsRender = renderWithPaths(spec, tsDir, tsStrip);
@@ -493,23 +560,25 @@ for (const id of wanted) {
     if (!narrowing && !refRefuses) {
       die(`cell ${id}: TS_STDERR_NEEDLES implies the reference refuses, but it exited 0.  This is a DECLARED NARROWING — record it in DECLARED_NARROWINGS with what the reference does and what the difference costs.`);
     }
+    process.stdout.write(
+      `  reference: exit ${rt.status}; ${narrowing ? 'DOES NOT REFUSE ⇒ DECLARED NARROWING' : `${needles.length} needle(s) to check in its own stderr (recorded, NOT byte-certified)`}\n`,
+    );
+  }
+  // ★ OUTSIDE the refusal block, deliberately: a PARITY cell freezing stderr needs exactly the same
+  // evidence, and keeping this inside `if (isRefusal)` is what let one ship with none.
+  if (needles.length) {
     for (const n of needles) {
       if (!tsErrText.includes(n)) {
-        die(`cell ${id}: the reference's stderr does NOT contain the declared needle ${JSON.stringify(n)} — so there is no evidence the two tiers refused for the same reason.\nreference stderr:\n${tsErrText}`);
+        die(`cell ${id}: the reference's stderr does NOT contain the declared needle ${JSON.stringify(n)} — so there is no evidence the two tiers said the same thing.\nreference stderr:\n${tsErrText}`);
       }
     }
-    process.stdout.write(
-      `  reference: exit ${rt.status}; ${narrowing ? 'DOES NOT REFUSE ⇒ DECLARED NARROWING' : `${needles.length} needle(s) present in its own stderr (recorded, NOT byte-certified)`}\n`,
-    );
-    if (needles.length) {
-      // ★ Hand the reference's OWN stderr to the Rust writer so it can re-check every needle itself.
-      // This script already asserted them above; that is not enough — "the certification is a CHECKED
-      // FACT inside the writer, not a claim this script can assert into existence by passing a flag" is
-      // the harness's stated premise, and `ts_stderr_needles` was the one statement that had no re-check.
-      const p = path.join(work, 'ts-stderr-evidence');
-      fs.writeFileSync(p, rt.stderr ?? Buffer.alloc(0));
-      tsStderrEvidence = p;
-    }
+    // ★ Hand the reference's OWN stderr to the Rust writer so it can re-check every needle itself.
+    // This script already asserted them above; that is not enough — "the certification is a CHECKED
+    // FACT inside the writer, not a claim this script can assert into existence by passing a flag" is
+    // the harness's stated premise, and `ts_stderr_needles` was the one statement that had no re-check.
+    const ev = path.join(work, 'ts-stderr-evidence');
+    fs.writeFileSync(ev, rt.stderr ?? Buffer.alloc(0));
+    tsStderrEvidence = ev;
   }
 
   const readLayer = (layer: string, dir: string, stdout: Buffer, stderr: Buffer, status: number | null): Buffer => {

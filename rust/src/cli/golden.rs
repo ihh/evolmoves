@@ -108,10 +108,14 @@ pub struct CellSpec {
     /// Cell file, relative to the golden ROOT (the directory holding `INDEX.json`).
     pub file: String,
     /// The subcommand argv in TOKEN form.  Path-bearing arguments use tokens so the digest is
-    /// location-independent and the same cell verifies from any checkout:
-    /// `{{in:<name>}}` → an input copied under `inputs/`, `{{out}}` / `{{trace}}` / `{{hash}}` /
-    /// `{{stats}}` / `{{outprefix}}` / `{{file:<tag>}}` → per-run temporary paths (see
-    /// [`render_sink_token`]).  `--reproducible` is supplied by the harness, not here.
+    /// location-independent and the same cell verifies from any checkout: `{{in:<name>}}` → an input
+    /// copied under `inputs/`; a SINK token → a per-run temporary path.
+    ///
+    /// ⛔ The sink vocabulary is **NOT enumerated here** — it is [`SINK_TOKENS`] /
+    /// [`SINK_TOKEN_PREFIXES`], and [`render_sink_token`] refuses anything absent from them.  An
+    /// earlier version of this doc listed the tokens, W1-4 added a seventh, and the list went stale
+    /// the same day (a completeness critic caught it, together with its twin in the empty-layer
+    /// refusal message).  `--reproducible` is supplied by the harness, not here.
     #[serde(default)]
     pub argv: Vec<String>,
     /// Input files this cell is minted against, copied into the golden tree (never referenced across
@@ -129,7 +133,9 @@ pub struct CellSpec {
     /// * `"exit-code"` — the process's exit status, as decimal text (`"signal"` when it was killed);
     /// * `"outprefix:<suffix>"` — the file at `<the {{outprefix}} path><suffix>`, e.g.
     ///   `outprefix:.clades.tsv`;
-    /// * `"file:<tag>"` — the file at the `{{file:<tag>}}` path, e.g. `file:emit-model.json`.
+    /// * `"file:<tag>"` — the file at the `{{file:<tag>}}` path, e.g. `file:emit-model.json`;
+    /// * `"outdir:<name>"` — the file called `<name>` INSIDE the `{{outdir}}` directory, e.g.
+    ///   `outdir:input.sto` (W1-4: `import -o` is a directory, not a file and not a prefix).
     ///
     /// ★ The `outprefix:` / `file:` forms tie the layer name to the ARGV TOKEN that produced the path,
     /// so there is no second list to keep in step with `argv` — a missing token is reported by name
@@ -1364,7 +1370,67 @@ pub fn load_cell(root: &Path, spec: &CellSpec) -> Result<GoldenCell, Verdict> {
                 .into(),
         ));
     }
+    // ── The stderr EVIDENCE rule, ★ deliberately NOT gated on `is_refusal()`.  `stderr.txt` is
+    //    NATIVE-ONLY, so a needle set is the only cross-tier evidence it can have — true of EVERY cell
+    //    that freezes it.  A DECLARED NARROWING is the one exemption (the reference does not refuse, so
+    //    there is no shared message to point at), and a `rust-regen` cell has already decayed past
+    //    reference provenance.
+    if spec.layers.iter().any(|l| l == "stderr.txt")
+        && cell.minted.declared_narrowing.is_none()
+        && cell.minted.oracle == "ts-cli"
+        && cell.minted.ts_stderr_needles.is_empty()
+    {
+        return Err(bad(
+            "this cell freezes a `stderr.txt` layer but records no minted.ts_stderr_needles.  That \
+             layer is NATIVE-ONLY — never byte-certified against the reference — so without needles \
+             MEASURED in the reference's own stderr it carries no cross-tier evidence whatsoever.  \
+             Re-mint with `--ts-stderr-needle <text>` for each sentence both tiers emit"
+                .into(),
+        ));
+    }
     Ok(cell)
+}
+
+/// Re-read the REFERENCE's own stderr and check every declared needle against it.
+///
+/// ★ Extracted because the rule has TWO callers, and the second one was missing: a needle is the ONLY
+/// cross-tier evidence `stderr.txt` can have (the layer is in [`NATIVE_ONLY_LAYERS`], never
+/// byte-certified), and that is true of EVERY cell freezing it — not only of a refusal.  The
+/// requirement sat behind `spec.is_refusal()` until a completeness critic found the first NON-refusal
+/// cell to freeze stderr (`cli/import-sidecars`) shipping with `certified_by: "native-self"` and ZERO
+/// needles, while the reference's own stderr carried the same WARNs word for word: the evidence
+/// existed and no mechanism asked for it.
+///
+/// ⛔ The needles are a CHECKED FACT inside the writer, never a claim the driver can assert into
+/// existence by passing a flag — the premise every other layer gets from the byte-equality gate.
+fn recheck_ts_stderr_needles(
+    spec: &CellSpec,
+    needles: &[String],
+    ts_layers: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let Some(ref_err) = ts_layers.get(TS_STDERR_EVIDENCE) else {
+        return Err(format!(
+            "mint refused for {}: {} reference needle(s) were declared, but the reference's own stderr \
+             was not supplied, so the writer cannot CHECK any of them.  Pass `--ts-layer \
+             {TS_STDERR_EVIDENCE}=<file>` (the driver's `--ts-stderr`).  An unchecked needle is exactly \
+             the kind of claim this tier refuses to take from its driver.",
+            spec.id,
+            needles.len()
+        ));
+    };
+    let ref_text = String::from_utf8_lossy(ref_err);
+    for n in needles {
+        if !ref_text.contains(n.as_str()) {
+            return Err(format!(
+                "mint refused for {}: the declared reference needle {n:?} is NOT present in the \
+                 reference's own stderr ({} bytes supplied).  There would then be no evidence that the \
+                 two tiers said the same thing — only that both returned the same integer.",
+                spec.id,
+                ref_err.len()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// INDEX ↔ filesystem set equality.  Mirrors the two dump drift-guards: the only defence against
@@ -1543,11 +1609,44 @@ impl RunOutput {
     }
 }
 
+/// Every EXACT-MATCH sink token the harness renders, as DATA.
+///
+/// ⛔ **This exists because two PROSE enumerations of the same vocabulary drifted the moment W1-4 added
+/// a seventh token** — the `CellSpec::argv` doc (what a cell author reads to learn which tokens exist)
+/// and the empty-layer refusal message (what they are told when a sink is missing) both still listed
+/// six, and a completeness critic found both.  *"Unchanged"* is precisely how a hand-maintained list
+/// goes stale ([[hand-maintained-list-drift-class]], T-6), so neither is a list any more: the message
+/// is BUILT from this constant and the doc POINTS at it.
+///
+/// It is also load-bearing rather than documentation: [`render_sink_token`] refuses anything not
+/// declared here, so an arm added without a declaration renders `None` and the author is told by name
+/// which token their cell's layer is missing.
+pub const SINK_TOKENS: &[&str] =
+    &["{{out}}", "{{trace}}", "{{hash}}", "{{stats}}", "{{outprefix}}", "{{outdir}}"];
+
+/// The PREFIX-form sink families.  They carry a payload (`{{file:emit-model}}`), so they cannot be
+/// literals in [`SINK_TOKENS`] — but they are part of the same vocabulary and the same two readers.
+pub const SINK_TOKEN_PREFIXES: &[&str] = &["{{file:"];
+
+/// A human-readable enumeration of the vocabulary, DERIVED.  Used in the refusal a cell gets when it
+/// declares a layer whose sink token it forgot to pass.
+pub fn sink_token_list() -> String {
+    let mut v: Vec<String> = SINK_TOKENS.iter().map(|t| format!("`{t}`")).collect();
+    v.extend(SINK_TOKEN_PREFIXES.iter().map(|p| format!("`{p}<tag>}}}}`")));
+    v.join(" / ")
+}
+
 /// The per-run path a sink TOKEN renders to, or `None` when the token is not a sink.
 ///
 /// Single-sourced so the renderer (here), the collector ([`collect_layer`]) and the TS minting driver
 /// cannot disagree about where a sink lands.
 pub fn render_sink_token(tok: &str, work: &Path) -> Option<PathBuf> {
+    // ⛔ The DECLARED vocabulary gates the dispatch, so the constant cannot become documentation that
+    // lags the code: an arm reachable only through a token nobody declared is inert, and the author
+    // meets `sink_token_list()` in the refusal instead of a silently empty layer.
+    if !SINK_TOKENS.contains(&tok) && !SINK_TOKEN_PREFIXES.iter().any(|p| tok.starts_with(p)) {
+        return None;
+    }
     match tok {
         "{{out}}" => Some(work.join("out.sto")),
         "{{trace}}" => Some(work.join("trace.tsv")),
@@ -1555,6 +1654,12 @@ pub fn render_sink_token(tok: &str, work: &Path) -> Option<PathBuf> {
         "{{stats}}" => Some(work.join("move-stats.tsv")),
         // A PREFIX, not a file: three subcommands take `-o <prefix>` and write `<prefix>.<ext>`.
         "{{outprefix}}" => Some(work.join("prefix")),
+        // ★ W1-4: a DIRECTORY, not a file and not a prefix.  `import -o <dir>` creates the directory and
+        // writes up to four files INTO it (`input.sto`, `dates.tsv`, `trait.tsv`, `manifest.json`), so
+        // neither `{{out}}` (one file) nor `{{outprefix}}` (a stem siblings extend) can express it.
+        // ⚠ Rendered as a path that does NOT exist yet: `import` calls `create_dir_all` itself, and
+        // pre-creating it would hide a subcommand that stopped doing so.
+        "{{outdir}}" => Some(work.join("outdir")),
         t if t.starts_with("{{file:") && t.ends_with("}}") => {
             Some(work.join(format!("file-{}", &t[7..t.len() - 2])))
         }
@@ -1606,6 +1711,13 @@ fn collect_layer(
             if let Some(tag) = layer.strip_prefix("file:") {
                 return Ok(rd(needs(&format!("{{{{file:{tag}}}}}"))?));
             }
+            // ★ W1-4: one named file INSIDE the `{{outdir}}` directory.  Like `outprefix:` and `file:`,
+            // the layer name derives its path from the ARGV TOKEN that produced it, so a cell cannot
+            // declare a layer whose sink it forgot to pass without being told which token is missing —
+            // and there is no second list to keep in step with `argv`.
+            if let Some(name) = layer.strip_prefix("outdir:") {
+                return Ok(rd(needs("{{outdir}}")?.join(name)));
+            }
             Err(format!("cell {}: unknown layer tag {layer:?}", spec.id))
         }
     }
@@ -1624,33 +1736,43 @@ pub fn layer_file_name(stem: &str, layer: &str) -> String {
     if let Some(tag) = layer.strip_prefix("file:") {
         return format!("{stem}.{tag}");
     }
+    if let Some(name) = layer.strip_prefix("outdir:") {
+        // `outdir:input.sto` → `<stem>.input.sto`.
+        return format!("{stem}.{name}");
+    }
     let ext = layer.rsplit('.').next().unwrap_or("txt");
     let base = layer.trim_end_matches(&format!(".{ext}"));
     format!("{stem}.{base}.{ext}")
 }
 
-/// Run one cell by SPAWNING the binary (the frozen artifact is the CLI's output, so the CLI is what
-/// must be exercised — not an in-process engine call that would bypass every layer of glue).
+/// Render a cell's token argv AND the `(rendered, token)` map in ONE pass — the only place either is
+/// derived.
 ///
-/// `--reproducible` is prepended unconditionally: the Audit tier is the only one whose floats are a
-/// cross-tier fact.
-pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result<RunOutput, String> {
-    let mut inputs: Vec<InputDigest> = Vec::new();
-    for ir in &spec.inputs {
-        let p = root.join(&ir.file);
-        let bytes = std::fs::read(&p).map_err(|e| format!("read input {}: {e}", p.display()))?;
-        inputs.push(InputDigest {
-            token: ir.token.clone(),
-            file: ir.file.clone(),
-            sha256: sha256_hex(&bytes),
-        });
-    }
-
-    let mut argv: Vec<String> = Vec::with_capacity(spec.argv.len() + 1);
-    argv.push("--reproducible".to_string());
-    // ★ The render map is recorded HERE, where both halves of each pair exist (W1-3).  Only
-    // PATH-BEARING tokens are recorded: `spec.argv` also holds `"42"` and `"mcmc"`, and substituting
-    // those would rewrite every unrelated digit in a text layer.
+/// ★ Extracted because a SECOND consumer appeared and the alternative was a replica.  `golden_cli.rs`'s
+/// ExecMode-premise test deliberately bypasses [`run_cell`] (it must NOT pass `--reproducible`), yet it
+/// compares against FROZEN bytes which are normalised for a normalised layer — so without the same map
+/// it would report every such cell as ExecMode-SENSITIVE, a false positive produced by normalisation
+/// rather than by the execution mode.  A replica would have drifted, as the residual-root replica
+/// already did once.
+///
+/// ⚠ **THREE consumers, not two** — an earlier version of this comment claimed two and an adversarial
+/// review found the third: `golden_mcmc.rs::run_without_reproducible` had its own hand-written render
+/// loop for the same reason (no `--reproducible`).  It now calls this function too.  ⛔ The remaining
+/// replica is DELIBERATE and cross-tier: `scripts/golden/mint.ts`'s `renderWithPaths`, which cannot
+/// share Rust code and whose drift cannot bless anything (the Rust writer re-checks the bytes and
+/// refuses by name).
+///
+/// ⚠ The returned argv does NOT include the leading `--reproducible`: that is [`run_cell`]'s to add,
+/// and it is the source of the off-by-one that makes zipping `spec.argv` against
+/// [`RunOutput::argv_rendered`] wrong.
+pub fn render_argv_with_paths(
+    spec: &CellSpec,
+    root: &Path,
+    work: &Path,
+) -> Result<(Vec<String>, PathNormalizer), String> {
+    let mut argv: Vec<String> = Vec::with_capacity(spec.argv.len());
+    // Only PATH-BEARING tokens are recorded: `spec.argv` also holds `"42"` and `"mcmc"`, and
+    // substituting those would rewrite every unrelated digit in a text layer.
     let mut paths = PathNormalizer::default();
     for tok in &spec.argv {
         if let Some(p) = render_sink_token(tok, work) {
@@ -1674,7 +1796,30 @@ pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result
             t => t.to_string(),
         });
     }
-    let paths = paths.seal();
+    Ok((argv, paths.seal()))
+}
+
+/// Run one cell by SPAWNING the binary (the frozen artifact is the CLI's output, so the CLI is what
+/// must be exercised — not an in-process engine call that would bypass every layer of glue).
+///
+/// `--reproducible` is prepended unconditionally: the Audit tier is the only one whose floats are a
+/// cross-tier fact.
+pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result<RunOutput, String> {
+    let mut inputs: Vec<InputDigest> = Vec::new();
+    for ir in &spec.inputs {
+        let p = root.join(&ir.file);
+        let bytes = std::fs::read(&p).map_err(|e| format!("read input {}: {e}", p.display()))?;
+        inputs.push(InputDigest {
+            token: ir.token.clone(),
+            file: ir.file.clone(),
+            sha256: sha256_hex(&bytes),
+        });
+    }
+
+    let (rendered_argv, paths) = render_argv_with_paths(spec, root, work)?;
+    let mut argv: Vec<String> = Vec::with_capacity(rendered_argv.len() + 1);
+    argv.push("--reproducible".to_string());
+    argv.extend(rendered_argv);
 
     let out = std::process::Command::new(bin)
         .args(&argv)
@@ -1725,8 +1870,21 @@ pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result
             if let Ok(cwd) = std::env::current_dir() {
                 r.push(path_str(&cwd));
             }
-            if let Some(home) = std::env::var_os("HOME") {
-                r.push(home.to_string_lossy().to_string());
+            match std::env::var_os("HOME") {
+                Some(home) => r.push(home.to_string_lossy().to_string()),
+                // ⛔ NOT a silent skip (T-17).  With `HOME` unset the residual backstop is WEAKER by one
+                // root, so a home-relative path could survive into frozen bytes — and the quiet
+                // `if let Some(..)` said nothing about it.  A completeness critic caught it.  A note
+                // rather than a refusal: a run in an environment without `HOME` is legitimate, and the
+                // other four roots still apply.
+                None => eprintln!(
+                    "golden: note — $HOME is unset, so the path-residual backstop is checking \
+                     {} root(s) instead of {}.  A path under a home directory could survive \
+                     un-normalised into frozen bytes; the other roots (work dir, golden root, \
+                     system temp dir, cwd) are unaffected.",
+                    r.len(),
+                    r.len() + 1
+                ),
             }
             // Longest first, so the report names the most specific prefix that matched.
             r.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
@@ -2490,30 +2648,7 @@ pub fn write_cell(
                         // re-check, so the reference's own stderr is supplied as `--ts-stderr` and
                         // RE-READ here.  (Those bytes are evidence, never frozen: the two tiers' wording
                         // differs by design, which is why `stderr.txt` is native-only in the first place.)
-                        let Some(ref_err) = ts_layers.get(TS_STDERR_EVIDENCE) else {
-                            return Err(format!(
-                                "mint refused for {}: {} reference needle(s) were declared, but the \
-                                 reference's own stderr was not supplied, so the writer cannot CHECK any \
-                                 of them.  Pass `--ts-layer {TS_STDERR_EVIDENCE}=<file>` (the driver's \
-                                 `--ts-stderr`).  An unchecked needle is exactly the kind of claim this \
-                                 tier refuses to take from its driver.",
-                                spec.id,
-                                ts_stderr_needles.len()
-                            ));
-                        };
-                        let ref_text = String::from_utf8_lossy(ref_err);
-                        for n in ts_stderr_needles {
-                            if !ref_text.contains(n.as_str()) {
-                                return Err(format!(
-                                    "mint refused for {}: the declared reference needle {n:?} is NOT \
-                                     present in the reference's own stderr ({} bytes supplied).  There \
-                                     would then be no evidence the two tiers refused for the same \
-                                     reason — only that both returned the same integer.",
-                                    spec.id,
-                                    ref_err.len()
-                                ));
-                            }
-                        }
+                        recheck_ts_stderr_needles(spec, &ts_stderr_needles, &ts_layers)?;
                     }
                 }
             } else if declared_narrowing.is_some() {
@@ -2523,12 +2658,36 @@ pub fn write_cell(
                      reference does not share.",
                     spec.id
                 ));
+            } else if spec.layers.iter().any(|l| l == "stderr.txt") {
+                // ★ A NON-REFUSAL cell may freeze `stderr.txt` too, and `cli/import-sidecars` does —
+                // `import`'s WARNs are the only place the `--electric-monk` advice appears, so losing
+                // them would change what every converted run MEANS while every sidecar byte stayed
+                // identical.  The layer is still NATIVE-ONLY, so the needle set is still its only
+                // cross-tier evidence and is therefore MANDATORY here as well.
+                //
+                // ⛔ An earlier version refused needles outright on a non-refusal cell, asserting *"this
+                // field records why the REFERENCE REFUSED; on a parity cell it asserts nothing"* — a
+                // Pattern-8 claim that became false the moment such a cell existed, which is exactly
+                // how it shipped with no evidence at all.
+                if ts_stderr_needles.is_empty() {
+                    return Err(format!(
+                        "mint refused for {}: this cell freezes a `stderr.txt` layer, which is \
+                         NATIVE-ONLY (the two tiers word their diagnostics differently, so it is never \
+                         byte-certified) — so its ONLY cross-tier evidence is the needle set, and none \
+                         was declared.  Measure what the REFERENCE says for the same argv and pass \
+                         `--ts-stderr-needle <text>` for each shared sentence.  A frozen stderr with no \
+                         needles asserts nothing about the reference at all.",
+                        spec.id
+                    ));
+                }
+                recheck_ts_stderr_needles(spec, &ts_stderr_needles, &ts_layers)?;
             } else if !ts_stderr_needles.is_empty() {
                 return Err(format!(
-                    "mint refused for {}: reference stderr needle(s) were supplied for a cell that is not \
-                     a refusal.  This field records why the REFERENCE REFUSED; on a parity cell it \
-                     asserts nothing.",
-                    spec.id
+                    "mint refused for {}: reference stderr needle(s) were supplied for a cell that \
+                     freezes no `stderr.txt` layer (frozen: {}).  There is nothing for them to \
+                     corroborate.",
+                    spec.id,
+                    spec.layers.join(", ")
                 ));
             }
             for layer in &spec.layers {
@@ -2610,13 +2769,14 @@ pub fn write_cell(
                 // only so the needle declarations above can be re-checked here.  Exempted by name, and
                 // only legal on a refusal cell that actually declares needles.
                 if layer == TS_STDERR_EVIDENCE {
-                    if !spec.is_refusal() || ts_stderr_needles.is_empty() {
+                    // ⚠ The gate is the NEEDLE SET, not `is_refusal()`.  It was the latter until a
+                    // non-refusal cell froze stderr and needed exactly this channel to certify it.
+                    if ts_stderr_needles.is_empty() {
                         return Err(format!(
                             "mint refused for {}: reference stderr EVIDENCE was supplied, but this cell \
-                             declares no reference needles for it to check (and {}).  Evidence with \
-                             nothing to corroborate is noise in the mint record.",
-                            spec.id,
-                            if spec.is_refusal() { "it is a refusal cell" } else { "it is not a refusal cell" }
+                             declares no reference needles for it to check.  Evidence with nothing to \
+                             corroborate is noise in the mint record.",
+                            spec.id
                         ));
                     }
                     continue;
@@ -2700,9 +2860,9 @@ pub fn write_cell(
         if bytes.is_empty() {
             return Err(format!(
                 "cell {} declares layer {layer} but the run produced NO bytes for it — the argv is \
-                 probably missing the corresponding `{{{{out}}}}`/`{{{{trace}}}}`/`{{{{hash}}}}`/\
-                 `{{{{stats}}}}`/`{{{{outprefix}}}}`/`{{{{file:…}}}}` token",
-                spec.id
+                 probably missing the corresponding sink token ({})",
+                spec.id,
+                sink_token_list()
             ));
         }
         // ⛔ A RENDER-TIME PATH IN FROZEN BYTES IS A LATENT CROSS-CHECKOUT FAILURE, refused at mint.
@@ -3165,6 +3325,32 @@ mod tests {
 
     /// The layer-tag → frozen-file-name derivation.  The four `mcmc` names are PINNED, because changing
     /// one would orphan a committed cell's `artifacts[].file`.
+    /// ★ W1-4: the `{{outdir}}` DIRECTORY sink and its `outdir:<name>` layer.
+    ///
+    /// Pinned because `import -o` is the one sink shape the harness could not express: `{{out}}` is one
+    /// FILE and `{{outprefix}}` is a stem that siblings EXTEND (`<prefix>.clades.tsv`), whereas `import`
+    /// creates a directory and writes up to four files INSIDE it.  ⚠ Asserted as a path UNDER the
+    /// rendered directory rather than as a flat name, which is what distinguishes it from
+    /// `{{outprefix}}` — the two would otherwise be indistinguishable at the token level and a cell
+    /// could silently read `<work>/outdirinput.sto`.
+    #[test]
+    fn the_outdir_sink_is_a_directory_not_a_prefix() {
+        let w = Path::new("/w");
+        let dir = render_sink_token("{{outdir}}", w).expect("{{outdir}} is a sink token");
+        assert_eq!(dir, Path::new("/w/outdir"));
+        // A file INSIDE it — the `outdir:` layer's resolution.
+        assert_eq!(dir.join("input.sto"), Path::new("/w/outdir/input.sto"));
+        // ⛔ NOT the `{{outprefix}}` shape: a prefix CONCATENATES, a directory JOINS.
+        let pre = render_sink_token("{{outprefix}}", w).expect("sink");
+        let mut concat = pre.clone().into_os_string();
+        concat.push(".clades.tsv");
+        assert_eq!(PathBuf::from(concat), Path::new("/w/prefix.clades.tsv"));
+        assert_ne!(dir, pre, "the two sinks must render to different paths");
+        // The frozen artifact's name.
+        assert_eq!(layer_file_name("imp", "outdir:input.sto"), "imp.input.sto");
+        assert_eq!(layer_file_name("imp", "outdir:dates.tsv"), "imp.dates.tsv");
+    }
+
     #[test]
     fn layer_file_names_are_derived_and_the_mcmc_four_are_pinned() {
         assert_eq!(layer_file_name("base-dna", "out.sto"), "base-dna.out.sto");
@@ -3560,8 +3746,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A narrowing / needle declaration on a cell that is NOT a refusal asserts nothing, in both
-    /// directions — so both are refused rather than silently recorded.
+    /// A NARROWING on a cell that is not a refusal asserts nothing and is refused.  Needles are the
+    /// subtler half, and this test was RE-BASELINED when the rule changed (T-15: broadening a predicate
+    /// is a behaviour change for every row, so the rows get re-measured rather than the test deleted):
+    ///
+    /// ⛔ It used to assert that needles on ANY parity cell are refused, on the stated grounds that the
+    /// field *"records why the REFERENCE REFUSED; on a parity cell it asserts nothing"*.  That became
+    /// FALSE the moment a parity cell froze `stderr.txt` — `cli/import-sidecars` does, because
+    /// `import`'s WARNs are the only place the `--electric-monk` advice appears — and because the whole
+    /// needle REQUIREMENT was gated on `is_refusal()` too, that cell shipped with no cross-tier evidence
+    /// at all while the reference emitted the same sentences word for word.  A completeness critic found
+    /// it.  The rule is now keyed on FREEZING STDERR, so all three shapes are pinned here.
     #[test]
     fn narrowing_and_needles_are_refused_on_a_parity_cell() {
         let dir = std::env::temp_dir().join(format!("evm-refusal-parity-{}", std::process::id()));
@@ -3611,9 +3806,83 @@ mod tests {
         let e = go(vec![], Some("a narrowing on a cell that does not refuse means nothing at all"))
             .expect_err("must refuse");
         assert!(e.contains("A narrowing is a statement about a refusal"), "{e}");
+        // (2) needles on a parity cell that freezes NO stderr layer: nothing to corroborate.
         let e = go(vec!["some reference message"], None).expect_err("must refuse");
-        assert!(e.contains("why the REFERENCE REFUSED"), "{e}");
+        assert!(e.contains("freezes no `stderr.txt` layer"), "{e}");
+        // (3) the plain parity shape (no stderr layer, no declarations) still mints.
         assert!(go(vec![], None).is_ok(), "the plain parity shape must still mint");
+
+        // (4) ★ THE RE-BASELINED CASE: a PARITY cell that DOES freeze stderr must carry needles, and
+        //     they must be re-checked against the reference's own stderr — the same rule a refusal gets.
+        let mut sspec = spec.clone();
+        // stderr FIRST: the layer order is the check order, and a failing run's diagnosis is on stderr
+        // (the policy rule `check_spec_policy` enforces — the real cell obeys it too).
+        sspec.layers = vec!["stderr.txt".into(), "stdout.txt".into()];
+        sspec.layer_policy.insert("stderr.txt".into(), "recorded".into());
+        // A `recorded` layer must carry its own content predicate (it is never byte-compared), so the
+        // synthetic cell declares one — the same rule the real cell satisfies with three.
+        sspec.require.content.push(ContentCheck {
+            check: "layer-min-occurrences".into(),
+            layer: "stderr.txt".into(),
+            needle: "WARN".into(),
+            at_least: 1,
+            why: "the recorded layer's own instrument".into(),
+            ..Default::default()
+        });
+        // `RunOutput` is deliberately not `Clone` (it owns a run's bytes), so the stderr-freezing
+        // variant is built rather than cloned.
+        let srun = RunOutput {
+            layers: [
+                ("stdout.txt".to_string(), b"TCS 0.375\n".to_vec()),
+                ("stderr.txt".to_string(), b"WARN: both tiers say this\n".to_vec()),
+            ]
+            .into_iter()
+            .collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: b"TCS 0.375\n".to_vec(),
+            stderr: b"WARN: both tiers say this\n".to_vec(),
+            exit_code: Some(0),
+            paths: Default::default(),
+            path_roots: Vec::new(),
+        };
+        let go_s = |needles: Vec<&str>, evidence: Option<&[u8]>| {
+            let mut ts_layers: BTreeMap<String, Vec<u8>> =
+                [("stdout.txt".to_string(), b"TCS 0.375\n".to_vec())].into_iter().collect();
+            if let Some(ev) = evidence {
+                ts_layers.insert(TS_STDERR_EVIDENCE.to_string(), ev.to_vec());
+            }
+            write_cell(
+                &dir,
+                &sspec,
+                &srun,
+                WriteMode::Mint {
+                    ts_layers,
+                    gate_at_mint: "suite.test.ts :: test".into(),
+                    cross_checks: vec!["ts-only".into()],
+                    ts_stderr_needles: needles.into_iter().map(String::from).collect(),
+                    declared_narrowing: None,
+                    git_sha: "sha".into(),
+                    date: "2026-11-23".into(),
+                },
+                None,
+            )
+        };
+        let e = go_s(vec![], None).expect_err("a frozen stderr with no needles must be refused");
+        assert!(e.contains("ONLY cross-tier evidence"), "{e}");
+        assert!(e.contains("asserts nothing about the reference"), "{e}");
+        // ...and a needle is still a CHECKED fact: declared, but no reference stderr supplied.
+        let e = go_s(vec!["both tiers say this"], None).expect_err("unchecked needle must be refused");
+        assert!(e.contains("cannot CHECK any of them"), "{e}");
+        // ...and it must actually be PRESENT in the reference's own stderr.
+        let e = go_s(vec!["both tiers say this"], Some(b"the reference said something else\n"))
+            .expect_err("an absent needle must be refused");
+        assert!(e.contains("is NOT present in the reference's own stderr"), "{e}");
+        // ...and with the evidence it mints, so the requirement is satisfiable rather than a wall.
+        assert!(
+            go_s(vec!["both tiers say this"], Some(b"WARN: both tiers say this, in other words\n")).is_ok(),
+            "a parity cell freezing stderr WITH checked needles must mint"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

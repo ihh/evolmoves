@@ -75,8 +75,9 @@ fn cli_golden_cells_match_their_frozen_artifacts() {
         let _ = std::fs::remove_dir_all(&w);
         // Surfaced rather than discarded, for the reason spelled out in `golden_mcmc.rs`: a `recorded`
         // layer's difference is informational BY DESIGN, so a tier that throws the report away is
-        // silent about drift rather than green about correctness.  No `cli` cell records a layer today,
-        // which is exactly why this must be wired before one does.
+        // silent about drift rather than green about correctness.  ⚠ This was wired BEFORE any `cli`
+        // cell recorded a layer; `cli/import-sidecars` (W1-4) is now the first that does, so the path
+        // is live rather than anticipatory.
         if !report.is_empty() {
             eprintln!("golden {}: {report}", spec.id);
         }
@@ -236,7 +237,12 @@ fn every_cli_content_check_passes_on_the_frozen_bytes_and_fails_on_a_degenerate_
     }
     // MEASURED: the first batch declares 13 content instruments — score-msa 2, consensus-tree 3,
     // consensus-alignment 3, model-finder 3, init 2.
-    assert!(checked >= 13, "expected the first batch's 13 content instruments, exercised {checked}");
+    assert!(
+        checked >= 20,
+        "expected 20 content instruments — the first batch's 13 plus `cli/import-sidecars`' 7 — exercised \
+         {checked}.  ⚠ This floor was left at 13 when the SIBLING layer floor was re-measured 9 -> 13, so \
+         the new cell's instruments were unasserted; an adversarial review caught the asymmetry"
+    );
     eprintln!("golden cli: {checked} content instrument(s) proven to bite");
 }
 
@@ -288,28 +294,36 @@ fn the_execmode_control_is_absent_because_this_family_is_execmode_insensitive() 
     let (idx, root) = load();
     let mut sensitive: Vec<String> = Vec::new();
     let mut compared = 0usize;
+    // Counted, not silently dropped: a tier that skips layers must say how many (T-17).
+    let mut recorded_skipped = 0usize;
     for spec in cli_specs(&idx) {
         let cell = load_cell(&root, spec).unwrap_or_else(|v| panic!("{v}"));
         let w = work(&format!("fast-{}", spec.id.replace('/', "-")));
-        // Deliberately NOT `golden::run_cell`, which always prepends `--reproducible`.
-        let argv: Vec<String> = spec
-            .argv
-            .iter()
-            .map(|t| match golden::render_sink_token(t, &w) {
-                Some(p) => p.to_string_lossy().to_string(),
-                None if t.starts_with("{{in:") && t.ends_with("}}") => {
-                    let name = &t[5..t.len() - 2];
-                    let ir = spec.inputs.iter().find(|i| i.token == name).expect("input token");
-                    root.join(&ir.file).to_string_lossy().to_string()
-                }
-                None => t.clone(),
-            })
-            .collect();
+        // Deliberately NOT `golden::run_cell`, which always prepends `--reproducible` — but THROUGH the
+        // same renderer, so the `(rendered, token)` map is the production one.
+        //
+        // ⚠ The map is load-bearing here, not incidental: the FROZEN bytes of a layer declaring
+        // `normalize: ["paths"]` are in TOKEN form, so comparing them against this run's RAW bytes would
+        // report every such cell as ExecMode-SENSITIVE — a false positive produced by normalisation
+        // rather than by the execution mode, in the one test whose job is to say whether the premise
+        // still holds.  MEASURED when `cli/import-sidecars` landed.
+        let (argv, paths) =
+            golden::render_argv_with_paths(spec, &root, &w).expect("render the cell's argv");
         let st = std::process::Command::new(BIN).args(&argv).output().expect("spawn");
-        assert!(
-            st.status.success(),
-            "{}: the Throughput-tier run failed: {}",
+        // ⛔ The cell's OWN declared exit code, not `success()`.  A `cli` REFUSAL cell is already
+        // expressible (W1-1 shipped the shape and §4.2 schedules this family's refusal halves), and
+        // `assert!(status.success())` would have failed the first one with the WRONG diagnosis — "the
+        // Throughput-tier run failed" — rather than comparing its layers, which is this test's job.
+        // Checking the declaration instead ALSO turns a refusal whose exit code moves under Throughput
+        // into the signal this test exists to report.  An adversarial review caught it before such a
+        // cell landed.
+        let want_exit = spec.expect_exit.unwrap_or(0);
+        assert_eq!(
+            st.status.code(),
+            Some(want_exit),
+            "{}: the Throughput-tier run exited {:?}, but the cell declares exit {want_exit}: {}",
             spec.id,
+            st.status.code(),
             String::from_utf8_lossy(&st.stderr)
         );
         for a in &cell.artifacts {
@@ -318,7 +332,19 @@ fn the_execmode_control_is_absent_because_this_family_is_execmode_insensitive() 
                 (None, Some(v)) => v.as_bytes().to_vec(),
                 _ => unreachable!(),
             };
-            let fast = fast_layer_bytes(&a.layer, spec, &w, &st.stdout);
+            // ⛔ A `recorded` layer is NOT byte-compared anywhere else, and it must not be compared
+            // here either: its whole reason for existing is that its bytes legitimately move (a WARN
+            // prose edit across ~330 die()/warn sites).  Comparing it would report a copy-edit as
+            // "ExecMode-SENSITIVE" — a false positive in the one test whose job is to say whether this
+            // family's premise still holds, and with the WRONG word attached, which is how a tier
+            // teaches people to ignore it.  MEASURED when `cli/import-sidecars` froze the first
+            // recorded `cli` layer; an adversarial review caught it.
+            if spec.is_recorded(&a.layer) {
+                recorded_skipped += 1;
+                continue;
+            }
+            let raw = fast_layer_bytes(&a.layer, spec, &w, &st);
+            let fast = if spec.normalizes_paths(&a.layer) { paths.apply(&raw) } else { raw };
             compared += 1;
             if fast != frozen {
                 sensitive.push(format!("{} layer {}", spec.id, a.layer));
@@ -326,9 +352,16 @@ fn the_execmode_control_is_absent_because_this_family_is_execmode_insensitive() 
         }
         let _ = std::fs::remove_dir_all(&w);
     }
-    // MEASURED: the first batch freezes 9 layers — score-msa 1, consensus-tree 3,
-    // consensus-alignment 2, model-finder 2, init 1.  A lower count means a cell lost a layer.
-    assert!(compared >= 9, "expected the first batch's 9 frozen layers, compared {compared}");
+    // MEASURED: score-msa 1, consensus-tree 3, consensus-alignment 2, model-finder 2, init 1 = the
+    // first batch's 9, plus `cli/import-sidecars`' 4 (two sidecars, stdout, stderr) = 13 FROZEN — of
+    // which stderr is `recorded` and therefore skipped, so 12 are COMPARED.  A lower count means a cell
+    // lost a layer; a rising `recorded_skipped` means more of this family is stored-but-unasserted,
+    // which is a fact worth seeing rather than a silent narrowing.
+    assert!(
+        compared >= 12,
+        "expected 12 COMPARED cli layers (13 frozen minus the 1 `recorded`), compared {compared} and \
+         skipped {recorded_skipped}"
+    );
     assert!(
         sensitive.is_empty(),
         "A cli cell is now ExecMode-SENSITIVE: {}.\n★ That CHANGES this family's measured premise.  \
@@ -340,7 +373,9 @@ fn the_execmode_control_is_absent_because_this_family_is_execmode_insensitive() 
     );
     eprintln!(
         "golden cli ExecMode premise: {compared} layer(s) across {} cell(s) are byte-identical with \
-         and without --reproducible — the control would be vacuous, as recorded",
+         and without --reproducible — the control would be vacuous, as recorded.  {recorded_skipped} \
+         `recorded` layer(s) were not compared (their bytes are meant to move; their content predicates \
+         are what assert them)",
         cli_specs(&idx).len()
     );
 }
@@ -348,11 +383,32 @@ fn the_execmode_control_is_absent_because_this_family_is_execmode_insensitive() 
 /// The Throughput-run bytes of one layer.  Mirrors `cli::golden::collect_layer`, which is private;
 /// kept deliberately small, and the two cannot silently diverge because the test above asserts
 /// equality against the frozen bytes that `collect_layer` produced.
-fn fast_layer_bytes(layer: &str, spec: &CellSpec, w: &Path, stdout: &[u8]) -> Vec<u8> {
+fn fast_layer_bytes(layer: &str, spec: &CellSpec, w: &Path, out: &std::process::Output) -> Vec<u8> {
     let rd = |p: PathBuf| std::fs::read(p).unwrap_or_default();
     let sink = |tok: &str| golden::render_sink_token(tok, w).expect("sink token");
     if layer == "stdout.txt" {
-        return stdout.to_vec();
+        return out.stdout.clone();
+    }
+    if layer == "stderr.txt" {
+        return out.stderr.clone();
+    }
+    if layer == "exit-code" {
+        return match out.status.code() {
+            Some(c) => c.to_string().into_bytes(),
+            None => b"signal".to_vec(),
+        };
+    }
+    // W1-4: one named file inside the `{{outdir}}` DIRECTORY.
+    //
+    // ⚠ Two different kinds of divergence, and only ONE of them is loud — stated because an earlier
+    // version of this comment claimed both were.  An UNKNOWN layer tag panics by name (the fall-through
+    // at the end), which is how the `outdir:` form was caught the moment the first cell used it.  But a
+    // known tag whose FILE is missing reads as empty bytes via `unwrap_or_default()` below, which would
+    // show up as an ExecMode-SENSITIVE layer rather than as a missing file — misleading, though not
+    // silent.  Left as-is because `verify_cell` would already have failed that cell on its own layer
+    // comparison before this test's premise could matter.
+    if let Some(name) = layer.strip_prefix("outdir:") {
+        return rd(sink("{{outdir}}").join(name));
     }
     if let Some(suffix) = layer.strip_prefix("outprefix:") {
         let mut s = sink("{{outprefix}}").into_os_string();

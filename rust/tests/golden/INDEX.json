@@ -1008,6 +1008,75 @@
       },
       "trust": "single-oracle",
       "note": "REFUSAL cell, DECLARED-NARROWING shape, NORMALISED paths -- the first cell to exercise all three W1 mechanisms at once, and ★ the cell doc/plans/rust-endgame.md SS6 originally named as the first one to freeze. It could NOT be frozen by W1-1/W1-2 alone, for two MEASURED reasons: (1) the refusal message embeds the -m file's ABSOLUTE PATH, so a byte-frozen stderr would verify only in the checkout that minted it -- that is what W1-3's token-reverse substitution fixes, and the second content needle asserts the TOKEN rather than the path; (2) MEASURED 2026-11-23, the reference CLI RUNS this configuration and exits 0 (it loads the file as a 200-state BlockyRateMatrix; SPRA+pendant 1/2, treeScale 1/1), so the exit code cannot be certified by equality and the cell carries a CHECKED minted.declared_narrowing instead. Under the no-capability-losses directive this cell is temporary by construction: the real-generator fix is blocked on the per-class (Q_c, pi_c) PROPOSAL seam, and when it lands the native exit moves to 0 and this cell fails at its exit-code layer."
+    },
+    {
+      "id": "cli/import-sidecars",
+      "family": "cli",
+      "file": "cells/cli/import-sidecars.json",
+      "argv": [
+        "import",
+        "{{in:xml}}",
+        "-o", "{{outdir}}"
+      ],
+      "inputs": [
+        { "token": "xml", "file": "inputs/c008e3f691d4704e/m-coalescent-relaxed-clock.xml" }
+      ],
+      "layers": ["outdir:input.sto", "outdir:dates.tsv", "stderr.txt", "stdout.txt"],
+      "layer_policy": { "stderr.txt": "recorded" },
+      "normalize": { "stdout.txt": ["paths"], "stderr.txt": ["paths"] },
+      "require": {
+        "content": [
+          {
+            "check": "layer-min-lines",
+            "layer": "outdir:input.sto",
+            "at_least": 5,
+            "why": "MEASURED at mint: 6 non-empty lines = the `# STOCKHOLM 1.0` header + 4 taxon rows + the `//` terminator. ⚠ An earlier version of this `why` said \"3 taxon rows, the #=GF NH tree\" -- BOTH wrong (there are 4 taxa and this conversion writes NO #=GF NH line), with the total right only by accident; an adversarial review caught it. A shorter file would mean the BEAST alignment was not carried through the conversion, which is the whole job of this subcommand."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "outdir:input.sto",
+            "needle": "v2010",
+            "at_least": 1,
+            "why": "MEASURED at mint: the taxon name from the source XML appears in the converted Stockholm, so the TAXA were carried and not just the column count. A generic line-count check would pass on any 6-line file."
+          },
+          {
+            "check": "layer-min-lines",
+            "layer": "outdir:dates.tsv",
+            "at_least": 3,
+            "why": "MEASURED at mint: 4 lines -- one per dated taxon. The sidecar exists only because the XML carries tip dates, so a shorter file means the date extraction silently dropped taxa; EMPTY would mean the whole sidecar is decoration."
+          },
+          {
+            "check": "layer-distinct-numeric-column-values-at-least",
+            "layer": "outdir:dates.tsv",
+            "column": 1,
+            "at_least": 4,
+            "why": "MEASURED at mint: 4 distinct NUMERIC values in the DATE column (2010, 2013, 2016, 2019). ⛔ An earlier version of this instrument was a `layer-min-occurrences` needle of \"2016\", and an adversarial review proved it VACUOUS: the rows are `v2016<TAB>2016`, so the string occurs in the taxon NAME column too -- meaning that needle AND the line count BOTH pass on a names-only file with no dates at all, which is exactly the regression this sidecar exists to prevent. A numeric check on column 1 is the only shape that can tell a date from a name: a names-only file has no column 1, so 0 distinct values, so it FAILS."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "--electric-monk",
+            "at_least": 1,
+            "why": "MEASURED at mint: the conversion WARNs that EvolMoves CO-SAMPLES the alignment where BEAST does not, and names the flag that reproduces BEAST's fixed-alignment semantics. That advice is the most consequential thing this subcommand tells a BEAST user -- losing it would change what every converted run MEANS while every byte of the sidecars stayed identical, so no other layer can see it."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "{{outdir}}/manifest.json",
+            "at_least": 2,
+            "why": "MEASURED at mint: the path occurs EXACTLY TWICE -- once in the \"Wrote N file(s)\" summary and once in the `launch` hint -- so `at_least` is 2, not 1. ⚠ At 1 (an earlier version) either line alone satisfied it, so the `why`'s claim that BOTH survived was unasserted; an adversarial review caught that. Both name the manifest by path, so this needle asserts the summary survived AND that its paths normalised to the ARGV TOKEN. stderr is RECORDED rather than frozen because it is native-only (the reference words its WARNs differently) and because this prose is edited more often than it is wrong."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stdout.txt",
+            "needle": "{{outdir}}/manifest.json",
+            "at_least": 1,
+            "why": "★ THE W1-3 x W1-4 INSTRUMENT. import's entire stdout is the manifest PATH, so this needle is only satisfiable in TOKEN form: it asserts (a) the subcommand reported the manifest it wrote, and (b) the path was normalised to the ARGV TOKEN -- which is also what makes the layer certifiable at all, since the two tiers render into different directories and their RAW stdout differs BY CONSTRUCTION (measured: raw differs, token form equal)."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "The FIRST cell to use the {{outdir}} DIRECTORY sink (W1-4) and the first whose stdout is byte-certified in TOKEN form (W1-3).  `import -o` is a directory, not a file and not a prefix: it writes up to four files INSIDE it, so neither {{out}} nor {{outprefix}} could express it and no import cell could be frozen before. MEASURED 2026-11-23: the two deterministic sidecars (input.sto, dates.tsv) are byte-identical native == reference, and the stdouts are raw-DIFFERENT but token-form EQUAL -- which is precisely the certification path a completeness critic proved had no gate, so this cell is that gate end to end. ⛔ manifest.json is DELIBERATELY NOT frozen: it carries a wall-clock timestamp plus the absolute out-dir twice (re-measured 2026-11-23: options.input and inputs[].inputAbsPath), and §4.5 refuses it until W1-5 makes the GENERATOR deterministic -- normalising a sink FILE is exactly the redaction shape that section forbids, which is why NORMALIZABLE_LAYERS excludes sink files."
     }
   ]
 }

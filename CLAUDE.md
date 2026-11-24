@@ -111,7 +111,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **439 suites / 4968 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **439 suites / 4970 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -146,7 +146,7 @@ margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
-seconds) **/ ≈741 tests, ~37 min** (⚠ the 741 is INHERITED-UNVERIFIED — it needs the full 37-min run and is the one tier
+seconds) **/ ≈743 tests, ~37 min** (⚠ the 743 is INHERITED-UNVERIFIED (741 + W1-4's 2 new `native-cli-import-sidecars` cells, the only measured delta) — it needs the full 37-min run and is the one tier
 figure nobody has re-measured; the SUM in the headline above carries that caveat with it) (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
 `native-cli-tranche0-guards` (53), the Tranche-0 guard-audit gate, + a net +1 in `native-cli-tuning-flags` where the vacuous
 `max-branch-length` PARITY cell became a refusal cell plus a `--max-seq-length` parity cell; before that, +1 suite / +15 tests on 2026-10-31:
@@ -159,7 +159,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **340 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 243, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → 339 on 2026-11-23 = the endgame's Phase-A increments 1-3 — W1-1/W1-2 (**+9** `cli::golden` unit tests, **+9** in `golden_mcmc.rs`), W10-3's profile DIAGNOSTIC (**+1**), and W1-3 path normalisation (**+3** `cli::golden`, **+3** `golden_mcmc.rs`); ⇒ `cli::golden::tests` **11 → 23**, `golden_mcmc.rs` **14 → 27**.  ⚠ interim figures of 327/333/334 circulated mid-batch and are WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
+Rust: **341 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 244, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **341** on 2026-11-23/24 = the endgame's Phase-A increments 1-4 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink).  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 24**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 7, `golden_kernel.rs` 17, lib 244 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 (`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
 the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
@@ -170,6 +170,121 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 4 — W1-4: the `{{outdir}}` DIRECTORY sink (2026-11-23)
+Plan `doc/plans/rust-endgame.md` §3 W1-4 (sized XS; the refactor it forced was not).  `import -o` is the
+one sink shape the harness could not express: `{{out}}` is one FILE and `{{outprefix}}` is a stem its
+siblings EXTEND (`<prefix>.clades.tsv`), whereas `import` creates a DIRECTORY and writes up to four
+files INSIDE it — so no `import` cell could be frozen at all.
+- **`{{outdir}}` + an `outdir:<name>` layer tag** whose path derives from that argv token, exactly like
+  `outprefix:`/`file:`, so there is no second list to keep in step with `argv` and a cell declaring a
+  layer whose sink it forgot is told WHICH token is missing.  ⚠ Rendered as a path that does NOT yet
+  exist: `import` calls `create_dir_all` itself, and pre-creating it would hide a subcommand that
+  stopped doing so.
+- **NEW CELL `cli/import-sidecars`** — ✔ MEASURED: both deterministic sidecars (`input.sto`,
+  `dates.tsv`) are byte-identical native == reference.  ⛔ `manifest.json` is DELIBERATELY not frozen
+  (a wall-clock timestamp + the absolute out-dir twice) and stays refused per §4.5 until **W1-5** makes
+  the GENERATOR deterministic — normalising a sink FILE would be the redaction shape that section
+  forbids, which is why `NORMALIZABLE_LAYERS` excludes sink files.
+- **★ Its `stdout.txt` is `certified_by: "ts-cli"` IN TOKEN FORM, and that is the increment's real
+  payoff.** `import`'s entire stdout is a path, so the two legs — which render into DIFFERENT
+  directories — have RAW stdout that differs BY CONSTRUCTION while the token forms are EQUAL (measured
+  both ways).  ⇒ this cell is the END-TO-END gate on the normalised-layer certification that W1-3's own
+  completeness critic proved had none.  The frozen bytes are 25: `{{outdir}}/manifest.json`.
+- **★ The driver's "unexpected stderr" refusal was WRONG for `import`, and the fix is a rule not an
+  allowance.** Its WARN lines ARE the answer — including the one telling a BEAST user to add
+  `--electric-monk` to reproduce BEAST's FIXED-alignment semantics.  That is the most consequential
+  thing the subcommand says, and losing it would change what every converted run MEANS while every
+  sidecar byte stayed identical, so no other layer can see it.  ⇒ stderr is frozen too (`recorded` +
+  normalised, with that flag as a needle), and the rule became *"unexpected stderr is noise UNLESS the
+  cell FREEZES it"* — declared per cell from the index rather than via an allowance TABLE, which would
+  be a hand-maintained list (T-6).
+- **⛔ ONE REAL FAILURE, and it surfaced the right way.** `golden_cli.rs` carries its own small mirror of
+  the layer resolver, and it **PANICKED BY NAME** the moment the first `outdir:` cell appeared — rather
+  than silently comparing empty bytes and reporting the ExecMode premise as satisfied.  Fixing it
+  exposed the deeper problem: that test deliberately BYPASSES `run_cell` (it must not pass
+  `--reproducible`) yet compares against FROZEN bytes, which are TOKEN form for a normalised layer — so
+  it reported the new cell as ExecMode-**SENSITIVE**, a false positive produced by normalisation, in the
+  one test whose job is to say whether that premise still holds.
+- **★ So the render + pair-recording was EXTRACTED to `render_argv_with_paths(spec, root, work)` — ONE
+  derivation, two consumers, instead of a second replica.** (The residual-root replica had already
+  drifted once, which is why a replica was not an option.)  ⚠ It touches the path EVERY cell runs
+  through, so byte-neutrality was MEASURED not argued: the 33 pre-`expect_exit` cells' `golden verify`
+  lines are byte-identical AFTER the refactor, and the `cli` ExecMode premise re-measured at **13 frozen
+  layers across 6 cells**, of which **12 are COMPARED** (see the review bullet) and all 12 byte-identical
+  with and without `--reproducible`.
+- **★ THE ADVERSARIAL REVIEW FOUND A GATE-SHAPED HOLE IN THIS INCREMENT'S OWN CONTROL, plus two VACUOUS
+  instruments.**  **3 lenses → 13 candidates → 39 refute-by-default verdicts (25 non-refuted) → a completeness critic**, 43 agents.  TEN candidates were remediated, TWO were REFUSED a fix with the reason recorded in the code (below), and one — a report that this cell DRIFTS on verify — turned out to be a measurement of the verifier's own deliberately EDITED copy of the golden tree (live: `ok cli/import-sidecars`, no drift line, exit 0).  **(a)** The ExecMode premise
+  test **byte-compared the `recorded` stderr layer**: `cli/import-sidecars` is the FIRST NON-REFUSAL
+  cell with a recorded layer, which DECOUPLED `is_refusal()` from *"has a recorded layer"* — the proxy
+  the sibling `mcmc` control scopes on — so a WARN copy-edit, the one event `recorded` exists to
+  tolerate, would have FAILED the test reporting *"ExecMode-SENSITIVE"*: a false cause with the wrong
+  remedy attached, in the test whose only job is to say whether that premise still holds.  It now skips
+  recorded layers and **COUNTS the skips** (T-17).  **(b)** `dates.tsv`'s `layer-min-occurrences
+  "2016"` was satisfied by the TAXON NAME `v2016` ⇒ MEASURED: a names-only file with **NO DATES AT ALL**
+  passes BOTH of that layer's instruments, so the regen guard (a content check's whole purpose — on a
+  plain verify the byte freeze implies it) was VACUOUS.  Replaced by
+  `layer-distinct-numeric-column-values-at-least` on column 1: **4** distinct dates on the real file,
+  **0** on the degenerate one.  **(c)** `input.sto`'s `why` described a file that does not exist (*"3
+  taxon rows, the `#=GF NH` tree"*; the real file has **4** rows and **ZERO** `#=GF` lines) — a Pattern-8
+  lie inside a provenance field.  Also: the `cli` content-instrument floor had been left at 13 while its
+  SIBLING layer floor was re-measured, so the new cell's **7** instruments were unasserted (floor re-measured 13 → **20**); and the
+  ExecMode test asserted `status.success()`, which would have failed the first `cli` REFUSAL cell with
+  the wrong diagnosis instead of comparing it (now the cell's own `expect_exit`).
+- **TWO findings were REFUSED a fix, with the reason recorded IN THE CODE rather than in a review file.**
+  The missing `panicked at` needle on `mint.ts`'s new stderr branch is PRINCIPLED, not dropped: for a
+  cell with no `expect_exit` the guard of record is the EXIT-CODE equality check that runs BEFORE every
+  stderr branch, and this crate is `panic = "unwind"` ⇒ a panic exits **101 ≠ 0** and dies there; the
+  explicit needle exists on the REFUSAL branch only because a DECLARED non-zero exit makes exit-code
+  equality unable to separate a declared exit 1 from a crash.  And **`cli/import-sidecars` is NOT
+  drifting on verify**: one verdict reported `recorded-differs` with equal 686-byte lengths, but that
+  was its own reproduction — it copied the golden tree to `/tmp`, EDITED the stderr artifact and
+  resynced the sha to get past the tamper guard, which is a correct way to demonstrate the finding and
+  not a reading of this tree.  Live: `golden verify` reads `ok cli/import-sidecars`, no drift line, exit
+  0, and a second verifier measured the Throughput bytes byte-EQUAL to the frozen ones (sha
+  `ff7da0cd…` both sides).  ⚠ Worth remembering as a reading hazard: a verdict's measurement may be of
+  a CONSTRUCTED tree, so check which tree before treating it as a live fact.
+- **★ AND THEN THE COMPLETENESS CRITIC FOUND THE REAL ONE: the cell's `gate_at_mint` WAS A LIE, and
+  that is this tier's dominant risk arriving through the provenance field itself.**  The named gate
+  (`native-cli-import-sidecars.test.ts`) runs `import … -q` — MEASURED: **stderr 1086 B → 0 B** — and it
+  never reads stdout at all, while the cell's argv has no `-q` and freezes BOTH streams.  So `stdout.txt`
+  — the layer this cell exists to be the end-to-end gate FOR — had **no pre-existing differential
+  evidence whatsoever**, and the committed cross-check string *"the gate's argv IS the cell's argv
+  (asserted, not assumed)"* was FALSE (the driver's check is one-directional: it looks for native-only
+  sinks in the CELL, never for a flag the GATE adds).  ⇒ NEW describe **import-A2**, which **RENDERS THE
+  CELL'S OWN ARGV out of `INDEX.json`** rather than retyping it, so *"the gate asks the cell's question"*
+  is true BY CONSTRUCTION; it asserts the two tiers' stdout equal IN TOKEN FORM (and RAW-different, so
+  the certification cannot go vacuous) and re-checks every recorded needle against BOTH tiers' stderr.
+  Both new tests proven non-vacuous by perturbation (a bogus needle; a `-q` added to the cell argv).
+- **★ The `ts_stderr_needles` REQUIREMENT was gated on `is_refusal()`, so the first non-refusal cell to
+  freeze stderr shipped with ZERO cross-tier evidence — while the reference emitted the same sentences
+  word for word.**  The evidence EXISTED and no mechanism asked for it.  The rule is now keyed on
+  **FREEZING STDERR** in BOTH tiers (`golden.rs` load + mint, `mint.ts`), with a DECLARED NARROWING the
+  only exemption, and the needle re-check is ONE function with two callers instead of a second copy.
+  MEASURED and declared: the reference emits the UCLN clock WARN, the `--electric-monk` advice and the
+  `Wrote 3 file(s) to ` summary verbatim (native stderr 1116 B vs reference 1148 B — the file list
+  differs, native absolute vs TS `path.relative`, which is WHY the layer is native-only rather than
+  byte-certified).  ⚠ T-15, measured: the broadening binds exactly ONE existing row — and it turned that
+  row red at `golden verify` (`GOLDEN UNTRUSTED`, exit 4) until it was re-minted, which is the guard
+  working.  One lib test was RE-BASELINED rather than deleted (it pinned *"needles on a parity cell are
+  refused"*, with the now-false ground *"on a parity cell it asserts nothing"*) and gained the four new
+  shapes.
+- **The sink-token VOCABULARY is DATA now** (`SINK_TOKENS` / `SINK_TOKEN_PREFIXES` + a derived
+  `sink_token_list()`): W1-4 added a seventh token and BOTH prose enumerations of it went stale the same
+  day — the `CellSpec::argv` doc (what a cell author reads) and the empty-layer refusal message (what
+  they are told when a sink is missing).  The message is now BUILT from the constant, the doc POINTS at
+  it, and `render_sink_token` REFUSES anything not declared, so the list is load-bearing rather than
+  documentation.  ⛔ The critic's own instruction is the reason it was done this way: *fix the
+  DERIVATION, not the word* — "unchanged" is exactly how a hand-maintained list goes stale.
+- **A THIRD renderer replica existed, and it had already DRIFTED.** `render_argv_with_paths`'s *"one
+  derivation, two consumers"* claim was false: `golden_mcmc.rs::run_without_reproducible` carried its own
+  `match` over the sink tokens, rendering `{{hash}}`/`{{stats}}` to `h`/`s` instead of
+  `trajectory.hash`/`move-stats.tsv`.  Self-consistent (it read back the same names), hence unreachable
+  today — routed through the shared derivation anyway, which makes the drift UNREPRESENTABLE rather than
+  tested.  ⛔ The one remaining replica is DELIBERATE and cross-tier (`mint.ts`'s `renderWithPaths`), and
+  its drift cannot bless anything: the Rust writer re-checks the bytes it freezes.  The `mcmc` ExecMode
+  control now also PINS its own premise — that no chain cell declares normalisation — since it compares
+  RAW bytes against frozen ones and a normalised cell would read as a false sensitivity there too.
 
 ### Rust-endgame Phase A, increment 3 — W1-3: a frozen text layer stops being location-dependent (2026-11-23)
 Plan `doc/plans/rust-endgame.md` §3 W1-3. A CLI echoes its arguments, so a refusal message routinely

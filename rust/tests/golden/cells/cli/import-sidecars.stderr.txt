@@ -1,0 +1,10 @@
+WARN: UCRelaxedClock (uncorrelated lognormal) → EvolMoves --time-tree UCLN relaxed clock (the default Mode-2 clock; tune with --clock-mean/--clock-sd).
+WARN: EvolMoves CO-SAMPLES the alignment (BEAST does not): the converted run treats the BEAST alignment as a warm-start and jointly samples it. To reproduce BEAST's FIXED-alignment semantics add: --electric-monk. This holds the alignment fixed, treats gaps as missing data, and switches off the indel likelihood while retaining non-realigning tree and parameter moves.
+
+Wrote 3 file(s) to {{outdir}}:
+  {{outdir}}/input.sto
+  {{outdir}}/dates.tsv
+  {{outdir}}/manifest.json
+
+Run it with:
+  evolmoves launch {{outdir}}/manifest.json
