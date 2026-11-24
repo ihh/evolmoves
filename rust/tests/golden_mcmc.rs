@@ -663,6 +663,361 @@ fn a_recorded_layer_is_still_tamper_guarded() {
     let _ = std::fs::remove_dir_all(&w);
 }
 
+/// ⛔ **A CELL MAY NOT NAME A TEST THAT DOES NOT EXIST** — the mechanism-level fix for a class that bit
+/// this increment TWICE.
+///
+/// `gate_at_mint` and `cross_checks` are the tier's six mechanical defences in written form: a cell's
+/// claim that some live gate was green, and that some named instrument re-proves it. ⚠ Nothing checked
+/// that the names RESOLVE. Measured in one increment: a `cli::golden` doc comment cited
+/// `path_normalizer_pairs_are_not_a_naive_zip` before it existed, and a frozen cell's `cross_checks`
+/// cited `a_normalised_cell_verifies_from_a_DIFFERENT_work_dir` with the wrong case. Both read as
+/// coverage; neither was. That is this repo's single most common defect class, and a provenance field
+/// is the worst place for it, because provenance is precisely what a reader cannot verify by reading.
+///
+/// So: every RUST-test-shaped identifier named in a cell's provenance must exist as a `#[test]` under
+/// `rust/`, and every `.test.ts` named must exist on disk. ⚠ Deliberately NOT a list of known names —
+/// the identifiers are EXTRACTED from the cells, so a new cell is covered with no edit here.
+#[test]
+fn every_test_a_cell_names_in_its_provenance_actually_exists() {
+    let (idx, root) = load();
+    // Every `#[test] fn NAME` in the crate, harvested once.
+    let mut rust_tests: Vec<String> = Vec::new();
+    let mut files: Vec<PathBuf> = Vec::new();
+    collect_rs(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").as_path(), &mut files);
+    collect_rs(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").as_path(), &mut files);
+    for f in &files {
+        let Ok(txt) = std::fs::read_to_string(f) else { continue };
+        let lines: Vec<&str> = txt.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.trim_start().starts_with("fn ") || i == 0 {
+                continue;
+            }
+            // A `fn` is a test when `#[test]` appears within the few preceding attribute lines
+            // (`#[test]` may be followed by `#[ignore]`, a `#[cfg(...)]`, or doc comments).
+            let from = i.saturating_sub(6);
+            if lines[from..i].iter().any(|l| l.trim_start().starts_with("#[test]")) {
+                if let Some(rest) = line.trim_start().strip_prefix("fn ") {
+                    let name = rest.split(['(', '<', ' ']).next().unwrap_or("");
+                    if !name.is_empty() {
+                        rust_tests.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        rust_tests.len() > 200,
+        "the harvester found only {} #[test] fns — it has stopped working, so this guard would pass \
+         vacuously",
+        rust_tests.len()
+    );
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut missing: Vec<String> = Vec::new();
+    let mut checked = 0usize;
+    for spec in idx.cells.iter().filter(|c| c.family == "mcmc" || c.family == "cli") {
+        let Ok(cell) = load_cell(&root, spec) else { continue };
+        let texts: Vec<&str> = std::iter::once(cell.minted.gate_at_mint.as_str())
+            .chain(cell.minted.cross_checks.iter().map(String::as_str))
+            .collect();
+        for t in texts {
+            // A jest suite named in the text must exist on disk.
+            for tok in t.split(|c: char| c.is_whitespace() || c == '`' || c == '"') {
+                let tok = tok.trim_matches(|c: char| !c.is_ascii_graphic());
+                if tok.ends_with(".test.ts") {
+                    checked += 1;
+                    if !repo.join(tok).is_file() {
+                        missing.push(format!("{}: jest suite {tok} does not exist", spec.id));
+                    }
+                } else if tok.len() > 12
+                    && tok.matches('_').count() >= 2
+                    && tok.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    // A rust-test-shaped identifier: snake_case, several words, long enough not to be
+                    // a field name (`input_digest` has one underscore and is excluded).
+                    //
+                    // ⛔ **CASE-INSENSITIVE in the char set, and that is the whole point.**  The first
+                    // version required `is_ascii_lowercase()`, so an identifier differing only by CASE —
+                    // which is the EXACT defect this guard was written for, measured on this very cell —
+                    // failed the shape test and was never examined.  A guard blind to its own motivating
+                    // case is worse than none: it reports green about the thing it cannot see.  Proven by
+                    // perturbation both ways.
+                    //
+                    // ⚠ Only ASSERTED when it is plausibly a test name; a false positive would refuse
+                    // legitimate prose, so a token matching NOTHING is passed over in silence while a
+                    // token matching only under a different case is a hard failure.
+                    if rust_tests.iter().any(|n| n == tok) {
+                        checked += 1;
+                    } else if rust_tests.iter().any(|n| n.eq_ignore_ascii_case(tok)) {
+                        missing.push(format!(
+                            "{}: provenance names {tok:?}, which exists only under a DIFFERENT CASE — \
+                             the name does not resolve, so it reads as coverage it does not provide",
+                            spec.id
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 0, "no provenance name was checked; this guard would pass vacuously");
+    assert!(
+        missing.is_empty(),
+        "a cell names a test that does not exist:\n  {}\n★ Provenance is exactly what a reader cannot \
+         verify by reading, so a name that does not resolve is worse than no name.",
+        missing.join("\n  ")
+    );
+    eprintln!("golden provenance: {checked} named gate(s)/instrument(s) all resolve");
+}
+
+/// Every `.rs` under `dir`, recursively.
+fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.filter_map(Result::ok) {
+        let p = e.path();
+        if p.is_dir() {
+            collect_rs(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// ⛔ **THE OFF-BY-ONE TRAP, pinned — and this test exists because a doc comment NAMED it before it did.**
+///
+/// `PathNormalizer`'s pairs are recorded INSIDE `run_cell`'s render loop, where both halves of each pair
+/// are in hand.  The tempting tidy-up is to build them afterwards by zipping `spec.argv` against
+/// `RunOutput::argv_rendered` — and that is WRONG, because `run_cell` PREPENDS `--reproducible`, so
+/// `argv_rendered[i]` is the render of `spec.argv[i - 1]`.  A naive zip would therefore map every
+/// path-bearing token to the render of the PRECEDING token: tokens and paths both plausible, pairing
+/// nonsense, and the only symptom a frozen cell whose substitutions silently do nothing.
+///
+/// ⚠ `cli::golden`'s doc comment claimed this test pinned the trap while it did not exist — a
+/// Pattern-8 lie in a load-bearing comment, found by an adversarial review.  It exists now, and it
+/// asserts the trap is REAL (so it cannot rot into a tautology) as well as that the real pairs are right.
+#[test]
+fn path_normalizer_pairs_are_not_a_naive_zip() {
+    let (idx, root) = load();
+    let spec = idx
+        .cells
+        .iter()
+        .find(|c| c.id == "mcmc/narrow-profile-mixture-no-owner")
+        .expect("the path-normalised demo cell")
+        .clone();
+    let w = work("w13-zip");
+    let run = golden::run_cell(Path::new(BIN), &root, &spec, &w).expect("run");
+
+    // (1) The CAUSE of the offset, asserted so a reader does not have to infer it.
+    assert_eq!(
+        run.argv_rendered.first().map(String::as_str),
+        Some("--reproducible"),
+        "the offset exists because the harness prepends this; if that ever changes, re-derive the trap"
+    );
+    assert_eq!(run.argv_rendered.len(), spec.argv.len() + 1);
+
+    // (2) The pairs are CORRECT: every path-bearing token maps to its OWN render.
+    let pairs = run.paths.pairs();
+    assert!(!pairs.is_empty(), "a cell with two {{{{in:…}}}} tokens and {{{{out}}}} must record pairs");
+    for (rendered, token) in pairs {
+        let i = spec.argv.iter().position(|t| t == token).expect("the token is in the cell's argv");
+        assert_eq!(
+            &run.argv_rendered[i + 1], rendered,
+            "token {token:?} must pair with ITS OWN render (argv_rendered[i+1]), not a neighbour's"
+        );
+    }
+
+    // (3) ★ The trap is REAL, not hypothetical: for at least one path-bearing token the NAIVE pairing
+    //     (`spec.argv[i]` with `argv_rendered[i]`) differs from the right one.  Without this assertion
+    //     the test would still pass if the offset vanished, and would then be pinning nothing.
+    let naive_is_wrong = pairs.iter().any(|(rendered, token)| {
+        let i = spec.argv.iter().position(|t| t == token).unwrap();
+        &run.argv_rendered[i] != rendered
+    });
+    assert!(
+        naive_is_wrong,
+        "the naive zip must MIS-pair at least one token, or this test pins a trap that no longer exists \
+         — in which case delete it and the comment that cites it, deliberately"
+    );
+
+    // (4) Only PATH-BEARING tokens are recorded: a `--seed`/`42`/`mcmc` pair would make `apply()`
+    //     rewrite every unrelated digit in a text layer.
+    for (_, token) in pairs {
+        assert!(
+            token.starts_with("{{"),
+            "only a sink or {{{{in:…}}}} token may be a substitution; found {token:?}"
+        );
+    }
+
+    // ── (5) ★ THE REAL `path_roots`, asserted HERE because this is the only place a PRODUCTION
+    //        `run_cell` is driven.  The lib unit test for the residual guard must build a replica, and a
+    //        replica DRIFTS: a completeness critic measured exactly that — it dropped `temp_dir` from
+    //        production and the unit test still passed, because the replica had its own copy.  So the
+    //        list is pinned against the live function, both directions.
+    //
+    //        ⚠ It was also briefly EMPTY in this very increment: a review agent edited it to
+    //        `Vec::new()` while reproducing a finding and did not restore it.  Nothing would have
+    //        noticed — the residual backstop would simply have stopped existing.
+    let roots = &run.path_roots;
+    assert!(!roots.is_empty(), "the residual backstop must not be empty — it would silently not exist");
+    for (what, want) in [
+        ("the work dir", path_str_t(&w)),
+        ("the golden root", path_str_t(&root)),
+        ("the system temp dir", path_str_t(&std::env::temp_dir())),
+    ] {
+        assert!(
+            roots.iter().any(|r| r == &want),
+            "{what} ({want}) must be a residual root; got {roots:?}.  ⛔ `std::env::temp_dir()` in \
+             particular was LOST once already — the pre-W1-3 guard had it, the first rewrite dropped it, \
+             and a binary's own `mkdtemp` output stopped being caught."
+        );
+    }
+    // The cwd is derived, so assert it is PRESENT rather than assert its value.
+    if let Ok(cwd) = std::env::current_dir() {
+        assert!(
+            roots.iter().any(|r| r == &path_str_t(&cwd)),
+            "the cwd must be a residual root: a binary that derives a path from `current_dir()` — which \
+             `import` does when given no `-o` — produces a path NO token can substitute, so the cwd is \
+             the only thing that can catch it.  got {roots:?}"
+        );
+    }
+    // ⚠ `$HOME` is environment-dependent, so its ABSENCE is a legitimate state — but a silently
+    // narrower guard is not (T-17).  Asserted conditionally, and `write_cell`'s refusal PRINTS the roots
+    // it checked, so the narrowing is visible at the one moment it matters.
+    match std::env::var_os("HOME") {
+        Some(h) => assert!(
+            roots.iter().any(|r| r == &h.to_string_lossy().to_string()),
+            "HOME is set, so it must be a residual root; got {roots:?}"
+        ),
+        None => eprintln!(
+            "⚠ golden: HOME is unset, so the residual backstop is one prefix NARROWER than usual — a \
+             path under the home directory would not be caught.  Stated rather than silent."
+        ),
+    }
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// `Path` → `String`, the same way `cli::golden` renders one.
+fn path_str_t(p: &Path) -> String {
+    p.to_string_lossy().to_string()
+}
+
+/// ★ **W1-3's "done when", as the assertion rather than as a claim: a NORMALISED cell verifies from a
+/// DIFFERENT work dir — and the control PROVES the dependence by failing without the normalisation.**
+///
+/// `verify_cell` already runs each cell in a fresh per-process scratch dir, so "it passed" is weak
+/// evidence: the paths differ only in a pid. This forces the question both ways:
+///   1. the cell verifies OK from a work dir with a deliberately different name — the property;
+///   2. with the `normalize` declaration STRIPPED, the same cell reports ENGINE CHANGED at `stderr.txt`
+///      — so the property is CAUSED by the normalisation and not by the message happening to be
+///      path-free. ⛔ Without step 2 this test would pass just as well on a cell that never contained a
+///      path, which is exactly the vacuous-gate shape (T-3).
+#[test]
+fn a_normalised_cell_verifies_from_a_different_work_dir() {
+    let (idx, root) = load();
+    let spec = idx
+        .cells
+        .iter()
+        .find(|c| c.id == "mcmc/narrow-profile-mixture-no-owner")
+        .expect("the path-normalised demo cell")
+        .clone();
+    assert!(
+        spec.normalizes_paths("stderr.txt"),
+        "the fixture under test must BE a normalised cell, or this proves nothing"
+    );
+
+    // ⚠ **VARY THE DIRECTORY THE FROZEN TEXT ACTUALLY CONTAINS.**  An earlier version varied only the
+    // WORK dir — and this cell's frozen message carries `-m '{{in:lgc10}}'`, i.e. an INPUT path under
+    // the golden ROOT, so changing the work dir exercised nothing about the substitution that matters.
+    // An adversarial review caught that.  The ROOT is what must move, and `clone_tree` already does it.
+    //
+    // (1a) From a CLONED golden tree at a different absolute path — the real "frozen here, verifies
+    //      there" question.
+    {
+        let elsewhere = clone_tree("w13-elsewhere");
+        assert_ne!(elsewhere, root, "the clone must be at a DIFFERENT path or this proves nothing");
+        let (idx2, _) = golden::load_index(&elsewhere.join("INDEX.json")).expect("load the clone");
+        let spec2 = idx2.cells.iter().find(|c| c.id == spec.id).expect("the cell in the clone").clone();
+        let w = work("w13-elsewhere-run");
+        let (v, report) = verify_cell(Path::new(BIN), &elsewhere, &spec2, &w);
+        assert!(
+            v.is_ok(),
+            "a path-normalised cell must verify from a golden tree at a DIFFERENT absolute path \
+             (here {}): {v}",
+            elsewhere.display()
+        );
+        assert!(report.contains("refusal: exit 1 frozen"), "{report}");
+        let _ = std::fs::remove_dir_all(&elsewhere);
+        let _ = std::fs::remove_dir_all(&w);
+    }
+
+    // (1b) ...and from two work dirs whose names differ in more than a pid, which covers a SINK path
+    //      appearing in a future normalised cell's text even though this one's does not.
+    for tag in ["w13-alpha-aaaaaaaaaaaa", "w13-b"] {
+        let w = work(tag);
+        let (v, report) = verify_cell(Path::new(BIN), &root, &spec, &w);
+        assert!(
+            v.is_ok(),
+            "a path-normalised cell must verify from ANY work dir (here {}): {v}",
+            w.display()
+        );
+        assert!(report.contains("refusal: exit 1 frozen"), "{report}");
+        let _ = std::fs::remove_dir_all(&w);
+    }
+
+    // (1c) ★ The STRONGEST evidence, and it is free because it is already how the tier runs: this very
+    //      cell is verified by BOTH `evolmoves golden verify` (whose default `--index` is RELATIVE, so
+    //      the input renders to `rust/tests/golden/inputs/…`) AND by this cargo test (whose root is
+    //      `CARGO_MANIFEST_DIR`, so it renders ABSOLUTE) — two DIFFERENT rendered forms, one set of
+    //      frozen bytes.  That is a property no single-process test can demonstrate, so it is asserted
+    //      here as the relationship between the two: the frozen text must contain neither form.
+    {
+        let cell = load_cell(&root, &spec).expect("load");
+        let a = cell.artifacts.iter().find(|a| a.layer == "stderr.txt").expect("layer");
+        let frozen = std::fs::read_to_string(root.join(a.file.clone().unwrap())).expect("frozen bytes");
+        assert!(frozen.contains("{{in:lgc10}}"), "the frozen text must be in TOKEN form: {frozen}");
+        assert!(
+            !frozen.contains(&root.to_string_lossy().to_string()),
+            "no ABSOLUTE form may survive: {frozen}"
+        );
+        assert!(
+            !frozen.contains("rust/tests/golden/inputs/"),
+            "and no RELATIVE form either — `golden verify`'s default index is relative, so a frozen \
+             relative path would make the two drivers disagree: {frozen}"
+        );
+    }
+
+    // (2) THE CONTROL: strip the declaration and the same cell must FAIL — proving the pass above is
+    //     caused by the normalisation.  The frozen bytes hold the TOKEN, so comparing them against a
+    //     raw run (which holds this machine's absolute path) is exactly the mismatch.
+    let mut bare = spec.clone();
+    bare.normalize.clear();
+    let w = work("w13-control");
+    match verify_cell(Path::new(BIN), &root, &bare, &w).0 {
+        Verdict::EngineChanged { layer, detail, .. } => {
+            // ⚠ MEASURED: it breaks at `non-vacuity`, NOT at `stderr.txt`, and the reason is a genuine
+            // interaction worth recording.  `stderr.txt` is `recorded`, so a byte difference there is
+            // informational BY DESIGN (W1-2) — it is the CONTENT needle naming the token that fails,
+            // against raw text carrying this machine's absolute path instead.  That is the stronger
+            // failure of the two: it says the cell's own assertion stopped holding, not merely that
+            // some bytes moved.
+            assert_eq!(
+                layer, "non-vacuity",
+                "the control must break where the cell's ASSERTION lives; a recorded layer's byte \
+                 difference is informational by design"
+            );
+            assert!(
+                detail.contains("{{in:lgc10}}"),
+                "the report must name the TOKEN needle that is absent from un-normalised text: {detail}"
+            );
+        }
+        other => panic!(
+            "WITHOUT the `normalize` declaration this cell must FAIL — if it passes, the frozen bytes \
+             contain no path and this test is vacuous.  Got {}:\n{other}",
+            other.class()
+        ),
+    }
+    let _ = std::fs::remove_dir_all(&w);
+}
+
 /// ★ **R-D: a NAMED DIAGNOSTIC — does the binary verifying these cells share the profile that minted
 /// them?**  Reported, never folded into pass/fail, and the distinction is the whole design.
 ///
@@ -912,13 +1267,24 @@ fn declared_narrowings_are_a_countable_list_with_an_honest_provenance() {
             narrowed.push((&spec.id, n.ts_exit_code.clone()));
         }
     }
+    // ★ The expected count is DECLARED here on purpose, and asserted in BOTH directions.  Adding a
+    // declared narrowing therefore requires an explicit edit to this number — which IS the visibility
+    // the register exists for — and silently DROPPING one fails too, so the list cannot shrink by
+    // accident either (a removed narrowing is either a ported capability, which deserves a note, or a
+    // lost record of one).
+    //
+    // ⛔ Not a budget.  Under the no-capability-losses directive every entry is W6.B work and every
+    // entry is temporary by construction: when its capability is ported the cell's exit code moves and
+    // the cell fails at its `exit-code` layer.  A rising number is a fact to look at, not a quota.
+    const DECLARED_NARROWINGS_EXPECTED: usize = 2;
     assert_eq!(
         narrowed.len(),
-        1,
-        "expected exactly the one first declared-narrowing cell; found {narrowed:?}.  ⛔ This list is \
-         not a budget — under the no-capability-losses directive every entry is W6.B work and every \
-         entry is temporary — but it MUST stay countable, so a growing list is visible here rather than \
-         discovered by reading 51 suites."
+        DECLARED_NARROWINGS_EXPECTED,
+        "the declared-narrowing register has {} entr{}, the expected count is {DECLARED_NARROWINGS_EXPECTED}: \
+         {narrowed:?}.  Update the constant AND say which capability the new entry is waiting on — or, \
+         if one disappeared, record whether it was ported or merely dropped.",
+        narrowed.len(),
+        if narrowed.len() == 1 { "y" } else { "ies" }
     );
     eprintln!(
         "golden: {} DECLARED NARROWING cell(s) (native refuses, reference runs): {}",

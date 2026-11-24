@@ -159,7 +159,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **334 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 240, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → 334 on 2026-11-23 = the endgame's Phase-A increments 1 and 2 — W1-1/W1-2 (**+9** `cli::golden` unit tests, **+9** in `golden_mcmc.rs`) plus W10-3's profile DIAGNOSTIC (**+1** in `golden_mcmc.rs`, 14 → 24); ⚠ interim figures of 327 and 333 circulated mid-increment and are WRONG — re-measure with the `--list` recipe, never inherit) + the CI det-math clippy gate
+Rust: **340 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 243, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → 339 on 2026-11-23 = the endgame's Phase-A increments 1-3 — W1-1/W1-2 (**+9** `cli::golden` unit tests, **+9** in `golden_mcmc.rs`), W10-3's profile DIAGNOSTIC (**+1**), and W1-3 path normalisation (**+3** `cli::golden`, **+3** `golden_mcmc.rs`); ⇒ `cli::golden::tests` **11 → 23**, `golden_mcmc.rs` **14 → 27**.  ⚠ interim figures of 327/333/334 circulated mid-batch and are WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 (`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
 the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
@@ -170,6 +170,98 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 3 — W1-3: a frozen text layer stops being location-dependent (2026-11-23)
+Plan `doc/plans/rust-endgame.md` §3 W1-3. A CLI echoes its arguments, so a refusal message routinely
+embeds an absolute path — ✔ MEASURED: the C-mixture mixture-deferral message embeds the `-m` file's,
+which is why **the cell §6 named as the FIRST to freeze could not be frozen by increments 1+2**. A
+byte-frozen stderr would have verified only in the checkout that minted it, and failed SILENTLY anywhere
+else.
+- **★ REVERSE SUBSTITUTION, not redaction.** `PathNormalizer` records `(rendered, token)` pairs INSIDE
+  `run_cell`'s render loop and replaces each path with the ARGV TOKEN that produced it, so the frozen
+  text reads `-m '{{in:lgc10}}'` — location-independent AND *more* readable than the raw path, because
+  the token says what the file IS. ⛔ A redaction list was the tempting fix and §4.5 refuses that shape
+  BY NAME (*"make the GENERATOR deterministic at source, not a hand-written `volatile_fields` list
+  redacting the output of the thing under test"*); it is also lossy — `…/lg-c10.json` and `…/lg.json`
+  would both become `<path>`, so a cell would stop being able to tell which model the refusal named.
+- **Two traps, both real.** Only PATH-BEARING tokens are recorded (`spec.argv` also holds `"42"` and
+  `"mcmc"`; substituting those would rewrite every unrelated digit), and the LONGEST rendered string
+  substitutes first (`{{outprefix}}` renders to a path its own siblings extend). ⛔ And the pairs are
+  recorded in the loop rather than zipped from `argv_rendered` afterwards, because that pairing is
+  **off by one** — `run_cell` PREPENDS `--reproducible`, so `argv_rendered[i]` is the render of
+  `spec.argv[i−1]`; a naive zip maps every token to its PREDECESSOR's path, with the only symptom a
+  frozen cell whose substitutions silently do nothing.
+- **Declared per layer, and ALLOW-LISTED** (`NORMALIZABLE_LAYERS` = the two process TEXT streams). ⛔ A
+  sink FILE may legitimately contain a path — `import`'s manifest does, deliberately, since that is what
+  lets `launch` replay from elsewhere — so normalising one would be redacting the subject.
+- **★ Declaring it cannot LAUNDER anything**, which is what makes the declaration safe rather than an
+  escape: `write_cell` REFUSES on paths that survive normalisation, with a different message depending
+  on whether the layer declared `paths`. The backstop is five DERIVED prefixes (work dir, golden root,
+  system temp dir, cwd, `$HOME`) and `residual()`'s docs state what it still CANNOT see — a path the
+  BINARY itself transformed (canonicalised, made relative) and run-specific text that is not a path (a
+  pid, a hostname, a timestamp). ⚠ That last is **W1-5's** shape, which is why W1-3 does NOT claim to
+  have made `import --manifest` freezable.
+- **★ The mint now certifies the bytes it FREEZES.** The certification loop compared RAW native bytes
+  while the artifact loop froze NORMALISED ones — and `mint.ts` renders the native and reference legs
+  into SEPARATE directories, so any echoed path differs between them BY CONSTRUCTION. A normalised
+  `stdout.txt` cell could therefore never have minted, which is precisely what this increment claims to
+  unblock (✔ `import`'s entire stdout IS a path, measured). `mint.ts` gained
+  `renderWithPaths`/`normalizePaths` so each leg normalises with its OWN map and the equality is
+  meaningful again.
+- **THE CELL, finally frozen:** `mcmc/narrow-profile-mixture-no-owner` — refusal + DECLARED NARROWING
+  (✔ measured: the reference RUNS it and exits 0, loading the file as a 200-state BlockyRateMatrix) +
+  `normalize: ["paths"]`, so it exercises all three W1 mechanisms at once. ★ The strongest evidence that
+  it is location-independent is free and already running: `golden verify` renders the input path
+  **RELATIVE** (its default `--index` is relative) while the cargo test renders it **ABSOLUTE**
+  (`CARGO_MANIFEST_DIR`) — two different rendered forms, ONE set of frozen bytes, both green.
+- **⛔ THE REVIEW PROTOCOL FINDING, and it is the most reusable thing here: VERIFY AGENTS MUTATED
+  TRACKED FILES TWICE** — `path_roots` → `Vec::new()`, then three validator branches → `if false &&` —
+  in both cases reproducing a finding and not restoring. Caught only because the diff was captured
+  BEFORE launching and compared after; both restored byte-exact, then the tree was SNAPSHOTTED so the
+  remaining agents could not cost anything. ⇒ **capture a baseline diff before any review fan-out, and
+  read a verdict's evidence against the baseline, not the live tree** — a verdict quoting "`run_cell`
+  supplies an empty `path_roots`" was describing an agent's own edit.
+- **The review found 20 candidates / 7 distinct defects in the first cut, all fixed**, and three deserve
+  recording because each is a shape rather than a typo: (i) `residual()` had silently LOST the pre-W1-3
+  `std::env::temp_dir()` needle — a narrowing of the guard it replaced (T-15) inside the mechanism meant
+  to prevent that class; (ii) the gate that "proved" the un-launderable-path refusal **hand-fed its own
+  answer** via `path_roots`, so it proved only that the function reports what it is given — now derived
+  the way `run_cell` derives it, so the case ALSO fails if the roots stop being populated; (iii)
+  `record`'s empty-string guard was INVERTED, and `"abc".replace("", "X")` is `"XaXbXcX"`, so one empty
+  pair would turn a text layer into noise (unreachable today — which is exactly why it is worth a guard
+  rather than a comment).
+- **★★ THE COMPLETENESS CRITIC FOUND THAT THE FIX SHIPPED MID-REVIEW HAD **NO GATE AT ALL**, and it
+  measured that rather than inferring it:** it reverted the certification to compare RAW native bytes
+  and **every test in the repo stayed green**. No test anywhere supplied reference bytes for a layer
+  declaring `normalize`, because the one normalised cell's `stderr.txt` is native-only AND `recorded`
+  ⇒ never byte-certified. So the mechanism that makes the `import`-stdout family mintable could have
+  been deleted with no red. ⛔ **And the reason it shipped ungated is a process fact worth keeping:
+  the panel filed that finding REFUTED** — correct for the `stderr.txt` case, WRONG for `stdout.txt`,
+  which is byte-certified *and* in `NORMALIZABLE_LAYERS`, i.e. the reachable half. A refuted finding
+  that is then fixed anyway is a gate-shaped hole by construction. Now gated by
+  `the_mint_certifies_a_normalised_layer_in_token_form`, proven to bite against the critic's own
+  mutation.
+- **★ It also caught my OWN fix overreaching.** The remediated case (c) claimed it "ALSO fails if
+  `std::env::temp_dir()` is dropped from the list again" — ✔ MEASURED FALSE: dropping it left the test
+  green, because that case necessarily uses a hand-written REPLICA of the production root list (a lib
+  unit test cannot drive `run_cell`), and the replica had already drifted by two entries. ⇒ the claim is
+  deleted from the comment and the REAL list is pinned where a production run exists
+  (`path_normalizer_pairs_are_not_a_naive_zip` now asserts the work dir, golden root, system temp dir
+  and cwd BY NAME) — which also closes the hole that let a review agent silently empty `path_roots`.
+  ⚠ `$HOME` is read from the environment, so its absence is legitimate but a silently narrower guard is
+  not (T-17): the residual refusal now PRINTS the roots it checked.
+- **✔ And the byte-neutrality claim it flagged as unmeasured is now measured:** adding `cwd` + `$HOME`
+  broadens a MINT predicate for every row (T-15), so all three refusal cells were re-minted — **only
+  `minted.git_sha` moved** (HEAD had moved), both stderr artifacts byte-identical.
+- **★ And the mechanism-level fix for a class that bit TWICE in one increment:**
+  `every_test_a_cell_names_in_its_provenance_actually_exists`. A `cli::golden` doc comment cited
+  `path_normalizer_pairs_are_not_a_naive_zip` before it existed, and a frozen cell's `cross_checks`
+  cited its re-proving gate with the WRONG CASE. Both read as coverage; neither was. The guard EXTRACTS
+  the names from the cells (so a new cell needs no edit) and fails on a dangling jest suite or an
+  identifier that resolves only under a different case. ⚠ Its own first version required
+  `is_ascii_lowercase()`, so it was **blind to the very wrong-case defect it was written for** — caught
+  by perturbing it, and both directions are now proven to bite. *Provenance is precisely what a reader
+  cannot verify by reading, so a name that does not resolve there is worse than no name at all.*
 
 ### Rust-endgame Phase A, increment 2 — W10-3: CI can PASS, and the three tiers are DERIVED (2026-11-23)
 Plan `doc/plans/rust-endgame.md` §3 W10-3 + §6's Phase-A table ("do this EARLY, not at the end").

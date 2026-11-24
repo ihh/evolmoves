@@ -954,6 +954,60 @@
       },
       "trust": "single-oracle",
       "note": "REFUSAL cell, DECLARED-NARROWING shape -- and the measured counter-example to the plan's W1-1(c) rule that `exit-code` is TS-certified by equality of the CODE. MEASURED 2026-11-23: the reference CLI RUNS this configuration and exits 0 (2 rungs, treeScale 2/3, branchSlide 3/6, raserPerSite.siteNu.reassignGibbs 1/1), while the native binary refuses by name. So the frozen code CANNOT be certified by equality: it is `native-self` plus a CHECKED minted.declared_narrowing recording the reference's own measured code, and the writer refuses the declaration unless the two codes really do differ. Under the no-capability-losses directive this cell is TEMPORARY BY CONSTRUCTION -- when the RungCarry port lands the native exit moves to 0, this cell fails at its exit-code layer, and it must be re-minted as a parity cell. That failure is the point."
+    },
+    {
+      "id": "mcmc/narrow-profile-mixture-no-owner",
+      "family": "mcmc",
+      "file": "cells/mcmc/narrow-profile-mixture-no-owner.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:mix}}",
+        "-m", "{{in:lgc10}}",
+        "--seed", "1",
+        "--iterations", "5",
+        "-o", "{{out}}"
+      ],
+      "inputs": [
+        { "token": "mix", "file": "inputs/d2db68a981b9845b/mix4.sto" },
+        { "token": "lgc10", "file": "inputs/0de852337a55ee01/lg-c10.json" }
+      ],
+      "layers": ["exit-code", "stderr.txt"],
+      "expect_exit": 1,
+      "layer_policy": { "stderr.txt": "recorded" },
+      "normalize": { "stderr.txt": ["paths"] },
+      "require": {
+        "content": [
+          {
+            "check": "layer-absent",
+            "layer": "stderr.txt",
+            "needle": "panicked at",
+            "why": "MANDATORY on every refusal cell. This configuration's history is exactly why: with no owner installing a real CMixtureResident the native tier used to run to -inf and exit 0, and the sibling --gtr case PANICKED in gtr_params_from_rate_matrix. A needle set alone cannot tell a clean deferral from either. MEASURED at mint: no `panicked at`."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "-m '{{in:lgc10}}'",
+            "at_least": 1,
+            "why": "★ THE W1-3 PROOF, and the reason this cell could not be frozen before path normalisation: the refusal ECHOES the -m argument, which the harness renders to an absolute path. Normalised, the needle is the ARGV TOKEN -- so it asserts that the refusal names THE MODEL FILE THIS CELL SUPPLIED, which the raw absolute path could not do location-independently. MEASURED present 1x at mint."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "is a C-mixture profile-mixture model",
+            "at_least": 1,
+            "why": "Pins the REASON. MEASURED present 1x at mint. Before this guard existed the same argv exited 0 with a completely different tree from the reference, because model_spec could only return a PLACEHOLDER ZERO generator and that zero became both the target generator and the align-proposal base (exp(0*l) = I)."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "Deferred-by-name",
+            "at_least": 1,
+            "why": "MEASURED present 1x at mint. Distinguishes a NAMED deferral from an incidental failure -- the repo's own rule is that a refusal must say which guard fired, and an exit code cannot."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "REFUSAL cell, DECLARED-NARROWING shape, NORMALISED paths -- the first cell to exercise all three W1 mechanisms at once, and ★ the cell doc/plans/rust-endgame.md SS6 originally named as the first one to freeze. It could NOT be frozen by W1-1/W1-2 alone, for two MEASURED reasons: (1) the refusal message embeds the -m file's ABSOLUTE PATH, so a byte-frozen stderr would verify only in the checkout that minted it -- that is what W1-3's token-reverse substitution fixes, and the second content needle asserts the TOKEN rather than the path; (2) MEASURED 2026-11-23, the reference CLI RUNS this configuration and exits 0 (it loads the file as a 200-state BlockyRateMatrix; SPRA+pendant 1/2, treeScale 1/1), so the exit code cannot be certified by equality and the cell carries a CHECKED minted.declared_narrowing instead. Under the no-capability-losses directive this cell is temporary by construction: the real-generator fix is blocked on the per-class (Q_c, pi_c) PROPOSAL seam, and when it lands the native exit moves to 0 and this cell fails at its exit-code layer."
     }
   ]
 }

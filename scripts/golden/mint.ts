@@ -70,6 +70,8 @@ interface CellSpec {
   expect_exit?: number;
   /** `frozen` (default) | `recorded` per layer; mirrors `cli::golden::CellSpec::layer_policy`. */
   layer_policy?: Record<string, string>;
+  /** Per-layer normalisations; mirrors `cli::golden::CellSpec::normalize` (today only `["paths"]`). */
+  normalize?: Record<string, string[]>;
   trust: string;
   note: string;
 }
@@ -112,6 +114,8 @@ const GATES: Record<string, string> = {
     'ts/__tests__/native-cli-combination-matrix.test.ts :: "--sample-tkfdp \u00d7 --gamma: mutually-exclusive message, no panic, TS-identical" (the MIX_CONFLICT row, which asserts the native exit 1 + the message + the absence of a panic AND the same message in the TS stderr)',
   'mcmc/narrow-replica-raser-persite':
     'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "--replica \u00d7 --sample-raser-persite: refused BY NAME (state not carried across a block boundary)"',
+  'mcmc/narrow-profile-mixture-no-owner':
+    'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "-m <profile-mixture> plain (no owner flag) \u2014 was a silent mis-score, exit 0: named refusal" (the mixCases row with args [], which asserts the native exit 1 + MIX_MSG + Deferred-by-name + the absence of a panic)',
 };
 
 /** `--cross-check` entries per cell.  `ts-only` is the honest marker for a cell with NO independent
@@ -159,6 +163,12 @@ const CROSS_CHECKS: Record<string, string[]> = {
     "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
     'reference-refuses-identically: MEASURED, the reference CLI also exits 1 for this argv and its own stderr carries the same sentence (recorded needle-by-needle in minted.ts_stderr_needles, never as a byte certification)',
   ],
+  'mcmc/narrow-profile-mixture-no-owner': [
+    'ts-only',
+    "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+    'reference-runs-this: MEASURED, the reference CLI exits 0 here (it loads the file as a 200-state BlockyRateMatrix) -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified',
+    "path-normalised: the refusal echoes the -m argument, so stderr is frozen with every rendered path replaced by the ARGV TOKEN that produced it (W1-3); the frozen bytes contain no absolute path, which `a_normalised_cell_verifies_from_a_different_work_dir` re-proves on every run",
+  ],
   'mcmc/narrow-replica-raser-persite': [
     'ts-only',
     "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
@@ -180,6 +190,7 @@ const TS_UNSUPPORTED_FLAGS: Record<string, string[]> = {
   'cli/init': [],
   'mcmc/refuse-tkfdp-gamma': [],
   'mcmc/narrow-replica-raser-persite': [],
+  'mcmc/narrow-profile-mixture-no-owner': [],
 };
 
 /** REFUSAL cells where the REFERENCE REFUSES TOO: needles that must be present in the reference's own
@@ -204,6 +215,17 @@ const TS_STDERR_NEEDLES: Record<string, string[]> = {
  *  capability is ported the native exit code moves to 0, the cell FAILS loudly at its `exit-code` layer,
  *  and it must be re-minted as a parity cell.  That failure is the point. */
 const DECLARED_NARROWINGS: Record<string, string> = {
+  'mcmc/narrow-profile-mixture-no-owner':
+    'MEASURED: the reference CLI RUNS this configuration and exits 0 -- it loads the profile-mixture ' +
+    'file as a 200-state BlockyRateMatrix (SPRA+pendant 1/2, treeScale 1/1 at this seed) -- while the ' +
+    'native binary refuses by name because `model_spec` can only return a PLACEHOLDER ZERO generator ' +
+    'with no owner installing a real CMixtureResident, and that zero would become BOTH the target ' +
+    'generator AND the align-proposal base (exp(0*l) = I).  Refusing is the faithful minimum: the same ' +
+    'argv used to exit 0 with a completely different tree from the reference, i.e. a SILENT wrong ' +
+    'answer, and the sibling --gtr case PANICKED.  The real-generator fix is blocked on the per-class ' +
+    '(Q_c, pi_c) PROPOSAL seam, which MixtureCfg (a RATE mixture, one shared pi) cannot express.  So ' +
+    'this cell is temporary by construction under the no-capability-losses directive: when that seam ' +
+    'is built the native exit moves to 0 and this cell fails at its exit-code layer.',
   'mcmc/narrow-replica-raser-persite':
     "MEASURED: the reference CLI runs this configuration and exits 0 (a 2-rung replica chain with the " +
     "per-site nu owner resident); the native binary refuses by name because --sample-raser-persite's " +
@@ -230,7 +252,13 @@ const GATE_STRIP_FLAGS: Record<string, string[]> = {
   'cli/init': [],
   'mcmc/refuse-tkfdp-gamma': [],
   'mcmc/narrow-replica-raser-persite': [],
+  'mcmc/narrow-profile-mixture-no-owner': [],
 };
+
+/** Mirrors `cli::golden::CellSpec::normalizes_paths`. */
+function normalizesPaths(spec: CellSpec, layer: string): boolean {
+  return (spec.normalize?.[layer] ?? []).includes('paths');
+}
 
 function die(msg: string): never {
   process.stderr.write(`mint: ${msg}\n`);
@@ -268,8 +296,35 @@ function layerSource(layer: string, work: string): string | 'stdout' | 'stderr' 
 /** Render a cell's token argv, resolving `{{in:…}}` against the golden tree and the sink tokens against
  *  `work`.  `drop` removes a flag AND its value. */
 function render(spec: CellSpec, work: string, drop: string[] = []): string[] {
+  return renderWithPaths(spec, work, drop).argv;
+}
+
+/** ★ W1-3's MIRROR of `cli::golden::PathNormalizer`, built where the renderer already has both halves.
+ *
+ *  ⛔ Why the driver needs its own copy at all: this script renders the native and the reference legs
+ *  into SEPARATE directories (`natDir` / `tsDir`), so any path a CLI echoes DIFFERS between them by
+ *  construction.  The Rust writer certifies a normalised layer by comparing TOKEN-FORM bytes, so the
+ *  reference bytes handed to it must be normalised too — with the REFERENCE leg's own render map.  Hand
+ *  it raw bytes and the equality can never hold, which is exactly why a normalised `stdout.txt` cell
+ *  (every `import` cell: its whole stdout is a path) could not mint before this.
+ *
+ *  ⚠ The duplication is deliberate and SAFE rather than silent, on the same terms as `sinkPath` and
+ *  `layerSource` above: if this side resolved or substituted wrongly, the reference bytes would simply
+ *  fail the Rust writer's re-check and the mint would be REFUSED by name.  A drift here cannot bless
+ *  anything.  Only PATH-BEARING tokens are recorded, and the longest rendered string substitutes first —
+ *  both for the reasons spelled out on the Rust side. */
+function renderWithPaths(
+  spec: CellSpec,
+  work: string,
+  drop: string[] = [],
+): { argv: string[]; pairs: Array<[string, string]> } {
   fs.mkdirSync(work, { recursive: true });
   const argv: string[] = [];
+  const pairs: Array<[string, string]> = [];
+  const record = (rendered: string, tok: string) => {
+    if (rendered.length === 0) return; // `replace('', t)` would insert between every character
+    if (!pairs.some(([r]) => r === rendered)) pairs.push([rendered, tok]);
+  };
   for (let i = 0; i < spec.argv.length; i++) {
     const tok = spec.argv[i];
     if (drop.includes(tok)) {
@@ -278,16 +333,29 @@ function render(spec: CellSpec, work: string, drop: string[] = []): string[] {
     }
     const sink = sinkPath(tok, work);
     if (sink !== undefined) {
+      record(sink, tok);
       argv.push(sink);
     } else if (tok.startsWith('{{in:')) {
       const name = tok.slice(5, -2);
       const ir = spec.inputs.find((x) => x.token === name) ?? die(`cell ${spec.id}: no input token ${name}`);
-      argv.push(path.join(ROOT, ir.file));
+      const p = path.join(ROOT, ir.file);
+      record(p, tok);
+      argv.push(p);
     } else {
       argv.push(tok);
     }
   }
-  return argv;
+  pairs.sort((a, b) => b[0].length - a[0].length || a[0].localeCompare(b[0]));
+  return { argv, pairs };
+}
+
+/** Replace every rendered path with the ARGV TOKEN that produced it. */
+function normalizePaths(bytes: Buffer, pairs: Array<[string, string]>): Buffer {
+  let text = bytes.toString('utf-8');
+  for (const [rendered, tok] of pairs) {
+    if (text.includes(rendered)) text = text.split(rendered).join(tok);
+  }
+  return Buffer.from(text, 'utf-8');
 }
 
 const idx = JSON.parse(fs.readFileSync(INDEX, 'utf-8')) as { cells: CellSpec[] };
@@ -387,7 +455,8 @@ for (const id of wanted) {
   // ── (1) FULL-ARGV equality, per LAYER.  Native in the Audit tier; TS with the sinks it lacks stripped.
   const natDir = path.join(work, 'nat');
   const tsDir = path.join(work, 'ts');
-  const natArgv = render(spec, natDir);
+  const natRender = renderWithPaths(spec, natDir);
+  const natArgv = natRender.argv;
   const rn = spawnSync(NATIVE, ['--reproducible', ...natArgv], { cwd: REPO, encoding: 'buffer', timeout: 900000 });
   if (rn.status !== expectExit) {
     die(`cell ${id}: native exited ${rn.status}, the cell declares ${expectExit}\n${(rn.stderr ?? Buffer.alloc(0)).toString()}`);
@@ -407,7 +476,8 @@ for (const id of wanted) {
     if (noise.length) die(`cell ${id}: native wrote unexpected stderr:\n  ${noise.join('\n  ')}`);
   }
 
-  const tsArgv = render(spec, tsDir, tsStrip);
+  const tsRender = renderWithPaths(spec, tsDir, tsStrip);
+  const tsArgv = tsRender.argv;
   const rt = spawnSync('npx', ['tsx', CLI, ...tsArgv], { cwd: REPO, encoding: 'buffer', timeout: 900000, maxBuffer: 1 << 26 });
   const tsErrText = (rt.stderr ?? Buffer.alloc(0)).toString();
   if (!isRefusal && rt.status !== 0) {
@@ -461,14 +531,22 @@ for (const id of wanted) {
     //   differ.  It is still MATERIALISED and handed to the Rust writer, which requires the difference
     //   to be real before it will record the narrowing — so the escape is a checked fact here too,
     //   never a comparison this driver skipped.
-    if (!nb.equals(tb) && !(layer === 'exit-code' && narrowing)) {
+    // Compared in the SAME form the writer certifies: TOKEN form for a normalised layer, raw otherwise.
+    // ⚠ Without this the two legs' different render dirs make a path-bearing layer unequal BY
+    // CONSTRUCTION, and the script would report a native-vs-reference mismatch that is really a
+    // difference of directory — a false accusation against the engine.
+    const nbc = normalizesPaths(spec, layer) ? normalizePaths(nb, natRender.pairs) : nb;
+    const tbc = normalizesPaths(spec, layer) ? normalizePaths(tb, tsRender.pairs) : tb;
+    if (!nbc.equals(tbc) && !(layer === 'exit-code' && narrowing)) {
       process.stderr.write(`FAIL ${id}: native ${layer} != TS ${layer} at the full argv (native ${nb.length} B, TS ${tb.length} B) — NOT MINTED.\n`);
       mismatch = true;
       break;
     }
-    // Materialise the reference bytes so the Rust writer can RE-READ and re-check them itself.
+    // Materialise the reference bytes so the Rust writer can RE-READ and re-check them itself —
+    // NORMALISED with the REFERENCE leg's own render map when the cell declares it, because that is the
+    // form the writer compares (it freezes the normalised native text).
     const p = path.join(work, `ts-layer-${layer.replace(/[^A-Za-z0-9.]/g, '_')}`);
-    fs.writeFileSync(p, tb);
+    fs.writeFileSync(p, normalizesPaths(spec, layer) ? normalizePaths(tb, tsRender.pairs) : tb);
     tsLayerFiles.push([layer, p]);
   }
   if (mismatch) {
