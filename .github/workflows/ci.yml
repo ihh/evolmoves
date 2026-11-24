@@ -1,17 +1,33 @@
-## Continuous integration: typecheck + the fast test suite on every push / PR to main & evolbrew.
+## Continuous integration — the THREE jest tiers plus the Rust tiers, each as its own job.
 ##
-## WHY THIS EXISTS.  The fast suite (`npm test`, ~2300 tests, excludes the long `_stat_*` suite)
-## already contains the guard/lint tests that catch cross-cutting regressions — the detmath seam
-## lint, the CLI↔manifest drift guard, the options-spec key↔flag consistency check, the kernel
-## reproducibility firewall, the WASM-parity drift catchers, etc.  Those guards only help if they
+## WHY THIS EXISTS.  The guard tests are what catch cross-cutting regressions — the detmath seam lint,
+## the CLI↔manifest drift guard, the options-spec key↔flag consistency check, the kernel reproducibility
+## firewall, the WASM-parity drift catchers, the golden-fixture tier.  Those guards only help if they
 ## actually GATE merges: during heavy parallel-agent development, feature branches were merged after
-## running only their OWN targeted tests, so a handful of pre-existing RED guards accumulated on the
-## branch unnoticed.  This workflow makes the full fast suite a required signal — a red guard blocks
-## the merge instead of silently riding along.
+## running only their OWN targeted tests, so pre-existing RED guards accumulated unnoticed.
 ##
-## Runs the NODE-target WASM build first (rust/pkg is gitignored) so the WASM-parity tests compare
-## against a current binary, not a stale/missing one.  The long statistical suite (`npm run
-## test:stat`, ~30+ min) is deliberately NOT run here — it belongs in a nightly/dispatch job.
+## ⛔ WHY IT WAS REWRITTEN (2026-11-23, rust-endgame W10-3).  The previous final step was a bare
+## `npm test` under `timeout-minutes: 60`, and `npm test` is a bare `jest` — so it collected the WHOLE
+## estate: 364 fast suites PLUS the ~37-minute `native-cli-*` tier PLUS the ~93-minute
+## `engine-logsub-parity` backstop, two tiers that this repo records as TIMING OUT under full jest
+## parallelism anyway.  **The job could not pass**, which means none of the guards above gated anything.
+## That is the opposite of this file's stated purpose.
+##
+## ★ THE TIERS ARE DERIVED, NOT RETYPED.  Passing `--testPathIgnorePatterns` on the CLI REPLACES the
+## config's array rather than extending it, so the old prose recipe had to restate all twelve base
+## patterns — a hand-maintained list, and the easily-missed entry (`ledger-dynamodb-store`) is the one
+## whose omission silently breaks the tier's zero-skip property.  `jest.config.tier1.mjs` SPREADS the
+## base array instead, `package.json` exposes each tier as a command, and
+## `ts/__tests__/test-tier-partition.test.ts` asserts the three tiers EXACTLY PARTITION the estate —
+## no overlap (which would drag a 93-minute file into the fast job) and no gap (which would silently
+## drop suites from every job at once, and look like a faster green run).
+##
+## Measured locally, so the timeouts are hang-catchers rather than suite-size limits:
+##   tier-1          364 suites / 3204 tests   ~5 min      (~28 min on a 2-core runner by 2026-09)
+##   native-cli      73 suites / ~741 tests    ~37 min     must be --runInBand
+##   backstop        1 suite / ~1019 cases     ~93 min     nightly/dispatch only
+##   cargo           333 tests                 ~2 min + the release compile
+## The long statistical suite (`npm run test:stat`, 1-2 h) stays out of CI entirely by design.
 name: CI
 
 on:
@@ -20,6 +36,7 @@ on:
     paths:
       - 'ts/**'
       - 'rust/**'
+      - 'scripts/golden/**'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig*.json'
@@ -28,6 +45,10 @@ on:
   pull_request:
     branches: [main, evolbrew]
   workflow_dispatch:
+  # Nightly, for the one tier too slow to gate a merge.  The other jobs run too — a nightly green on
+  # the full estate is the point.
+  schedule:
+    - cron: '0 7 * * *'
 
 # Cancel a superseded in-flight run for the same ref (a newer push wins).
 concurrency:
@@ -38,22 +59,72 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # ── Rust: the native crate's own tests + the det-math seam guard + the golden fixture tier.
+  rust:
     runs-on: ubuntu-latest
-    # The fast suite alone took ~28 min on the 2-core runner by 2026-09 (~3000 tests, many spawning
-    # the CLI), so 30 left no headroom; 60 keeps the timeout a hang-catcher, not a suite-size limit.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
+      # Cache the cargo registry and the target dir: the RELEASE profile is `lto = true` with
+      # `codegen-units = 1`, so a cold compile dominates this job.  First-party action only.
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      # ★ RELEASE, --features cli, and the profile is PINNED rather than incidental.
+      #
+      # ⛔ The previous step ran a DEBUG `cargo test`, so `golden_{mcmc,cli,kernel}.rs` spawned the DEBUG
+      # `CARGO_BIN_EXE_evolmoves` against cells minted from a RELEASE binary.  Two consequences, both
+      # measured: (1) `BuildInfo` records the release-profile knobs INCLUDING `debug_assertions`, which
+      # this repo records as load-bearing (Batch C ⑨), and the provenance block is deliberately excluded
+      # from pass/fail — so any future profile sensitivity would be SILENT BY DESIGN; (2) the two
+      # profiles do not even run the same test SET, because `engine/topology/carried_clv.rs` has a
+      # `#[cfg(all(test, debug_assertions))]` case.  The tier is green under both today, so the profile
+      # is EMPIRICALLY neutral — which is exactly the kind of claim that should be pinned rather than
+      # relied on.  `golden_mcmc.rs::the_golden_cells_were_minted_under_this_profile` reports a
+      # mismatch as a NAMED DIAGNOSTIC, never as a failure.
+      - name: Rust tests (release, --features cli — matching the golden mint provenance)
+        run: cargo test --release --manifest-path rust/Cargo.toml --features cli
+
+      # The native⇔wasm det-math seam guard, ENFORCING: a new bare-f64 transcendental call site BLOCKS
+      # the merge instead of riding along as an advisory warning (it would silently reintroduce the
+      # system-libm dependency that breaks native==wasm bit-identity within ~10 accept iterations).
+      # Both feature sets: lib-only AND --features cli (the clap binary compiles main.rs).
+      - name: Rust det-math seam-guard (clippy disallowed_methods, denied)
+        run: |
+          rustup component add clippy
+          cargo clippy --manifest-path rust/Cargo.toml -- -D clippy::disallowed_methods
+          cargo clippy --manifest-path rust/Cargo.toml --features cli -- -D clippy::disallowed_methods
+
+      # The frozen-fixture tier from the CLI as well as from cargo, because the CLI path is what a
+      # release check runs and it exercises the four-way exit discipline (0 ok / 1 changed / 2 stale /
+      # 3 desync / 4 untrusted / 5 inaccurate / 6 known-defect-resolved).
+      - name: Golden fixtures (evolmoves golden verify)
+        run: ./rust/target/release/evolmoves golden verify
+
+  # ── Tier 1: the fast jest suite.  The tier every PR must keep green.
+  tier1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
           cache-dependency-path: package-lock.json
 
-      # rustup + cargo are preinstalled on the runner; add the wasm target + the official wasm-pack
-      # so the node-target WASM the parity tests load is built from the current rust/src.
+      # rustup + cargo are preinstalled on the runner; add the wasm target + the official wasm-pack so
+      # the node-target WASM the parity tests load is built from the current rust/src.  ⚠ Load-bearing:
+      # `rust/pkg` is gitignored, and a stale/absent binary makes the WASM-parity suites compare a
+      # current TS reference against an old engine.
       - name: Set up wasm toolchain
         run: |
           rustup target add wasm32-unknown-unknown
@@ -65,23 +136,79 @@ jobs:
       - name: Build node-target WASM (rust/pkg)
         run: npm run build:wasm:node
 
-      # INC-O0a (Phase-2 gate-opener): run the native crate's 155 #[test]s + MAKE THE
-      # native⇔wasm det-math seam-guard (clippy.toml disallowed_methods) ENFORCING — a new
-      # bare-f64 transcendental call site now BLOCKS the merge instead of riding along as an
-      # advisory warning (it would silently reintroduce the system-libm dependency that breaks
-      # native==wasm bit-identity within ~10 accept iterations).  Debug `cargo test` (no LTO)
-      # keeps the compile fast; f64 numerics are identical to the release build (no fast-math).
-      # Both feature sets: lib-only AND --features cli (the clap binary compiles main.rs).
-      - name: Rust native tests (cargo test)
-        run: cargo test --manifest-path rust/Cargo.toml --features cli
-      - name: Rust det-math seam-guard (clippy disallowed_methods, denied)
-        run: |
-          rustup component add clippy
-          cargo clippy --manifest-path rust/Cargo.toml -- -D clippy::disallowed_methods
-          cargo clippy --manifest-path rust/Cargo.toml --features cli -- -D clippy::disallowed_methods
-
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Fast test suite (excludes _stat_*)
-        run: npm test
+      - name: Tier-1 fast suite
+        run: npm run test:tier1
+
+  # ── Tier 3: the native-CLI tier.  73 suites, each spawning BOTH tiers; --runInBand because
+  #    `native-cli-tkfdp` passes in-band and TIMES OUT under full parallelism.
+  native-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Set up wasm toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Build node-target WASM (rust/pkg)
+        run: npm run build:wasm:node
+
+      # ⚠ These suites spawn `rust/target/release/evolmoves` with `--reproducible`, and skip themselves
+      # when it is absent — so WITHOUT this build the whole tier would be green and vacuous.  The
+      # `[[bin]]` has `required-features = ["cli"]`, so a plain `cargo build --release` leaves it absent.
+      - name: Build the native binary (required-features = cli)
+        run: cargo build --release --manifest-path rust/Cargo.toml --features cli
+
+      - name: Native-CLI tier (--runInBand)
+        run: npm run test:native-cli
+
+  # ── Tier 2: the engine↔wasm parity backstop.  ONE 21,781-line file, ~93 min, so it gates a nightly
+  #    rather than a merge.  ⚠ Never run it concurrently with other jest.
+  backstop:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Set up wasm toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Build node-target WASM (rust/pkg)
+        run: npm run build:wasm:node
+
+      - name: engine-logsub-parity backstop
+        run: npm run test:backstop

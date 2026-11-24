@@ -40,6 +40,30 @@
 //! distance — in this project a ~1e-14 residual is a canary for an unported fast path, not noise, and
 //! the difference between "chase it" and "shrug" is whether the report says 1 ULP or 10^6.
 //!
+//! ## The REFUSAL family, and WHAT IT IS BLIND TO — written down, because nothing else states it
+//! A refusal cell freezes `exit-code` (byte-exact) plus `stderr.txt` (RECORDED: stored and sha-guarded,
+//! never byte-compared, because a message copy-edit across ~330 `die()` sites is a legitimate change
+//! that must not read as `ENGINE CHANGED`).  Its assertion is therefore: *one integer, plus a declared
+//! needle set, plus the mandatory absence of `"panicked at"`.*
+//!
+//! ⛔ **Which means it CANNOT see, and no reader should assume otherwise:**
+//! * **SIDE EFFECTS.**  A refused run that nonetheless wrote a partial `-o` file, left a checkpoint
+//!   behind, or created its output directory is INDISTINGUISHABLE from a clean refusal here.  A cell
+//!   that cares must freeze the sink as a layer, or declare a `layer-absent` content check over it.
+//! * **The REST of the message.**  Only the declared needles are asserted; a refusal could grow a
+//!   second, wrong sentence and still pass.  That is the deliberate price of `recorded`, and the drift
+//!   is COUNTED (`recorded-differs:` in the verify report) rather than hidden.
+//! * **WHY the reference refused.**  For a shared refusal the only cross-tier evidence is the exit code
+//!   plus `minted.ts_stderr_needles` — needles measured in the reference's own stderr.  Nothing asserts
+//!   the two tiers refused for the same reason beyond those strings.
+//! * **ANYTHING NUMERIC.**  A refusal fires at config time, so there is no chain, no digest, no trace —
+//!   which is also why the `mcmc` family's ExecMode control is SCOPED to chain cells (an ExecMode change
+//!   cannot move a config-time guard, by construction) rather than extended to these.
+//!
+//! ⚠ And the TIER PAIR, stated per T-14: a refusal cell compares **the native binary now** against
+//! **the native binary at mint**, with the reference's agreement recorded ONCE at mint and never
+//! re-measured.  It is not a differential gate and must not be read as one.
+//!
 //! ## Freezing a WRONG value is the dominant risk
 //! A golden has zero statistical power about correctness; if the certification was wrong it makes the
 //! bug immortal and *protects* it.  Mechanical defences, all enforced at load or at mint:
@@ -101,17 +125,53 @@ pub struct CellSpec {
     /// * `"trajectory-digest"` / `"out.sto"` / `"trace.tsv"` / `"move-stats.tsv"` — the `mcmc`
     ///   family's four sinks, written by the `{{hash}}` / `{{out}}` / `{{trace}}` / `{{stats}}` tokens;
     /// * `"stdout.txt"` — the process's own standard output (what a subcommand's answer usually IS);
+    /// * `"stderr.txt"` — the process's own standard error (what a REFUSAL's answer IS);
+    /// * `"exit-code"` — the process's exit status, as decimal text (`"signal"` when it was killed);
     /// * `"outprefix:<suffix>"` — the file at `<the {{outprefix}} path><suffix>`, e.g.
     ///   `outprefix:.clades.tsv`;
     /// * `"file:<tag>"` — the file at the `{{file:<tag>}}` path, e.g. `file:emit-model.json`.
     ///
-    /// ★ The last two tie the layer name to the ARGV TOKEN that produced the path, so there is no
-    /// second list to keep in step with `argv` — a missing token is reported by name instead of
-    /// silently freezing nothing.  ⛔ `input_digest` deliberately does NOT cover `layers` (verified:
-    /// [`input_digest`] hashes `argv ‖ exec_mode ‖ inputs`), which is what makes generalising the
-    /// layer machinery FIXTURE-STALE-neutral for already-committed cells.
+    /// ★ The `outprefix:` / `file:` forms tie the layer name to the ARGV TOKEN that produced the path,
+    /// so there is no second list to keep in step with `argv` — a missing token is reported by name
+    /// instead of silently freezing nothing.  ⛔ `input_digest` deliberately does NOT cover `layers`
+    /// (verified: [`input_digest`] hashes `argv ‖ exec_mode ‖ inputs ‖ expect_exit?`), which is what
+    /// makes generalising the layer machinery FIXTURE-STALE-neutral for already-committed cells.
     #[serde(default)]
     pub layers: Vec<String>,
+    /// ★ The exit code this cell DECLARES the binary must return.  Absent ⇒ the implicit `0`.
+    ///
+    /// A non-zero value makes this a **REFUSAL CELL** ([`CellSpec::is_refusal`]), and that is the only
+    /// shape in which 51 of the 73 `native-cli-*` suites' assertions are expressible at all: they assert
+    /// a clean `die()` carrying a named message, and `run_cell` used to report any non-zero exit as
+    /// `EngineChanged { layer: "spawn" }` before a single layer was collected.
+    ///
+    /// ⛔ **It enters [`input_digest`] ONLY when `Some`.**  The digest hashes a fixed byte stream over
+    /// the 33 committed cells; appending an `expect_exit` section unconditionally would move all 33 at
+    /// once, turning every cell FIXTURE STALE exactly when re-minting an `mcmc` cell still requires the
+    /// TypeScript being retired.  Appending only when `Some` leaves the stream byte-identical.  Side
+    /// effect, correct and harmless: changing a cell from absent to an explicit `Some(0)` DOES report
+    /// FIXTURE STALE, because its declared question changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_exit: Option<i32>,
+    /// Per-layer COMPARISON policy, as data: `"frozen"` (the default — byte-compared, a mismatch is a
+    /// verdict) or `"recorded"` (stored and sha-guarded, but NOT compared; a difference is a counted
+    /// informational line).
+    ///
+    /// ★ `recorded` exists for exactly one measured reason: a refusal MESSAGE is a frequent legitimate
+    /// edit across ~330 `die()` sites, and a byte freeze would report a copy-edit as ENGINE CHANGED —
+    /// the wrong word, whose natural response is a regen, i.e. the re-baseline risk re-entering through
+    /// the most-edited surface in the binary.  ✔ The repo's own live practice agrees: **195**
+    /// `stderr…toContain` needles versus **5** `toBe(`.
+    ///
+    /// ⛔ [`load_cell`] REFUSES a `recorded` layer that carries no [`ContentCheck`], because such a layer
+    /// would assert NOTHING: it is stored, not compared, and nothing else reads it.
+    ///
+    /// ⚠ Like `layers`, this is deliberately NOT in `input_digest`: it is a statement about what is
+    /// asserted, not about what was asked.  What stops a silent WEAKENING (flipping a layer to
+    /// `recorded` to make a failure go away) is the family gate, which pins the refusal shape
+    /// (`exit-code` frozen, `stderr.txt` recorded) plus the no-content-check refusal above.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layer_policy: BTreeMap<String, String>,
     /// Non-vacuity requirements, RE-MEASURED on every verify (see [`NonVacuity`]).
     #[serde(default)]
     pub require: NonVacuity,
@@ -137,6 +197,249 @@ pub struct CellSpec {
     pub trust: String,
     /// Free text: what this cell exists to exercise.
     pub note: String,
+}
+
+/// Layers whose bytes are frozen INLINE in `Artifact.value` rather than as a sibling file: both are a
+/// handful of characters, so a file per cell would be noise.
+pub const INLINE_LAYERS: [&str; 2] = ["trajectory-digest", "exit-code"];
+
+/// A REFUSAL cell's mandatory leading layers, in check order.
+///
+/// `exit-code` FIRST because it is the most discriminating thing a refusal has (a refusal that starts
+/// succeeding, or starts PANICKING with exit 101, is the failure that matters), and `stderr.txt` before
+/// any `stdout.txt` because a refusal's answer is on stderr.
+pub const REFUSAL_LAYER_ORDER: [&str; 2] = ["exit-code", "stderr.txt"];
+
+/// ⛔ The ONLY layers a cell may declare `recorded`, i.e. the only bytes in this tier that are frozen
+/// without being compared.
+///
+/// ★ An ALLOW-LIST, not a free choice, and that is the whole point: `layer_policy` is deliberately
+/// outside `input_digest` (it says what is ASSERTED, not what was ASKED), so without this list a
+/// `trace.tsv` or an `out.sto` could be flipped to `recorded` with one weak content check and
+/// `golden verify` would still exit 0 — a silent un-freezing of a reference-certified answer, which is
+/// the re-baseline risk arriving through the policy field instead of through `regen`.
+///
+/// `stderr.txt` earns its place by measurement, not convenience: a refusal MESSAGE is edited across ~330
+/// `die()` sites, the two tiers word theirs differently by design, and the repo's own live practice is
+/// **195** `stderr…toContain` needles against **5** `toBe(`.  Adding a layer here needs the same kind of
+/// argument, written down.
+pub const RECORDABLE_LAYERS: [&str; 1] = ["stderr.txt"];
+
+/// A PSEUDO-LAYER key under which the mint driver supplies the REFERENCE implementation's own stderr.
+///
+/// ★ Not a frozen layer and never written into the cell: the two tiers word their refusals differently
+/// by design, so those bytes cannot be an answer.  They are EVIDENCE — the thing the writer re-reads to
+/// check that every declared `ts_stderr_needles` entry is actually present, so the needle is a checked
+/// fact inside the writer rather than a claim the driver asserts by passing a flag.  Named with a `__`
+/// prefix so it can never collide with a real layer tag.
+pub const TS_STDERR_EVIDENCE: &str = "__ts-stderr-evidence";
+
+/// An exit code no cell may DECLARE.
+///
+/// 101 is the Rust panic code.  A cell asking for it would be freezing a CRASH as though it were an
+/// answer — and "a clean deferral, never an engine panic" is the single property every refusal test in
+/// this repo asserts by hand.  Refused at declaration rather than left to the panic-needle guard,
+/// because the needle guard is about the MESSAGE and this is about the CONTRACT.
+pub const PANIC_EXIT_CODE: i32 = 101;
+
+/// The needle every refusal cell must require to be ABSENT from its stderr.
+///
+/// ★ Mandatory, not conventional.  The failure mode this catches has happened repeatedly in this repo:
+/// a configuration that USED to die cleanly starts reaching an engine `assert!` and exits 101 with a
+/// panic message — which still "refuses", still exits non-zero, and would satisfy a needle-set check
+/// that only looked for the message's presence.  Every live `native-cli-*` refusal test already asserts
+/// `not.toContain('panicked at')` for this reason; the harness makes it structural.
+pub const PANIC_NEEDLE: &str = "panicked at";
+
+impl CellSpec {
+    /// Is this a REFUSAL cell — one that declares a NON-ZERO exit code?
+    ///
+    /// `Some(0)` is deliberately NOT a refusal: it is an explicit statement that the run must succeed,
+    /// which is the implicit default anyway.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self.expect_exit, Some(c) if c != 0)
+    }
+    /// The exit code the cell asks for: its declaration, or the implicit `0`.
+    pub fn wanted_exit(&self) -> i32 {
+        self.expect_exit.unwrap_or(0)
+    }
+    /// The declared comparison policy for one layer.  Unknown layer names and unknown policy values are
+    /// refused by [`check_spec_policy`], so this cannot silently default a typo to `"frozen"`.
+    pub fn policy_of(&self, layer: &str) -> &str {
+        self.layer_policy.get(layer).map(String::as_str).unwrap_or("frozen")
+    }
+    /// Is this layer stored-but-not-compared?
+    pub fn is_recorded(&self, layer: &str) -> bool {
+        self.policy_of(layer) == "recorded"
+    }
+}
+
+/// The DECLARATION-level checks on a spec: everything that can be decided from `INDEX.json` alone,
+/// before any process runs.
+///
+/// ★ Single-sourced deliberately: it is called from BOTH [`load_cell`] (so a verify refuses) and
+/// [`write_cell`] (so a MINT refuses).  Without the second call a mint could write a cell that then
+/// fails to load — a fixture nobody can verify, discovered one commit later.
+pub fn check_spec_policy(spec: &CellSpec) -> Result<(), String> {
+    // (1) Every `layer_policy` key must name a layer the cell actually freezes, and every value must be
+    //     one the harness implements.  A stale key is a silent no-op — exactly the hand-maintained-list
+    //     drift this repo has paid for repeatedly — and an unknown value would read as a policy that is
+    //     in force when it is not.
+    for (layer, policy) in &spec.layer_policy {
+        if !spec.layers.iter().any(|l| l == layer) {
+            return Err(format!(
+                "layer_policy names layer {layer:?}, which this cell does not freeze (declared: {}).  A \
+                 policy for a layer that is not frozen is asserted by nothing and reads as a policy that \
+                 is in force.",
+                spec.layers.join(", ")
+            ));
+        }
+        if policy != "frozen" && policy != "recorded" {
+            return Err(format!(
+                "layer_policy[{layer:?}] is {policy:?}; the implemented policies are \"frozen\" (the \
+                 default: byte-compared) and \"recorded\" (stored, NOT compared).  An unrecognised value \
+                 is a HARD failure, not a fall-back to \"frozen\"."
+            ));
+        }
+    }
+    // An exit code no cell may ASK FOR: 101 is the Rust panic code, and a cell declaring it would be
+    // freezing a crash as though it were an answer.
+    if spec.expect_exit == Some(PANIC_EXIT_CODE) {
+        return Err(format!(
+            "expect_exit is {PANIC_EXIT_CODE}, the Rust PANIC code.  A cell may not declare a crash as \
+             its expected answer — 'a clean deferral, never an engine panic' is the property every \
+             refusal test in this repo asserts by hand.  If the binary really panics here, the defect is \
+             the missing CLI mirror for an engine assert!, not the fixture."
+        ));
+    }
+    // Every content check must read a layer the cell DECLARES, or it can never run.  `verify_cell`
+    // already refuses this at load; checked here too so a MINT cannot write such a cell in the first
+    // place (the two call sites are the whole reason this function is shared).
+    for c in &spec.require.content {
+        if !spec.layers.iter().any(|l| l == &c.layer) {
+            return Err(format!(
+                "content check {:?} reads layer {:?}, which this cell does not freeze (declared: {}).  A \
+                 predicate over a layer that is never collected is asserted by nothing.",
+                c.check,
+                c.layer,
+                spec.layers.join(", ")
+            ));
+        }
+        // ...and the DECLARATION-level half of the predicate's own validity (a vacuous parameterisation,
+        // an unimplemented tag) is decidable without any bytes, so it belongs here rather than being
+        // discovered at verify time and reported as ENGINE CHANGED — which would be the wrong word for a
+        // fixture that was never well-formed.
+        validate_content_check(c)?;
+    }
+    // (2) THE REFUSAL SHAPE, checked BEFORE the generic rules below.
+    //     ⚠ ORDER IS LOAD-BEARING, and it was MEASURED the wrong way round first: with the generic
+    //     "a `recorded` layer needs a reader" rule first, flipping `exit-code` to `recorded` was
+    //     reported as "add a content check" — true, but two hops from the real answer ("the exit code
+    //     must stay frozen").  The most SPECIFIC diagnosis has to come first, or the harness talks the
+    //     reader into satisfying the generic rule and only then tells them the shape forbids it.  Three mandatory properties, each of which a live `native-cli-*` refusal
+    //     test already asserts by hand; the harness makes them structural so a new refusal cell cannot
+    //     be weaker than the jest test it transcribes.
+    if spec.is_refusal() {
+        let want: Vec<&str> = REFUSAL_LAYER_ORDER.to_vec();
+        if spec.layers.len() < want.len() || spec.layers[..want.len()] != *want {
+            return Err(format!(
+                "a refusal cell (expect_exit {:?}) must declare the layers {:?} FIRST, in that order; \
+                 this cell declares {:?}.  The exit code is the most discriminating layer a refusal has \
+                 (a refusal that starts PANICKING at 101 still exits non-zero), and stderr carries the \
+                 message.",
+                spec.expect_exit, want, spec.layers
+            ));
+        }
+        if !spec.is_recorded("stderr.txt") {
+            return Err(
+                "a refusal cell must declare `layer_policy[\"stderr.txt\"] = \"recorded\"`.  A \
+                 byte-frozen refusal message reports a legitimate copy-edit as ENGINE CHANGED, whose \
+                 natural response is a regen — the re-baseline risk re-entering through the most-edited \
+                 surface in the binary."
+                    .into(),
+            );
+        }
+        if spec.is_recorded("exit-code") {
+            return Err(
+                "a refusal cell's `exit-code` layer must stay `frozen` (byte-exact).  It is the one part \
+                 of a refusal that is unambiguous and cheap to compare; recording it would leave the \
+                 refusal asserted only by substrings."
+                    .into(),
+            );
+        }
+        let has_panic_guard = spec.require.content.iter().any(|c| {
+            c.check == "layer-absent" && c.layer == "stderr.txt" && c.needle == PANIC_NEEDLE
+        });
+        if !has_panic_guard {
+            return Err(format!(
+                "a refusal cell must declare `{{ check: \"layer-absent\", layer: \"stderr.txt\", needle: \
+                 {PANIC_NEEDLE:?} }}`.  Without it the cell would be satisfied by an engine PANIC (exit \
+                 101 also 'refuses', and the message needle can still appear in a panicking run's \
+                 stderr) — the difference between a clean deferral and a crash is the whole point of \
+                 every refusal test in this repo."
+            ));
+        }
+        // A refusal that asserts only the absence of a panic asserts almost nothing: it would pass on
+        // any die() at all, including one with the wrong reason.  Require at least one POSITIVE needle.
+        let positives = spec
+            .require
+            .content
+            .iter()
+            .filter(|c| c.check == "layer-min-occurrences" && c.layer == "stderr.txt")
+            .count();
+        if positives == 0 {
+            return Err(
+                "a refusal cell must declare at least one POSITIVE stderr needle \
+                 (`layer-min-occurrences`) naming the refusal it freezes.  The panic guard alone is \
+                 satisfied by ANY clean die(), including one that fires for the wrong reason — and \
+                 'an exit code cannot say WHICH guard fired' is this repo's own rule."
+                    .into(),
+            );
+        }
+    }
+    // (3) ⛔ `recorded` is ALLOW-LISTED by layer.  Without this, any reference-certified ANSWER could be
+    //     taken out of byte comparison by one line of `layer_policy` plus a weak content check, and the
+    //     tier would still exit 0 — a silent un-freezing, i.e. the re-baseline risk arriving through a
+    //     policy field instead of through `regen --reason` where it would leave a record.  There is no
+    //     FIXTURE STALE to catch it either: `layer_policy` is deliberately outside `input_digest`,
+    //     because it states what is ASSERTED, not what was ASKED.
+    //     ⚠ Placed AFTER the refusal shape so that shape's more specific `exit-code` diagnosis stays
+    //     reachable and primary; this is the general rule behind it.
+    for (layer, policy) in &spec.layer_policy {
+        if policy == "recorded" && !RECORDABLE_LAYERS.contains(&layer.as_str()) {
+            return Err(format!(
+                "layer {layer:?} may not be declared `recorded`.  Only {RECORDABLE_LAYERS:?} may be \
+                 frozen-without-comparison, and that one earns it by measurement (a refusal MESSAGE is \
+                 edited across ~330 die() sites and the two tiers word theirs differently by design).  \
+                 Every other layer is an ANSWER: taking it out of byte comparison is a re-baseline, and a \
+                 re-baseline goes through `golden regen --reason` where it leaves a record."
+            ));
+        }
+    }
+    // (4) A `recorded` layer with no content check asserts NOTHING: it is not compared, and nothing else
+    //     reads it.  Refused rather than discovered later as a layer nobody can tell from decoration.
+    for layer in &spec.layers {
+        if spec.is_recorded(layer) && !spec.require.content.iter().any(|c| &c.layer == layer) {
+            return Err(format!(
+                "layer {layer:?} is declared `recorded` (stored, NOT byte-compared) but carries NO \
+                 require.content predicate, so it asserts nothing at all.  Declare at least one content \
+                 check reading it, or make it `frozen`."
+            ));
+        }
+    }
+    // (5) stderr before stdout, when a cell freezes both: a refusal's answer is on stderr, and the layer
+    //     order IS the check order, so reporting a stdout difference first would bury the diagnosis.
+    let pos = |l: &str| spec.layers.iter().position(|x| x == l);
+    if let (Some(e), Some(o)) = (pos("stderr.txt"), pos("stdout.txt")) {
+        if e > o {
+            return Err(
+                "a cell freezing both `stderr.txt` and `stdout.txt` must declare stderr FIRST — the \
+                 layer order is the CHECK order, and the diagnosis of a failing run is on stderr"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -231,11 +534,69 @@ fn is_zero_f64(v: &f64) -> bool {
     *v == 0.0
 }
 
+/// The DECLARATION half of a content predicate's validity: everything decidable from the `ContentCheck`
+/// alone, with no bytes.
+///
+/// ★ Split out from [`eval_content_check`] deliberately.  A VACUOUS parameterisation (a zero `at_least`,
+/// a missing needle) and an UNIMPLEMENTED tag are properties of the FIXTURE, not of the engine's answer,
+/// so discovering them at verify time and reporting them as `ENGINE CHANGED` would be the wrong word —
+/// and the wrong word's natural response is to look at the engine.  Called from [`check_spec_policy`], so
+/// such a cell is refused at MINT and reported as `GOLDEN UNTRUSTED` at load.  [`eval_content_check`]
+/// keeps the same guards for direct callers, so neither path can drift from the other.
+pub fn validate_content_check(c: &ContentCheck) -> Result<(), String> {
+    match c.check.as_str() {
+        "layer-min-occurrences" => {
+            if c.needle.is_empty() || c.at_least == 0 {
+                return Err(format!(
+                    "content check {:?} on layer {:?} is VACUOUS as declared (needle {:?}, at_least {}) \
+                     — a requirement that cannot fail reads as coverage it does not provide",
+                    c.check, c.layer, c.needle, c.at_least
+                ));
+            }
+        }
+        "layer-absent" => {
+            if c.needle.is_empty() {
+                return Err(format!("content check {:?} on layer {:?} has no needle", c.check, c.layer));
+            }
+        }
+        "layer-min-lines" | "layer-numeric-column-rows-below" => {
+            if c.at_least == 0 {
+                return Err(format!(
+                    "content check {:?} on layer {:?} requires at_least ≥ 1",
+                    c.check, c.layer
+                ));
+            }
+        }
+        "layer-distinct-numeric-column-values-at-least" => {
+            if c.at_least < 2 {
+                return Err(format!(
+                    "content check {:?} on layer {:?} requires at_least ≥ 2 (a single distinct value is \
+                     the degenerate case it exists to exclude)",
+                    c.check, c.layer
+                ));
+            }
+        }
+        other => {
+            return Err(format!(
+                "unknown content check {other:?} on layer {:?}.  An unrecognised tag is a HARD failure, \
+                 not a skip: a fixture declaring a predicate the harness does not implement would \
+                 otherwise be asserted by nothing.  Implemented: layer-min-occurrences, layer-absent, \
+                 layer-min-lines, layer-distinct-numeric-column-values-at-least, \
+                 layer-numeric-column-rows-below",
+                c.layer
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The content-predicate REGISTRY: five pure functions keyed by `check`.
 ///
 /// Each is single-purpose, and each REFUSES a vacuous parameterisation (a zero `at_least`, a missing
 /// needle) rather than passing — a requirement that cannot fail is worse than no requirement, because
-/// it reads as coverage.
+/// it reads as coverage.  (Those declaration-level guards are also hoisted into
+/// [`validate_content_check`], which the loader and the writer call, so a malformed fixture is refused
+/// before any bytes exist rather than reported as a changed answer.)
 pub fn eval_content_check(c: &ContentCheck, bytes: &[u8]) -> Result<String, String> {
     let text = String::from_utf8_lossy(bytes);
     // Rows of a TAB-separated layer: every line that HAS the requested column.  The header is not
@@ -352,7 +713,11 @@ pub struct Question {
     /// Must be `"Audit"`.
     pub exec_mode: String,
     pub inputs: Vec<InputDigest>,
-    /// sha256 over the canonical bundle of the three fields above.  The FAST path; the fields give the
+    /// The DECLARED exit code, verbatim from [`CellSpec::expect_exit`] at mint.  Absent ⇒ the implicit
+    /// `0`, and absent is what keeps the pre-`expect_exit` cells' `input_digest` byte-unmoved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_exit: Option<i32>,
+    /// sha256 over the canonical bundle of the fields above.  The FAST path; the fields give the
     /// diagnosis.
     pub input_digest: String,
 }
@@ -427,6 +792,38 @@ pub struct Minted {
     pub cross_checks: Vec<String>,
     /// The acceptance counters observed at mint, as text — the human-readable twin of `require`.
     pub non_vacuity_at_mint: String,
+    /// ★ REFUSAL cells only: the needles that were MEASURED PRESENT in the **reference** tier's stderr
+    /// at mint, recorded SEPARATELY from the frozen bytes and never claimed as a byte certification.
+    ///
+    /// Why separate: the two tiers' refusal MESSAGES differ by design (the repo's live practice is
+    /// **195** `stderr…toContain` needles against **5** `toBe(`), so "the TS bytes equal the native
+    /// bytes" — the rule every other layer is certified by — is IMPOSSIBLE for stderr.  What IS
+    /// checkable is that the reference refused for the SAME reason, which is what a needle measured
+    /// against the reference's own stderr says.  `scripts/golden/mint.ts` asserts each of these against
+    /// the live reference run before the mint is allowed to proceed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ts_stderr_needles: Vec<String>,
+    /// ★ Present ⇒ this refusal is a **DECLARED NARROWING**: the reference implementation does NOT
+    /// refuse this configuration, so the exit code cannot be certified by equality and the cell freezes
+    /// a native-only behaviour.
+    ///
+    /// ⛔ Not an escape hatch: [`write_cell`] requires the reference's exit code to have been SUPPLIED
+    /// and to actually DIFFER before it will record one — a narrowing declared where the two tiers agree
+    /// is refused as a false statement about the cell's own oracle.  And the cell FAILS loudly the day
+    /// the capability is ported (the exit code moves), which is exactly what should happen: the
+    /// no-capability-losses directive means every such cell is temporary by construction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_narrowing: Option<DeclaredNarrowing>,
+}
+
+/// A refusal the REFERENCE implementation does not share: the measured reference exit code plus the
+/// written justification.  Pure data, so a reviewer reads the trade-off off the fixture.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct DeclaredNarrowing {
+    /// The reference tier's own exit code for the same argv, as text — MEASURED at mint, not asserted.
+    pub ts_exit_code: String,
+    /// Why the native tier refuses where the reference runs, and what the loss is.
+    pub why: String,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -582,11 +979,26 @@ impl std::fmt::Display for Verdict {
 
 // ───────────────────────────────────────────────────────────── the canonical question digest
 
-/// sha256 over the canonical bundle `argv ‖ exec_mode ‖ (token, file, sha256)*`.
+/// sha256 over the canonical bundle `argv ‖ exec_mode ‖ (token, file, sha256)* [‖ expect_exit]`.
 ///
-/// PURE: depends only on the token-form argv (location-independent), the execution mode, and the
-/// CONTENT of every input — never on where the checkout lives.
-pub fn input_digest(argv: &[String], exec_mode: &str, inputs: &[InputDigest]) -> String {
+/// PURE: depends only on the token-form argv (location-independent), the execution mode, the CONTENT of
+/// every input, and the DECLARED exit code — never on where the checkout lives.
+///
+/// ⛔ **The `expect_exit` section is appended ONLY when `Some`,** so the byte stream for every cell that
+/// does not declare one is IDENTICAL to the pre-`expect_exit` stream.  That is what keeps the 33
+/// committed cells' digests byte-unmoved: appending unconditionally would turn all of them FIXTURE STALE
+/// at once, at the moment re-minting an `mcmc` cell still requires the TypeScript being retired.
+/// `input_digest_is_byte_unmoved_when_expect_exit_is_absent` pins the equality, by
+/// re-implementing the pre-change byte stream inline rather than by comparing the function to itself.
+///
+/// ⚠ This asymmetry is RUST-ONLY and deliberate: `scripts/golden/mint.ts` does not compute
+/// `input_digest` at all, so there is nothing to "fix symmetrically" on that side.
+pub fn input_digest(
+    argv: &[String],
+    exec_mode: &str,
+    inputs: &[InputDigest],
+    expect_exit: Option<i32>,
+) -> String {
     let mut h = Sha256::new();
     h.update(b"evolmoves-golden/1\n");
     h.update(b"argv\n");
@@ -606,6 +1018,11 @@ pub fn input_digest(argv: &[String], exec_mode: &str, inputs: &[InputDigest]) ->
         h.update(i.file.as_bytes());
         h.update(b"\t");
         h.update(i.sha256.as_bytes());
+        h.update(b"\n");
+    }
+    if let Some(code) = expect_exit {
+        h.update(b"expect_exit\n");
+        h.update(code.to_string().as_bytes());
         h.update(b"\n");
     }
     h.hex()
@@ -690,6 +1107,74 @@ pub fn load_cell(root: &Path, spec: &CellSpec) -> Result<GoldenCell, Verdict> {
             )));
         }
     }
+    // The DECLARATION-level checks (layer policies, the refusal shape).  Shared with `write_cell`, so a
+    // mint cannot write a cell that then refuses to load.
+    if let Err(e) = check_spec_policy(spec) {
+        return Err(bad(e));
+    }
+    // ── The refusal family's PROVENANCE rule, pinned in BOTH directions so neither statement can be
+    //    made without the other.  A declared narrowing must carry a native-self `exit-code` (the
+    //    reference disagreed, so it cannot have certified it); a refusal WITHOUT one must carry a
+    //    reference-certified `exit-code` and at least one reference-measured message needle.
+    if spec.is_refusal() {
+        let ec = cell.artifacts.iter().find(|a| a.layer == "exit-code");
+        let ec_by = ec.map(|a| a.certified_by.as_str()).unwrap_or("");
+        match &cell.minted.declared_narrowing {
+            Some(n) => {
+                // ⚠ The invariant is "NOT reference-certified", asserted directly.  An earlier version
+                // demanded exactly `"native-self"`, which MEASURED as a real defect: `write_cell`'s Regen
+                // arm decays provenance to `"rust-regen"` by design, so a `golden regen` of a narrowing
+                // cell wrote a fixture this very check then refused — a permanent GOLDEN UNTRUSTED with
+                // no route back except hand-editing.  `rust-regen` is just as honest here (the layer is
+                // still native-produced and still not reference-witnessed), so the rule is stated as the
+                // thing that must never be true.  Pinned by
+                // `a_regen_of_a_declared_narrowing_cell_still_loads`.
+                if ec_by == "ts-cli" {
+                    return Err(bad(format!(
+                        "minted.declared_narrowing is present (the reference exits {:?} here) but the \
+                         `exit-code` layer claims certified_by {ec_by:?}.  A code the reference did not \
+                         agree with cannot be reference-certified.",
+                        n.ts_exit_code
+                    )));
+                }
+                if !cell.minted.ts_stderr_needles.is_empty() {
+                    return Err(bad(
+                        "minted.declared_narrowing is present (the reference does NOT refuse) yet \
+                         ts_stderr_needles records reference REFUSAL needles.  One of the two statements \
+                         is wrong — a run that succeeds has no refusal message."
+                            .into(),
+                    ));
+                }
+            }
+            None if cell.minted.oracle == "ts-cli" => {
+                if ec_by != "ts-cli" {
+                    return Err(bad(format!(
+                        "this refusal cell declares no narrowing, so its `exit-code` must be certified by \
+                         EQUALITY with the reference's own code — but the layer says certified_by \
+                         {ec_by:?}.  Either supply the reference's exit code at mint, or declare the \
+                         narrowing."
+                    )));
+                }
+                if cell.minted.ts_stderr_needles.is_empty() {
+                    return Err(bad(
+                        "this refusal cell declares no narrowing, so the reference refused too — record \
+                         the needle(s) MEASURED in the reference's own stderr in \
+                         minted.ts_stderr_needles.  Without them the only cross-tier evidence is an exit \
+                         code, and 'an exit code cannot say WHICH guard fired'."
+                            .into(),
+                    ));
+                }
+            }
+            None => {}
+        }
+    } else if cell.minted.declared_narrowing.is_some() {
+        return Err(bad(
+            "minted.declared_narrowing is present on a cell that is not a refusal (expect_exit is \
+             absent or 0).  A narrowing is a statement about a refusal the reference does not share; on \
+             a parity cell it asserts nothing."
+                .into(),
+        ));
+    }
     Ok(cell)
 }
 
@@ -717,12 +1202,39 @@ pub fn check_index_sync(root: &Path, idx: &GoldenIndex) -> Verdict {
     // direction.)
     let mut referenced: Vec<String> = Vec::new();
     for spec in &idx.cells {
-        if let Ok(cell) = load_cell(root, spec) {
-            for a in &cell.artifacts {
-                if let Some(f) = &a.file {
-                    referenced.push(f.clone());
+        // ⛔ A `kernel` cell is NOT this loader's to load, and the skip is BY DESIGN rather than
+        // defensive.  Its file is a `KernelCell` (`probe`/`params`/`oracle`/`derivation`), not a
+        // `GoldenCell` (`argv`/`artifacts`), so `load_cell` can never parse one — and it freezes its
+        // values INLINE, so it references no sibling artifact file and has nothing to orphan.
+        //
+        // ⚠ MEASURED THE HARD WAY: tightening the `Err` arm below WITHOUT this dispatch turned all 24
+        // kernel cells into "declared but does NOT LOAD" and the whole tier INDEX DESYNC.  The former
+        // blanket `if let Ok(cell)` skip was load-bearing for exactly this reason and nothing recorded
+        // that — the T-15 shape (broadening a guard's predicate is a behaviour change for EVERY row).
+        // Dispatched on `probe.is_some()`, the SAME discriminant `verify`/`mint`/`regen` use, so this
+        // cannot drift from a family-name list.
+        if spec.probe.is_some() {
+            continue;
+        }
+        match load_cell(root, spec) {
+            Ok(cell) => {
+                for a in &cell.artifacts {
+                    if let Some(f) = &a.file {
+                        referenced.push(f.clone());
+                    }
                 }
             }
+            // ⛔ Do NOT swallow this.  An un-loadable cell contributes NO references, so its perfectly
+            // healthy sibling artifact files then read as ORPHANS — a false INDEX DESYNC layered on top
+            // of the real problem, which sends the reader hunting a deleted cell that was never deleted.
+            // (This became materially more reachable once `check_spec_policy` started refusing a
+            // WEAKENED refusal cell at load: the weakening is the defect, the orphan report is noise.)
+            // Reported by name instead, with the real reason.
+            Err(v) => problems.push(format!(
+                "  cell '{}' is declared but does NOT LOAD, so its frozen artifact files cannot be \
+                 accounted for (any that follow are reported as orphans only because of this):\n    {v}",
+                spec.id
+            )),
         }
     }
     // Any file under `cells/` that is neither a declared cell nor an artifact some cell references.
@@ -779,12 +1291,38 @@ pub struct RunOutput {
     pub layers: BTreeMap<String, Vec<u8>>,
     pub inputs: Vec<InputDigest>,
     pub argv_rendered: Vec<String>,
+    /// The process's own standard output, whether or not the cell freezes it as a layer.
+    pub stdout: Vec<u8>,
+    /// The process's own standard error.  ★ Free from the `Command::output()` the harness already
+    /// calls, which used to read `out.stderr` only to interpolate it into an error string and discard
+    /// it — so the diagnosis of every refusal was computed and then thrown away.
+    pub stderr: Vec<u8>,
+    /// The exit status, or `None` when the process was killed by a signal.
+    pub exit_code: Option<i32>,
 }
 
 impl RunOutput {
     /// Bytes of a named layer.
     pub fn layer(&self, layer: &str) -> Option<&[u8]> {
         self.layers.get(layer).map(|v| v.as_slice())
+    }
+    /// The exit status as the `exit-code` layer spells it: decimal text, or `"signal"`.
+    ///
+    /// ★ `"signal"` rather than a number precisely so it can never be silently EQUAL to a declared
+    /// code: a cell asking for exit 1 must not be satisfied by a process killed by SIGHUP.
+    pub fn exit_code_text(&self) -> String {
+        match self.exit_code {
+            Some(c) => c.to_string(),
+            None => "signal".to_string(),
+        }
+    }
+    /// The last few stderr lines, for a failure report.  Bounded, because a refused run's stderr can be
+    /// a whole acceptance table.
+    pub fn stderr_tail(&self, lines: usize) -> String {
+        let s = String::from_utf8_lossy(&self.stderr);
+        let all: Vec<&str> = s.lines().collect();
+        let from = all.len().saturating_sub(lines);
+        all[from..].join("\n")
     }
     /// The `-o` output, for the mint's TS-equality gate.  Empty when the cell has no `{{out}}` sink.
     pub fn out_sto(&self) -> &[u8] {
@@ -824,7 +1362,14 @@ pub fn render_sink_token(tok: &str, work: &Path) -> Option<PathBuf> {
 /// Resolve a LAYER tag to the bytes the run produced for it.  Pure dispatch on the tag; the
 /// `outprefix:` / `file:` forms derive their path from the ARGV TOKEN that created it, so a cell
 /// cannot declare a layer whose sink it forgot to pass without being told which token is missing.
-fn collect_layer(layer: &str, spec: &CellSpec, work: &Path, stdout: &[u8]) -> Result<Vec<u8>, String> {
+fn collect_layer(
+    layer: &str,
+    spec: &CellSpec,
+    work: &Path,
+    stdout: &[u8],
+    stderr: &[u8],
+    exit_text: &str,
+) -> Result<Vec<u8>, String> {
     let rd = |p: PathBuf| -> Vec<u8> { std::fs::read(p).unwrap_or_default() };
     let needs = |tok: &str| -> Result<PathBuf, String> {
         if !spec.argv.iter().any(|a| a == tok) {
@@ -844,6 +1389,10 @@ fn collect_layer(layer: &str, spec: &CellSpec, work: &Path, stdout: &[u8]) -> Re
         "trace.tsv" => Ok(rd(needs("{{trace}}")?)),
         "move-stats.tsv" => Ok(rd(needs("{{stats}}")?)),
         "stdout.txt" => Ok(stdout.to_vec()),
+        "stderr.txt" => Ok(stderr.to_vec()),
+        // Not a sink: the status the process itself returned.  Decimal text so the frozen artifact is
+        // human-readable in the cell file and a mismatch reports two numbers.
+        "exit-code" => Ok(exit_text.as_bytes().to_vec()),
         _ => {
             if let Some(suffix) = layer.strip_prefix("outprefix:") {
                 let p = needs("{{outprefix}}")?;
@@ -919,18 +1468,24 @@ pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result
         .args(&argv)
         .output()
         .map_err(|e| format!("spawn {}: {e}", bin.display()))?;
-    if !out.status.success() {
-        return Err(format!(
-            "cell {} exited {:?}\n  argv: {}\n  stderr: {}",
-            spec.id,
-            out.status.code(),
-            argv.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
+    // ⛔ A NON-ZERO EXIT IS NOT AN ERROR HERE.  It used to be — `if !out.status.success() { return
+    // Err(..) }` — which made a refusal cell unrunnable: the verdict was `EngineChanged { layer:
+    // "spawn" }` before a single layer was collected, so the 51 of 73 `native-cli-*` suites that assert
+    // a named refusal had no expressible shape at all.  The exit code is now DATA (a layer and a
+    // declaration), and `verify_cell` compares it against `CellSpec::expect_exit`.
+    //
+    // ⚠ A genuine spawn failure (a missing binary) is still an `Err` above, and must stay one: that is
+    // a broken harness, not an answer.
+    let exit_text = match out.status.code() {
+        Some(c) => c.to_string(),
+        None => "signal".to_string(),
+    };
     let mut layers: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for layer in &spec.layers {
-        layers.insert(layer.clone(), collect_layer(layer, spec, work, &out.stdout)?);
+        layers.insert(
+            layer.clone(),
+            collect_layer(layer, spec, work, &out.stdout, &out.stderr, &exit_text)?,
+        );
     }
     // `move-stats.tsv` drives the non-vacuity counters even when the cell does not FREEZE it, so
     // collect it whenever the sink is present.  (Without this a cell that passes `--move-stats` but
@@ -940,7 +1495,14 @@ pub fn run_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Result
             .entry("move-stats.tsv".into())
             .or_insert_with(|| std::fs::read(work.join("move-stats.tsv")).unwrap_or_default());
     }
-    Ok(RunOutput { layers, inputs, argv_rendered: argv })
+    Ok(RunOutput {
+        layers,
+        inputs,
+        argv_rendered: argv,
+        stdout: out.stdout,
+        stderr: out.stderr,
+        exit_code: out.status.code(),
+    })
 }
 
 fn path_str(p: &Path) -> String {
@@ -959,17 +1521,35 @@ fn path_str(p: &Path) -> String {
 /// the measured ordering rationale cannot drift away from the cells it was measured on.
 pub const MCMC_LAYER_ORDER: [&str; 4] = ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"];
 
-/// Layers the TypeScript CLI has NO counterpart for, so a mint cannot claim TS witnessed them.  Their
-/// cross-tier anchor is elsewhere (`native-cli-trajectory-hash.test.ts` for the digest; the TS
-/// acceptance table, recorded as text in `minted.non_vacuity_at_mint`, for the counters).
-pub const NATIVE_ONLY_LAYERS: [&str; 2] = ["trajectory-digest", "move-stats.tsv"];
+/// Layers the reference implementation cannot BYTE-CERTIFY, so a mint must not claim it witnessed them.
+///
+/// ⚠ Two DISTINCT reasons sit on this one list, and the distinction matters when reading a cell:
+/// * `trajectory-digest`, `move-stats.tsv` — the TS CLI has **no counterpart at all** (no
+///   `--trajectory-hash`, no `--move-stats`).  Their cross-tier anchors are elsewhere:
+///   `native-cli-trajectory-hash.test.ts` (native == wasm per move) for the digest, and the TS
+///   acceptance table recorded as text in `minted.non_vacuity_at_mint` for the counters.
+/// * `stderr.txt` — the TS CLI **does** produce stderr, but the two tiers' messages differ BY DESIGN,
+///   so "the reference bytes equal the native bytes" is impossible rather than merely unmeasured.  Its
+///   cross-tier evidence is `minted.ts_stderr_needles`: needles MEASURED in the reference's own stderr,
+///   recorded separately and counted, never presented as a byte certification.
+///
+/// ⛔ `exit-code` is deliberately NOT on this list: an exit code is a single integer both tiers emit, so
+/// it IS certifiable by equality — and when the two disagree, that is a DECLARED NARROWING
+/// ([`DeclaredNarrowing`]) rather than a layer nobody can certify.
+pub const NATIVE_ONLY_LAYERS: [&str; 3] = ["trajectory-digest", "move-stats.tsv", "stderr.txt"];
 
 /// Verify one cell.  STALENESS IS CHECKED BEFORE THE BINARY IS EVEN RUN, so a changed question can
 /// never be reported as a regression.
-pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Verdict {
+///
+/// The second half of the pair is a REPORT: text that is printed on a PASS as well, so a property that
+/// is true-but-drifting (a `recorded` layer whose bytes moved, the count of reference-measured needles a
+/// refusal rests on) is visible every run instead of only when something turns red.  Same shape as
+/// [`crate::cli::golden_probes::verify_kernel_cell`], so the two families' drivers are uniform.
+pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> (Verdict, String) {
+    let mut report = String::new();
     let cell = match load_cell(root, spec) {
         Ok(c) => c,
-        Err(v) => return v,
+        Err(v) => return (v, report),
     };
 
     // ── (1) STALENESS, from the spec + the inputs on disk, before running anything.
@@ -983,35 +1563,81 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
                 sha256: sha256_hex(&b),
             }),
             Err(e) => {
-                return Verdict::FixtureStale {
-                    id: spec.id.clone(),
-                    fields: vec![format!("input {} is unreadable ({e})", p.display())],
-                }
+                return (
+                    Verdict::FixtureStale {
+                        id: spec.id.clone(),
+                        fields: vec![format!("input {} is unreadable ({e})", p.display())],
+                    },
+                    report,
+                )
             }
         }
     }
-    let here = input_digest(&spec.argv, "Audit", &inputs);
+    let here = input_digest(&spec.argv, "Audit", &inputs, spec.expect_exit);
     if here != cell.question.input_digest {
-        return Verdict::FixtureStale {
-            id: spec.id.clone(),
-            fields: stale_fields(&cell.question, &spec.argv, "Audit", &inputs),
-        };
+        return (
+            Verdict::FixtureStale {
+                id: spec.id.clone(),
+                fields: stale_fields(&cell.question, &spec.argv, "Audit", &inputs, spec.expect_exit),
+            },
+            report,
+        );
     }
 
-    // ── (2) run and compare, layer by layer, in the cell's DECLARED check order.
+    // ── (2) run.  A non-zero exit is an ANSWER now, not a harness error; only a failure to spawn is.
     let run = match run_cell(bin, root, spec, work) {
         Ok(r) => r,
         Err(e) => {
-            return Verdict::EngineChanged {
-                id: spec.id.clone(),
-                layer: "spawn".into(),
-                detail: format!(
-                    "  the cell no longer RUNS (it exited nonzero / the binary is missing); the frozen \
-                     question is unchanged, so this is a behaviour change, not a stale fixture.\n  {e}"
-                ),
-            }
+            return (
+                Verdict::EngineChanged {
+                    id: spec.id.clone(),
+                    layer: "spawn".into(),
+                    detail: format!(
+                        "  the cell no longer RUNS AT ALL (the binary is missing, or a declared layer's \
+                         sink token is absent from the argv); the frozen question is unchanged, so this \
+                         is a behaviour change, not a stale fixture.\n  {e}"
+                    ),
+                },
+                report,
+            )
         }
     };
+
+    // ── (2a) THE EXIT CODE, before any layer.  Checked here rather than left to the `exit-code` layer
+    //         comparison because the MESSAGE matters: "the cell asked for exit 1 and got 101" names the
+    //         failure, where a byte diff of `"1"` against `"101"` buries it — and a cell that declares
+    //         no exit code at all (every one of the 33 committed cells) has no such layer to compare.
+    let want = spec.wanted_exit();
+    if run.exit_code != Some(want) {
+        return (
+            Verdict::EngineChanged {
+                id: spec.id.clone(),
+                layer: "exit-code".into(),
+                detail: format!(
+                    "  this cell asks for exit {want}{}; the binary returned {}.\n  ★ For a REFUSAL cell \
+                     the usual cause is that the guard stopped firing (now exit 0 — the capability was \
+                     ported, so re-mint this as a parity cell) or started PANICKING (exit 101 — a clean \
+                     deferral became a crash).\n  stderr (last 12 lines):\n{}",
+                    if spec.expect_exit.is_some() { " (declared)" } else { " (the implicit default)" },
+                    run.exit_code_text(),
+                    indent(&run.stderr_tail(12), "    "),
+                ),
+            },
+            report,
+        );
+    }
+    if spec.is_refusal() {
+        report.push_str(&format!(
+            "refusal: exit {want} frozen; stderr RECORDED, {} needle check(s); reference needles {}",
+            spec.require.content.iter().filter(|c| c.layer == "stderr.txt").count(),
+            match &cell.minted.declared_narrowing {
+                Some(n) => format!("n/a — DECLARED NARROWING (reference exits {})", n.ts_exit_code),
+                None => format!("{} recorded (not byte-certified)", cell.minted.ts_stderr_needles.len()),
+            }
+        ));
+    }
+
+    // ── (3) compare, layer by layer, in the cell's DECLARED check order.
     for layer in spec.layers.iter().map(String::as_str) {
         // `load_cell` already refused a cell that declares a layer it does not freeze, so the artifact
         // must be present; `continue` here would be a silent skip of a declared layer.
@@ -1020,39 +1646,74 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
             (Some(f), _) => match std::fs::read(root.join(f)) {
                 Ok(b) => b,
                 Err(e) => {
-                    return Verdict::IndexDesync {
-                        detail: format!("  cell {} layer {layer}: frozen bytes {f} unreadable: {e}", spec.id),
-                    }
+                    return (
+                        Verdict::IndexDesync {
+                            detail: format!(
+                                "  cell {} layer {layer}: frozen bytes {f} unreadable: {e}",
+                                spec.id
+                            ),
+                        },
+                        report,
+                    )
                 }
             },
             (None, Some(v)) => v.as_bytes().to_vec(),
             (None, None) => {
-                return Verdict::GoldenUntrusted {
-                    id: spec.id.clone(),
-                    reason: format!("layer {layer} has neither a `file` nor an inline `value`"),
-                }
+                return (
+                    Verdict::GoldenUntrusted {
+                        id: spec.id.clone(),
+                        reason: format!("layer {layer} has neither a `file` nor an inline `value`"),
+                    },
+                    report,
+                )
             }
         };
+        // The tamper gate applies to a `recorded` layer too: it is still FROZEN DATA in the repo, and
+        // "the bytes were edited out from under their own digest" is a statement about the fixture, not
+        // about the comparison policy.
         if sha256_hex(&golden) != a.sha256 {
-            return Verdict::GoldenUntrusted {
-                id: spec.id.clone(),
-                reason: format!(
-                    "layer {layer}: the frozen bytes do not match the sha256 recorded in the cell \
-                     ({} on disk vs {} declared) — the fixture has been edited out from under its own \
-                     digest",
-                    sha256_hex(&golden),
-                    a.sha256
-                ),
-            };
+            return (
+                Verdict::GoldenUntrusted {
+                    id: spec.id.clone(),
+                    reason: format!(
+                        "layer {layer}: the frozen bytes do not match the sha256 recorded in the cell \
+                         ({} on disk vs {} declared) — the fixture has been edited out from under its \
+                         own digest",
+                        sha256_hex(&golden),
+                        a.sha256
+                    ),
+                },
+                report,
+            );
         }
         let Some(current) = run.layer(layer) else { continue };
-        if current != golden.as_slice() {
-            return Verdict::EngineChanged {
+        if current == golden.as_slice() {
+            continue;
+        }
+        // ── RECORDED: stored, sha-guarded, NOT compared.  A difference is information, never a verdict
+        //    — the whole reason the policy exists (a refusal-message copy-edit must not read as ENGINE
+        //    CHANGED).  The content predicates below still run against the CURRENT bytes, so what the
+        //    cell actually asserts about this layer is re-measured either way.
+        if spec.is_recorded(layer) {
+            report.push_str(&format!(
+                "\n  recorded-differs: {layer} (frozen {} B sha {}…, current {} B sha {}…) — RECORDED, \
+                 not compared; this cell's assertion about it is its content predicate(s), re-measured \
+                 above",
+                golden.len(),
+                &sha256_hex(&golden)[..12],
+                current.len(),
+                &sha256_hex(current)[..12],
+            ));
+            continue;
+        }
+        return (
+            Verdict::EngineChanged {
                 id: spec.id.clone(),
                 layer: layer.into(),
                 detail: layer_diff_report(layer, &golden, current, &cell, &run),
-            };
-        }
+            },
+            report,
+        );
     }
 
     // ── (3) NON-VACUITY, re-measured.  A cell that stopped exercising its subject is a FAILING cell.
@@ -1062,7 +1723,7 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
         match get(want) {
             Some(s) if s.proposed > 0 => {}
             other => {
-                return Verdict::EngineChanged {
+                return (Verdict::EngineChanged {
                     id: spec.id.clone(),
                     layer: "non-vacuity".into(),
                     detail: format!(
@@ -1071,7 +1732,7 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
                          forever; that is why this is a failure and not a warning.\n  all counters: {}",
                         fmt_stats(&stats)
                     ),
-                }
+                }, report)
             }
         }
     }
@@ -1079,7 +1740,7 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
         match get(want) {
             Some(s) if s.accepted > 0 => {}
             other => {
-                return Verdict::EngineChanged {
+                return (Verdict::EngineChanged {
                     id: spec.id.clone(),
                     layer: "non-vacuity".into(),
                     detail: format!(
@@ -1088,14 +1749,14 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
                          counters: {}",
                         fmt_stats(&stats)
                     ),
-                }
+                }, report)
             }
         }
     }
     if spec.require.term_operator_proposed_at_least > 0 {
         let t = get("termOperator").map(|s| s.proposed).unwrap_or(0);
         if t < spec.require.term_operator_proposed_at_least {
-            return Verdict::EngineChanged {
+            return (Verdict::EngineChanged {
                 id: spec.id.clone(),
                 layer: "non-vacuity".into(),
                 detail: format!(
@@ -1104,7 +1765,7 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
                     spec.require.term_operator_proposed_at_least,
                     fmt_stats(&stats)
                 ),
-            };
+            }, report);
         }
     }
     // ── (4) CONTENT non-vacuity, for cells with no move-stats to read (every subcommand).  Evaluated
@@ -1112,7 +1773,7 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
     //        `golden regen` that rewrites the frozen bytes.
     for c in &spec.require.content {
         if !spec.layers.iter().any(|l| l == &c.layer) {
-            return Verdict::GoldenUntrusted {
+            return (Verdict::GoldenUntrusted {
                 id: spec.id.clone(),
                 reason: format!(
                     "content check {:?} reads layer {:?}, which this cell does not declare (declared: {})",
@@ -1120,17 +1781,17 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
                     c.layer,
                     spec.layers.join(", ")
                 ),
-            };
+            }, report);
         }
         let Some(bytes) = run.layer(&c.layer) else {
-            return Verdict::EngineChanged {
+            return (Verdict::EngineChanged {
                 id: spec.id.clone(),
                 layer: "non-vacuity".into(),
                 detail: format!("  layer {:?} produced no bytes to run the content checks against", c.layer),
-            };
+            }, report);
         };
         if let Err(e) = eval_content_check(c, bytes) {
-            return Verdict::EngineChanged {
+            return (Verdict::EngineChanged {
                 id: spec.id.clone(),
                 layer: "non-vacuity".into(),
                 detail: format!(
@@ -1138,10 +1799,15 @@ pub fn verify_cell(bin: &Path, root: &Path, spec: &CellSpec, work: &Path) -> Ver
                      passes forever; that is why this is a failure and not a warning.",
                     c.check
                 ),
-            };
+            }, report);
         }
     }
-    Verdict::Ok
+    (Verdict::Ok, report)
+}
+
+/// Indent every line of a block of text, so a nested report stays readable inside a verdict message.
+fn indent(text: &str, pad: &str) -> String {
+    text.lines().map(|l| format!("{pad}{l}")).collect::<Vec<_>>().join("\n")
 }
 
 fn fmt_stats(stats: &[MoveStat]) -> String {
@@ -1154,10 +1820,24 @@ fn fmt_stats(stats: &[MoveStat]) -> String {
 
 /// Name the fields that make the question different.  This is what keeps a stale fixture from being
 /// mistaken for a regression: the message says WHICH field moved, in both directions.
-fn stale_fields(q: &Question, argv: &[String], exec_mode: &str, inputs: &[InputDigest]) -> Vec<String> {
+fn stale_fields(
+    q: &Question,
+    argv: &[String],
+    exec_mode: &str,
+    inputs: &[InputDigest],
+    expect_exit: Option<i32>,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if q.exec_mode != exec_mode {
         out.push(format!("exec_mode: golden asks {:?}, harness supplies {:?}", q.exec_mode, exec_mode));
+    }
+    if q.expect_exit != expect_exit {
+        out.push(format!(
+            "expect_exit: golden asks {:?}, harness supplies {:?} — the DECLARED exit code is part of the \
+             question, so this is a changed question and not a regression (note `None` and `Some(0)` are \
+             deliberately DIFFERENT questions: one asks nothing, the other asks for success explicitly)",
+            q.expect_exit, expect_exit
+        ));
     }
     if q.argv != argv {
         // Pairwise so a one-token change (a seed, an iteration count) is named rather than dumping
@@ -1342,6 +2022,14 @@ pub enum WriteMode {
         ts_layers: BTreeMap<String, Vec<u8>>,
         gate_at_mint: String,
         cross_checks: Vec<String>,
+        /// REFUSAL cells: needles the driver MEASURED in the reference's own stderr.  Required when the
+        /// reference refuses too (it is then the only cross-tier evidence about WHY); refused when the
+        /// cell declares a narrowing (a successful run has no refusal message).
+        ts_stderr_needles: Vec<String>,
+        /// REFUSAL cells only: present ⇒ the reference does NOT refuse, so this is a declared narrowing.
+        /// The writer requires the reference's exit code to have been supplied AND to differ before it
+        /// will record one.
+        declared_narrowing: Option<String>,
         git_sha: String,
         date: String,
     },
@@ -1360,9 +2048,22 @@ pub fn write_cell(
     mode: WriteMode,
     prior: Option<&GoldenCell>,
 ) -> Result<GoldenCell, String> {
+    // ── The DECLARATION-level checks, shared with `load_cell`, FIRST: a mint that writes a cell the
+    //    verifier would refuse to load is a fixture nobody can check, discovered one commit later.
+    check_spec_policy(spec).map_err(|e| format!("mint/regen refused for {}: {e}", spec.id))?;
     // ── the certification gate: for a mint, the native bytes MUST equal the TS CLI's.
+    let narrowing_record;
+    let needles_record;
     let (oracle, gate, checks, git_sha, date, mut history) = match &mode {
-        WriteMode::Mint { ts_layers, gate_at_mint, cross_checks, git_sha, date } => {
+        WriteMode::Mint {
+            ts_layers,
+            gate_at_mint,
+            cross_checks,
+            ts_stderr_needles,
+            declared_narrowing,
+            git_sha,
+            date,
+        } => {
             if gate_at_mint.trim().is_empty() {
                 return Err("mint refused: --gate is mandatory — a cell may only freeze a value a LIVE \
                             differential gate was asserting green"
@@ -1388,10 +2089,200 @@ pub fn write_cell(
             // declared native-only artifact.  The previous `_ => "rust-regen"` fall-through would have
             // stamped an UNCERTIFIED provenance onto a mint, i.e. a cell asserting a false fact about
             // its own oracle.
+            // ── ★ THE REFUSAL FAMILY'S OWN PROVENANCE RULE (and the one place a reference MISMATCH is
+            //    legal).  Settled here, before the generic per-layer equality loop, because `exit-code`
+            //    is the one layer whose reference bytes may legitimately DIFFER — and only under an
+            //    explicit, checked declaration.
+            //
+            //    ⚠ PLAN CORRECTION, measured.  The plan's W1-1(c) says "`exit-code` is TS-certified by
+            //    equality of the CODE", which is true for the subset where the reference refuses too
+            //    (MEASURED: `--sample-tkfdp --gamma 4` ⇒ both tiers exit 1 with the identical sentence).
+            //    But a large part of the refusal tranche is the OPPOSITE shape: the native tier refuses a
+            //    configuration the reference RUNS (MEASURED: `--replica --rungs 2
+            //    --sample-raser-persite` ⇒ native 1, reference 0; likewise `--replica --time-tree`).
+            //    Those are DECLARED NARROWINGS, and under the no-capability-losses directive each one is
+            //    temporary by construction — so the cell must record the trade-off, not a false
+            //    certification, and must FAIL loudly the day the exit code moves to 0.
+            // ★ The run must actually ANSWER the question the cell declares.  Without this the writer
+            // would happily freeze an `exit-code` artifact of (say) `"0"` into a cell whose
+            // `expect_exit` is 1 — mint reports success and the very first verify is red, blaming the
+            // engine for a fixture defect.  `mint.ts` checks this too; the writer must not RELY on the
+            // driver, which is the entire premise of the mint gate.
+            if run.exit_code != Some(spec.wanted_exit()) {
+                return Err(format!(
+                    "mint refused for {}: the cell declares exit {} but the run returned {}.  A cell may \
+                     only freeze the answer it actually asks for.",
+                    spec.id,
+                    spec.wanted_exit(),
+                    run.exit_code_text()
+                ));
+            }
+            if spec.is_refusal() {
+                // ⛔ The mandatory panic-absent predicate, re-measured HERE as well as at verify: a mint
+                // is the one moment the cell's claim "this is a clean deferral" is established, and the
+                // writer must not take it from the index on trust.
+                for c in spec.require.content.iter().filter(|c| c.layer == "stderr.txt") {
+                    let bytes = run.layer("stderr.txt").unwrap_or(&[]);
+                    eval_content_check(c, bytes).map_err(|e| {
+                        format!(
+                            "mint refused for {}: this refusal cell's own stderr requirement does not \
+                             hold on the run being frozen: {e}",
+                            spec.id
+                        )
+                    })?;
+                }
+                let ts_code = ts_layers.get("exit-code").map(|b| String::from_utf8_lossy(b).trim().to_string());
+                let native_code = run.exit_code_text();
+                // ⚠ THREE shapes, not two, and the third must be REFUSED rather than filed as one of the
+                // other two.  An earlier version defined a narrowing as merely "the codes differ", which
+                // silently swept in the case where BOTH tiers refuse with DIFFERENT codes — a real
+                // possibility, a genuine faithfulness question, and NOT a capability loss.  Filing it as
+                // a narrowing would record a false fact and would then refuse its reference needles.
+                if declared_narrowing.is_some() {
+                    if let Some(ts) = ts_code.as_deref() {
+                        if ts != "0" && ts != native_code {
+                            return Err(format!(
+                                "mint refused for {}: the reference exits {ts} and the native tier exits \
+                                 {native_code} — BOTH refuse, with DIFFERENT codes.  That is neither a \
+                                 shared refusal (the codes do not match) nor a declared narrowing (a \
+                                 narrowing means the reference RUNS the configuration, i.e. exits 0).  It \
+                                 is a faithfulness question in its own right: decide it, do not file it \
+                                 as a capability loss.",
+                                spec.id
+                            ));
+                        }
+                    }
+                }
+                match (declared_narrowing.as_ref(), ts_code.as_deref()) {
+                    (Some(_), None) => {
+                        return Err(format!(
+                            "mint refused for {}: a DECLARED NARROWING must be a CHECKED fact — supply the \
+                             reference's own exit code with `--ts-layer exit-code=<file>` so the writer \
+                             can verify the two tiers really do disagree.  Without it the declaration is \
+                             an unverified claim, i.e. a blanket licence to freeze any mismatch.",
+                            spec.id
+                        ));
+                    }
+                    (Some(_), Some(ts)) if ts == native_code => {
+                        return Err(format!(
+                            "mint refused for {}: a DECLARED NARROWING was passed, but the reference exits \
+                             {ts} here — the SAME code as the native tier.  The declaration would be a \
+                             FALSE statement about this cell's own oracle.  Drop the narrowing flag: this \
+                             cell IS certifiable by equality, and should record the reference's refusal \
+                             needle(s) instead.",
+                            spec.id
+                        ));
+                    }
+                    (Some(why), Some(_)) if why.trim().chars().count() < 40 => {
+                        return Err(format!(
+                            "mint refused for {}: the declared narrowing's justification is {} character(s). \
+                             Record WHAT the reference does here and WHAT the loss is — a one-word \
+                             narrowing is indistinguishable from an unexplained mismatch.",
+                            spec.id,
+                            why.trim().chars().count()
+                        ));
+                    }
+                    (Some(_), Some(_)) => {
+                        if !ts_stderr_needles.is_empty() {
+                            return Err(format!(
+                                "mint refused for {}: a DECLARED NARROWING means the reference does NOT \
+                                 refuse, yet {} reference REFUSAL needle(s) were supplied.  One of the two \
+                                 statements is wrong — a run that succeeds has no refusal message.",
+                                spec.id,
+                                ts_stderr_needles.len()
+                            ));
+                        }
+                    }
+                    (None, None) => {
+                        return Err(format!(
+                            "mint refused for {}: a refusal cell freezes `exit-code` byte-exact, so the \
+                             reference's own exit code must be supplied (`--ts-layer exit-code=<file>`). \
+                             Either it AGREES — and the layer is reference-certified — or it does not, and \
+                             the cell needs `--declared-narrowing <why>`.  There is no third option in \
+                             which the code is frozen uncertified.",
+                            spec.id
+                        ));
+                    }
+                    (None, Some(ts)) if ts != native_code => {
+                        return Err(format!(
+                            "mint refused for {}: the reference exits {ts} where the native tier exits {} \
+                             — so this refusal is NOT shared, and freezing it silently would record a \
+                             capability difference as though it were parity.  Pass \
+                             `--declared-narrowing <why>` to record it deliberately.",
+                            spec.id, native_code
+                        ));
+                    }
+                    (None, Some(_)) => {
+                        // The reference refused too, with the same code.  Then its MESSAGE is the only
+                        // cross-tier evidence about WHY — and 'an exit code cannot say WHICH guard
+                        // fired' is this repo's own rule, so at least one measured needle is mandatory.
+                        if ts_stderr_needles.is_empty() {
+                            return Err(format!(
+                                "mint refused for {}: the reference refuses here too, so record the \
+                                 needle(s) MEASURED in its own stderr (`--ts-stderr-needle <text>`). \
+                                 Without them the whole cross-tier claim is one integer, and an exit code \
+                                 cannot say WHICH guard fired.",
+                                spec.id
+                            ));
+                        }
+                        // ★ ...and each needle must be a CHECKED FACT inside the writer, not a claim the
+                        // driver can assert into existence by passing a flag.  That is this tier's whole
+                        // premise, stated in the module docs and enforced for every other layer by the
+                        // byte-equality gate; `ts_stderr_needles` was the one statement that had no
+                        // re-check, so the reference's own stderr is supplied as `--ts-stderr` and
+                        // RE-READ here.  (Those bytes are evidence, never frozen: the two tiers' wording
+                        // differs by design, which is why `stderr.txt` is native-only in the first place.)
+                        let Some(ref_err) = ts_layers.get(TS_STDERR_EVIDENCE) else {
+                            return Err(format!(
+                                "mint refused for {}: {} reference needle(s) were declared, but the \
+                                 reference's own stderr was not supplied, so the writer cannot CHECK any \
+                                 of them.  Pass `--ts-layer {TS_STDERR_EVIDENCE}=<file>` (the driver's \
+                                 `--ts-stderr`).  An unchecked needle is exactly the kind of claim this \
+                                 tier refuses to take from its driver.",
+                                spec.id,
+                                ts_stderr_needles.len()
+                            ));
+                        };
+                        let ref_text = String::from_utf8_lossy(ref_err);
+                        for n in ts_stderr_needles {
+                            if !ref_text.contains(n.as_str()) {
+                                return Err(format!(
+                                    "mint refused for {}: the declared reference needle {n:?} is NOT \
+                                     present in the reference's own stderr ({} bytes supplied).  There \
+                                     would then be no evidence the two tiers refused for the same \
+                                     reason — only that both returned the same integer.",
+                                    spec.id,
+                                    ref_err.len()
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else if declared_narrowing.is_some() {
+                return Err(format!(
+                    "mint refused for {}: `--declared-narrowing` was passed for a cell that is not a \
+                     refusal (expect_exit is absent or 0).  A narrowing is a statement about a refusal the \
+                     reference does not share.",
+                    spec.id
+                ));
+            } else if !ts_stderr_needles.is_empty() {
+                return Err(format!(
+                    "mint refused for {}: reference stderr needle(s) were supplied for a cell that is not \
+                     a refusal.  This field records why the REFERENCE REFUSED; on a parity cell it \
+                     asserts nothing.",
+                    spec.id
+                ));
+            }
             for layer in &spec.layers {
                 let native = run
                     .layer(layer)
                     .ok_or_else(|| format!("cell {}: the run produced no bytes for layer {layer:?}", spec.id))?;
+                // Settled above, as a CHECKED declaration: for a declared narrowing the reference's
+                // exit code is supplied and DIFFERS on purpose, so the generic equality rule below —
+                // which is right for every other layer — must not re-judge it.
+                if layer == "exit-code" && declared_narrowing.is_some() {
+                    continue;
+                }
                 let native_only = NATIVE_ONLY_LAYERS.contains(&layer.as_str());
                 match (ts_layers.get(layer), native_only) {
                     (Some(_), true) => {
@@ -1432,6 +2323,21 @@ pub fn write_cell(
             // Reference bytes for a layer the cell does not freeze are a sign the driver and the index
             // disagree about what is being certified.
             for layer in ts_layers.keys() {
+                // The reference-stderr EVIDENCE channel is not a layer and is never frozen; it exists
+                // only so the needle declarations above can be re-checked here.  Exempted by name, and
+                // only legal on a refusal cell that actually declares needles.
+                if layer == TS_STDERR_EVIDENCE {
+                    if !spec.is_refusal() || ts_stderr_needles.is_empty() {
+                        return Err(format!(
+                            "mint refused for {}: reference stderr EVIDENCE was supplied, but this cell \
+                             declares no reference needles for it to check (and {}).  Evidence with \
+                             nothing to corroborate is noise in the mint record.",
+                            spec.id,
+                            if spec.is_refusal() { "it is a refusal cell" } else { "it is not a refusal cell" }
+                        ));
+                    }
+                    continue;
+                }
                 if !spec.layers.iter().any(|l| l == layer) {
                     return Err(format!(
                         "mint refused for {}: reference bytes were supplied for layer {layer:?}, which \
@@ -1441,6 +2347,14 @@ pub fn write_cell(
                     ));
                 }
             }
+            narrowing_record = declared_narrowing.as_ref().map(|why| DeclaredNarrowing {
+                ts_exit_code: ts_layers
+                    .get("exit-code")
+                    .map(|b| String::from_utf8_lossy(b).trim().to_string())
+                    .unwrap_or_default(),
+                why: why.trim().to_string(),
+            });
+            needles_record = ts_stderr_needles.clone();
             (
                 "ts-cli".to_string(),
                 gate_at_mint.clone(),
@@ -1469,6 +2383,10 @@ pub fn write_cell(
                 prior_artifacts: pairs.join(" "),
                 prior_build: p.build.clone(),
             });
+            // A re-baseline does not re-measure the reference (it is a post-retirement operation), so the
+            // refusal-family provenance it already carried is preserved verbatim rather than re-derived.
+            narrowing_record = p.minted.declared_narrowing.clone();
+            needles_record = p.minted.ts_stderr_needles.clone();
             // ★ `oracle` flips, so a decayed cell is QUERYABLE: it is no longer TS-certified.
             ("rust-regen".to_string(), p.minted.gate_at_mint.clone(), p.minted.cross_checks.clone(), git_sha.clone(), date.clone(), h)
         }
@@ -1501,11 +2419,42 @@ pub fn write_cell(
                 spec.id
             ));
         }
+        // ⛔ A RENDER-TIME PATH IN FROZEN BYTES IS A LATENT CROSS-CHECKOUT FAILURE, refused at mint.
+        //
+        // Sink tokens and `{{in:…}}` render to absolute paths that differ per checkout and per run, so a
+        // text artifact echoing one back is not location-independent — and `stderr.txt` is exactly where
+        // a CLI echoes its arguments.  MEASURED, and it is why the plan's own named first demo cell could
+        // not be the first one frozen: the C-mixture mixture-deferral message embeds the `-m` file's
+        // absolute path.  Normalising such a layer is **W1-3**; until that lands, a cell carrying one
+        // must be refused rather than frozen into a fixture that passes only on this machine.
+        //
+        // ⚠ Scoped to the two PROCESS-TEXT layers.  A sink FILE legitimately contains paths (`import`'s
+        // manifest does, which is why §4.5 refuses that cell for a different reason), so a blanket scan
+        // would refuse cells this rule is not about.
+        if matches!(layer, "stderr.txt" | "stdout.txt") {
+            let text = String::from_utf8_lossy(&bytes);
+            for needle in [root.to_string_lossy().to_string(), std::env::temp_dir().to_string_lossy().to_string()] {
+                if needle.len() > 1 && text.contains(needle.as_str()) {
+                    return Err(format!(
+                        "mint refused for {}: the {layer} this cell would freeze contains the \
+                         render-time path {needle:?}.  A frozen text layer must be LOCATION-INDEPENDENT \
+                         — otherwise the cell verifies only in the checkout that minted it.  Path \
+                         normalisation is W1-3; until it lands, freeze a cell whose message does not \
+                         echo its arguments.",
+                        spec.id
+                    ));
+                }
+            }
+        }
         // ★ DERIVED from the mint gate above, not restated: TS bytes were REQUIRED and CHECKED for
         // every layer that is not declared native-only, so a layer's provenance follows from which
         // side witnessed it.  (The former `_ => "rust-regen"` fall-through could stamp an uncertified
         // provenance onto a mint — a cell asserting a false fact about its own oracle.)
         let certified_by = match &mode {
+            // A DECLARED NARROWING's exit code is native-only BY MEASUREMENT: the reference was run,
+            // disagreed, and the disagreement is recorded in `minted.declared_narrowing`.  Stamping
+            // `ts-cli` here would be the exact Pattern-8 lie this field exists to prevent.
+            WriteMode::Mint { declared_narrowing: Some(_), .. } if layer == "exit-code" => "native-self",
             WriteMode::Mint { .. } if !NATIVE_ONLY_LAYERS.contains(&layer) => "ts-cli",
             // The TS CLI has no `--trajectory-hash` or `--move-stats` counterpart, so the mint CANNOT
             // and does not claim TS certification for them.  Their cross-tier anchor is
@@ -1516,7 +2465,7 @@ pub fn write_cell(
             WriteMode::Regen { .. } => "rust-regen",
         }
         .to_string();
-        let (file, value) = if layer == "trajectory-digest" {
+        let (file, value) = if INLINE_LAYERS.contains(&layer) {
             (None, Some(String::from_utf8_lossy(&bytes).trim().to_string()))
         } else {
             let name = layer_file_name(&stem, layer);
@@ -1553,7 +2502,8 @@ pub fn write_cell(
             argv: spec.argv.clone(),
             exec_mode: "Audit".into(),
             inputs: run.inputs.clone(),
-            input_digest: input_digest(&spec.argv, "Audit", &run.inputs),
+            expect_exit: spec.expect_exit,
+            input_digest: input_digest(&spec.argv, "Audit", &run.inputs, spec.expect_exit),
         },
         artifacts,
         scalars: Scalars { log_likelihood_hex: run.log_likelihood_hex() },
@@ -1565,6 +2515,8 @@ pub fn write_cell(
             gate_at_mint: gate,
             cross_checks: checks,
             non_vacuity_at_mint: fmt_stats(&stats),
+            ts_stderr_needles: needles_record,
+            declared_narrowing: narrowing_record,
         },
         build: BuildInfo::current(),
         history,
@@ -1608,8 +2560,8 @@ mod tests {
         let a = InputDigest { token: "a".into(), file: "inputs/x/a.sto".into(), sha256: "aa".into() };
         let b = InputDigest { token: "b".into(), file: "inputs/y/b.json".into(), sha256: "bb".into() };
         assert_eq!(
-            input_digest(&argv, "Audit", &[a.clone(), b.clone()]),
-            input_digest(&argv, "Audit", &[b, a]),
+            input_digest(&argv, "Audit", &[a.clone(), b.clone()], None),
+            input_digest(&argv, "Audit", &[b, a], None),
             "reordering the inputs list must not change the question"
         );
     }
@@ -1618,12 +2570,12 @@ mod tests {
     fn input_digest_moves_with_every_question_field() {
         let argv = vec!["mcmc".to_string(), "--seed".to_string(), "42".to_string()];
         let i = vec![InputDigest { token: "a".into(), file: "f".into(), sha256: "aa".into() }];
-        let base = input_digest(&argv, "Audit", &i);
+        let base = input_digest(&argv, "Audit", &i, None);
         let seed7 = vec!["mcmc".to_string(), "--seed".to_string(), "7".to_string()];
-        assert_ne!(base, input_digest(&seed7, "Audit", &i), "a seed change must be a question change");
-        assert_ne!(base, input_digest(&argv, "Throughput", &i), "exec_mode is part of the question");
+        assert_ne!(base, input_digest(&seed7, "Audit", &i, None), "a seed change must be a question change");
+        assert_ne!(base, input_digest(&argv, "Throughput", &i, None), "exec_mode is part of the question");
         let i2 = vec![InputDigest { token: "a".into(), file: "f".into(), sha256: "zz".into() }];
-        assert_ne!(base, input_digest(&argv, "Audit", &i2), "input CONTENT is part of the question");
+        assert_ne!(base, input_digest(&argv, "Audit", &i2, None), "input CONTENT is part of the question");
     }
 
     /// A one-token seed change must be NAMED as `seed`, not dumped as two command lines — that is what
@@ -1634,9 +2586,10 @@ mod tests {
             argv: vec!["mcmc".into(), "--seed".into(), "42".into()],
             exec_mode: "Audit".into(),
             inputs: vec![],
+            expect_exit: None,
             input_digest: "x".into(),
         };
-        let f = stale_fields(&q, &["mcmc".into(), "--seed".into(), "7".into()], "Audit", &[]);
+        let f = stale_fields(&q, &["mcmc".into(), "--seed".into(), "7".into()], "Audit", &[], None);
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(f[0].starts_with("seed: golden asks \"42\", harness supplies \"7\""), "{f:?}");
     }
@@ -1693,6 +2646,8 @@ mod tests {
             argv: vec!["mcmc".into()],
             inputs: vec![],
             layers: vec!["out.sto".into()],
+            expect_exit: None,
+            layer_policy: Default::default(),
             require: NonVacuity {
                 content: vec![ContentCheck {
                     check: "layer-min-occurrences".into(),
@@ -1718,6 +2673,9 @@ mod tests {
             .collect(),
             inputs: vec![],
             argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
         };
         let mint = |ts: &[u8], gate: &str, checks: Vec<String>| {
             write_cell(
@@ -1728,6 +2686,8 @@ mod tests {
                     ts_layers: [("out.sto".to_string(), ts.to_vec())].into_iter().collect(),
                     gate_at_mint: gate.into(),
                     cross_checks: checks,
+                    ts_stderr_needles: vec![],
+                    declared_narrowing: None,
                     git_sha: "sha".into(),
                     date: "2026-10-30".into(),
                 },
@@ -1798,6 +2758,8 @@ mod tests {
             argv: vec!["score-msa".into()],
             inputs: vec![],
             layers: layers.into_iter().map(String::from).collect(),
+            expect_exit: None,
+            layer_policy: Default::default(),
             require: NonVacuity {
                 content: vec![ContentCheck {
                     check: "layer-min-occurrences".into(),
@@ -1818,6 +2780,9 @@ mod tests {
             layers: layers.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             inputs: vec![],
             argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
         };
         let go = |spec: &CellSpec, run: &RunOutput, ts: Vec<(&str, Vec<u8>)>| {
             write_cell(
@@ -1828,6 +2793,8 @@ mod tests {
                     ts_layers: ts.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
                     gate_at_mint: "suite :: test".into(),
                     cross_checks: vec!["ts-only".into()],
+                    ts_stderr_needles: vec![],
+                    declared_narrowing: None,
                     git_sha: "sha".into(),
                     date: "2026-11-20".into(),
                 },
@@ -1967,6 +2934,609 @@ mod tests {
         // An unimplemented tag is a HARD failure, never a skip.
         let e = eval_content_check(&c("layer-vibes", |_| {}), b"x").expect_err("unknown tag");
         assert!(e.contains("HARD failure"), "{e}");
+    }
+
+    // ───────────────────────────────── W1-1 / W1-2: the refusal layer + refusal identity
+
+    /// ⛔ **THE LOAD-BEARING COMPATIBILITY PIN.** `input_digest` governs all 33 committed cells, and
+    /// `expect_exit` had to be added to it (it is part of the declared question) WITHOUT moving a single
+    /// one of them — because re-minting an `mcmc` cell still requires the TypeScript being retired, so a
+    /// mass FIXTURE STALE would break a green tier at the one moment it cannot be repaired.
+    ///
+    /// The test re-implements the PRE-`expect_exit` byte stream inline and asserts equality for the
+    /// `None` case.  That is a genuine pin rather than a self-reference: it would fail if the new
+    /// section were appended unconditionally, if its tag moved, or if the schema prefix changed.
+    #[test]
+    fn input_digest_is_byte_unmoved_when_expect_exit_is_absent() {
+        // The old stream, spelled out: schema ‖ argv ‖ exec_mode ‖ inputs.  Nothing else.
+        fn legacy(argv: &[String], exec_mode: &str, inputs: &[InputDigest]) -> String {
+            let mut h = Sha256::new();
+            h.update(b"evolmoves-golden/1\n");
+            h.update(b"argv\n");
+            for a in argv {
+                h.update(a.as_bytes());
+                h.update(b"\n");
+            }
+            h.update(b"exec_mode\n");
+            h.update(exec_mode.as_bytes());
+            h.update(b"\ninputs\n");
+            let mut sorted: Vec<&InputDigest> = inputs.iter().collect();
+            sorted.sort_by(|a, b| a.token.cmp(&b.token));
+            for i in sorted {
+                h.update(i.token.as_bytes());
+                h.update(b"\t");
+                h.update(i.file.as_bytes());
+                h.update(b"\t");
+                h.update(i.sha256.as_bytes());
+                h.update(b"\n");
+            }
+            h.hex()
+        }
+        let argv: Vec<String> =
+            ["mcmc", "--input", "{{in:dna}}", "--seed", "42"].iter().map(|s| s.to_string()).collect();
+        let inputs = vec![InputDigest {
+            token: "dna".into(),
+            file: "inputs/bd1882e6b0b1e11b/dna.sto".into(),
+            sha256: "bd1882e6b0b1e11b".into(),
+        }];
+        assert_eq!(
+            input_digest(&argv, "Audit", &inputs, None),
+            legacy(&argv, "Audit", &inputs),
+            "a cell that declares no expect_exit must hash to the PRE-expect_exit byte stream, or all 33 \
+             committed cells go FIXTURE STALE at once"
+        );
+        // ...and the section must really be there when declared, in both directions.
+        let some0 = input_digest(&argv, "Audit", &inputs, Some(0));
+        let some1 = input_digest(&argv, "Audit", &inputs, Some(1));
+        assert_ne!(
+            input_digest(&argv, "Audit", &inputs, None),
+            some0,
+            "`None` (asks nothing) and `Some(0)` (asks for success explicitly) are DIFFERENT questions"
+        );
+        assert_ne!(some0, some1, "the declared code is part of the question");
+    }
+
+    /// A spec builder for the declaration-level tests.
+    fn refusal_spec() -> CellSpec {
+        CellSpec {
+            id: "mcmc/unit-refuse".into(),
+            family: "mcmc".into(),
+            file: "cells/mcmc/unit-refuse.json".into(),
+            argv: vec!["mcmc".into()],
+            inputs: vec![],
+            layers: vec!["exit-code".into(), "stderr.txt".into()],
+            expect_exit: Some(1),
+            layer_policy: [("stderr.txt".to_string(), "recorded".to_string())].into_iter().collect(),
+            require: NonVacuity {
+                content: vec![
+                    ContentCheck {
+                        check: "layer-absent".into(),
+                        layer: "stderr.txt".into(),
+                        needle: PANIC_NEEDLE.into(),
+                        why: "a clean die(), never an engine panic at exit 101".into(),
+                        ..Default::default()
+                    },
+                    ContentCheck {
+                        check: "layer-min-occurrences".into(),
+                        layer: "stderr.txt".into(),
+                        needle: "mutually exclusive".into(),
+                        at_least: 1,
+                        why: "the named guard this cell freezes".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            probe: None,
+            trust: "single-oracle".into(),
+            note: String::new(),
+        }
+    }
+
+    /// ★ The refusal SHAPE is structural, not conventional.  Each of these four properties is one a live
+    /// `native-cli-*` refusal test already asserts by hand; the harness refuses a cell that is weaker
+    /// than the jest test it transcribes.
+    #[test]
+    fn the_refusal_shape_is_mandatory() {
+        assert!(check_spec_policy(&refusal_spec()).is_ok(), "the canonical shape must be accepted");
+
+        // (a) the panic guard is MANDATORY — without it an engine PANIC (exit 101, which also "refuses")
+        //     would satisfy the cell.
+        let mut s = refusal_spec();
+        s.require.content.retain(|c| c.needle != PANIC_NEEDLE);
+        let e = check_spec_policy(&s).expect_err("the panic guard must be mandatory");
+        assert!(e.contains(PANIC_NEEDLE) && e.contains("layer-absent"), "{e}");
+
+        // (b) a POSITIVE needle is mandatory too: the panic guard alone passes on ANY clean die(),
+        //     including one that fires for the wrong reason.
+        let mut s = refusal_spec();
+        s.require.content.retain(|c| c.check != "layer-min-occurrences");
+        let e = check_spec_policy(&s).expect_err("a positive needle must be mandatory");
+        assert!(e.contains("POSITIVE stderr needle"), "{e}");
+
+        // (c) stderr must be RECORDED — a byte-frozen message reports a copy-edit as ENGINE CHANGED.
+        let mut s = refusal_spec();
+        s.layer_policy.clear();
+        // (the `recorded`-needs-a-content-check rule cannot fire here, so this isolates the shape rule)
+        let e = check_spec_policy(&s).expect_err("stderr must be recorded");
+        assert!(e.contains("recorded"), "{e}");
+
+        // (d) ...and `exit-code` must NOT be: it is the one unambiguous part of a refusal.
+        let mut s = refusal_spec();
+        s.layer_policy.insert("exit-code".into(), "recorded".into());
+        s.require.content.push(ContentCheck {
+            check: "layer-min-occurrences".into(),
+            layer: "exit-code".into(),
+            needle: "1".into(),
+            at_least: 1,
+            why: "so the recorded-needs-a-content-check rule is not what fires".into(),
+            ..Default::default()
+        });
+        let e = check_spec_policy(&s).expect_err("exit-code must stay frozen");
+        assert!(e.contains("must stay `frozen`"), "{e}");
+
+        // (e) the layer ORDER is pinned: exit-code first, stderr second.
+        let mut s = refusal_spec();
+        s.layers = vec!["stderr.txt".into(), "exit-code".into()];
+        let e = check_spec_policy(&s).expect_err("the refusal layer order is pinned");
+        assert!(e.contains("FIRST, in that order"), "{e}");
+    }
+
+    /// ★ A `recorded` layer that nothing reads asserts NOTHING, and a `layer_policy` key that names no
+    /// declared layer is a silent no-op — the hand-maintained-list drift class, inside the mechanism
+    /// that exists to stop a wrong value being blessed.
+    #[test]
+    fn a_recorded_layer_must_be_read_by_something_and_policies_cannot_drift() {
+        // A recorded layer with no content check.  ⚠ Uses the ALLOW-LISTED layer deliberately: on any
+        // other layer the allow-list rule fires first (and says so), so this isolates the rule under test.
+        let mut s = refusal_spec();
+        s.expect_exit = None; // not a refusal, so the refusal rules do not fire first
+        s.layers = vec!["stderr.txt".into()];
+        s.layer_policy = [("stderr.txt".to_string(), "recorded".to_string())].into_iter().collect();
+        s.require.content.clear();
+        let e = check_spec_policy(&s).expect_err("a recorded layer with no reader must be refused");
+        assert!(e.contains("asserts nothing at all"), "{e}");
+
+        // A policy for a layer the cell does not freeze.
+        let mut s = refusal_spec();
+        s.layer_policy.insert("out.sto".into(), "recorded".into());
+        let e = check_spec_policy(&s).expect_err("a stale policy key must be refused");
+        assert!(e.contains("which this cell does not freeze"), "{e}");
+
+        // An unimplemented policy value must be a HARD failure, never a fall-back to "frozen".
+        let mut s = refusal_spec();
+        s.layer_policy.insert("stderr.txt".into(), "advisory".into());
+        let e = check_spec_policy(&s).expect_err("an unknown policy must be refused");
+        assert!(e.contains("HARD failure"), "{e}");
+
+        // stderr before stdout, when both are frozen.  ⚠ Exercised on a NON-refusal spec deliberately:
+        // on a refusal cell the stricter `REFUSAL_LAYER_ORDER` prefix rule fires first (and says so),
+        // so this generic rule's own scope is the cells that freeze both WITHOUT being a refusal.
+        let mut s = refusal_spec();
+        s.expect_exit = None;
+        s.layers = vec!["stdout.txt".into(), "stderr.txt".into()];
+        let e = check_spec_policy(&s).expect_err("stderr must precede stdout");
+        assert!(e.contains("must declare stderr FIRST"), "{e}");
+    }
+
+    /// ★ THE REFUSAL FAMILY'S PROVENANCE RULE, both halves.  This is the W1-1(c) gate: the mint must not
+    /// be able to record a certification the reference cannot give, and the DECLARED-NARROWING escape
+    /// must not become a licence to freeze any mismatch.
+    #[test]
+    fn mint_enforces_the_refusal_provenance_rule() {
+        let dir = std::env::temp_dir().join(format!("evm-refusal-mint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/mcmc")).expect("mkdir");
+        let spec = refusal_spec();
+        let stderr = b"evolmoves: --a and --b are mutually exclusive; choose one.\n".to_vec();
+        let run = RunOutput {
+            layers: [
+                ("exit-code".to_string(), b"1".to_vec()),
+                ("stderr.txt".to_string(), stderr.clone()),
+            ]
+            .into_iter()
+            .collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: stderr.clone(),
+            exit_code: Some(1),
+        };
+        let go = |ts: Vec<(&str, Vec<u8>)>, needles: Vec<&str>, narrowing: Option<&str>| {
+            write_cell(
+                &dir,
+                &spec,
+                &run,
+                WriteMode::Mint {
+                    ts_layers: ts.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                    gate_at_mint: "suite.test.ts :: test".into(),
+                    cross_checks: vec!["ts-only".into()],
+                    ts_stderr_needles: needles.into_iter().map(String::from).collect(),
+                    declared_narrowing: narrowing.map(String::from),
+                    git_sha: "sha".into(),
+                    date: "2026-11-23".into(),
+                },
+                None,
+            )
+        };
+        let why_text: &str =
+            "the reference RUNS this configuration; the native tier refuses because the owner's latent \
+             state is not carried across a block boundary";
+
+        // (a) no reference exit code at all ⇒ refused.  There is no third option in which the frozen
+        //     code is uncertified.
+        let e = go(vec![], vec!["mutually exclusive"], None).expect_err("must refuse");
+        assert!(e.contains("must be supplied"), "{e}");
+
+        // (b) the reference DISAGREES but no narrowing is declared ⇒ refused: freezing it silently would
+        //     record a capability difference as parity.
+        let e = go(vec![("exit-code", b"0".to_vec())], vec!["x"], None).expect_err("must refuse");
+        assert!(e.contains("this refusal is NOT shared"), "{e}");
+
+        // (c) the reference AGREES but no needle is recorded ⇒ refused: an exit code cannot say WHICH
+        //     guard fired.
+        let e = go(vec![("exit-code", b"1".to_vec())], vec![], None).expect_err("must refuse");
+        assert!(e.contains("cannot say WHICH guard fired"), "{e}");
+
+        // (d) a narrowing declared where the two tiers AGREE ⇒ refused as a FALSE statement.  This is
+        //     what stops the escape hatch becoming a blanket mismatch licence.
+        let e = go(vec![("exit-code", b"1".to_vec())], vec![], Some(why_text)).expect_err("must refuse");
+        assert!(e.contains("FALSE statement about this cell's own oracle"), "{e}");
+
+        // (e) a narrowing with no reference code supplied ⇒ refused: it would be an unverified claim.
+        let e = go(vec![], vec![], Some(why_text)).expect_err("must refuse");
+        assert!(e.contains("CHECKED fact"), "{e}");
+
+        // (f) a one-word narrowing ⇒ refused.
+        let e = go(vec![("exit-code", b"0".to_vec())], vec![], Some("because"))
+            .expect_err("must refuse an unexplained narrowing");
+        assert!(e.contains("character(s)"), "{e}");
+
+        // (g) a narrowing AND reference refusal needles ⇒ refused: a successful run has no refusal
+        //     message, so one of the two statements is wrong.
+        let e = go(vec![("exit-code", b"0".to_vec())], vec!["mutually exclusive"], Some(why_text))
+            .expect_err("must refuse");
+        assert!(e.contains("has no refusal message"), "{e}");
+
+        // (h) reference bytes for `stderr.txt` ⇒ refused: it is declared un-byte-certifiable, so one of
+        //     the two statements is wrong.  ⚠ The reference-stderr EVIDENCE channel is supplied here, so
+        //     what fires is the native-only rule and not the "needles cannot be checked" one — the two
+        //     are different statements about the same bytes (an ANSWER vs CORROBORATION) and this case
+        //     is about the first.
+        let e = go(
+            vec![
+                ("exit-code", b"1".to_vec()),
+                ("stderr.txt", stderr.clone()),
+                (TS_STDERR_EVIDENCE, stderr.clone()),
+            ],
+            vec!["mutually exclusive"],
+            None,
+        )
+        .expect_err("must refuse a TS byte-certification claim for stderr");
+        assert!(e.contains("declared NATIVE-ONLY"), "{e}");
+
+        // (i) THE SHARED-REFUSAL shape mints, with the exit code reference-certified and the needle
+        //     recorded SEPARATELY — and CHECKED against the reference's own stderr, supplied as evidence.
+        let evidence = || (TS_STDERR_EVIDENCE, stderr.clone());
+        let cell = go(vec![("exit-code", b"1".to_vec()), evidence()], vec!["mutually exclusive"], None)
+            .expect("the shared-refusal shape must mint");
+        let by = |l: &str| cell.artifacts.iter().find(|a| a.layer == l).unwrap().certified_by.clone();
+        assert_eq!(by("exit-code"), "ts-cli", "an AGREED code is certified by equality");
+        assert_eq!(by("stderr.txt"), "native-self", "the message is never byte-certified");
+        assert_eq!(cell.minted.ts_stderr_needles, vec!["mutually exclusive".to_string()]);
+        assert!(cell.minted.declared_narrowing.is_none());
+        assert_eq!(cell.question.expect_exit, Some(1));
+        // The exit code is frozen INLINE, so the cell file carries it readably.
+        assert_eq!(
+            cell.artifacts.iter().find(|a| a.layer == "exit-code").unwrap().value.as_deref(),
+            Some("1")
+        );
+
+        // (j) THE DECLARED-NARROWING shape mints, with an HONEST provenance and the measured reference
+        //     code recorded.
+        let cell = go(vec![("exit-code", b"0".to_vec())], vec![], Some(why_text))
+            .expect("the declared-narrowing shape must mint");
+        let n = cell.minted.declared_narrowing.as_ref().expect("recorded");
+        assert_eq!(n.ts_exit_code, "0", "the reference's MEASURED code, not an assertion");
+        assert_eq!(
+            cell.artifacts.iter().find(|a| a.layer == "exit-code").unwrap().certified_by,
+            "native-self",
+            "a code the reference did not agree with cannot be reference-certified"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A narrowing / needle declaration on a cell that is NOT a refusal asserts nothing, in both
+    /// directions — so both are refused rather than silently recorded.
+    #[test]
+    fn narrowing_and_needles_are_refused_on_a_parity_cell() {
+        let dir = std::env::temp_dir().join(format!("evm-refusal-parity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/mcmc")).expect("mkdir");
+        let mut spec = refusal_spec();
+        spec.expect_exit = None;
+        spec.layers = vec!["stdout.txt".into()];
+        spec.layer_policy.clear();
+        spec.require.content = vec![ContentCheck {
+            check: "layer-min-occurrences".into(),
+            layer: "stdout.txt".into(),
+            needle: "TCS".into(),
+            at_least: 1,
+            why: "a parity cell's own instrument, measured at mint".into(),
+            ..Default::default()
+        }];
+        let run = RunOutput {
+            layers: [("stdout.txt".to_string(), b"TCS 0.375\n".to_vec())].into_iter().collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: b"TCS 0.375\n".to_vec(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+        };
+        let go = |needles: Vec<&str>, narrowing: Option<&str>| {
+            write_cell(
+                &dir,
+                &spec,
+                &run,
+                WriteMode::Mint {
+                    ts_layers: [("stdout.txt".to_string(), b"TCS 0.375\n".to_vec())]
+                        .into_iter()
+                        .collect(),
+                    gate_at_mint: "suite.test.ts :: test".into(),
+                    cross_checks: vec!["ts-only".into()],
+                    ts_stderr_needles: needles.into_iter().map(String::from).collect(),
+                    declared_narrowing: narrowing.map(String::from),
+                    git_sha: "sha".into(),
+                    date: "2026-11-23".into(),
+                },
+                None,
+            )
+        };
+        let e = go(vec![], Some("a narrowing on a cell that does not refuse means nothing at all"))
+            .expect_err("must refuse");
+        assert!(e.contains("A narrowing is a statement about a refusal"), "{e}");
+        let e = go(vec!["some reference message"], None).expect_err("must refuse");
+        assert!(e.contains("why the REFERENCE REFUSED"), "{e}");
+        assert!(go(vec![], None).is_ok(), "the plain parity shape must still mint");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ The SECOND round of refusal-provenance gates — every one of these closes a hole an adversarial
+    /// review found in the first round, and each is written as the hole rather than as the fix, so a
+    /// future reader can see what was reachable.
+    #[test]
+    fn mint_closes_the_four_refusal_provenance_holes() {
+        let dir = std::env::temp_dir().join(format!("evm-refusal-holes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/mcmc")).expect("mkdir");
+        let spec = refusal_spec();
+        let stderr = b"evolmoves: --a and --b are mutually exclusive; choose one.\n".to_vec();
+        let mk_run = |code: Option<i32>| RunOutput {
+            layers: [
+                ("exit-code".to_string(), match code {
+                    Some(c) => c.to_string().into_bytes(),
+                    None => b"signal".to_vec(),
+                }),
+                ("stderr.txt".to_string(), stderr.clone()),
+            ]
+            .into_iter()
+            .collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: stderr.clone(),
+            exit_code: code,
+        };
+        let go = |run: &RunOutput, ts: Vec<(&str, Vec<u8>)>, needles: Vec<&str>, narrowing: Option<&str>| {
+            write_cell(
+                &dir,
+                &spec,
+                run,
+                WriteMode::Mint {
+                    ts_layers: ts.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                    gate_at_mint: "suite.test.ts :: test".into(),
+                    cross_checks: vec!["ts-only".into()],
+                    ts_stderr_needles: needles.into_iter().map(String::from).collect(),
+                    declared_narrowing: narrowing.map(String::from),
+                    git_sha: "sha".into(),
+                    date: "2026-11-23".into(),
+                },
+                None,
+            )
+        };
+        let evidence = || ("__ts-stderr-evidence", stderr.clone());
+        let why_text: &str =
+            "the reference RUNS this configuration; the native tier refuses because the owner's latent \
+             state is not carried across a block boundary";
+
+        // (1) ⛔ HOLE: the writer never checked that the RUN answered the question the cell declares, so
+        //     a mint could report success for a cell that is red at its very first verify.
+        let e = go(&mk_run(Some(0)), vec![("exit-code", b"0".to_vec())], vec![], Some(why_text))
+            .expect_err("a run that does not answer the declared question must be refused");
+        assert!(e.contains("declares exit 1 but the run returned 0"), "{e}");
+
+        // (2) ⛔ HOLE: `ts_stderr_needles` was recorded on the DRIVER's word alone — the one provenance
+        //     statement with no re-check inside the writer, in a harness whose whole premise is that the
+        //     certification is a checked fact.  The reference's own stderr must now be supplied...
+        let e = go(&mk_run(Some(1)), vec![("exit-code", b"1".to_vec())], vec!["mutually exclusive"], None)
+            .expect_err("a needle the writer cannot check must be refused");
+        assert!(e.contains("cannot CHECK any of them"), "{e}");
+        //     ...and a needle that is NOT in it must be refused, not recorded.
+        let e = go(
+            &mk_run(Some(1)),
+            vec![("exit-code", b"1".to_vec()), evidence()],
+            vec!["a sentence the reference never printed"],
+            None,
+        )
+        .expect_err("an absent needle must be refused");
+        assert!(e.contains("is NOT present in the reference's own stderr"), "{e}");
+        //     ...and the correct case mints.
+        let cell = go(
+            &mk_run(Some(1)),
+            vec![("exit-code", b"1".to_vec()), evidence()],
+            vec!["mutually exclusive"],
+            None,
+        )
+        .expect("a CHECKED needle must mint");
+        assert_eq!(cell.minted.ts_stderr_needles.len(), 1);
+        //     ...and the evidence channel is NEVER frozen as a layer.
+        assert!(
+            !cell.artifacts.iter().any(|a| a.layer.starts_with("__")),
+            "the evidence channel is evidence, not an answer: {:?}",
+            cell.artifacts.iter().map(|a| &a.layer).collect::<Vec<_>>()
+        );
+        //     ...and evidence with nothing to corroborate is refused rather than recorded as noise.
+        //     ⚠ Exercised on the NARROWING shape, where needles must be EMPTY: on a shared-refusal cell
+        //     the "declare at least one needle" rule fires first, and that is the more actionable
+        //     instruction of the two.
+        let e = go(&mk_run(Some(1)), vec![("exit-code", b"0".to_vec()), evidence()], vec![], Some(why_text))
+            .expect_err("evidence with no needles must be refused");
+        assert!(e.contains("declares no reference needles"), "{e}");
+
+        // (3) ⛔ HOLE: a narrowing was defined as "the two codes DIFFER", which silently swept in the
+        //     case where BOTH tiers refuse with DIFFERENT codes — a real faithfulness question, and NOT
+        //     a capability loss.  Filing it as one would record a false fact.
+        let e = go(&mk_run(Some(1)), vec![("exit-code", b"2".to_vec())], vec![], Some(why_text))
+            .expect_err("both-refuse-with-different-codes must not be filed as a narrowing");
+        assert!(e.contains("BOTH refuse, with DIFFERENT codes"), "{e}");
+
+        // (4) ⛔ HOLE: the mandatory panic-absent predicate was asserted only at VERIFY, so a mint took
+        //     the cell's "this is a clean deferral" claim from the index on trust.
+        let mut panicking = mk_run(Some(1));
+        let bad = b"thread 'main' panicked at src/engine/state.rs:1: assertion failed\n".to_vec();
+        panicking.layers.insert("stderr.txt".into(), bad.clone());
+        panicking.stderr = bad;
+        let e = go(&panicking, vec![("exit-code", b"1".to_vec()), evidence()], vec!["mutually exclusive"], None)
+            .expect_err("a PANICKING run must never be frozen as a refusal");
+        assert!(e.contains("does not hold on the run being frozen"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ⛔ A cell may not DECLARE the panic exit code, and `recorded` is allow-listed by layer.  Both are
+    /// declaration-level, so both are refused before any process runs.
+    #[test]
+    fn the_declaration_rules_refuse_a_panic_contract_and_an_un_frozen_answer() {
+        let mut s = refusal_spec();
+        s.expect_exit = Some(PANIC_EXIT_CODE);
+        let e = check_spec_policy(&s).expect_err("a cell may not ask for a panic");
+        assert!(e.contains("the Rust PANIC code"), "{e}");
+
+        // `recorded` on anything but the allow-listed layer.
+        let mut s = refusal_spec();
+        s.expect_exit = None;
+        s.layers = vec!["trace.tsv".into()];
+        s.layer_policy = [("trace.tsv".to_string(), "recorded".to_string())].into_iter().collect();
+        s.require.content = vec![ContentCheck {
+            check: "layer-min-lines".into(),
+            layer: "trace.tsv".into(),
+            at_least: 1,
+            why: "a deliberately weak predicate, the cover story for un-freezing an answer".into(),
+            ..Default::default()
+        }];
+        let e = check_spec_policy(&s).expect_err("an ANSWER may not be un-frozen by a policy flip");
+        assert!(e.contains("may not be declared `recorded`"), "{e}");
+        assert_eq!(RECORDABLE_LAYERS, ["stderr.txt"], "widening this list needs a written argument");
+
+        // A content check reading an UNDECLARED layer is refused at the declaration, not discovered at
+        // verify and reported as a changed ANSWER.
+        let mut s = refusal_spec();
+        s.require.content.push(ContentCheck {
+            check: "layer-min-lines".into(),
+            layer: "out.sto".into(),
+            at_least: 1,
+            why: "reads a layer this cell does not freeze".into(),
+            ..Default::default()
+        });
+        let e = check_spec_policy(&s).expect_err("a predicate over an uncollected layer asserts nothing");
+        assert!(e.contains("which this cell does not freeze"), "{e}");
+
+        // A VACUOUS or UNKNOWN predicate is a FIXTURE defect, so it is decided here rather than being
+        // reported as ENGINE CHANGED by a verify that ran the engine for nothing.
+        let mut s = refusal_spec();
+        s.require.content.push(ContentCheck {
+            check: "layer-vibes".into(),
+            layer: "stderr.txt".into(),
+            why: "an unimplemented tag".into(),
+            ..Default::default()
+        });
+        let e = check_spec_policy(&s).expect_err("an unknown tag must be a declaration failure");
+        assert!(e.contains("HARD failure"), "{e}");
+        let mut s = refusal_spec();
+        s.require.content.push(ContentCheck {
+            check: "layer-min-occurrences".into(),
+            layer: "stderr.txt".into(),
+            needle: "x".into(),
+            at_least: 0,
+            why: "vacuous as declared".into(),
+            ..Default::default()
+        });
+        let e = check_spec_policy(&s).expect_err("a vacuous predicate must be a declaration failure");
+        assert!(e.contains("VACUOUS"), "{e}");
+    }
+
+    /// ⛔ A render-time PATH in a frozen text layer is a latent cross-checkout failure, refused at mint.
+    /// MEASURED: this is why the plan's own named first demo cell could not be the first one frozen —
+    /// the C-mixture mixture-deferral message embeds the `-m` file's absolute path.
+    #[test]
+    fn mint_refuses_a_frozen_text_layer_that_echoes_its_own_render_path() {
+        let dir = std::env::temp_dir().join(format!("evm-refusal-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/mcmc")).expect("mkdir");
+        let spec = refusal_spec();
+        // A refusal message that echoes the golden ROOT back, exactly as a `-m <file>` refusal does.
+        let leaky = format!("evolmoves: -m '{}/inputs/x/model.json' is mutually exclusive\n", dir.display())
+            .into_bytes();
+        let run = RunOutput {
+            layers: [("exit-code".to_string(), b"1".to_vec()), ("stderr.txt".to_string(), leaky.clone())]
+                .into_iter()
+                .collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: leaky,
+            exit_code: Some(1),
+        };
+        let e = write_cell(
+            &dir,
+            &spec,
+            &run,
+            WriteMode::Mint {
+                ts_layers: [
+                    ("exit-code".to_string(), b"1".to_vec()),
+                    (TS_STDERR_EVIDENCE.to_string(), b"mutually exclusive\n".to_vec()),
+                ]
+                .into_iter()
+                .collect(),
+                gate_at_mint: "suite.test.ts :: test".into(),
+                cross_checks: vec!["ts-only".into()],
+                ts_stderr_needles: vec!["mutually exclusive".into()],
+                declared_narrowing: None,
+                git_sha: "sha".into(),
+                date: "2026-11-23".into(),
+            },
+            None,
+        )
+        .expect_err("a path-bearing frozen text layer must be refused");
+        assert!(e.contains("render-time path"), "{e}");
+        assert!(e.contains("W1-3"), "the refusal must name the increment that unblocks it: {e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The exit status is rendered as `"signal"` when the process was killed, precisely so it can never
+    /// be silently EQUAL to a declared numeric code.
+    #[test]
+    fn a_signal_death_can_never_satisfy_a_declared_exit_code() {
+        let run = RunOutput {
+            layers: Default::default(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: None,
+        };
+        assert_eq!(run.exit_code_text(), "signal");
+        let spec = refusal_spec();
+        assert_ne!(run.exit_code, Some(spec.wanted_exit()), "a signal death is not a declared refusal");
     }
 
     /// The verdict classes must stay distinct — the whole design rests on a regen not being able to

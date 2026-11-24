@@ -1,5 +1,9 @@
 # Rust-port Phase-1 closeout checklist
 
+> ⇒ **Sequencing is now governed by `doc/plans/rust-endgame.md` §6.** That plan is the active
+> programme (Rust-native for everything below the web layer, no capability losses); read an item
+> here only through its §7 mapping table, and take the next increment from §6.
+
 ## ★ SESSION 2026-10-18 — item-2 betaPower cluster COMPLETE + loadModel; remaining surface is LARGE (re-survey needed)
 
 Landed (all gated bit-identical / byte-for-byte + pushed to `rust-port-p0-kernel-gaps`): **2a** betaPower

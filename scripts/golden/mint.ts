@@ -66,12 +66,25 @@ interface CellSpec {
   argv: string[];
   inputs: Array<{ token: string; file: string }>;
   layers: string[];
+  /** A REFUSAL cell declares the exit code it expects.  Absent ⇒ the implicit 0. */
+  expect_exit?: number;
+  /** `frozen` (default) | `recorded` per layer; mirrors `cli::golden::CellSpec::layer_policy`. */
+  layer_policy?: Record<string, string>;
   trust: string;
   note: string;
 }
 
-/** Mirrors `cli::golden::NATIVE_ONLY_LAYERS`: layers the TS CLI does not produce at all. */
-const NATIVE_ONLY_LAYERS = ['trajectory-digest', 'move-stats.tsv'];
+/** Mirrors `cli::golden::NATIVE_ONLY_LAYERS`: layers the reference CANNOT BYTE-CERTIFY.
+ *  ⚠ Two reasons on one list — `trajectory-digest` / `move-stats.tsv` have no TS counterpart AT ALL;
+ *  `stderr.txt` has one, but the two tiers' messages differ BY DESIGN, so byte equality is impossible
+ *  rather than merely unmeasured.  `exit-code` is deliberately ABSENT: one integer, both tiers emit it. */
+const NATIVE_ONLY_LAYERS = ['trajectory-digest', 'move-stats.tsv', 'stderr.txt'];
+
+/** Mirrors `cli::golden::TS_STDERR_EVIDENCE`: the pseudo-layer under which the REFERENCE's own stderr is
+ *  handed to the Rust writer.  Not a layer and never frozen — the two tiers word their refusals
+ *  differently by design, so those bytes cannot be an answer.  They are EVIDENCE, so the writer can
+ *  RE-CHECK every declared needle itself instead of taking this script's word for it. */
+const TS_STDERR_EVIDENCE = '__ts-stderr-evidence';
 
 /** `--gate` text per cell: the LIVE differential jest suite + test that must be green at mint.
  *  Mandatory — `evolmoves golden mint` refuses without it, because the freeze is a transcription of
@@ -95,6 +108,10 @@ const GATES: Record<string, string> = {
     'ts/__tests__/native-cli-model-finder.test.ts :: "--emit-model JSON (DNA, full-precision fitted params)"',
   'cli/init':
     'ts/__tests__/native-cli-init.test.ts :: "unaligned DNA, --aligner viterbi-sl, byte-identical Stockholm"',
+  'mcmc/refuse-tkfdp-gamma':
+    'ts/__tests__/native-cli-combination-matrix.test.ts :: "--sample-tkfdp \u00d7 --gamma: mutually-exclusive message, no panic, TS-identical" (the MIX_CONFLICT row, which asserts the native exit 1 + the message + the absence of a panic AND the same message in the TS stderr)',
+  'mcmc/narrow-replica-raser-persite':
+    'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "--replica \u00d7 --sample-raser-persite: refused BY NAME (state not carried across a block boundary)"',
 };
 
 /** `--cross-check` entries per cell.  `ts-only` is the honest marker for a cell with NO independent
@@ -137,6 +154,16 @@ const CROSS_CHECKS: Record<string, string[]> = {
     'aligner-axis-collapse: --aligner {viterbi-sl, fsa, profile-nj} give the SAME sha256 on this fixture (158051ce9e03802f), so this one cell IS all three; the flag is wired (they diverge on a divergent fixture)',
     'exec-mode-insensitive: the frozen out.sto is byte-identical with and without --reproducible (measured; pinned by golden_cli.rs)',
   ],
+  'mcmc/refuse-tkfdp-gamma': [
+    'ts-only',
+    "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+    'reference-refuses-identically: MEASURED, the reference CLI also exits 1 for this argv and its own stderr carries the same sentence (recorded needle-by-needle in minted.ts_stderr_needles, never as a byte certification)',
+  ],
+  'mcmc/narrow-replica-raser-persite': [
+    'ts-only',
+    "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+    'reference-runs-this: MEASURED, the reference CLI exits 0 here -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified (see minted.declared_narrowing)',
+  ],
 };
 
 /** Flags the TS CLI does NOT have, stripped (with their value) from the TS invocation.  Empty for every
@@ -151,6 +178,41 @@ const TS_UNSUPPORTED_FLAGS: Record<string, string[]> = {
   'cli/consensus-alignment': [],
   'cli/model-finder': [],
   'cli/init': [],
+  'mcmc/refuse-tkfdp-gamma': [],
+  'mcmc/narrow-replica-raser-persite': [],
+};
+
+/** REFUSAL cells where the REFERENCE REFUSES TOO: needles that must be present in the reference's own
+ *  stderr, asserted here against the live run and then recorded in the cell as
+ *  `minted.ts_stderr_needles`.
+ *
+ *  ★ Why this is a separate table and not a byte comparison: the two tiers word their refusals
+ *  differently by design (the repo's live practice is **195** `stderr…toContain` needles against **5**
+ *  `toBe(`), so "the reference bytes equal the native bytes" — the rule every other layer is certified by
+ *  — is IMPOSSIBLE for stderr.  What IS checkable is that the reference refused for the SAME REASON, and
+ *  a needle measured against its own stderr says exactly that, claiming nothing more. */
+const TS_STDERR_NEEDLES: Record<string, string[]> = {
+  'mcmc/refuse-tkfdp-gamma': ['mutually exclusive (distinct substitution sub-models); choose one.'],
+};
+
+/** REFUSAL cells the REFERENCE DOES NOT SHARE — a DECLARED NARROWING.  ⚠ Each entry is a MEASURED fact
+ *  about the reference (it exits 0 for the same argv), and the Rust writer re-checks it: the reference's
+ *  exit code must be supplied AND must actually differ, or the declaration is refused as a false
+ *  statement about the cell's own oracle.
+ *
+ *  ⛔ Under the no-capability-losses directive every entry here is TEMPORARY BY CONSTRUCTION: when the
+ *  capability is ported the native exit code moves to 0, the cell FAILS loudly at its `exit-code` layer,
+ *  and it must be re-minted as a parity cell.  That failure is the point. */
+const DECLARED_NARROWINGS: Record<string, string> = {
+  'mcmc/narrow-replica-raser-persite':
+    "MEASURED: the reference CLI runs this configuration and exits 0 (a 2-rung replica chain with the " +
+    "per-site nu owner resident); the native binary refuses by name because --sample-raser-persite's " +
+    "latent state is absent from replica.rs RungCarry, so every inter-swap block would rebuild the run " +
+    "config from the template and silently RESET the owner's z-map and weights.  The native tier is " +
+    'NARROWER here on purpose: a declared refusal beats a silent wrong answer.  This is W6.B work under ' +
+    'the no-capability-losses directive, so this cell is temporary by construction — when the carry is ' +
+    'ported the exit code moves to 0, this cell fails at its exit-code layer, and it must be re-minted ' +
+    'as a parity cell.',
 };
 
 /** Flags stripped for the GATE-shaped re-run, i.e. the invocation shape the named jest test uses.  When
@@ -166,6 +228,8 @@ const GATE_STRIP_FLAGS: Record<string, string[]> = {
   'cli/consensus-alignment': [],
   'cli/model-finder': [],
   'cli/init': [],
+  'mcmc/refuse-tkfdp-gamma': [],
+  'mcmc/narrow-replica-raser-persite': [],
 };
 
 function die(msg: string): never {
@@ -186,10 +250,12 @@ function sinkPath(tok: string, work: string): string | undefined {
   return undefined;
 }
 
-/** Where one LAYER's bytes land, or `'stdout'` for the process's own output.  MIRRORS
+/** Where one LAYER's bytes land, or a PROCESS tag for the three the process itself produces.  MIRRORS
  *  `cli::golden::collect_layer`. */
-function layerSource(layer: string, work: string): string | 'stdout' {
+function layerSource(layer: string, work: string): string | 'stdout' | 'stderr' | 'exit-code' {
   if (layer === 'stdout.txt') return 'stdout';
+  if (layer === 'stderr.txt') return 'stderr';
+  if (layer === 'exit-code') return 'exit-code';
   if (layer === 'trajectory-digest') return path.join(work, 'trajectory.hash');
   if (layer === 'out.sto') return path.join(work, 'out.sto');
   if (layer === 'trace.tsv') return path.join(work, 'trace.tsv');
@@ -225,6 +291,41 @@ function render(spec: CellSpec, work: string, drop: string[] = []): string[] {
 }
 
 const idx = JSON.parse(fs.readFileSync(INDEX, 'utf-8')) as { cells: CellSpec[] };
+
+// ⛔ T-6, BOTH DIRECTIONS.  Every table above is keyed by cell id, and a MISSING entry already `die()`s
+// per cell below — but a STALE entry (a key for a cell that was renamed or deleted) is a silent no-op,
+// and "a by-name enumeration is a hand-maintained list" is the class every active bug in the Batch-C
+// audit belonged to.  Checked once at startup, over the index as the single enumeration, so a stale key
+// is reported by name instead of being discovered when someone wonders why a table entry does nothing.
+{
+  const declared = new Set(idx.cells.map((c) => c.id));
+  const tables: Array<[string, Record<string, unknown>]> = [
+    ['GATES', GATES],
+    ['CROSS_CHECKS', CROSS_CHECKS],
+    ['TS_UNSUPPORTED_FLAGS', TS_UNSUPPORTED_FLAGS],
+    ['GATE_STRIP_FLAGS', GATE_STRIP_FLAGS],
+    ['TS_STDERR_NEEDLES', TS_STDERR_NEEDLES],
+    ['DECLARED_NARROWINGS', DECLARED_NARROWINGS],
+  ];
+  const stale: string[] = [];
+  for (const [name, t] of tables) {
+    for (const k of Object.keys(t)) if (!declared.has(k)) stale.push(`${name}[${JSON.stringify(k)}]`);
+  }
+  if (stale.length) {
+    die(
+      `STALE table entr${stale.length === 1 ? 'y' : 'ies'} naming no cell in ${INDEX}:\n  ${stale.join('\n  ')}\n` +
+        `A key for a cell that does not exist is asserted by nothing and reads as coverage.  Delete it, ` +
+        `or fix the id.`,
+    );
+  }
+  // ...and the refusal-provenance tables must be disjoint, for the same reason the Rust writer refuses
+  // both at once: a cell cannot both share the reference's refusal and not share it.
+  const both = Object.keys(TS_STDERR_NEEDLES).filter((k) => k in DECLARED_NARROWINGS);
+  if (both.length) {
+    die(`cell(s) ${both.join(', ')} appear in BOTH TS_STDERR_NEEDLES and DECLARED_NARROWINGS; the reference either refuses here or it does not.`);
+  }
+}
+
 const args = process.argv.slice(2);
 const wanted: string[] = [];
 for (let i = 0; i < args.length; i++) {
@@ -236,6 +337,12 @@ if (wanted.length === 0) die('pass --cell <id> (repeatable) or --all');
 if (!fs.existsSync(NATIVE)) die(`native binary missing: ${NATIVE}\n  build with: cargo build --release --features cli --manifest-path rust/Cargo.toml`);
 
 const gitSha = (spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf-8' }).stdout ?? '').trim() || 'unknown';
+// ⚠ The mint date is **UTC**, and that is stated rather than left to be inferred: `toISOString()` is
+// UTC, so late in a western-hemisphere afternoon this records TOMORROW's local date.  A review flagged a
+// freshly minted cell as dated "tomorrow" against a git_sha committed "yesterday" — confusing, and
+// `minted.date` is the field that orders `history[]`.  UTC is kept (the 4 cells committed before this
+// were minted by the same code, so switching to local would make the ordering zone-dependent, which is
+// worse); what was missing was the label.
 const date = new Date().toISOString().slice(0, 10);
 
 let failures = 0;
@@ -256,6 +363,25 @@ for (const id of wanted) {
     die(`cell ${id} freezes only native-only layers (${spec.layers.join(', ')}); there is nothing for the reference implementation to certify`);
   }
 
+  // ★ A REFUSAL cell declares the exit code it expects, so "non-zero" stops being a harness error on
+  //   EITHER leg.  Both `:265` (native) and `:273` (TS) used to `die()` on any non-zero status, which is
+  //   why minting a refusal cell was blocked in the TS driver as well as in `golden.rs` — the old sizing
+  //   named only the Rust side.
+  const expectExit = spec.expect_exit ?? 0;
+  const isRefusal = expectExit !== 0;
+  const needles = TS_STDERR_NEEDLES[id] ?? [];
+  const narrowing = DECLARED_NARROWINGS[id];
+  if (isRefusal && !narrowing && needles.length === 0) {
+    die(`cell ${id} is a refusal cell but declares neither TS_STDERR_NEEDLES (the reference refuses too) nor DECLARED_NARROWINGS (it does not).  One of the two is a MEASURED fact about the reference and the Rust writer re-checks it; neither can be omitted.`);
+  }
+  if (narrowing && needles.length) {
+    die(`cell ${id} declares BOTH a narrowing (the reference does NOT refuse) and reference refusal needles.  A run that succeeds has no refusal message.`);
+  }
+  if (!isRefusal && (narrowing || needles.length)) {
+    die(`cell ${id} declares refusal provenance but expect_exit is ${spec.expect_exit ?? 'absent'}; both fields are statements about a REFUSAL.`);
+  }
+
+  let tsStderrEvidence: string | undefined;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-mint-'));
 
   // ── (1) FULL-ARGV equality, per LAYER.  Native in the Audit tier; TS with the sinks it lacks stripped.
@@ -263,28 +389,79 @@ for (const id of wanted) {
   const tsDir = path.join(work, 'ts');
   const natArgv = render(spec, natDir);
   const rn = spawnSync(NATIVE, ['--reproducible', ...natArgv], { cwd: REPO, encoding: 'buffer', timeout: 900000 });
-  if (rn.status !== 0) die(`cell ${id}: native exited ${rn.status}\n${(rn.stderr ?? Buffer.alloc(0)).toString()}`);
+  if (rn.status !== expectExit) {
+    die(`cell ${id}: native exited ${rn.status}, the cell declares ${expectExit}\n${(rn.stderr ?? Buffer.alloc(0)).toString()}`);
+  }
   const natErr = (rn.stderr ?? Buffer.alloc(0)).toString();
-  const noise = natErr.split('\n').filter((l) => l.trim() && !l.startsWith('note: '));
-  if (noise.length) die(`cell ${id}: native wrote unexpected stderr:\n  ${noise.join('\n  ')}`);
+  if (isRefusal) {
+    // The refusal MESSAGE is the answer here, so stderr is expected — but a PANIC is not a refusal, and
+    // the distinction is the whole point of every refusal test in this repo.
+    if (natErr.includes('panicked at')) {
+      die(`cell ${id}: the native tier PANICKED rather than refusing cleanly (exit ${rn.status}):\n${natErr}`);
+    }
+    if (!natErr.trim()) {
+      die(`cell ${id}: the native tier exited ${rn.status} with EMPTY stderr — a refusal with no message is the "unfaithful-permissive" shape, not a named deferral`);
+    }
+  } else {
+    const noise = natErr.split('\n').filter((l) => l.trim() && !l.startsWith('note: '));
+    if (noise.length) die(`cell ${id}: native wrote unexpected stderr:\n  ${noise.join('\n  ')}`);
+  }
 
   const tsArgv = render(spec, tsDir, tsStrip);
   const rt = spawnSync('npx', ['tsx', CLI, ...tsArgv], { cwd: REPO, encoding: 'buffer', timeout: 900000, maxBuffer: 1 << 26 });
-  if (rt.status !== 0) die(`cell ${id}: TS CLI exited ${rt.status}\n${(rt.stderr ?? Buffer.alloc(0)).toString()}`);
+  const tsErrText = (rt.stderr ?? Buffer.alloc(0)).toString();
+  if (!isRefusal && rt.status !== 0) {
+    die(`cell ${id}: TS CLI exited ${rt.status}\n${tsErrText}`);
+  }
+  if (isRefusal) {
+    // ★ MEASURED, not assumed: whether the reference refuses too is the fact that decides this cell's
+    //   provenance, so it is read off the live run and cross-checked against the declaration.
+    const refRefuses = rt.status !== 0;
+    if (narrowing && refRefuses) {
+      die(`cell ${id}: DECLARED_NARROWINGS says the reference RUNS this configuration, but it exited ${rt.status}.  Re-measure: if the reference now refuses too, drop the narrowing and declare TS_STDERR_NEEDLES instead.`);
+    }
+    if (!narrowing && !refRefuses) {
+      die(`cell ${id}: TS_STDERR_NEEDLES implies the reference refuses, but it exited 0.  This is a DECLARED NARROWING — record it in DECLARED_NARROWINGS with what the reference does and what the difference costs.`);
+    }
+    for (const n of needles) {
+      if (!tsErrText.includes(n)) {
+        die(`cell ${id}: the reference's stderr does NOT contain the declared needle ${JSON.stringify(n)} — so there is no evidence the two tiers refused for the same reason.\nreference stderr:\n${tsErrText}`);
+      }
+    }
+    process.stdout.write(
+      `  reference: exit ${rt.status}; ${narrowing ? 'DOES NOT REFUSE ⇒ DECLARED NARROWING' : `${needles.length} needle(s) present in its own stderr (recorded, NOT byte-certified)`}\n`,
+    );
+    if (needles.length) {
+      // ★ Hand the reference's OWN stderr to the Rust writer so it can re-check every needle itself.
+      // This script already asserted them above; that is not enough — "the certification is a CHECKED
+      // FACT inside the writer, not a claim this script can assert into existence by passing a flag" is
+      // the harness's stated premise, and `ts_stderr_needles` was the one statement that had no re-check.
+      const p = path.join(work, 'ts-stderr-evidence');
+      fs.writeFileSync(p, rt.stderr ?? Buffer.alloc(0));
+      tsStderrEvidence = p;
+    }
+  }
 
-  const readLayer = (layer: string, dir: string, stdout: Buffer): Buffer => {
+  const readLayer = (layer: string, dir: string, stdout: Buffer, stderr: Buffer, status: number | null): Buffer => {
     const src = layerSource(layer, dir);
-    return src === 'stdout' ? stdout : (fs.existsSync(src) ? fs.readFileSync(src) : Buffer.alloc(0));
+    if (src === 'stdout') return stdout;
+    if (src === 'stderr') return stderr;
+    if (src === 'exit-code') return Buffer.from(status === null ? 'signal' : String(status));
+    return fs.existsSync(src) ? fs.readFileSync(src) : Buffer.alloc(0);
   };
   const tsLayerFiles: Array<[string, string]> = [];
   let mismatch = false;
   for (const layer of certifiable) {
-    const nb = readLayer(layer, natDir, rn.stdout ?? Buffer.alloc(0));
-    const tb = readLayer(layer, tsDir, rt.stdout ?? Buffer.alloc(0));
+    const nb = readLayer(layer, natDir, rn.stdout ?? Buffer.alloc(0), rn.stderr ?? Buffer.alloc(0), rn.status);
+    const tb = readLayer(layer, tsDir, rt.stdout ?? Buffer.alloc(0), rt.stderr ?? Buffer.alloc(0), rt.status);
     if (nb.length === 0) {
       die(`cell ${id}: the NATIVE run produced no bytes for layer ${layer} — the argv is probably missing its sink token`);
     }
-    if (!nb.equals(tb)) {
+    // ★ `exit-code` under a DECLARED NARROWING is the ONE layer whose reference bytes may legitimately
+    //   differ.  It is still MATERIALISED and handed to the Rust writer, which requires the difference
+    //   to be real before it will record the narrowing — so the escape is a checked fact here too,
+    //   never a comparison this driver skipped.
+    if (!nb.equals(tb) && !(layer === 'exit-code' && narrowing)) {
       process.stderr.write(`FAIL ${id}: native ${layer} != TS ${layer} at the full argv (native ${nb.length} B, TS ${tb.length} B) — NOT MINTED.\n`);
       mismatch = true;
       break;
@@ -319,16 +496,18 @@ for (const id of wanted) {
     const gt = render(spec, gtDir, gateStrip);
     const gnr = spawnSync(NATIVE, ['--reproducible', ...gn], { cwd: REPO, encoding: 'buffer', timeout: 900000 });
     const gtr = spawnSync('npx', ['tsx', CLI, ...gt], { cwd: REPO, encoding: 'buffer', timeout: 900000, maxBuffer: 1 << 26 });
-    if (gnr.status !== 0 || gtr.status !== 0) {
-      die(`cell ${id}: gate-shaped argv failed (native ${gnr.status}, TS ${gtr.status})\n${(gnr.stderr ?? Buffer.alloc(0)).toString()}\n${(gtr.stderr ?? Buffer.alloc(0)).toString()}`);
+    // A refusal cell's gate-shaped run refuses too; only an UNEXPECTED status is a harness failure.
+    const gateTsOk = isRefusal ? (narrowing ? gtr.status === 0 : gtr.status !== 0) : gtr.status === 0;
+    if (gnr.status !== expectExit || !gateTsOk) {
+      die(`cell ${id}: gate-shaped argv failed (native ${gnr.status}, expected ${expectExit}; TS ${gtr.status})\n${(gnr.stderr ?? Buffer.alloc(0)).toString()}\n${(gtr.stderr ?? Buffer.alloc(0)).toString()}`);
     }
     // Compare every layer that survives the strip (for the mcmc family that is `out.sto`).
     for (const layer of certifiable) {
       const src = layerSource(layer, gnDir);
-      if (src !== 'stdout' && !fs.existsSync(src)) continue; // the strip removed this layer's sink
-      const nb = readLayer(layer, gnDir, gnr.stdout ?? Buffer.alloc(0));
-      const tb = readLayer(layer, gtDir, gtr.stdout ?? Buffer.alloc(0));
-      if (!nb.equals(tb)) {
+      if (src !== 'stdout' && src !== 'stderr' && src !== 'exit-code' && !fs.existsSync(src)) continue; // the strip removed this layer's sink
+      const nb = readLayer(layer, gnDir, gnr.stdout ?? Buffer.alloc(0), gnr.stderr ?? Buffer.alloc(0), gnr.status);
+      const tb = readLayer(layer, gtDir, gtr.stdout ?? Buffer.alloc(0), gtr.stderr ?? Buffer.alloc(0), gtr.status);
+      if (!nb.equals(tb) && !(layer === 'exit-code' && narrowing)) {
         process.stderr.write(`FAIL ${id}: native ${layer} != TS ${layer} at the GATE's argv — the gate named in --gate cannot be green. NOT MINTED.\n`);
         mismatch = true;
         break;
@@ -344,8 +523,7 @@ for (const id of wanted) {
   // prints nothing on success; `--move-stats` is the machine-readable twin, asserted on every verify).
   // A `cli` cell has no acceptance table: its instrument is `require.content`, re-measured by
   // `evolmoves golden verify`.
-  const tsErr = (rt.stderr ?? Buffer.alloc(0)).toString();
-  const accept = tsErr.split('\n').filter((l) => /\d+\s*\/\s*\d+/.test(l)).map((l) => l.trim());
+  const accept = tsErrText.split('\n').filter((l) => /\d+\s*\/\s*\d+/.test(l)).map((l) => l.trim());
   process.stdout.write(
     `\n=== ${id}\n` +
       (accept.length
@@ -359,8 +537,11 @@ for (const id of wanted) {
     '--index', INDEX,
     '--cell', id,
     ...tsLayerFiles.flatMap(([layer, p]) => ['--ts-layer', `${layer}=${p}`]),
+    ...(tsStderrEvidence ? ['--ts-layer', `${TS_STDERR_EVIDENCE}=${tsStderrEvidence}`] : []),
     '--gate', gate,
     ...checks.flatMap((c) => ['--cross-check', c]),
+    ...needles.flatMap((n) => ['--ts-stderr-needle', n]),
+    ...(narrowing ? ['--declared-narrowing', narrowing] : []),
     '--git-sha', gitSha,
     '--date', date,
   ];

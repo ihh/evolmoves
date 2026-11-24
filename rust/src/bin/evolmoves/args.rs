@@ -1769,10 +1769,24 @@ pub(crate) enum GoldenCmd {
         /// `trust: "single-oracle"` in the index).
         #[arg(long = "cross-check")]
         cross_check: Vec<String>,
+        /// Repeatable, for a fixture that expects the program to REFUSE: a piece of text that was found
+        /// in the reference implementation's own error output for the same arguments.  Required when the
+        /// reference refuses too, because the two programs word their messages differently, so matching
+        /// text is the only way to show they refused for the same reason.  Recorded as evidence in its
+        /// own right, never as a claim that the two outputs are identical.
+        #[arg(long = "ts-stderr-needle")]
+        ts_stderr_needle: Vec<String>,
+        /// For a fixture that expects a refusal the reference implementation does NOT share: a written
+        /// explanation of what the reference does instead and what the difference costs.  The reference's
+        /// own exit status must also be supplied (`--ts-layer exit-code=<file>`) and must actually
+        /// differ, so the explanation is checked rather than taken on trust.
+        #[arg(long = "declared-narrowing")]
+        declared_narrowing: Option<String>,
         /// Source revision this fixture was created against.
         #[arg(long = "git-sha", default_value = "unknown")]
         git_sha: String,
-        /// ISO date to record.
+        /// ISO date to record, in UTC.  (The driver passes a UTC date; the zone is named here
+        /// because this field is what orders a fixture's re-baseline history.)
         #[arg(long, default_value = "unknown")]
         date: String,
     },

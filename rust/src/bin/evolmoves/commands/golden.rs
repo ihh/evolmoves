@@ -32,7 +32,19 @@ pub(crate) fn run(cmd: Cmd) {
     evolmoves::numerics::detgemm::set_reproducible(true);
     match action {
         GoldenCmd::Verify { index, filter } => verify(&index, filter.as_deref()),
-        GoldenCmd::Mint { index, cell, ts_output, ts_trace, ts_layer, gate, cross_check, git_sha, date } => {
+        GoldenCmd::Mint {
+            index,
+            cell,
+            ts_output,
+            ts_trace,
+            ts_layer,
+            gate,
+            cross_check,
+            ts_stderr_needle,
+            declared_narrowing,
+            git_sha,
+            date,
+        } => {
             // ★ `--ts-output` / `--ts-trace` are SHORTHANDS for the two layers they always meant, so
             // there is one code path for reference bytes rather than two that can drift.
             let mut specs: Vec<String> = Vec::new();
@@ -43,7 +55,17 @@ pub(crate) fn run(cmd: Cmd) {
                 specs.push(format!("trace.tsv={p}"));
             }
             specs.extend(ts_layer);
-            mint(&index, &cell, &specs, &gate, cross_check, &git_sha, &date)
+            mint(
+                &index,
+                &cell,
+                &specs,
+                &gate,
+                cross_check,
+                ts_stderr_needle,
+                declared_narrowing,
+                &git_sha,
+                &date,
+            )
         }
         GoldenCmd::Regen { index, cell, reason, git_sha, date } => {
             regen(&index, &cell, &reason, &git_sha, &date)
@@ -110,6 +132,7 @@ fn verify(index: &str, filter: Option<&str>) {
         worst = worst.max(code(&sync));
     }
     let mut tally: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut recorded_differs = 0usize;
     for spec in &idx.cells {
         if let Some(f) = filter {
             if !spec.id.contains(f) {
@@ -123,11 +146,14 @@ fn verify(index: &str, filter: Option<&str>) {
             probes::verify_kernel_cell(&root, &repo_root_of(&root), spec)
         } else {
             let work = workdir(&spec.id);
-            let v = verify_cell(&bin, &root, spec, &work);
+            let r = verify_cell(&bin, &root, spec, &work);
             let _ = std::fs::remove_dir_all(&work);
-            (v, String::new())
+            r
         };
         *tally.entry(v.class()).or_default() += 1;
+        // A `recorded` layer whose bytes moved is INFORMATION, never a verdict (W1-2) — but it is
+        // COUNTED, so "every refusal message in the repo drifted" cannot hide in per-cell prose.
+        recorded_differs += report.matches("recorded-differs:").count();
         // The fraction-of-bound is printed on a PASS as well, so degradation is visible as
         // "now at 0.47 of bound" rather than flipping silently from pass to fail.
         let suffix = if report.is_empty() { String::new() } else { format!("  {report}") };
@@ -144,6 +170,14 @@ fn verify(index: &str, filter: Option<&str>) {
     }
     let summary: Vec<String> = tally.iter().map(|(k, n)| format!("{k}={n}")).collect();
     println!("golden verify: {}", summary.join(" "));
+    // Printed only when non-zero, so the summary of a clean run is unchanged.
+    if recorded_differs > 0 {
+        println!(
+            "golden verify: {recorded_differs} RECORDED layer(s) differ from their frozen bytes — \
+             informational, not a verdict (they are asserted by their content predicates, re-measured \
+             above).  A rising count means refusal messages are drifting; re-mint when that is intended."
+        );
+    }
     if worst != 0 {
         exit(worst);
     }
@@ -158,12 +192,15 @@ fn spec_of<'a>(idx: &'a GoldenIndex, id: &str) -> &'a CellSpec {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mint(
     index: &str,
     cell: &str,
     ts_layer_specs: &[String],
     gate: &str,
     cross_check: Vec<String>,
+    ts_stderr_needle: Vec<String>,
+    declared_narrowing: Option<String>,
     git_sha: &str,
     date: &str,
 ) {
@@ -198,6 +235,8 @@ fn mint(
             ts_layers,
             gate_at_mint: gate.to_string(),
             cross_checks: cross_check,
+            ts_stderr_needles: ts_stderr_needle,
+            declared_narrowing,
             git_sha: git_sha.to_string(),
             date: date.to_string(),
         },
@@ -252,6 +291,22 @@ fn report(c: &evolmoves::cli::golden::GoldenCell) {
         println!("  {:<18} {} ({} bytes, certified_by={})", a.layer, a.sha256, a.bytes, a.certified_by);
     }
     println!("counters  {}", c.minted.non_vacuity_at_mint);
+    if let Some(e) = c.question.expect_exit {
+        println!("exit      {e} (DECLARED)");
+    }
+    if !c.minted.ts_stderr_needles.is_empty() {
+        println!(
+            "ref-needles {} measured in the reference's own stderr (recorded, NOT byte-certified):",
+            c.minted.ts_stderr_needles.len()
+        );
+        for n in &c.minted.ts_stderr_needles {
+            println!("  · {n}");
+        }
+    }
+    if let Some(n) = &c.minted.declared_narrowing {
+        println!("⚠ DECLARED NARROWING — the reference exits {} here, the native tier refuses.", n.ts_exit_code);
+        println!("  why: {}", n.why);
+    }
 }
 
 /// `golden mint-kernel` — freeze a HIGH-PRECISION reference cell from a generator bundle.

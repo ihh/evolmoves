@@ -71,8 +71,15 @@ fn cli_golden_cells_match_their_frozen_artifacts() {
     let mut bad: Vec<String> = Vec::new();
     for spec in &cells {
         let w = work(&spec.id.replace('/', "-"));
-        let v = verify_cell(Path::new(BIN), &root, spec, &w);
+        let (v, report) = verify_cell(Path::new(BIN), &root, spec, &w);
         let _ = std::fs::remove_dir_all(&w);
+        // Surfaced rather than discarded, for the reason spelled out in `golden_mcmc.rs`: a `recorded`
+        // layer's difference is informational BY DESIGN, so a tier that throws the report away is
+        // silent about drift rather than green about correctness.  No `cli` cell records a layer today,
+        // which is exactly why this must be wired before one does.
+        if !report.is_empty() {
+            eprintln!("golden {}: {report}", spec.id);
+        }
         if !v.is_ok() {
             bad.push(format!("{v}"));
         }

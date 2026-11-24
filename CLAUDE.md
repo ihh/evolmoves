@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-22)
+## Current state (last updated 2026-11-23)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -97,26 +97,31 @@ definitive / **TypeScript** is the executable spec" rule stated below flips to *
 retirement actually LANDS** — not now: until the TS kernel is deleted TypeScript still **is** the executable
 spec in fact, so a Rust-vs-TS disagreement is still a Rust bug.
 **Where to start:** the plan's **§6** (ordering, with reasoning) names the first increment and Phase A's
-entry conditions; **§8's T-20** register holds the owner decisions — all fourteen ORIGINAL rows are DECIDED,
-with the reasoning and the rejected options kept. ⚠ **The register is NOT empty: `#15` is OPEN** — the
-α/β *timing* of dropping the MT19937 RNG, a question `#9`'s own approval created, and it must be put to the
-owner in **Phase A** because its only certifiable window shuts when Phase C starts freezing cells.
-⛔ **Nothing else there is the executor's to settle by proceeding.**
+entry conditions; **§8's T-20** register holds the owner decisions. ★ **The register is EMPTY — all FIFTEEN
+rows are DECIDED, and Phase A waits on NO owner answer** (`9b8d3f64` closed the last one, `#15`, by
+RELEGATING O4b off the schedule: a third disposition the row had not offered). ⚠ An earlier version of this
+paragraph said `#15` was OPEN and owed in Phase A; that was stale by one commit — re-read §8's table, not
+this sentence. The rows are KEPT, not deleted, so the reasoning and the rejected options survive.
+⛔ **Nothing there is the executor's to settle by proceeding.**
+★ **PHASE A IS UNDER WAY. The FIRST increment (W1-1 + W1-2) is SHIPPED** — see the "endgame Phase A"
+landmark below; take the next one from §6's Phase-A table (W10-3 CI, then W1-3/-4/-5/-7, W4-8/-1/-2/-3,
+W6.A-3/-5/-6, W10-5's first draft, W5-6, W12-0, W6.D-3) — ⚠ **plus the §6-mandated `W6.A-2` byte-31 bisection, which belongs in Phase A not because it is a decision (it is DECIDED, D-L option (ii)) but because that bisection IS its sizing step: it is the plan's one UNSIZED funded increment and it must land before W3.A-2 freezes a PARITY cell.**
 ⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
 still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **438 suites / 4964 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **439 suites / 4968 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
-lesson).  Use the explicit tier-1 recipe below.  And passing `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so
+lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tier1.mjs` SPREADS the base config's ignore array and appends the two heavy tiers, so the twelve patterns are READ rather than retyped and the recipe below is now a DESCRIPTION of that script rather than something to type. The sibling tiers are `npm run test:native-cli` (`--runInBand`) and `npm run test:backstop`; `ts/__tests__/test-tier-partition.test.ts` asserts the three EXACTLY PARTITION the estate (364 + 73 + 1 = 438, no overlap, no gap) so neither a leak nor a silent gap can hide.  And passing `--testPathIgnorePatterns` on the CLI **REPLACES** the config list, so
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **364 of 364 suites, 3204 of 3204
-tests, ZERO SKIPS, ~5 min** — re-measured 2026-11-21.  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **365 of 365 suites, 3208 of 3208
+tests, ZERO SKIPS, ~4.7 min** — ✔ re-measured 2026-11-23 via the new `npm run test:tier1` (+1 suite / +4 tests
+over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
@@ -154,7 +159,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **315 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 231, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin)) + the CI det-math clippy gate
+Rust: **334 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 240, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → 334 on 2026-11-23 = the endgame's Phase-A increments 1 and 2 — W1-1/W1-2 (**+9** `cli::golden` unit tests, **+9** in `golden_mcmc.rs`) plus W10-3's profile DIAGNOSTIC (**+1** in `golden_mcmc.rs`, 14 → 24); ⚠ interim figures of 327 and 333 circulated mid-increment and are WRONG — re-measure with the `--list` recipe, never inherit) + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 (`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
 the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
@@ -165,6 +170,141 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 2 — W10-3: CI can PASS, and the three tiers are DERIVED (2026-11-23)
+Plan `doc/plans/rust-endgame.md` §3 W10-3 + §6's Phase-A table ("do this EARLY, not at the end").
+⛔ **CI could not pass, so none of this repo's guards gated a merge** — the stated reason `ci.yml`
+exists. Its final step was a bare `npm test` under `timeout-minutes: 60`, and `npm test` is a bare
+`jest`: it collected the WHOLE estate including the ~37-min `native-cli-*` tier and the ~93-min
+`engine-logsub-parity` backstop, **both of which this repo records as timing out under full jest
+parallelism anyway**.
+- **FOUR jobs now**, each sized from a measured runtime: `rust` (cargo + both clippy seam-gates +
+  `golden verify`), `tier1` (90 min), `native-cli` (`--runInBand`, 240 min), and `backstop` —
+  `schedule`/`workflow_dispatch` ONLY, since a 93-minute file cannot gate a merge. A nightly cron runs
+  all four.
+- **★ The tiers are DERIVED, not retyped, and that is the point rather than a convenience.** Passing
+  `--testPathIgnorePatterns` on the CLI **REPLACES** the config array, so the prose recipe had to restate
+  all twelve base patterns — a hand-maintained list whose easily-missed entry (`ledger-dynamodb-store`)
+  is the one whose omission silently breaks the zero-skip property. NEW `jest.config.tier1.mjs`
+  **SPREADS** `base.testPathIgnorePatterns` and appends exactly `engine-logsub-parity` + `native-cli-`;
+  `package.json` exposes `test:tier1` / `test:native-cli` / `test:backstop` so CI and a human run the
+  identical command.
+- **NEW GATE `ts/__tests__/test-tier-partition.test.ts` (4)** — ✔ MEASURED: the three tiers EXACTLY
+  PARTITION the base set, **364 + 73 + 1 = 438, empty diff, no overlap and no gap**. ★ A GAP is the worse
+  of the two failures and the reason this is asserted over SETS rather than counts: it drops suites from
+  every tier at once and *looks like a faster green run*. The 4th test is a SOURCE-TEXT check that the
+  derived config **RESTATES none of the base patterns** — the stronger form, because it forbids the copy
+  rather than merely requiring that today's copy happens to agree. ⚠ Its first version `await
+  import()`ed the config and failed (`Unexpected token 'export'`): jest's transform covers `.ts`/`.js`,
+  not `.mjs`.
+- **★ The cargo profile is PINNED to `--release --features cli`, matching the golden mint provenance.**
+  ⛔ CI ran a DEBUG `cargo test`, so `golden_{mcmc,cli,kernel}.rs` spawned a DEBUG
+  `CARGO_BIN_EXE_evolmoves` against cells minted from a RELEASE binary — for months. Two measured
+  consequences: `BuildInfo` records `debug_assertions`, which this repo records as LOAD-BEARING (Batch
+  C ⑨ converted two release-only `debug_assert!`s to `assert!` precisely because the builds are not
+  equivalent), and the provenance block is deliberately excluded from pass/fail, so any future profile
+  sensitivity would be **silent by design**; and the two profiles do not even run the same test SET
+  (`engine/topology/carried_clv.rs` has a `#[cfg(all(test, debug_assertions))]` case).
+- **R-D as a NAMED DIAGNOSTIC, never a verdict** — `the_golden_cells_were_minted_under_this_profile`
+  prints whether the verifying binary shares the minting profile (now: *"all 11 artifact cell(s) … 
+  (release, debug_assertions false)"*) and PASSES either way. ⛔ Folding it into pass/fail would turn the
+  frozen tier red on every rustc bump, and the natural response to a red frozen tier is a mass regen —
+  the rubber stamp the freeze exists to prevent. What it buys is that a divergence is in the log instead
+  of being a fact nobody can see.
+- Also: `actions/cache@v4` (first-party only) on `~/.cargo` + `rust/target`, because the release profile
+  is `lto = true` / `codegen-units = 1` and a cold compile dominates the job; and the `native-cli` job
+  BUILDS the binary with `--features cli` first — ⚠ those 73 suites SKIP THEMSELVES when it is absent,
+  so without that step the whole tier would be green and vacuous.
+
+### Rust-endgame Phase A, increment 1 — W1-1 + W1-2: the harness can now express a REFUSAL (2026-11-23)
+Plan `doc/plans/rust-endgame.md` §3 W1 + §6's "The FIRST increment". **The programme's largest blocked
+population, unblocked:** ✔ **51 of the 73 `native-cli-*` suites assert a non-zero exit** (109 matching
+assertion lines) and **not one was expressible**, because `golden.rs run_cell` returned `Err` on ANY
+non-zero exit ⇒ the verdict was `EngineChanged { layer: "spawn" }` before a single layer was collected.
+The exit code is now DATA. `cargo test --release --features cli` **315 → 327**, exit 0; both det-math
+clippy gates exit 0; `npm run typecheck` clean; lib compiler warnings **27 before and 27 after** (measured
+by stashing the diff, not argued).
+- **`CellSpec.expect_exit: Option<i32>` enters `input_digest` ONLY when `Some`** — and that is the
+  load-bearing compatibility property, not a nicety: `input_digest` governs all 33 committed cells, and
+  appending unconditionally would turn every one FIXTURE STALE at the moment re-minting an `mcmc` cell
+  still requires the TypeScript being retired. `input_digest_is_byte_unmoved_when_expect_exit_is_absent`
+  re-implements the PRE-change byte stream inline and asserts equality, so the pin is a real pin rather
+  than a self-reference. ✔ MEASURED end to end: `golden verify`'s 33 pre-existing cell lines are
+  **byte-identical line-for-line**, its stderr is **identical**, and only the count line moved
+  (`OK=30` → `OK=32`). ★ Side effect, correct and kept: absent and `Some(0)` are DIFFERENT questions, so
+  making success explicit DOES report FIXTURE STALE.
+- **Two new layer tags** (`exit-code`, frozen INLINE as decimal text — `"signal"` for a signal death, so
+  it can never be silently EQUAL to a declared code; and `stderr.txt`) plus **`CellSpec.layer_policy`**
+  with a `recorded` mode: stored and sha-guarded but **NOT byte-compared**, a difference being a counted
+  informational line rather than a verdict. ⛔ `load_cell` REFUSES a `recorded` layer carrying no
+  `ContentCheck` — it would assert nothing at all. `verify_cell` now returns `(Verdict, String)`, matching
+  `verify_kernel_cell`, so the report prints on a PASS too.
+- **★ The refusal SHAPE is STRUCTURAL, not conventional** — `check_spec_policy`, called from BOTH
+  `load_cell` and `write_cell` (so a mint cannot write a cell the verifier would refuse to load, and a
+  cell cannot be WEAKENED afterwards by editing `INDEX.json`, which no sha256 covers and which
+  `input_digest` deliberately excludes). Mandatory: the `REFUSAL_LAYER_ORDER` prefix; `stderr.txt`
+  `recorded`; `exit-code` frozen; a `layer-absent "panicked at"` guard; and **≥1 POSITIVE needle** —
+  because the panic guard alone is satisfied by ANY clean `die()`, including one firing for the wrong
+  reason, and *"an exit code cannot say WHICH guard fired"* is this repo's own rule.
+- **★ PLAN CORRECTION, MEASURED: W1-1(c)'s "`exit-code` is TS-certified by equality of the CODE" is true
+  only for the subset where the reference ALSO refuses.** ✔ `--sample-tkfdp --gamma 4` ⇒ both tiers exit 1
+  with the identical sentence; ✔ but `--replica --rungs 2 --sample-raser-persite` ⇒ **native 1, reference
+  0**, and so does `--replica --time-tree`. Those are DECLARED NARROWINGS, so the plan's named demo cell
+  could not have been minted under the stated rule. ⇒ `minted.declared_narrowing` (the reference's MEASURED
+  code + a written justification), **stamping `certified_by: "native-self"`** for that layer. ⛔ Not an
+  escape hatch, and that is enforced three ways: the reference's code must be SUPPLIED, it must actually
+  DIFFER (a narrowing where the tiers agree is refused as a false statement about the cell's own oracle),
+  and the justification must be substantive. Under the no-capability-losses directive every such cell is
+  **temporary by construction** — when the capability is ported the exit code moves to 0 and the cell fails
+  at its `exit-code` layer. ★ That failure is the point, and it is what `declared_narrowings_are_a_countable_list_with_an_honest_provenance` keeps countable.
+- **`stderr.txt` joins `NATIVE_ONLY_LAYERS`** (now 3), for a SECOND reason the constant now names
+  explicitly: the digest and the counters have no TS counterpart AT ALL, whereas stderr HAS one whose
+  wording differs BY DESIGN ⇒ byte equality is impossible, not merely unmeasured (✔ the repo's live
+  practice: **195** `stderr…toContain` vs **5** `toBe(`). Its cross-tier evidence is
+  `minted.ts_stderr_needles`: needles `scripts/golden/mint.ts` asserts against the live REFERENCE run,
+  recorded separately and COUNTED, never presented as a certification.
+- **W1-1(b): the TS driver was blocked too**, which the old sizing missed — `mint.ts` died on a non-zero
+  exit on BOTH legs. It now takes the declared code, refuses a native PANIC or an EMPTY-stderr refusal,
+  MEASURES whether the reference refuses, and cross-checks that against the declaration in both
+  directions.
+- **TWO demo cells, one per provenance shape**, both PATH-FREE: `mcmc/refuse-tkfdp-gamma` (shared refusal,
+  `exit-code` `ts-cli`) and `mcmc/narrow-replica-raser-persite` (declared narrowing, `exit-code`
+  `native-self`). ⚠ **Deliberately NOT the plan's named mixture-deferral cell**, for two MEASURED reasons:
+  its message embeds the model file's ABSOLUTE PATH (⇒ it needs **W1-3**), and the reference exits 0 for it.
+  Both demo cells come from the suites §4.2 names, so the tranche is unaffected.
+- **Proven to BITE, all four of §6's acceptance proofs:** a changed exit code FAILS at the `exit-code`
+  layer (tested at both 0 and 101); a deleted needle FAILS at `non-vacuity` naming the needle; a
+  message copy-edit does **NOT** fail but IS reported as `recorded-differs`; and the 33-cell output is
+  byte-identical. Plus: the tamper gate still fires on a `recorded` layer, and weakening a COMMITTED cell
+  via `INDEX.json` is refused at load.
+- **Two family-wide gates SCOPED, with the scope itself pinned** (a refusal runs no chain, so it has no
+  trajectory digest and no `out.sto`): the `MCMC_LAYER_ORDER` pin now asserts `REFUSAL_LAYER_ORDER` for
+  refusal cells in the same loop and requires ≥2 of them, and the ExecMode control asserts it still covers
+  ≥4 chain cells so it cannot empty out — this family's own stated risk.
+- **★ THE ADVERSARIAL REVIEW EARNED ITS KEEP, and the lesson is about WHEN it ran, not what it found.**
+  6 lenses × 3 refute-by-default verifiers + a completeness critic (70 agents): **6 CONFIRMED / 15
+  refuted**, every one fixed. The four distinct defects were all in the NEW code and all reachable:
+  (i) ★ `golden regen` of a declared-narrowing cell wrote a fixture `load_cell` then refused FOREVER
+  (the Mint arm stamped `native-self`, the Regen arm `rust-regen`, and the loader demanded `native-self`
+  unconditionally) — reproduced end to end, and invisible to every test because a regen is a
+  post-retirement operation nobody exercises until they need it; the rule is now stated as the thing that
+  must never be true (*not* reference-certified), which both a mint and a regen satisfy; (ii) `recorded`
+  was unconstrained, so any chain layer could be un-frozen out of byte comparison by one `layer_policy`
+  line plus a weak content check, with no FIXTURE STALE to catch it ⇒ `RECORDABLE_LAYERS` is an
+  ALLOW-LIST of exactly `["stderr.txt"]`; (iii) the writer never checked the run ANSWERED the declared
+  exit code; (iv) `check_spec_policy` lacked a rule `verify_cell` enforced, so a mint could write a cell
+  that only failed at load.
+  ★ **And the COMPLETENESS CRITIC found the one defect no lens could — because it re-measured the tree
+  AFTER the remediation instead of before it.** Fixing a REAL false-orphan report (`check_index_sync`
+  swallowed load failures) by tightening that error path **broke all 24 `kernel` cells at once and turned
+  the whole tier INDEX DESYNC**: a kernel cell's file is a `KernelCell` (`probe`/`oracle`/`derivation`),
+  not a `GoldenCell` (`argv`/`artifacts`), so the `mcmc` loader can NEVER parse one — the blanket
+  `if let Ok(cell)` skip was LOAD-BEARING and nothing had written that down. ⇒ dispatched on
+  `probe.is_some()` (the discriminant `verify`/`mint`/`regen` already use, so it cannot drift from a
+  family-name list) + a control that asserts index-sync is clean *with the kernel family present*.
+  **The reusable point: a review that stops at "here are the findings" misses the class the FIXES create.
+  T-15 — broadening a guard's predicate is a behaviour change for EVERY row — and the critic also caught
+  this landmark's own test count stale by 6, which is why the figure above was re-measured, not inherited.**
 
 ### The γ batch (#193/#194/#196) — two accuracy fixes the ABSOLUTE tier found, and the overflow the first fix INTRODUCED (2026-11-20)
 Commit `42468cda`; finding `doc/findings/tkf91-gamma-reformulation-2026-11-20.md`. A **deliberate

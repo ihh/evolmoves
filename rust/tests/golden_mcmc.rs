@@ -100,13 +100,31 @@ fn mcmc_golden_cells_match_their_frozen_artifacts() {
         mcmc.len()
     );
     let mut bad: Vec<String> = Vec::new();
+    // ★ The REPORT is surfaced, not discarded.  `verify_cell` prints on a PASS too — the count of
+    // reference-measured needles a refusal rests on, and any `recorded` layer whose bytes have moved.
+    // A difference in a `recorded` layer is deliberately NOT a verdict (that is the whole reason the
+    // policy exists), so if the only automated tier threw the report away, a refusal message could
+    // change its MEANING while CI stayed green AND silent — green for the right reason, silent for the
+    // wrong one.  Printed here, and the drift is counted so it cannot hide in per-cell prose.
+    let mut drift = 0usize;
     for spec in &mcmc {
         let w = work(&spec.id.replace('/', "-"));
-        let v = verify_cell(Path::new(BIN), &root, spec, &w);
+        let (v, report) = verify_cell(Path::new(BIN), &root, spec, &w);
         let _ = std::fs::remove_dir_all(&w);
+        if !report.is_empty() {
+            drift += report.matches("recorded-differs:").count();
+            eprintln!("golden {}: {report}", spec.id);
+        }
         if !v.is_ok() {
             bad.push(format!("{v}"));
         }
+    }
+    if drift > 0 {
+        eprintln!(
+            "⚠ golden mcmc: {drift} RECORDED layer(s) differ from their frozen bytes.  Informational by \
+             design — they are asserted by their content predicates, which passed — but a rising count \
+             means refusal messages are drifting and the cells should be re-minted deliberately."
+        );
     }
     assert!(
         bad.is_empty(),
@@ -118,25 +136,53 @@ fn mcmc_golden_cells_match_their_frozen_artifacts() {
 
 /// ★ The layer check order is per-cell DATA (`CellSpec::layers`), but the `mcmc` family's order was
 /// MEASURED — against a real execution-mode change, on these cells — and `cli::golden::MCMC_LAYER_ORDER`
-/// records that measurement.  This pins the two together: every `mcmc` cell must declare exactly that
+/// records that measurement.  This pins the two together: every CHAIN cell must declare exactly that
 /// order, so the rationale in `cli::golden`'s module docs cannot drift away from the cells it was
 /// measured on, and a future cell cannot silently freeze a narrower or re-ordered set.
+///
+/// ⚠ **SCOPED to the cells the measurement was taken on, and the scope is itself pinned.**  A REFUSAL
+/// cell runs no chain: it produces no trajectory digest, no trace and no `-o` output, so requiring the
+/// four-sink order of it would be requiring four layers that do not exist.  Its order is the equally
+/// measured `REFUSAL_LAYER_ORDER`, asserted in the same loop — so neither family-within-a-family can
+/// drift, and the split is VISIBLE rather than an exemption.
 #[test]
 fn every_mcmc_cell_declares_the_measured_layer_order() {
     let (idx, _root) = load();
-    let want: Vec<String> = golden::MCMC_LAYER_ORDER.iter().map(|s| s.to_string()).collect();
-    let mut n = 0;
+    let chain: Vec<String> = golden::MCMC_LAYER_ORDER.iter().map(|s| s.to_string()).collect();
+    let refusal: Vec<String> = golden::REFUSAL_LAYER_ORDER.iter().map(|s| s.to_string()).collect();
+    let (mut n_chain, mut n_refusal) = (0, 0);
     for spec in idx.cells.iter().filter(|c| c.family == "mcmc") {
+        if spec.is_refusal() {
+            // `check_spec_policy` enforces the order as a PREFIX (a refusal cell may additionally
+            // freeze stdout); here the WHOLE declared set is pinned for the cells that freeze exactly
+            // the two, so a silently WIDENED refusal cell is reported too.
+            assert_eq!(
+                spec.layers, refusal,
+                "{}: a refusal cell freezes exactly {refusal:?} — the exit code FIRST (the most \
+                 discriminating thing a refusal has: a deferral that starts PANICKING still exits \
+                 non-zero), then the message.  A different set needs its own measurement and its own \
+                 note, not a silent widening.",
+                spec.id
+            );
+            n_refusal += 1;
+            continue;
+        }
         assert_eq!(
-            spec.layers, want,
-            "{}: the mcmc family's layer order is the MEASURED one (out.sto is blind to an ExecMode \
-             change on 4/4 cells, the trajectory digest catches all 4) — declaring a different order or \
-             a narrower set would make `cli::golden::MCMC_LAYER_ORDER`'s recorded rationale false",
+            spec.layers, chain,
+            "{}: the mcmc family's CHAIN layer order is the MEASURED one (out.sto is blind to an \
+             ExecMode change on 4/4 cells, the trajectory digest catches all 4) — declaring a different \
+             order or a narrower set would make `cli::golden::MCMC_LAYER_ORDER`'s recorded rationale \
+             false",
             spec.id
         );
-        n += 1;
+        n_chain += 1;
     }
-    assert!(n >= 4, "expected the first tranche's four mcmc cells, found {n}");
+    assert!(n_chain >= 4, "expected the first tranche's four CHAIN mcmc cells, found {n_chain}");
+    assert!(
+        n_refusal >= 2,
+        "expected the two first refusal cells (the shared-refusal and the declared-narrowing shapes), \
+         found {n_refusal} — if they were removed, the refusal-order pin above is asserting nothing"
+    );
 }
 
 /// INDEX ↔ filesystem set equality, standalone, so a desync is reported even if every surviving cell
@@ -177,6 +223,28 @@ fn every_golden_cell_is_certified_and_audit_minted() {
                     "{}: layer {} has no TS counterpart, so it cannot be TS-certified",
                     spec.id, a.layer
                 ),
+                // The reference DOES produce stderr, but the two tiers word their refusals differently
+                // by design, so byte equality is impossible rather than merely unmeasured.  Its
+                // cross-tier evidence is `minted.ts_stderr_needles`, recorded separately.
+                "stderr.txt" => assert_eq!(
+                    a.certified_by, "native-self",
+                    "{}: a refusal MESSAGE is never byte-certified against the reference — the two \
+                     tiers' wording differs by design",
+                    spec.id
+                ),
+                // An exit code IS one integer both tiers emit, so it is certifiable by equality —
+                // UNLESS the cell declares a narrowing, in which case the reference disagreed and the
+                // honest provenance is native-self.  Both directions asserted, so neither statement can
+                // be made without the other.
+                "exit-code" if cell.minted.oracle == "ts-cli" => {
+                    let want = if cell.minted.declared_narrowing.is_some() { "native-self" } else { "ts-cli" };
+                    assert_eq!(
+                        a.certified_by, want,
+                        "{}: declared_narrowing {} ⇒ exit-code must be certified_by {want:?}",
+                        spec.id,
+                        if cell.minted.declared_narrowing.is_some() { "PRESENT" } else { "absent" }
+                    );
+                }
                 "out.sto" | "trace.tsv" if cell.minted.oracle == "ts-cli" => assert_eq!(
                     a.certified_by, "ts-cli",
                     "{}: layer {} was minted against TS",
@@ -235,12 +303,18 @@ fn single_oracle_cells_are_a_declared_countable_list() {
 /// So this test ALSO records the finding that justifies the three-layer freeze: a golden that froze
 /// only `out.sto` (the artifact every existing `native-cli-*` gate compares) would have passed an
 /// execution-mode change silently on every cell of this tranche.
+/// ⚠ **SCOPED to CHAIN cells, with the scope pinned.**  A refusal cell has no trajectory digest and no
+/// `out.sto` to compare — it exercises a config-time guard that fires before any kernel runs — so
+/// including it here would not weaken the control, it would make it crash on a missing layer.  The
+/// refusal family's own control is the pair of perturbation tests below
+/// (`golden_fails_when_a_refusal_exit_code_moves`, `..._when_a_refusal_needle_disappears`), which is the
+/// right instrument for it: an ExecMode change cannot move a config-time refusal, by construction.
 #[test]
 fn golden_fails_as_engine_changed_when_the_execution_mode_changes() {
     let (idx, root) = load();
     let mut digest_bit = 0usize;
     let mut sto_bit = 0usize;
-    for spec in idx.cells.iter().filter(|c| c.family == "mcmc") {
+    for spec in idx.cells.iter().filter(|c| c.family == "mcmc" && !c.is_refusal()) {
         let cell = load_cell(&root, spec).unwrap_or_else(|v| panic!("{v}"));
         let w = work(&format!("fast-{}", spec.id.replace('/', "-")));
         let fast = run_without_reproducible(&root, spec, &w);
@@ -261,7 +335,13 @@ fn golden_fails_as_engine_changed_when_the_execution_mode_changes() {
             sto_bit += 1;
         }
     }
-    let n = idx.cells.iter().filter(|c| c.family == "mcmc").count();
+    let n = idx.cells.iter().filter(|c| c.family == "mcmc" && !c.is_refusal()).count();
+    assert!(
+        n >= 4,
+        "the ExecMode control now covers only {n} chain cell(s).  It is SCOPED to chain cells by \
+         construction (a refusal has no digest), so if that scope ever empties the control has gone \
+         vacuous — which this family's own assertion calls the real risk."
+    );
     // The control MUST bite, or it proves nothing.
     assert_eq!(
         digest_bit, n,
@@ -346,7 +426,7 @@ fn golden_reports_engine_changed_at_the_right_layer_with_a_ulp_distance() {
         std::fs::write(root.join(&spec.file), serde_json::to_string_pretty(&cell).unwrap()).expect("write");
 
         let w = work("changed-digest");
-        match verify_cell(Path::new(BIN), &root, &spec, &w) {
+        match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
             Verdict::EngineChanged { layer, detail, .. } => {
                 assert_eq!(layer, "trajectory-digest");
                 assert!(detail.contains("golden digest"), "{detail}");
@@ -390,7 +470,7 @@ fn golden_reports_engine_changed_at_the_right_layer_with_a_ulp_distance() {
         std::fs::write(root.join(&spec.file), serde_json::to_string_pretty(&cell).unwrap()).expect("write");
 
         let w = work("changed-ulp");
-        match verify_cell(Path::new(BIN), &root, &spec, &w) {
+        match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
             Verdict::EngineChanged { layer, detail, .. } => {
                 assert_eq!(layer, "trace.tsv", "the digest layer must still match, so the TRACE is what breaks");
                 assert!(detail.contains("first differing line 2"), "{detail}");
@@ -403,6 +483,448 @@ fn golden_reports_engine_changed_at_the_right_layer_with_a_ulp_distance() {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+// ────────────────────────────────── control 1b: the REFUSAL family's own three controls
+
+/// A refusal cell, by id, cloned into a scratch tree so it can be perturbed.
+fn refusal_cell_in(tag: &str) -> (PathBuf, CellSpec, GoldenCell) {
+    let root = clone_tree(tag);
+    let (idx, _) = golden::load_index(&root.join("INDEX.json")).expect("load");
+    let spec = idx
+        .cells
+        .iter()
+        .find(|c| c.id == "mcmc/refuse-tkfdp-gamma")
+        .expect("the shared-refusal demo cell")
+        .clone();
+    let cell = load_cell(&root, &spec).expect("load cell");
+    (root, spec, cell)
+}
+
+/// ★ (a) A CHANGED EXIT CODE FAILS.  The control that makes a refusal cell worth having: the whole
+/// family exists because 51 of 73 `native-cli-*` suites assert a clean non-zero exit, and the two ways
+/// that assertion can rot are the guard ceasing to fire (exit 0 — the capability was ported) and the
+/// guard becoming a crash (exit 101 — an engine `assert!` with no CLI mirror, a class this repo has hit
+/// four times).  Both must be loud.
+///
+/// `verify_cell` always runs the real binary, so the perturbation moves the FROZEN side instead — the
+/// same technique the trajectory-digest control uses, and the comparison is symmetric.
+#[test]
+fn golden_fails_when_a_refusal_exit_code_moves() {
+    for moved in ["0", "101"] {
+        let (root, spec, mut cell) = refusal_cell_in(&format!("refusal-exit-{moved}"));
+        {
+            let a = cell.artifacts.iter_mut().find(|a| a.layer == "exit-code").expect("exit-code layer");
+            assert_eq!(a.value.as_deref(), Some("1"), "the demo cell freezes exit 1");
+            a.value = Some(moved.to_string());
+            a.sha256 = evolmoves::numerics::sha256::sha256_hex(moved.as_bytes());
+            a.bytes = moved.len();
+        }
+        std::fs::write(root.join(&spec.file), serde_json::to_string_pretty(&cell).unwrap()).expect("write");
+        let w = work(&format!("refusal-exit-{moved}"));
+        // ⚠ The DECLARATION (`expect_exit`) is unchanged, so the cell still asks for 1 and the binary
+        // still returns 1 — what moved is the frozen artifact.  The verdict must therefore be
+        // ENGINE CHANGED at the `exit-code` LAYER, naming the layer and not "spawn".
+        match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
+            Verdict::EngineChanged { layer, .. } => assert_eq!(
+                layer, "exit-code",
+                "a moved exit code must be reported AT the exit-code layer, so the diagnosis names the \
+                 thing that moved"
+            ),
+            other => panic!("expected ENGINE CHANGED, got {}:\n{other}", other.class()),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&w);
+    }
+}
+
+/// ★ (b) A DELETED NEEDLE FAILS.  The exit code alone cannot say WHICH guard fired, so the needle set is
+/// what ties the cell to a named refusal.  Perturbing the DECLARED needle to text the engine does not
+/// emit is the same comparison as the engine ceasing to emit it — and it must be a failure, not a
+/// recorded-differs line, because `require.content` is the cell's whole assertion about a `recorded`
+/// layer.
+#[test]
+fn golden_fails_when_a_refusal_needle_disappears() {
+    let (root, mut spec, _cell) = refusal_cell_in("refusal-needle");
+    {
+        let c = spec
+            .require
+            .content
+            .iter_mut()
+            .find(|c| c.check == "layer-min-occurrences")
+            .expect("the positive needle");
+        c.needle = "a sentence this binary has never printed".into();
+    }
+    let w = work("refusal-needle");
+    match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
+        Verdict::EngineChanged { layer, detail, .. } => {
+            assert_eq!(layer, "non-vacuity", "a missing needle is a non-vacuity failure");
+            assert!(detail.contains("never printed"), "the report must NAME the missing needle: {detail}");
+        }
+        other => panic!("expected ENGINE CHANGED, got {}:\n{other}", other.class()),
+    }
+    // ...and the MANDATORY panic guard is an instrument, not decoration: a `layer-absent` check on
+    // this layer must FAIL when its needle is present, which is what would happen if the clean die()
+    // became an engine panic.
+    //
+    // ⚠ Simulated by ADDING a second `layer-absent` check whose needle IS present, deliberately NOT by
+    // re-pointing the mandatory one: `check_spec_policy` refuses a refusal cell that does not declare
+    // `layer-absent "panicked at"` verbatim, so re-pointing it is reported as GOLDEN UNTRUSTED at load
+    // — the shape rule firing first, which is itself the right behaviour and was MEASURED here.
+    let (root2, mut spec2, _c2) = refusal_cell_in("refusal-panic-guard");
+    {
+        let mut extra = spec2
+            .require
+            .content
+            .iter()
+            .find(|c| c.check == "layer-absent")
+            .expect("the panic guard")
+            .clone();
+        extra.needle = "mutually exclusive".into(); // present in the real stderr
+        spec2.require.content.push(extra);
+    }
+    let w2 = work("refusal-panic-guard");
+    match verify_cell(Path::new(BIN), &root2, &spec2, &w2).0 {
+        Verdict::EngineChanged { layer, .. } => assert_eq!(layer, "non-vacuity"),
+        other => panic!("the layer-absent guard must BITE, got {}:\n{other}", other.class()),
+    }
+    for d in [&root, &w, &root2, &w2] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// ★ (c) A MESSAGE COPY-EDIT DOES **NOT** TURN THE TIER RED — the decision D-I ratified, and the reason
+/// `stderr.txt` is `recorded` rather than frozen.
+///
+/// A refusal-message edit is a frequent legitimate change across ~330 `die()` sites.  If a byte freeze
+/// reported it as ENGINE CHANGED, the natural response would be a regen — the re-baseline risk
+/// re-entering through the most-edited surface in the binary.  So: perturb the frozen message, keep its
+/// needles intact, and assert the verdict is still OK while the difference is REPORTED and counted.
+#[test]
+fn a_refusal_message_copy_edit_is_reported_but_does_not_fail() {
+    let (root, spec, mut cell) = refusal_cell_in("refusal-copyedit");
+    let f = cell
+        .artifacts
+        .iter()
+        .find(|a| a.layer == "stderr.txt")
+        .and_then(|a| a.file.clone())
+        .expect("the frozen stderr file");
+    let txt = std::fs::read_to_string(root.join(&f)).expect("read frozen stderr");
+    // A realistic copy-edit: re-word the prefix, KEEPING both needles and introducing no panic text.
+    let edited = txt.replace("evolmoves: ", "evolmoves: refusing -- ");
+    assert_ne!(edited, txt, "the perturbation must actually change the bytes");
+    assert!(edited.contains("mutually exclusive (distinct substitution sub-models); choose one."));
+    assert!(!edited.contains("panicked at"));
+    std::fs::write(root.join(&f), &edited).expect("write");
+    {
+        let a = cell.artifacts.iter_mut().find(|a| a.layer == "stderr.txt").expect("layer");
+        a.sha256 = evolmoves::numerics::sha256::sha256_hex(edited.as_bytes());
+        a.bytes = edited.len();
+    }
+    std::fs::write(root.join(&spec.file), serde_json::to_string_pretty(&cell).unwrap()).expect("write");
+
+    let w = work("refusal-copyedit");
+    let (v, report) = verify_cell(Path::new(BIN), &root, &spec, &w);
+    assert!(
+        v.is_ok(),
+        "a refusal-message copy-edit must NOT be a verdict — that is the whole reason stderr is \
+         `recorded`.  Got {}:\n{v}",
+        v.class()
+    );
+    assert!(
+        report.contains("recorded-differs: stderr.txt"),
+        "...but it must be REPORTED and counted, or a silently drifting message would be invisible: \
+         {report}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// ⛔ The tamper gate still applies to a `recorded` layer: "stored, not compared" is a statement about
+/// the COMPARISON, never a licence to edit frozen bytes out from under their own digest.
+#[test]
+fn a_recorded_layer_is_still_tamper_guarded() {
+    let (root, spec, _cell) = refusal_cell_in("refusal-tamper");
+    let f = {
+        let cell = load_cell(&root, &spec).expect("load");
+        cell.artifacts.iter().find(|a| a.layer == "stderr.txt").and_then(|a| a.file.clone()).expect("file")
+    };
+    // Edit the bytes WITHOUT updating the recorded sha256.
+    let txt = std::fs::read_to_string(root.join(&f)).expect("read");
+    std::fs::write(root.join(&f), format!("{txt}tampered\n")).expect("write");
+    let w = work("refusal-tamper");
+    match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
+        Verdict::GoldenUntrusted { reason, .. } => {
+            assert!(reason.contains("edited out from under its own digest"), "{reason}")
+        }
+        other => panic!("expected GOLDEN UNTRUSTED, got {}:\n{other}", other.class()),
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// ★ **R-D: a NAMED DIAGNOSTIC — does the binary verifying these cells share the profile that minted
+/// them?**  Reported, never folded into pass/fail, and the distinction is the whole design.
+///
+/// The cells were minted by a `--release --features cli` binary, and `BuildInfo` records the release
+/// profile knobs INCLUDING `debug_assertions`, which this repo records as load-bearing (Batch C ⑨
+/// converted two release-only `debug_assert!`s to `assert!` precisely because the two builds were not
+/// equivalent).  ⚠ MEASURED: the two profiles do not even run the same cargo test SET — there is a
+/// `#[cfg(all(test, debug_assertions))]` case in `engine/topology/carried_clv.rs` — and CI ran a DEBUG
+/// `cargo test` until 2026-11-23, so `golden_*.rs` spawned a DEBUG binary against release-minted cells
+/// for months.  The tier was green throughout, so the profile is EMPIRICALLY neutral here.
+///
+/// ⛔ Which is exactly why this must be a DIAGNOSTIC and not an assertion.  The provenance block is
+/// deliberately excluded from the comparison (see `cli::build_info`): folding it in would turn the tier
+/// red on every rustc bump or profile change, and the natural response to a red frozen tier is a mass
+/// regen — the rubber stamp the freeze exists to prevent.  So this test PRINTS the differing fields and
+/// passes; what it buys is that a profile divergence is visible in the log instead of being a fact
+/// nobody can see.
+#[test]
+fn the_golden_cells_were_minted_under_this_profile() {
+    let (idx, root) = load();
+    let here = evolmoves::cli::build_info::BuildInfo::current();
+    let mut mismatched: Vec<String> = Vec::new();
+    let mut checked = 0usize;
+    for spec in idx.cells.iter().filter(|c| c.family == "mcmc" || c.family == "cli") {
+        let Ok(cell) = load_cell(&root, spec) else { continue };
+        checked += 1;
+        let m = cell.build.profile.clone();
+        if m.name != here.profile.name || m.debug_assertions != here.profile.debug_assertions {
+            mismatched.push(format!(
+                "{}: minted under profile {:?} (debug_assertions {}), verifying under {:?} \
+                 (debug_assertions {})",
+                spec.id, m.name, m.debug_assertions, here.profile.name, here.profile.debug_assertions
+            ));
+        }
+    }
+    assert!(checked > 0, "no artifact-family cell loaded; this diagnostic would report nothing");
+    if mismatched.is_empty() {
+        eprintln!(
+            "golden profile diagnostic: all {checked} artifact cell(s) were minted under the profile \
+             now verifying them ({}, debug_assertions {})",
+            here.profile.name, here.profile.debug_assertions
+        );
+    } else {
+        eprintln!(
+            "⚠ golden profile DIAGNOSTIC (not a failure — the provenance block is deliberately excluded \
+             from pass/fail): {} of {checked} cell(s) were minted under a DIFFERENT cargo profile than \
+             the binary verifying them.  The tier is green, so the profile is empirically neutral; this \
+             line exists so that stops being invisible.  Run the golden jobs as `cargo test --release \
+             --features cli` to match the mint.\n  {}",
+            mismatched.len(),
+            mismatched.join("\n  ")
+        );
+    }
+}
+
+/// ⛔ **`check_index_sync` must not treat a `kernel` cell as un-loadable.**
+///
+/// ★ This control exists because tightening that function's error path — a correct fix for a REAL
+/// false-orphan report — broke all 24 `kernel` cells at once and turned the whole tier INDEX DESYNC.
+/// A kernel cell's file is a `KernelCell` (`probe`/`oracle`/`derivation`), not a `GoldenCell`
+/// (`argv`/`artifacts`), so the `mcmc` loader can never parse one; the former blanket `if let Ok(cell)`
+/// skip was LOAD-BEARING and nothing wrote that down.  This is the T-15 shape — broadening a guard's
+/// predicate is a behaviour change for EVERY row — caught only because a completeness critic re-measured
+/// the tree AFTER the remediation rather than before it.
+///
+/// Asserted at the level that matters: the committed index, in sync, with the kernel family present.
+#[test]
+fn index_sync_is_clean_with_every_family_present_including_kernel() {
+    let (idx, root) = load();
+    let kernel = idx.cells.iter().filter(|c| c.family == "kernel").count();
+    assert!(
+        kernel >= 24,
+        "this control is about the KERNEL family's different cell schema; found {kernel} kernel cells"
+    );
+    let v = check_index_sync(&root, &idx);
+    assert!(
+        v.is_ok(),
+        "INDEX ↔ filesystem sync must be clean with all families present.  A kernel cell is loaded by \
+         `verify_kernel_cell`, not `load_cell`, and freezes its values INLINE, so it references no \
+         sibling artifact file — reporting it as un-loadable is a harness defect, not a fixture one.\n{v}"
+    );
+}
+
+/// ⛔ **A `golden regen` of a DECLARED-NARROWING cell must still LOAD.**
+///
+/// ★ This control exists because the first version of the increment failed it, and the failure mode was
+/// the nastiest kind: `write_cell`'s Regen arm decays provenance to `"rust-regen"` **by design**, while
+/// `load_cell`'s narrowing branch demanded exactly `"native-self"` — so a regen wrote a fixture the
+/// verifier then refused as GOLDEN UNTRUSTED, permanently, with no route back but hand-editing. Nothing
+/// else in the tier would have caught it: a regen is a post-retirement operation nobody exercises until
+/// they need it, which is the worst moment to discover the path is broken.
+///
+/// The rule is now stated as the thing that must never be true — a narrowing's exit code must not be
+/// REFERENCE-certified — which both a mint (`native-self`) and a regen (`rust-regen`) satisfy.
+#[test]
+fn a_regen_of_a_declared_narrowing_cell_still_loads() {
+    let root = clone_tree("regen-narrowing");
+    let (idx, _) = golden::load_index(&root.join("INDEX.json")).expect("load");
+    let spec = idx
+        .cells
+        .iter()
+        .find(|c| c.id == "mcmc/narrow-replica-raser-persite")
+        .expect("the declared-narrowing demo cell")
+        .clone();
+    let prior = load_cell(&root, &spec).expect("the committed cell must load");
+    assert!(prior.minted.declared_narrowing.is_some(), "the fixture under test must BE a narrowing");
+
+    let w = work("regen-narrowing");
+    let run = golden::run_cell(Path::new(BIN), &root, &spec, &w).expect("run");
+    let written = golden::write_cell(
+        &root,
+        &spec,
+        &run,
+        golden::WriteMode::Regen {
+            reason: "control: prove a regen of a narrowing cell is still loadable".into(),
+            git_sha: "test".into(),
+            date: "2026-11-23".into(),
+        },
+        Some(&prior),
+    )
+    .expect("the regen itself must succeed");
+    assert_eq!(written.minted.oracle, "rust-regen", "a regen decays the oracle, as designed");
+    assert!(
+        written.minted.declared_narrowing.is_some(),
+        "a regen must CARRY the narrowing forward — it does not re-measure the reference, so dropping it \
+         would silently convert a declared capability difference into an unexplained native answer"
+    );
+    // The point of the control: the written cell must be loadable.
+    let reloaded = load_cell(&root, &spec).unwrap_or_else(|v| {
+        panic!(
+            "a regen of a declared-narrowing cell produced a fixture that CANNOT BE LOADED — the \
+             provenance the writer stamps and the provenance the loader demands have diverged:\n{v}"
+        )
+    });
+    assert_eq!(reloaded.minted.oracle, "rust-regen");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// ⛔ **`recorded` is an ALLOW-LIST, not a free choice** — the hole that would let a reference-certified
+/// answer be un-frozen with one line of `layer_policy`.
+///
+/// `layer_policy` is deliberately outside `input_digest` (it states what is ASSERTED, not what was
+/// ASKED), so there is no FIXTURE STALE to catch a change to it. Without the allow-list, flipping a
+/// chain cell's `trace.tsv` to `recorded` plus one weak content check would take a TS-certified answer
+/// out of byte comparison while `golden verify` still exited 0 — a silent re-baseline arriving through a
+/// policy field instead of through `regen --reason`, where it would have left a record.
+#[test]
+fn a_chain_layer_cannot_be_silently_un_frozen_by_a_policy_flip() {
+    let root = clone_tree("policy-unfreeze");
+    let (idx, _) = golden::load_index(&root.join("INDEX.json")).expect("load");
+    let mut spec = idx.cells.iter().find(|c| c.id == "mcmc/base-dna").expect("cell").clone();
+    spec.layer_policy.insert("trace.tsv".into(), "recorded".into());
+    spec.require.content.push(golden::ContentCheck {
+        check: "layer-min-lines".into(),
+        layer: "trace.tsv".into(),
+        at_least: 1,
+        why: "a deliberately weak predicate: the attacker's cover story for un-freezing the trace".into(),
+        ..Default::default()
+    });
+    let w = work("policy-unfreeze");
+    match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
+        Verdict::GoldenUntrusted { reason, .. } => {
+            assert!(reason.contains("may not be declared `recorded`"), "{reason}");
+            assert!(reason.contains("re-baseline"), "the refusal must name what is really going on: {reason}");
+        }
+        other => panic!(
+            "a chain layer flipped to `recorded` must be REFUSED, not quietly un-compared — got {}:\n{other}",
+            other.class()
+        ),
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// ★ The refusal SHAPE rule is wired into the LOADER, not only into the mint — proven against a REAL
+/// committed cell rather than a synthetic spec.
+///
+/// Why this matters separately from the unit tests in `cli::golden`: `write_cell` and `load_cell` call
+/// the same `check_spec_policy`, and the mint-side call is what stops a bad cell being written — but a
+/// cell can also be weakened AFTER it is minted, by editing `INDEX.json` (which is not covered by the
+/// cell's own sha256, and whose `require`/`layer_policy` are deliberately NOT in `input_digest`).  The
+/// loader is therefore the backstop, and this asserts it fires with the full diagnosis.
+#[test]
+fn weakening_a_committed_refusal_cell_in_the_index_is_refused_at_load() {
+    // (a) delete the mandatory panic guard.
+    let (root, mut spec, _c) = refusal_cell_in("refusal-weaken-panic");
+    spec.require.content.retain(|c| c.needle != "panicked at");
+    let w = work("refusal-weaken-panic");
+    match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
+        Verdict::GoldenUntrusted { reason, .. } => {
+            assert!(reason.contains("panicked at"), "{reason}");
+            assert!(reason.contains("a clean deferral and a crash"), "{reason}");
+        }
+        other => panic!("expected GOLDEN UNTRUSTED, got {}:\n{other}", other.class()),
+    }
+    // (b) flip the exit code to `recorded`, i.e. stop comparing the one unambiguous layer.
+    let (root2, mut spec2, _c2) = refusal_cell_in("refusal-weaken-policy");
+    spec2.layer_policy.insert("exit-code".into(), "recorded".into());
+    let w2 = work("refusal-weaken-policy");
+    match verify_cell(Path::new(BIN), &root2, &spec2, &w2).0 {
+        Verdict::GoldenUntrusted { reason, .. } => assert!(reason.contains("must stay `frozen`"), "{reason}"),
+        other => panic!("expected GOLDEN UNTRUSTED, got {}:\n{other}", other.class()),
+    }
+    for d in [&root, &w, &root2, &w2] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// ★ The declared-narrowing cell's SECOND half: it must carry the honest provenance AND the measured
+/// reference code, and the cell is explicitly temporary.  Pinned so a future reader cannot mistake it
+/// for a parity cell, and so the register of narrowings is countable at the cargo level.
+#[test]
+fn declared_narrowings_are_a_countable_list_with_an_honest_provenance() {
+    let (idx, root) = load();
+    let mut narrowed: Vec<(&str, String)> = Vec::new();
+    for spec in idx.cells.iter().filter(|c| c.family == "mcmc") {
+        let cell = load_cell(&root, spec).unwrap_or_else(|v| panic!("{v}"));
+        if let Some(n) = &cell.minted.declared_narrowing {
+            assert!(spec.is_refusal(), "{}: a narrowing is a statement about a REFUSAL", spec.id);
+            // ⚠ Compared against the cell's OWN declared code, never a literal: an earlier version
+            // hardcoded "1", which is vacuous for any refusal cell that exits anything else — the T-7
+            // shape (an assertion that cannot fail for the case it is written about) inside the gate
+            // that exists to keep this register honest.
+            let native = spec.wanted_exit().to_string();
+            assert!(
+                !n.ts_exit_code.is_empty() && n.ts_exit_code != native,
+                "{}: the recorded reference code {:?} must be the MEASURED one and must DIFFER from this \
+                 cell's own declared native code ({native}), or the declaration asserts nothing",
+                spec.id,
+                n.ts_exit_code
+            );
+            assert_eq!(
+                n.ts_exit_code, "0",
+                "{}: a DECLARED NARROWING means the reference RUNS the configuration, i.e. exits 0.  A \
+                 non-zero reference code means BOTH tiers refuse with different codes — a faithfulness \
+                 question in its own right, not a capability loss, and the writer refuses to file it as \
+                 one.",
+                spec.id
+            );
+            assert!(
+                n.why.contains("MEASURED"),
+                "{}: a narrowing's justification must record what was MEASURED about the reference, not \
+                 what was assumed",
+                spec.id
+            );
+            narrowed.push((&spec.id, n.ts_exit_code.clone()));
+        }
+    }
+    assert_eq!(
+        narrowed.len(),
+        1,
+        "expected exactly the one first declared-narrowing cell; found {narrowed:?}.  ⛔ This list is \
+         not a budget — under the no-capability-losses directive every entry is W6.B work and every \
+         entry is temporary — but it MUST stay countable, so a growing list is visible here rather than \
+         discovered by reading 51 suites."
+    );
+    eprintln!(
+        "golden: {} DECLARED NARROWING cell(s) (native refuses, reference runs): {}",
+        narrowed.len(),
+        narrowed.iter().map(|(id, c)| format!("{id} (reference exits {c})")).collect::<Vec<_>>().join(", ")
+    );
 }
 
 // ───────────────────────────────────────────────────────────── control 2: FIXTURE STALE
@@ -423,7 +945,7 @@ fn golden_fails_as_fixture_stale_when_the_seed_changes() {
     let spec = spec.clone();
 
     let w = work("stale-seed");
-    let v = verify_cell(Path::new(BIN), &root, &spec, &w);
+    let (v, _report) = verify_cell(Path::new(BIN), &root, &spec, &w);
     match &v {
         Verdict::FixtureStale { id, fields } => {
             assert_eq!(id, "mcmc/base-dna");
@@ -458,7 +980,7 @@ fn golden_fails_as_fixture_stale_when_an_input_file_changes() {
     std::fs::write(&f, &bytes).expect("write input");
 
     let w = work("stale-input");
-    match verify_cell(Path::new(BIN), &root, &spec, &w) {
+    match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
         Verdict::FixtureStale { fields, .. } => assert!(
             fields.iter().any(|x| x.contains("the INPUT FILE changed")),
             "{fields:?}"
@@ -648,7 +1170,7 @@ fn golden_fails_when_frozen_bytes_are_edited_under_their_digest() {
     bytes.push(b'\n');
     std::fs::write(root.join(&sto), &bytes).expect("write");
     let w = work("tamper");
-    match verify_cell(Path::new(BIN), &root, &spec, &w) {
+    match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
         Verdict::GoldenUntrusted { reason, .. } => assert!(
             reason.contains("do not match the sha256 recorded in the cell"),
             "{reason}"

@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "id": "mcmc/refuse-tkfdp-gamma",
+  "question": {
+    "argv": [
+      "mcmc",
+      "--input",
+      "{{in:prot}}",
+      "-m",
+      "{{in:lg}}",
+      "--seed",
+      "42",
+      "--iterations",
+      "10",
+      "--sample-tkfdp",
+      "--gamma",
+      "4",
+      "-o",
+      "{{out}}"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "prot",
+        "file": "inputs/57304b5cd247fbb7/prot4.sto",
+        "sha256": "57304b5cd247fbb7428e6065b1925a3055c32b87f500ffe8c701b643fe6b2c55"
+      },
+      {
+        "token": "lg",
+        "file": "inputs/9293e049bc16b475/lg.json",
+        "sha256": "9293e049bc16b47555056090f394860532d65e299be12d5ba7ceec5e983f79ae"
+      }
+    ],
+    "expect_exit": 1,
+    "input_digest": "0eae8677f629f1cf1896ee177b125c220d28991d5a4582700647646fbb001d71"
+  },
+  "artifacts": [
+    {
+      "layer": "exit-code",
+      "file": null,
+      "value": "1",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+      "bytes": 1,
+      "certified_by": "ts-cli"
+    },
+    {
+      "layer": "stderr.txt",
+      "file": "cells/mcmc/refuse-tkfdp-gamma.stderr.txt",
+      "value": null,
+      "sha256": "86f23c4ae2c91a103a48b43f4a976f1e4bb329110dc1d2ea625a6eb732c1b41c",
+      "bytes": 109,
+      "certified_by": "native-self"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-11-24",
+    "oracle": "ts-cli",
+    "git_sha": "9b8d3f649023c0975afd51a5d22d67890e0d2b70",
+    "gate_at_mint": "ts/__tests__/native-cli-combination-matrix.test.ts :: \"--sample-tkfdp × --gamma: mutually-exclusive message, no panic, TS-identical\" (the MIX_CONFLICT row, which asserts the native exit 1 + the message + the absence of a panic AND the same message in the TS stderr)",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
+      "reference-refuses-identically: MEASURED, the reference CLI also exits 1 for this argv and its own stderr carries the same sentence (recorded needle-by-needle in minted.ts_stderr_needles, never as a byte certification)"
+    ],
+    "non_vacuity_at_mint": "",
+    "ts_stderr_needles": [
+      "mutually exclusive (distinct substitution sub-models); choose one."
+    ]
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

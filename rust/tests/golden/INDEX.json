@@ -864,6 +864,96 @@
       },
       "trust": "single-oracle",
       "note": "The I4 warm-start pipeline at its DEFAULT aligner (viterbi-sl): a BioNJ guide tree from pairwise ML distances, then Viterbi at t_ML plus single-linkage, emitted as a Stockholm with the internal rows present.  MEASURED SCOPE NOTE -- ONE cell, not three: on this suite's own fixture the three --aligner values viterbi-sl, fsa and profile-nj produce the SAME sha256 (158051ce9e03802f), so freezing all three would cost three cells, buy nothing, AND make an --aligner-ignored regression invisible.  The flag IS wired -- on a deliberately divergent fixture the three diverge (5dfa28.. / f5c178.. / cce361.., 53/57/53 columns) -- so the collapse is a property of this fixture, not of the implementation.  DETERMINISM: the pipeline's only RNG is select_pairs, and with <= 16 sequences under the `auto` strategy it takes select_pairs_full (no RNG at all); the output is MEASURED byte-stable, path-independent and ExecMode-insensitive."
+    },
+    {
+      "id": "mcmc/refuse-tkfdp-gamma",
+      "family": "mcmc",
+      "file": "cells/mcmc/refuse-tkfdp-gamma.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:prot}}",
+        "-m", "{{in:lg}}",
+        "--seed", "42",
+        "--iterations", "10",
+        "--sample-tkfdp",
+        "--gamma", "4",
+        "-o", "{{out}}"
+      ],
+      "inputs": [
+        { "token": "prot", "file": "inputs/57304b5cd247fbb7/prot4.sto" },
+        { "token": "lg", "file": "inputs/9293e049bc16b475/lg.json" }
+      ],
+      "layers": ["exit-code", "stderr.txt"],
+      "expect_exit": 1,
+      "layer_policy": { "stderr.txt": "recorded" },
+      "require": {
+        "content": [
+          {
+            "check": "layer-absent",
+            "layer": "stderr.txt",
+            "needle": "panicked at",
+            "why": "MANDATORY on every refusal cell. An engine assert! exits 101, which also 'refuses' and can still carry the guard's own text in its stderr, so a needle set alone cannot tell a clean deferral from a crash -- and this exact pairing used to reach an engine assert. MEASURED at mint: the native stderr contains no `panicked at`."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "mutually exclusive (distinct substitution sub-models); choose one.",
+            "at_least": 1,
+            "why": "MEASURED at mint: present 1x in the native stderr AND 1x in the reference's OWN stderr (recorded separately in minted.ts_stderr_needles), so both tiers refuse for the same reason rather than merely both failing. This is the SHARED-REFUSAL shape, so the exit code is reference-certified by equality -- both tiers exit 1."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "REFUSAL cell, SHARED-REFUSAL shape, and the first cell of the refusal family (W1-1/W1-2). `--sample-tkfdp --gamma 4` is two owners of the substitution-felsenstein factor; MEASURED 2026-11-23 both tiers exit 1 with the identical sentence. Before the exit-code/stderr layers existed `run_cell` reported ANY non-zero exit as `EngineChanged { layer: \"spawn\" }` before collecting a single layer, so the question 51 of the 73 native-cli-* suites ask could not be posed at all. The exit code is frozen byte-exact; the MESSAGE is RECORDED not compared, because a copy-edit across ~330 die() sites is a legitimate change that must not read as ENGINE CHANGED. History worth keeping: this pairing used to HANG on both tiers, and two validate_composition rows had drifted from the embedded TS registry -- which is why the cell pins the REASON and not just a non-zero status."
+    },
+    {
+      "id": "mcmc/narrow-replica-raser-persite",
+      "family": "mcmc",
+      "file": "cells/mcmc/narrow-replica-raser-persite.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:prot}}",
+        "-m", "{{in:lg}}",
+        "--seed", "1",
+        "--iterations", "10",
+        "--replica",
+        "--rungs", "2",
+        "--sample-raser-persite",
+        "-o", "{{out}}"
+      ],
+      "inputs": [
+        { "token": "prot", "file": "inputs/57304b5cd247fbb7/prot4.sto" },
+        { "token": "lg", "file": "inputs/9293e049bc16b475/lg.json" }
+      ],
+      "layers": ["exit-code", "stderr.txt"],
+      "expect_exit": 1,
+      "layer_policy": { "stderr.txt": "recorded" },
+      "require": {
+        "content": [
+          {
+            "check": "layer-absent",
+            "layer": "stderr.txt",
+            "needle": "panicked at",
+            "why": "MANDATORY on every refusal cell. An engine assert! exits 101, which also 'refuses' and can still carry the guard's own text in its stderr, so a needle set alone cannot tell a clean deferral from a crash. MEASURED at mint: the native stderr contains no `panicked at`."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "refused here: --sample-raser-persite",
+            "at_least": 1,
+            "why": "MEASURED present 1x at mint. The refusal must NAME the owner, not merely fail: the predicate is DERIVED from OWNER_CAPS.carried_across_replica_blocks, and the hand list it replaced had omitted exactly this owner (plus --sample-tkfdp and --summed-out-msa), which is how the silent-reset-at-every-swap-interval class shipped. A cell that only checked for a non-zero exit would have passed throughout that period."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "not carried across an inter-swap block boundary",
+            "at_least": 1,
+            "why": "MEASURED present 1x at mint. Pins the REASON, so a future refusal firing for a different cause (a generic --replica deferral, say) fails this cell instead of satisfying it. `An exit code cannot say WHICH guard fired` is this repo's own rule."
+          }
+        ]
+      },
+      "trust": "single-oracle",
+      "note": "REFUSAL cell, DECLARED-NARROWING shape -- and the measured counter-example to the plan's W1-1(c) rule that `exit-code` is TS-certified by equality of the CODE. MEASURED 2026-11-23: the reference CLI RUNS this configuration and exits 0 (2 rungs, treeScale 2/3, branchSlide 3/6, raserPerSite.siteNu.reassignGibbs 1/1), while the native binary refuses by name. So the frozen code CANNOT be certified by equality: it is `native-self` plus a CHECKED minted.declared_narrowing recording the reference's own measured code, and the writer refuses the declaration unless the two codes really do differ. Under the no-capability-losses directive this cell is TEMPORARY BY CONSTRUCTION -- when the RungCarry port lands the native exit moves to 0, this cell fails at its exit-code layer, and it must be re-minted as a parity cell. That failure is the point."
     }
   ]
 }

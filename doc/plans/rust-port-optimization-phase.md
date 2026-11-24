@@ -1,5 +1,9 @@
 # Rust-Port Optimization Phase (Phase 2) — Prioritized, Dependency-Ordered Plan
 
+> ⇒ **Sequencing is now governed by `doc/plans/rust-endgame.md` §6.** That plan is the active
+> programme (Rust-native for everything below the web layer, no capability losses); read an item
+> here only through its §7 mapping table, and take the next increment from §6.
+
 Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, api-codegen, gpu-native, dedup-unification, build-test-tier). All anchors are `rust/src/engine.rs` unless noted. Risk legend: **neutral** (pure reorganization — same f64 expression tree, same op order, same RNG budget → stays 0.00e+0 by construction), **bit-safe** (pure memo/alloc/dedup — a cache hit returns exactly what a recompute would), **needs-reval** (preserves association in principle but FP-sensitive enough to re-run the gate), **changes-numerics** (will move the parity delta off 0 — only legal behind the ExecMode throughput tier or an explicit moving-target re-baseline).
 
 ---
@@ -195,6 +199,7 @@ Synthesized from 7 dimension surveys (hot-paths, deferred-perf, native-idioms, a
 **Items 24, 26.**
 - **O4a:** JSON-boundary deletion / resident native structs across the run (24) — neutral on the native path (the wasm `*_json` gates stay as the parity ABI; TS unchanged); keep matexp Padé routed through det-math/libm (`matexp.rs:101`).
 - **O4b:** drop MT19937 + per-move fork (26) — **flag-day, changes-numerics project-wide**; only legal once TS is the follower (Phase 2+). Invalidates every selection/accept/resume/SBC/DB gate → re-baseline the whole corpus in one coordinated cut.
+  ⛔ **RELEGATED off the schedule — see `doc/plans/rust-endgame.md` §3 W11-6 (owner, 2026-11-22).** It is in NO phase, is not a decision point, and has no deadline: measured, 189 lines + ~2.5 KB of checkpoint state does not pay for a ~460-cell re-baseline. ⚠ **And the "only legal once TS is the follower" clause above names the WRONG INSTRUMENT:** a change that moves a DRAW STREAM cannot be certified by cross-tier parity or by a golden at all (both compare one stream, which differs by definition after such a change) — only by the STATISTICAL tier, so its real dependency is the endgame's **W5**, never TS's presence (`rust-endgame.md` §8 **T-22**). What IS scheduled is its groundwork, a `Snapshot` FORMAT-VERSION field (**W6.D-3**, Phase A).
 
 ### INC-O5 — Byte-identical audit summation order (item 25)
 The audit-build canonicalization (libm-only, no FMA/reassociation, left-to-right `log_sum_exp`, fixed thread-reduction order) so a whole likelihood/logHR is byte-identical TS↔Rust↔wasm-f64 for the ledger's audit re-verification. **changes-numerics by definition** (fixes the order) → re-baseline every audit/golden fixture; interacts with O3c's reductions, so sequence it after INC-O3's reduction order stabilizes.

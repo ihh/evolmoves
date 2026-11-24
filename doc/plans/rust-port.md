@@ -1,5 +1,9 @@
 # Rust port: from WASM hot kernels to a native engine
 
+> ⇒ **Sequencing is now governed by `doc/plans/rust-endgame.md` §6.** That plan is the active
+> programme (Rust-native for everything below the web layer, no capability losses); read an item
+> here only through its §7 mapping table, and take the next increment from §6.
+
 Status: **revised 2026-09-24** (previous revision 2026-06-04). The June plan's immediate goal, WASM hot
 kernels called from TS, has shipped, and so has the probability-space kernel conversion
 (`doc/findings/probspace-conversion-2026-07-13.md`). This revision answers three questions: what it would

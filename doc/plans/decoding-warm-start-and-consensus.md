@@ -240,6 +240,17 @@ documentation. Schedule this for reconciliation."** Folded into **W8** with expl
 that entry for what the sections should say, and for the note that items 1-3 are worth proposing
 early if the default flip slips, since the discrepancy is about what the code does *today*.
 
+⚠ **A STANDING EXEMPTION now covers HALF of this plan's spec cost — and only half, so read which half.**
+Owner decision **D-F** (2026-11-22, recorded in `doc/plans/rust-endgame.md` §8 T-20 #8 and in CLAUDE.md's
+governance section): **`doc/tex/decoding.tex` has a standing exemption** like `phylodynamics.tex` and
+`substitution.tex` — no per-change proposal, provided the text stays in that quarantined file and the main
+body is NEVER touched. ⛔ **The sentence above stays TRUE as written**: the `viterbi-sl` / `profile-nj`
+warm-start gap sits in the MAIN BODY (`\secref{warmstart-amap}`'s neighbourhood), which the exemption does
+not cover, so W8's main-body proposal is still required. What D-F makes free is everything this plan wants
+to add to `decoding.tex` itself (the MEA / consensus / column-DAG material). ⚠ This plan also inherits
+**S-S3 / W6.A-16**'s requirement for a **>16-sequence** fixture — the FSA pair-subsampling axis does not
+engage below that, so a 4-taxon fixture cannot exercise it (`rust-endgame.md` §4.4).
+
 ## 3. Increments
 
 **W1 — `consistency_transform`.** Port the ProbCons relaxation. Reference:
