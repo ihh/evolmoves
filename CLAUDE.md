@@ -103,6 +103,18 @@ RELEGATING O4b off the schedule: a third disposition the row had not offered). �
 paragraph said `#15` was OPEN and owed in Phase A; that was stale by one commit — re-read §8's table, not
 this sentence. The rows are KEPT, not deleted, so the reasoning and the rejected options survive.
 ⛔ **Nothing there is the executor's to settle by proceeding.**
+★ **OWNER DECISION (D-M, 2026-11-25): the TypeScript is ATTIC'd, NOT DELETED, until the very end.**
+In the owner's words: *"I personally wouldn't **delete** the TypeScript version until the very end; I'd
+just make sure nothing calls it … you might want to look at the code for some reason, or dig it out and
+re-run it if some frozen value is corrupted."*  ⇒ the retirement step is a **MOVE to an attic**, proved
+by an import guard (**W10-6**); the `git rm` is its own last step (**W10-8**), gated on W5+W12 being
+done rather than on Phase E.  ★ It is not only caution: the golden tier's dominant risk (T-2) is
+freezing a WRONG value, *"which makes the bug immortal"* — true only while the oracle is unrecoverable,
+so the attic is that condition's mitigation.  ⚠ Two costs are named in the plan rather than absorbed:
+the 53+18 differential suites move WITH their subject (a suite separated from it cannot be re-run
+later), and an unbuilt attic ROTS — **W10-7** is the open fork there (one nightly TS-CLI invocation
+keeps it runnable; the alternative is to declare it readable-only and say so).
+
 ★ **PHASE A IS UNDER WAY. The FIRST increment (W1-1 + W1-2) is SHIPPED** — see the "endgame Phase A"
 landmark below; take the next one from §6's Phase-A table (W10-3 CI, then W1-3/-4/-5/-7, W4-8/-1/-2/-3,
 W6.A-3/-5/-6, W10-5's first draft, W5-6, W12-0, W6.D-3) — ⚠ **plus the §6-mandated `W6.A-2` byte-31 bisection, which belongs in Phase A not because it is a decision (it is DECIDED, D-L option (ii)) but because that bisection IS its sizing step: it is the plan's one UNSIZED funded increment and it must land before W3.A-2 freezes a PARITY cell.**
