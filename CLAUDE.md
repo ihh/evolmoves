@@ -112,8 +112,12 @@ done rather than on Phase E.  ★ It is not only caution: the golden tier's domi
 freezing a WRONG value, *"which makes the bug immortal"* — true only while the oracle is unrecoverable,
 so the attic is that condition's mitigation.  ⚠ Two costs are named in the plan rather than absorbed:
 the 53+18 differential suites move WITH their subject (a suite separated from it cannot be re-run
-later), and an unbuilt attic ROTS — **W10-7** is the open fork there (one nightly TS-CLI invocation
-keeps it runnable; the alternative is to declare it readable-only and say so).
+later), and an unbuilt attic ROTS — ✔ **W10-7 is DECIDED (owner, same day): keep it warm.**  *"do the nightly
+TS-CLI invocation … I don't expect it to be inhabited for long."*  ⛔ Its SHAPE is load-bearing: a
+few-iteration **`mcmc` run**, not `--version` (the stated use needs the KERNEL to execute, and a parser
+smoke test stays green with the engine broken — T-3), from a smoke script **inside the attic** with its
+own fixture (`ts/__tests__/__data__/` moves there too, so a check pointing at the live tree would break
+on the move and be "fixed" into vacuity).  ONE job, no elaboration — the attic's end date is W10-8.
 
 ★ **PHASE A IS UNDER WAY. The FIRST increment (W1-1 + W1-2) is SHIPPED** — see the "endgame Phase A"
 landmark below; take the next one from §6's Phase-A table (W10-3 CI, then W1-3/-4/-5/-7, W4-8/-1/-2/-3,
