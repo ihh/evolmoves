@@ -1,0 +1,207 @@
+{
+  "schema": 2,
+  "id": "kernel/rate-matrix-gtr-dna4",
+  "question": {
+    "probe": "rate-matrix",
+    "params": {
+      "generator": {
+        "kind": "gtr",
+        "pi": [
+          0.3,
+          0.2,
+          0.25,
+          0.25
+        ],
+        "exch": [
+          1.0,
+          2.5,
+          0.9,
+          1.1,
+          3.2,
+          0.8
+        ],
+        "normalize": true
+      }
+    },
+    "oracle_method": "exact-arithmetic re-derivation of the model-JSON dense generator",
+    "dps": 60,
+    "bound": {
+      "kind": "derived",
+      "formula": "rate-matrix-construction"
+    },
+    "question_digest": "1286db3b862f345e2b991e1028377952c672f4338a58b2e6c27a834e77d02e7c"
+  },
+  "oracle": {
+    "method": "exact-arithmetic re-derivation of the model-JSON dense generator",
+    "dps": 60,
+    "labels": [
+      "Q[0][0]",
+      "Q[0][1]",
+      "Q[0][2]",
+      "Q[0][3]",
+      "Q[1][0]",
+      "Q[1][1]",
+      "Q[1][2]",
+      "Q[1][3]",
+      "Q[2][0]",
+      "Q[2][1]",
+      "Q[2][2]",
+      "Q[2][3]",
+      "Q[3][0]",
+      "Q[3][1]",
+      "Q[3][2]",
+      "Q[3][3]",
+      "pi[0]",
+      "pi[1]",
+      "pi[2]",
+      "pi[3]"
+    ],
+    "shape": [
+      4,
+      4
+    ],
+    "values_dec": [
+      "-9.051724137931034292784742e-1",
+      "1.724137931034482790798676e-1",
+      "5.387931034482758422155607e-1",
+      "1.939655172413793079830459e-1",
+      "2.586206896551723946925810e-1",
+      "-1.185344827586206900728674",
+      "2.370689655172413897166230e-1",
+      "6.896551724137931163194703e-1",
+      "6.465517241379309867314525e-1",
+      "1.896551724137931223012754e-1",
+      "-1.008620689655172388112595",
+      "1.724137931034482790798676e-1",
+      "2.327586206896551609658558e-1",
+      "5.517241379310345236824183e-1",
+      "1.724137931034482790798676e-1",
+      "-9.568965517241379637281416e-1",
+      "2.999999999999999888977698e-1",
+      "2.000000000000000111022302e-1",
+      "2.500000000000000000000000e-1",
+      "2.500000000000000000000000e-1"
+    ],
+    "values_hex": [
+      "bfecf72c234f72c2",
+      "3fc611a7b9611a7c",
+      "3fe13dcb08d3dcb0",
+      "3fc8d3dcb08d3dcb",
+      "3fd08d3dcb08d3dc",
+      "bff2f72c234f72c2",
+      "3fce58469ee5846a",
+      "3fe611a7b9611a7c",
+      "3fe4b08d3dcb08d3",
+      "3fc8469ee58469ef",
+      "bff0234f72c234f7",
+      "3fc611a7b9611a7c",
+      "3fcdcb08d3dcb08d",
+      "3fe1a7b9611a7b96",
+      "3fc611a7b9611a7c",
+      "bfee9ee58469ee59",
+      "3fd3333333333333",
+      "3fc999999999999a",
+      "3fd0000000000000",
+      "3fd0000000000000"
+    ],
+    "round_residual_ulp": [
+      -0.0357833,
+      -0.29786,
+      0.372901,
+      -0.0506094,
+      0.345571,
+      -0.225708,
+      0.30596,
+      -0.29786,
+      0.431963,
+      0.0240785,
+      -0.0567591,
+      -0.29786,
+      -0.171076,
+      0.437574,
+      -0.29786,
+      0.42966,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "bound": {
+      "kind": "derived",
+      "formula": "rate-matrix-construction"
+    },
+    "bound_inputs": {
+      "n": 4.0
+    },
+    "dps_hi": 120,
+    "dps_hi_disagreements": [],
+    "cross_checks": [
+      {
+        "method": "exchangeability round-trip Q_ij = (Q_ij/pi_j)*pi_j at dps=60 (detailed balance)",
+        "dps": 60,
+        "sig_digits": 25,
+        "disagreements": []
+      }
+    ],
+    "diagnostics": {},
+    "invariants": [
+      "rows-sum-0",
+      "offdiag-nonneg",
+      "detailed-balance"
+    ]
+  },
+  "derivation": {
+    "generator": "scripts/golden/reference/kernel_oracles.py",
+    "generator_sha256": "bc77f3033d97333d9d414adaee6d22949aa8de0c393196b17b69cf5115e01857",
+    "tool": "mpmath 1.3.0, python 3.8.10",
+    "bound_argument": "PER ENTRY, absolute: bound = (n+2)*eps*|truth| + n*eps*scale, where `scale` is the largest |Q_ij| in the matrix.  The off-diagonals come from one JSON read and (at most) one division by `rate = -sum_i pi_i Q_ii`, an n-term sum: (n+1) roundings relative, plus one for the division, so (n+2)*eps RELATIVE on each off-diagonal.  The diagonal is an n-term sum of those, whose ABSOLUTE error is n*eps*scale — which is why the bound carries an absolute term as well; a purely relative bound would be wrong for the 3134 exactly-zero ECM off-diagonals, whose true value is 0 and whose relative error is therefore undefined."
+  },
+  "known_defect": null,
+  "minted": {
+    "date": "2026-11-25",
+    "oracle": "high-precision",
+    "git_sha": "7dd69e00",
+    "motivated_by": "rust/src/io/mod.rs load_model_dense_json (#163 unit-rate rescale)",
+    "cross_checks": [
+      "exchangeability round-trip Q_ij = (Q_ij/pi_j)*pi_j at dps=60 (detailed balance) @dps=60 (agrees to 25 sig figs)",
+      "dps-stability: dps=120 agrees with dps=60 to 25 sig figs",
+      "structural: rows-sum-0 (asserted on the FROZEN value)",
+      "structural: offdiag-nonneg (asserted on the FROZEN value)",
+      "structural: detailed-balance (asserted on the FROZEN value)"
+    ],
+    "covers": [],
+    "note": "* W4-3: the 4-state GTR DNA generator -- the cheapest construction in the family, and the one the five `expm-gtr-dna4-*` cells exponentiate.  Before W4-3 the bisecting probe existed only for lg08/ecm61/cat189, so for the DNA cells a failure could not be localised to the generator or to the exponential, which is the one thing this probe is for.  Unlike the three model-file/profile generators, every input here is a LITERAL in this file (pi and the six exchangeabilities), so the cell pins `build_gtr_q`'s unit-rate rescale against arithmetic with no file dependency at all."
+  },
+  "engine_at_mint": {
+    "worst_fraction_of_bound": 0.18530351437699683,
+    "worst_index": 10,
+    "worst_label": "Q[2][2]",
+    "worst_abs_error": 2.220446049250313e-16,
+    "worst_allowed": 1.1982751955437033e-15,
+    "build": {
+      "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+      "target_triple": "x86_64-unknown-linux-gnu",
+      "target_features": "fxsr,sse,sse2",
+      "fma_enabled": false,
+      "rustflags": "",
+      "profile": {
+        "name": "release",
+        "opt_level": "3",
+        "lto": "true",
+        "codegen_units": "1",
+        "debug_assertions": false,
+        "panic": "unwind"
+      },
+      "cargo_features": [
+        "cli"
+      ],
+      "exec_mode": "Audit",
+      "float_deps": [
+        "libm@0.2.16",
+        "wide@0.7.33",
+        "nalgebra@0.33.3",
+        "serde_json@1.0.150[float_roundtrip,preserve_order]"
+      ]
+    }
+  }
+}

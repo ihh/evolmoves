@@ -186,6 +186,54 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### Rust-endgame Phase A, increment 7 — W4-1/-2/-3: the absolute oracle's one-sided edges (2026-11-25)
+Plan `doc/plans/rust-endgame.md` §3 W4 rows 1/2/3.  The mpmath tier is the ONLY instrument that can see
+a kernel defect TS and Rust SHARE — and after retirement it is the only independent oracle at all — but
+its coverage had **one-sided edges**: nothing below `t = 1e-9`, nothing above `t = 1`, and the probe that
+BISECTS the expm pipeline existed only for the three hardest generators and neither simple one.
+**24 cells → 30.**
+- **★ W4-1 (`expm-lg08-t1e-17`) LANDED ON A KNOWN, DELIBERATELY-UNFIXED DEFECT, from outside.**  #190
+  measured the pre-fix eigensolve **2.1e+05** relative wrong here, and the shipped identity-explicit
+  `expm1` form was written for exactly this regime — which had no cell.  ✔ MEASURED: the true `P` is
+  `I` to 60 digits, and the engine's worst entry is **exactly 2⁻⁵³ at `P[9][9]`** — state 9 being one
+  of the **three LG08 states the `+I` zero-generator finding names** as having a lossy `√π`
+  multiply-divide round-trip.  So an instrument sharing no code with either tier independently
+  reproduces that signature, at a branch length no cell reached.  ★ That round-trip is NAMED-NOT-FIXED
+  in this file (removing it would shift `exp(Q·t)` by up to 1 ULP for every model on BOTH tiers at
+  once) — this cell is now what makes that change VISIBLE the day someone takes it.  It passes at 0.050
+  of bound, so it is an observation, not a declared defect.
+- **★ W4-2 (`t = 10`, `t = 100`, plus GTR-DNA4 at 10) MEASURES THE `t`-INDEPENDENCE CLAIM AT THE END
+  WHERE IT WAS NEVER CHECKED.**  Every one of the 13 pre-existing expm/log-expm cells was `t ≤ 1`, yet
+  a chain under no branch-length prior reaches long branches — #196 was found because one sampled
+  **100281**.  ✔ MEASURED on LG08: the engine's ABSOLUTE error is essentially CONSTANT — 2.665e-15 at
+  t=1, 2.588e-15 at t=10, 2.668e-15 at t=100, **the same entry `P[12][12]` each time** — while the
+  derived bound grows LINEARLY in `t`, so the fraction falls 0.184 → 0.021 → 0.002.  That is the
+  stage-1 identity-explicit form's advertised property (*"the error becomes t-INDEPENDENT"*) confirmed
+  two decades of `t` away from where it was first measured.
+- **W4-3 gives the BISECTING probe its two simplest generators.**  `rate-matrix-zero` is the family's
+  only `rate-matrix` cell with an `Exact` bound — **420 entries, `allowed 0.000e0`, worst 0.000** — so
+  it is a true base case: if it fails, the defect is in the construction PLUMBING (the diagonal fill,
+  the unit-rate guard, the π pass-through), not in arithmetic.  `rate-matrix-gtr-dna4` (0.185 of bound)
+  is the generator the five `expm-gtr-dna4-*` cells exponentiate, so a DNA failure can now be localised
+  to the generator or the exponential — the one thing this probe is for.
+- **⛔ THE GENERATOR-SHA GUARD FIRED, and that is why this increment is 30 re-mints rather than 6.**
+  Adding cells means editing `kernel_oracles.py`, and its sha256 is recomputed in Rust at load — so the
+  moment the file changed, `golden verify` read **`GOLDEN UNTRUSTED=24`**.  Working as designed; the
+  cost (one ~75-min mpmath regeneration, dominated by the two A=61 ECM cells) is the price of the
+  guard and is worth stating so the next W4 batch budgets for it.
+- **✔ T-15, measured not argued: the re-mint moved NOTHING.**  Zero of the 24 existing cells' frozen
+  bits changed, and `engine_at_mint` is byte-identical cell by cell — only `derivation.generator_sha256`
+  and the mint date moved.  ⇒ the W1-7 guard correctly reports *"no frozen answer moved"* with 38
+  byte-identical cells, which is the first real exercise of the kernel-schema repair it had just had.
+- **★ AND IT CAUGHT A STALE FIGURE IN THIS FILE.**  The live separation is **worst green 0.467**
+  (`gamma-rates-k4-a0.1`), closest declared defect 425× ⇒ a gap of **9.1e2×**.  The 2026-11-21 entry
+  claiming *"worst green 0.250"* was WRONG WHEN WRITTEN — that cell's `at_mint` is 0.4666 in the copy
+  committed the same day — not merely aged.  Corrected in the T4.ABS landmark.
+- **GATES:** cargo **347** / 0 · `golden verify` exit 0 **`KNOWN DEFECT=3 OK=41`** · the kernel count
+  floor re-measured 20 → **30** (a floor that lags the family is one a deletion can slip under) ·
+  tier-1 367/367 · typecheck 0.  ⛔ No Rust engine source touched — the only non-test change is the
+  python generator, which runs offline.
+
 ### Rust-endgame Phase A, increment 6 — W1-7: the RE-BASELINE guardrail (2026-11-24)
 Plan `doc/plans/rust-endgame.md` §3 W1-7, the last W1 row — "old R-B's named-but-unimplemented
 control".  ⛔ Golden VERIFICATION is already gated transitively (CI's `cargo test --features cli` runs
@@ -1214,9 +1262,13 @@ implementation sharing NO code with the engine, to precision far beyond f64.
   shipped `PI_COND_FLOOR` Padé arm from OUTSIDE the suite that installed it; `rate-matrix`
   lg08/ecm61/cat189 0.040/0.014/0.047; `gamma-rates` k=4 α∈{0.1,0.5,1,2} 0.358/0.401/0.207/0.383, k=1
   EXACT. The at-mint gap was **worst green 0.401 vs closest declared 1.686× ⇒ 4.2×**, the α=0.05 cell
-  being the closest call. ★ **SUPERSEDED — a LIVE `golden verify` (2026-11-21) reads worst green 0.250,
-  closest declared 425× ⇒ a gap of 1.70e3×**, because #193/#194 took the two `tkf91-joint-log` cells to
-  0.003/0.005 and α=0.05 to 0.002. Re-emit from `golden verify`, never from these frozen `at_mint`
+  being the closest call. ★ **SUPERSEDED TWICE.  A live `golden verify` (2026-11-25, 30 cells) reads worst green **0.467**
+  (`gamma-rates-k4-a0.1`), closest declared 425× ⇒ a gap of **9.1e2×**.  ⚠ The figure recorded here on
+  2026-11-21 — *"worst green 0.250 … α=0.05 to 0.002"* — was WRONG when written, not merely aged:
+  `gamma-rates-k4-a0.1`'s `at_mint` is 0.4666 in the cell committed that day, and α=0.05's is 0.135,
+  neither of which matches.  ✔ Measured by comparing `engine_at_mint` at `HEAD` against a full re-mint:
+  byte-identical, so nothing drifted and the prose was simply mis-transcribed.  This is exactly why the
+  line below says to re-emit from `golden verify`. Re-emit from `golden verify`, never from these frozen `at_mint`
   numbers — `rust/tests/golden_kernel.rs`'s module doc carries the live table and the separation test
   now reads the green side live for exactly that reason.
 - **SIX DECLARED, SCOPED failures across FOUR tracked items — ★ now THREE across TWO** (#193/#194 closed

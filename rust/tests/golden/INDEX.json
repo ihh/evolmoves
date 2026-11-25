@@ -1184,6 +1184,155 @@
    },
    "trust": "single-oracle",
    "note": "import-B, the layer W1-4 deliberately left unfrozen.  \u26a0 `-q` is in the argv because this cell's question is the MANIFEST: the conversion WARNs are the SIBLING cell's question (`cli/import-sidecars` freezes and asserts them, including the `--electric-monk` advice), and the MINT DRIVER (scripts/golden/mint.ts) refuses to ignore unexpected native stderr, pointing the author at the layer list -- so the two cells divide the subcommand's answer rather than both carrying the same stream.  \u26a0 The Rust harness itself has no such rule outside a refusal cell; an adversarial review caught this sentence crediting it to the wrong tier.  SHIPPED by W1-5 in two halves, both MEASURED.  (1) THE GENERATOR: `--no-provenance` (both tiers, same spelling) skips the three stamped fields so each falls through to the builder's own default -- the `__build-manifest` shape, where provenance arrives from outside or not at all.  Two native runs are then byte-identical, and native == reference byte-for-byte.  *** NOT a `volatile_fields` redaction list, which plan 4.5 refuses BY NAME and which `native-cli-import-manifest.test.ts` currently uses (four regexes over the output of the thing under test); the generator simply does not fabricate provenance it was not given, and `manifest_builder.rs` needed no change at all.  (2) THE OUT-DIR, which no generator fix can reach: the manifest embeds the absolute sidecar paths 3 times on this fixture (`options.input`, `options.dates`, `inputs.inputAbsPath`) -- deliberately, since that is what lets `launch` replay from elsewhere -- so the layer declares W1-3 path normalisation, and this is the FIRST non-stream layer to do so.  See `PROCESS_TEXT_LAYERS` for the plan correction that allows it and the three measured counts behind it."
+  },
+  {
+   "id": "kernel/expm-lg08-t1e-17",
+   "family": "kernel",
+   "file": "cells/kernel/expm-lg08-t1e-17.json",
+   "probe": {
+    "probe": "reversible-expm",
+    "params": {
+     "generator": {
+      "kind": "model-file",
+      "file": "inputs/9293e049bc16b475/lg.json"
+     },
+     "t": 1e-17
+    }
+   },
+   "trust": "high-precision",
+   "note": "* W4-1: the branch length that MOTIVATED the shipped fix, finally frozen.  #190 measured the pre-#190 eigensolve 2.1e+05 RELATIVE wrong at t = 1e-17 on LG08 (and 2.1e+01 at 1e-13), because the old form obtained an O(t) off-diagonal by cancelling the O(1) `U U^T = I` part; the identity-explicit `I + U diag(expm1(lam t)) U^T` makes the error t-INDEPENDENT, floored by the generator's own dynamic range (~1.3e-12 for LG08).  Every expm cell before this one sat at t >= 1e-9, i.e. ABOVE the regime the fix exists for -- the family's edges were ONE-SIDED, which is task #197's point stated precisely.  At this t the true P is I to within ~1e-17 off-diagonal, so the cell is also the strongest available statement that the near-identity limit is approached from the right side rather than reconstructed by cancellation."
+  },
+  {
+   "id": "kernel/expm-lg08-t10",
+   "family": "kernel",
+   "file": "cells/kernel/expm-lg08-t10.json",
+   "probe": {
+    "probe": "reversible-expm",
+    "params": {
+     "generator": {
+      "kind": "model-file",
+      "file": "inputs/9293e049bc16b475/lg.json"
+     },
+     "t": 10.0
+    }
+   },
+   "trust": "high-precision",
+   "note": "* W4-2: a LONG branch.  Ten unit branch lengths: the rows have essentially converged to pi, so the cell pins the EQUILIBRIUM limit -- a regime where the eigensolve's `exp(lam t)` underflows for every non-zero eigenvalue and the answer is carried entirely by the zero-eigenvalue term.  Before W4-2 every expm/log-expm cell in this family sat at t <= 1 (t in {1e-9, 1e-5, 0.3, 1.0, 0.37}), so long branches were wholly unprobed -- and a sampler under no branch-length prior reaches them: #196 was found because a chain sampled a branch length of 100281."
+  },
+  {
+   "id": "kernel/expm-lg08-t100",
+   "family": "kernel",
+   "file": "cells/kernel/expm-lg08-t100.json",
+   "probe": {
+    "probe": "reversible-expm",
+    "params": {
+     "generator": {
+      "kind": "model-file",
+      "file": "inputs/9293e049bc16b475/lg.json"
+     },
+     "t": 100.0
+    }
+   },
+   "trust": "high-precision",
+   "note": "* W4-2: a LONG branch.  A hundred: `exp(lam t)` is DENORMAL or zero for every non-zero eigenvalue of a unit-rate generator, so this is the arithmetic edge where an implementation that reconstructs P by summing eigen-terms can only return pi, and any residual off-pi structure is round-off being read as signal.  Before W4-2 every expm/log-expm cell in this family sat at t <= 1 (t in {1e-9, 1e-5, 0.3, 1.0, 0.37}), so long branches were wholly unprobed -- and a sampler under no branch-length prior reaches them: #196 was found because a chain sampled a branch length of 100281."
+  },
+  {
+   "id": "kernel/expm-gtr-dna4-t10",
+   "family": "kernel",
+   "file": "cells/kernel/expm-gtr-dna4-t10.json",
+   "probe": {
+    "probe": "reversible-expm",
+    "params": {
+     "generator": {
+      "kind": "gtr",
+      "pi": [
+       0.3,
+       0.2,
+       0.25,
+       0.25
+      ],
+      "exch": [
+       1.0,
+       2.5,
+       0.9,
+       1.1,
+       3.2,
+       0.8
+      ],
+      "normalize": true
+     },
+     "t": 10.0
+    }
+   },
+   "trust": "high-precision",
+   "note": "* W4-2 at A=4: the same long-branch question on the DNA generator, where the four eigenvalues are far enough apart that the converged rows are a clean test of whether the zero-eigenvalue term alone carries the answer."
+  },
+  {
+   "id": "kernel/rate-matrix-gtr-dna4",
+   "family": "kernel",
+   "file": "cells/kernel/rate-matrix-gtr-dna4.json",
+   "probe": {
+    "probe": "rate-matrix",
+    "params": {
+     "generator": {
+      "kind": "gtr",
+      "pi": [
+       0.3,
+       0.2,
+       0.25,
+       0.25
+      ],
+      "exch": [
+       1.0,
+       2.5,
+       0.9,
+       1.1,
+       3.2,
+       0.8
+      ],
+      "normalize": true
+     }
+    }
+   },
+   "trust": "high-precision",
+   "note": "* W4-3: the 4-state GTR DNA generator -- the cheapest construction in the family, and the one the five `expm-gtr-dna4-*` cells exponentiate.  Before W4-3 the bisecting probe existed only for lg08/ecm61/cat189, so for the DNA cells a failure could not be localised to the generator or to the exponential, which is the one thing this probe is for.  Unlike the three model-file/profile generators, every input here is a LITERAL in this file (pi and the six exchangeabilities), so the cell pins `build_gtr_q`'s unit-rate rescale against arithmetic with no file dependency at all."
+  },
+  {
+   "id": "kernel/rate-matrix-zero",
+   "family": "kernel",
+   "file": "cells/kernel/rate-matrix-zero.json",
+   "probe": {
+    "probe": "rate-matrix",
+    "params": {
+     "generator": {
+      "kind": "zero",
+      "pi": [
+       0.079066,
+       0.055941,
+       0.041977,
+       0.053052,
+       0.012937,
+       0.040767,
+       0.071586,
+       0.057337,
+       0.022355,
+       0.062157,
+       0.099081,
+       0.0646,
+       0.022951,
+       0.042302,
+       0.04404,
+       0.061197,
+       0.053287,
+       0.012066,
+       0.034155,
+       0.069147
+      ]
+     }
+    }
+   },
+   "trust": "high-precision",
+   "note": "* W4-3: the exactly-known generator.  The unit-rate rescale must NOT divide by the total flux here (it is zero), so this cell also pins that the construction's degenerate branch returns zeros rather than NaN -- the same class as the +I zero-generator finding, where an all-zero Q reached a general-purpose routine and came back subtly wrong.  Its invariants hold TRIVIALLY and are declared anyway: a trivially-true invariant on an exact cell is what catches a generator that stopped being zero."
   }
   ]
 }

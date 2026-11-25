@@ -668,8 +668,9 @@ the domain-edge cells (task **#197**) and the probe WIDENING (W4-7) are re-ranke
 Phase C as capacity allows" to **required before Phase E**, because every cell W3 freezes without an
 absolute cross-check is a value whose correctness rests on an implementation that no longer has a peer.
 
-**Coverage today:** 24 cells over 5 probes — `reversible-expm` 12, `reversible-log-expm` 1, `rate-matrix` 3,
-`gamma-rates` 6, `tkf91-joint-log` 2.
+**Coverage today (after W4-1/-2/-3, 2026-11-25):** **30 cells** over 5 probes — `reversible-expm` **16**,
+`reversible-log-expm` 1, `rate-matrix` **5**, `gamma-rates` 6, `tkf91-joint-log` 2.  ⚠ The `t` edges are no
+longer one-sided: `t ∈ {1e-17, 1e-9, 1e-5, 0.3, 0.37, 1, 10, 100}`.
 
 ⚠ **CORRECTION to task #197's framing.** It says "every current cell sits at an ordinary parameter value".
 In fact `t=1e-9`, `π_min=3.3e-61` and `α=0.05` are genuine edges. The accurate statement is that **the edges
@@ -677,9 +678,9 @@ are ONE-SIDED**.
 
 | # | Increment | Size | Gap it closes | Done when |
 |---|---|---|---|---|
-| W4-1 | ★ **an expm cell at `t ≈ 1e-17` on LG08** | XS | nothing below `t=1e-9` exists, although #190 MEASURED the pre-fix eigensolve **2.1e+05** relative error at `t=1e-17` on LG08 | the regime that motivated the shipped identity-explicit `expm1` fix finally has a cell |
-| W4-2 | **expm cells at `t > 1`** | XS | every one of the 13 expm/log-expm cells is `t ≤ 1` (`t ∈ {1e-9, 1e-5, 0.3, 1.0, 0.37}`) — long branches are wholly unprobed | — |
-| W4-3 | **`rate-matrix` `gtr` + `zero` generators** | XS | the probe that BISECTS the expm pipeline exists only for lg08/ecm61/cat189 — it is missing its two simplest, exactly-known generators. A `zero` cell is `Exact` with no tolerance at all | cheapest gap in the programme |
+| W4-1 ✔ **DONE** | ★ **an expm cell at `t ≈ 1e-17` on LG08** | XS | nothing below `t=1e-9` exists, although #190 MEASURED the pre-fix eigensolve **2.1e+05** relative error at `t=1e-17` on LG08 | the regime that motivated the shipped identity-explicit `expm1` fix finally has a cell  ✔ **DONE 2026-11-25.**  ★ It landed on a KNOWN, deliberately-unfixed defect, from outside: the true `P` is `I` to 60 digits and the engine's worst entry is **exactly 2⁻⁵³ at `P[9][9]`** — one of the three LG08 states the `+I` zero-generator finding names as having a lossy `√π` round-trip.  An instrument sharing no code with either tier reproduces that signature at a branch length no cell reached.  Passes at 0.050 of bound (an observation, not a declared defect), and is now what makes the named-not-fixed round-trip repair VISIBLE when someone takes it. |
+| W4-2 ✔ **DONE** | **expm cells at `t > 1`** | XS | every one of the 13 expm/log-expm cells is `t ≤ 1` (`t ∈ {1e-9, 1e-5, 0.3, 1.0, 0.37}`) — long branches are wholly unprobed | —  ✔ **DONE 2026-11-25** (`expm-lg08-t10`, `expm-lg08-t100`, `expm-gtr-dna4-t10`).  ★ MEASURED, and it confirms the stage-1 claim at the end where it was never checked: the engine's ABSOLUTE error is essentially CONSTANT — 2.665e-15 / 2.588e-15 / 2.668e-15 at t = 1 / 10 / 100, **the same entry `P[12][12]` each time** — while the derived bound grows LINEARLY in `t`, so the fraction falls 0.184 → 0.021 → 0.002.  That is the identity-explicit form's *"error becomes t-INDEPENDENT"* property, two decades of `t` from where it was first measured. |
+| W4-3 ✔ **DONE** | **`rate-matrix` `gtr` + `zero` generators** | XS | the probe that BISECTS the expm pipeline exists only for lg08/ecm61/cat189 — it is missing its two simplest, exactly-known generators. A `zero` cell is `Exact` with no tolerance at all | cheapest gap in the programme  ✔ **DONE 2026-11-25.**  `rate-matrix-zero` is the family's only `rate-matrix` cell with an `Exact` bound — **420 entries, `allowed 0.000e0`, worst 0.000** — a true base case: if it fails the defect is in the construction PLUMBING, not arithmetic.  `rate-matrix-gtr-dna4` (0.185 of bound) is the generator the five `expm-gtr-dna4-*` cells exponentiate, so a DNA failure is now localisable to the generator or the exponential. |
 | W4-4 | **`gamma-rates` at k ∈ {2,3,8,16} and α > 2** | XS | only k ∈ {1,4} and α ≤ 2; α is sampled by a log-RW `alphaSlide` ⇒ unbounded above | ★ **a REGRESSION-GUARD cell for a SHIPPED fix** (#194's relative stop condition, `numerics/gamma.rs:90`), not a live defect — which is a STRONGER reason for the cell than "close a defect", because the fix currently has one cargo test (`:179`) and no absolute cell at a NEW α |
 | W4-5 | **`tkf91-joint-log` at more rate pairs, incl. the `λt > 709` edge** | S | frozen at ONE pair (λ=0.01, μ=0.011) × t ∈ {0.35, 1.0}; **#196** found `log γ = +∞` at `λt > 709` in BOTH tiers | ★ same: **#193/#196 are SHIPPED** (`kernels/tkf92.rs:112`, `:209-214`, pinned at `:471`), so this cell ADDS absolute coverage at the overflow edge the rewrite introduced-and-fixed. ⛔ Do not re-read it as re-opening the defect |
 | W4-6 | ⛔ **DECLINED (D-J, owner 2026-11-22): "not worth 330kb."** The A=61 ECM second-`t` cell is NOT added | — | — | ⚠ **Keep the measured note so the decline is not read as "ECM is covered": the ONE existing ecm61 cell (`t = 0.3`) is the DECLARED-RED one** — #191, `|Δ| = 1.198e-11` at `P[15][36]`, **425.246× over bound**. So A=61 expm has exactly one absolute cell and that cell is a declared defect. The `t = 1.0` point remains reachable ad hoc via `--only ecm61` without freezing 3721 entries × three representations (~330 KB); and the row that DOES grow A=61 coverage cheaply is `rate-matrix` ecm61, which is already frozen and GREEN at 0.014 of bound |
@@ -1962,7 +1963,7 @@ FORWARD into Phase B** if W2-1's five JSON-string channels prove awkward (W2-1's
 at the `exit-code` layer (tested at 0 AND 101), a deleted needle FAILS at `non-vacuity` naming the
 needle, a message copy-edit does NOT fail but IS reported as `recorded-differs`, and `golden verify`'s
 33-cell output is byte-identical but for the count line. ⇒ **W10-3 is SHIPPED TOO** (increment 2, same day — see its row in §3 W10).  The remaining
-Phase-A table is: ~~**W1-3, W1-4, W1-5, W1-7**~~ ✔ **ALL DONE** · **W4-1/-2/-3** · **W6.A-3/-5/-6** ·
+Phase-A table is: ~~**W1-3, W1-4, W1-5, W1-7**~~ ✔ **ALL DONE** · ~~**W4-1/-2/-3**~~ ✔ **DONE** · **W6.A-3/-5/-6** ·
 **W10-5's first draft** · **W5-6** · **W12-0** · **W6.D-3** · and the **W6.A-2 byte-31 bisection**
 (⚠ the plan's one UNSIZED funded increment — the bisection IS its sizing step, and it must land before
 W3.A-2 freezes a PARITY cell).

@@ -770,6 +770,50 @@ def cells() -> list[dict]:
             "the regression floor.",
             ["mcmc/gamma4"], "doc/findings/symmetrised-peel-refuted-pade-is-the-answer-2026-11-19.md",
         )
+    # ── W4-1: the SMALL-t edge, below everything that existed.  #190 MEASURED the pre-fix eigensolve
+    #    at 2.1e+05 RELATIVE error here on LG08 — five orders — and the shipped identity-explicit
+    #    `expm1` form was written for exactly this regime, yet the family's smallest `t` was 1e-9.
+    expm_cell(
+        "expm-lg08-t1e-17", {"kind": "model-file", "file": LG}, 1e-17,
+        "* W4-1: the branch length that MOTIVATED the shipped fix, finally frozen.  #190 measured the "
+        "pre-#190 eigensolve 2.1e+05 RELATIVE wrong at t = 1e-17 on LG08 (and 2.1e+01 at 1e-13), "
+        "because the old form obtained an O(t) off-diagonal by cancelling the O(1) `U U^T = I` part; "
+        "the identity-explicit `I + U diag(expm1(lam t)) U^T` makes the error t-INDEPENDENT, floored "
+        "by the generator's own dynamic range (~1.3e-12 for LG08).  Every expm cell before this one "
+        "sat at t >= 1e-9, i.e. ABOVE the regime the fix exists for -- the family's edges were "
+        "ONE-SIDED, which is task #197's point stated precisely.  At this t the true P is I to within "
+        "~1e-17 off-diagonal, so the cell is also the strongest available statement that the "
+        "near-identity limit is approached from the right side rather than reconstructed by "
+        "cancellation.",
+        ["mcmc/gamma4"], "W4-1; #190 / doc/findings/symmetrised-peel-refuted-pade-is-the-answer-2026-11-19.md",
+    )
+    # ── W4-2: the LARGE-t edge.  Every one of the 13 pre-existing expm/log-expm cells is t <= 1.
+    for t, extra in [
+        (10.0,
+         "Ten unit branch lengths: the rows have essentially converged to pi, so the cell pins the "
+         "EQUILIBRIUM limit -- a regime where the eigensolve's `exp(lam t)` underflows for every "
+         "non-zero eigenvalue and the answer is carried entirely by the zero-eigenvalue term."),
+        (100.0,
+         "A hundred: `exp(lam t)` is DENORMAL or zero for every non-zero eigenvalue of a unit-rate "
+         "generator, so this is the arithmetic edge where an implementation that reconstructs P by "
+         "summing eigen-terms can only return pi, and any residual off-pi structure is round-off "
+         "being read as signal."),
+    ]:
+        expm_cell(
+            f"expm-lg08-t{t:g}", {"kind": "model-file", "file": LG}, t,
+            "* W4-2: a LONG branch.  " + extra + "  Before W4-2 every expm/log-expm cell in this "
+            "family sat at t <= 1 (t in {1e-9, 1e-5, 0.3, 1.0, 0.37}), so long branches were wholly "
+            "unprobed -- and a sampler under no branch-length prior reaches them: #196 was found "
+            "because a chain sampled a branch length of 100281.",
+            [], "W4-2; the one-sided-edge correction to task #197",
+        )
+    expm_cell(
+        "expm-gtr-dna4-t10", {"kind": "gtr", "pi": DNA_PI, "exch": DNA_EXCH, "normalize": True}, 10.0,
+        "* W4-2 at A=4: the same long-branch question on the DNA generator, where the four "
+        "eigenvalues are far enough apart that the converged rows are a clean test of whether the "
+        "zero-eigenvalue term alone carries the answer.",
+        ["mcmc/gtr", "mcmc/base-dna"], "W4-2; the one-sided-edge correction to task #197",
+    )
     expm_cell(
         "expm-cat189-degenerate-t0.3", {"kind": "cat-poisson", "pi": CAT189}, 0.3,
         "★ #189, as a CELL.  A sampled CAT-Poisson profile with one component at 3.3e-61: the "
@@ -892,6 +936,33 @@ def cells() -> list[dict]:
             "labels": ["logP[9][9]", "logP[10][10]", "logP[16][16]"],
         },
     })
+    # ── W4-3 (second half): the ZERO generator, where the answer is known EXACTLY and the bound
+    #    carries NO NUMBER AT ALL.  Its expm sibling (`expm-zero-generator-is-exactly-identity`) has
+    #    existed since T4.ABS; the generator it exponentiates did not, so a failure there could not be
+    #    localised either.
+    out.append({
+        "id": "kernel/rate-matrix-zero",
+        "probe": "rate-matrix",
+        "params": {"generator": {"kind": "zero", "pi": LGPI}},
+        "bound": {"kind": "exact", "why":
+            "A zero generator is exactly zero in every entry, and pi is frozen verbatim from the LG08 "
+            "model file -- both are REPRESENTABLE, so there is nothing to round and no tolerance to "
+            "derive.  This is the only rate-matrix cell whose bound carries no number, which is what "
+            "makes it the base case of the bisection: if it fails, the defect is in the construction "
+            "PLUMBING (the diagonal fill, the unit-rate guard, the pi pass-through), not in arithmetic."},
+        "invariants": ["rows-sum-0", "offdiag-nonneg", "detailed-balance"],
+        "note":
+            "* W4-3: the exactly-known generator.  The unit-rate rescale must NOT divide by the total "
+            "flux here (it is zero), so this cell also pins that the construction's degenerate branch "
+            "returns zeros rather than NaN -- the same class as the +I zero-generator finding, where an "
+            "all-zero Q reached a general-purpose routine and came back subtly wrong.  Its invariants "
+            "hold TRIVIALLY and are declared anyway: a trivially-true invariant on an exact cell is what "
+            "catches a generator that stopped being zero.",
+        "covers": [],
+        "motivated_by":
+            "W4-3; doc/findings/invariable-class-zero-generator-expm-2026-10-31.md",
+        "known_defect": None,
+    })
     out.append({
         "id": "kernel/gamma-rates-k1-is-exactly-one",
         "probe": "gamma-rates",
@@ -987,6 +1058,16 @@ def cells() -> list[dict]:
          "needing two or more nucleotide substitutions).  Those zeros are compared like every other "
          "entry: an absolute metric handles an exact zero correctly, which is the reason this family "
          "never uses a relative-to-the-row-maximum one."),
+        # ── W4-3: the probe that BISECTS the expm pipeline was missing its two SIMPLEST generators,
+        #    which is the wrong way round — a bisection is only useful if its cheap end is covered.
+        ("rate-matrix-gtr-dna4", {"kind": "gtr", "pi": DNA_PI, "exch": DNA_EXCH, "normalize": True},
+         "* W4-3: the 4-state GTR DNA generator -- the cheapest construction in the family, and the one "
+         "the five `expm-gtr-dna4-*` cells exponentiate.  Before W4-3 the bisecting probe existed only "
+         "for lg08/ecm61/cat189, so for the DNA cells a failure could not be localised to the generator "
+         "or to the exponential, which is the one thing this probe is for.  Unlike the three "
+         "model-file/profile generators, every input here is a LITERAL in this file (pi and the six "
+         "exchangeabilities), so the cell pins `build_gtr_q`'s unit-rate rescale against arithmetic with "
+         "no file dependency at all."),
         ("rate-matrix-cat189", {"kind": "cat-poisson", "pi": CAT189},
          "The #189 profile's CAT-Poisson generator.  The generator is FINE — rows sum to zero, detailed "
          "balance holds, entries are ordinary — which is what localises #189 to the de-symmetrisation "

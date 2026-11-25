@@ -134,8 +134,12 @@ fn kernel_golden_cells_match_their_high_precision_oracles() {
     let (idx, root) = load();
     let specs = kernel_specs(&idx);
     assert!(
-        specs.len() >= 20,
-        "the kernel family must declare the first tranche's cells, found {}",
+        specs.len() >= 30,
+        "the kernel family must declare the first tranche's 24 cells PLUS W4-1/-2/-3's six (the \
+         t = 1e-17 small-t edge, three long-branch cells at t = 10/100, and the `gtr` + `zero` \
+         rate-matrix generators that give the BISECTING probe its two simplest cases), found {}.  \
+         ⚠ Re-measured with every W4 batch rather than left at the first tranche's figure: a floor \
+         that lags the family is a floor a deletion can slip under",
         specs.len()
     );
     let mut bad: Vec<String> = Vec::new();

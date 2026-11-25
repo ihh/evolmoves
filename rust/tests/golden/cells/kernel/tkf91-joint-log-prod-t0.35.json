@@ -158,15 +158,15 @@
   },
   "derivation": {
     "generator": "scripts/golden/reference/kernel_oracles.py",
-    "generator_sha256": "66962890fe4f8e1227d831a9578500225a005474aa038603709e1465fb701e0f",
+    "generator_sha256": "bc77f3033d97333d9d414adaee6d22949aa8de0c393196b17b69cf5115e01857",
     "tool": "mpmath 1.3.0, python 3.8.10",
     "bound_argument": "ABSOLUTE on each log-probability, because the consumer ADDS it: bound = c1*eps*log_mag_max + c2*eps, c1 = 36, c2 = 16.  ⚠ RE-DERIVED 2026-11-21.  The predecessor (`c*eps*(1 + kappa_gamma)`, kappa_gamma = (1-gamma)/gamma = 2/(lambda*t), MEASURED at 572.9 and 201.5 on these two cells -- the retired prose's `~1e4` was wrong by 50x in its own terms) was the condition number of `gamma = 1 - mu*beta/(lambda*(1-alpha))` with respect to a relative perturbation of its subtrahend.  #193 DELETED that subtraction: both f64 tiers now compute `log gamma = log alpha + log S - log D - log(1-alpha)` with `S = d*phi(lambda t) + lambda*phi(-d t)`, `phi(x) = e^x - 1 - x`, a sum of two NON-NEGATIVE terms, so there is no cancellation left to condition and the old bound described a program that no longer exists.  THE NEW DERIVATION IS A FLOP COUNT, not a condition number, because the reformulated assembly is O(eps) uniformly.  Every entry of the matrix is a recursive sum of at most m = 6 primitive logs (the deepest is the D row: `log gamma` or `log(1-gamma)` is itself a 4-term sum, and the entry adds `log kappa` and one of `log alpha` / `log(1-alpha)` on top).  For a recursive sum of m terms, |computed - exact| <= sum|e_i| + (m-1)*eps*sum|x_i|.  (a) Each log's OWN rounding is at most one ulp of its RESULT, <= eps*|x_i|, giving m*eps*sum... bounded by m*eps*log_mag_max.  (b) Each log's ARGUMENT carries the relative error of a handful of flops (an `expm1`; `D = d + lambda*e1`; the two `phi` evaluations inside S; `kappa = lambda/mu`), and a relative error in the argument enters the log ABSOLUTELY: <= 16*eps in total across the six, which is c2.  (c) The summation adds (m-1)*eps*sum|x_i| <= 5*eps*m*log_mag_max = 30*eps*log_mag_max.  Hence c1 = m + (m-1)*m = 6 + 30 = 36.  log_mag_max is an ORACLE output: the largest |natural log| the assembly touches, over the full intermediate list and not over the frozen answers -- MEASURED, `|log S| = 18.8` at t = 0.35 where no ENTRY exceeds 6.4, so a max over the answers would understate the dominant term by 3x.  ⚠ `sum|x_i| <= m*log_mag_max` is measurably pessimistic (the real ratio is ~1.7 on these cells, not 6), so this bound is ~3.5x looser than a per-entry accounting would give; it is kept because one scalar per cell is checkable and a per-entry term list would couple the fixture to the engine's assembly order.  The slack is reported, not hidden: every verify prints `worst <frac> of bound`."
   },
   "known_defect": null,
   "minted": {
-    "date": "2026-11-21",
+    "date": "2026-11-25",
     "oracle": "high-precision",
-    "git_sha": "a648c0a7",
+    "git_sha": "7dd69e00",
     "motivated_by": "surfaced by the T4.ABS oracle survey (scope A, section 5.1); FIXED by #193",
     "cross_checks": [
       "expm1 reformulation of the cancelling pieces at dps=60 @dps=60 (agrees to 25 sig figs)",

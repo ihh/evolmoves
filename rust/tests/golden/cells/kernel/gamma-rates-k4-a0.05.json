@@ -70,15 +70,15 @@
   },
   "derivation": {
     "generator": "scripts/golden/reference/kernel_oracles.py",
-    "generator_sha256": "66962890fe4f8e1227d831a9578500225a005474aa038603709e1465fb701e0f",
+    "generator_sha256": "bc77f3033d97333d9d414adaee6d22949aa8de0c393196b17b69cf5115e01857",
     "tool": "mpmath 1.3.0, python 3.8.10",
     "bound_argument": "PER ENTRY, absolute, but assembled from three RELATIVE terms because every error source here is relative: bound = (tol + delta_p/alpha + (k+3)*eps)*|r_k|.  ⚠ RE-DERIVED 2026-11-21 for the RELATIVE stop condition #194 shipped; the predecessor derivation (`tol*(1 + alpha*|r_k|)/alpha + (k+2)*eps*|r_k|`) was a statement about the ABSOLUTE bracket `|hi - lo| < 1e-14*(1 + |mid|)` the engine no longer uses, i.e. a bound on a program that no longer exists.  Neither coefficient is chosen; both are tolerances the shipped code DECLARES.  TERM 1, tol = 1e-14: `inv_reg_lower_inc_gamma` stops at `|hi - lo| < 1e-14*lo` and returns the bracket MIDPOINT, so the returned `x` differs from the root of the COMPUTED P by at most `(hi-lo)/2 < (tol/2)*lo <= (tol/2)*x` -- a RELATIVE error, with alpha cancelling out entirely; the derivation keeps the full tol rather than tol/2, the same conservative convention the predecessor used.  (The 80-iteration cap is no longer binding either: the geometric bracket starts at `hi = 2*lo`, so arithmetic bisection is already relative and ~47 iterations reach 1e-14 at ANY alpha.)  TERM 2, delta_p/alpha with delta_p = 1e-15: the bisection brackets the root of the COMPUTED P, and `reg_lower_inc_gamma` declares its own convergence test at 1e-15 (`term < sum*1e-15` for the series, `|delta - 1| < 1e-15` for the Lentz continued fraction).  A relative error delta in P displaces the root by `delta / s`, `s = d(log P)/d(log x)`, and for the small quantiles `P(a,x) ~ x^a/Gamma(a+1)` gives `s -> a` -- so the amplification is `1/alpha` and it is INHERENT to the inverse problem, not an artefact of the bracket (the engine's own `inv_reg_lower_inc_gamma` doc states exactly this).  ★ MEASURED, so the simplification is not taken on faith: the true sensitivity is `s_k < alpha` at every quantile, as low as `0.40*alpha` at alpha = 2, so using the limiting `1/alpha` UNDERSTATES term 2 by up to 5x; but term 1 dominates there, so the WHOLE bound is understated by at most 1.20x over the five cells (1.03x at alpha = 0.05, 1.09x at 0.1, 1.20x at 0.5, 1.19x at 1, 1.16x at 2), against a measured margin of at least 2.2x -- and delta_p = 1e-15 is itself ~20-45x the few ULP the series actually achieves, a conservatism in the SAME direction and larger.  TERM 3, (k+3)*eps: the division `r = x/alpha` plus the mean renormalisation (a k-term sum and two divisions).  ⚠ The bound is therefore still a statement of what the shipped quantile routine PROMISES, not of what a perfect one could deliver -- that framing is unchanged by #194; what changed is that the promise is now uniformly relative instead of degenerating at small alpha."
   },
   "known_defect": null,
   "minted": {
-    "date": "2026-11-21",
+    "date": "2026-11-25",
     "oracle": "high-precision",
-    "git_sha": "a648c0a7",
+    "git_sha": "7dd69e00",
     "motivated_by": "surfaced by the T4.ABS oracle survey (scope A, section 5.2); FIXED by #194",
     "cross_checks": [
       "mpmath.findroot on P(alpha,x) - p (a different root finder from bisection) @dps=60 (agrees to 25 sig figs)",

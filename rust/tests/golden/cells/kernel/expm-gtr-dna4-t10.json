@@ -1,0 +1,198 @@
+{
+  "schema": 2,
+  "id": "kernel/expm-gtr-dna4-t10",
+  "question": {
+    "probe": "reversible-expm",
+    "params": {
+      "generator": {
+        "kind": "gtr",
+        "pi": [
+          0.3,
+          0.2,
+          0.25,
+          0.25
+        ],
+        "exch": [
+          1.0,
+          2.5,
+          0.9,
+          1.1,
+          3.2,
+          0.8
+        ],
+        "normalize": true
+      },
+      "t": 10.0
+    },
+    "oracle_method": "mpmath.expm(method='taylor') scaling-and-squaring",
+    "dps": 60,
+    "bound": {
+      "kind": "derived",
+      "formula": "expm-backward-stable"
+    },
+    "question_digest": "373afefdf211a2adafea39779ff125c811657422a3f67fbb438bc59392026134"
+  },
+  "oracle": {
+    "method": "mpmath.expm(method='taylor') scaling-and-squaring",
+    "dps": 60,
+    "labels": [
+      "P[0][0]",
+      "P[0][1]",
+      "P[0][2]",
+      "P[0][3]",
+      "P[1][0]",
+      "P[1][1]",
+      "P[1][2]",
+      "P[1][3]",
+      "P[2][0]",
+      "P[2][1]",
+      "P[2][2]",
+      "P[2][3]",
+      "P[3][0]",
+      "P[3][1]",
+      "P[3][2]",
+      "P[3][3]"
+    ],
+    "shape": [
+      4,
+      4
+    ],
+    "values_dec": [
+      "3.000762183699581285274481e-1",
+      "1.999438587212024894434023e-1",
+      "2.500645529561330454988556e-1",
+      "2.499153699527063365302940e-1",
+      "2.999157880818037064173190e-1",
+      "2.000621046246077659920869e-1",
+      "2.499285242872333184650187e-1",
+      "2.500935830063552091255755e-1",
+      "3.000774635473596434935297e-1",
+      "1.999428194297866658710710e-1",
+      "2.500659601944276914297500e-1",
+      "2.499137568284259992056493e-1",
+      "2.998984439432475927378809e-1",
+      "2.000748664050841784068465e-1",
+      "2.499137568284259992056493e-1",
+      "2.501129328232422296496233e-1"
+    ],
+    "values_hex": [
+      "3fd33472e20d346c",
+      "3fc997c2a71f2e95",
+      "3fd0010ec135780a",
+      "3fcffd3a125b787f",
+      "3fd331d1fd5762ef",
+      "3fc99ba292440c26",
+      "3fcffda86b135acf",
+      "3fd0018883fce996",
+      "3fd334781b0cf672",
+      "3fc997b9ef42af0d",
+      "3fd00114a8382f97",
+      "3fcffd2c8a3304e1",
+      "3fd331893e36e1e6",
+      "3fc99c0d9ffb0f57",
+      "3fcffd2c8a3304e1",
+      "3fd001d9acb213fe"
+    ],
+    "round_residual_ulp": [
+      0.0569721,
+      0.0266364,
+      -0.209268,
+      0.277955,
+      0.270118,
+      -0.244334,
+      0.459483,
+      0.122308,
+      -0.051173,
+      -0.232528,
+      0.346359,
+      -0.357843,
+      -0.233159,
+      -0.00415765,
+      -0.357843,
+      0.41416
+    ],
+    "bound": {
+      "kind": "derived",
+      "formula": "expm-backward-stable"
+    },
+    "bound_inputs": {
+      "n": 4.0,
+      "s_norm": 1.703810801288983,
+      "t": 10.0
+    },
+    "dps_hi": 120,
+    "dps_hi_disagreements": [],
+    "cross_checks": [
+      {
+        "method": "mpmath.expm(method='pade') -- scaling-and-squaring with a RATIONAL approximant and a LINEAR SOLVE, versus the primary route's truncated POLYNOMIAL with no division at all; a different approximant, a different scaling choice and a different set of operations, answering exactly the same question",
+        "dps": 60,
+        "sig_digits": 25,
+        "disagreements": []
+      }
+    ],
+    "diagnostics": {
+      "sym_asym": 1.5557538194652854e-61,
+      "sym_eigen_worst_abs_dev": 3.111507638930571e-61
+    },
+    "invariants": [
+      "stochastic",
+      "rows-sum-1"
+    ]
+  },
+  "derivation": {
+    "generator": "scripts/golden/reference/kernel_oracles.py",
+    "generator_sha256": "bc77f3033d97333d9d414adaee6d22949aa8de0c393196b17b69cf5115e01857",
+    "tool": "mpmath 1.3.0, python 3.8.10",
+    "bound_argument": "ABSOLUTE entrywise, over EVERY entry, with no threshold and no subsetting.  The metric is absolute because a peel consumes `sum_j P_ij L_j`, so an entry contributes in proportion to its MAGNITUDE; a relative metric with a relative-to-maximum threshold is what let an entry at 1.2e-05 be scored as `big` while contributing nothing, and that mis-metric was load-bearing for a false severity claim.  TWO terms, and exactly the two the Rust `bound_allowed` evaluates: bound = n*eps*(1 + ||S||_2*t) + (n+2)*eps*||Q||_inf*t.  Term 1: backward stability of the symmetric eigensolve gives ||dS||_2 <= p(n)*eps*||S||_2, so ||exp((S+dS)t) - exp(St)|| <= ||exp(St)||*(e^{||dS||t} - 1) ~ p(n)*eps*||S||_2*t, and the two orthogonal matmuls add n*eps*||U||^2 = n*eps; ||exp(St)||_2 = 1; p(n) = n.  Term 2: the engine's Q is built in f64 from exact inputs (one division by a sum of n terms), so ||dQ||/||Q|| <= (n+2)*eps, and the same perturbation argument gives (n+2)*eps*||Q||_inf*t.  ||S||_2 is an ORACLE output (frozen, and refused if it exceeds the Rust-computed ||S||_inf, which would inflate the bound); ||Q||_inf is computed in Rust from pure arithmetic, so no coefficient is frozen anywhere.  THE INPUT ASYMMETRY IS FOLDED INTO TERM 1 RATHER THAN CARRIED AS A THIRD TERM, and that is a decision with its own argument, not an omission.  `ReversibleExp::new` FORCE-AVERAGES S's off-diagonals and a model file's `subrate` satisfies detailed balance only to f64 accuracy, so the engine exponentiates a generator perturbed by asym/2 where asym = max|S_ij - S_ji|; the separate term that perturbation would justify is n*(asym/2)*t, from ||dS||_2 <= ||dS||_F <= n*asym/2.  It is folded in for three reasons, each MEASURED rather than asserted.  (i) It is small wherever it is non-zero at all: asym is ZERO IN EXACT ARITHMETIC for a `build_gtr_q` or CAT-Poisson generator (S there is symmetric by construction; each such cell's own `sym_asym` diagnostic reads ~1e-61, which is this generator's dps-60 round-off and not a property of the model) and 6.1e-17 (LG08) / 7.1e-17 (ECM) for a model file, whose `subrate` is only f64-reversible.  So across the eleven cells carrying this bound the term n*(asym/2)*t is at most 4.2% of the allowance and under 0.01% on eight of them: 4.20% at LG08 t=1, 3.09% at LG08 t=0.3, 2.32% at ECM t=0.3, ~0% everywhere else (the exactly-symmetric generators, plus the tiny-t cells where the term's own factor of t kills it).  (ii) Term 1's p(n) = n is itself a CONSERVATIVE stand-in for the eigensolve's backward-stability polynomial -- the constant a real implementation achieves is typically far smaller than n -- and that slack is measured, not hoped for: LAPACK and scipy Pade both sit at 0.015-0.12 of term 1 on every fixture here, so a good implementation consumes at most ~12% of term 1 and leaves ~88% of it unused, an order of magnitude more headroom than the asymmetry residual needs.  (iii) Folding it in leaves the bound TIGHTER than naming it would, so the choice can only ever produce a false FAIL, never a false PASS -- and the margin between good implementations and the declared defects is this family's headline property, printed LIVE on every run (and pinned by `the_bound_separates_good_implementations_from_the_declared_defects`, which reads the green side from a fresh verify precisely so no figure has to be quoted here and go stale -- as the figures that used to be quoted here did, the moment #193/#194 fixed three declared cells).  So it is not widened for a term that changes no verdict (ECM61 would read 415.6x instead of 425.2x).  The asymmetry is not discarded: `sym_asym` and the symmetrised-EIGEN route's deviation from the primary route ride along as DIAGNOSTICS (per cell, in `oracle.diagnostics` -- read them there rather than from this shared text).  That deviation is 8.2e-18 at LG08 t=0.3 and 7.9e-18 at ECM t=0.3, and on the f64-reversible model-file generators it tracks the INPUT ASYMMETRY rather than the precision -- MEASURED FLAT across dps 60/100/140.  On the exactly-symmetric `build_gtr_q` generator it collapses to ~1e-61 along with asym; on the DEGENERATE CAT profile it instead reads ~1e-32 while asym stays at ~1e-62, because there the de-symmetrisation's own 1/sqrt(pi_min) amplification (pi_min = 3.3e-61) dominates at any precision -- #189's mechanism, showing up in a diagnostic.  The deviation is simultaneously why that route is not frozen as a cross-check and the evidence that the residual folded into term 1 is the size claimed here."
+  },
+  "known_defect": null,
+  "minted": {
+    "date": "2026-11-25",
+    "oracle": "high-precision",
+    "git_sha": "7dd69e00",
+    "motivated_by": "W4-2; the one-sided-edge correction to task #197",
+    "cross_checks": [
+      "mpmath.expm(method='pade') -- scaling-and-squaring with a RATIONAL approximant and a LINEAR SOLVE, versus the primary route's truncated POLYNOMIAL with no division at all; a different approximant, a different scaling choice and a different set of operations, answering exactly the same question @dps=60 (agrees to 25 sig figs)",
+      "dps-stability: dps=120 agrees with dps=60 to 25 sig figs",
+      "structural: stochastic (asserted on the FROZEN value)",
+      "structural: rows-sum-1 (asserted on the FROZEN value)"
+    ],
+    "covers": [
+      "mcmc/gtr",
+      "mcmc/base-dna"
+    ],
+    "note": "* W4-2 at A=4: the same long-branch question on the DNA generator, where the four eigenvalues are far enough apart that the converged rows are a clean test of whether the zero-eigenvalue term alone carries the answer."
+  },
+  "engine_at_mint": {
+    "worst_fraction_of_bound": 0.03265019617652936,
+    "worst_index": 12,
+    "worst_label": "P[3][0]",
+    "worst_abs_error": 7.771561172376096e-16,
+    "worst_allowed": 2.3802494571112847e-14,
+    "build": {
+      "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+      "target_triple": "x86_64-unknown-linux-gnu",
+      "target_features": "fxsr,sse,sse2",
+      "fma_enabled": false,
+      "rustflags": "",
+      "profile": {
+        "name": "release",
+        "opt_level": "3",
+        "lto": "true",
+        "codegen_units": "1",
+        "debug_assertions": false,
+        "panic": "unwind"
+      },
+      "cargo_features": [
+        "cli"
+      ],
+      "exec_mode": "Audit",
+      "float_deps": [
+        "libm@0.2.16",
+        "wide@0.7.33",
+        "nalgebra@0.33.3",
+        "serde_json@1.0.150[float_roundtrip,preserve_order]"
+      ]
+    }
+  }
+}
