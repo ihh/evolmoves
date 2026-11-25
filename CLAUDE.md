@@ -111,7 +111,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **440 suites / 4978 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **441 suites / 4989 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -119,8 +119,8 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **366 of 366 suites, 3214 of 3214
-tests, ZERO SKIPS, ~4.8 min** — ✔ re-measured 2026-11-24 (+2 suites / +10 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; and `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **367 of 367 suites, 3225 of 3225
+tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-24 (+3 suites / +21 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; and `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 11).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
@@ -169,6 +169,41 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 6 — W1-7: the RE-BASELINE guardrail (2026-11-24)
+Plan `doc/plans/rust-endgame.md` §3 W1-7, the last W1 row — "old R-B's named-but-unimplemented
+control".  ⛔ Golden VERIFICATION is already gated transitively (CI's `cargo test --features cli` runs
+the three golden tiers), so an ENGINE CHANGE cannot merge unnoticed.  What was unguarded is the
+opposite move: making a failing tier green by re-minting or `golden regen`-ing the cells until they
+agree — which converts a regression into a certification, **in a diff that reads as data**.
+- **`scripts/golden/rebaseline-guard.ts`** (the pure decision, imports NOTHING so a jest test can
+  import it) + **`rebaseline-guard-cli.ts`** (the git shell; `import.meta.url` lives only there,
+  because the repo is `"type": "module"` and jest transforms to CJS) + a `rebaseline-guard` CI job.
+  More than **`MAX_SILENT_MOVED_CELLS` = 2** frozen answers moving in one range needs a
+  `GOLDEN-REBASELINE: <reason>` line in a commit message.  ⚠ The ceiling is deliberately NOT zero: one
+  answer moving is the ordinary consequence of a reviewed accuracy fix (the γ batch was right to move
+  four), and a routine attestation is not an attestation.  Every moved cell is REPORTED either way.
+- **★ THE SIGNAL IS THE FROZEN SHA, and that choice is MEASURED rather than obvious.** The tempting
+  signal is `minted.oracle == "rust-regen"` or a grown `history[]` — but those track a `golden regen`
+  ONLY: measured on this tree, `cli/import-sidecars` has `history: 0` after being minted TWICE while
+  `mcmc/base-dna` carries `history: 2`.  A RE-MINT that moves the frozen bytes is invisible to a
+  history-based check, and a re-mint is what an author reaches for first.  Comparing
+  `artifacts[].sha256` (and the inline `value` of `trajectory-digest`/`exit-code`) sees every shape.
+- **★ WHICH FILES ARE CELLS is read from `INDEX.json` on BOTH sides of the range, never inferred from
+  the filename** — ⛔ measured: `cli/import-manifest`'s ARTIFACT is `import-manifest.manifest.json`,
+  which any `endsWith('.json')` rule classifies as a cell.  Taking the union of the two revisions'
+  `file` fields also keeps a cell RENAMED or DELETED in the range recognisable.
+- **✔ VALIDATED AGAINST REAL HISTORY, which is stronger than the plan's acceptance condition.** The
+  plan asks for "the check fires on a synthetic 10-cell regen" (pinned, and it does).  Run against the
+  **γ batch** (`42468cda`), a genuine 4-cell re-baseline, it FIRES with exit 1, names each cell layer
+  by layer — and the layers it names are `trace.tsv` + `trajectory-digest` with `out.sto` UNMOVED,
+  independently reproducing this repo's own measurement that `out.sto` is the blind layer — while
+  correctly filing the 8 same-commit `cli`/`kernel` edits as PROVENANCE-ONLY.
+- **A provenance edit must not fire and a first mint must not fire**, both pinned; an UNPARSEABLE cell
+  FAILS rather than being skipped, and a missing base commit exits 2 with an explanation rather than 0
+  (T-17 — a guard that quietly passes on the one event shape nobody checked).  The CI `paths:` filter
+  gained `rust/tests/golden/**`, because a PR that ONLY re-mints cells would otherwise match no filter
+  and skip CI entirely — the exact change shape this guard exists for.
 
 ### Rust-endgame Phase A, increment 5 — W1-5: `import`'s manifest is deterministic AT SOURCE (2026-11-24)
 Plan `doc/plans/rust-endgame.md` §3 W1-5; it also LIFTS §4.5's `import × manifest.json` refusal.  The

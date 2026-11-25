@@ -23,7 +23,7 @@
 ## drop suites from every job at once, and look like a faster green run).
 ##
 ## Measured locally, so the timeouts are hang-catchers rather than suite-size limits:
-##   tier-1          366 suites / 3214 tests   ~4.8 min    (~28 min on a 2-core runner by 2026-09)
+##   tier-1          367 suites / 3225 tests   ~4.6 min    (~28 min on a 2-core runner by 2026-09)
 ##   native-cli      73 suites / ~745 tests    ~37 min     must be --runInBand
 ##   backstop        1 suite / ~1019 cases     ~93 min     nightly/dispatch only
 ##   cargo           347 tests                 ~2 min + the release compile
@@ -46,6 +46,9 @@ on:
       - 'tsconfig*.json'
       - 'jest.config*'
       - '.github/workflows/ci.yml'
+      # ⚠ The frozen golden tree itself: a PR that ONLY re-mints cells would otherwise match no path
+      # filter and skip CI entirely — i.e. the one change shape the re-baseline guard exists for.
+      - 'rust/tests/golden/**'
   pull_request:
     branches: [main, evolbrew]
   workflow_dispatch:
@@ -112,6 +115,48 @@ jobs:
       # 3 desync / 4 untrusted / 5 inaccurate / 6 known-defect-resolved).
       - name: Golden fixtures (evolmoves golden verify)
         run: ./rust/target/release/evolmoves golden verify
+
+  # ── W1-7: the RE-BASELINE guardrail.  Golden verification is already gated transitively (the `rust`
+  #    job's `cargo test --features cli` runs the three golden tiers), so an ENGINE CHANGE cannot merge
+  #    unnoticed.  What was unguarded is the opposite move: making a failing tier green by re-minting or
+  #    `golden regen`-ing the cells until they agree, which converts a regression into a certification
+  #    in a diff that reads as data.  More than `MAX_SILENT_MOVED_CELLS` frozen answers moving in one
+  #    range must carry a `GOLDEN-REBASELINE: <reason>` line in a commit message.
+  rebaseline-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # ⚠ fetch-depth 0 is LOAD-BEARING: the guard reads each cell file at the BASE commit
+      # (`git show <base>:<path>`), and the default shallow clone has no such object.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install deps
+        run: npm ci
+
+      # The base differs by event, and a BRANCH-CREATION push has none at all (`before` is the zero
+      # sha).  That case is announced rather than silently passed — a guard that quietly exits 0 on the
+      # one event shape nobody checked is the T-17 shape this repo refuses.
+      - name: Golden re-baseline guard
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-$PUSH_BEFORE}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            echo "golden re-baseline guard: NO BASE COMMIT for this event (${{ github.event_name }})."
+            echo "  Nothing to compare against — a branch creation or a manual dispatch has no prior"
+            echo "  revision.  Announcing it rather than exiting 0 silently; the guard runs on every"
+            echo "  pull_request and on every push to an existing branch."
+            exit 0
+          fi
+          echo "golden re-baseline guard: comparing $base..HEAD"
+          npx tsx scripts/golden/rebaseline-guard-cli.ts "$base" HEAD
 
   # ── Tier 1: the fast jest suite.  The tier every PR must keep green.
   tier1:
