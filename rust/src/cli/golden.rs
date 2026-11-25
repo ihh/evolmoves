@@ -262,13 +262,48 @@ pub const TS_STDERR_EVIDENCE: &str = "__ts-stderr-evidence";
 /// while claiming otherwise.
 pub const NORMALIZATIONS: [&str; 1] = ["paths"];
 
-/// Layers a `"paths"` normalisation may be declared on.
+/// The process's own TEXT streams — the layers where a render-time path is ALWAYS a defect if it
+/// survives, so they are residual-scanned whether or not they declare a normalisation.
 ///
-/// ⛔ TEXT only, and allow-listed rather than inferred.  A sink FILE may legitimately contain a path
-/// (`import`'s `manifest.json` does), and normalising it would rewrite the OUTPUT OF THE THING UNDER
-/// TEST — which is exactly the `volatile_fields` redaction shape §4.5 refuses by name.  The two layers
-/// here are the process's own text streams, where a path is an echo of the harness's own argv.
-pub const NORMALIZABLE_LAYERS: [&str; 2] = ["stderr.txt", "stdout.txt"];
+/// ⚠ This is NOT an allow-list for `normalize`.  It used to be (`NORMALIZABLE_LAYERS`, exactly these
+/// two names), on the stated grounds that *"a sink FILE may legitimately contain a path (`import`'s
+/// manifest.json does), and normalising it would rewrite the OUTPUT OF THE THING UNDER TEST — the
+/// `volatile_fields` redaction shape §4.5 refuses by name"*.
+///
+/// ⛔ **PLAN CORRECTION (W1-5, 2026-11-24), and the distinction is the whole argument.** Token-reverse
+/// substitution is NOT that shape, on three counts, each checkable:
+///
+/// 1. **Every substituted string is one the HARNESS SUPPLIED.** Each pair comes from the render map —
+///    `(the path this cell's own argv token rendered to) → (that token)` — so the harness can only ever
+///    rewrite a value it chose itself. ⚠ Stated precisely, because a looser version of this count was
+///    literally false of the very cell it justifies: `apply` is a SUBSTRING replace, and
+///    `options.input` is TOOL-COMPUTED (`import` joined its own filename onto the harness's out-dir),
+///    so what is rewritten is the harness-supplied PREFIX of a tool-computed value. The part that
+///    matters survives and is the part to rely on: the tool's own contribution — WHICH file it named,
+///    and that it named it ABSOLUTELY under that directory — is preserved verbatim.
+/// 2. **It is LOSSLESS**, where a `volatile_fields` list is definitionally lossy: `{{in:lgc10}}` and
+///    `{{in:lg}}` stay distinguishable, while `<path>` would collapse them — so a cell can still tell
+///    WHICH file the output named. The invariant that makes it so is that distinct tokens render to
+///    distinct paths, longest-first; pinned by `render_sink_token_values_are_pairwise_distinct`, since
+///    two tokens rendering EQUAL would quietly make the substitution many-to-one.
+/// 3. **The properties worth asserting about a manifest path SURVIVE**, because substitution is an
+///    EXACT match on the rendered prefix: a relative path, a wrong-directory path, or a path the tool
+///    canonicalised does not match the map, so it does not become a token — it either changes the
+///    frozen bytes (⇒ `ENGINE CHANGED`) or trips the residual guard (⇒ the mint is REFUSED rather than
+///    laundered). `cli/import-manifest` asserts exactly that, in its own instruments: the needle
+///    `{{outdir}}/input.sto` at **at_least 2** can only be satisfied by two ABSOLUTE paths under the
+///    out-dir token, so a relative rewrite fails the cell even if every other byte agreed.
+///    ⚠ An earlier wording of this count cited a different fact — *"the reference writes its file list
+///    RELATIVE while the native writes ABSOLUTE"* — which is TRUE but is about **`stderr.txt`**, a
+///    layer this cell does not freeze; an adversarial review caught the mismatch between the claim and
+///    its evidence. (That fact belongs where it is used: it is WHY `stderr.txt` is native-only rather
+///    than byte-certified.)
+///
+/// What the old list was really protecting is that [`PathNormalizer::apply`] round-trips through
+/// `String::from_utf8_lossy`, which would CORRUPT a non-text layer. That is a property of the BYTES,
+/// so it is now checked against the bytes at mint (`a normalised layer must be valid UTF-8`) instead of
+/// approximated by a list of two names — one less hand-maintained list (T-6).
+pub const PROCESS_TEXT_LAYERS: [&str; 2] = ["stderr.txt", "stdout.txt"];
 
 /// An exit code no cell may DECLARE.
 ///
@@ -390,8 +425,15 @@ impl PathNormalizer {
 
     /// Replace every rendered path with the token that produced it.
     pub fn apply(&self, bytes: &[u8]) -> Vec<u8> {
-        // Lossy is correct here: this only ever runs on a layer DECLARED as text, and a non-UTF8 byte
-        // in a CLI's own stderr would be a defect in its own right.
+        // ⚠ The lossy decode is safe because the WRITER checks it, not because of anything about the
+        // call sites.  `write_cell`'s UTF-8 pre-pass refuses to mint or regen a cell whose normalised
+        // layer is not valid UTF-8 — the property the dropped two-name allow-list was actually
+        // protecting.  ⛔ An earlier version of this comment said "this only ever runs on a layer
+        // DECLARED as text, and a non-UTF8 byte in a CLI's own stderr would be a defect in its own
+        // right": after W1-5 there is no "declared as text" concept and the layer need not be a stream,
+        // so it justified the round-trip by a premise that no longer held.  (On the VERIFY side the
+        // current bytes are normalised too; if they are not text they cannot equal the frozen UTF-8
+        // bytes, so the mismatch is reported rather than hidden.)
         let mut text = String::from_utf8_lossy(bytes).into_owned();
         for (rendered, token) in &self.pairs {
             if text.contains(rendered.as_str()) {
@@ -425,12 +467,82 @@ impl PathNormalizer {
         let text = String::from_utf8_lossy(bytes);
         let mut out: Vec<String> = Vec::new();
         for r in self.pairs.iter().map(|(r, _)| r.clone()).chain(extra_roots.iter().cloned()) {
-            if r.len() > 1 && text.contains(r.as_str()) && !out.contains(&r) {
+            if r.len() > 1 && !out.contains(&r) && contains_at_path_boundary(&text, &r) {
                 out.push(r);
             }
         }
         out
     }
+}
+
+/// Does `text` contain `root` as a PATH, rather than as the prefix of some longer word?
+///
+/// ⛔ **A bare `text.contains(root)` MISDIAGNOSES, and it was measured doing so.**  The root set is
+/// derived, not guessed — but one of its members is the golden ROOT as the caller spelled it, and a
+/// caller may spell it relatively.  With a golden tree at `gt`, a completeness critic measured a
+/// PRISTINE `cli/import-manifest` regen being REFUSED because the two-letter root occurs inside
+/// `"gtr": true` and `"gtrBlockSize": 8` — and the refusal then stated, confidently and specifically,
+/// that *"the render map does not know the path that survived — it is one the binary made itself"*
+/// and prescribed work on a defect that does not exist.  A wrong diagnosis in a refusal is this
+/// repo's Pattern 8, and W1-5 raised its reachability sharply: before it only process STREAMS could
+/// be normalised; now a JSON manifest full of ordinary English words can be.
+///
+/// The rule: a match counts only when the next character cannot be part of the same path component —
+/// i.e. the root ends the text, or is followed by a separator or by punctuation.  A following
+/// alphanumeric (or `-`/`_`/`.`) means the hit is inside a longer word, as `gt` is inside `gtr`.
+/// ⚠ Deliberately NOT "require a following `/`": a text that leaks the work dir with nothing after it
+/// is still a leak, and that is the realistic shape for a tool echoing its own `-o` argument.
+fn contains_at_path_boundary(text: &str, root: &str) -> bool {
+    let mut from = 0usize;
+    while let Some(i) = text[from..].find(root) {
+        let end = from + i + root.len();
+        match text[end..].chars().next() {
+            None => return true,
+            Some(c) if !(c.is_alphanumeric() || c == '-' || c == '_' || c == '.') => return true,
+            _ => from = from + i + 1,
+        }
+    }
+    false
+}
+
+/// Evaluate EVERY declared content instrument against the bytes this write would FREEZE.
+///
+/// ⛔ **This is what makes the cells' own `why` fields true, and before W1-5's completeness critic they
+/// were not.**  `write_cell` used to run content checks only for a REFUSAL cell and only on
+/// `stderr.txt`, so a `golden regen` — the one write path with no reference certification at all —
+/// froze whatever the engine said and exited 0.  MEASURED: a regen of `cli/import-manifest` with
+/// `--no-provenance` dropped from its argv wrote a live wall-clock `timestamp` and reported success;
+/// the next `verify` caught it, but two committed instruments asserted *"this predicate is what
+/// refuses a regen"*, which was a Pattern-8 claim inside a provenance field.  The claim is now true.
+///
+/// ★ Over the bytes that are FROZEN, not the raw ones: a normalised layer's instruments are written
+/// against TOKEN form, so evaluating them on the raw bytes would fail every path needle.
+///
+/// ⚠ T-15 — this broadens a predicate for EVERY row.  It is safe by construction rather than by luck:
+/// `verify_cell` already evaluates the same instruments over the same frozen bytes on every run, and
+/// the whole tier is green, so any cell that could be written before can still be written.  What
+/// changes is WHEN a degenerate answer is caught: at the write, not one command later.
+fn check_content_instruments(spec: &CellSpec, run: &RunOutput, what: &str) -> Result<(), String> {
+    for c in &spec.require.content {
+        let raw = run.layer(&c.layer).unwrap_or(&[]);
+        let holder: Vec<u8>;
+        let bytes: &[u8] = if spec.normalizes_paths(&c.layer) {
+            holder = run.paths.apply(raw);
+            &holder
+        } else {
+            raw
+        };
+        eval_content_check(c, bytes).map_err(|e| {
+            format!(
+                "{what} refused for {}: the cell's own non-vacuity requirement does not hold on the \
+                 run being frozen: {e}\n  ⛔ A content instrument exists to survive exactly this \
+                 moment — a re-baseline that lands on a DEGENERATE answer must fail HERE rather than \
+                 be written and caught a command later.",
+                spec.id
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// The DECLARATION-level checks on a spec: everything that can be decided from `INDEX.json` alone,
@@ -461,9 +573,15 @@ pub fn check_spec_policy(spec: &CellSpec) -> Result<(), String> {
             ));
         }
     }
-    // (2b) The NORMALISE declarations (W1-3): same key/value discipline as `layer_policy`, plus an
-    //      allow-list of layers, because normalising a sink FILE would rewrite the output of the thing
-    //      under test — the `volatile_fields` redaction shape §4.5 refuses by name.
+    // (2b) The NORMALISE declarations (W1-3): the same key/value discipline as `layer_policy`, and
+    //      ⛔ deliberately NO allow-list of layers.  There WAS one (`NORMALIZABLE_LAYERS`, the two
+    //      process text streams) on the grounds that normalising a sink FILE would rewrite the output
+    //      of the thing under test; **W1-5 REVERSED that** with three measured counts — see
+    //      [`PROCESS_TEXT_LAYERS`] — and `cli/import-manifest` normalises a sink file today.  What the
+    //      list was actually protecting is a property of the BYTES (a normalised layer must be valid
+    //      UTF-8, since `PathNormalizer::apply` round-trips through a lossy decode), and that is
+    //      checked in `write_cell`'s pre-pass, not here.  ⚠ This comment asserted the deleted rule for
+    //      a day, inside the function that enforces the policy; a completeness critic caught it.
     for (layer, norms) in &spec.normalize {
         if !spec.layers.iter().any(|l| l == layer) {
             return Err(format!(
@@ -477,14 +595,6 @@ pub fn check_spec_policy(spec: &CellSpec) -> Result<(), String> {
             return Err(format!(
                 "normalize[{layer:?}] is an EMPTY list — declare a normalisation or drop the key.  An \
                  empty declaration reads as 'this layer is normalised' while nothing happens."
-            ));
-        }
-        if !NORMALIZABLE_LAYERS.contains(&layer.as_str()) {
-            return Err(format!(
-                "layer {layer:?} may not be normalised.  Only {NORMALIZABLE_LAYERS:?} may be — they are \
-                 the process's own TEXT streams, where a path is an echo of the harness's own argv.  A \
-                 sink FILE may legitimately contain a path (`import`'s manifest.json does), and \
-                 rewriting it would be redacting the output of the thing under test."
             ));
         }
         for n in norms {
@@ -678,6 +788,14 @@ pub struct NonVacuity {
     /// requirements stay, so a re-baseline that lands on a DEGENERATE answer (a perfect score, a
     /// single-clade consensus, a gapless warm start) FAILS instead of being blessed.  It is also the
     /// auditable statement of what the cell is for, readable without diffing the artifact.
+    ///
+    /// ⛔ **That paragraph was ASPIRATIONAL for a year and is only now true.**  Until W1-5 a regen
+    /// evaluated NO content instrument — `write_cell` checked them solely for a REFUSAL cell and
+    /// solely on `stderr.txt` — so a degenerate re-baseline was written, exited 0, and was caught by
+    /// the NEXT verify rather than refused.  A completeness critic measured it on `cli/import-manifest`
+    /// (regen with `--no-provenance` dropped ⇒ a live wall clock frozen, exit 0).
+    /// [`check_content_instruments`] now runs for every layer of every write mode, and
+    /// `a_regen_onto_a_degenerate_answer_is_refused_at_the_regen` is the gate.
     #[serde(default)]
     pub content: Vec<ContentCheck>,
 }
@@ -2460,9 +2578,44 @@ pub fn write_cell(
     // ── The DECLARATION-level checks, shared with `load_cell`, FIRST: a mint that writes a cell the
     //    verifier would refuse to load is a fixture nobody can check, discovered one commit later.
     check_spec_policy(spec).map_err(|e| format!("mint/regen refused for {}: {e}", spec.id))?;
+    // ── ★ **THE UTF-8 PRE-PASS — what the dropped two-name `normalize` allow-list was ACTUALLY
+    //    protecting, derived from the bytes instead of from a list of layer names.**
+    //    `PathNormalizer::apply` round-trips through `String::from_utf8_lossy`, so normalising a
+    //    non-text layer would replace every invalid sequence with U+FFFD and freeze the CORRUPTION as
+    //    the cell's answer — a wrong value certified, which is this tier's dominant risk.
+    //
+    //    ⛔ **MODE-INDEPENDENT, and that placement is a fix an adversarial review forced.**  It first
+    //    landed inside the `WriteMode::Mint` arm, so a `golden regen` — the one write path that takes
+    //    the engine's current bytes with NO reference certification at all — skipped the only guard
+    //    installed to replace the deleted list.  It also runs BEFORE the certification loop so the
+    //    refusal names the CAUSE: inside the artifact loop it surfaced as an unexplained
+    //    native-vs-reference SIZE mismatch (the lossy decode expands one bad byte to three).
+    for layer in spec.normalize.keys() {
+        let raw = run.layer(layer).unwrap_or(&[]);
+        if let Err(e) = std::str::from_utf8(raw) {
+            return Err(format!(
+                "mint/regen refused for {}: layer {layer:?} declares `normalize: [\"paths\"]` but its \
+                 bytes are not valid UTF-8 ({e}).  Normalisation substitutes TEXT, so it would \
+                 round-trip these bytes through a lossy decode and freeze the corruption as the answer. \
+                 A binary layer cannot be normalised; make it location-independent at SOURCE instead.",
+                spec.id
+            ));
+        }
+    }
     // ── the certification gate: for a mint, the native bytes MUST equal the TS CLI's.
     let narrowing_record;
     let needles_record;
+    // ── Every declared instrument, over the bytes about to be frozen — see
+    //    [`check_content_instruments`] for why this is mode-independent and why it is safe for every
+    //    existing row.
+    check_content_instruments(
+        spec,
+        run,
+        match &mode {
+            WriteMode::Mint { .. } => "mint",
+            WriteMode::Regen { .. } => "regen",
+        },
+    )?;
     let (oracle, gate, checks, git_sha, date, mut history) = match &mode {
         WriteMode::Mint {
             ts_layers,
@@ -2530,23 +2683,9 @@ pub fn write_cell(
                 // ⛔ The mandatory panic-absent predicate, re-measured HERE as well as at verify: a mint
                 // is the one moment the cell's claim "this is a clean deferral" is established, and the
                 // writer must not take it from the index on trust.
-                for c in spec.require.content.iter().filter(|c| c.layer == "stderr.txt") {
-                    let raw = run.layer("stderr.txt").unwrap_or(&[]);
-                    let holder: Vec<u8>;
-                    let bytes: &[u8] = if spec.normalizes_paths("stderr.txt") {
-                        holder = run.paths.apply(raw);
-                        &holder
-                    } else {
-                        raw
-                    };
-                    eval_content_check(c, bytes).map_err(|e| {
-                        format!(
-                            "mint refused for {}: this refusal cell's own stderr requirement does not \
-                             hold on the run being frozen: {e}",
-                            spec.id
-                        )
-                    })?;
-                }
+                // (The refusal cell's own stderr predicate is covered by
+                // `check_content_instruments` above, which since W1-5 runs for EVERY layer of EVERY
+                // write mode — this used to be the only place any instrument was re-checked at mint.)
                 let ts_code = ts_layers.get("exit-code").map(|b| String::from_utf8_lossy(b).trim().to_string());
                 let native_code = run.exit_code_text();
                 // ⚠ THREE shapes, not two, and the third must be REFUSED rather than filed as one of the
@@ -2871,13 +3010,27 @@ pub fn write_cell(
         // text artifact echoing one back is not location-independent — and `stderr.txt` is exactly where
         // a CLI echoes its arguments.  MEASURED, and it is why the plan's own named first demo cell could
         // not be the first one frozen: the C-mixture mixture-deferral message embeds the `-m` file's
-        // absolute path.  Normalising such a layer is **W1-3**; until that lands, a cell carrying one
-        // must be refused rather than frozen into a fixture that passes only on this machine.
+        // absolute path.  ⚠ The remedy — declare `normalize: ["paths"]` — SHIPPED as W1-3, and W1-5 made
+        // it available to a sink FILE too (`PROCESS_TEXT_LAYERS`); an earlier version of this comment
+        // still read *"until that lands"* and still carried the deleted allow-list's reasoning, which an
+        // adversarial review caught.  A cell carrying an UNDECLARED render-time path is still refused.
         //
-        // ⚠ Scoped to the two PROCESS-TEXT layers.  A sink FILE legitimately contains paths (`import`'s
-        // manifest does, which is why §4.5 refuses that cell for a different reason), so a blanket scan
-        // would refuse cells this rule is not about.
-        if NORMALIZABLE_LAYERS.contains(&layer) {
+        // ⚠ SCOPE: **EVERY layer**, declared or not.
+        //
+        // ⛔ It used to be the two PROCESS-TEXT streams always, plus any layer that DECLARED the
+        // normalisation — defended as *"an undeclared sink file is NOT scanned, because a produced file
+        // may legitimately contain a path the cell never claimed to normalise"*.  That rationale was
+        // coherent only while a sink file COULD NOT be normalised: it left the location-independence
+        // backstop OPT-IN for exactly the layer class W1-5 had just made freezable, so the one shape
+        // that newly needed it was the one shape that did not get it.  An adversarial review caught the
+        // incoherence, and the unconditional half's own stated reason — tell the author instead of
+        // freezing a machine-local fixture — applies verbatim to a sink file now that the remedy exists.
+        //
+        // MEASURED before widening (T-15, row by row): `grep -rl "/home/\|/tmp/"` over every committed
+        // artifact returns NOTHING, so no existing cell is newly refused; `PROCESS_TEXT_LAYERS` survives
+        // as the set whose frozen bytes are ALSO verified location-independent by
+        // `a_normalised_cell_verifies_from_a_different_work_dir`.
+        {
             let residual = run.paths.residual(&bytes, &run.path_roots);
             // ⚠ The roots are reported on a refusal, because the set is environment-dependent: `$HOME`
             // is read from the environment and simply absent when unset, so the guard can be one prefix
@@ -4071,7 +4224,7 @@ mod tests {
     /// defence that exists to stop a wrong value being blessed.
     ///
     /// Worse, that finding was filed REFUTED by the review panel (correctly for the `stderr.txt` case,
-    /// wrongly for `stdout.txt` — which IS byte-certified and IS in `NORMALIZABLE_LAYERS`), so the fix
+    /// wrongly for `stdout.txt` — which IS byte-certified and IS a process text stream), so the fix
     /// shipped WITHOUT a gate.  This is that gate.
     ///
     /// The scenario is the real one: the two legs render into DIFFERENT directories, so a path-bearing
@@ -4173,28 +4326,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// ⛔ **ALL FOUR `normalize`-declaration refusals, plus both constants pinned.**
+    /// ⛔ **Every `normalize`-declaration RULE — three refusals and one permission — plus the constants.**
     ///
-    /// Every one of these was UNTESTED when W1-3 first landed, and an adversarial review said so.  That
-    /// matters most for the layer allow-list: it is the guard that stops a normalisation being declared
-    /// on a sink FILE, which would mean rewriting the output of the thing under test — the
-    /// `volatile_fields` redaction shape §4.5 refuses BY NAME.  An unenforced guard against the one
-    /// mechanism the plan explicitly forbids is worse than no guard, because the forbidding is written
-    /// down and therefore believed.
+    /// Every one of these was UNTESTED when W1-3 first landed, and an adversarial review said so.
+    ///
+    /// ★ **RE-BASELINED at W1-5.**  Case (3) used to assert that a SINK FILE may never be normalised —
+    /// the layer allow-list — on the grounds that doing so *"rewrites the output of the thing under
+    /// test"*.  That rule was WIDENED deliberately, and this test's own wording was the warning it
+    /// deserved (*"widening this list is a design decision, not a tweak"*); the decision, the three
+    /// measured counts behind it, and what replaced the list are recorded at
+    /// [`PROCESS_TEXT_LAYERS`].  Case (3) now pins the replacement — the property-of-the-BYTES gate —
+    /// because that is the part of the old rule which was genuinely load-bearing.
     #[test]
     fn every_normalize_declaration_refusal_fires_and_both_constants_are_pinned() {
-        // The constants are pinned so widening either needs a deliberate edit HERE, next to the reason.
+        // Pinned so widening needs a deliberate edit HERE, next to the reason.
         assert_eq!(
             NORMALIZATIONS,
             ["paths"],
             "a new normalisation tag needs an argument written down, not just an entry"
         );
         assert_eq!(
-            NORMALIZABLE_LAYERS,
+            PROCESS_TEXT_LAYERS,
             ["stderr.txt", "stdout.txt"],
-            "⛔ these are the process's own TEXT streams, where a path is an echo of the harness's own \
-             argv.  Adding a SINK FILE here would make the harness rewrite the output of the thing under \
-             test, which §4.5 refuses by name — so widening this list is a design decision, not a tweak"
+            "⛔ these are the layers residual-scanned UNCONDITIONALLY, because a CLI echoing its own \
+             argv is where a render-time path bites.  Removing one would make a frozen stream \
+             location-dependent SILENTLY; adding one claims that layer is a process text stream"
         );
 
         let base = || {
@@ -4216,15 +4372,14 @@ mod tests {
         let e = check_spec_policy(&s).expect_err("an empty normalisation list must be refused");
         assert!(e.contains("EMPTY list"), "{e}");
 
-        // (3) ★ a layer OUTSIDE the allow-list — the §4.5 guard.
+        // (3) ★ a SINK FILE may now DECLARE the normalisation — W1-5, see `PROCESS_TEXT_LAYERS` — so
+        //     the declaration-level refusal is gone and the guard is a property of the BYTES instead.
         let mut s = base();
-        s.layers = vec!["exit-code".into(), "stderr.txt".into(), "out.sto".into()];
-        s.normalize.insert("out.sto".into(), vec!["paths".into()]);
-        let e = check_spec_policy(&s).expect_err("a sink FILE may not be normalised");
-        assert!(e.contains("may not be normalised"), "{e}");
+        s.layers = vec!["exit-code".into(), "stderr.txt".into(), "outdir:manifest.json".into()];
+        s.normalize.insert("outdir:manifest.json".into(), vec!["paths".into()]);
         assert!(
-            e.contains("output of the thing under test"),
-            "the refusal must say WHY, or the next reader widens the list: {e}"
+            check_spec_policy(&s).is_ok(),
+            "a sink FILE may declare `paths` since W1-5; the guard moved to the bytes, not the name"
         );
 
         // (4) an unimplemented tag — a HARD failure, never a silent no-op.
@@ -4233,6 +4388,402 @@ mod tests {
         let e = check_spec_policy(&s).expect_err("an unknown normalisation must be refused");
         assert!(e.contains("HARD failure"), "{e}");
         assert!(e.contains("frozen unnormalised while claiming otherwise"), "{e}");
+    }
+
+    /// The invariant count (b) of [`PROCESS_TEXT_LAYERS`] rests on: **distinct sink tokens render to
+    /// distinct paths.**  If two ever rendered EQUAL, `PathNormalizer`'s longest-first first-match would
+    /// map both to ONE token and the substitution would be silently many-to-one — losing exactly the
+    /// property that makes it reverse substitution rather than redaction.  Named by an adversarial
+    /// review as the unstated half of that count.
+    #[test]
+    fn render_sink_token_values_are_pairwise_distinct() {
+        let w = Path::new("/w");
+        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        for t in SINK_TOKENS {
+            let p = render_sink_token(t, w).expect("every declared token renders").to_string_lossy().to_string();
+            if let Some(other) = seen.insert(p.clone(), t) {
+                panic!("tokens {other:?} and {t:?} both render to {p} — the substitution would be many-to-one");
+            }
+        }
+        // The prefix families carry a payload, so DISTINCT payloads must stay distinct too.
+        for tag in ["a", "b", "emit-model"] {
+            let t = format!("{}{tag}}}}}", SINK_TOKEN_PREFIXES[0]);
+            let p = render_sink_token(&t, w).expect("a prefix-form token renders").to_string_lossy().to_string();
+            assert!(seen.insert(p.clone(), "file:").is_none(), "{t} collides at {p}");
+        }
+        // ...and an UNDECLARED token renders to nothing, which is what makes the constant load-bearing
+        // rather than documentation.
+        assert!(render_sink_token("{{nope}}", w).is_none());
+    }
+
+    /// ★ **W1-5 — the normalisation gate is now a property of the BYTES, and this is it.**
+    ///
+    /// Dropping the two-name layer allow-list made `normalize: ["paths"]` declarable on a sink FILE
+    /// (which is what let `cli/import-manifest` be frozen at all).  What the list was ACTUALLY
+    /// protecting is that [`PathNormalizer::apply`] round-trips through `String::from_utf8_lossy`: on
+    /// non-text bytes it would replace every invalid sequence with U+FFFD and freeze the corruption as
+    /// the cell's answer — a wrong value certified, this tier's dominant risk.  So the protection
+    /// survives as a check against the bytes, and the mint refuses by name.
+    #[test]
+    fn a_non_utf8_layer_cannot_be_normalised() {
+        let dir = std::env::temp_dir().join(format!("evm-norm-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/mcmc")).expect("mkdir");
+        let mut spec = refusal_spec();
+        spec.expect_exit = None;
+        spec.layer_policy.clear();
+        spec.layers = vec!["out.sto".into()];
+        spec.normalize = [("out.sto".to_string(), vec!["paths".to_string()])].into_iter().collect();
+        spec.require.content = vec![ContentCheck {
+            check: "layer-min-lines".into(),
+            layer: "out.sto".into(),
+            at_least: 1,
+            why: "the cell's own instrument".into(),
+            ..Default::default()
+        }];
+        // A lone 0xFF is not valid UTF-8 in any position.
+        let bad = vec![b'o', b'k', 0xFF, b'\n'];
+        let run = RunOutput {
+            layers: [("out.sto".to_string(), bad.clone())].into_iter().collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+            paths: Default::default(),
+            path_roots: Vec::new(),
+        };
+        let mint = |r: &RunOutput| {
+            write_cell(
+                &dir,
+                &spec,
+                r,
+                WriteMode::Mint {
+                    ts_layers: [("out.sto".to_string(), bad.clone())].into_iter().collect(),
+                    gate_at_mint: "suite.test.ts :: test".into(),
+                    cross_checks: vec!["ts-only".into()],
+                    ts_stderr_needles: vec![],
+                    declared_narrowing: None,
+                    git_sha: "sha".into(),
+                    date: "2026-11-24".into(),
+                },
+                None,
+            )
+        };
+        let e = mint(&run).expect_err("a non-UTF-8 layer declaring `paths` must be refused");
+        assert!(e.contains("not valid UTF-8"), "{e}");
+        assert!(e.contains("freeze the corruption as the answer"), "the refusal must say WHY: {e}");
+
+        // The TEXT counterpart, used both as the positive case and as the regen's prior.
+        let good = b"ok\n".to_vec();
+        let ok_run = RunOutput {
+            layers: [("out.sto".to_string(), good.clone())].into_iter().collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+            paths: Default::default(),
+            path_roots: Vec::new(),
+        };
+        // ★ AND THE REGEN PATH, which is where this nearly shipped unguarded.  The check first landed
+        // inside the `Mint` arm, so `golden regen` — the one write path with NO reference certification
+        // at all — skipped the only guard installed to replace the deleted allow-list.  An adversarial
+        // review caught it; this is the gate for the hoist.
+        // ⚠ With a REAL prior, which is the only shape a live `golden regen --cell` ever has.  An
+        // earlier version passed `prior: None`, and a completeness critic measured that such a regen is
+        // refused UNCONDITIONALLY ("there is no existing cell to re-baseline") — so `expect_err` could
+        // not fail and the case passed by ORDERING alone: a fail-fast tidy that moved the no-prior
+        // check above the pre-pass would have turned this red while the pre-pass was still correct,
+        // and the natural repair would have been to relax the test.
+        let prior = write_cell(
+            &dir,
+            &spec,
+            &ok_run,
+            WriteMode::Mint {
+                ts_layers: [("out.sto".to_string(), b"ok\n".to_vec())].into_iter().collect(),
+                gate_at_mint: "suite.test.ts :: test".into(),
+                cross_checks: vec!["ts-only".into()],
+                ts_stderr_needles: vec![],
+                declared_narrowing: None,
+                git_sha: "sha".into(),
+                date: "2026-11-24".into(),
+            },
+            None,
+        )
+        .expect("the TEXT cell mints, giving the regen below a real prior");
+        let e = write_cell(
+            &dir,
+            &spec,
+            &run,
+            WriteMode::Regen { reason: "a deliberate re-baseline".into(), git_sha: "sha".into(), date: "2026-11-24".into() },
+            Some(&prior),
+        )
+        .expect_err("a REGEN of a non-UTF-8 normalised layer must be refused too");
+        assert!(e.contains("not valid UTF-8"), "{e}");
+        // ...and the SAME declaration on text bytes mints, so the gate is about the bytes and not a
+        // reinstated list of layer names.
+        let r = write_cell(
+            &dir,
+            &spec,
+            &ok_run,
+            WriteMode::Mint {
+                ts_layers: [("out.sto".to_string(), good)].into_iter().collect(),
+                gate_at_mint: "suite.test.ts :: test".into(),
+                cross_checks: vec!["ts-only".into()],
+                ts_stderr_needles: vec![],
+                declared_narrowing: None,
+                git_sha: "sha".into(),
+                date: "2026-11-24".into(),
+            },
+            None,
+        );
+        assert!(r.is_ok(), "a TEXT sink layer may declare `paths` since W1-5: {r:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ **A REGEN THAT LANDS ON A DEGENERATE ANSWER IS REFUSED — the claim two committed provenance
+    /// fields make, which was FALSE until a completeness critic measured it.**
+    ///
+    /// ⛔ `write_cell` used to evaluate content instruments only for a REFUSAL cell and only on
+    /// `stderr.txt`.  So `golden regen` — the one write path with no reference certification at all,
+    /// and the one a cell's `why` fields explicitly name — froze whatever the engine said and exited
+    /// 0.  MEASURED on `cli/import-manifest` with `--no-provenance` dropped from its argv: the regen
+    /// wrote a live wall-clock `timestamp` and reported success.  The next `verify` caught it, so the
+    /// guard was DEFERRED rather than absent — but *"this predicate is what refuses a regen"* was a
+    /// Pattern-8 claim inside a provenance field, which is the one place a reader cannot check it.
+    ///
+    /// ⚠ T-15 measured row by row before the broadening shipped: all 14 `mcmc`+`cli` cells still regen
+    /// cleanly, and `golden verify` is unmoved (`KNOWN DEFECT=3 OK=35`).
+    #[test]
+    fn a_regen_onto_a_degenerate_answer_is_refused_at_the_regen() {
+        let dir = std::env::temp_dir().join(format!("evm-regen-degen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/mcmc")).expect("mkdir");
+        let mut spec = refusal_spec();
+        spec.expect_exit = None;
+        spec.layer_policy.clear();
+        spec.normalize.clear();
+        spec.layers = vec!["out.sto".into()];
+        spec.require.content = vec![ContentCheck {
+            check: "layer-min-occurrences".into(),
+            layer: "out.sto".into(),
+            needle: "GOOD".into(),
+            at_least: 1,
+            why: "the quantity this cell exists to discriminate".into(),
+            ..Default::default()
+        }];
+        let mk = |body: &'static [u8]| RunOutput {
+            layers: [("out.sto".to_string(), body.to_vec())].into_iter().collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+            paths: Default::default(),
+            path_roots: Vec::new(),
+        };
+        let good = mk(b"GOOD answer\n");
+        let prior = write_cell(
+            &dir,
+            &spec,
+            &good,
+            WriteMode::Mint {
+                ts_layers: [("out.sto".to_string(), b"GOOD answer\n".to_vec())].into_iter().collect(),
+                gate_at_mint: "suite.test.ts :: test".into(),
+                cross_checks: vec!["ts-only".into()],
+                ts_stderr_needles: vec![],
+                declared_narrowing: None,
+                git_sha: "sha".into(),
+                date: "2026-11-24".into(),
+            },
+            None,
+        )
+        .expect("the healthy answer mints");
+
+        // ★ THE CASE: the engine now produces an answer the cell's own instrument rejects.
+        let e = write_cell(
+            &dir,
+            &spec,
+            &mk(b"degenerate\n"),
+            WriteMode::Regen { reason: "a deliberate re-baseline".into(), git_sha: "sha".into(), date: "d".into() },
+            Some(&prior),
+        )
+        .expect_err("a regen onto a degenerate answer must be refused AT THE REGEN");
+        assert!(e.contains("regen refused"), "the message must name the MODE: {e}");
+        assert!(e.contains("non-vacuity requirement does not hold"), "{e}");
+        assert!(
+            e.contains("must fail HERE rather than be written"),
+            "the refusal must say why this moment is the one that matters: {e}"
+        );
+        // ...and a regen onto a HEALTHY answer still succeeds, so the broadening is not a wall.
+        assert!(
+            write_cell(
+                &dir,
+                &spec,
+                &mk(b"GOOD, but different\n"),
+                WriteMode::Regen { reason: "a deliberate re-baseline".into(), git_sha: "s".into(), date: "d".into() },
+                Some(&prior),
+            )
+            .is_ok(),
+            "a legitimate re-baseline must still be possible"
+        );
+        // ...and the same guard fires at MINT, with the mode named differently.
+        let e = write_cell(
+            &dir,
+            &spec,
+            &mk(b"degenerate\n"),
+            WriteMode::Mint {
+                ts_layers: [("out.sto".to_string(), b"degenerate\n".to_vec())].into_iter().collect(),
+                gate_at_mint: "suite.test.ts :: test".into(),
+                cross_checks: vec!["ts-only".into()],
+                ts_stderr_needles: vec![],
+                declared_narrowing: None,
+                git_sha: "sha".into(),
+                date: "d".into(),
+            },
+            None,
+        )
+        .expect_err("and at mint");
+        assert!(e.contains("mint refused"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ **THE RESIDUAL SCAN COVERS EVERY LAYER, DECLARED OR NOT — and this is its gate.**
+    ///
+    /// ⛔ W1-5 widened the scan from "the two process streams, plus any layer that DECLARES
+    /// normalisation" to EVERY layer, because the old scope left the location-independence backstop
+    /// OPT-IN for exactly the class W1-5 had just made freezable (a sink FILE).  A completeness critic
+    /// then measured that the widening was **asserted by nothing**: reverting it left all 17 test
+    /// binaries byte-identical in pass/fail, because no test mints an UNDECLARED sink-file layer
+    /// carrying a render-time path.  That is T-24's shape on the increment's own safety property.
+    ///
+    /// It also pins the PATH-BOUNDARY rule, which the same critic found by measuring a PRISTINE regen
+    /// being refused: with a golden tree at the relative root `gt`, a bare `contains()` matched inside
+    /// `"gtr": true`.
+    #[test]
+    fn an_undeclared_sink_layer_carrying_a_render_time_path_is_refused() {
+        let dir = std::env::temp_dir().join(format!("evm-residual-sink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cells/mcmc")).expect("mkdir");
+        let mut spec = refusal_spec();
+        spec.expect_exit = None;
+        spec.layer_policy.clear();
+        spec.normalize.clear(); // ⚠ UNDECLARED — the whole point of the case.
+        spec.layers = vec!["out.sto".into()];
+        spec.require.content = vec![ContentCheck {
+            check: "layer-min-lines".into(),
+            layer: "out.sto".into(),
+            at_least: 1,
+            why: "the cell's own instrument".into(),
+            ..Default::default()
+        }];
+        let work = dir.join("work");
+        let leaked = format!("wrote {}/out.sto\n", work.display());
+        let mk = |body: &str| RunOutput {
+            layers: [("out.sto".to_string(), body.as_bytes().to_vec())].into_iter().collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+            paths: Default::default(),
+            path_roots: vec![path_str(&work)],
+        };
+        let go = |run: &RunOutput| {
+            write_cell(
+                &dir,
+                &spec,
+                run,
+                WriteMode::Mint {
+                    ts_layers: [("out.sto".to_string(), run.layer("out.sto").unwrap().to_vec())]
+                        .into_iter()
+                        .collect(),
+                    gate_at_mint: "suite.test.ts :: test".into(),
+                    cross_checks: vec!["ts-only".into()],
+                    ts_stderr_needles: vec![],
+                    declared_narrowing: None,
+                    git_sha: "sha".into(),
+                    date: "2026-11-24".into(),
+                },
+                None,
+            )
+        };
+
+        // (1) ★ the widening itself: an UNDECLARED sink file carrying a rendered path is REFUSED.
+        let e = go(&mk(&leaked)).expect_err("an undeclared sink layer with a render-time path must be refused");
+        assert!(e.contains("AFTER normalisation"), "{e}");
+        assert!(
+            e.contains("Declare `normalize"),
+            "an UNDECLARED layer must be pointed at the remedy, not told it cannot launder: {e}"
+        );
+
+        // (2) ★ the PATH-BOUNDARY rule: the same root as the PREFIX OF A LONGER WORD is NOT a path.
+        //     This is the measured false refusal — golden root `gt` inside `"gtr": true`.
+        let mut word_spec = spec.clone();
+        word_spec.require.content[0].layer = "out.sto".into();
+        let short = RunOutput {
+            layers: [("out.sto".to_string(), b"{ \"gtr\": true, \"gtrBlockSize\": 8 }\n".to_vec())]
+                .into_iter()
+                .collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+            paths: Default::default(),
+            path_roots: vec!["gt".to_string()],
+        };
+        let r = write_cell(
+            &dir,
+            &word_spec,
+            &short,
+            WriteMode::Mint {
+                ts_layers: [("out.sto".to_string(), short.layer("out.sto").unwrap().to_vec())]
+                    .into_iter()
+                    .collect(),
+                gate_at_mint: "suite.test.ts :: test".into(),
+                cross_checks: vec!["ts-only".into()],
+                ts_stderr_needles: vec![],
+                declared_narrowing: None,
+                git_sha: "sha".into(),
+                date: "2026-11-24".into(),
+            },
+            None,
+        );
+        assert!(r.is_ok(), "`gt` inside `gtr` is NOT a path occurrence and must not refuse: {r:?}");
+
+        // (3) ...but the same short root AS A PATH still is one, so the boundary rule did not blind it.
+        let as_path = RunOutput {
+            layers: [("out.sto".to_string(), b"wrote gt/cells/x.json\n".to_vec())].into_iter().collect(),
+            inputs: vec![],
+            argv_rendered: vec![],
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+            paths: Default::default(),
+            path_roots: vec!["gt".to_string()],
+        };
+        let e = write_cell(
+            &dir,
+            &word_spec,
+            &as_path,
+            WriteMode::Mint {
+                ts_layers: [("out.sto".to_string(), as_path.layer("out.sto").unwrap().to_vec())]
+                    .into_iter()
+                    .collect(),
+                gate_at_mint: "suite.test.ts :: test".into(),
+                cross_checks: vec!["ts-only".into()],
+                ts_stderr_needles: vec![],
+                declared_narrowing: None,
+                git_sha: "sha".into(),
+                date: "2026-11-24".into(),
+            },
+            None,
+        )
+        .expect_err("`gt/` IS a path occurrence and must still refuse");
+        assert!(e.contains("AFTER normalisation"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ⛔ An EMPTY rendered string must never become a substitution — `replace("", t)` inserts between

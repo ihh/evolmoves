@@ -2243,7 +2243,14 @@ program.command('import')
     .argument('<xml>', 'Path to the BEAST XML file to import')
     .option('-o, --out <dir>', 'Output directory for the manifest + sidecars (default: <xml-basename>.evolmoves)')
     .option('-q, --quiet', 'Suppress the warnings / unsupported-construct report on stderr')
-    .action(async (xmlArg: string, opts: { out?: string; quiet?: boolean }) => {
+    // ★ W1-5: byte-reproducible output.  `--no-provenance` skips the three stamped fields
+    // (`evolmovesVersion` / `gitSha` / `timestamp`) so each falls through to `buildRunManifest`'s own
+    // default — the manifest becomes a pure function of its INPUTS.  Nothing reads those fields back
+    // (`launch` reads only `options`/`inputs`/`outputs` on both tiers), so the run is unaffected.
+    // The native CLI grew the identical flag in the same change: a golden fixture is certified by
+    // byte-equality between the two tiers, and both of them stamp a wall clock.
+    .option('--no-provenance', 'Omit the provenance stamp (timestamp, git revision, version) from manifest.json, so two imports of the same XML produce byte-identical output')
+    .action(async (xmlArg: string, opts: { out?: string; quiet?: boolean; provenance?: boolean }) => {
         const xmlPath = path.resolve(process.cwd(), xmlArg);
         if (!fs.existsSync(xmlPath)) {
             process.stderr.write(`Error: BEAST XML not found: ${xmlPath}\n`);
@@ -2332,10 +2339,15 @@ program.command('import')
             }
         }
 
-        // (3) Build + write the manifest (stamped with the real version/sha/timestamp, like `mcmc --manifest`).
-        config.evolmovesVersion = readEvolmovesVersion();
-        config.gitSha = readGitSha();
-        config.timestamp = new Date().toISOString();
+        // (3) Build + write the manifest (stamped with the real version/sha/timestamp, like
+        //     `mcmc --manifest`) — unless `--no-provenance`, which leaves all three unset so the
+        //     builder's own defaults ('0.0.0' / null / '') apply.  Commander's `--no-x` convention
+        //     means `opts.provenance` is `true` by default and `false` when the flag is passed.
+        if (opts.provenance !== false) {
+            config.evolmovesVersion = readEvolmovesVersion();
+            config.gitSha = readGitSha();
+            config.timestamp = new Date().toISOString();
+        }
         let manifest;
         try {
             manifest = buildRunManifest(config, plugins);

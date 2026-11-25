@@ -23,10 +23,14 @@
 ## drop suites from every job at once, and look like a faster green run).
 ##
 ## Measured locally, so the timeouts are hang-catchers rather than suite-size limits:
-##   tier-1          364 suites / 3204 tests   ~5 min      (~28 min on a 2-core runner by 2026-09)
-##   native-cli      73 suites / ~741 tests    ~37 min     must be --runInBand
+##   tier-1          366 suites / 3214 tests   ~4.8 min    (~28 min on a 2-core runner by 2026-09)
+##   native-cli      73 suites / ~745 tests    ~37 min     must be --runInBand
 ##   backstop        1 suite / ~1019 cases     ~93 min     nightly/dispatch only
-##   cargo           333 tests                 ~2 min + the release compile
+##   cargo           347 tests                 ~2 min + the release compile
+## ⚠ These are the recorded justification for the `timeout-minutes` values, so they exist to let a
+## reader tell a HANG from genuine suite growth — which means they have to move with the suites.  They
+## were stale by 9 cargo tests and 4 jest tests until an adversarial review measured them (2026-11-24);
+## CLAUDE.md's ⚑ "update these together" rule covers this block.
 ## The long statistical suite (`npm run test:stat`, 1-2 h) stays out of CI entirely by design.
 name: CI
 

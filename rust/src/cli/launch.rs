@@ -145,9 +145,33 @@ pub fn build_mcmc_argv(
     let input = resolve_path(&inputs, "inputData", "inputAbsPath", ".stk", "input", 0)?
         .ok_or_else(|| "launch: manifest has no input (inputData/inputAbsPath)".to_string())?;
     let model = resolve_path(&inputs, "modelData", "modelAbsPath", ".json", "model", 1)?;
+    // ⛔ **A NULL OUTPUT SINK: REFUSED, and the refusal now NAMES THE REAL GAP rather than the symptom.**
+    //
+    // MEASURED 2026-11-24 (found by W1-5, whose `--no-provenance` made an imported manifest freezable):
+    //   * `evolmoves import` writes `outputs.outputAbsPath: null` — it converts an analysis, it does not
+    //     choose where a later run should write.
+    //   * The REFERENCE CLI RUNS such a manifest: `ts/cli/evolmoves.ts:2199` is
+    //     `if (manifest.outputs.outputAbsPath !== null) opts.output = …`, i.e. a null sink means "no
+    //     `-o`", exactly as the `traceAbsPath` arm below already treats a null trace.
+    //   * ⛔ But the native `mcmc` declares `output: String` REQUIRED (`args.rs:56`), so omitting the
+    //     flag here produces a clap usage error (exit 2) instead of a run — STRICTLY WORSE for the
+    //     reader than this named refusal.  MEASURED by building it both ways.
+    //
+    // So the gap is `mcmc --output`'s arity, not this function, and closing it is a PORT item in the
+    // plan's W6.B register (it needs the reference's no-`-o` behaviour measured for the history, the
+    // `--samples` sink and the `--rate4site` report prefix — three behaviours, not one).  Until then the
+    // refusal stands and says which tier is narrower.
     let output = match outputs.get("outputAbsPath") {
         Some(Value::String(p)) if !p.is_empty() => p.clone(),
-        _ => return Err("launch: manifest has no outputs.outputAbsPath".to_string()),
+        _ => {
+            return Err("launch: manifest has no outputs.outputAbsPath — an `evolmoves import` manifest \
+                        does not choose one.  The reference CLI RUNS such a manifest (its `-o` is \
+                        optional); the native `mcmc` requires `--output`, so this is a port gap in that \
+                        flag's arity rather than a defect in the manifest.  Re-run with an explicit \
+                        output: `evolmoves mcmc -i <input> -o <out.sto> …`, or add \
+                        `\"outputAbsPath\"` to the manifest."
+                .to_string())
+        }
     };
     let trace = match outputs.get("traceAbsPath") {
         Some(Value::String(p)) if !p.is_empty() => Some(p.clone()),
@@ -183,6 +207,65 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect()
+    }
+
+    /// ★ **A NULL OUTPUT SINK: the refusal must NAME THE PORT GAP, not just the missing field.**
+    ///
+    /// MEASURED: `evolmoves import` writes `outputs.outputAbsPath: null`, the REFERENCE CLI runs such a
+    /// manifest (`ts/cli/evolmoves.ts:2199` treats null as "no `-o`"), and the native `mcmc` declares
+    /// `--output` REQUIRED — so simply omitting the flag yields a clap usage error (exit 2), which is
+    /// worse than a named refusal.  Found by W1-5's own help-text claim; recorded as a W6.B PORT item.
+    ///
+    /// This pins both halves so neither can drift: the refusal fires, it says WHICH TIER is narrower
+    /// (so the next reader does not re-diagnose it as a manifest defect), and the narrow case with a
+    /// real sink is unchanged — including the `traceAbsPath` arm, which always had the shape `output`
+    /// will need when the port lands.
+    #[test]
+    fn a_null_output_sink_is_refused_naming_the_mcmc_arity_gap() {
+        let manifest = |outputs: Value| -> Value {
+            let mut m = Map::new();
+            m.insert("options".into(), Value::Object(Map::new()));
+            let mut inputs = Map::new();
+            inputs.insert("inputAbsPath".into(), Value::String("/abs/in.sto".into()));
+            m.insert("inputs".into(), Value::Object(inputs));
+            m.insert("outputs".into(), outputs);
+            Value::Object(m)
+        };
+        let outs = |o: Value, t: Value| -> Value {
+            let mut x = Map::new();
+            x.insert("outputAbsPath".into(), o);
+            x.insert("traceAbsPath".into(), t);
+            Value::Object(x)
+        };
+        let run = |outputs: Value| -> Result<Vec<String>, String> {
+            let dir = std::env::temp_dir().join(format!("evm-launch-null-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("mkdir");
+            let p = dir.join("manifest.json");
+            std::fs::write(&p, serde_json::to_string(&manifest(outputs)).unwrap()).expect("write");
+            let r = build_mcmc_argv(p.to_str().unwrap(), &nf());
+            let _ = std::fs::remove_dir_all(&dir);
+            r
+        };
+
+        // (1) the import shape: refused, with the cause named.
+        let e = run(outs(Value::Null, Value::Null)).expect_err("a null sink must be refused");
+        assert!(e.contains("no outputs.outputAbsPath"), "{e}");
+        assert!(e.contains("reference CLI RUNS such a manifest"), "the refusal must name WHICH tier is narrower: {e}");
+        assert!(e.contains("port gap"), "{e}");
+
+        // (2) an EMPTY STRING is the same case — an `-o ""` argv would be a silent write to nowhere.
+        assert!(run(outs(Value::String(String::new()), Value::Null)).is_err());
+
+        // (3) the narrow case is UNCHANGED: a real sink still gets its flag, and so does a real trace.
+        let c = run(outs(Value::String("/abs/out.sto".into()), Value::String("/abs/t.tsv".into())))
+            .expect("a manifest with a sink must still build an argv");
+        let oi = c.iter().position(|x| x == "-o").expect("-o must be present");
+        assert_eq!(c[oi + 1], "/abs/out.sto");
+        let ti = c.iter().position(|x| x == "--trace").expect("--trace must be present");
+        assert_eq!(c[ti + 1], "/abs/t.tsv");
+        // ...and a NULL trace is silently omitted, which is the shape `output` needs when W6.B lands.
+        let d = run(outs(Value::String("/abs/out.sto".into()), Value::Null)).expect("ok");
+        assert!(!d.contains(&"--trace".to_string()), "{d:?}");
     }
 
     #[test]

@@ -1689,8 +1689,13 @@ pub(crate) enum Cmd {
         /// Path to the manifest.json written by `evolmoves mcmc --manifest`.
         manifest: String,
     },
-    /// Import a BEAST2 XML analysis → EvolMoves sidecars (import-A: input.sto + dates.tsv +
-    /// trait.tsv byte-for-byte vs the TS CLI; the timestamped manifest.json is import-B, deferred).
+    /// Import a BEAST2 XML analysis → EvolMoves sidecars + a run-manifest.
+    ///
+    /// ⚠ Deliberately NOT "a RUNNABLE run-manifest", which an earlier version of this line said: the
+    /// manifest carries no output sink and `evolmoves launch` refuses one that has none, because
+    /// `mcmc --output` is required here while the reference's is optional (a port gap in that flag's
+    /// arity, named in `cli/launch.rs` and in the plan's W6.B register).  An adversarial review caught
+    /// the over-promise.
     Import {
         /// Path to the BEAST XML file to import.
         xml: String,
@@ -1700,6 +1705,11 @@ pub(crate) enum Cmd {
         /// Suppress the stderr notes.
         #[arg(short = 'q', long)]
         quiet: bool,
+        /// Omit the provenance stamp (timestamp, git revision, version) from manifest.json, so two
+        /// imports of the same XML produce byte-identical output.  The run itself is unaffected:
+        /// nothing reads those fields back.
+        #[arg(long = "no-provenance")]
+        no_provenance: bool,
     },
     /// Print this binary's build provenance as JSON: the exact compiler build, the target and the CPU
     /// features it was compiled for, the optimisation settings, the numeric execution mode, and the

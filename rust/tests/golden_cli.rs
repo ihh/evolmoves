@@ -238,10 +238,11 @@ fn every_cli_content_check_passes_on_the_frozen_bytes_and_fails_on_a_degenerate_
     // MEASURED: the first batch declares 13 content instruments — score-msa 2, consensus-tree 3,
     // consensus-alignment 3, model-finder 3, init 2.
     assert!(
-        checked >= 20,
-        "expected 20 content instruments — the first batch's 13 plus `cli/import-sidecars`' 7 — exercised \
-         {checked}.  ⚠ This floor was left at 13 when the SIBLING layer floor was re-measured 9 -> 13, so \
-         the new cell's instruments were unasserted; an adversarial review caught the asymmetry"
+        checked >= 31,
+        "expected 31 content instruments — the first batch's 13, `cli/import-sidecars`' 7 and \
+         `cli/import-manifest`' 11 — exercised {checked}.  ⚠ This floor was left at 13 when the SIBLING \
+         layer floor was re-measured 9 -> 13, so a new cell's instruments went unasserted; an \
+         adversarial review caught that asymmetry, which is why it is now re-measured with every cell"
     );
     eprintln!("golden cli: {checked} content instrument(s) proven to bite");
 }
@@ -276,6 +277,88 @@ fn single_oracle_cli_cells_are_a_declared_countable_list() {
 }
 
 // ───────────────────────────────────────────── the H9 scope statement, as a CHECKED premise
+
+/// ★ **THE `cli/import-manifest` CELL'S INSTRUMENTS MUST DISCRIMINATE ITS OWN CONVERSION — and this
+/// is the gate for the strongest finding W1-5's adversarial review produced.**
+///
+/// MEASURED at the time: the cell's first EIGHT content instruments (a line count, three provenance
+/// defaults, three out-dir paths, `"timeTree": true`, `"gtr": true`) ALL PASSED on three SIBLING
+/// corpus conversions — `b-exponential-growth-coalescent`, `c-bdsky-serial-epi` and
+/// `g-dated-tip-coalescent` — which differ from this fixture in the CLOCK and the TREE PRIOR, i.e. in
+/// the two things it exists to pin.  `"timeTree": true` holds for 13/13 corpus fixtures and
+/// `"gtr": true` for 10/13, so neither carried fixture-specific information.  A `golden regen` after
+/// an importer change that re-mapped the UCLN relaxed clock to a strict clock would have been blessed:
+/// the byte freeze is re-taken from whatever the generator says, so on a regen the content instruments
+/// are the ONLY defence (T-2).
+///
+/// Three instruments were added — `"strictClock": false` positively, plus `"bdsky": true` and
+/// `"growthCoalescentExp": true` required ABSENT (the default constant coalescent sets no flag, so
+/// absence is the only way to assert it).  ⛔ This test is what keeps that true: it runs the REAL
+/// predicate (`eval_content_check`) over each sibling's REAL conversion and requires every one to be
+/// REJECTED.  Measuring it once in a `why` is what let eight instruments look like coverage.
+#[test]
+fn the_import_manifest_cell_rejects_its_sibling_conversions() {
+    let (idx, root) = load();
+    let spec = idx
+        .cells
+        .iter()
+        .find(|c| c.id == "cli/import-manifest")
+        .expect("the cell must exist; it is the W1-5 artifact");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../doc/examples/beast");
+    // Deliberately NOT a glob: these three are the fixtures MEASURED to defeat the original
+    // instrument set, named so a reader can see which question each one asks.
+    let siblings = ["b-exponential-growth-coalescent", "c-bdsky-serial-epi", "g-dated-tip-coalescent"];
+
+    // (1) the cell's own conversion must still PASS every instrument — else the test is inverted.
+    let run_import = |xml: &Path, w: &Path| -> Vec<u8> {
+        let out = w.join("outdir");
+        let st = std::process::Command::new(BIN)
+            .args(["import", xml.to_str().unwrap(), "-o", out.to_str().unwrap(), "--no-provenance", "-q"])
+            .output()
+            .expect("spawn import");
+        assert!(st.status.success(), "import {}: {}", xml.display(), String::from_utf8_lossy(&st.stderr));
+        let raw = std::fs::read(out.join("manifest.json")).expect("read manifest");
+        // The cell freezes this layer in TOKEN form, so the instruments are written against tokens.
+        let rendered = out.to_string_lossy().to_string();
+        String::from_utf8_lossy(&raw).replace(&rendered, "{{outdir}}").into_bytes()
+    };
+
+    let own_xml = root.join(&spec.inputs[0].file);
+    let w = work("imp-own");
+    let own = run_import(&own_xml, &w);
+    for c in &spec.require.content {
+        golden::eval_content_check(c, &own)
+            .unwrap_or_else(|e| panic!("the cell's OWN conversion must satisfy every instrument: {e}"));
+    }
+    let _ = std::fs::remove_dir_all(&w);
+
+    // (2) ...and every sibling must be REJECTED by at least one.
+    let mut rejected = 0usize;
+    for name in siblings {
+        let xml = corpus.join(format!("{name}.xml"));
+        if !xml.is_file() {
+            panic!("corpus fixture {} is missing; this test's premise is that it exists", xml.display());
+        }
+        let w = work(&format!("imp-{name}"));
+        let bytes = run_import(&xml, &w);
+        let failures: Vec<String> = spec
+            .require
+            .content
+            .iter()
+            .filter_map(|c| golden::eval_content_check(c, &bytes).err())
+            .collect();
+        let _ = std::fs::remove_dir_all(&w);
+        assert!(
+            !failures.is_empty(),
+            "cli/import-manifest's instruments PASS on the sibling conversion {name} — so they do not \
+             discriminate this fixture's clock/tree-prior semantics, which is exactly the hole an \
+             adversarial review measured in the first eight.  Add a needle that separates them."
+        );
+        rejected += 1;
+        eprintln!("  {name}: rejected by {} instrument(s)", failures.len());
+    }
+    assert_eq!(rejected, siblings.len());
+}
 
 /// ⛔ The ExecMode control is deliberately NOT inherited here, and this test is why that is a scope
 /// statement rather than an omission.
@@ -353,13 +436,14 @@ fn the_execmode_control_is_absent_because_this_family_is_execmode_insensitive() 
         let _ = std::fs::remove_dir_all(&w);
     }
     // MEASURED: score-msa 1, consensus-tree 3, consensus-alignment 2, model-finder 2, init 1 = the
-    // first batch's 9, plus `cli/import-sidecars`' 4 (two sidecars, stdout, stderr) = 13 FROZEN — of
-    // which stderr is `recorded` and therefore skipped, so 12 are COMPARED.  A lower count means a cell
+    // first batch's 9, plus `cli/import-sidecars`' 4 (two sidecars, stdout, stderr) and
+    // `cli/import-manifest`' 1 = 14 FROZEN — of which stderr is `recorded` and therefore skipped, so
+    // 13 are COMPARED.  A lower count means a cell
     // lost a layer; a rising `recorded_skipped` means more of this family is stored-but-unasserted,
     // which is a fact worth seeing rather than a silent narrowing.
     assert!(
-        compared >= 12,
-        "expected 12 COMPARED cli layers (13 frozen minus the 1 `recorded`), compared {compared} and \
+        compared >= 13,
+        "expected 13 COMPARED cli layers (14 frozen minus the 1 `recorded`), compared {compared} and \
          skipped {recorded_skipped}"
     );
     assert!(

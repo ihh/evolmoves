@@ -1076,7 +1076,114 @@
         ]
       },
       "trust": "single-oracle",
-      "note": "The FIRST cell to use the {{outdir}} DIRECTORY sink (W1-4) and the first whose stdout is byte-certified in TOKEN form (W1-3).  `import -o` is a directory, not a file and not a prefix: it writes up to four files INSIDE it, so neither {{out}} nor {{outprefix}} could express it and no import cell could be frozen before. MEASURED 2026-11-23: the two deterministic sidecars (input.sto, dates.tsv) are byte-identical native == reference, and the stdouts are raw-DIFFERENT but token-form EQUAL -- which is precisely the certification path a completeness critic proved had no gate, so this cell is that gate end to end. ⛔ manifest.json is DELIBERATELY NOT frozen: it carries a wall-clock timestamp plus the absolute out-dir twice (re-measured 2026-11-23: options.input and inputs[].inputAbsPath), and §4.5 refuses it until W1-5 makes the GENERATOR deterministic -- normalising a sink FILE is exactly the redaction shape that section forbids, which is why NORMALIZABLE_LAYERS excludes sink files."
+      "note": "The FIRST cell to use the {{outdir}} DIRECTORY sink (W1-4) and the first whose stdout is byte-certified in TOKEN form (W1-3).  `import -o` is a directory, not a file and not a prefix: it writes up to four files INSIDE it, so neither {{out}} nor {{outprefix}} could express it and no import cell could be frozen before. MEASURED 2026-11-23: the two deterministic sidecars (input.sto, dates.tsv) are byte-identical native == reference, and the stdouts are raw-DIFFERENT but token-form EQUAL -- which is precisely the certification path a completeness critic proved had no gate, so this cell is that gate end to end. \u26a0 manifest.json is deliberately not frozen by THIS cell, and is now frozen by its OWN cell `cli/import-manifest` (W1-5): the generator stopped stamping a wall clock (--no-provenance) and the absolute out-dir (2-3 occurrences, 3 on this fixture) is covered by W1-3 path normalisation, which W1-5 made available to a sink FILE -- see PROCESS_TEXT_LAYERS for that plan correction and its measured counts.  This cell's own question is UNCHANGED.  \u26d4 An earlier version of this sentence justified the omission by \"normalising a sink FILE is exactly the redaction shape \u00a74.5 forbids, which is why NORMALIZABLE_LAYERS excludes sink files\" -- the rule it cited was REVERSED by W1-5 and the constant it named no longer exists; an adversarial review caught the staleness."
+    },
+  {
+   "id": "cli/import-manifest",
+   "family": "cli",
+   "file": "cells/cli/import-manifest.json",
+   "argv": [
+    "import",
+    "{{in:xml}}",
+    "-o",
+    "{{outdir}}",
+    "--no-provenance",
+    "-q"
+   ],
+   "inputs": [
+    {
+     "token": "xml",
+     "file": "inputs/c008e3f691d4704e/m-coalescent-relaxed-clock.xml"
     }
+   ],
+   "layers": [
+    "outdir:manifest.json"
+   ],
+   "normalize": {
+    "outdir:manifest.json": [
+     "paths"
+    ]
+   },
+   "require": {
+    "content": [
+     {
+      "check": "layer-min-lines",
+      "layer": "outdir:manifest.json",
+      "at_least": 320,
+      "why": "MEASURED at mint: 327 lines -- the FULL option set (310 keys) plus the header, inputs and outputs blocks. ! DELIBERATELY WEAK, and its scope is stated so nobody mistakes it for more: `manifest_builder` emits every option key unconditionally, so the line count is a near-constant function of the OPTION SPEC (measured 326-327 across all 13 corpus XMLs), not of the conversion -- it can only catch a wholesale builder failure. The instruments that discriminate THIS conversion are the value needles below (timeTree / gtr / strictClock / the two absent tree priors); an adversarial review measured that without those, three sibling fixtures passed every check this cell had."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "\"timestamp\": \"\"",
+      "at_least": 1,
+      "why": "*** THE W1-5 INSTRUMENT. The wall-clock stamp is OMITTED (the field falls through to the builder's own default), which is what makes this manifest a pure function of its inputs and therefore freezable at all. On a `golden regen` the byte freeze is re-taken from whatever the engine says, so this predicate is what refuses a regen that quietly re-introduced the clock -- MEASURED end to end: dropping `--no-provenance` from this cell's argv and regenerating is refused AT THE REGEN, printing this very `why`. ! That was FALSE until W1-5's completeness critic measured it: `write_cell` evaluated content instruments only for a REFUSAL cell and only on `stderr.txt`, so the regen exited 0 and the next verify caught it a command later. Now gated by `a_regen_onto_a_degenerate_answer_is_refused_at_the_regen`."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "\"evolmovesVersion\": \"0.0.0\"",
+      "at_least": 1,
+      "why": "MEASURED: the version stamp is omitted too, so the field reads the builder's own default. *** It had NO instrument in the first version of this cell -- an adversarial review found the asymmetry -- and it is the one of the three that MOVES ON A VERSION BUMP, i.e. exactly when a regen is tempting. ! It is also the field where the two tiers genuinely DISAGREE when the flag is absent (native 1.0.0 vs reference 0.0.0, a live TS ESM __dirname defect recorded in the plan's W6.B register), so a regen that re-introduced the stamp would freeze a tier-specific value."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "\"gitSha\": null",
+      "at_least": 1,
+      "why": "MEASURED: the git revision is omitted too, so the field reads the builder's own default. ! SCOPE, stated because an earlier version of this `why` overclaimed and an adversarial review caught it: `read_git_sha` returns None when `git rev-parse HEAD` fails, which `import.rs` maps to the SAME `null` -- so this needle cannot by itself refuse a regen that re-enabled provenance in an environment without a repository. It asserts that the field is not a frozen SHA (which would equal HEAD-at-mint and go red on the next commit); the sibling `\"timestamp\": \"\"` needle is what refuses a re-enabled stamp, and the two are declared together for that reason."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "{{outdir}}/input.sto",
+      "at_least": 2,
+      "why": "MEASURED at mint: EXACTLY TWICE -- `options.input` and `inputs.inputAbsPath`. Both repoint sites are asserted (at 1, either alone would satisfy it), and the TOKEN form asserts the path normalised, i.e. that the manifest names the sidecar THIS run wrote. A relative or wrong-directory path does not match the render map and fails the comparison."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "{{outdir}}/dates.tsv",
+      "at_least": 1,
+      "why": "MEASURED: the tip-date sidecar option value is repointed at the file the conversion wrote. This XML is dated; losing it would make the replayed run contemporaneous while every other byte stayed plausible."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "\"timeTree\": true",
+      "at_least": 1,
+      "why": "MEASURED: the converted run is a DATED time-tree analysis. If the conversion stopped setting this, `launch` would replay a free-branch-length run from a dated BEAST XML -- a different model, with no missing file to notice."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "\"strictClock\": false",
+      "at_least": 1,
+      "why": "*** THE FIXTURE'S OWN DISCRIMINATOR, and the cell had nothing like it until an adversarial review MEASURED the gap. This XML is a UCLN RELAXED clock, and `doc/examples/beast/m-coalescent-relaxed-clock.expected` states the test's assertion as a NEGATIVE: 'NOT --strict-clock'. Measured over the sibling conversions, `strictClock` is TRUE for b-exponential-growth-coalescent, c-bdsky-serial-epi and g-dated-tip-coalescent and FALSE only here -- so this one needle separates this conversion from three fixtures that previously satisfied every instrument the cell had. It fails if the clock mapping flips AND if the key vanishes."
+     },
+     {
+      "check": "layer-absent",
+      "layer": "outdir:manifest.json",
+      "needle": "\"bdsky\": true",
+      "why": "MEASURED: this XML is a CONSTANT coalescent, which the converter expresses by setting no alternative tree-prior flag at all -- so the only way to assert it is to require the alternatives ABSENT. Non-vacuous by measurement: c-bdsky-serial-epi's conversion contains this exact string. A regen that re-mapped the coalescent onto a birth-death skyline would otherwise be blessed with every other byte plausible."
+     },
+     {
+      "check": "layer-absent",
+      "layer": "outdir:manifest.json",
+      "needle": "\"growthCoalescentExp\": true",
+      "why": "MEASURED: the sibling of the check above, for the other tree prior this corpus can produce -- b-exponential-growth-coalescent's conversion contains this exact string, and this one does not. Together the two pin 'the tree prior is the DEFAULT constant coalescent', which no positive needle can express because the default sets no flag."
+     },
+     {
+      "check": "layer-min-occurrences",
+      "layer": "outdir:manifest.json",
+      "needle": "\"gtr\": true",
+      "at_least": 1,
+      "why": "MEASURED: the BEAST site model (an HKY/GTR substitution model) was carried into the run options. It is the one substitution flag this fixture's XML turns on, so it discriminates a real site-model conversion from an all-defaults manifest."
+     }
+    ]
+   },
+   "trust": "single-oracle",
+   "note": "import-B, the layer W1-4 deliberately left unfrozen.  \u26a0 `-q` is in the argv because this cell's question is the MANIFEST: the conversion WARNs are the SIBLING cell's question (`cli/import-sidecars` freezes and asserts them, including the `--electric-monk` advice), and the MINT DRIVER (scripts/golden/mint.ts) refuses to ignore unexpected native stderr, pointing the author at the layer list -- so the two cells divide the subcommand's answer rather than both carrying the same stream.  \u26a0 The Rust harness itself has no such rule outside a refusal cell; an adversarial review caught this sentence crediting it to the wrong tier.  SHIPPED by W1-5 in two halves, both MEASURED.  (1) THE GENERATOR: `--no-provenance` (both tiers, same spelling) skips the three stamped fields so each falls through to the builder's own default -- the `__build-manifest` shape, where provenance arrives from outside or not at all.  Two native runs are then byte-identical, and native == reference byte-for-byte.  *** NOT a `volatile_fields` redaction list, which plan 4.5 refuses BY NAME and which `native-cli-import-manifest.test.ts` currently uses (four regexes over the output of the thing under test); the generator simply does not fabricate provenance it was not given, and `manifest_builder.rs` needed no change at all.  (2) THE OUT-DIR, which no generator fix can reach: the manifest embeds the absolute sidecar paths 3 times on this fixture (`options.input`, `options.dates`, `inputs.inputAbsPath`) -- deliberately, since that is what lets `launch` replay from elsewhere -- so the layer declares W1-3 path normalisation, and this is the FIRST non-stream layer to do so.  See `PROCESS_TEXT_LAYERS` for the plan correction that allows it and the three measured counts behind it."
+  }
   ]
 }

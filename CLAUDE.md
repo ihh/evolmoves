@@ -111,7 +111,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **439 suites / 4970 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **440 suites / 4978 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -119,9 +119,8 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **365 of 365 suites, 3208 of 3208
-tests, ZERO SKIPS, ~4.7 min** — ✔ re-measured 2026-11-23 via the new `npm run test:tier1` (+1 suite / +4 tests
-over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **366 of 366 suites, 3214 of 3214
+tests, ZERO SKIPS, ~4.8 min** — ✔ re-measured 2026-11-24 (+2 suites / +10 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; and `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
@@ -146,7 +145,7 @@ margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
-seconds) **/ ≈743 tests, ~37 min** (⚠ the 743 is INHERITED-UNVERIFIED (741 + W1-4's 2 new `native-cli-import-sidecars` cells, the only measured delta) — it needs the full 37-min run and is the one tier
+seconds) **/ ≈745 tests, ~37 min** (⚠ the 745 is INHERITED-UNVERIFIED (741 + W1-4's 2 new `native-cli-import-sidecars` cells + W1-5's 2 new `native-cli-import-manifest` cells — MEASURED: `npx jest native-cli-import` 29 → 31) — it needs the full 37-min run and is the one tier
 figure nobody has re-measured; the SUM in the headline above carries that caveat with it) (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
 `native-cli-tranche0-guards` (53), the Tranche-0 guard-audit gate, + a net +1 in `native-cli-tuning-flags` where the vacuous
 `max-branch-length` PARITY cell became a refusal cell plus a `--max-seq-length` parity cell; before that, +1 suite / +15 tests on 2026-10-31:
@@ -159,7 +158,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **341 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 244, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **341** on 2026-11-23/24 = the endgame's Phase-A increments 1-4 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink).  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 24**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 7, `golden_kernel.rs` 17, lib 244 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
+Rust: **347 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate).  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 (`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
 the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
@@ -170,6 +169,157 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 5 — W1-5: `import`'s manifest is deterministic AT SOURCE (2026-11-24)
+Plan `doc/plans/rust-endgame.md` §3 W1-5; it also LIFTS §4.5's `import × manifest.json` refusal.  The
+manifest is `import`'s primary output and the golden tier could not freeze it: a wall-clock
+`timestamp` plus the absolute out-dir.  ⛔ Its only gate today
+(`native-cli-import-manifest.test.ts`) compares the bytes through a FOUR-ENTRY REDACTION normaliser —
+the `volatile_fields` shape §4.5 refuses BY NAME — and that gate **dies with TypeScript**.
+- **★ THE ROW'S OWN SCOPE WAS WRONG IN THREE MEASURED WAYS, and that is the reusable part.**
+  **(1) THREE volatile fields, not one** — `timestamp`, `gitSha` AND `evolmovesVersion`.
+  **(2) The out-dir occurs 2-3 times, not 2** (3 on the cell's own fixture: `options.input`,
+  `options.dates`, `inputs.inputAbsPath`), and the set is NOT fixed — `import.rs` loops over three trait-sidecar OPTION KEYS
+  (`mascoDemeData`/`traitData`/`bdmmDemeData`) pointing at the single `trait.tsv` it writes, so a
+  fixture activating one carries a fourth occurrence.  **(3) `gitSha` is the worse field:**
+  `read_git_sha` runs `git rev-parse HEAD` in the INHERITED cwd, so a frozen value equals HEAD-at-mint
+  and goes red on the NEXT COMMIT — and is `null` for anyone verifying from outside a repository.
+- **THE FIX — `--no-provenance`, on BOTH tiers, same spelling.** It skips the three stamps so each
+  falls through to the builder's own default (`"0.0.0"` / `null` / `""`).  ⛔ **NOT a redaction list:**
+  `manifest_builder.rs` needed NO change at all (it already takes all three via its config — the
+  `__build-manifest` shape, a hidden subcommand that reads no clock and whose own gate is green
+  byte-for-byte); only the two CALL SITES stamped.  The generator simply stops fabricating provenance
+  it was not given.  ★ **Why BOTH tiers rather than a native-only switch:** a golden cell is minted by
+  byte-equality against the reference, and both tiers stamp a wall clock — the same behaviour, never
+  the same value — so determinism had to be reachable **from the CELL'S OWN ARGV, on both legs**.
+  `--reproducible` could not carry it (`run_cell` prepends it to the native leg only, and MEASURED it
+  is a no-op for the manifest).  Nothing reads those fields back — verified by grep across
+  `ts/`, `rust/`, `web/src/`, `scripts/` and `ts/ledger/`: the three are written and type-declared, never
+  read.  ⚠ The MECHANISM is not "both readers are equally narrow": TS's `readManifest` also validates
+  `manifestVersion !== 1` and `command !== 'mcmc'` before touching those objects, which the Rust
+  `build_mcmc_argv` reads at all — a separate asymmetry, recorded rather than smoothed over.
+- **MEASURED:** two native runs byte-identical in token form; native == reference byte-for-byte (327
+  lines, 0 differing); the three fields reading the defaults; **0 residual absolute paths**.
+- **★ A PLAN CORRECTION, and it reverses a rule the previous increment wrote: §4.5's claim that the
+  out-dir half *"has no normalisation answer"* is MEASURABLY FALSE.**  W1-3's token-reverse
+  substitution covers it completely, and it is NOT the redaction shape that section forbids, on three
+  CHECKABLE counts: **(a)** it rewrites ONLY strings the HARNESS supplied — every pair comes from the
+  render map, so a value the tool computed independently cannot match; **(b)** it is LOSSLESS, where a
+  `volatile_fields` list is definitionally lossy (`{{in:lg}}` / `{{in:lgc10}}` stay distinct where
+  `<path>` would collapse them); **(c)** the properties worth asserting SURVIVE — MEASURED, the
+  reference writes its file list RELATIVE while the native writes ABSOLUTE, and that difference does
+  not match the map, so normalisation cannot hide it.  ⇒ `NORMALIZABLE_LAYERS` (a 2-name
+  allow-list) is GONE, replaced by `PROCESS_TEXT_LAYERS` (the layers residual-scanned
+  UNCONDITIONALLY) plus **the property of the BYTES the list was actually protecting**: a normalised
+  layer must be valid UTF-8, since `PathNormalizer::apply` round-trips through a lossy decode and
+  would otherwise freeze U+FFFD corruption AS THE ANSWER.  Gated, non-vacuous, and hoisted to a
+  PRE-PASS so the refusal names the cause (sitting in the artifact loop it surfaced as an unexplained
+  native-vs-reference size mismatch) and so it also covers a NATIVE-ONLY layer, where no certification
+  fires at all.  One lib test was RE-BASELINED rather than deleted — its own wording (*"widening this
+  list is a design decision, not a tweak"*) was the warning it deserved.
+- **NEW CELL `cli/import-manifest`** (11 instruments, incl. `"timestamp": ""` and `"gitSha": null` as
+  the W1-5 regen guards, and `{{outdir}}/input.sto` at **≥2** because both repoint sites must survive)
+  + **import-B4**, a jest describe that RENDERS THE CELL'S OWN ARGV.  On ITS fixture it is strictly
+  stronger than the 13 pre-existing per-XML rows — they are blind to a divergence in any field they
+  rewrite — but it is WEAKER in fixture coverage (1 XML vs 13), so it does not subsume them and they
+  stay.  ⚠ "Strictly stronger" alone was a subsumption word used for a one-dimensional improvement; an
+  adversarial review caught it in three places, including a committed provenance field.  ★ MEASURED,
+  they hide a real one — `evolmovesVersion` **1.0.0 native vs 0.0.0 reference**.  ⚠ `-q` IS in the
+  cell's argv: the conversion WARNs are the SIBLING cell's question, so the two cells divide the
+  subcommand's answer rather than both carrying the same stream.
+- **★ A CAPABILITY GAP FOUND THROUGH THIS INCREMENT'S OWN HELP TEXT, and DEFERRED-BY-NAME.** `import`
+  advertised *"a runnable run-manifest"*; MEASURED, the native `launch` REFUSES every imported manifest
+  (*"manifest has no outputs.outputAbsPath"*) while the reference RUNS it — `import` writes
+  `outputAbsPath: null` because it converts an analysis rather than choosing where a later run writes,
+  and `ts/cli/evolmoves.ts:2199` treats null as *"no `-o`"*.  ⛔ **Omitting `-o` in `launch` does NOT
+  fix it:** the native `mcmc` declares `--output` REQUIRED, so the argv then fails clap with a usage
+  dump (exit 2) — measured by building it both ways, and strictly worse than a named refusal.  The real
+  item is **`mcmc --output`'s ARITY** (three sinks need the reference measured: the history,
+  `--samples`, `--rate4site`'s prefix) ⇒ a W6.B PORT row.  Shipped here: the refusal NAMES which tier
+  is narrower, gated by `a_null_output_sink_is_refused_naming_the_mcmc_arity_gap`, and the help text
+  drops the over-promise.
+- **TWO CROSS-TIER DIVERGENCES RECORDED, NOT FIXED** (now in the plan's W6.B register, each with its
+  OWN attribution rather than a shared one): `readEvolmovesVersion()` resolves `package.json`
+  through **`__dirname`**, which does not exist under ESM, so EVERY `npx tsx` manifest silently claims
+  `0.0.0` (under jest it returns 1.0.0 — jest transforms to CJS — which is why `cli.test.ts` only
+  asserts `typeof === 'string'`);.  ⚠ **The second one is NOT a TS defect and that attribution is
+  CORRECTED here:** TS `import -q` prints the "Wrote N file(s)" footer while the NATIVE suppresses it
+  (native stderr 0 bytes, TS 7 lines) — i.e. the native suppresses strictly MORE, and each tier matches
+  its OWN help (TS: *"Suppress the warnings / unsupported-construct report on stderr"*, the narrow
+  scope; native: *"Suppress the stderr notes"*, the broad one).  Under "TypeScript is the executable
+  spec until retirement" the NATIVE is the tier that narrowed, so this is an open faithfulness
+  divergence with the direction undecided, not a reference bug — an adversarial review caught the
+  mis-attribution.
+- **★ THE ADVERSARIAL REVIEW'S STRONGEST FINDING: the cell's instruments could not tell this conversion
+  from THREE SIBLING FIXTURES.**  4 lenses → 33 candidates → 85 refute-by-default verdicts.  MEASURED
+  with the production predicate: all 8 original instruments PASS on `b-exponential-growth-coalescent`,
+  `c-bdsky-serial-epi` and `g-dated-tip-coalescent` — conversions that differ in the CLOCK and the TREE
+  PRIOR, the two things this fixture exists to pin.  `"timeTree": true` holds for 13/13 corpus fixtures
+  and `"gtr": true` for 10/13, so neither carried fixture-specific information, and the fixture's own
+  `.expected` file states its discriminator as a NEGATIVE (*"NOT --strict-clock"*) which nothing read.
+  ⇒ THREE model-semantics instruments added, and — because measuring a discrimination ONCE in a `why`
+  is exactly what let eight instruments look like coverage — a cargo gate
+  (`the_import_manifest_cell_rejects_its_sibling_conversions`) that runs the REAL predicate over each
+  sibling's REAL conversion and requires every one REJECTED (b by 2 checks, c by 2, g by 1).  ✔ Proven
+  to bite: with the three removed it fails naming the sibling. ⇒: `"strictClock": false` positively (MEASURED: the three
+  siblings all say `true`), plus `"bdsky": true` and `"growthCoalescentExp": true` required ABSENT —
+  the only way to assert "the DEFAULT constant coalescent", which sets no flag.  ✔ **All three siblings
+  are now REJECTED** (b fails 2 checks, c fails 2, g fails 1), and the frozen bytes did not move
+  (sha `523e8a59…` before and after), so the cell's answer is unchanged and only its instruments grew.
+  ⚠ `layer-min-lines` was ALSO exposed as near-vacuous — `manifest_builder` emits all 310 option keys
+  unconditionally, so the count is a function of the option SPEC (326-327 across all 13 XMLs) — and its
+  `why` now says so instead of claiming to guard the conversion.
+- **Also from the review, each measured:** the jest renderer had become a FOURTH replica of the
+  sink-token map (and the two jest copies silently passed an unknown token through as a literal, where
+  the Rust one refuses) ⇒ one shared `__test_helpers__/golden-cell-argv.ts` with a LOUD refusal, plus a
+  TIER-1 drift guard (`golden-cell-argv.test.ts`, 6) that reads `SINK_TOKENS`, `SINK_TOKEN_PREFIXES`
+  AND the `render_sink_token` match arms OUT OF THE RUST SOURCE — ✔ proven to bite by re-introducing the
+  exact W1-4 drift (`{{hash}}` → `h`), which it reports as *"Expected /w/trajectory.hash, Received
+  /w/h"*;
+  `mint.ts` did the same lossy UTF-8 decode one step UPSTREAM of the new Rust guard, so it could have
+  reported two different byte streams EQUAL and handed the writer a U+FFFD-corrupted file ⇒ the same
+  check, at the point of damage; the `"gitSha": null` instrument cannot refuse the regen its `why`
+  claimed (a `git`-less environment yields the same `null`) ⇒ scope corrected, with `timestamp` named
+  as the member that does refuse; and `ci.yml`'s timeout-justifying measurements were stale by 9 cargo
+  tests.
+- **★★ AND THE COMPLETENESS CRITIC FOUND THAT TWO COMMITTED PROVENANCE FIELDS WERE ASSERTING A
+  REFUSAL THAT DID NOT EXIST — measured, not inferred.**  `write_cell` evaluated content instruments
+  only for a REFUSAL cell and only on `stderr.txt`, so **`golden regen` — the one write path with no
+  reference certification at all, and the one the cells' own `why` fields name — froze whatever the
+  engine said and exited 0.**  ✔ REPRODUCED: dropping `--no-provenance` from `cli/import-manifest`'s
+  argv and regenerating wrote a live wall-clock `timestamp` and reported success.  (The next `verify`
+  caught it, so the guard was DEFERRED, not absent — but *"this predicate is what refuses a regen"*
+  was a Pattern-8 claim inside the one field a reader cannot check.)  ⇒ `check_content_instruments`
+  now runs for **every layer of every write mode**, over the bytes that get FROZEN (so a normalised
+  layer's token-form needles still apply).  ✔ The same reproduction is now refused AT THE REGEN,
+  printing the instrument's own `why`.  **T-15 measured row by row before shipping: all 14 `mcmc`+`cli`
+  cells still regen cleanly and `golden verify` is unmoved.**  The third copy of the false claim — the
+  `NonVacuity::content` doc, which had promised this since R1e — is corrected in place rather than
+  deleted, because the gap between what a doc promised and what the code did is the thing worth
+  reading.
+- **Two more the critic measured, both now gated.**  **(a)** The residual-scan widening to EVERY layer
+  — the increment's own stated safety property — was asserted by NOTHING: reverting it left all 17
+  test binaries byte-identical in pass/fail, because no test minted an UNDECLARED sink-file layer
+  carrying a rendered path.  **(b)** `residual()` substring-matched with no path boundary, so a
+  PRISTINE regen against a golden tree at the relative root `gt` was REFUSED — `gt` occurs inside
+  `"gtr": true` — and the refusal then stated confidently that *"the render map does not know the path
+  that survived — it is one the binary made itself"*, prescribing work on a defect that does not
+  exist.  ⚠ W1-5 raised that reachability sharply: before it only process STREAMS could be normalised,
+  now a JSON manifest full of ordinary English words can be.  ⇒ `contains_at_path_boundary` (a match
+  counts only where the next character cannot continue the path component), and one gate pins both:
+  the undeclared-sink refusal, `gt`-inside-`gtr` NOT refused, and `gt/` still refused.  Both proven to
+  bite by reverting them.
+- **GATES:** cargo **347** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=35` · `native-cli-import*`
+  **31/31** · tier-1 365/365 suites 3208/3208 · clippy (lib + cli) 0 · typecheck 0.  ⛔ No backstop run, and the
+  reason is MEASURED rather than argued: **two full `wasm-pack` builds — HEAD and this working tree —
+  produce a BYTE-IDENTICAL `evolmoves_bg.wasm`** (sha256 `28249a54850e2072b7…` both), which is the
+  strongest available proof that the TS leg cannot have moved and makes the 93-minute backstop a
+  formality.  ⚠ It was worth measuring rather than asserting: an earlier version of this line said
+  *"the only Rust source touched outside the `[[bin]]` is `cli/golden.rs`, which is
+  `#[cfg(not(target_arch = "wasm32"))]`"* — FALSE once `launch.rs` moved, since `cli/launch.rs` IS
+  compiled into the cdylib (it carries no `#[wasm_bindgen]` export and its only caller is the native
+  `[[bin]]`, so it is dead code there, but the blanket claim was stale).  Caught by checking it, not
+  by a gate.
 
 ### Rust-endgame Phase A, increment 4 — W1-4: the `{{outdir}}` DIRECTORY sink (2026-11-23)
 Plan `doc/plans/rust-endgame.md` §3 W1-4 (sized XS; the refactor it forced was not).  `import -o` is the
@@ -182,10 +332,12 @@ files INSIDE it — so no `import` cell could be frozen at all.
   exist: `import` calls `create_dir_all` itself, and pre-creating it would hide a subcommand that
   stopped doing so.
 - **NEW CELL `cli/import-sidecars`** — ✔ MEASURED: both deterministic sidecars (`input.sto`,
-  `dates.tsv`) are byte-identical native == reference.  ⛔ `manifest.json` is DELIBERATELY not frozen
-  (a wall-clock timestamp + the absolute out-dir twice) and stays refused per §4.5 until **W1-5** makes
-  the GENERATOR deterministic — normalising a sink FILE would be the redaction shape that section
-  forbids, which is why `NORMALIZABLE_LAYERS` excludes sink files.
+  `dates.tsv`) are byte-identical native == reference.  ⚠ `manifest.json` is not frozen by THIS cell —
+  it has its own, `cli/import-manifest`, shipped the next day by **W1-5** (see the increment-5 landmark
+  above).  ⛔ The forward-looking half of this bullet was STALE within a day and an adversarial review
+  caught it: it said the manifest *"stays refused per §4.5 … normalising a sink FILE would be the
+  redaction shape that section forbids, which is why `NORMALIZABLE_LAYERS` excludes sink files"* — W1-5
+  REVERSED that rule with three measured counts and the named constant no longer exists.
 - **★ Its `stdout.txt` is `certified_by: "ts-cli"` IN TOKEN FORM, and that is the increment's real
   payoff.** `import`'s entire stdout is a path, so the two legs — which render into DIFFERENT
   directories — have RAW stdout that differs BY CONSTRUCTION while the token forms are EQUAL (measured
@@ -306,9 +458,12 @@ else.
   **off by one** — `run_cell` PREPENDS `--reproducible`, so `argv_rendered[i]` is the render of
   `spec.argv[i−1]`; a naive zip maps every token to its PREDECESSOR's path, with the only symptom a
   frozen cell whose substitutions silently do nothing.
-- **Declared per layer, and ALLOW-LISTED** (`NORMALIZABLE_LAYERS` = the two process TEXT streams). ⛔ A
-  sink FILE may legitimately contain a path — `import`'s manifest does, deliberately, since that is what
-  lets `launch` replay from elsewhere — so normalising one would be redacting the subject.
+- **Declared per layer, and (as shipped) ALLOW-LISTED** to the two process TEXT streams, on the grounds
+  that a sink FILE may legitimately contain a path — `import`'s manifest does, deliberately, since that
+  is what lets `launch` replay from elsewhere — so normalising one would be redacting the subject.
+  ⛔ **That rule was REVERSED the next day by W1-5** with three measured counts, and the constant
+  (`NORMALIZABLE_LAYERS`) no longer exists: see the increment-5 landmark.  Left here as written because
+  the reasoning is the thing worth reading next to the reversal, not because it still holds.
 - **★ Declaring it cannot LAUNDER anything**, which is what makes the declaration safe rather than an
   escape: `write_cell` REFUSES on paths that survive normalisation, with a different message depending
   on whether the layer declared `paths`. The backstop is five DERIVED prefixes (work dir, golden root,
@@ -352,7 +507,7 @@ else.
   ⇒ never byte-certified. So the mechanism that makes the `import`-stdout family mintable could have
   been deleted with no red. ⛔ **And the reason it shipped ungated is a process fact worth keeping:
   the panel filed that finding REFUTED** — correct for the `stderr.txt` case, WRONG for `stdout.txt`,
-  which is byte-certified *and* in `NORMALIZABLE_LAYERS`, i.e. the reachable half. A refuted finding
+  which is byte-certified *and* normalisable, i.e. the reachable half. A refuted finding
   that is then fixed anyway is a gate-shaped hole by construction. Now gated by
   `the_mint_certifies_a_normalised_layer_in_token_form`, proven to bite against the critic's own
   mutation.

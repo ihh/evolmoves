@@ -57,9 +57,9 @@
   },
   "non_vacuity": [],
   "minted": {
-    "date": "2026-11-24",
+    "date": "2026-11-25",
     "oracle": "ts-cli",
-    "git_sha": "adb074ffbff98e6ce3f4305466123a06ff1a61d3",
+    "git_sha": "aa356c478c85c4730a1a8a98f707171bbf527638",
     "gate_at_mint": "ts/__tests__/native-cli-import-sidecars.test.ts :: import-A \"m-coalescent-relaxed-clock.xml: input.sto + dates.tsv + trait.tsv byte-identical\" (the SIDECAR layers; native == TS byte-for-byte on every sidecar the conversion writes) AND import-A2 \"stdout is token-equal across tiers, and every recorded ts_stderr_needle is in BOTH stderrs\" (the two PROCESS-STREAM layers). ⭐ import-A2 exists because a completeness critic MEASURED that import-A alone could not be this cell's evidence: it runs `import … -q`, which zeroes stderr (1086 B -> 0 B) and never reads stdout, while this cell's argv has no -q and freezes both. import-A2 RENDERS THE CELL'S OWN ARGV, so \"the gate asks the cell's question\" is true by construction.",
     "cross_checks": [
       "ts-only",

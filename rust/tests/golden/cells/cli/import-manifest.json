@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "id": "cli/import-manifest",
+  "question": {
+    "argv": [
+      "import",
+      "{{in:xml}}",
+      "-o",
+      "{{outdir}}",
+      "--no-provenance",
+      "-q"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "xml",
+        "file": "inputs/c008e3f691d4704e/m-coalescent-relaxed-clock.xml",
+        "sha256": "c008e3f691d4704e6855894ec05fd718bfb4cdf22eb9606bcc530c78b28f5673"
+      }
+    ],
+    "input_digest": "5fe6224f49e8a17496a0c85ec8cb7ffab8ad76b970bfbe4d817aa6529366ccdf"
+  },
+  "artifacts": [
+    {
+      "layer": "outdir:manifest.json",
+      "file": "cells/cli/import-manifest.manifest.json",
+      "value": null,
+      "sha256": "523e8a596a08f6b3de02ad9c90e5f97c5e2bba37be7d38142d63d94255088fab",
+      "bytes": 8819,
+      "certified_by": "ts-cli"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-11-25",
+    "oracle": "ts-cli",
+    "git_sha": "aa356c478c85c4730a1a8a98f707171bbf527638",
+    "gate_at_mint": "ts/__tests__/native-cli-import-manifest.test.ts :: \"--no-provenance: the two tiers' manifest.json is byte-identical with ONLY the out-dir substituted\" (the W1-5 cell's own question: no redaction of the three provenance fields, because they are no longer stamped). ⚠ The 13 pre-existing per-XML rows in that suite compare the manifest through a FOUR-ENTRY REDACTION NORMALISER, which is the shape plan 4.5 refuses by name and which is BLIND to a divergence in any field it rewrites (measured: it hides evolmovesVersion 1.0.0 native vs 0.0.0 reference) -- so they are not this cell's evidence.",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: ★ the gate RENDERS THIS CELL'S OWN argv (from INDEX.json), so the two cannot differ -- the shape adopted after the sibling cell's hand-written claim was found FALSE",
+      "provenance-omitted-at-SOURCE: ★ MEASURED, two native runs 2 s apart are byte-identical in token form, and the three stamped fields read \"0.0.0\" / null / \"\" -- the builder defaults, not a redaction. The generator was ALREADY parameterised (manifest_builder.rs takes all three via its config, the __build-manifest shape); only the call sites stamped a clock, one per tier",
+      "native-equals-reference: MEASURED, byte-identical in token form (327 lines, 0 differing) -- a STRONGER claim ON THIS FIXTURE than the pre-existing jest gate makes, since that gate rewrites evolmovesVersion/gitSha/timestamp on BOTH sides before comparing and therefore cannot see a divergence in any of them. ⚠ NOT a subsumption: those 13 rows cover 13 XMLs and this covers one, so they are kept for fixture breadth -- an adversarial review caught \"strictly stronger\" being used as a set-inclusion word",
+      "out-dir-normalised: the manifest embeds the absolute sidecar paths 3x on this fixture, deliberately (it is what lets `launch` replay from elsewhere), so the layer declares W1-3 `paths`. FIRST non-stream layer to do so -- see PROCESS_TEXT_LAYERS for the correction and its three measured counts"
+    ],
+    "non_vacuity_at_mint": ""
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

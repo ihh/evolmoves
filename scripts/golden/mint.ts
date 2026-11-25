@@ -114,6 +114,8 @@ const GATES: Record<string, string> = {
     'ts/__tests__/native-cli-combination-matrix.test.ts :: "--sample-tkfdp \u00d7 --gamma: mutually-exclusive message, no panic, TS-identical" (the MIX_CONFLICT row, which asserts the native exit 1 + the message + the absence of a panic AND the same message in the TS stderr)',
   'mcmc/narrow-replica-raser-persite':
     'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "--replica \u00d7 --sample-raser-persite: refused BY NAME (state not carried across a block boundary)"',
+  'cli/import-manifest':
+    'ts/__tests__/native-cli-import-manifest.test.ts :: "--no-provenance: the two tiers\' manifest.json is byte-identical with ONLY the out-dir substituted" (the W1-5 cell\'s own question: no redaction of the three provenance fields, because they are no longer stamped). \u26a0 The 13 pre-existing per-XML rows in that suite compare the manifest through a FOUR-ENTRY REDACTION NORMALISER, which is the shape plan 4.5 refuses by name and which is BLIND to a divergence in any field it rewrites (measured: it hides evolmovesVersion 1.0.0 native vs 0.0.0 reference) -- so they are not this cell\'s evidence.',
   'cli/import-sidecars':
     'ts/__tests__/native-cli-import-sidecars.test.ts :: import-A "m-coalescent-relaxed-clock.xml: input.sto + dates.tsv + trait.tsv byte-identical" (the SIDECAR layers; native == TS byte-for-byte on every sidecar the conversion writes) AND import-A2 "stdout is token-equal across tiers, and every recorded ts_stderr_needle is in BOTH stderrs" (the two PROCESS-STREAM layers). \u2b50 import-A2 exists because a completeness critic MEASURED that import-A alone could not be this cell\'s evidence: it runs `import \u2026 -q`, which zeroes stderr (1086 B -> 0 B) and never reads stdout, while this cell\'s argv has no -q and freezes both. import-A2 RENDERS THE CELL\'S OWN ARGV, so "the gate asks the cell\'s question" is true by construction.',
   'mcmc/narrow-profile-mixture-no-owner':
@@ -165,6 +167,13 @@ const CROSS_CHECKS: Record<string, string[]> = {
     "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
     'reference-refuses-identically: MEASURED, the reference CLI also exits 1 for this argv and its own stderr carries the same sentence (recorded needle-by-needle in minted.ts_stderr_needles, never as a byte certification)',
   ],
+  'cli/import-manifest': [
+    'ts-only',
+    "gate-argv-identical: \u2605 the gate RENDERS THIS CELL'S OWN argv (from INDEX.json), so the two cannot differ -- the shape adopted after the sibling cell's hand-written claim was found FALSE",
+    'provenance-omitted-at-SOURCE: \u2605 MEASURED, two native runs 2 s apart are byte-identical in token form, and the three stamped fields read "0.0.0" / null / "" -- the builder defaults, not a redaction. The generator was ALREADY parameterised (manifest_builder.rs takes all three via its config, the __build-manifest shape); only the call sites stamped a clock, one per tier',
+    'native-equals-reference: MEASURED, byte-identical in token form (327 lines, 0 differing) -- a STRONGER claim ON THIS FIXTURE than the pre-existing jest gate makes, since that gate rewrites evolmovesVersion/gitSha/timestamp on BOTH sides before comparing and therefore cannot see a divergence in any of them. \u26a0 NOT a subsumption: those 13 rows cover 13 XMLs and this covers one, so they are kept for fixture breadth -- an adversarial review caught "strictly stronger" being used as a set-inclusion word',
+    'out-dir-normalised: the manifest embeds the absolute sidecar paths 3x on this fixture, deliberately (it is what lets `launch` replay from elsewhere), so the layer declares W1-3 `paths`. FIRST non-stream layer to do so -- see PROCESS_TEXT_LAYERS for the correction and its three measured counts',
+  ],
   'cli/import-sidecars': [
     'ts-only',
     "gate-argv-identical: \u2605 the import-A2 gate RENDERS THIS CELL'S OWN argv (from INDEX.json, not retyped), so the two cannot differ. \u26d4 An earlier version of this string said 'this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)' -- the first clause was true and the conclusion was FALSE: the named gate passed an extra `-q`, which zeroes the very stderr layer this cell freezes. The driver's own check is one-directional (it looks only for native-only sinks in the CELL), so nothing caught it; a completeness critic did",
@@ -202,6 +211,7 @@ const TS_UNSUPPORTED_FLAGS: Record<string, string[]> = {
   'mcmc/narrow-replica-raser-persite': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
   'cli/import-sidecars': [],
+  'cli/import-manifest': [],
 };
 
 /** REFUSAL cells where the REFERENCE REFUSES TOO: needles that must be present in the reference's own
@@ -275,6 +285,7 @@ const GATE_STRIP_FLAGS: Record<string, string[]> = {
   'mcmc/narrow-replica-raser-persite': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
   'cli/import-sidecars': [],
+  'cli/import-manifest': [],
 };
 
 /** Mirrors `cli::golden::CellSpec::normalizes_paths`. */
@@ -375,7 +386,22 @@ function renderWithPaths(
 }
 
 /** Replace every rendered path with the ARGV TOKEN that produced it. */
-function normalizePaths(bytes: Buffer, pairs: Array<[string, string]>): Buffer {
+function normalizePaths(bytes: Buffer, pairs: Array<[string, string]>, where: string): Buffer {
+  // ⛔ **THE SAME LOSSY-DECODE GUARD THE RUST WRITER HAS, one step EARLIER — because this is where the
+  //    damage would actually be done.**  `Buffer.toString('utf-8')` replaces every invalid sequence
+  //    with U+FFFD, exactly like Rust's `from_utf8_lossy`.  Without this check, for a normalised layer
+  //    whose bytes are not valid UTF-8 this driver would (a) compare two DIFFERENT byte streams and
+  //    report them EQUAL, because their distinct invalid sequences both collapse to U+FFFD — a false
+  //    cross-tier certification — and (b) hand the Rust writer a U+FFFD-corrupted reference file, which
+  //    the writer would then refuse for a reason that looks unrelated to the equality it just blessed.
+  //
+  //    ⚠ W1-5 added the guard to the Rust writer only, which INVERTED this harness's own stated
+  //    premise ("`mint.ts` checks this too; the writer must not RELY on the driver").  An adversarial
+  //    review caught the asymmetry.  Both checks stay: the writer's is the one of record, this one is
+  //    what keeps the DIAGNOSIS at the point of damage.
+  if (Buffer.compare(Buffer.from(bytes.toString('utf-8'), 'utf-8'), bytes) !== 0) {
+    die(`${where}: these bytes declare \`normalize: ["paths"]\` but are not valid UTF-8.  Normalisation substitutes TEXT, so comparing or freezing them would round-trip through a lossy decode: two different byte streams can both collapse to U+FFFD and be reported EQUAL.  A binary layer cannot be normalised; make it location-independent at SOURCE instead.`);
+  }
   let text = bytes.toString('utf-8');
   for (const [rendered, tok] of pairs) {
     if (text.includes(rendered)) text = text.split(rendered).join(tok);
@@ -604,8 +630,8 @@ for (const id of wanted) {
     // ⚠ Without this the two legs' different render dirs make a path-bearing layer unequal BY
     // CONSTRUCTION, and the script would report a native-vs-reference mismatch that is really a
     // difference of directory — a false accusation against the engine.
-    const nbc = normalizesPaths(spec, layer) ? normalizePaths(nb, natRender.pairs) : nb;
-    const tbc = normalizesPaths(spec, layer) ? normalizePaths(tb, tsRender.pairs) : tb;
+    const nbc = normalizesPaths(spec, layer) ? normalizePaths(nb, natRender.pairs, `cell ${id} layer ${layer} (native leg)`) : nb;
+    const tbc = normalizesPaths(spec, layer) ? normalizePaths(tb, tsRender.pairs, `cell ${id} layer ${layer} (reference leg)`) : tb;
     if (!nbc.equals(tbc) && !(layer === 'exit-code' && narrowing)) {
       process.stderr.write(`FAIL ${id}: native ${layer} != TS ${layer} at the full argv (native ${nb.length} B, TS ${tb.length} B) — NOT MINTED.\n`);
       mismatch = true;
@@ -615,7 +641,7 @@ for (const id of wanted) {
     // NORMALISED with the REFERENCE leg's own render map when the cell declares it, because that is the
     // form the writer compares (it freezes the normalised native text).
     const p = path.join(work, `ts-layer-${layer.replace(/[^A-Za-z0-9.]/g, '_')}`);
-    fs.writeFileSync(p, normalizesPaths(spec, layer) ? normalizePaths(tb, tsRender.pairs) : tb);
+    fs.writeFileSync(p, normalizesPaths(spec, layer) ? normalizePaths(tb, tsRender.pairs, `cell ${id} layer ${layer} (reference leg, handed to the writer)`) : tb);
     tsLayerFiles.push([layer, p]);
   }
   if (mismatch) {

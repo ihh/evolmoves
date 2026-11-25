@@ -12,6 +12,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { GOLDEN_ROOT, loadCellSpec, renderCellArgv, toTokenForm } from './__test_helpers__/golden-cell-argv';
 
 const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
@@ -93,43 +94,26 @@ maybe('import-A: native BEAST sidecars == TS CLI byte-for-byte', () => {
  * re-verifies the recorded cross-tier evidence on every run; before it, nothing re-checked those
  * needles after the mint.
  */
-const GOLDEN_ROOT = path.join(REPO, 'rust', 'tests', 'golden');
 const GOLDEN_CELL_ID = 'cli/import-sidecars';
 const goldenAvailable = fs.existsSync(NATIVE) && fs.existsSync(path.join(GOLDEN_ROOT, 'INDEX.json'));
 
 (goldenAvailable ? describe : describe.skip)('import-A2: the golden cell cli/import-sidecars, both tiers', () => {
-  const idx = JSON.parse(fs.readFileSync(path.join(GOLDEN_ROOT, 'INDEX.json'), 'utf-8'));
-  const spec = (idx.cells as Array<Record<string, unknown>>).find(c => c.id === GOLDEN_CELL_ID);
-  const cellPath = spec ? path.join(GOLDEN_ROOT, String(spec.file)) : '';
-  const cell = spec ? JSON.parse(fs.readFileSync(cellPath, 'utf-8')) : undefined;
+  const spec = loadCellSpec(GOLDEN_CELL_ID);
+  const cell = JSON.parse(fs.readFileSync(path.join(GOLDEN_ROOT, String(spec.file)), 'utf-8'));
 
   test('the cell exists, freezes both process streams, and passes NO -q', () => {
-    expect(spec).toBeDefined();
-    const argv = spec!.argv as string[];
     // The premise import-A violates, asserted rather than assumed: a quiet run has no stderr to freeze.
-    expect(argv).not.toContain('-q');
-    expect(argv).not.toContain('--quiet');
-    expect(spec!.layers as string[]).toEqual(expect.arrayContaining(['stdout.txt', 'stderr.txt']));
+    expect(spec.argv).not.toContain('-q');
+    expect(spec.argv).not.toContain('--quiet');
+    expect(spec.layers).toEqual(expect.arrayContaining(['stdout.txt', 'stderr.txt']));
   });
 
   test("stdout is token-equal across tiers, and every recorded ts_stderr_needle is in BOTH stderrs", () => {
-    const argv = spec!.argv as string[];
-    const inputs = (spec!.inputs ?? []) as Array<{ token: string; file: string }>;
     const nd = tmpdir('golden-n'); const td = tmpdir('golden-t');
-    // Render the cell's argv for one tier: {{in:…}} -> the content-addressed input, {{outdir}} -> a dir.
-    const render = (dir: string) => argv.map(t => {
-      if (t === '{{outdir}}') return path.join(dir, 'outdir');
-      const m = /^\{\{in:(.+)\}\}$/.exec(t);
-      if (m) {
-        const ir = inputs.find(i => i.token === m[1]);
-        expect(ir).toBeDefined();
-        return path.join(GOLDEN_ROOT, ir!.file);
-      }
-      return t;
-    });
     try {
-      const nArgv = render(nd);
-      const tArgv = render(td);
+      // ★ The SHARED renderer, not a per-suite copy — see `__test_helpers__/golden-cell-argv`.
+      const nArgv = renderCellArgv(spec, nd);
+      const tArgv = renderCellArgv(spec, td);
       // ⚠ The TS CLI's `import` takes the xml + flags WITHOUT the leading subcommand word (runTS adds
       // it), so drop argv[0] for that leg only.  Everything else is the cell's argv verbatim.
       expect(nArgv[0]).toBe('import');
@@ -140,11 +124,10 @@ const goldenAvailable = fs.existsSync(NATIVE) && fs.existsSync(path.join(GOLDEN_
 
       // (a) stdout: `import` prints ONLY the manifest path, so the two legs differ by their out-dir BY
       //     CONSTRUCTION and are equal exactly in TOKEN form — the certification shape the cell uses.
-      const tok = (text: string, dir: string) => text.split(path.join(dir, 'outdir')).join('{{outdir}}');
       expect(n.stdout.trim().length).toBeGreaterThan(0);
-      expect(n.stdout).not.toBe(t.stdout);                               // raw differs: non-vacuity
-      expect(tok(n.stdout, nd)).toBe(tok(t.stdout, td));                 // token form agrees
-      expect(tok(n.stdout, nd)).toContain('{{outdir}}/manifest.json');
+      expect(n.stdout).not.toBe(t.stdout);                                     // raw differs: non-vacuity
+      expect(toTokenForm(n.stdout, spec, nd)).toBe(toTokenForm(t.stdout, spec, td));
+      expect(toTokenForm(n.stdout, spec, nd)).toContain('{{outdir}}/manifest.json');
 
       // (b) stderr: NATIVE-ONLY as a layer (the two tiers word the file list differently — native
       //     absolute, TS `path.relative`), so the cross-tier evidence is the needle set the cell

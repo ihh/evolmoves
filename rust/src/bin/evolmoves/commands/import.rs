@@ -7,11 +7,18 @@
 use crate::*;
 
 pub(crate) fn run(cmd: Cmd) {
-    let Cmd::Import { xml, out, quiet } = cmd else { unreachable!() };
-    // import-A + B3: BEAST XML → sidecars (input.sto + dates.tsv + trait.tsv) AND the
-    // runnable manifest.json, via beast_to_builder_config → validate_composition →
-    // build_run_manifest.  Mirrors the TS `evolmoves import` CLI (ts/cli/evolmoves.ts) step for
-    // step; manifest.json is byte-identical modulo the normalized version/gitSha/timestamp.
+    let Cmd::Import { xml, out, quiet, no_provenance } = cmd else { unreachable!() };
+    // import-A + B3: BEAST XML → sidecars (input.sto + dates.tsv + trait.tsv) AND manifest.json, via
+    // beast_to_builder_config → validate_composition → build_run_manifest.  Mirrors the TS
+    // `evolmoves import` CLI (ts/cli/evolmoves.ts) step for step; under `--no-provenance` the two
+    // tiers' manifest.json is byte-identical outright (that is what `cli/import-manifest` freezes),
+    // and without it they differ only in the three stamped provenance fields.
+    //
+    // ⚠ NOT "the RUNNABLE manifest.json", which this comment said for a day: the manifest carries no
+    // output sink and native `launch` refuses one that has none, because `mcmc --output` is required
+    // here while the reference's is optional (a port gap in that flag's arity — see `cli/launch.rs`
+    // and the plan's W6.B register).  The clap doc comment in `args.rs` was corrected for exactly this
+    // reason, and a completeness critic found that this copy ten lines away had survived.
     if !std::path::Path::new(&xml).exists() {
         die(format!("BEAST XML not found: {xml}"));
     }
@@ -83,9 +90,26 @@ pub(crate) fn run(cmd: Cmd) {
     }
 
     // (3) Stamp provenance + build + write the manifest (pretty, trailing newline — like TS).
-    config.evolmoves_version = Some(read_evolmoves_version());
-    config.git_sha = Some(read_git_sha().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
-    config.timestamp = Some(iso_timestamp());
+    //
+    // ★ W1-5: `--no-provenance` SKIPS the three stamps so each falls through to the builder's own
+    // default (`"0.0.0"` / `null` / `""`), making the manifest a pure function of its INPUTS.  That is
+    // the `__build-manifest` shape — a hidden subcommand whose three volatile fields arrive in its
+    // input config and never from a clock — applied to the one path that reads the clock itself.
+    //
+    // ⛔ NOT a redaction list.  The plan's §4.5 refuses *"a hand-written `volatile_fields` list
+    // redacting the output of the thing under test"* BY NAME, which is what `native-cli-import-manifest`
+    // currently does with four regexes; here the GENERATOR simply does not fabricate provenance it was
+    // not given, and `manifest_builder` needed no change at all (it was already parameterised).
+    //
+    // ⚠ MEASURED, and it is why this flag exists rather than a native-only switch: a golden cell is
+    // minted by byte-equality against the TS CLI, and BOTH tiers stamp a wall clock — the same
+    // behaviour, never the same value — so determinism had to be reachable from the CELL'S OWN ARGV, on
+    // both legs.  The TS CLI grew the identical flag in the same change.
+    if !no_provenance {
+        config.evolmoves_version = Some(read_evolmoves_version());
+        config.git_sha = Some(read_git_sha().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
+        config.timestamp = Some(iso_timestamp());
+    }
     let manifest = evolmoves::cli::manifest_builder::build_run_manifest(&config, &plugins)
         .unwrap_or_else(|e| die(format!("failed to build the run manifest: {e}")));
     let manifest_path = dir.join("manifest.json");
