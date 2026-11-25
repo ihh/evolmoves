@@ -53,6 +53,7 @@ export interface MovedLayer {
   to: string;
 }
 export interface CellChange {
+  /** The cell ID (e.g. `mcmc/base-dna`), not a path — see `classifyCellChanges`. */
   file: string;
   layers: MovedLayer[];
 }
@@ -61,49 +62,129 @@ export interface Classification {
   moved: CellChange[];
   /** Newly frozen cells (a first mint): reported, never counted against the ceiling. */
   added: string[];
-  /** Deleted cells: reported here, but the authoritative refusal is cargo's INDEX-vs-disk set equality
-   *  (`check_index_sync`), which fails on a deleted cell by design. */
+  /** Deleted cells: reported here, never counted against the ceiling.
+   *
+   *  ⚠ The backstop is NOT one mechanism, and an earlier version of this comment named the wrong one.
+   *  `check_index_sync` refuses an ORPHANED artifact (a cell file deleted while its bytes remain) —
+   *  but a clean deletion that also drops the INDEX entry is perfectly index-synced.  What refuses
+   *  THAT is the per-family FLOORS in the cargo gates (`golden_mcmc.rs`'s `>= 4` chain cells and its
+   *  `find(id == "mcmc/base-dna").expect(…)` lookups, `golden_cli.rs`'s `>= 31` content instruments
+   *  and `>= 13` compared layers, `>= 24` kernel cells) — measured by a reviewer to have ZERO slack
+   *  in the `cli` and `kernel` families, so deleting any one of those cells reddens cargo. */
   removed: string[];
-  /** Cells whose file changed with every frozen sha IDENTICAL — provenance prose, not an answer. */
+  /** Cells whose file changed with every frozen identity IDENTICAL — provenance prose, not an answer. */
   provenanceOnly: string[];
+  /** Cells byte-identical on both sides.  Counted, never listed: the range enumerates EVERY declared
+   *  cell (it cannot trust git's rename detection), so most of them are untouched and naming them
+   *  would bury the three buckets that matter. */
+  unchanged: number;
   /** Files under the cells directory that could not be parsed as JSON on one side; surfaced rather than
    *  skipped (T-17), because an unparseable cell is a broken fixture either way. */
   unparseable: string[];
 }
 
-/** The `(layer → frozen identity)` map of one cell file: the sha256 of a file-backed artifact, or the
- *  literal for an INLINE one (`trajectory-digest` and `exit-code` are stored as values, not files). */
+/**
+ * The `(layer → frozen identity)` map of one cell file.
+ *
+ * ⛔ **TWO SCHEMAS, and missing the second one made 63% of the tier invisible.** A `GoldenCell`
+ * (`mcmc`/`cli`) carries an `artifacts` array; a **`KernelCell`** (`kernel`) carries none — its frozen
+ * answer is `oracle.values_hex`, the correctly-rounded bits of a high-precision reference. The first
+ * version of this function read `artifacts` only, so all 24 kernel cells returned an EMPTY map, were
+ * filed as `provenanceOnly`, and were reported under the label *"every frozen sha identical"* — a
+ * sentence that is not merely wrong but unmeaning, since a kernel cell contains no sha256 at all
+ * (Pattern 8). An adversarial review measured it; so did this author, while re-minting all 24.
+ *
+ * ⚠ A kernel cell cannot be `golden regen`-ed (that mode is refused for the family), so the only two
+ * ways to make a failing one green are to RE-MINT it against a new oracle — which moves `values_hex`
+ * — or to WIDEN its `known_defect` scope, which excuses more entries without moving a single frozen
+ * value. Both are re-baselines, so both are identities here; the second is otherwise invisible to
+ * everything (`kernel_question_digest` hashes probe‖params‖method‖dps‖bound, and
+ * `derivation.generator_sha256` hashes the python SCRIPT).
+ */
 export function frozenIdentities(text: string): Map<string, string> {
   const cell = JSON.parse(text) as {
     artifacts?: Array<{ layer?: string; sha256?: string; value?: string }>;
+    oracle?: { values_hex?: string[] };
+    known_defect?: unknown;
   };
   const out = new Map<string, string>();
   for (const a of cell.artifacts ?? []) {
     if (!a.layer) continue;
-    // A file-backed artifact carries BOTH `file` and `sha256`; an inline one carries `value`.  Either
-    // way the identity is what a verify would compare, so a hand-edited artifact file moves the sha and
-    // a hand-edited inline value moves the literal.
+    // ⚠ A file-backed artifact carries `file` + `sha256`; an inline one (`trajectory-digest`,
+    // `exit-code`) carries `value` — and, MEASURED on all 7 of them, a `sha256` as well, so the first
+    // branch always wins and the `value:` form is a fallback for a shape that does not occur today.
+    // (An earlier comment here claimed "a hand-edited inline value moves the literal"; it does not —
+    // the sha decides, which is the right answer and the wrong explanation.)
     out.set(a.layer, a.sha256 !== undefined ? `sha256:${a.sha256}` : `value:${a.value ?? ''}`);
   }
+  // ── the KERNEL schema.
+  const hex = cell.oracle?.values_hex;
+  if (hex !== undefined) {
+    // The identity is the full joined bit-string, compared exactly; the REPORT abbreviates it.
+    out.set('oracle:values_hex', `hex[${hex.length}]:${hex.join('')}`);
+  }
+  if (cell.known_defect !== undefined && cell.known_defect !== null) {
+    out.set('oracle:known_defect', `declared:${JSON.stringify(cell.known_defect)}`);
+  }
+  // ⚠ DELIBERATELY ASYMMETRIC: a cell with NO declaration contributes no entry at all, so
+  // present → ABSENT reads as `(absent)` and is filtered out by `isStrictlyStronger` below.
+  // Removing an excuse makes a cell STRICTER and can never be a re-baseline; adding or widening one
+  // makes it weaker, which is precisely the move this guard exists to see.
   return out;
 }
 
 /**
- * Classify one range's worth of cell-file changes.
+ * Is this identity change one that can only make the cell STRICTER?
  *
- * `before` / `after` map a repo-relative path to the file's text, or to `undefined` when the file does
- * not exist on that side.  The caller supplies only paths under the golden cells directory.
+ * Exactly one case today: a `known_defect` that goes from DECLARED to ABSENT.  Dropping an excuse
+ * cannot bless anything — if the defect persists the cell fails `ENGINE INACCURATE` on the next
+ * verify, and if it is genuinely fixed the cell is simply stronger than it was.  ⚠ The converse is
+ * NOT symmetric and is deliberately reported: absent → declared, or a widened scope, excuses entries
+ * that were being asserted, which is a re-baseline by another route and the only one a kernel cell
+ * has (`WriteMode::Regen` is refused for that family).
+ *
+ * ★ MEASURED on real history: without this, the γ batch (`42468cda`) reports 7 moved cells rather
+ * than 4 — the three extra being `known_defect` declarations it legitimately RESOLVED (#193/#194).
+ */
+function isStrictlyStronger(layer: string, from: string, to: string): boolean {
+  return layer === 'oracle:known_defect' && from !== '(absent)' && to === '(absent)';
+}
+
+/** Abbreviate an identity for the report: a sha is already short, a joined bit-string is not. */
+function showIdentity(v: string): string {
+  return v.length <= 72 ? v : `${v.slice(0, 48)}…(${v.length} chars)`;
+}
+
+/**
+ * Classify one range's worth of cell changes.
+ *
+ * `before` / `after` map a **CELL ID** to the file's text, or to `undefined` when the cell does not
+ * exist on that side.
+ *
+ * ⛔ **KEYED ON THE ID, NOT THE PATH, and that is the fix for a measured laundering hole.** Keying on
+ * the repo path made a `git mv` erase a re-baseline: the new path is `added` (never counted against
+ * the ceiling), the old one is `removed` (also never counted) — and `git diff --name-only` reports
+ * only the DESTINATION of a detected rename, so the old path never even entered the comparison.
+ * MEASURED by two independent reviewers on the γ batch itself: `42468cda^..42468cda` exits 1 naming 4
+ * moved cells, while the same four cells `git mv`-ed exit **0** with "no frozen answer moved".
+ * Nothing else caught it — `input_digest` does not hash `spec.file`, and `check_index_sync` is green
+ * on a rename.  With the id as the key a rename is correctly a non-event, and a rename that ALSO
+ * moves the bytes is correctly a moved answer.
  */
 export function classifyCellChanges(
   before: Map<string, string | undefined>,
   after: Map<string, string | undefined>,
 ): Classification {
-  const result: Classification = { moved: [], added: [], removed: [], provenanceOnly: [], unparseable: [] };
-  const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
-  for (const file of paths) {
+  const result: Classification = { moved: [], added: [], removed: [], provenanceOnly: [], unchanged: 0, unparseable: [] };
+  const ids = [...new Set([...before.keys(), ...after.keys()])].sort();
+  for (const file of ids) {
     const b = before.get(file);
     const a = after.get(file);
     if (b === undefined && a === undefined) continue;
+    if (b !== undefined && a !== undefined && b === a) {
+      result.unchanged += 1;
+      continue;
+    }
     if (b === undefined) {
       result.added.push(file);
       continue;
@@ -126,7 +207,7 @@ export function classifyCellChanges(
     for (const layer of layers) {
       const from = bi.get(layer) ?? '(absent)';
       const to = ai.get(layer) ?? '(absent)';
-      if (from !== to) movedLayers.push({ layer, from, to });
+      if (from !== to && !isStrictlyStronger(layer, from, to)) movedLayers.push({ layer, from, to });
     }
     if (movedLayers.length) result.moved.push({ file, layers: movedLayers });
     else result.provenanceOnly.push(file);
@@ -153,7 +234,7 @@ export function guardVerdict(c: Classification, commitMessages: string[]): Guard
   const lines: string[] = [];
   const reason = rebaselineReason(commitMessages);
   const describe = (cc: CellChange) =>
-    `  ${cc.file}\n${cc.layers.map(l => `      ${l.layer}: ${l.from} -> ${l.to}`).join('\n')}`;
+    `  ${cc.file}\n${cc.layers.map(l => `      ${l.layer}: ${showIdentity(l.from)} -> ${showIdentity(l.to)}`).join('\n')}`;
 
   if (c.moved.length) {
     lines.push(`golden re-baseline guard: ${c.moved.length} cell(s) whose FROZEN ANSWER moved:`);
@@ -161,10 +242,11 @@ export function guardVerdict(c: Classification, commitMessages: string[]): Guard
   } else {
     lines.push('golden re-baseline guard: no frozen answer moved in this range.');
   }
+  lines.push(`  ${c.unchanged} cell(s) byte-identical (not listed).`);
   for (const [label, xs] of [
     ['newly frozen (first mint — never counted against the ceiling)', c.added],
-    ['deleted (cargo `check_index_sync` is the authoritative refusal)', c.removed],
-    ['provenance-only edits (every frozen sha identical)', c.provenanceOnly],
+    ['deleted (the cargo family floors are the refusal — see `Classification.removed`)', c.removed],
+    ['provenance-only edits (every frozen identity identical)', c.provenanceOnly],
     ['UNPARSEABLE on one side', c.unparseable],
   ] as Array<[string, string[]]>) {
     if (xs.length) lines.push(`  ${xs.length} ${label}: ${xs.join(', ')}`);

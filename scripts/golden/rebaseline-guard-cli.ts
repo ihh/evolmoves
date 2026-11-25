@@ -21,50 +21,67 @@ function git(args: string[], cwd: string): { ok: boolean; out: string } {
   return { ok: r.status === 0, out: r.stdout ?? '' };
 }
 
-/** The cell files touched between `base` and `head`, and their text on each side. */
+/**
+ * Every cell declared on EITHER side of the range, keyed by its **ID**, with the file's text on each
+ * side (`undefined` where the cell does not exist there).
+ *
+ * ⛔ **ID-KEYED, and the whole range is enumerated rather than the git diff.**  Two measured reasons,
+ * each of which defeated the first version:
+ *
+ * 1. **`git diff --name-only` reports only the DESTINATION of a detected rename**, so a `git mv` of a
+ *    cell file made the source path invisible and an identical re-baseline flipped from exit 1 to
+ *    exit 0.  MEASURED by two reviewers on the γ batch itself.
+ * 2. **A path is not a cell's identity; its `id` is.**  `golden verify` resolves a cell by id and is
+ *    green across a rename (`input_digest` does not hash `spec.file`), so keying on the path let an
+ *    unlimited re-baseline land in the never-counted `added`/`removed` buckets.
+ *
+ * Enumerating both INDEX.json revisions costs one `git show` per cell per side (~38 × 2), which is
+ * nothing next to the clone, and it means the guard never depends on git's rename heuristics at all.
+ */
 export function collectRange(
   repo: string,
   base: string,
   head: string,
 ): { before: Map<string, string | undefined>; after: Map<string, string | undefined>; commitMessages: string[] } {
-  const names = git(['diff', '--name-only', `${base}..${head}`], repo);
-  if (!names.ok) throw new Error(`git diff ${base}..${head} failed — is the base commit fetched?`);
-  // ★ WHICH FILES ARE CELLS is read from INDEX.json on BOTH sides, never inferred from the name.
-  //   ⛔ A filename rule is wrong here and measured so: the artifact of the `cli/import-manifest` cell
-  //   is `import-manifest.manifest.json`, which any `endsWith('.json')` test classifies as a cell.
-  //   The union of the two sides' `file` fields also means a cell RENAMED or DELETED in the range is
-  //   still recognised on the side where it existed.
-  const cellFiles = new Set<string>();
-  for (const rev of [base, head]) {
+  // ★ The (id → file) map is read from INDEX.json on each side, never inferred from a filename.
+  //   ⛔ A filename rule is wrong here and measured so: the `cli/import-manifest` cell's ARTIFACT is
+  //   `import-manifest.manifest.json`, which any `endsWith('.json')` test classifies as a cell.
+  const indexAt = (rev: string): Map<string, string> => {
     const idx = git(['show', `${rev}:${INDEX_PATH}`], repo);
-    if (!idx.ok) continue;
+    const out = new Map<string, string>();
+    if (!idx.ok) return out;
+    let parsed: { cells?: Array<{ id?: string; file?: string }> };
     try {
-      for (const c of (JSON.parse(idx.out) as { cells?: Array<{ file?: string }> }).cells ?? []) {
-        if (c.file) cellFiles.add(path.posix.join(GOLDEN_DIR, c.file));
-      }
+      parsed = JSON.parse(idx.out);
     } catch {
       throw new Error(`golden re-baseline guard: ${rev}:${INDEX_PATH} does not parse as JSON`);
     }
-  }
-  if (cellFiles.size === 0) {
+    for (const c of parsed.cells ?? []) {
+      if (c.id && c.file) out.set(c.id, path.posix.join(GOLDEN_DIR, c.file));
+    }
+    return out;
+  };
+  const baseCells = indexAt(base);
+  const headCells = indexAt(head);
+  if (baseCells.size === 0 && headCells.size === 0) {
     // T-17: a guard that silently finds nothing to check is indistinguishable from a pass.
     throw new Error(
       `golden re-baseline guard: neither ${base} nor ${head} has a readable ${INDEX_PATH}, so no cell ` +
-        'file can be identified.  Refusing rather than reporting "nothing moved".',
+        'can be identified.  Refusing rather than reporting "nothing moved".',
     );
   }
+  const read = (rev: string, file: string | undefined): string | undefined => {
+    if (file === undefined) return undefined;
+    const r = git(['show', `${rev}:${file}`], repo);
+    // A declared-but-missing file is the INDEX DESYNC case, which `check_index_sync` refuses at verify;
+    // here it is simply "no cell on this side", so a half-landed rename cannot read as an answer move.
+    return r.ok ? r.out : undefined;
+  };
   const before = new Map<string, string | undefined>();
   const after = new Map<string, string | undefined>();
-  for (const f of names.out.split('\n').map(s => s.trim()).filter(Boolean)) {
-    // ⚠ Only the CELL files.  The sibling artifact files (`*.out.sto`, `*.stderr.txt`,
-    // `*.manifest.json`, …) are covered BY THEIR SHA inside the cell, so scanning them too would
-    // double-count a single moved answer — and an artifact edited WITHOUT its sha being updated is
-    // the tamper case, which `load_cell` already refuses by name on every verify.
-    if (!cellFiles.has(f)) continue;
-    const b = git(['show', `${base}:${f}`], repo);
-    const a = git(['show', `${head}:${f}`], repo);
-    before.set(f, b.ok ? b.out : undefined);
-    after.set(f, a.ok ? a.out : undefined);
+  for (const id of new Set([...baseCells.keys(), ...headCells.keys()])) {
+    before.set(id, read(base, baseCells.get(id)));
+    after.set(id, read(head, headCells.get(id)));
   }
   const log = git(['log', '--format=%B%x00', `${base}..${head}`], repo);
   const commitMessages = log.out.split('\0').map(s => s.trim()).filter(Boolean);

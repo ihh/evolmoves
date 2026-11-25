@@ -23,7 +23,7 @@
 ## drop suites from every job at once, and look like a faster green run).
 ##
 ## Measured locally, so the timeouts are hang-catchers rather than suite-size limits:
-##   tier-1          367 suites / 3225 tests   ~4.6 min    (~28 min on a 2-core runner by 2026-09)
+##   tier-1          367 suites / 3235 tests   ~4.6 min    (~28 min on a 2-core runner by 2026-09)
 ##   native-cli      73 suites / ~745 tests    ~37 min     must be --runInBand
 ##   backstop        1 suite / ~1019 cases     ~93 min     nightly/dispatch only
 ##   cargo           347 tests                 ~2 min + the release compile
@@ -46,9 +46,15 @@ on:
       - 'tsconfig*.json'
       - 'jest.config*'
       - '.github/workflows/ci.yml'
-      # ⚠ The frozen golden tree itself: a PR that ONLY re-mints cells would otherwise match no path
-      # filter and skip CI entirely — i.e. the one change shape the re-baseline guard exists for.
-      - 'rust/tests/golden/**'
+      # ⚠ NO entry for `rust/tests/golden/**`: `rust/**` above already matches it.  One was added with
+      # W1-7 on the reasoning that "a PR that ONLY re-mints cells would otherwise skip CI" — an
+      # adversarial review measured that to be a strict NO-OP and the justification false (Pattern 8),
+      # so it is removed rather than left as reassuring decoration.  The property it wanted IS true,
+      # via `rust/**`; and the merge gate is the `pull_request:` trigger below, which carries no
+      # `paths:` filter at all, so every PR runs every job regardless of what it touched.
+  # ⚠ The PUSH trigger is scoped to `main`/`evolbrew`, so a long-lived feature branch (this
+  # programme's `rust-port-p0-kernel-gaps`, say) gets NO per-commit CI — a pre-existing property of
+  # every job here, not of any one of them, and the reason the gate that matters is the one below.
   pull_request:
     branches: [main, evolbrew]
   workflow_dispatch:

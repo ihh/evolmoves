@@ -111,7 +111,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **441 suites / 4989 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **441 suites / 4999 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -119,8 +119,8 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **367 of 367 suites, 3225 of 3225
-tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-24 (+3 suites / +21 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; and `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 11).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **367 of 367 suites, 3235 of 3235
+tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-24 (+3 suites / +31 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; and `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
@@ -199,6 +199,34 @@ agree — which converts a regression into a certification, **in a diff that rea
   by layer — and the layers it names are `trace.tsv` + `trajectory-digest` with `out.sto` UNMOVED,
   independently reproducing this repo's own measurement that `out.sto` is the blind layer — while
   correctly filing the 8 same-commit `cli`/`kernel` edits as PROVENANCE-ONLY.
+- **★★ ITS OWN ADVERSARIAL REVIEW FOUND TWO HOLES, BOTH MEASURED ON REAL HISTORY, BOTH NOW CLOSED.**
+  **(1) The guard was STRUCTURALLY BLIND to the `kernel` family — 24 of 38 cells.** A `KernelCell`
+  carries no `artifacts` array (its frozen answer is `oracle.values_hex`), so `frozenIdentities`
+  returned an EMPTY map and every kernel cell was filed under *"provenance-only edits (every frozen
+  sha identical)"* — a label that is not merely wrong but unmeaning, since a kernel cell contains no
+  sha256 at all.  ✔ I hit it myself the same hour, re-minting all 24 for W4.  ⇒ both schemas are read,
+  and **`known_defect` is an identity too**: a kernel cell cannot be `golden regen`-ed, so the only
+  two ways to make a failing one green are a re-mint (moves the bits) or WIDENING the excuse — which
+  nothing else can see (`kernel_question_digest` hashes probe‖params‖method‖dps‖bound;
+  `derivation.generator_sha256` hashes the python script).  ⚠ Deliberately ASYMMETRIC: REMOVING a
+  declaration is strictly stronger and is not reported — measured, because without that the γ batch
+  reads as 7 moved cells rather than 4.
+  **(2) A `git mv` LAUNDERED a re-baseline.** Keying on the repo PATH put a renamed cell in the
+  never-counted `added` bucket, and `git diff --name-only` reports only the DESTINATION of a detected
+  rename, so the source never entered the comparison.  ✔ Two reviewers measured the same A/B on the γ
+  batch: unrenamed `exit 1, 4 cells`; `git mv`-ed `exit 0, "no frozen answer moved"`.  ⇒ the guard is
+  **ID-KEYED** and no longer consults the diff at all — it walks both `INDEX.json` revisions, so git's
+  rename heuristics are out of the trust path.  ✔ RE-MEASURED after the fix: both ranges now report
+  the same 4 moved cells.
+- **Also from that review:** the ceiling could be swept **2 → 9 with the whole suite green** (the only
+  test reading it did so SYMBOLICALLY on both sides) while the job judges a PR using the PR's OWN
+  constant ⇒ the literal is pinned, so a raise is a visible edit to a test that says why the number is
+  what it is; the `removed` bucket named the wrong backstop (`check_index_sync` catches an ORPHANED
+  artifact, but a clean deletion that drops the INDEX entry is index-synced — what refuses THAT is the
+  per-family floors, measured to have zero slack in `cli` and `kernel`); the `frozenIdentities` comment
+  claimed *"a hand-edited inline value moves the literal"*, false for all 7 inline artifacts since they
+  carry a `sha256` too; and the `rust/tests/golden/**` CI paths entry was a strict NO-OP (`rust/**`
+  already matches) whose justification was false — removed rather than left as decoration.
 - **A provenance edit must not fire and a first mint must not fire**, both pinned; an UNPARSEABLE cell
   FAILS rather than being skipped, and a missing base commit exits 2 with an explanation rather than 0
   (T-17 — a guard that quietly passes on the one event shape nobody checked).  The CI `paths:` filter
