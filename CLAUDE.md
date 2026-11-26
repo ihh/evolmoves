@@ -119,9 +119,14 @@ smoke test stays green with the engine broken — T-3), from a smoke script **in
 own fixture (`ts/__tests__/__data__/` moves there too, so a check pointing at the live tree would break
 on the move and be "fixed" into vacuity).  ONE job, no elaboration — the attic's end date is W10-8.
 
-★ **PHASE A IS UNDER WAY. The FIRST increment (W1-1 + W1-2) is SHIPPED** — see the "endgame Phase A"
-landmark below; take the next one from §6's Phase-A table (W10-3 CI, then W1-3/-4/-5/-7, W4-8/-1/-2/-3,
-W6.A-3/-5/-6, W10-5's first draft, W5-6, W12-0, W6.D-3) — ⚠ **plus the §6-mandated `W6.A-2` byte-31 bisection, which belongs in Phase A not because it is a decision (it is DECIDED, D-L option (ii)) but because that bisection IS its sizing step: it is the plan's one UNSIZED funded increment and it must land before W3.A-2 freezes a PARITY cell.**
+★ **PHASE A IS UNDER WAY — NINE increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
+W4-1/-2/-3 · W6.A-3/-6 · **W6.D-3 + W6.A-17**), each with its own landmark below.  ★ **What REMAINS in
+Phase A is now short: `W6.A-5`** (⚠ re-scoped XS → **M**: the defect is not the missing flag but TS's
+two-part decode — see its landmark), **`W10-5`'s first draft**, **`W5-6`**, **`W12-0`**, and the
+**`W6.A-2` byte-31 bisection** — the last belonging here not because it is a decision (it is DECIDED,
+D-L option (ii)) but because **that bisection IS its sizing step**: it is the plan's one UNSIZED funded
+increment and it must land before W3.A-2 freezes a PARITY cell.  ⚠ `W4-8` is **OUT** of Phase A (its
+three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
 ⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
 still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
@@ -174,10 +179,10 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **348 cargo tests** (`cargo test --release --features cli`; ★ **362 under `--features "cli gpu"`**, the
+Rust: **357 cargo tests** (`cargo test --release --features cli`; ★ **362 under `--features "cli gpu"`**, the
 extra 14 being the five `wgpu_*_parity.rs` files + the gpu-gated `engine/tests.rs` cases — and that tier is
 **green for the first time ever**, measured 2026-11-25: until then nobody had run the golden tier on a gpu
-build at all, which is why a control test's unstated build premise could sit there undetected.  The figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate); 347 → **348** on 2026-11-25 = `a_differing_toolchain_is_reported_as_a_candidate_cause_not_a_verdict`, which pins the branch the retracted feature-independence claim had left dead.  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
+build at all, which is why a control test's unstated build premise could sit there undetected.  The figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate); 347 → **348** on 2026-11-25 = `a_differing_toolchain_is_reported_as_a_candidate_cause_not_a_verdict`, which pins the branch the retracted feature-independence claim had left dead.  348 → **357** the same day = increment 9 (W6.D-3 + W6.A-17): the new `rust/tests/resume_snapshot_version.rs` (5, spawning the binary so the ORDER is gated on the real control flow), 2 `snapshot::version_tests`, 2 `cli::launch::tests`.  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 (`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
 the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
@@ -188,6 +193,84 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 9 — W6.D-3 + W6.A-17: two format/identity fields refused BY NAME (2026-11-25)
+Plan `doc/plans/rust-endgame.md` §3 W6.D-3 (the owner's groundwork when relegating O4b) plus a NEW
+unplanned row, **W6.A-17**, found through it.  One class: *a format or identity field that must be
+refused by name, before anything else is examined.*
+- **★ W6.D-3 — the `Snapshot` FORMAT version.  ⛔ The row's LITERAL reading would have caused a
+  CAPABILITY LOSS, and that is the reusable part.**  `#[serde(default)]` makes an absent `version`
+  read as **0**, so "refuse a mismatch" — the obvious implementation — **breaks every checkpoint
+  already on disk**, whose CONTENT is unchanged because adding the field is the only change and it is
+  additive.  ⇒ `normalise_snapshot_version` maps 0 → **the literal 1** (a pre-versioning file IS
+  format 1), then compares exactly.  Today 0 and 1 both pass ⇒ zero regression; when W9-6 bumps to 2
+  a v0/v1 file is refused by name.  ⛔ It must grandfather to the LITERAL 1, **never** to
+  `SNAPSHOT_VERSION`, or an un-versioned file silently claims to be format 2 the day the constant
+  moves — the silent acceptance the field exists to prevent, reintroduced through its own
+  back-compat path.
+- **★ The DELIVERABLE IS THE ORDER, not the check**, and it is gated on the REAL control flow
+  (`rust/tests/resume_snapshot_version.rs`, 5 tests spawning the binary — a unit test over the
+  predicate would pass with the call site in the wrong place or absent).  A stale checkpoint
+  generally fails the version check AND the `fingerprint`, and whichever runs first owns the
+  diagnosis ⇒ a version check placed after it is dead code for exactly the population it was written
+  for.  ✔ Proven to bite: moving the check after the fingerprint fails
+  `the_version_check_runs_before_the_fingerprint_check` and nothing else.  The three messages it
+  replaces each send the reader elsewhere — serde's *"corrupt snapshot"* (blames the file), the
+  fingerprint's *"written for a different model/seed/weights"* (**false** for a pure format change),
+  and *"MTState hex has N words"* (blames the RNG).
+- **⚠ PLAN CORRECTION: the row's line numbers were stale by 11 AND named the WRONG CHECK** — `:2633`
+  is the `is_resumable` composition refusal, which runs BEFORE the file is opened, so a version check
+  inserted there could not see the snapshot at all (fingerprint is `:2644`, `from_hex` `:2648`; the
+  relative ORDER the row states is right).
+- **★ The name, value and comparison come from live precedent, because the repo has THREE
+  DISAGREEING shapes.** `ts/ledger/epoch.ts:291` `SerializedCheckpoint { version: 1 }` — the direct
+  counterpart (*"the checkpoint IS the manifest's resumable tail"*) — supplies the field name and the
+  starting value, ⚠ but is **stamped at `:312` and NEVER VALIDATED** (two grep hits total), so the
+  native is now stricter by ADDITION; `ts/cli/evolmoves.ts:400` `manifestVersion !== 1` supplies the
+  message shape; and `web/src/registry.ts:33` `schemaVersion > SUPPORTED` accepts an older file
+  silently — ⛔ deliberately NOT followed, since a registry is a capability LIST where older means
+  less, while a checkpoint is a demand for bit-identical continuation.
+- **★★ W6.A-17 — the native `launch` had NONE of the reference's SIX `readManifest` validations**
+  (`launch.rs` parsed the manifest as free-form `Value`).  ✔ MEASURED, **five shapes the reference
+  refuses by name RAN natively, exit 0**: `manifestVersion: 999`; `manifestVersion` absent;
+  `command: "consensus-tree"`; `command` absent; and `options: []` (an ARRAY ⇒ **every option
+  silently ignored**, run proceeds on defaults).  Plus an **unregistered option key** — ✔ a manifest
+  carrying `sampleIndell` ran with the sampler silently dropped, **precisely what TS issue #159 was
+  filed to stop**.  Three more exited 1 with a MISLEADING message (*"manifest has no input"* for a
+  top-level JSON **array**).
+- **★★ And the `command` row is worse than a missing check:** `launch` re-dispatches through the mcmc
+  handler and `manifest_option_flags` does **not** exclude `checkpoint`/`resume` (both `command:
+  "mcmc"` spec entries) ⇒ ✔ a `command: "consensus-tree"` manifest carrying `options.checkpoint` ran
+  an **MCMC** and wrote a **15.6 kB resumable snapshot**, exit 0, stderr empty.  An unvalidated
+  `command` reaches the snapshot path.
+- **⛔ The no-narrowing question was SETTLED BY MEASUREMENT, not assumed.**
+  `inputs.inputAbsPath` is a REQUIRED string in the reference while the native's `resolve_path`
+  accepts an inline `inputData` blob instead, so a literal port could have refused the self-contained
+  manifests EvolBrew builds.  ✔ It cannot: the single shared builder ALWAYS emits the key
+  (`manifest_builder.rs:474`, mirroring `manifest-builder.ts:442-459`), so an inline manifest carries
+  `inputAbsPath: ""` — exactly what the reference's own type doc calls the intended placeholder — and
+  that manifest launches natively and writes its output.  ✔ A **REAL 253-key reference-written
+  manifest still launches** (all 253 keys resolve against `specs_for("mcmc")`).
+- **★ It re-pointed a jest test that was PINNING THE GAP.** `native-cli-launch`'s *"a manifest option
+  that is NOT an mcmc option is **skipped** and the replay still runs"* asserted the native-only
+  permissiveness; ✔ measured, the reference refuses that EXACT manifest, and both tiers now refuse it
+  with the **identical message**.  ⚠ **T-15 bit TWICE** — two test FIXTURES had to become valid
+  manifests before they could still be about their own subject.
+- **FOUR snapshot facts measured and left UNFIXED, each recorded in the plan with its reason:**
+  `num_iterations`/`alphabet`/`model` are written but **never read** (0 greps each; the struct's own
+  doc called two of them *"for a self-contained reload"* — corrected in place); `CatResumeState.rho`
+  lacks `#[serde(default)]` so a missing key is a generic *"corrupt snapshot"* (⛔ the obvious fix
+  points the wrong way — it would make the error vanish, not become named); the format is **split
+  across two crates** (`Snapshot` is `pub(crate)` to the `[[bin]]`, five nested types are `pub` in the
+  lib) ⇒ a direct input to W9-7's cross-ENGINE resume; and all 22 keys are always written, 12-13 as
+  explicit `null`.
+- **GATES:** cargo **357** / 0 (+9: 5 integration, 2 snapshot, 2 launch) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **367/367 suites, 3235/3235** · the 12
+  `native-cli-resume*`/`launch` suites **46/46** · all three clippy seam-gates 0 · typecheck 0.
+  ⚠ One of my own assertions went red on its first full run and the reason is worth keeping: the new
+  message deliberately says *"not a corrupt file"*, so `!msg.contains("corrupt")` fails on the very
+  sentence it blesses — a negative needle must be the OTHER message's distinctive form, not a bare
+  word.
 
 ### Rust-endgame Phase A, increment 8 — W6.A-3 + W6.A-6: two silent capability gaps (2026-11-25)
 Plan `doc/plans/rust-endgame.md` §3 W6.A rows 3 and 6.  Both are faithfulness defects where the native

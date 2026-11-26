@@ -2641,6 +2641,18 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let parsed = if let Some(resume_path) = &resume {
         let txt = fs::read_to_string(resume_path).unwrap_or_else(|e| die(format!("--resume read {resume_path}: {e}")));
         let snap: Snapshot = serde_json::from_str(&txt).unwrap_or_else(|e| die(format!("--resume {resume_path}: corrupt snapshot ({e})")));
+        // ★ W6.D-3 — the FORMAT check runs FIRST, before the fingerprint comparison below.
+        //
+        // ⛔ The ORDER is the deliverable, not the check.  A checkpoint from a build whose format moved
+        //    will generally ALSO fail the fingerprint (it is the canonicalised deny-filtered
+        //    `Cmd::Mcmc`, so any clap-surface change moves it), and whichever check runs first owns the
+        //    diagnosis — so a version check placed after it is dead code for exactly the population it
+        //    was written for, and the user is told "written for a different model/seed/weights", which
+        //    is false.  Pinned by `rust/tests/resume_snapshot_version.rs`, which doctors BOTH fields and
+        //    asserts the VERSION message wins.
+        if let Some(msg) = crate::snapshot::snapshot_format_error(snap.version, resume_path) {
+            die(msg);
+        }
         if snap.fingerprint != run_fp {
             die(format!("--resume {resume_path}: run-identity fingerprint mismatch (the checkpoint was written for a different model/seed/weights; refusing to resume)"));
         }
@@ -2919,6 +2931,11 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let total_iter = resume_start_iter + iterations;
         let rng_hex = evolmoves::numerics::rng::MersenneTwister::from_state(&out.final_rng_state.0, out.final_rng_state.1).save_state_hex();
         let snap = Snapshot {
+            // ★ W6.D-3 — stamp the format version.  Written UNCONDITIONALLY (not
+            // `skip_serializing_if`): a snapshot that omits the field is indistinguishable from a
+            // pre-versioning one, so omitting it at the default would make the field unable to
+            // describe the very files this build produces.
+            version: crate::snapshot::SNAPSHOT_VERSION,
             iter: total_iter,
             num_iterations: total_iter,
             history: out.final_history.to_history_data(),

@@ -83,34 +83,116 @@ maybe('native launch == native mcmc (faithful manifest replay)', () => {
     expect(r.stderr.toLowerCase()).toContain('manifest');
   }, 60000);
 
-  test('a manifest option that is NOT an mcmc option is skipped and the replay still runs', () => {
-    // ★ RE-POINTED 2026-10-28 (owner-composition sweep).  This case used to assert `build_mcmc_argv`'s
-    // "not yet supported" REFUSAL, using `traceDashboard` because `--trace-dashboard` was absent from the
-    // native mcmc clap set.  It is DEFINED now (and refused BY NAME downstream), so launch legitimately
-    // EMITS it and the refusal moves to the mcmc handler — a different message, so the old pin broke.
+  test('a manifest option that is NOT an mcmc option is REFUSED, with the reference\'s own message', () => {
+    // ★ RE-POINTED TWICE, and the second re-pointing is the interesting one.
     //
-    // It cannot simply be re-pointed at another flag: EVERY `command: 'mcmc'` flag in the TS option spec is
-    // now defined natively, which `native-cli-flag-surface.test.ts`'s COMPLETE-SURFACE test asserts
-    // directly.  So the "unwired override ⇒ Err" path is no longer reachable from a real manifest, and it
-    // is covered where it belongs — the `manifest_option_flags` unit test `unwired_override_rejects`
-    // (`rust/src/cli/launch.rs`), which supplies a deliberately small `native_flags` set.  No coverage is
-    // lost; what this case now pins is the OTHER half of the same contract: a manifest key that is not an
-    // mcmc option at all (`json` — an option of other subcommands, and TS `mcmc` has no `--json` either) is
-    // SKIPPED, not emitted, and the replay proceeds.
+    // (1) 2026-10-28 (owner-composition sweep): it originally asserted `build_mcmc_argv`'s "not yet
+    //     supported" REFUSAL via `traceDashboard`; that flag became DEFINED, so launch legitimately
+    //     emits it and the refusal moved downstream to the mcmc handler.  It was re-pointed to assert
+    //     the OTHER half — that a key which is not an mcmc option at all (`json`) is **SKIPPED, not
+    //     emitted, and the replay proceeds**.
+    //
+    // (2) ⛔ **2026-11-25: that contract was UNFAITHFUL, and this test was pinning the gap.**  The
+    //     reference refuses such a manifest — `ts/cli/evolmoves.ts:444-451`, whose own comment reads
+    //     *"#159: reject option keys the `mcmc` command does not register, so a stale / hand-authored
+    //     manifest can't silently no-op a misspelled flag"*.  ✔ MEASURED on this test's EXACT manifest:
+    //     TS exit 1, native (before the fix) exit 0.  So "skipped and the replay still runs" described
+    //     a native-only permissiveness, and a manifest with `sampleIndell` would have run WITHOUT the
+    //     sampler while reporting success.
+    //
+    // ★ What it pins now is strictly stronger than either version: the two tiers refuse the SAME
+    //   manifest with the SAME message.  (This test's old fixture also omitted `command` entirely, so
+    //   it is refused on that first — which is itself the reference's order, and is asserted below.)
     const input = tmp('in', DNA);
-    const manifest = tmp('manifest', JSON.stringify({
+    const mk = (extra: Record<string, unknown>) => tmp('manifest', JSON.stringify({
       manifestVersion: 1,
-      options: { json: true, iterations: '50', seed: '42' },
+      command: 'mcmc',
+      options: { iterations: '50', seed: '42', ...extra },
       inputs: { inputAbsPath: input, modelAbsPath: null },
       outputs: { outputAbsPath: tmp('o', ''), traceAbsPath: null },
     }));
+    // `json` is an option of OTHER subcommands and TS `mcmc` has no `--json` either, so it is
+    // unregistered on both tiers — the same key the previous version of this test used.
+    const unregistered = mk({ json: true });
+    // A one-letter typo on a real sampler flag: the shape #159 exists for.
+    const misspelled = mk({ sampleIndell: true });
+    // The CONTROL: the same manifest with the key CORRECTLY spelled must still replay.
+    const correct = mk({ sampleIndel: true });
     try {
-      const r = native(['launch', manifest]);
-      expect(r.status).toBe(0);
-      expect(r.stderr ?? '').not.toContain('unexpected argument');
+      for (const m of [unregistered, misspelled]) {
+        const n = native(['launch', m]);
+        expect(n.status).toBe(1);
+        expect(n.stderr ?? '').toContain('not registered on the `mcmc` command');
+        // ★ Cross-tier: the reference refuses it too, for the same reason.  Pinned on BOTH tiers in
+        //   the same test so that if TS ever relaxed this, the gate breaks rather than the native
+        //   silently becoming the stricter one.
+        const t = ts(['launch', m]);
+        expect(t.status).not.toBe(0);
+        expect(t.stderr ?? '').toContain('not registered on the `mcmc` command');
+      }
+      // ⛔ NON-VACUITY: a registered key must NOT be refused, or the assertions above would pass with
+      //    the check rejecting everything.
+      const ok = native(['launch', correct]);
+      expect(ok.stderr ?? '').not.toContain('not registered on the `mcmc` command');
+      expect(ok.status).toBe(0);
     } finally {
       try { fs.unlinkSync(input); } catch { /* */ }
-      try { fs.unlinkSync(manifest); } catch { /* */ }
+      for (const m of [unregistered, misspelled, correct]) {
+        try { fs.unlinkSync(m); } catch { /* */ }
+      }
     }
-  }, 60000);
+  }, 180000);
+
+  test('the manifest ENVELOPE is refused the way the reference refuses it, message for message', () => {
+    // ★ NEW 2026-11-25.  The native `launch` had NONE of the reference's six `readManifest`
+    // validations, so four manifest shapes it refuses by name ran natively with exit 0 — and the worst
+    // of them reached the CHECKPOINT WRITER: ✔ MEASURED, a manifest declaring
+    // `command: "consensus-tree"` and carrying `options.checkpoint` ran an MCMC and wrote a 15.6 kB
+    // resumable snapshot, stderr empty.  (`launch` re-dispatches through the mcmc handler and
+    // `manifest_option_flags` does not exclude `checkpoint`/`resume`, both of which are
+    // `command: "mcmc"` spec entries.)
+    //
+    // Each case asserts the NATIVE message and the REFERENCE message are the same string, which is
+    // what makes this a faithfulness gate rather than a refusal-exists gate.
+    const input = tmp('in', DNA);
+    const base = {
+      manifestVersion: 1,
+      command: 'mcmc',
+      options: { iterations: '5', seed: '42' },
+      inputs: { inputAbsPath: input, modelAbsPath: null },
+      outputs: { outputAbsPath: tmp('o', ''), traceAbsPath: null },
+    };
+    const cases: Array<[string, unknown, string]> = [
+      ['a FUTURE manifestVersion', { ...base, manifestVersion: 999 }, 'manifestVersion=999, expected 1'],
+      ['an ABSENT manifestVersion', (() => { const m: Record<string, unknown> = { ...base }; delete m.manifestVersion; return m; })(), 'manifestVersion=undefined, expected 1'],
+      // ★ the one that reached the snapshot writer
+      ['a DIFFERENT command', { ...base, command: 'consensus-tree' }, "command='consensus-tree', only 'mcmc' supported"],
+      ['an ABSENT command', (() => { const m: Record<string, unknown> = { ...base }; delete m.command; return m; })(), "command='undefined'"],
+      // `options` as an ARRAY: natively this RAN with every option silently ignored.
+      ['options as an array', { ...base, options: [] }, "required field 'options' must be an object"],
+    ];
+    const files: string[] = [input];
+    try {
+      for (const [label, body, needle] of cases) {
+        const m = tmp('manifest', JSON.stringify(body));
+        files.push(m);
+        const n = native(['launch', m]);
+        expect(n.status).toBe(1);
+        expect(n.stderr ?? '').toContain(needle);
+        const t = ts(['launch', m]);
+        expect(t.status).not.toBe(0);
+        // The same needle on BOTH tiers — the messages were ported verbatim precisely so this
+        // assertion can be the same string for each.
+        if (!(t.stderr ?? '').includes(needle)) {
+          throw new Error(`${label}: the reference's message does not contain ${JSON.stringify(needle)}:\n${t.stderr}`);
+        }
+      }
+      // ⛔ NON-VACUITY: the unperturbed envelope must still launch.
+      const okm = tmp('manifest', JSON.stringify(base));
+      files.push(okm);
+      expect(native(['launch', okm]).status).toBe(0);
+    } finally {
+      for (const f of files) { try { fs.unlinkSync(f); } catch { /* */ } }
+    }
+  }, 300000);
 });
