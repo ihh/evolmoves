@@ -153,6 +153,22 @@ impl GpuPolicy {
 static GPU_POLICY: AtomicU8 = AtomicU8::new(0); // GpuPolicy::Neither as u8
 
 /// Set the global GPU policy (the native CLI does this from `--gpu` once at startup).  Default `Neither`.
+/// Was this binary compiled with the GPU host (`--features gpu`)?
+///
+/// ⛔ **The single source for "can this build actually offload?", so the CLI cannot answer it with a
+/// drifting copy.**  Every GPU consumer is `#[cfg(feature = "gpu")]`, so on a plain `--features cli`
+/// build `--gpu felsenstein|both` sets a policy nothing reads — MEASURED: the output is
+/// BYTE-IDENTICAL to a run with no flag at all, exit 0, **stderr 0 bytes**.  That is a silent
+/// fallback, which this project forbids, and it is worse than a slow run: a GPU measurement taken
+/// with the canonical binary is a guaranteed FALSE NULL that looks like a successful run.
+///
+/// ⚠ It lives HERE rather than in `main.rs` because the `[[bin]]` and the lib are the same package
+/// and would each have their own `cfg!`, i.e. two answers that agree only by habit.  The consumers
+/// are in this crate, so the answer is too.
+pub fn gpu_compiled_in() -> bool {
+    cfg!(feature = "gpu")
+}
+
 pub fn set_gpu_policy(p: GpuPolicy) {
     GPU_POLICY.store(p.as_u8(), Ordering::Relaxed);
 }

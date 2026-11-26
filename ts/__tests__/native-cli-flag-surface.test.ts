@@ -147,6 +147,45 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
     expect(n.status).toBe(0);
   });
 
+  test('★ W6.A-3: --gpu on a build WITHOUT the gpu feature WARNS instead of being a silent no-op', () => {
+    // ⛔ MEASURED before the fix: `--gpu felsenstein` gave `-o` output BYTE-IDENTICAL to a run with no
+    //    flag, exit 0, and **stderr 0 bytes** — every device kernel is `#[cfg(feature = "gpu")]` and
+    //    compiles out.  A GPU measurement taken with the canonical binary was a guaranteed FALSE NULL
+    //    that looked like a successful run, which is the silent fallback this project forbids.
+    // ⚠ NOT `runNative`: that helper prepends `--reproducible`, and `--gpu × --reproducible` is a
+    //   DIFFERENT, pre-existing refusal (contradictory tiers, exit 1).  Using it here would have made
+    //   this test green against the wrong code path — it measured that refusal, not the warn.
+    const gpuRun = (extra: string[]) =>
+      spawnSync(NATIVE, ['mcmc', ...base(), ...extra], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+    const n = gpuRun(['-o', path.join(dir, 'gpu-warn.sto'), '--gpu', 'felsenstein']);
+    expect(n.status).toBe(0);                        // WARN-and-continue, not refuse: the reference's
+    expect(n.stderr).toContain('built WITHOUT the GPU host'); // own --gpu falls back too (D-C)
+    expect(n.stderr).toContain('false null');        // it must say what the run is NOT
+    // ...and the DEFAULT stays silent, so this cannot become background noise.
+    const q = gpuRun(['-o', path.join(dir, 'gpu-quiet.sto')]);
+    expect(q.status).toBe(0);
+    expect(q.stderr).toBe('');
+    const nei = gpuRun(['-o', path.join(dir, 'gpu-nei.sto'), '--gpu', 'neither']);
+    expect(nei.stderr).toBe('');
+    // ...and the chain is UNCHANGED: the warning is a message, not a behaviour change.
+    expect(fs.readFileSync(path.join(dir, 'gpu-warn.sto'), 'utf-8'))
+      .toBe(fs.readFileSync(path.join(dir, 'gpu-quiet.sto'), 'utf-8'));
+  });
+
+  test('★ W6.A-6: calibrate-weights accepts --alphabet with NO -m (it was clap exit 2)', () => {
+    // ⛔ `-m` was REQUIRED and `--alphabet` was not a defined flag, so a command line copied from the
+    //    reference — whose `-m` help says "If omitted, a built-in model is used for the --alphabet
+    //    (protein defaults to LG)" — died with `unexpected argument`, exit 2.  A capability the
+    //    reference offers, presented as a parse error (D-C).
+    const n = spawnSync(NATIVE, ['calibrate-weights', '--alphabet', 'protein', '--simulate',
+      '--sim-leaves', '6', '--sim-fixtures', '1', '--grid', '1', '--iterations', '40', '--reps', '1',
+      '--seed', '11'], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+    expect(n.stderr).not.toContain('unexpected argument');
+    expect(n.status).toBe(0);
+    expect(n.stderr).toContain('auto-picked for --alphabet protein');
+    expect(n.stdout).toContain('C_topology');
+  }, 300000);
+
   test('--json is unknown on BOTH tiers (nothing to port — TS mcmc has no --json either)', () => {
     const t = runTS([...base(), '-o', path.join(dir, 'json-ts.sto'), '--json']);
     expect(t.status).not.toBe(0);

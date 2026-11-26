@@ -56,17 +56,44 @@ fn dispatch(cli: Cli) {
     // accept / Hastings / RNG stay on the deterministic CPU engine).  It is a ~1e-3-perturbed, DB-correct but
     // NOT bit-identical posterior ⇒ NEVER audit/ledger-eligible ⇒ contradictory with --reproducible/--ledger.
     // Default `neither` ⇒ the policy is Neither ⇒ no engine kernel reads the GPU ⇒ byte-identical to today.
-    use evolmoves::numerics::exec_mode::{set_gpu_policy, set_mode, ExecMode, GpuPolicy};
+    use evolmoves::numerics::exec_mode::{
+        gpu_compiled_in, set_gpu_policy, set_mode, ExecMode, GpuPolicy,
+    };
     let gpu = GpuPolicy::parse(&cli.gpu).unwrap_or_else(|| {
         eprintln!("Error: --gpu must be one of neither|felsenstein|both (got '{}').", cli.gpu);
         exit(1);
     });
-    let gpu_on = gpu != GpuPolicy::Neither;
+    let mut gpu_on = gpu != GpuPolicy::Neither;
     if gpu_on && cli.reproducible {
         eprintln!("Error: --gpu (the GPU-f32 statistical tier) and --reproducible/--ledger (the bit-identical audit tier) are contradictory — the GPU tier is never audit/ledger-eligible.");
         exit(1);
     }
-    set_gpu_policy(gpu);
+    // ⛔ **A `--gpu` REQUEST THIS BINARY CANNOT HONOUR MUST SAY SO (W6.A-3).**
+    //
+    // Every GPU consumer is `#[cfg(feature = "gpu")]`, so on the canonical `--features cli` build
+    // `--gpu felsenstein|both` used to set a policy and an ExecMode that NOTHING READS — ✔ MEASURED:
+    // byte-identical `-o` to a run with no flag at all, exit 0, **stderr 0 bytes**.  That is the
+    // silent fallback this project forbids, and here it is worse than slow: a GPU measurement taken
+    // with the canonical binary is a guaranteed FALSE NULL that looks like a successful run.
+    //
+    // ⚠ WARN-AND-CONTINUE rather than refuse, deliberately.  The reference CLI's own `--gpu` help
+    // says it *"falls back to CPU/WASM per-op if none is available"*, so a run must still happen —
+    // refusing would narrow a capability the reference offers (D-C).  What changes is that the
+    // fallback is now ANNOUNCED, and that the run lands in the ordinary Throughput tier instead of a
+    // `GpuF32` mode with no GPU behind it (which also meant `set_reproducible` was never called at
+    // all on that branch).
+    if gpu_on && !gpu_compiled_in() {
+        eprintln!(
+            "WARN: --gpu {} was requested, but this binary was built WITHOUT the GPU host \
+             (`--features gpu`), so every device kernel is compiled out.  Falling back to the CPU \
+             Throughput tier — the run proceeds and its numbers are the ordinary CPU ones.  ⚠ Do NOT \
+             read this run as a GPU measurement: it would be a false null that looks like a success. \
+             Rebuild with `cargo build --release --features 'cli gpu'` to actually offload.",
+            cli.gpu
+        );
+        gpu_on = false;
+    }
+    set_gpu_policy(if gpu_on { gpu } else { GpuPolicy::Neither });
     if gpu_on {
         set_mode(ExecMode::GpuF32); // the statistical GPU tier (non-reproducible, never audit)
     } else {

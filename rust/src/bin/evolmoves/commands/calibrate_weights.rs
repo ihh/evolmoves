@@ -8,27 +8,57 @@ use crate::*;
 
 pub(crate) fn run(cmd: Cmd) {
     let Cmd::CalibrateWeights {
-        model, input, simulate, sim_leaves, sim_fixtures, sim_branch_scale, grid, iterations, reps, seed, emit_weights, quiet,
+        model, alphabet: alphabet_spec, input, simulate, sim_leaves, sim_fixtures, sim_branch_scale, grid, iterations, reps, seed, emit_weights, quiet,
     } = cmd else { unreachable!() };
     use evolmoves::analysis::calibrate_weights::{
         calibrate, reference_fixture, render_emit_weights, render_table, simulate_fixture, CalibFixture,
     };
     use evolmoves::io::load_model_dense_json;
     use evolmoves::numerics::rng::MersenneTwister;
-    if !std::path::Path::new(&model).exists() {
-        eprintln!("Error: Model file not found: {model}");
-        exit(1);
-    }
-    // A C-mixture PROFILE-MIXTURE `-m` is refused BY NAME (sibling of the `mcmc` guard): the calibration
-    // fixtures run real chains off this dense (Q, π, λ, μ, r), and the per-class (Q_c, π_c) seam is
-    // unported.  Previously this fell through to `missing 'subrate'/'submat'` — a misdiagnosis.
-    refuse_profile_mixture_dense_only(&model, "-m", "calibrate-weights");
-    let model_text = fs::read_to_string(&model)
-        .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
-    let (alphabet, q_flat, pi, lambda, mu, r) = load_model_dense_json(&model_text)
-        .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
-    // DEFERRED-BY-NAME: the modelless `--alphabet` default (buildModellessParams → autoPickProposalModel)
-    // + codon/multi-char alphabets.  `-m <dense single-class model.json>` only.
+    // ★ **W6.A-6: `-m` is OPTIONAL, and `--alphabet` picks the built-in when it is omitted.**
+    //
+    // ⛔ It was REQUIRED, and `--alphabet` was not even a defined flag — so a command line copied from
+    // the reference (whose `-m` help says *"If omitted, a built-in model is used for the --alphabet
+    // (protein defaults to LG)"*) died with clap's `unexpected argument '--alphabet'`, exit 2.  That is
+    // a capability the reference offers and this binary did not (D-C), presented as a parse error.
+    //
+    // The modelless resolution is the SAME helper the `mcmc` A3 path uses (`build_modelless_params` →
+    // `autoPickProposalModel`: protein ⇒ LG08, dna ⇒ HKY85 κ=2 uniform-π) plus the modelless indel
+    // triple, so there is one authority for "what model do you get with no `-m`" rather than two.
+    //
+    // ⚠ `--alphabet` is IGNORED when `-m` names a file, whose own `alphabet` field wins — the
+    // reference behaves the same way, and saying so in the help is what keeps the flag from reading as
+    // an override it is not.
+    let (alphabet, q_flat, pi, lambda, mu, r) = match &model {
+        Some(model) => {
+            if !std::path::Path::new(model).exists() {
+                eprintln!("Error: Model file not found: {model}");
+                exit(1);
+            }
+            // A C-mixture PROFILE-MIXTURE `-m` is refused BY NAME (sibling of the `mcmc` guard): the
+            // calibration fixtures run real chains off this dense (Q, π, λ, μ, r), and the per-class
+            // (Q_c, π_c) seam is unported.  Previously this fell through to `missing 'subrate'/'submat'`
+            // — a misdiagnosis.
+            refuse_profile_mixture_dense_only(model, "-m", "calibrate-weights");
+            let model_text = fs::read_to_string(model)
+                .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
+            load_model_dense_json(&model_text).unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) })
+        }
+        None => {
+            let (a, q, pi, (l, m, r)) = build_modelless_params(&alphabet_spec)
+                .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            if !quiet {
+                eprintln!(
+                    "No -m given: using the built-in model auto-picked for --alphabet {alphabet_spec} \
+                     ({} states).",
+                    a.len()
+                );
+            }
+            (a, q, pi, l, m, r)
+        }
+    };
+    // DEFERRED-BY-NAME: codon/multi-char alphabets.  (The modelless `--alphabet` default is now
+    // IMPLEMENTED — W6.A-6 — via the same `build_modelless_params` the `mcmc` A3 path uses.)
     if alphabet.iter().any(|t| t.chars().count() != 1) {
         eprintln!("Error: codon/multi-char-alphabet calibrate-weights is DEFERRED-BY-NAME in the native port");
         exit(1);

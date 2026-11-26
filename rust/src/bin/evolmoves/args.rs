@@ -1630,10 +1630,17 @@ pub(crate) enum Cmd {
     /// Tune a fixed move-class weighting by topology mixing (topology trace-ESS) over a grid of pilot
     /// chains, from reference alignments and/or model simulation (I7 calibrate-weights).
     CalibrateWeights {
-        /// Model parameters JSON (alphabet + TKF92 + dense sub matrix).  REQUIRED (the modelless
-        /// `--alphabet` default is DEFERRED-BY-NAME).
+        /// Model parameters JSON (alphabet + TKF92 + dense sub matrix).  OPTIONAL: omit it and a
+        /// built-in model is auto-picked for `--alphabet` (protein ⇒ LG08), as the reference does.
         #[arg(short = 'm', long = "model")]
-        model: String,
+        model: Option<String>,
+        /// Alphabet for the built-in model when `-m` is omitted: `protein` (default) or `dna`.
+        /// Protein is recommended — topology mixing has little signal on DNA/JC.
+        ///
+        /// ⚠ Ignored when `-m` names a FILE, whose own `alphabet` field wins; the reference behaves the
+        /// same way (its `-m` help says the built-in is used "if omitted").
+        #[arg(long = "alphabet", default_value = "protein")]
+        alphabet: String,
         /// Comma-separated reference alignment(s) (FASTA/Stockholm, gapped); each ≥3 sequences.
         #[arg(short = 'i', long = "input")]
         input: Option<String>,

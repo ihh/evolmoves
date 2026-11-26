@@ -186,6 +186,51 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### Rust-endgame Phase A, increment 8 — W6.A-3 + W6.A-6: two silent capability gaps (2026-11-25)
+Plan `doc/plans/rust-endgame.md` §3 W6.A rows 3 and 6.  Both are faithfulness defects where the native
+tier ACCEPTED a flag and then did not honour it — the shape this project's no-silent-fallback rule
+exists for.
+- **★ W6.A-3 — `--gpu` was a complete no-op, and the plan flagged the key claim as an INFERENCE, so I
+  measured it first.**  ✔ MEASURED: `--gpu felsenstein` and `--gpu both` give `-o` output
+  **BYTE-IDENTICAL** to a run with no flag, exit 0, **stderr 0 bytes** — every device kernel is
+  `#[cfg(feature = "gpu")]` and compiles out of the canonical `--features cli` build.  (And
+  `both ≡ felsenstein` byte-for-byte, independently confirming `gpu_smide()` has no call sites.)  ⛔ The
+  consequence is worse than a slow run: **a GPU measurement taken with the canonical binary is a
+  guaranteed FALSE NULL that looks like a successful run.**  FIX: `exec_mode::gpu_compiled_in()` as the
+  single source (the `[[bin]]` and the lib are one package and would otherwise each carry their own
+  `cfg!`, i.e. two answers that agree only by habit) + a WARN-and-continue.  ⚠ **Warn, not refuse:** the
+  reference's own `--gpu` help says it *"falls back to CPU/WASM per-op if none is available"*, so
+  refusing would narrow a capability D-C protects.  The run now also lands in ordinary Throughput rather
+  than a `GpuF32` mode nothing reads — on that branch `set_reproducible` was never called at all.
+- **W6.A-6 — `calibrate-weights --alphabet` was clap exit 2**, so a command line copied from the
+  reference (whose `-m` help says *"If omitted, a built-in model is used for the --alphabet (protein
+  defaults to LG)"*) died as a parse error.  IMPLEMENTED rather than refused by name: `-m` is optional
+  and the modelless path goes through the SAME `build_modelless_params` the `mcmc` A3 path uses, so
+  there is one authority for *"what model do you get with no `-m`"*.
+- **★ AND IT SURFACED A THIRD CROSS-TIER DIVERGENCE CLASS, measured: FLOAT FORMATTING AT AN EXACT TIE.**
+  Rust's `{:.3}` rounds **half-to-EVEN**, JS's `toFixed(3)` rounds **half-AWAY-from-zero**, so the same
+  number prints differently on a `.0005` boundary — ✔ `4.0625` → Rust `4.062`, JS `4.063`, while
+  `4.0615`/`0.4375` agree.  ✔ Observed live: modelless `calibrate-weights` at seed 42 prints `esjd`
+  4.062 vs 4.063 while **`topoESS`, `accept%` and `frozen%` are identical at that seed and every
+  statistic is identical at seeds 7 and 11** — the chain agrees, only the rendering differs.  **30**
+  `{:.N}` sites make it a CLASS, and it is invisible today (no cell freezes a rendered table) but
+  becomes a **false ENGINE CHANGED** the moment one does — which W3.A's subcommand tranche will.
+  Recorded in the plan's W6.B register with the choice named, to be made BEFORE a cell freezes a table.
+- **⛔ W6.A-5 RE-SCOPED, XS → M, and the defect is NOT the missing flag.**  ✔ MEASURED on a DNA FASTA
+  with `N` and `?`: the reference RUNS it (tidying `?` → `N`) and `--strict-input` makes it REJECT; the
+  **native rejects BY DEFAULT** (`Symbol 'N' not in alphabet ACGT`).  So the native `init` is already
+  stricter than the reference's default — a capability NARROWING — and adding the flag alone would make
+  it a silent no-op, the very shape W6.A-3 just repaired.  The real work is TS's two-part decode, and
+  part (2) is why it is M: the observed extended index must be RESTORED before the warm start is
+  written (TS does this for issue #41), or the native silently prints the collapsed representative and
+  changes the user's data, which is worse than refusing.
+- **GATES:** cargo **347** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` · `native-cli-flag-surface`
+  **20/20** (two new, each asserting the DEFAULT stays silent so the warning cannot become noise, and
+  that the `--gpu` run's chain is byte-identical to the plain one) · clippy 0 · typecheck 0.
+  ⚠ The `--gpu` gate deliberately does NOT use the suite's `runNative` helper: that prepends
+  `--reproducible`, and `--gpu × --reproducible` is a DIFFERENT pre-existing refusal — using it would
+  have made the test green against the wrong code path.
+
 ### Rust-endgame Phase A, increment 7 — W4-1/-2/-3: the absolute oracle's one-sided edges (2026-11-25)
 Plan `doc/plans/rust-endgame.md` §3 W4 rows 1/2/3.  The mpmath tier is the ONLY instrument that can see
 a kernel defect TS and Rust SHARE — and after retirement it is the only independent oracle at all — but
