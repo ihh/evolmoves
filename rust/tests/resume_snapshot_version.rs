@@ -33,6 +33,27 @@ use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_evolmoves");
 
+/// The format version this build writes, read out of `snapshot.rs`.
+///
+/// ⛔ **Why read it rather than hardcode `1`:** the integration tier is a separate crate and cannot
+/// `use` the `[[bin]]`'s `pub(crate) SNAPSHOT_VERSION`, so the alternative is a hand-maintained
+/// duplicate — and the one event that invalidates it is the W9-6 bump this whole field is groundwork
+/// FOR.  An adversarial review measured the cost of hardcoding: the doctored-version cases below would
+/// quietly become tests of a VALID checkpoint (the resume would succeed and the "must be refused"
+/// assertions would fail with a misleading message about "a v1 build").  Reading the constant means a
+/// bump moves these tests with it.
+fn snapshot_version() -> u32 {
+    let src = include_str!("../src/bin/evolmoves/snapshot.rs");
+    let tail = src
+        .split("pub(crate) const SNAPSHOT_VERSION: u32 = ")
+        .nth(1)
+        .expect("SNAPSHOT_VERSION must be declared in snapshot.rs");
+    tail[..tail.find(';').expect("declaration must end in ;")]
+        .trim()
+        .parse()
+        .expect("SNAPSHOT_VERSION must be a u32 literal")
+}
+
 /// A 4-taxon DNA alignment that already lives in the repo as content-addressed golden-cell input, so
 /// this test needs no fixture of its own and cannot drift from one.
 fn input() -> PathBuf {
@@ -128,7 +149,11 @@ fn a_written_checkpoint_carries_the_format_version() {
     let v = obj
         .get("version")
         .unwrap_or_else(|| panic!("the written checkpoint has NO `version` key; keys: {:?}", obj.keys().collect::<Vec<_>>()));
-    assert_eq!(v.as_u64(), Some(1), "this build writes format 1");
+    assert_eq!(
+        v.as_u64(),
+        Some(u64::from(snapshot_version())),
+        "the written checkpoint must carry THIS build's format version"
+    );
     // A round-trip through the resume path must still work, i.e. stamping the field did not break
     // the thing it is attached to.
     let (code, stderr) = resume_with(&w, |_| {});
@@ -140,14 +165,23 @@ fn a_written_checkpoint_carries_the_format_version() {
 #[test]
 fn a_future_format_version_is_refused_saying_the_format_changed() {
     let w = work("future");
+    let future = snapshot_version() + 1;
     let (code, stderr) = resume_with(&w, |s| {
-        s.as_object_mut().unwrap().insert("version".into(), serde_json::json!(2));
+        s.as_object_mut().unwrap().insert("version".into(), serde_json::json!(future));
     });
     assert_eq!(code, Some(1), "a format mismatch must exit 1\nstderr: {stderr}");
     assert!(stderr.contains("FORMAT version mismatch"), "{stderr}");
     assert!(stderr.contains("The snapshot format changed"), "{stderr}");
-    assert!(stderr.contains("format 2"), "the message must name the checkpoint's version: {stderr}");
-    assert!(stderr.contains("format 1"), "the message must name this build's version: {stderr}");
+    // The two numbers pinned IN THEIR ROLES — a message with them swapped would satisfy a bare
+    // `contains("format N")` pair and point the reader at the wrong build.
+    assert!(
+        stderr.contains(&format!("the checkpoint is format {future}")),
+        "whose version is whose: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("this build reads format {}", snapshot_version())),
+        "whose version is whose: {stderr}"
+    );
     assert!(stderr.contains("NEWER build"), "the direction is actionable; say it: {stderr}");
     // ⛔ It must NOT repeat the two claims it exists to replace.
     assert!(!stderr.contains("corrupt snapshot"), "a version mismatch is not a corrupt file: {stderr}");
@@ -173,7 +207,7 @@ fn the_version_check_runs_before_the_fingerprint_check() {
     let w = work("order");
     let (code, stderr) = resume_with(&w, |s| {
         let o = s.as_object_mut().unwrap();
-        o.insert("version".into(), serde_json::json!(2));
+        o.insert("version".into(), serde_json::json!(snapshot_version() + 1));
         o.insert("fingerprint".into(), serde_json::json!("deliberately-not-the-run-fingerprint"));
     });
     assert_eq!(code, Some(1), "stderr: {stderr}");
@@ -214,7 +248,7 @@ fn the_version_check_runs_before_the_fingerprint_check() {
 /// programme's no-capability-losses directive forbids.
 ///
 /// ⚠ This test is the one that will need a decision when `SNAPSHOT_VERSION` bumps: at that point an
-/// un-versioned file IS a mismatch (it is format 1, the build reads 2) and must be refused with the
+/// un-versioned file IS a mismatch (it is format 1, the build reads a later one) and must be refused with the
 /// *"predates format versioning"* wording. The assertion below is written to fail loudly then rather
 /// than silently invert, so the bump is a deliberate edit here.
 #[test]
@@ -224,6 +258,17 @@ fn a_pre_versioning_checkpoint_still_resumes() {
         // Exactly what a checkpoint written before W6.D-3 looks like: the key is simply absent.
         s.as_object_mut().unwrap().remove("version");
     });
+    // ★ DERIVED, not hardcoded: a pre-versioning file is format 1, so it resumes iff this build still
+    //   reads format 1.  On the W9-6 bump this expectation inverts BY ITSELF and the assertion below
+    //   checks the "predates format versioning" wording instead — so the bump does not need this test
+    //   edited, only re-read.
+    if snapshot_version() != 1 {
+        assert_eq!(code, Some(1), "once the format moves past 1, an un-versioned file IS a mismatch\nstderr: {stderr}");
+        assert!(stderr.contains("predates format versioning"), "{stderr}");
+        assert!(stderr.contains("OLDER build"), "{stderr}");
+        let _ = std::fs::remove_dir_all(&w);
+        return;
+    }
     assert_eq!(
         code,
         Some(0),

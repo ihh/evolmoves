@@ -121,6 +121,45 @@ fn resolve_path(
     }
 }
 
+/// A JSON value rendered the way a JavaScript template literal renders it — `${value}`.
+///
+/// ⛔ **Why this exists rather than `Value::to_string()`.** The two ported messages interpolate the
+/// OFFENDING VALUE (*"has manifestVersion={v}, expected 1"*), and a gate pins both tiers on one
+/// needle — so the rendering has to agree or the needle only ever matches one of them.  serde's
+/// `to_string()` is JSON syntax and JS's is `String(v)` coercion, and ✔ MEASURED they disagree on four
+/// of five shapes:
+///
+/// | manifest value | `Value::to_string()` | the reference | |
+/// |---|---|---|---|
+/// | `null` | `null` | `null` | ⚠ but an ABSENT key is `undefined` on both — the two are distinct |
+/// | `"1"` | `"1"` | `1` | JS drops the quotes |
+/// | `[1]` | `[1]` | `1` | JS joins array elements with `,` |
+/// | `{"a":1}` | `{"a":1}` | `[object Object]` | |
+/// | `1.5`, `true` | same | same | the two that already agreed |
+///
+/// None of those is a capability loss — both tiers REFUSE every one of them — but the first version of
+/// this code claimed in a comment to "render the found value the way the reference does", which was a
+/// Pattern-8 claim inside the one thing a reader checks a message against.
+fn js_display(v: Option<&Value>) -> String {
+    match v {
+        // An ABSENT key is `undefined` in JS; an explicit `null` is `null`.  The distinction is
+        // visible to the user and was collapsed in the first implementation.
+        None => "undefined".to_string(),
+        Some(Value::Null) => "null".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Bool(b)) => b.to_string(),
+        // JS has one number type, so an integral float prints WITHOUT a fractional part: `String(2.0)`
+        // is `"2"`, not `"2.0"`.
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.is_finite() && f.abs() < 1e21 => format!("{}", f as i64),
+            _ => n.to_string(),
+        },
+        // `String([1,2])` is `"1,2"`; `String([])` is `""`; nesting recurses the same way.
+        Some(Value::Array(a)) => a.iter().map(|x| js_display(Some(x))).collect::<Vec<_>>().join(","),
+        Some(Value::Object(_)) => "[object Object]".to_string(),
+    }
+}
+
 /// The manifest ENVELOPE validation the reference runs before it looks at anything inside — ported.
 ///
 /// ⛔ **This whole function was MISSING, and the native tier therefore ACCEPTED four manifest shapes the
@@ -160,30 +199,34 @@ fn validate_manifest_envelope(m: &Value, manifest_path: &str) -> Result<(), Stri
         return Err(format!("launch: invalid manifest at {manifest_path}: expected an object."));
     }
     // (2) the FORMAT version, exact, before anything is resolved.
-    //     ⚠ `!== 1` in the reference is true for a missing key, a string "1", a float 1.5 and 999
-    //     alike; `as_u64() != Some(1)` reproduces all four, and renders the found value the way the
-    //     reference does (its template interpolates `undefined` for an absent key).
+    //
+    //     ⛔ **`as_f64()`, NOT `as_u64()`, and that is a MEASURED correction.**  The first version of
+    //     this check used `as_u64() != Some(1)` with a comment claiming it reproduced the reference's
+    //     `!== 1` — it does not.  JavaScript has ONE number type, so `1.0 !== 1` and `1e0 !== 1` are
+    //     both FALSE and the reference RUNS such a manifest; `serde_json` parses `1.0` as a float whose
+    //     `as_u64()` is `None`, so the native REFUSED it.  ✔ MEASURED both ways: `manifestVersion: 1.0`
+    //     ⇒ reference proceeds past this check, native (before the fix) *"has manifestVersion=1.0,
+    //     expected 1"*.  An undeclared narrowing, introduced by a predicate that LOOKED stricter in a
+    //     harmless way.
+    //
+    //     `as_f64() == Some(1.0)` is exact equality on the same IEEE double JS compares, so it agrees
+    //     with the reference on every JSON value: ✔ accepts `1`, `1.0`, `1e0`; ✔ refuses `1.5`, `"1"`
+    //     (a string is not a number in either language), `true` (JS `true !== 1` under `!==`), `[1]`,
+    //     `null` and an absent key.
     let ver = m.get("manifestVersion");
-    if ver.and_then(Value::as_u64) != Some(1) {
-        let found = match ver {
-            None | Some(Value::Null) => "undefined".to_string(),
-            Some(v) => v.to_string(),
-        };
+    if ver.and_then(Value::as_f64) != Some(1.0) {
         return Err(format!(
-            "launch: manifest at {manifest_path} has manifestVersion={found}, expected 1"
+            "launch: manifest at {manifest_path} has manifestVersion={}, expected 1",
+            js_display(ver)
         ));
     }
     // (3) the SUBCOMMAND the manifest claims to describe.  See the note above: unvalidated, this one
     //     reaches the checkpoint writer.
     let cmd = m.get("command").and_then(Value::as_str);
     if cmd != Some("mcmc") {
-        let found = match m.get("command") {
-            None | Some(Value::Null) => "undefined".to_string(),
-            Some(Value::String(s)) => s.clone(),
-            Some(v) => v.to_string(),
-        };
         return Err(format!(
-            "launch: manifest at {manifest_path} has command='{found}', only 'mcmc' supported"
+            "launch: manifest at {manifest_path} has command='{}', only 'mcmc' supported",
+            js_display(m.get("command"))
         ));
     }
     // (4) the three required objects.  Reported one at a time, in the reference's own field order, so
@@ -209,6 +252,15 @@ fn validate_manifest_envelope(m: &Value, manifest_path: &str) -> Result<(), Stri
     //     The reference's own type doc says exactly that: *"May be an empty string / placeholder when
     //     the alignment is carried INLINE in `inputData`"*.  A manifest OMITTING it is malformed on
     //     both tiers.
+    //     ⛔ **ABSENT is NOT the same as `null`, and conflating them was a MEASURED divergence.**  The
+    //     first version of this loop had `Some(Value::Null) | None => nullable`, i.e. it accepted a
+    //     nullable field whose key was simply MISSING.  The reference does not: its predicate is
+    //     `typeof value !== 'string' && !(nullable && value === null)`, and for an absent key `value`
+    //     is `undefined`, which `=== null` is FALSE for — so it THROWS.  ✔ MEASURED: a manifest with
+    //     `outputs.traceAbsPath` omitted (or `inputs.modelAbsPath` omitted) ⇒ reference exit 1
+    //     *"'outputs.traceAbsPath' must be a string or null."*, native (before the fix) **exit 0, ran
+    //     the chain**.  ⚠ `None` is therefore an error for EVERY row, nullable or not: `nullable`
+    //     governs only whether an EXPLICIT `null` is allowed.
     for (label, value, nullable) in [
         ("inputs.inputAbsPath", inputs.get("inputAbsPath"), false),
         ("inputs.modelAbsPath", inputs.get("modelAbsPath"), true),
@@ -217,8 +269,8 @@ fn validate_manifest_envelope(m: &Value, manifest_path: &str) -> Result<(), Stri
     ] {
         let ok = match value {
             Some(Value::String(_)) => true,
-            Some(Value::Null) | None => nullable,
-            _ => false,
+            Some(Value::Null) => nullable,
+            _ => false, // ← includes None: an ABSENT key, which the reference refuses for every row
         };
         if !ok {
             let suffix = if nullable { " or null" } else { "" };
@@ -284,17 +336,25 @@ fn validate_manifest_envelope(m: &Value, manifest_path: &str) -> Result<(), Stri
     let mut registered: std::collections::HashSet<&str> =
         mcmc_specs.iter().map(|s| s.key.as_str()).collect();
     // ⚠ The reference's valid set is `optionSpecsFor('mcmc')` PLUS the commander GLOBALS
-    //   (`for (const o of program.options) keys.add(o.attributeName())`), so `version` is valid there.
-    //   The native's globals live on the top-level clap `Cli`, which is in the `[[bin]]` crate and
-    //   therefore unreachable from this lib module — hence a literal list, kept honest two ways:
-    //   ✔ MEASURED, none of these five is in the options spec (`gpu` IS, as a `command: "mcmc"` entry,
-    //   so it needs no entry here), and ✔ a REAL 253-key manifest written by the reference resolves
-    //   100% against `specs_for("mcmc")` alone, so this union only widens — it cannot be the thing
-    //   that makes a genuine manifest pass.  Erring permissive is the right direction for a list that
-    //   cannot be derived: a missing entry would REFUSE a manifest the reference runs.
-    for g in ["version", "help", "fast", "reproducible", "ledger"] {
-        registered.insert(g);
-    }
+    //   (`for (const o of program.options) keys.add(o.attributeName())`).  ⛔ **The membership of that
+    //   second set was MEASURED, not guessed, and the first attempt at this list was WRONG IN THE
+    //   DANGEROUS DIRECTION.**  It read `["version", "help", "fast", "reproducible", "ledger"]`, on the
+    //   reasoning that the native's globals live on the top-level clap `Cli` (in the `[[bin]]` crate,
+    //   unreachable from this lib module) so erring permissive was safe.  ✔ MEASURED by putting each
+    //   key in a manifest and launching it on both tiers: the reference ACCEPTS only `version` and
+    //   **REFUSES `help`, `fast`, `reproducible` and `ledger`** with *"not registered on the `mcmc`
+    //   command"*.  So four of the five entries made the native strictly MORE PERMISSIVE than the
+    //   reference — and because `manifest_option_flags` then skips any key the spec does not know, each
+    //   was **silently dropped**: precisely the issue-#159 defect this block exists to close,
+    //   reintroduced through its own allow-list.
+    //
+    //   ⇒ exactly ONE entry.  commander's `program.options` on this CLI contributes `--version` and
+    //   nothing else a manifest can carry; `help` is a commander COMMAND, not an option, so it is not
+    //   in `program.options` either.  ✔ And `gpu` needs no entry: it IS a `command: "mcmc"` spec key.
+    //   ⚠ A native-only global appearing in a manifest is a REAL error on both tiers now, which is the
+    //   faithful answer — see the W6.A row on `launch` dropping the globals for why such a manifest
+    //   cannot be honoured anyway.
+    registered.insert("version");
     let mut unknown: Vec<&str> = m
         .get("options")
         .and_then(Value::as_object)
@@ -429,6 +489,10 @@ mod tests {
             m.insert("options".into(), Value::Object(Map::new()));
             let mut inputs = Map::new();
             inputs.insert("inputAbsPath".into(), Value::String("/abs/in.sto".into()));
+            // ⚠ Explicitly null, not absent: block (5) refuses an ABSENT nullable field (the
+            // reference's rule — `undefined === null` is false), so omitting this would make the
+            // envelope fire before this test's own subject.  T-15 again.
+            inputs.insert("modelAbsPath".into(), Value::Null);
             m.insert("inputs".into(), Value::Object(inputs));
             m.insert("outputs".into(), outputs);
             Value::Object(m)
@@ -496,11 +560,14 @@ mod tests {
 
     /// A valid envelope, for the cases below to perturb one field of.
     ///
-    /// ⚠ `inputs.inputAbsPath` is present because block (5) requires it — this helper was written for
-    /// blocks (1)-(4) with an EMPTY `inputs`, and adding (5) invalidated it (T-15: broadening a
-    /// predicate is a behaviour change for every row, including a test's own fixture).  Each case below
-    /// perturbs exactly one field of a manifest that is otherwise VALID, which is what makes the
-    /// message it asserts attributable.
+    /// ⚠ **T-15, TWICE over, in this one helper** — a record worth keeping because it is the cheapest
+    /// demonstration of the trap.  It was first written for blocks (1)-(4) with an EMPTY `inputs` and
+    /// an EMPTY `outputs`; adding block (5) made `inputAbsPath` required, and then CORRECTING block (5)
+    /// (absent ≠ null, the reference's actual rule) made all FOUR path fields required-or-explicitly-
+    /// null.  Each time, the fixture stopped being a valid manifest and every case built on it started
+    /// failing on the envelope instead of on its own subject.  ⇒ each case below perturbs exactly one
+    /// field of a manifest that is otherwise VALID, which is what makes the message it asserts
+    /// attributable to that field.
     fn envelope() -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("manifestVersion".into(), Value::from(1));
@@ -508,8 +575,12 @@ mod tests {
         m.insert("options".into(), Value::Object(Map::new()));
         let mut inputs = Map::new();
         inputs.insert("inputAbsPath".into(), Value::String("/abs/in.sto".into()));
+        inputs.insert("modelAbsPath".into(), Value::Null);
         m.insert("inputs".into(), Value::Object(inputs));
-        m.insert("outputs".into(), Value::Object(Map::new()));
+        let mut outputs = Map::new();
+        outputs.insert("outputAbsPath".into(), Value::Null);
+        outputs.insert("traceAbsPath".into(), Value::Null);
+        m.insert("outputs".into(), Value::Object(outputs));
         m
     }
 
@@ -518,6 +589,40 @@ mod tests {
     /// Each case below was run on both tiers before the fix (see `validate_manifest_envelope`'s table);
     /// four of them the native ACCEPTED with exit 0, and the worst — an unvalidated `command` — reached
     /// the checkpoint WRITER via `launch`'s re-dispatch.
+    /// `js_display` must agree with a JavaScript template literal on every JSON shape, because the two
+    /// ported messages interpolate the offending value and ONE needle is asserted against BOTH tiers.
+    ///
+    /// ✔ Every expectation here was MEASURED by running the same manifest through
+    /// `npx tsx ts/cli/evolmoves.ts launch` and reading the message it printed — not derived from the
+    /// ECMAScript spec.
+    #[test]
+    fn js_display_matches_a_javascript_template_literal() {
+        let d = |v: Option<Value>| js_display(v.as_ref());
+        assert_eq!(d(None), "undefined", "an ABSENT key");
+        assert_eq!(d(Some(Value::Null)), "null", "an EXPLICIT null — distinct from absent");
+        assert_eq!(d(Some(Value::String("1".into()))), "1", "JS drops a string's quotes");
+        assert_eq!(d(Some(Value::String(String::new()))), "");
+        assert_eq!(d(Some(Value::Bool(true))), "true");
+        assert_eq!(d(Some(Value::from(1.5))), "1.5");
+        assert_eq!(d(Some(Value::from(999))), "999");
+        // An INTEGRAL float prints without a fractional part: JS `String(2.0)` is "2".
+        assert_eq!(d(Some(Value::from(2.0_f64))), "2");
+        assert_eq!(d(Some(Value::from(-1))), "-1");
+        // Arrays join with ",", and nesting flattens the same way JS does.
+        assert_eq!(d(Some(Value::from(vec![1]))), "1");
+        assert_eq!(d(Some(Value::from(vec![1, 2]))), "1,2");
+        assert_eq!(d(Some(Value::Array(vec![]))), "");
+        assert_eq!(d(Some(serde_json::json!([[1, 2], 3]))), "1,2,3");
+        // An object is the famous coercion.
+        assert_eq!(d(Some(serde_json::json!({"a": 1}))), "[object Object]");
+        // ...and the two messages really use it.
+        let mut m = envelope();
+        m.insert("manifestVersion".into(), Value::String("1".into()));
+        let e = validate_manifest_envelope(&Value::Object(m), "/p/m.json").expect_err("refused");
+        assert!(e.contains("manifestVersion=1,"), "unquoted, like the reference: {e}");
+        assert!(!e.contains("\"1\""), "serde's JSON syntax must not leak into the message: {e}");
+    }
+
     #[test]
     fn the_manifest_envelope_is_validated_the_way_the_reference_validates_it() {
         let v = |m: Value| validate_manifest_envelope(&m, "/p/m.json");
@@ -555,6 +660,16 @@ mod tests {
         assert!(v(with("manifestVersion", Value::String("1".into()))).is_err());
         assert!(v(with("manifestVersion", Value::from(1.5))).is_err());
         assert!(v(with("manifestVersion", Value::Null)).is_err());
+        assert!(v(with("manifestVersion", Value::Bool(true))).is_err(), "JS `true !== 1` under !==");
+        assert!(v(with("manifestVersion", Value::from(vec![1]))).is_err());
+        // ★★ AND THE OTHER DIRECTION, which the first implementation got WRONG: JavaScript has ONE
+        //    number type, so `1.0 !== 1` and `1e0 !== 1` are both FALSE and the reference RUNS such a
+        //    manifest.  ✔ MEASURED: with `as_u64()` the native refused `manifestVersion: 1.0` ("has
+        //    manifestVersion=1.0, expected 1") while the reference proceeded past the check — an
+        //    undeclared narrowing from a predicate that looked harmlessly stricter.
+        v(with("manifestVersion", Value::from(1.0_f64))).expect("1.0 is the number 1 in JSON and in JS");
+        v(with("manifestVersion", serde_json::json!(1e0))).expect("1e0 is the number 1");
+        v(with("manifestVersion", Value::from(1u64))).expect("the ordinary integer form");
 
         // (3) command — the row that reached the checkpoint writer.
         let e = v(with("command", Value::String("consensus-tree".into()))).expect_err("refused");
@@ -606,10 +721,13 @@ mod tests {
     #[test]
     fn the_path_fields_and_sidecars_are_type_checked_without_narrowing_the_inline_shape() {
         let v = |m: Value| validate_manifest_envelope(&m, "/p/m.json");
+        // ⚠ Built by EXTENDING `envelope()`'s own `inputs`, not by constructing a fresh map — the
+        //   fresh-map version omitted `modelAbsPath` and so tripped block (5) instead of the field
+        //   under test.  T-15 bit this helper too; deriving from the valid fixture makes it
+        //   structurally unable to recur.
         let with_inputs = |f: &str, val: Value| {
             let mut m = envelope();
-            let mut i = Map::new();
-            i.insert("inputAbsPath".into(), Value::String("/abs/in.sto".into()));
+            let mut i = m.get("inputs").and_then(Value::as_object).cloned().expect("envelope inputs");
             i.insert(f.into(), val);
             m.insert("inputs".into(), Value::Object(i));
             Value::Object(m)
@@ -625,11 +743,78 @@ mod tests {
         assert!(e.contains("'inputs.inputAbsPath' must be a string."), "{e}");
         // ⛔ The OLD message is gone: it blamed a missing input when the field was merely mistyped.
         assert!(!e.contains("has no input"), "{e}");
-        // A nullable field accepts null AND a string, and says "or null" when it refuses.
+        // A nullable field accepts EXPLICIT null AND a string, and says "or null" when it refuses.
         assert!(v(with_inputs("modelAbsPath", Value::Null)).is_ok());
         assert!(v(with_inputs("modelAbsPath", Value::String("/m.json".into()))).is_ok());
         let e = v(with_inputs("modelAbsPath", Value::from(1))).expect_err("refused");
         assert!(e.contains("must be a string or null."), "{e}");
+
+        // ★★ ABSENT is NOT null, for EVERY row including the nullable ones — a MEASURED divergence the
+        //    first version of this loop had backwards (it accepted an absent nullable key and the
+        //    reference refuses it; measured, a manifest with `traceAbsPath` omitted ran natively and
+        //    was refused by the reference).  ⛔ And the two `outputs.*` rows were asserted by NOTHING
+        //    at all, so deleting them left the suite green.
+        for (container, key, nullable) in [
+            ("inputs", "modelAbsPath", true),
+            ("outputs", "outputAbsPath", true),
+            ("outputs", "traceAbsPath", true),
+        ] {
+            // present-and-null ⇒ OK; present-and-mistyped ⇒ refused naming THIS field; ABSENT ⇒ refused.
+            let build = |val: Option<Value>| {
+                let mut m = envelope();
+                let mut c = m.get(container).and_then(Value::as_object).cloned().unwrap_or_default();
+                if container == "inputs" {
+                    c.insert("inputAbsPath".into(), Value::String("/abs/in.sto".into()));
+                }
+                // Every OTHER nullable row must be present-and-null, or it would be the one that fires.
+                for (c2, k2, _) in [
+                    ("inputs", "modelAbsPath", true),
+                    ("outputs", "outputAbsPath", true),
+                    ("outputs", "traceAbsPath", true),
+                ] {
+                    if c2 == container && k2 != key {
+                        c.insert(k2.into(), Value::Null);
+                    }
+                }
+                let mut other = m
+                    .get(if container == "inputs" { "outputs" } else { "inputs" })
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                if container == "inputs" {
+                    other.insert("outputAbsPath".into(), Value::Null);
+                    other.insert("traceAbsPath".into(), Value::Null);
+                } else {
+                    other.insert("inputAbsPath".into(), Value::String("/abs/in.sto".into()));
+                    other.insert("modelAbsPath".into(), Value::Null);
+                }
+                m.insert(
+                    if container == "inputs" { "outputs".into() } else { "inputs".into() },
+                    Value::Object(other),
+                );
+                match val {
+                    Some(x) => {
+                        c.insert(key.into(), x);
+                    }
+                    None => {
+                        c.remove(key);
+                    }
+                }
+                m.insert(container.into(), Value::Object(c));
+                Value::Object(m)
+            };
+            let label = format!("'{container}.{key}'");
+            // ⚠ The loop body below is written for the NULLABLE rows only (it asserts that an explicit
+            //   null PASSES).  `assert!(nullable)` guards that premise rather than decorating it: the
+            //   non-nullable row (`inputs.inputAbsPath`) is covered separately above, and if it were
+            //   ever added to this list the "explicit null must pass" expectation would be wrong.
+            assert!(nullable, "{label} is in the nullable-row loop but is not nullable");
+            v(build(Some(Value::Null))).unwrap_or_else(|e| panic!("{label} explicit null must pass: {e}"));
+            let e = v(build(Some(Value::from(1)))).unwrap_err();
+            assert!(e.contains(&label), "a mistyped {label} must name THAT field: {e}");
+            let e = v(build(None)).unwrap_err();
+            assert!(e.contains(&label), "an ABSENT {label} must be refused, naming it: {e}");
+        }
 
         // (6) the inline blobs: absent is fine, a string is fine, anything else is refused.
         assert!(v(with_inputs("inputData", Value::String("> a\nAC\n".into()))).is_ok());
@@ -675,10 +860,21 @@ mod tests {
         let e = v(with_opt("sampleIndell", Value::Bool(true))).expect_err("a misspelled key must be refused");
         assert!(e.contains("not registered on the `mcmc` command: sampleIndell"), "{e}");
         assert!(e.contains("silently ignored"), "say WHY it matters: {e}");
-        // A REGISTERED key passes, and so do the globals the reference's commander contributes.
+        // A REGISTERED key passes.
         assert!(v(with_opt("sampleIndel", Value::Bool(true))).is_ok());
-        for g in ["version", "fast", "reproducible", "ledger", "gpu"] {
-            assert!(v(with_opt(g, Value::Bool(true))).is_ok(), "the global {g} must be accepted");
+        // ★★ THE GLOBALS LIST, MEASURED AGAINST THE REFERENCE RATHER THAN REASONED ABOUT.  The first
+        //    version of this block accepted five names on the argument that the native's globals live
+        //    on the top-level clap `Cli` and erring permissive was safe.  ✔ Measured by putting each
+        //    key in a manifest and launching it on BOTH tiers: the reference accepts only `version`
+        //    and REFUSES the other four — so the native had been made strictly more permissive, and
+        //    each extra key was then SILENTLY DROPPED by `manifest_option_flags`, which is the
+        //    issue-#159 defect this very block exists to close.
+        assert!(v(with_opt("version", Value::Bool(true))).is_ok(), "commander contributes --version");
+        assert!(v(with_opt("gpu", Value::Bool(true))).is_ok(), "`gpu` is a command:'mcmc' SPEC key");
+        for native_only in ["fast", "reproducible", "ledger", "help"] {
+            let e = v(with_opt(native_only, Value::Bool(true)))
+                .expect_err("a native-only global must be refused — the reference refuses it");
+            assert!(e.contains("not registered on the `mcmc` command"), "{native_only}: {e}");
         }
         // Two unknown keys are reported TOGETHER and SORTED, so the message is deterministic (a JSON
         // object's key order is the file's, and serde_json preserves it).

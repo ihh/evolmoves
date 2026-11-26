@@ -110,12 +110,34 @@ pub(crate) struct IndelSnapshot {
 /// The checkpoint format this build writes and accepts.
 ///
 /// ⛔ **BUMP THIS WHENEVER THE SNAPSHOT'S MEANING CHANGES, not whenever its text does.**  Adding an
-/// `Option<…>` field behind `#[serde(default)]` is BACK-compatible (an older file omits it and the
-/// resume restores nothing, which is what it did before) and FORWARD-compatible (a newer file's extra
-/// key is ignored, since the struct carries no `deny_unknown_fields`), so it needs no bump.  What needs
-/// one is a change that makes an old file's bytes mean something DIFFERENT: a renamed or
-/// re-interpreted field, a changed unit or basis, a tuple that grows a member, or a new field whose
-/// ABSENCE can no longer be treated as "that feature was off".
+/// `Option<…>` field is BACK-compatible (an older file omits it and the resume restores nothing, which
+/// is what it did before) and FORWARD-compatible (a newer file's extra key is ignored, since the struct
+/// carries no `deny_unknown_fields`), so it needs no bump.  What needs one is a change that makes an
+/// old file's bytes mean something DIFFERENT: a renamed or re-interpreted field, a changed unit or
+/// basis, a tuple that grows a member, or a new field whose ABSENCE can no longer be treated as "that
+/// feature was off".
+///
+/// ## ⛔ THE LIMIT OF THIS FIELD, measured — serde runs FIRST, and can pre-empt it
+/// The version check sits AFTER `serde_json::from_str`, so it only ever sees a file serde could
+/// DESERIALIZE.  ✔ MEASURED on a real `--sample-cat` checkpoint:
+///
+///   * a field DELETED from a nested block (`cat.rho`) ⇒ **exit 0, resumes fine** — serde treats a
+///     missing `Option<T>` as `None` by default, so the version check is reached and (correctly) does
+///     not fire.
+///   * that field given the WRONG TYPE ⇒ `corrupt snapshot (invalid type: string "not-a-list", …)` —
+///     serde refuses before the version check runs, and no version field can change that.
+///
+/// ⇒ **the rule a future format change must follow for this field to be useful: every NEW field must be
+/// an `Option<…>` or carry `#[serde(default)]`, and no existing field's TYPE may change.**  Under that
+/// rule an old file still deserializes and the version check owns the diagnosis.  Break it and the user
+/// is back to *"corrupt snapshot"* — the message this whole mechanism exists to replace.  A TYPE change
+/// is simply outside what a version field can diagnose; it needs its own `Deserialize` shim.
+///
+/// ⚠ **A corollary worth knowing, because it was measured the hard way:** `#[serde(default)]` on this
+/// struct's thirteen `Option` fields is REDUNDANT — serde already defaults a missing `Option` to `None`.
+/// The one place it is LOAD-BEARING is [`Snapshot::version`], which is a `u32`: without it, an
+/// un-versioned file fails serde with `missing field \`version\`` and the field could never report on
+/// the files it exists to describe.
 ///
 /// ★ The plan schedules two such changes already — **W9-6** (record the exec mode in the checkpoint, so
 /// a resume cannot silently cross the Audit/Throughput boundary) and **W9-7** (keep the snapshot
@@ -178,8 +200,20 @@ pub(crate) fn normalise_snapshot_version(raw: u32) -> u32 {
 /// check runs first owns the diagnosis.  A version check placed after the fingerprint comparison is
 /// dead code for precisely the population it was written for.
 pub(crate) fn snapshot_format_error(raw_version: u32, path: &str) -> Option<String> {
+    format_error_against(raw_version, SNAPSHOT_VERSION, path)
+}
+
+/// The body of [`snapshot_format_error`], with the BUILD's format as a parameter.
+///
+/// ★ Split out for ONE reason, and it is a gate reason rather than a style one: while
+/// `SNAPSHOT_VERSION` is 1 the "the checkpoint came from an OLDER build" branch is UNREACHABLE from
+/// any real input (0 means un-versioned and grandfathers to 1, so no raw value normalises below 1),
+/// which would make half of this function's message surface dead until the day someone bumps the
+/// constant — i.e. exactly when nobody is reading it.  Parameterising the build version lets the test
+/// exercise both directions now.  Production has one caller and passes the constant.
+fn format_error_against(raw_version: u32, build_version: u32, path: &str) -> Option<String> {
     let v = normalise_snapshot_version(raw_version);
-    if v == SNAPSHOT_VERSION {
+    if v == build_version {
         return None;
     }
     // Name which FILE, both numbers, the direction, and what to do — a version mismatch is not
@@ -190,14 +224,14 @@ pub(crate) fn snapshot_format_error(raw_version: u32, path: &str) -> Option<Stri
     } else {
         ""
     };
-    let direction = if v < SNAPSHOT_VERSION {
+    let direction = if v < build_version {
         "written by an OLDER build"
     } else {
         "written by a NEWER build"
     };
     Some(format!(
         "--resume {path}: checkpoint FORMAT version mismatch — the checkpoint is format {v}{provenance} \
-         and this build reads format {SNAPSHOT_VERSION}, so it was {direction}. The snapshot format \
+         and this build reads format {build_version}, so it was {direction}. The snapshot format \
          changed; this is not a model/seed/weights mismatch and not a corrupt file. Re-run from the \
          start with this build, or resume with the build that wrote it."
     ))
@@ -214,7 +248,7 @@ mod version_tests {
         assert_eq!(normalise_snapshot_version(0), 1);
         assert_eq!(normalise_snapshot_version(1), 1);
         // ⛔ Non-zero versions pass through UNCHANGED — grandfathering must not swallow a real
-        //    mismatch.  (A `raw.max(1)` would also satisfy the two asserts above and be WRONG here.)
+        //    mismatch.
         assert_eq!(normalise_snapshot_version(2), 2);
         assert_eq!(normalise_snapshot_version(99), 99);
 
@@ -225,17 +259,82 @@ mod version_tests {
         assert!(snapshot_format_error(1, "ck.json").is_none());
     }
 
+    /// ★★ THE RULE THE PRODUCTION CODE CALLS LOAD-BEARING: grandfather to the **LITERAL 1**, never to
+    /// `SNAPSHOT_VERSION`.
+    ///
+    /// ⛔ **An adversarial review found this was enforced by NOTHING, and the hole is instructive.**
+    /// While `SNAPSHOT_VERSION == 1` the two spellings are EXTENSIONALLY EQUAL, so every assertion in
+    /// the sibling test above passes under either — including `normalise_snapshot_version(0) == 1`.
+    /// The difference only becomes observable the day the constant moves, which is exactly when nobody
+    /// is looking at this function: an un-versioned file would then silently claim to be format 2 and
+    /// be ACCEPTED, i.e. the silent acceptance the whole field exists to prevent, arriving through its
+    /// own back-compatibility path.
+    ///
+    /// ★ So the rule is pinned by SOURCE TEXT, which is the only form that can see a distinction the
+    /// current values make invisible — the same reasoning as this repo's `factor_source_guards`.
+    #[test]
+    fn the_grandfather_target_is_a_literal_not_the_version_constant() {
+        let src = include_str!("snapshot.rs");
+        let body = src
+            .split("pub(crate) fn normalise_snapshot_version")
+            .nth(1)
+            .expect("normalise_snapshot_version must exist");
+        let body = &body[..body.find("\n}").expect("function body must close")];
+        assert!(
+            !body.contains("SNAPSHOT_VERSION"),
+            "normalise_snapshot_version must grandfather a pre-versioning (0) checkpoint to the \
+             LITERAL 1, never to SNAPSHOT_VERSION.  The two are equal only while the constant is 1; \
+             using the constant means an un-versioned file silently claims to be whatever this build \
+             writes, the day someone bumps it.  Body was:\n{body}"
+        );
+        assert!(body.contains("if raw == 0 { 1 }"), "the literal form is the one that is correct:\n{body}");
+    }
+
     /// ★ The message must SAY the format changed, and must NOT say any of the three things the
     /// pre-existing diagnostics say — that substitution is the entire deliverable.
+    ///
+    /// ⚠ **Written BUMP-AWARE, which the first version was not.** It hardcoded `2` as "the future
+    /// version" — the one value that stops being in the future the moment W9-6 does the bump this
+    /// whole field is groundwork for, at which point `snapshot_format_error(2, …)` correctly returns
+    /// `None` and the test panics with a message that is itself false ("a v1 build"). An adversarial
+    /// review pointed out that this test's own TAIL was already bump-aware while its head was not.
+    /// Everything here is now derived from `SNAPSHOT_VERSION`.
     #[test]
     fn a_mismatched_version_is_refused_by_name_saying_the_format_changed() {
-        let msg = snapshot_format_error(2, "/tmp/ck.json").expect("v2 must be refused by a v1 build");
+        let future = SNAPSHOT_VERSION + 1;
+        let msg = snapshot_format_error(future, "/tmp/ck.json")
+            .unwrap_or_else(|| panic!("format {future} must be refused by a format-{SNAPSHOT_VERSION} build"));
         assert!(msg.contains("FORMAT version mismatch"), "{msg}");
         assert!(msg.contains("The snapshot format changed"), "{msg}");
         assert!(msg.contains("/tmp/ck.json"), "the message must name the file: {msg}");
-        assert!(msg.contains("format 2"), "the message must name the checkpoint's version: {msg}");
-        assert!(msg.contains("format 1"), "the message must name this build's version: {msg}");
+        // ⛔ The two version numbers must be pinned IN THEIR ROLES, not merely both present — a
+        //    message with them SWAPPED ("the checkpoint is format 1 and this build reads format 2")
+        //    satisfies `contains("format 2") && contains("format 1")` and is exactly backwards, which
+        //    would send the reader to the wrong build.  Pin the surrounding phrases.
+        assert!(msg.contains(&format!("the checkpoint is format {future}")), "whose version is whose: {msg}");
+        assert!(
+            msg.contains(&format!("this build reads format {SNAPSHOT_VERSION}")),
+            "whose version is whose: {msg}"
+        );
         assert!(msg.contains("NEWER build"), "{msg}");
+        // ...and the symmetric case: a file from an OLDER format than this build reads.  Unreachable
+        // while SNAPSHOT_VERSION is 1 (there is no format 0 — 0 means "un-versioned" and grandfathers
+        // to 1), so it is exercised through the function directly rather than left as a dead branch
+        // nothing evaluates until the bump.
+        let older = snapshot_format_error(1, "/tmp/old.json");
+        if SNAPSHOT_VERSION > 1 {
+            let m = older.expect("a format-1 file must be refused by a later build");
+            assert!(m.contains("OLDER build"), "{m}");
+        } else {
+            assert!(older.is_none(), "format 1 IS this build's format");
+            // Exercise the older-direction branch explicitly, so the string it produces is checked
+            // even in the build where no real input can reach it.
+            let m = format_error_against(1, 2, "/tmp/old.json")
+                .expect("a format-1 file against a format-2 build must be refused");
+            assert!(m.contains("OLDER build"), "{m}");
+            assert!(m.contains("the checkpoint is format 1"), "{m}");
+            assert!(m.contains("this build reads format 2"), "{m}");
+        }
         // ⛔ It must not BE either of the two misleading diagnostics it exists to replace.
         //
         // ⚠ The needles are the OTHER messages' distinctive forms, not the bare words — and that is

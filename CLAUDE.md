@@ -179,10 +179,10 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **357 cargo tests** (`cargo test --release --features cli`; ★ **362 under `--features "cli gpu"`**, the
+Rust: **359 cargo tests** (`cargo test --release --features cli`; ★ **362 under `--features "cli gpu"`**, the
 extra 14 being the five `wgpu_*_parity.rs` files + the gpu-gated `engine/tests.rs` cases — and that tier is
 **green for the first time ever**, measured 2026-11-25: until then nobody had run the golden tier on a gpu
-build at all, which is why a control test's unstated build premise could sit there undetected.  The figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate); 347 → **348** on 2026-11-25 = `a_differing_toolchain_is_reported_as_a_candidate_cause_not_a_verdict`, which pins the branch the retracted feature-independence claim had left dead.  348 → **357** the same day = increment 9 (W6.D-3 + W6.A-17): the new `rust/tests/resume_snapshot_version.rs` (5, spawning the binary so the ORDER is gated on the real control flow), 2 `snapshot::version_tests`, 2 `cli::launch::tests`.  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
+build at all, which is why a control test's unstated build premise could sit there undetected.  The figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate); 347 → **348** on 2026-11-25 = `a_differing_toolchain_is_reported_as_a_candidate_cause_not_a_verdict`, which pins the branch the retracted feature-independence claim had left dead.  348 → **359** the same day = increment 9 (W6.D-3 + W6.A-17): the new `rust/tests/resume_snapshot_version.rs` (5, spawning the binary so the ORDER is gated on the real control flow), 2 `snapshot::version_tests`, 2 `cli::launch::tests`.  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 (`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
 the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
@@ -220,13 +220,20 @@ refused by name, before anything else is examined.*
   and *"MTState hex has N words"* (blames the RNG).
 - **⚠ PLAN CORRECTION: the row's line numbers were stale by 11 AND named the WRONG CHECK** — `:2633`
   is the `is_resumable` composition refusal, which runs BEFORE the file is opened, so a version check
-  inserted there could not see the snapshot at all (fingerprint is `:2644`, `from_hex` `:2648`; the
-  relative ORDER the row states is right).
-- **★ The name, value and comparison come from live precedent, because the repo has THREE
-  DISAGREEING shapes.** `ts/ledger/epoch.ts:291` `SerializedCheckpoint { version: 1 }` — the direct
+  inserted there could not see the snapshot at all (the relative ORDER the row states is right).  ⚠ **And the replacement line numbers I wrote are
+  themselves stale in the commit that states them** — this increment inserted the check, moving the
+  fingerprint from `:2644` to `:2656`.  ⇒ cite the CHECK by name, not by line; a line number in a plan
+  row about a file the same commit edits is stale on arrival.
+- **★ The name, value and comparison come from live precedent — and the census is MEASURED, having
+  been wrong in my first telling (*"THREE disagreeing refusal shapes"*): there are exactly **TWO** live
+  version REFUSALS and **at least THREE** stamped-but-never-compared version fields, so the repo's
+  dominant pattern is stamp-and-never-check and W6.D-3 is the first checkpoint field that is actually
+  compared.** `ts/ledger/epoch.ts:291` `SerializedCheckpoint { version: 1 }` — the direct
   counterpart (*"the checkpoint IS the manifest's resumable tail"*) — supplies the field name and the
-  starting value, ⚠ but is **stamped at `:312` and NEVER VALIDATED** (two grep hits total), so the
-  native is now stricter by ADDITION; `ts/cli/evolmoves.ts:400` `manifestVersion !== 1` supplies the
+  starting value, ⚠ but is **stamped at `:312` and NEVER VALIDATED** (two grep hits total) — as are
+  `ts/io/potts-model.ts:113` `schemaVersion` (whose own doc says *"bump on shape changes"*) and
+  `ts/nn-trajectory-logger.ts:34` `featureSchema`, neither ever compared on read — so the native is now
+  stricter by ADDITION; `ts/cli/evolmoves.ts:400` `manifestVersion !== 1` supplies the
   message shape; and `web/src/registry.ts:33` `schemaVersion > SUPPORTED` accepts an older file
   silently — ⛔ deliberately NOT followed, since a registry is a capability LIST where older means
   less, while a checkpoint is a demand for bit-identical continuation.
@@ -254,19 +261,61 @@ refused by name, before anything else is examined.*
 - **★ It re-pointed a jest test that was PINNING THE GAP.** `native-cli-launch`'s *"a manifest option
   that is NOT an mcmc option is **skipped** and the replay still runs"* asserted the native-only
   permissiveness; ✔ measured, the reference refuses that EXACT manifest, and both tiers now refuse it
-  with the **identical message**.  ⚠ **T-15 bit TWICE** — two test FIXTURES had to become valid
+  **on the same needle** — ⚠ not the identical STRING, which an adversarial review was right to flag:
+  the native prefixes `launch: ` and lowercases *"invalid manifest"*, so a whole-string cross-tier pin
+  is impossible and the gates assert a shared substring instead.  ⚠ **T-15 bit TWICE** — two test FIXTURES had to become valid
   manifests before they could still be about their own subject.
 - **FOUR snapshot facts measured and left UNFIXED, each recorded in the plan with its reason:**
   `num_iterations`/`alphabet`/`model` are written but **never read** (0 greps each; the struct's own
-  doc called two of them *"for a self-contained reload"* — corrected in place); `CatResumeState.rho`
-  lacks `#[serde(default)]` so a missing key is a generic *"corrupt snapshot"* (⛔ the obvious fix
-  points the wrong way — it would make the error vanish, not become named); the format is **split
-  across two crates** (`Snapshot` is `pub(crate)` to the `[[bin]]`, five nested types are `pub` in the
-  lib) ⇒ a direct input to W9-7's cross-ENGINE resume; and all 22 keys are always written, 12-13 as
+  doc called two of them *"for a self-contained reload"* — corrected in place); ⛔ **one of those four "facts" was FALSE and I
+  propagated it unverified from a survey agent** — *"`CatResumeState.rho` lacks `#[serde(default)]` so
+  a missing key is a generic corrupt-snapshot error"*.  ✔ MEASURED: deleting `cat.rho` **resumes fine,
+  exit 0** — serde_derive special-cases `Option<T>`, so `#[serde(default)]` is REDUNDANT on all
+  thirteen `Option` fields and load-bearing ONLY on the new `version: u32`.  ★ A REAL rule falls out
+  instead, now in the constant's doc: **every future field must be an `Option` or `#[serde(default)]`,
+  and no field's TYPE may change**, or serde pre-empts the version check (a TYPE error IS the generic
+  *"corrupt snapshot"*: `cat.rho: "not-a-list"` ⇒ `invalid type: string`); the format is **split
+  across two crates** (`Snapshot` is `pub(crate)` to the `[[bin]]`, FIVE of its SIX nested types are `pub` in
+  the lib) ⇒ a direct input to W9-7's cross-ENGINE resume; and all 22 keys are always written, 12-13 as
   explicit `null`.
-- **GATES:** cargo **357** / 0 (+9: 5 integration, 2 snapshot, 2 launch) · `golden verify` exit 0
+- **★★ THE ADVERSARIAL REVIEW FOUND THREE REAL DEFECTS IN THIS INCREMENT'S OWN FIX — two of them
+  capability DIVERGENCES I introduced while the commit message claimed the opposite.**  6 lenses → 57
+  candidates → 3 refute-by-default verifiers each → a completeness critic; 145 agents.
+  **(1) `manifestVersion: 1.0` / `1e0` was REFUSED natively and RUN by the reference** — JS has ONE
+  number type so `1.0 !== 1` is FALSE, while `serde_json`'s `as_u64()` on a float is `None` ⇒
+  `as_f64() == Some(1.0)`.  ⚠ The comment asserted the predicate *"reproduces all four"* and enumerated
+  the float **1.5**, omitting **1.0** — the only float where the two disagree — and the test was shaped
+  around the same gap, so the suite was green with the defect in it.
+  **(2) an ABSENT nullable path field was ACCEPTED natively and REFUSED by the reference** (its
+  predicate is `typeof v !== 'string' && !(nullable && v === null)`, and `undefined === null` is false)
+  — measured, a manifest omitting `outputs.traceAbsPath` RAN natively.
+  **(3) the globals allow-list was WIDER than the reference's:** measured key by key, the reference
+  accepts only `version` and REFUSES `help`/`fast`/`reproducible`/`ledger`, each of which
+  `manifest_option_flags` then silently DROPS — the issue-#159 defect reintroduced through the very
+  allow-list written to prevent it.  ⇒ ONE entry.
+  ★ **Plus a message-fidelity fix the needles rest on:** serde's `to_string()` disagreed with JS's
+  `String(v)` on **four of five shapes** (`"1"`→`"1"` vs `1`; `[1]`→`[1]` vs `1`; `{a:1}`→`{"a":1}` vs
+  `[object Object]`; explicit `null`→`undefined` vs `null`) ⇒ a `js_display` helper measured against the
+  live reference, so one needle really does pin both tiers.
+  ⚠ **T-15 bit FOUR times in this increment's own fixtures** — each broadening made a fixture stop
+  being a valid manifest; `with_inputs` is now DERIVED from `envelope()` so it cannot recur.
+- **★ AND THE CRITIC FOUND WHAT NO LENS COULD, including the gate-shaped hole: `launch`'s replay cannot
+  see the native's top-level GLOBAL flags.** ⇒ **`--reproducible launch <m>` silently runs in
+  THROUGHPUT** — measured byte-identical to a plain fast `mcmc` and DIFFERENT from `--reproducible
+  mcmc` at iteration 27 — so the **audit/ledger tier is unreachable through the replay path**, and
+  `options.gpu` in a manifest is refused *"not yet supported by the native binary"* though W6.A-3
+  ported it two commits earlier.  ⛔ Invisible because `native-cli-launch`'s parity test compares
+  **`out.sto` only** — the layer this repo has twice measured as BLIND to ULP-level ExecMode
+  differences (T4.2: digest 4/4, trace 2/4, `out.sto` **0/4**).  Third recorded instance.  Filed as
+  **W6.A-18**, NOT fixed here: it is a distinct root cause and its gate must compare the TRACE.
+- **⛔ AND THE CRITIC CAUGHT ME CORRECTING THE FALSE `rho` CLAIM IN ONE OF ITS THREE COPIES** — the
+  plan row even REASONED FROM the false premise.  All three now agree.  That is this file's own
+  update-together rule, violated inside a single commit's deliverables.
+- **GATES:** cargo **359** / 0 (+11: 5 integration, 3 snapshot, 3 launch) · `golden verify` exit 0
   `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **367/367 suites, 3235/3235** · the 12
-  `native-cli-resume*`/`launch` suites **46/46** · all three clippy seam-gates 0 · typecheck 0.
+  `native-cli-resume*`/`launch` suites **47/47** · all three clippy seam-gates 0 · typecheck 0 · the
+  real 253-key reference-written manifest and both COMMITTED manifest fixtures (310 and 309 keys) still
+  pass, and the frozen golden artifact still hits its PRE-EXISTING W1-5 refusal.
   ⚠ One of my own assertions went red on its first full run and the reason is worth keeping: the new
   message deliberately says *"not a corrupt file"*, so `!msg.contains("corrupt")` fails on the very
   sentence it blesses — a negative needle must be the OTHER message's distinctive form, not a bare
