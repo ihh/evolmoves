@@ -174,7 +174,10 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **347 cargo tests** (`cargo test --release --features cli`; the figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate).  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
+Rust: **348 cargo tests** (`cargo test --release --features cli`; ★ **362 under `--features "cli gpu"`**, the
+extra 14 being the five `wgpu_*_parity.rs` files + the gpu-gated `engine/tests.rs` cases — and that tier is
+**green for the first time ever**, measured 2026-11-25: until then nobody had run the golden tier on a gpu
+build at all, which is why a control test's unstated build premise could sit there undetected.  The figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate); 347 → **348** on 2026-11-25 = `a_differing_toolchain_is_reported_as_a_candidate_cause_not_a_verdict`, which pins the branch the retracted feature-independence claim had left dead.  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
 (`ledger-dynamodb-store` used to be the cause of jest hanging without printing a summary; it is now in
 the `test:env` tier, so that symptom should be gone from the default run. If a run still hangs with no
@@ -215,15 +218,45 @@ exists for.
   worst `|ΔlogL| = 4.26e-04`, exactly the ~1e-3 f32 perturbation the tier advertises.  **The GPU path
   WORKS**; what was broken was that nothing said so.  ⚠ `set_gpu_fels_min_cols` still has no caller and
   no flag, so the crossover cannot be lowered — named, unfixed.
-- **⛔ AND A PRE-EXISTING DEFECT NOBODY COULD HAVE SEEN: the Audit tier is NOT cargo-feature-independent.**
-  Under `--features "cli gpu"` the golden tier FAILS — `mcmc/base-dna`'s trajectory digest reads
-  `…461` against a frozen `…460`, **ONE ULP**, at `exec_mode: Audit` with the GPU not engaged.  ✔
-  Confirmed pre-existing by stashing the increment and re-running at HEAD.  The Audit tier's whole
-  premise is bit-identity across tiers and CPUs (`detgemm` fixes the op order, `detm` the libm), so a
-  cargo FEATURE moving an Audit float means "reproducible" carries an unstated qualifier — which the
-  `wasm-f64` ledger tier's re-runnability claim inherits.  Invisible because **CI builds only
-  `--features cli`**.  ⇒ its own investigation (a 1-ULP codegen bisection, the `#133`/`detgemm` shape),
-  with the cheap first step being a second cargo invocation in the `rust` CI job.
+- **⛔⛔ RETRACTED SAME DAY — "the Audit tier is NOT cargo-feature-independent" WAS FALSE, and the
+  defect was MINE.**  I wrote here that under `--features "cli gpu"` `mcmc/base-dna`'s digest read
+  `…461` against a frozen `…460`, "ONE ULP at `exec_mode: Audit`", and filed it as its own bisection.
+  ✔ **MEASURED two independent ways: the Audit tier IS feature-independent.**  The two binaries differ
+  only in the recorded `cargo_features`; on that cell they produce the SAME digest `…461` — which is
+  also the FROZEN value — plus byte-identical `out.sto`/`trace.tsv`/`move-stats.tsv`, and `golden
+  verify` reads `KNOWN DEFECT=3 OK=41` exit 0 under BOTH.  Corroborated by disassembly:
+  `ReversibleExp::exp_at` is **1525 instructions identical on both sides** bar five constant-pool
+  addresses (`vfmadd 0`, `ymm 0`, `mulsd 9`, `addsd 15` each).
+  ★ **The real defect:** `golden_mcmc.rs:444` asserted `detail.contains("toolchain provenance:
+  IDENTICAL")` — **the ONE place a provenance field decided pass/fail**, which `rust/build.rs`'s own
+  docs forbid.  Now branch-aware against an INDEPENDENT whole-struct comparison (not
+  `differing_fields` — that would be self-referential), with the other branch pinned by a new
+  constructed-difference test so it cannot go dead on a canonical build.  ⚠ `exec_mode` is in that
+  block too and is a process GLOBAL, so the old form was equally sensitive to an `ExecModeGuard` leak.
+  ★★ **HOW I GOT IT WRONG, the reusable part: `…460` was the control test's OWN synthetic
+  perturbation** (`golden_mcmc.rs:428` flips the last nibble so the harness has something to notice).
+  I read the digest line out of the panic message of a **different assertion**.  ⇒ **a panic prints
+  the whole report, not the failing predicate — identify WHICH assertion failed before attributing the
+  numbers it displays.**  A second tell I had and did not use: a real engine divergence would have
+  failed `golden verify`, and it never did.
+- **THREE REAL FINDINGS SURVIVED that retraction.**  ✔ **A clippy coverage hole, FIXED:**
+  `src/wgpu_host.rs` + all of `src/wgpu/` are our source behind `cfg(feature="gpu")`, so **no clippy
+  invocation had ever compiled them** — and MEASURED, a `gpu` build **links `libm.so.6`** and imports
+  ~12 double-precision symbols via naga/glow/ash where the `cli` build imports **ZERO**, so a bare
+  `f64::exp` escaping the lint would bind the SYSTEM libm on exactly the build the lint could not see.
+  CI now runs a **third** clippy at `--features "cli gpu"`; it passes, i.e. the hole was real and is
+  empty.  ✔ **A Pattern-8 claim inside the correctness seam, FIXED:** `detm.rs` + `clippy.toml` both
+  said `powi` is *"IEEE-754 correctly-rounded"* — it is not an IEEE-754 operation at all (`llvm.powi`
+  expands to a multiplication chain whose association is an optimisation decision), and that false
+  claim is what kept it **unbanned** while its sibling `powf` was banned all along, so `x.powi(3)`
+  would have sailed past.  Now banned (proven to bite); the single call site, a `0.5·2^i` grid, is
+  repeated doubling, which IS exact.  ⚠ **RECORDED not fixed:** minting from a `gpu` (or `wasm`) build
+  would freeze `cargo_features: ["cli","gpu"]` into a cell and make the provenance differ for everyone
+  else permanently.  ⛔ **DECLINED:** hoisting the cfg block out of `engine/likelihood.rs:1334` — it
+  does grow `log_sub_history` **568 → 1509 instructions**, but the float-bearing callees are
+  byte-size-identical, the `vfmadd/ymm/mulpd/addpd` census is 0 on both, and `fma_enabled: false` +
+  SSE2-only leaves LLVM no legal reassociation; a hot-path edit + full backstop re-run to make
+  structural a property already measured to hold.
   ⚠ **Operational foot-gun, measured:** `cargo test --features "cli gpu"` writes to the SAME
   `rust/target/release/evolmoves` the 73 `native-cli-*` suites spawn, so running the gpu tier silently
   swaps the binary under every one of them.  Both `--gpu` gates are feature-AWARE and say which build

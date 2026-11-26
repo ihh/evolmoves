@@ -110,11 +110,23 @@ jobs:
       # the merge instead of riding along as an advisory warning (it would silently reintroduce the
       # system-libm dependency that breaks native==wasm bit-identity within ~10 accept iterations).
       # Both feature sets: lib-only AND --features cli (the clap binary compiles main.rs).
+      #
+      # ★ `--features gpu` is the THIRD invocation and it closes a real coverage hole, found
+      #   2026-11-25: `src/wgpu_host.rs` and the whole `src/wgpu/` subtree are OUR source but sit
+      #   behind `#[cfg(feature = "gpu")]`, so until now NO clippy invocation had ever compiled them
+      #   and the seam-guard had never looked at them once.  ⚠ The asymmetry that makes this matter
+      #   rather than being tidiness: MEASURED, a `gpu` build LINKS `libm.so.6` and imports ~12
+      #   double-precision symbols (`exp`, `log`, `pow`, …) pulled in by the naga/glow/ash stack,
+      #   while the `cli` build imports ZERO maths symbols at all.  So on a `gpu` build a bare
+      #   `f64::exp` that escaped the lint would bind the SYSTEM libm, which is precisely the
+      #   native⇔wasm divergence `detm.rs` exists to prevent — and the lint was blind to the only
+      #   build where that resolution is even possible.
       - name: Rust det-math seam-guard (clippy disallowed_methods, denied)
         run: |
           rustup component add clippy
           cargo clippy --manifest-path rust/Cargo.toml -- -D clippy::disallowed_methods
           cargo clippy --manifest-path rust/Cargo.toml --features cli -- -D clippy::disallowed_methods
+          cargo clippy --manifest-path rust/Cargo.toml --features "cli gpu" -- -D clippy::disallowed_methods
 
       # The frozen-fixture tier from the CLI as well as from cargo, because the CLI path is what a
       # release check runs and it exercises the four-way exit discipline (0 ok / 1 changed / 2 stale /

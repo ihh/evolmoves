@@ -6,10 +6,21 @@
 # …), which calls `libm::*` explicitly ⇒ the SAME fdlibm on both targets.  This lint bans the bare
 # methods so a new call site cannot silently reintroduce the system-libm dependency.
 #
-# NOT banned: sqrt / abs / floor / ceil / round / trunc / powi — IEEE-754 correctly-rounded (bit-
-# identical on every conformant target incl. wasm).  The nalgebra MATRIX `.exp()` and the
-# `RateMatrix::exp(time)` trait method are different def-paths (not `f64::exp`), so they are
-# unaffected; `detm.rs` itself calls `libm::*` (free fns), also unaffected.
+# NOT banned: sqrt / abs / floor / ceil / round / trunc — IEEE-754 REQUIRES these to be correctly
+# rounded, so they are bit-identical on every conformant target incl. wasm.
+#
+# ⛔ `powi` USED TO BE ON THAT LIST, ON A FALSE GROUND (corrected 2026-11-25).  `powi` is not an
+# IEEE-754 operation at all: it lowers to `llvm.powi`, whose expansion into a multiplication chain is
+# an OPTIMISATION decision, so it is neither correctly-rounded nor target-stable — exactly the
+# property this lint exists to keep out, and inconsistent with `f64::powf` being banned two lines
+# down for the same reason.  A call site wanting `x^3` could write `x.powi(3)` and sail past the
+# guard.  The engine already computes integer powers as repeated products by hand (see
+# `engine/timetree/densities.rs` and `engine/topology/attach.rs`, both of which say "NOT powi"); this
+# makes the lint agree with that practice instead of contradicting it.
+#
+# The nalgebra MATRIX `.exp()` and the `RateMatrix::exp(time)` trait method are different def-paths
+# (not `f64::exp`), so they are unaffected; `detm.rs` itself calls `libm::*` (free fns), also
+# unaffected.
 disallowed-methods = [
     { path = "f64::exp",    reason = "use detm::DetMath::dexp (native⇔wasm bit-identity)" },
     { path = "f64::exp2",   reason = "use detm::DetMath (native⇔wasm bit-identity)" },
@@ -20,6 +31,7 @@ disallowed-methods = [
     { path = "f64::log2",   reason = "use detm::DetMath::dlog2 (native⇔wasm bit-identity)" },
     { path = "f64::log10",  reason = "use detm::DetMath::dlog10 (native⇔wasm bit-identity)" },
     { path = "f64::powf",   reason = "use detm::DetMath::dpowf (native⇔wasm bit-identity)" },
+    { path = "f64::powi",   reason = "llvm.powi's multiplication chain is an optimisation decision, not correctly-rounded; use repeated products, or dpowf" },
     { path = "f64::cos",    reason = "use detm::DetMath::dcos (native⇔wasm bit-identity)" },
     { path = "f64::sin",    reason = "use detm::DetMath::dsin (native⇔wasm bit-identity)" },
     { path = "f64::tan",    reason = "use detm::DetMath::dtan (native⇔wasm bit-identity)" },

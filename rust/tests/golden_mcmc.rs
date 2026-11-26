@@ -439,9 +439,39 @@ fn golden_reports_engine_changed_at_the_right_layer_with_a_ulp_distance() {
             Verdict::EngineChanged { layer, detail, .. } => {
                 assert_eq!(layer, "trajectory-digest");
                 assert!(detail.contains("golden digest"), "{detail}");
-                // The provenance block is UNCHANGED here, and the report must say so rather than
-                // offering the toolchain as an excuse.
-                assert!(detail.contains("toolchain provenance: IDENTICAL"), "{detail}");
+                // The report must name the provenance situation rather than staying silent about it
+                // — when the build matches the mint it must SAY SO (so the toolchain is not offered
+                // as an excuse for an engine change), and when it does not it must name the fields
+                // AND carry the candidate-causes caveat.
+                //
+                // ⛔ THIS ASSERTION USED TO DEMAND "IDENTICAL" UNCONDITIONALLY, and that was a
+                //    premise it never stated: that the test is running under the SAME build the
+                //    cells were minted from.  ✔ MEASURED 2026-11-25 — under
+                //    `--features "cli gpu"` it fails, and the failure is PURELY the provenance
+                //    sentence: the only differing field is `cargo_features`, every frozen layer of
+                //    `mcmc/base-dna` is BYTE-IDENTICAL between the two builds (digest
+                //    `3596ac42a66ac461` both, deterministic over repeat runs), and `golden verify`
+                //    reads `KNOWN DEFECT=3 OK=41` exit 0 under each.  So it failed on a build
+                //    difference that moved no float — in the ONE place a provenance field decided
+                //    pass/fail, which `rust/build.rs`'s own module docs forbid ("diagnostic context,
+                //    EXCLUDED from the golden pass/fail comparison").
+                //
+                // ⚠ `exec_mode` is in the block too and is a process GLOBAL, so this was also
+                //   sensitive to an `ExecModeGuard` leak from a concurrently-scheduled test — a
+                //   second unstated premise, and the shape that produced this repo's `EXEC_MODE
+                //   _TEST_LOCK` discipline in the first place.
+                //
+                // ★ The comparison is deliberately NOT `differing_fields` — asserting with the
+                //   function under test would be self-referential.  Whole-struct equality is an
+                //   independent oracle: it catches `differing_fields` inventing a difference AND
+                //   missing one.
+                let same = cell.build == evolmoves::cli::build_info::BuildInfo::current();
+                if same {
+                    assert!(detail.contains("toolchain provenance: IDENTICAL"), "{detail}");
+                } else {
+                    assert!(detail.contains("toolchain provenance differs in:"), "{detail}");
+                    assert!(detail.contains("CANDIDATE causes only"), "{detail}");
+                }
             }
             other => panic!("expected ENGINE CHANGED, got {}:\n{other}", other.class()),
         }
@@ -492,6 +522,69 @@ fn golden_reports_engine_changed_at_the_right_layer_with_a_ulp_distance() {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// ★ The OTHER half of the provenance report: when the running build really does differ from the
+/// mint, the message must NAME the differing field and carry the candidate-causes caveat.
+///
+/// ⛔ WHY THIS EXISTS AS ITS OWN TEST.  The sibling above now asserts the provenance sentence that
+/// matches the build it happens to be running under, which means that on the canonical
+/// `--release --features cli` build the `else` branch is never taken and would be DEAD — a
+/// green-forever branch in the exact mechanism whose job is to keep a report honest (T-3).  Here the
+/// difference is CONSTRUCTED, so both branches are covered under every build.
+///
+/// ★ And it pins the property that makes the whole provenance block safe: it is a DIAGNOSTIC, never
+/// a verdict.  The constructed difference is `rustc_version` — the field most likely to be blamed —
+/// and the cell must STILL be reported as `EngineChanged` at the layer that actually broke, with the
+/// toolchain offered only as a candidate.  A harness that promoted a provenance mismatch to its own
+/// verdict would turn the frozen tier red on every rustc bump, and the natural response to a red
+/// frozen tier is a mass regen: the rubber stamp the freeze exists to prevent.
+#[test]
+fn a_differing_toolchain_is_reported_as_a_candidate_cause_not_a_verdict() {
+    let root = clone_tree("provenance-differs");
+    let (idx, _) = golden::load_index(&root.join("INDEX.json")).expect("load");
+    let spec = idx.cells.iter().find(|c| c.id == "mcmc/base-dna").expect("cell").clone();
+    let mut cell = load_cell(&root, &spec).expect("load");
+
+    // Break the digest the same way the sibling does, so there IS a report to inspect...
+    let a = cell.artifacts.iter_mut().find(|a| a.layer == "trajectory-digest").expect("layer");
+    let old = a.value.clone().unwrap();
+    let last = old.chars().last().expect("non-empty digest");
+    let flipped = if last == '0' { '1' } else { '0' };
+    a.value = Some(format!("{}{}", &old[..old.len() - 1], flipped));
+    a.sha256 = evolmoves::numerics::sha256::sha256_hex(a.value.as_ref().unwrap().as_bytes());
+
+    // ...and claim the cell was minted under a different compiler.  ⚠ Deliberately a field NOTHING
+    // else validates: `input_digest` covers `argv ‖ exec_mode ‖ inputs` and the sha256s cover the
+    // artifact bytes, so editing `build` changes the diagnosis and nothing else — which is the
+    // separation being asserted.
+    assert_ne!(cell.build.rustc_version, "rustc 0.0.0-not-a-real-compiler");
+    cell.build.rustc_version = "rustc 0.0.0-not-a-real-compiler".into();
+    std::fs::write(root.join(&spec.file), serde_json::to_string_pretty(&cell).unwrap()).expect("write");
+
+    let w = work("provenance-differs");
+    match verify_cell(Path::new(BIN), &root, &spec, &w).0 {
+        Verdict::EngineChanged { layer, detail, .. } => {
+            // The VERDICT is still about the engine, at the layer that broke.
+            assert_eq!(layer, "trajectory-digest");
+            assert!(detail.contains("golden digest"), "{detail}");
+            // The toolchain is NAMED...
+            assert!(detail.contains("toolchain provenance differs in: rustc_version"), "{detail}");
+            // ...and explicitly demoted to a candidate, with both blocks printed so a reader can
+            // check the claim rather than take it.
+            assert!(detail.contains("CANDIDATE causes only"), "{detail}");
+            assert!(detail.contains("Investigate the engine first"), "{detail}");
+            assert!(detail.contains("not-a-real-compiler"), "{detail}");
+            // ⛔ It must NOT have claimed identity — the bug this pair was written for was the two
+            //    sentences being reachable under conditions nobody had stated.
+            assert!(!detail.contains("provenance: IDENTICAL"), "{detail}");
+        }
+        other => panic!(
+            "a provenance mismatch must not change the VERDICT; expected ENGINE CHANGED, got {}:\n{other}",
+            other.class()
+        ),
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // ────────────────────────────────── control 1b: the REFUSAL family's own three controls

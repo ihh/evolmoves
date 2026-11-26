@@ -13,11 +13,20 @@
 //! wasm-std already used, routing is **bit-neutral on wasm** (0.00e+0, no golden re-baseline); and
 //! because it is the SAME fdlibm on native, native output now matches wasm BY CONSTRUCTION.
 //!
-//! `sqrt`/`abs`/`floor`/`ceil`/`round`/`trunc`/`powi` are IEEE-754 correctly-rounded (identical on
-//! every conformant target incl. wasm), so they are NOT routed — only the implementation-defined
+//! `sqrt`/`abs`/`floor`/`ceil`/`round`/`trunc` are IEEE-754 correctly-rounded (identical on every
+//! conformant target incl. wasm), so they are NOT routed — only the implementation-defined
 //! transcendentals are.  A clippy `disallowed-methods` lint (see `clippy.toml`) bans the bare
 //! `f64::{exp,ln,…}` methods in the crate so a new call site cannot silently reintroduce the
 //! system-libm dependency.
+//!
+//! ⛔ **`powi` was listed as correctly-rounded here until 2026-11-25, and that was FALSE.**  It is
+//! not an IEEE-754 operation; `llvm.powi` expands to a multiplication chain whose association is an
+//! optimisation decision, so it is neither correctly-rounded nor target-stable — the exact property
+//! this seam exists to exclude, and inconsistent with `powf` having been banned all along.  It is
+//! now banned too, and the one call site (a `0.5·2^i` grid) was rewritten as repeated doubling,
+//! which IS exact.  Recorded rather than quietly edited because the false claim is what kept a
+//! target-dependent primitive reachable: a comment asserting a correctness guarantee is load-bearing
+//! in a seam like this one.
 //!
 //! `f64::log(self, base)` is std-defined as `self.ln() / base.ln()`; [`DetMath::dlog`] mirrors that
 //! exactly (`self.dln() / base.dln()`) so it stays bit-identical to the std path it replaces.

@@ -985,28 +985,60 @@ measured by W1-5 and are recorded so a later faithfulness pass does not "fix" th
 | `import`'s manifest reports **`evolmovesVersion: "0.0.0"`** for every `npx tsx` invocation (native: `1.0.0`) | `readEvolmovesVersion()` resolves `package.json` through **`__dirname`**, which does not exist under ESM — `package.json` is `"type": "module"`, so the `try` throws and the `'0.0.0'` fallback returns.  ★ Under **jest** the same function returns `1.0.0` (jest transforms to CJS), which is why `cli.test.ts` only asserts `typeof === 'string'` | the ONLY gate comparing those bytes (`native-cli-import-manifest`) **rewrites both sides to `"<V>"`** before comparing — a redaction is blind to a divergence in the field it redacts, which is the §4.5 shape in miniature | ⛔ do NOT port the fallback.  The native read is compile-time-anchored (`CARGO_MANIFEST_DIR`) and cwd-independent ⇒ it is the correct behaviour.  W1-5's `--no-provenance` DISSOLVES the divergence for the frozen cell (both tiers omit the field) but does not fix the TS bug |
 | ⚠ **NOT a TS defect — RE-ATTRIBUTED.** TS `import -q` prints the **"Wrote N file(s) to …"** block + the `launch` hint; the native prints NOTHING (native stderr 0 bytes vs 7 lines) | the block sits outside the `if (!opts.quiet)` guard in `ts/cli/evolmoves.ts` — but each tier matches its OWN help: TS's `-q` says *"Suppress the warnings / unsupported-construct report on stderr"* (narrow, which is what it does), the native's says *"Suppress the stderr notes"* (broad) | no cell or suite asserted a QUIET run's stderr content — `import-A` runs `-q` and never reads stderr at all (the same blindness W1-4's critic found from the other side) | ⚠ **OPEN faithfulness divergence, direction UNDECIDED.** Under *"TypeScript is the executable spec until retirement"* the NATIVE is the tier that narrowed, so the entry belongs in the PORT column, not here as a reference bug; the first filing said *"the native tier is correct"* and an adversarial review measured the opposite |
 
-★ **THE AUDIT TIER IS NOT CARGO-FEATURE-INDEPENDENT — a PRE-EXISTING defect the golden tier caught
-the first time anyone built with `--features gpu` (2026-11-25).**
+⛔⛔ **RETRACTED IN FULL (2026-11-25, same day): "THE AUDIT TIER IS NOT CARGO-FEATURE-INDEPENDENT"
+WAS FALSE.  The Audit tier IS cargo-feature-independent, measured two independent ways.  The defect
+was mine, in this register.**
 
-✔ MEASURED, and confirmed PRE-EXISTING by re-running at HEAD with the increment stashed: under
-`cargo test --release --features "cli gpu"`, `golden_mcmc`'s
-`golden_reports_engine_changed_at_the_right_layer_with_a_ulp_distance` FAILS — the `mcmc/base-dna`
-trajectory digest reads `3596ac42a66ac461` against a frozen `3596ac42a66ac460`, i.e. **ONE ULP**, with
-`exec_mode: Audit` and the GPU demonstrably not engaged (that cell is far below the column crossover).
-The provenance block's only difference is `cargo_features: ["cli"]` vs `["cli","gpu"]`, and the
-harness's own message says it: *"CANDIDATE causes only … Investigate the engine first."*
+The retracted claim read: *"under `cargo test --release --features "cli gpu"` …  the `mcmc/base-dna`
+trajectory digest reads `3596ac42a66ac461` against a frozen `3596ac42a66ac460`, i.e. ONE ULP, with
+`exec_mode: Audit` … If enabling a cargo FEATURE moves an Audit float, then "reproducible" carries an
+unstated qualifier, and the `wasm-f64` ledger tier's re-runnability claim inherits it."*  It was
+filed as *its own investigation*, so it would have cost a bisection.
 
-⛔ **Why it matters beyond one red test.** The Audit tier's entire premise is that it is bit-identical
-across tiers and CPUs — `detgemm` fixes the IEEE op order, `detm` fixes the libm. If enabling a cargo
-FEATURE moves an Audit float, then "reproducible" carries an unstated qualifier, and the `wasm-f64`
-ledger tier's re-runnability claim inherits it. ⚠ **Nobody could have known:** CI builds only
-`--features cli`, so no gate has ever run the golden tier on a `gpu` build.
+✔ **WHAT IS ACTUALLY TRUE, MEASURED.**  Two binaries built from one source, differing ONLY in the
+cargo feature (identical rustc/LLVM, `target_features fxsr,sse,sse2`, `fma_enabled: false`, empty
+RUSTFLAGS, identical profile knobs, identical `float_deps`):
+
+| | `--features cli` | `--features "cli gpu"` | frozen cell |
+|---|---|---|---|
+| `mcmc/base-dna` trajectory digest | `3596ac42a66ac461` | `3596ac42a66ac461` | `3596ac42a66ac461` |
+| `out.sto` · `trace.tsv` · `move-stats.tsv` | — | **byte-identical** | |
+| `golden verify` over all 44 cells | `KNOWN DEFECT=3 OK=41` exit 0 | **identical output** | |
+
+Deterministic over repeat runs (3× cli, 2× gpu).  Independently corroborated by disassembly:
+`ReversibleExp::exp_at` is **1525 instructions, identical on both sides** modulo five RIP-relative
+constant-pool addresses — `vfmadd 0`, `ymm 0`, `mulsd 9`, `addsd 15` on each.
+
+★ **THE REAL DEFECT, now fixed:** `golden_mcmc.rs:444` asserted
+`detail.contains("toolchain provenance: IDENTICAL")`.  `build_info.rs:126` compares `cargo_features`,
+and `BuildInfo::current()` is evaluated **in the verifying process**, so a `cli gpu` build makes the
+provenance differ and that one assertion fail.  It was **the ONE place in the repo where a provenance
+field decided pass/fail**, which `rust/build.rs`'s own module docs forbid (*"diagnostic context,
+EXCLUDED from the golden pass/fail comparison"*).  The assertion is now branch-aware against an
+INDEPENDENT whole-struct comparison (not `differing_fields`, which would be self-referential), and the
+other branch is pinned by a new constructed-difference test so it cannot go dead on a canonical build.
+⚠ `exec_mode` is in that block too and is a process GLOBAL, so the old assertion was equally sensitive
+to an `ExecModeGuard` leak from a concurrently-scheduled test — a second unstated premise.
+
+⛔⛔ **HOW I GOT IT WRONG, because the mechanism is reusable and cheap to repeat.**  `…460` was never
+produced by any build: it is **the control test's own synthetic perturbation** — `golden_mcmc.rs:428`
+flips the last nibble of the frozen digest precisely so the harness has something to notice.  I read
+the digest line out of the panic message of a **different assertion** (the provenance one) and
+reported it as an engine measurement.  ⇒ **A panic message prints the whole report, not the failing
+predicate.  Identify WHICH assertion failed before attributing the numbers it happens to display** —
+the three control tests in this file each print a full multi-line report, and only one line of it is
+the thing under test.  A second tell I had and did not use: a genuine engine divergence would have
+failed `golden verify`, and it never did.
+
+✔ **THREE REAL FINDINGS SURVIVE the retraction, all shipped or recorded:**
 
 | | |
 |---|---|
-| **Disposition** | **its own investigation** — a 1-ULP codegen/inlining difference, bisected the way `#133`/`detgemm` were. NOT folded into a W6.A repair |
-| **Cheap first step** | add `--features "cli gpu"` to the `rust` CI job as a SECOND cargo invocation, so the question stops depending on someone building it by hand |
-| ⚠ **Operational foot-gun, measured** | `cargo test --features "cli gpu"` writes to the SAME `rust/target/release/evolmoves` the 73 `native-cli-*` suites spawn, so running the gpu tier silently swaps the binary under every one of them. Both `--gpu` gates in `native-cli-flag-surface` are feature-AWARE for this reason and say which build they need |
+| ✔ **FIXED — a clippy coverage hole** | `src/wgpu_host.rs` + the whole `src/wgpu/` subtree are OUR source behind `#[cfg(feature = "gpu")]`, so **no clippy invocation had ever compiled them** and the det-math seam-guard had never looked at them once.  ⚠ Why it matters rather than being tidiness: MEASURED, a `gpu` build **LINKS `libm.so.6`** and imports ~12 double-precision symbols (`exp`, `log`, `pow`, …) via naga/glow/ash, where the `cli` build imports **ZERO** maths symbols — so a bare `f64::exp` escaping the lint would bind the SYSTEM libm on exactly the build the lint could not see.  CI now runs a **third** clippy invocation at `--features "cli gpu"`; it passes, i.e. the hole was real and is empty |
+| ✔ **FIXED — a Pattern-8 claim inside the correctness seam** | `detm.rs` and `clippy.toml` both stated `powi` is *"IEEE-754 correctly-rounded"*.  It is not an IEEE-754 operation at all: `llvm.powi` expands to a multiplication chain whose association is an optimisation decision.  The false claim is what kept a target-dependent primitive **unbanned** while its sibling `powf` was banned all along — `x.powi(3)` would have sailed past the guard.  Now banned (proven to bite); the one call site, a `0.5·2^i` grid, is repeated doubling, which IS exact |
+| ⚠ **RECORDED, not fixed — minting from a non-canonical build** | `golden.rs:3139` / `golden_probes.rs:1717,1727` stamp `BuildInfo::current()` into a cell, so minting from a `cli gpu` build would freeze `cargo_features: ["cli","gpu"]` and make the provenance differ **for everyone else, permanently**.  Same for a `wasm`-feature build (`build_info.rs` pushes that too).  Left as a register entry rather than a guard: a mint is already deliberate and `--reason`-gated, and W10-3's R-D diagnostic PRINTS the profile on every verify |
+| ⛔ **CONSIDERED AND DECLINED** | hoisting the `#[cfg(feature = "gpu")]` block out of `engine/likelihood.rs:1334` into a cfg-paired `fn` so the Audit body is literally the same tokens in both builds.  It genuinely grows `log_sub_history` **568 → 1509 instructions** — but the float-bearing callees are byte-size-identical and the instruction census is unchanged (`vfmadd/ymm/mulpd/addpd` all 0 on both), and with `fma_enabled: false` + SSE2-only LLVM has no legal reassociation available anyway.  A hot-path edit plus a full backstop re-run, to make structural a property already measured to hold |
+| ⚠ **Operational foot-gun, still true** | `cargo test --features "cli gpu"` writes to the SAME `rust/target/release/evolmoves` the 73 `native-cli-*` suites spawn, so running the gpu tier silently swaps the binary under every one of them. Both `--gpu` gates in `native-cli-flag-surface` are feature-AWARE for this reason and say which build they need |
 
 ★ **A THIRD DIVERGENCE CLASS, found by W6.A-6 and MEASURED: FLOAT FORMATTING AT AN EXACT TIE.**
 

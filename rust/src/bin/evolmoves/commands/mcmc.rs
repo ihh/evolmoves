@@ -977,8 +977,19 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 // TS defaultNuGrid(G): G<=1 ⇒ [0]; else [0, 0.5·2^0, 0.5·2^1, …, 0.5·2^(G-2)] (exact powers of 2).
                 let g = raser_persite_grid;
                 if g <= 1 { vec![0.0] } else {
+                    // ⚠ Built by REPEATED DOUBLING, not `powi`: doubling is exact in IEEE-754 (the
+                    // exponent increments, the mantissa is untouched), whereas `powi` lowers to
+                    // `llvm.powi`, whose expansion into a multiplication chain is an OPTIMISATION
+                    // decision and so is neither correctly-rounded nor target-stable.  It happens to
+                    // be exact for powers of two, but the seam-guard now bans it (see
+                    // `rust/clippy.toml`) rather than leaving a target-dependent primitive reachable
+                    // on the strength of one call site's arguments being benign.
                     let mut grid = vec![0.0];
-                    for i in 0..(g - 1) { grid.push(0.5 * 2.0f64.powi(i as i32)); }
+                    let mut v = 0.5;
+                    for _ in 0..(g - 1) {
+                        grid.push(v);
+                        v *= 2.0;
+                    }
                     grid
                 }
             }
