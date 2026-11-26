@@ -152,6 +152,19 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
     //    flag, exit 0, and **stderr 0 bytes** — every device kernel is `#[cfg(feature = "gpu")]` and
     //    compiles out.  A GPU measurement taken with the canonical binary was a guaranteed FALSE NULL
     //    that looked like a successful run, which is the silent fallback this project forbids.
+    // ⚠ FEATURE-AWARE, and its sibling below is the other half.  ⛔ MEASURED FOOT-GUN: `cargo test
+    //   --features "cli gpu"` writes to the SAME `rust/target/release/evolmoves` path the 73
+    //   `native-cli-*` suites spawn, so running the gpu tier silently swaps the binary under every one
+    //   of them.  A test that assumed the canonical build would then fail with a confusing message
+    //   about the wrong branch — which is exactly what happened while this test was being written.
+    const info0 = spawnSync(NATIVE, ['build-info'], { encoding: 'utf-8', timeout: 60000, cwd: REPO });
+    const feats: string[] = info0.status === 0 ? (JSON.parse(info0.stdout).cargo_features ?? []) : [];
+    if (feats.includes('gpu')) {
+      // eslint-disable-next-line no-console
+      console.warn('[W6.A-3] SKIPPED: this binary IS a gpu build (--features', feats.join('+'),
+        '); the gpu half is the sibling test.  Rebuild with `--features cli` to exercise the warn.');
+      return;
+    }
     // ⚠ NOT `runNative`: that helper prepends `--reproducible`, and `--gpu × --reproducible` is a
     //   DIFFERENT, pre-existing refusal (contradictory tiers, exit 1).  Using it here would have made
     //   this test green against the wrong code path — it measured that refusal, not the warn.
@@ -167,10 +180,38 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
     expect(q.stderr).toBe('');
     const nei = gpuRun(['-o', path.join(dir, 'gpu-nei.sto'), '--gpu', 'neither']);
     expect(nei.stderr).toBe('');
+    // ⚠ EXACTLY ONE message on a non-gpu build: the WARN, not the warn plus an offload report.
+    expect(n.stderr.trim().split('\n')).toHaveLength(1);
     // ...and the chain is UNCHANGED: the warning is a message, not a behaviour change.
     expect(fs.readFileSync(path.join(dir, 'gpu-warn.sto'), 'utf-8'))
       .toBe(fs.readFileSync(path.join(dir, 'gpu-quiet.sto'), 'utf-8'));
   });
+
+  test('★ W6.A-3 part 2: on a GPU BUILD, --gpu reports what it actually did', () => {
+    // ⛔ Fixing "this binary has no GPU host" left the sibling untouched: on a build that CAN offload,
+    //    `--gpu` still declined SILENTLY.  ✔ MEASURED on 2× RTX 2080 Ti — output byte-identical to a
+    //    plain run at 10 columns AND at 600, exit 0, stderr 0 bytes, with the device demonstrably up.
+    //    Four preconditions can decline and the user was told about none of them.
+    //
+    // ⚠ This test SKIPS on the canonical `--features cli` binary, because there the WARN fires first
+    //    and `gpu_on` is cleared — which the sibling test above covers.  It is the gpu-build half, and
+    //    saying so beats a silent pass: run `cargo build --release --features 'cli gpu'` to exercise it.
+    const info = spawnSync(NATIVE, ['build-info'], { encoding: 'utf-8', timeout: 60000, cwd: REPO });
+    const features: string[] = info.status === 0 ? (JSON.parse(info.stdout).cargo_features ?? []) : [];
+    if (!features.includes('gpu')) {
+      // eslint-disable-next-line no-console
+      console.warn('[W6.A-3 part 2] SKIPPED: this binary is --features', features.join('+'),
+        '— rebuild with `--features "cli gpu"` to exercise the offload report.');
+      return;
+    }
+    const n = spawnSync(NATIVE, ['--gpu', 'felsenstein', 'mcmc', ...base(),
+      '-o', path.join(dir, 'gpu-report.sto')], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+    expect(n.status).toBe(0);
+    // The suite's fixture is far below the column crossover, so the honest answer is "the CPU ran it",
+    // WITH the reason — which is the whole point: a decline must be legible, not invisible.
+    expect(n.stderr).toMatch(/^GPU: /m);
+    expect(n.stderr).toContain('below the column crossover');
+  }, 300000);
 
   test('★ W6.A-6: calibrate-weights accepts --alphabet with NO -m (it was clap exit 2)', () => {
     // ⛔ `-m` was REQUIRED and `--alphabet` was not a defined flag, so a command line copied from the

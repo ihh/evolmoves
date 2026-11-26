@@ -153,6 +153,82 @@ impl GpuPolicy {
 static GPU_POLICY: AtomicU8 = AtomicU8::new(0); // GpuPolicy::Neither as u8
 
 /// Set the global GPU policy (the native CLI does this from `--gpu` once at startup).  Default `Neither`.
+/// What the GPU Felsenstein gate actually DID, recorded on its first evaluation.
+///
+/// ⛔ **Because "asked for the GPU and silently got the CPU" is the same defect as "asked for the GPU
+/// on a build that has none", one layer down — and it is the one that survives on a machine that DOES
+/// have a GPU.**  ✔ MEASURED on 2× RTX 2080 Ti with a `--features 'cli gpu'` binary: `--gpu
+/// felsenstein` produced output BYTE-IDENTICAL to a plain run at 10 columns AND at 600, exit 0,
+/// stderr 0 bytes, while the wgpu device demonstrably comes up (`wgpu_host_can_run_an_identity_kernel`
+/// passes).  Four preconditions can decline the offload and the user was told about none of them.
+///
+/// The engine's job here is to RECORD (one relaxed atomic, set once); the CLI's job is to REPORT.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GpuOffload {
+    /// The gate was never reached — no peel ran, or the policy was off.
+    NotTried,
+    /// The device ran the peel.
+    Offloaded,
+    /// The obs table is not the identity (IUPAC / extended alphabet): the device kernel's
+    /// `init_likelihood` is a plain one-hot and cannot express an ambiguity expansion.
+    NonIdentityObsTable,
+    /// A rate/profile MIXTURE (`block_size = C·A`): the dispatcher is the single-class kernel.
+    Mixture,
+    /// Fewer columns than the crossover — the dispatch would cost more than it saves.
+    BelowCrossover,
+    /// No wgpu adapter/device could be opened.
+    NoDevice,
+}
+
+static GPU_OFFLOAD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Record the gate's outcome.  FIRST writer wins, so one line describes the run rather than the last
+/// peel; a later success does not erase an earlier decline, which is the direction that matters (the
+/// user wants to know the offload was not universal).
+pub fn note_gpu_offload(v: GpuOffload) {
+    let code = match v {
+        GpuOffload::NotTried => 0,
+        GpuOffload::Offloaded => 1,
+        GpuOffload::NonIdentityObsTable => 2,
+        GpuOffload::Mixture => 3,
+        GpuOffload::BelowCrossover => 4,
+        GpuOffload::NoDevice => 5,
+    };
+    let _ = GPU_OFFLOAD.compare_exchange(
+        0,
+        code,
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The recorded outcome, as a user-facing sentence — or `None` when the gate was never reached.
+pub fn gpu_offload_note() -> Option<&'static str> {
+    match GPU_OFFLOAD.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Some("the GPU ran the Felsenstein peel"),
+        2 => Some(
+            "the CPU ran it: this alignment needs an EXTENDED observation table (IUPAC / ambiguity \
+             codes), and the device kernel's init_likelihood is a plain one-hot",
+        ),
+        3 => Some(
+            "the CPU ran it: this is a rate/profile MIXTURE (block_size = C·A) and the device \
+             dispatcher is the single-class kernel",
+        ),
+        4 => Some(
+            "the CPU ran it: the alignment is below the column crossover, where the dispatch costs \
+             more than it saves",
+        ),
+        5 => Some("the CPU ran it: no wgpu adapter/device could be opened"),
+        _ => None,
+    }
+}
+
+/// The column crossover above which a Felsenstein peel is dispatched to the device.
+///
+/// ⚠ Exposed so the CLI can REPORT it (a number in a message a user can act on beats a number only
+/// the source knows).  Its SETTER still has no caller and no flag — a separate, named gap.
+pub const GPU_FELS_MIN_COLS_DEFAULT: usize = 500;
+
 /// Was this binary compiled with the GPU host (`--features gpu`)?
 ///
 /// ⛔ **The single source for "can this build actually offload?", so the CLI cannot answer it with a

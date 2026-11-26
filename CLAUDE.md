@@ -202,6 +202,32 @@ exists for.
   reference's own `--gpu` help says it *"falls back to CPU/WASM per-op if none is available"*, so
   refusing would narrow a capability D-C protects.  The run now also lands in ordinary Throughput rather
   than a `GpuF32` mode nothing reads — on that branch `set_reproducible` was never called at all.
+- **★★ AND THE OWNER'S NUDGE — *"A GPU should be available on this machine"* — FOUND THE OTHER HALF,
+  which the first fix missed.**  ✔ It is: 2× RTX 2080 Ti, and `wgpu_host_can_run_an_identity_kernel`
+  passes.  So I built `--features 'cli gpu'` and MEASURED the branch I had not tested: on a build that
+  CAN offload, `--gpu` **still declined SILENTLY** — output byte-identical to a plain run at 10 columns
+  AND at 600, exit 0, stderr 0 bytes.  FOUR preconditions can decline (non-identity obs table /
+  mixture / below the 500-column crossover / no device) and the user was told about none.  ⇒ the engine
+  RECORDS the gate's first outcome (one relaxed atomic, first-writer-wins, off the hot loop) and the
+  CLI REPORTS it once.  ★ **The report then corrected MY OWN wrong conclusion**: I had recorded *"no
+  offload even above the crossover"* from a byte-identical `-o` — this repo's own `out.sto`-is-blind
+  trap, which it has recorded twice and I walked into anyway.  The TRACE differs from **iteration 1**,
+  worst `|ΔlogL| = 4.26e-04`, exactly the ~1e-3 f32 perturbation the tier advertises.  **The GPU path
+  WORKS**; what was broken was that nothing said so.  ⚠ `set_gpu_fels_min_cols` still has no caller and
+  no flag, so the crossover cannot be lowered — named, unfixed.
+- **⛔ AND A PRE-EXISTING DEFECT NOBODY COULD HAVE SEEN: the Audit tier is NOT cargo-feature-independent.**
+  Under `--features "cli gpu"` the golden tier FAILS — `mcmc/base-dna`'s trajectory digest reads
+  `…461` against a frozen `…460`, **ONE ULP**, at `exec_mode: Audit` with the GPU not engaged.  ✔
+  Confirmed pre-existing by stashing the increment and re-running at HEAD.  The Audit tier's whole
+  premise is bit-identity across tiers and CPUs (`detgemm` fixes the op order, `detm` the libm), so a
+  cargo FEATURE moving an Audit float means "reproducible" carries an unstated qualifier — which the
+  `wasm-f64` ledger tier's re-runnability claim inherits.  Invisible because **CI builds only
+  `--features cli`**.  ⇒ its own investigation (a 1-ULP codegen bisection, the `#133`/`detgemm` shape),
+  with the cheap first step being a second cargo invocation in the `rust` CI job.
+  ⚠ **Operational foot-gun, measured:** `cargo test --features "cli gpu"` writes to the SAME
+  `rust/target/release/evolmoves` the 73 `native-cli-*` suites spawn, so running the gpu tier silently
+  swaps the binary under every one of them.  Both `--gpu` gates are feature-AWARE and say which build
+  they need.
 - **W6.A-6 — `calibrate-weights --alphabet` was clap exit 2**, so a command line copied from the
   reference (whose `-m` help says *"If omitted, a built-in model is used for the --alphabet (protein
   defaults to LG)"*) died as a parse error.  IMPLEMENTED rather than refused by name: `-m` is optional
@@ -225,7 +251,7 @@ exists for.
   written (TS does this for issue #41), or the native silently prints the collapsed representative and
   changes the user's data, which is worse than refusing.
 - **GATES:** cargo **347** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` · `native-cli-flag-surface`
-  **20/20** (two new, each asserting the DEFAULT stays silent so the warning cannot become noise, and
+  **21/21** (three new, each asserting the DEFAULT stays silent so the warning cannot become noise, and
   that the `--gpu` run's chain is byte-identical to the plain one) · clippy 0 · typecheck 0.
   ⚠ The `--gpu` gate deliberately does NOT use the suite's `runNative` helper: that prepends
   `--reproducible`, and `--gpu × --reproducible` is a DIFFERENT pre-existing refusal — using it would

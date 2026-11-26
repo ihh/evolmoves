@@ -1337,7 +1337,30 @@ pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f6
         // Single-class only (block_size == A): the dispatcher is the single-class Felsenstein kernel, so a
         // rate/profile mixture (block_size = C·A) MUST stay on the CPU (its C·A-state peel ≠ this A-state
         // kernel).  Identity obs table (no IUPAC ambiguity) ⇒ the GPU init_likelihood is a plain one-hot.
-        if crate::numerics::exec_mode::gpu_felsenstein()
+        //
+        // ⛔ **EVERY DECLINE IS RECORDED, because the user asked for the GPU and silently got the CPU.**
+        // ✔ MEASURED on 2× RTX 2080 Ti with a `--features 'cli gpu'` binary: `--gpu felsenstein` gave
+        // output BYTE-IDENTICAL to a plain run at 10 columns AND at 600, exit 0, stderr 0 bytes — while
+        // the device demonstrably comes up.  Four preconditions can decline and the user was told about
+        // none of them, which is the same defect as accepting `--gpu` on a build with no GPU host, one
+        // layer down and on a machine that HAS one.  One relaxed atomic, first-writer-wins, off the hot
+        // inner loop (this gate runs once per peel, not per column).
+        use crate::numerics::exec_mode::{note_gpu_offload, GpuOffload};
+        let gpu_want = crate::numerics::exec_mode::gpu_felsenstein();
+        if gpu_want {
+            if !table.offsets.is_empty() {
+                note_gpu_offload(GpuOffload::NonIdentityObsTable);
+            } else if params.block_size != a {
+                note_gpu_offload(GpuOffload::Mixture);
+            } else if msa.len() < min_cols {
+                note_gpu_offload(GpuOffload::BelowCrossover);
+            } else if crate::wgpu_host::wgpu_host().is_none() {
+                note_gpu_offload(GpuOffload::NoDevice);
+            } else {
+                note_gpu_offload(GpuOffload::Offloaded);
+            }
+        }
+        if gpu_want
             && table.offsets.is_empty()
             && params.block_size == a
             && msa.len() >= min_cols

@@ -99,7 +99,39 @@ fn dispatch(cli: Cli) {
     } else {
         evolmoves::numerics::detgemm::set_reproducible(cli.reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
     }
-    match cli.cmd {
+    // ★ **REPORT WHAT THE GPU ACTUALLY DID (W6.A-3 part 2).**  Fixing "the binary cannot offload" left
+    // the sibling untouched: on a build that CAN, `--gpu` still declined silently.  ✔ MEASURED on 2×
+    // RTX 2080 Ti — output BYTE-IDENTICAL to a plain run at 10 columns AND at 600, exit 0, stderr 0
+    // bytes, with the device demonstrably up.  Four preconditions can decline and the user was told
+    // about none.  The engine records the first outcome; this prints it ONCE, after the run.
+    //
+    // ⚠ Registered BEFORE the subcommand so it also fires on the `exit()` paths the handlers take.
+    if gpu_on {
+        let _report = GpuReport;
+        struct GpuReport;
+        impl Drop for GpuReport {
+            fn drop(&mut self) {
+                use evolmoves::numerics::exec_mode::{gpu_offload_note, GPU_FELS_MIN_COLS_DEFAULT};
+                match gpu_offload_note() {
+                    Some(note) => eprintln!("GPU: {note}."),
+                    // The gate was never reached: this subcommand runs no Felsenstein peel at all, so
+                    // `--gpu` could not have applied.  Saying so beats silence — the alternative is a
+                    // user believing a GPU number came out of `consensus-tree`.
+                    None => eprintln!(
+                        "GPU: --gpu was requested but no Felsenstein peel ran, so it had no effect on \
+                         this subcommand."
+                    ),
+                }
+                let _ = GPU_FELS_MIN_COLS_DEFAULT;
+            }
+        }
+        return dispatch_cmd(cli.cmd);
+    }
+    dispatch_cmd(cli.cmd)
+}
+
+fn dispatch_cmd(cmd: Cmd) {
+    match cmd {
         cmd @ Cmd::Launch { .. } => commands::launch::run(cmd),
         cmd @ Cmd::Import { .. } => commands::import::run(cmd),
         cmd @ Cmd::Mcmc { .. } => commands::mcmc::run(cmd),
