@@ -163,7 +163,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **444 suites / 5039 tests** (the SUM of the three tiers below; ⚠ the backstop term is 1019 measured + 6 pending — see tier (2)), measured as three
+The MCMC kernel is validated and all three test tiers are green — **444 suites / 5045 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -194,13 +194,13 @@ batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledge
 this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
-**(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019 MEASURED, +6 PENDING (1025 total), ~93 min**
-⚠ **The 1019 is a measured full-tier pass on the PRE-W6.A-9 engine** (recorded by `ce7b9db5`); W6.A-9 adds
-6 §A5e tests and changes a shared form TS reaches over wasm, so those 1019 have NOT yet been re-run against
-the current engine.  ⛔ Do not quote 1025/1025 until the certifying run lands — `X/Y` in this file means
-passed/total MEASURED, not arithmetic (never run it concurrently with other jest;
-+6 on 2026-11-27 = the `§A5e` describe, W6.A-9's trait × second-prior-family gate; +7 on
-2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
+**(2)** `npx jest engine-logsub-parity` **alone** — **1031/1031, ~93 min** ✔ MEASURED 2026-11-27 against
+the post-W6.A-9 engine, **every `maxHRΔ` exactly `0.00e+0`** — the certifying run for a shared-form change
+(TS reaches this code over wasm, so had only Rust moved, these cases are what would have gone red).
++12 on 2026-11-27 = W6.A-9's two new describes: **§A5e** (6, trait × a second prior family — the fold
+POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WEIGHT prior).
+⛔ Never run it concurrently with other jest.  +7 on 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe,
+see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
 seconds) **/ 759 tests, 39.4 min** — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
 W6.A-2.  ★ This retires a long-standing caveat: the figure carried here for weeks was *"≈745,
@@ -420,8 +420,10 @@ and omitted entirely from 88 accept arms and from `apply_score_accept`.
   cell and no cargo test enters any of the four weight-prior functions, since all six K=1 move weights
   default to 0.0, so `native-cli` is their ENTIRE gate surface) · **wasm REBUILT (both targets)** — the engine moved and TS reaches it over
   wasm, so the §A5e/§A5f evidence is only obtainable with a current build ([[wasm-rebuild-target-nodejs]],
-  a three-incident class here) · the FULL `engine-logsub-parity` backstop (the certifying measurement for
-  a shared-form change).
+  a three-incident class here) · ★ **the FULL `engine-logsub-parity` backstop re-run as the CERTIFYING
+  measurement — 1031/1031, every `maxHRΔ` exactly `0.00e+0`** (1019 + 6 §A5e + 6 §A5f).  ⇒ the two tiers
+  moved together, which is the property a shared-form change has to prove: had only Rust been edited,
+  those 1019 pre-existing cases are exactly what would have gone red.
 
 ### Rust-endgame Phase B, increment 5 — W6.A-13 (#198): the κ-slide HR in logit space (2026-11-27)
 Plan §3 W6.A-13, track **B-6** — the first of the two float-movers, which by RULE 1 must land BEFORE the
