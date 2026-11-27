@@ -208,14 +208,14 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 246,
+  sites: 248,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 222,
+  rows: 224,
   byClass: {
     'argument-validation': 61,
     'composition-guard': 7,
     'dropped-because': 3,
-    'error-propagation': 43,
+    'error-propagation': 45,
     'internal-invariant': 2,
     'mirrored-refusal': 10,
     'native-only-tooling': 20,
@@ -1632,6 +1632,18 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     file: 'commands/mcmc.rs',
     lines: [2816],
     message: 'write {th_path}: {e}',
+    cls: 'error-propagation',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [2817],
+    message: '--dump-engine-config serialize: {e}',
+    cls: 'error-propagation',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [2819],
+    message: '--dump-engine-config write {dump_path}: {e}',
     cls: 'error-propagation',
   },
   {

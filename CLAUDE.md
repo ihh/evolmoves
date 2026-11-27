@@ -128,8 +128,9 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 1 increment shipped** (**W2-5**, track B-3, the one the plan flags as
-irrecoverable-if-forgotten).  The remaining tracks (§6): **W2** (the wasm tier's oracle; until it
+★ **PHASE B IS UNDER WAY — 2 increments shipped** (**W2-5**, track B-3, the one the plan flags as
+irrecoverable-if-forgotten; and **W2-1**, the head of track B-1, which also measured the wasm oracle's
+core end-to-end so **W2-2 is unblocked**).  The remaining tracks (§6): **W2** (the wasm tier's oracle; until it
 exists, deleting TS removes that tier's only oracle) and **W9** (repointing the web layer onto Rust/wasm),
 plus the **B-6b RE-BASELINE WINDOW** (W11-1 / O5, the fixed shared Audit summation order), which must land
 while the 1019-case `engine-logsub-parity` backstop still pins the fold order against an independent
@@ -203,7 +204,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **366 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **369 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -277,6 +278,55 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 2 — W2-1: `--dump-engine-config`, and a dump broken for every real run (2026-11-27)
+Plan §3 W2-1, the head of track **B-1** (the wasm tier's oracle).  Writes the RESOLVED engine question —
+the exact four arguments `engine_run_mcmc_native(history_json, q_row_major, pi, config_json)` takes — so a
+Node harness can feed the native binary's own question to the WASM engine and compare digests.  ⛔ Until
+this exists, deleting TS removes the wasm tier's only oracle.
+- **★ THE COMPILER WAS THE CENSUS, not a grep.**  `Serialize` was added to `NativeRunConfig`, then the
+  E0277s read and the loop repeated until clean: **13 types in round 1, 2 nested in round 2 = 15**.
+  ⚠ **PLAN CORRECTION: that is 15 TYPES, not the row's "21 `*Wire` sub-structs"**, and two of them are not
+  named `*Wire` at all (`MixFragSampleCfg`, `MixDomDomainWire`) — which is exactly why a name-shaped grep
+  would have under-counted.  ⚠ **Second correction: FOUR embedded JSON-string channels, not five** —
+  `adapt_json`, `tkfdp_json`, `trait_json`, `mode2_json`.  The row's fifth, `x5_json`, is `format!`-
+  assembled at a CALL SITE and is not a field of `NativeRunConfig`, so it never reaches the dump.
+- **⛔ The dump is written from the SAME `cfg`/`q`/`pi`/`history` the very next line passes to
+  `run_mcmc_native`** — and `cfg` is MOVED into that call, so the dump must precede it.  Dumping from a
+  re-derived config would be the Pattern-8 shape: an artifact asserting a fact about a run it did not
+  observe.  It is a DUMP, not a dry run: the chain still executes.
+- **★★ AND THE DUMP WAS BROKEN FOR EVERY REAL RUN, WHILE ITS OWN ROUND-TRIP TEST WAS GREEN.**
+  `serde_json` writes a non-finite `f64` as **`null`**, and `null` is not a valid `f64` on the way back —
+  so a config carrying `band_width: ∞` (the PRODUCTION default; this repo's standing rule is the FULL
+  envelope) dumped to something the WASM engine REFUSED: *"invalid type: null, expected f64"*.
+  ⛔ **The test missed it because `NativeRunConfig` uses *derive*-Default (`band_width: 0.0`) while every
+  real run carries `∞` — the fixture exercised the ONE value of that field that serialises cleanly.**
+  ★ The reusable tell: *a fixture built from `Default::default()` tests the default, not the production
+  value, and those differ here BY DESIGN* (`run.rs:507` says so in as many words: "derive-Default gives
+  the wrong type-zeros").
+- **THE FIX IS THE EXISTING WIRE CONTRACT, not a workaround.**  `skip_serializing_if` the `+∞` fields, so
+  the dump OMITS them exactly as every TS caller already does — `ts/experiments/engine-vs-ts-bench.ts:118`
+  states it outright: *"band_width / max_seq_length / max_branch_length are OMITTED so serde supplies
+  +Infinity (JSON can't encode it)"*.  `--dump-engine-config` was simply the one producer not following
+  it.  ⛔ **Only `+∞` is skipped, and that is a correctness condition:** absent and `+∞` mean the same
+  thing ONLY because the field's `#[serde(default)]` says so, whereas `-∞`/`NaN` have no absent-form and
+  still fail LOUDLY rather than being silently turned into `+∞`.
+- **✔ END-TO-END PROVEN, which is the point of the whole row:** the dump fed to
+  `engine_run_mcmc_native_trajectory_hash` reproduces the native's digest `361558d6e5968af3` **exactly** —
+  the comparison W2-2 is built on, now measured rather than assumed.  ⇒ **W2-2 is unblocked with its core
+  already demonstrated.**
+- **★ AND THE W10-5 REGISTER CAUGHT THIS INCREMENT'S OWN NEW REFUSALS, two increments after it was
+  built.**  The dump adds two `die()` sites (`--dump-engine-config serialize` / `write`), and tier-1 went
+  red at `refusal-register.test.ts` naming both BY THEIR MESSAGE: *"2 refusal(s) in the native binary
+  have NO disposition"*.  That is the register's load-bearing property working on the first unplanned
+  occasion — an undispositioned refusal is how a capability loss enters without anyone deciding to accept
+  one — and the fix was two `error-propagation` rows plus moving `STATED_COUNTS` 246→248 sites / 222→224
+  rows, i.e. a deliberate, visible edit rather than a silent widening.
+- **GATES:** cargo **369** (+3, all proven to bite — reverting the skip fails two of the three; the
+  field-count literal fails on a ±1) · tier-1 **370/370 suites, 3255/3255** · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · both clippy
+  seam-gates 0 · typecheck 0 · **byte-NEUTRAL measured**: six configs (base, `--gtr`, `--gamma 4`,
+  `--sample-indel`, `--summed-out-msa`, `--electric-monk`) sha-identical to the PRE-change binary · wasm
+  rebuilt (the lib changed).
 
 ### Rust-endgame PHASE B begins — W2-5: `ordered_edges` is a RULE, not a language artifact (2026-11-27)
 Plan `doc/plans/rust-endgame.md` §6 Phase B track **B-3** — taken first because it is the one item the

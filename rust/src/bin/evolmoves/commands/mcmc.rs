@@ -20,7 +20,7 @@ pub(crate) fn run(cmd: Cmd) {
         trait_kind,
         dyn_sample_dynfield, dyn_dynfield_classes, dyn_dynfield_fields, dyn_dynfield_rho_chain, dyn_dynfield_alphaz, dyn_dynfield_arch_conc, dyn_weight_dynfield_reassign, dyn_dynfield_reassign_subsample, dyn_weight_dynfield_siteclass, dyn_dynfield_siteclass_subsample, dyn_weight_dynfield_piclass, dyn_weight_dynfield_pifield, dyn_weight_dynfield_rho, dyn_weight_dynfield_rhochain, dyn_dynfield_field_rate_bins, dyn_dynfield_field_rate_alpha, dyn_dynfield_field_rate_pinv, dyn_weight_dynfield_field_rate, dyn_dynfield_site_rate_bins, dyn_dynfield_site_rate_alpha, dyn_dynfield_site_rate_pinv, dyn_weight_dynfield_site_rate, dyn_weight_dynfield_split_merge, dyn_dynfield_split_merge_row_temper, dyn_dynfield_split_merge_target, dyn_dynfield_split_merge_select_beta,
         trace, thinning, burn_in,
-        checkpoint, resume, snapshot_interval, trajectory_hash, move_stats, sample_histories, samples, auto_burn_in,
+        checkpoint, resume, snapshot_interval, trajectory_hash, dump_engine_config, move_stats, sample_histories, samples, auto_burn_in,
         weight_scale, weight_slide, weight_branch, weight_node, weight_align, weight_spr, weight_spra_pendant_mtm,
         reattach_attach, reattach_attach_beta,
         weight_nni, weight_nnia, weight_spra, weight_slice_branch, weight_slide_node, weight_slide_node_align, expansion_prob,
@@ -2814,6 +2814,27 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let sto = render(&cold, &[]);
         fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
         return;
+    }
+    // ★ W2-1 — dump the RESOLVED engine question (endgame Phase B, track B-1).
+    //
+    // ⛔ Written HERE, from the SAME `cfg`/`q`/`pi`/`parsed.history` values the very next line passes to
+    // `run_mcmc_native`, so the dump cannot describe a different question than the run performs.  Dumping
+    // from a re-derived config would be the Pattern-8 shape this repo keeps finding: an artifact that
+    // asserts a fact about a run it did not actually observe.
+    //
+    // ⚠ `cfg` is MOVED into `run_mcmc_native`, so the dump must precede it; serialising a clone instead
+    // would be one more place for the two to drift.
+    if let Some(dump_path) = &dump_engine_config {
+        let payload = serde_json::json!({
+            "history": &parsed.history,
+            "q_row_major": &q,
+            "pi": &pi,
+            "config": &cfg,
+        });
+        let text = serde_json::to_string_pretty(&payload)
+            .unwrap_or_else(|e| die(format!("--dump-engine-config serialize: {e}")));
+        fs::write(dump_path, text)
+            .unwrap_or_else(|e| die(format!("--dump-engine-config write {dump_path}: {e}")));
     }
     let resume_start_iter = cfg.resume_iter;
     let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);

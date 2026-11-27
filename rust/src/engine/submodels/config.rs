@@ -316,7 +316,7 @@ pub(crate) fn gtr_full_prior(exch: &[f64], freq: &[f64], a_rho: f64, b_rho: f64,
 }
 
 /// JSON wire form of the GTR block-Gibbs config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct GtrModelWire {
     pub exch: Vec<f64>,
     pub freq: Vec<f64>,
@@ -412,7 +412,7 @@ pub(crate) fn gy94_full_prior(omega: f64, kappa: f64, o_sh: f64, o_rt: f64, k_sh
 }
 
 /// JSON wire form of the GY94 config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Gy94ModelWire {
     pub omega: f64,
     pub kappa: f64,
@@ -504,7 +504,7 @@ pub(crate) fn raser_scalar_prior(nu: f64, alpha: f64, nu_sh: f64, nu_rt: f64, a_
 }
 
 /// JSON wire form of the RASER config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct RaserModelWire {
     pub base_q: Vec<f64>,
     pub base_pi: Vec<f64>,
@@ -599,7 +599,7 @@ pub(crate) fn mutsel_scalar_prior(fitness: &[f64], free_indices: &[usize], sd: f
 }
 
 /// JSON wire form of the MutSel config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct MutSelModelWire {
     pub fitness: Vec<f64>,
     pub free_indices: Vec<usize>,
@@ -669,7 +669,7 @@ impl SiteOmegaResident {
 }
 
 /// JSON wire form of the codon-site-ω config at the wasm boundary.  Empty string ⇒ `None`.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct SiteOmegaWire {
     pub grid_omegas: Vec<f64>,
     pub kappa: f64,
@@ -747,7 +747,7 @@ impl SiteNuResident {
 /// BASE (single-class) `base_q`/`base_pi` + `m`/`alpha`/`nu_grid`; `to_resident` builds the G compound
 /// generators ONCE via `build_raser_compound_q(base_q, base_pi, yang_gamma_rates(m,alpha), ν, [1/m;m])` —
 /// the EXACT pattern `RaserModel::compound` uses (uniform switch weights 1/m; α fixed, used only here).
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct SiteNuWire {
     pub base_q: Vec<f64>,
     pub base_pi: Vec<f64>,
@@ -796,7 +796,7 @@ pub fn parse_site_nu_json(s: &str) -> Option<SiteNuResident> {
 /// the resident MixFrag mixture is MUTABLE sampled state: two MH logit-slides (`mixfragExtSlide` op 114 /
 /// `mixfragWeightSlide` op 115) + the prior (r_f~U(0,1) support + w~Dir(α0)).  Absent ⇒ the FIXED override
 /// (`--mixfrag`, byte-identical to the pre-sampling engine).
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MixFragSampleCfg {
     pub ext_weight: f64,     // mixfragExtSlide selection weight (default 1)
     pub weight_weight: f64,  // mixfragWeightSlide selection weight (default 1; op absent if F<2)
@@ -808,7 +808,7 @@ pub struct MixFragSampleCfg {
 /// Wire form of the `mixfrag_json` wasm arg.  The FIXED-override `--mixfrag` sends `{exts,weights}` (no
 /// `sample` ⇒ `None` ⇒ byte-identical); `--sample-mixfrag` sends `{exts,weights,sample:{…}}`.  Extending
 /// the EXISTING arg's schema (vs a new positional arg) avoids the wasm call-site surgery.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct MixFragWire {
     pub exts: Vec<f64>,
     pub weights: Vec<f64>,
@@ -882,7 +882,7 @@ impl BranchOmegaResident {
 /// JSON wire form of the branch-ω config at the wasm boundary.  Empty string ⇒ `None`.  `fg_set` is a list
 /// of `[lo, hi]` canonical node pairs (the foreground BranchKeys, resolved TS-side against the canonical
 /// root — a fixed-topology run constant; topology-move re-keying is the named later increment).
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct BranchOmegaWire {
     pub grid_omegas: Vec<f64>,
     pub kappa: f64,
@@ -1042,7 +1042,7 @@ impl BranchSiteOmegaResident {
 
 /// JSON wire form of the branch-site-ω config.  Empty ⇒ `None`.  `fg_set` = `[lo,hi]` pairs (fixed-topology
 /// run constant, resolved TS-side against the canonical root).
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct BranchSiteOmegaWire {
     pub kappa: f64,
     pub codon_freqs: Vec<f64>,
@@ -1134,7 +1134,7 @@ impl MutSelSitesResident {
 
 /// JSON wire form of the MutSel-sites config at the wasm boundary.  Empty string ⇒ `None`.  `profiles` is a
 /// nested `K × 20` array (`profile k = profiles[k]`); the reference AA is held at 0 by the TS caller.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct MutSelSitesWire {
     pub profiles: Vec<Vec<f64>>,
     pub free_indices: Vec<usize>,
@@ -1219,7 +1219,7 @@ impl CatResident {
 
 /// JSON wire form of the CAT config at the wasm boundary.  Empty string ⇒ `None`.  `profiles` is a nested
 /// `K × A` array; `rho` empty ⇒ CAT-Poisson.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct CatWire {
     #[serde(default)]
     pub z_map: Vec<(String, usize)>,
@@ -1319,7 +1319,7 @@ impl PartitionResident {
 
 /// JSON wire form of the partition config at the wasm boundary.  Empty string ⇒ `None`.  `freqs`/`exch` are
 /// nested `K × ·` arrays (empty under linked-rate).
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct PartitionWire {
     pub labels: Vec<usize>,
     pub p: Vec<f64>,

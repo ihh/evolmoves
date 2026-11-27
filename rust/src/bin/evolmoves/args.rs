@@ -109,6 +109,22 @@ pub(crate) enum Cmd {
         /// Single-chain only; default-off ⇒ byte-neutral for every other run.
         #[arg(long = "trajectory-hash")]
         trajectory_hash: Option<String>,
+        /// W2-1 (endgame Phase B, the wasm tier's oracle): write the RESOLVED engine question — the
+        /// EXACT four arguments `engine_run_mcmc_native(history_json, q_row_major, pi, config_json)`
+        /// takes — to this file as JSON, then run as normal.  ★ It is a DUMP, not a dry run: the chain
+        /// still executes, so the dump and the run are provably the same question.
+        ///
+        /// Why it exists: after the TS kernel is deleted the wasm tier has no oracle.  This file is what
+        /// lets a Node harness feed the native binary's own resolved question to the WASM engine and
+        /// compare the trajectory digest against a frozen golden cell — i.e. native == wasm over the
+        /// whole engine, in one number, against a value the golden tier has already provenanced.
+        ///
+        /// ⚠ The `config` object carries FOUR nested JSON-in-a-string channels (`adapt_json`,
+        /// `tkfdp_json`, `trait_json`, `mode2_json`), so the dump is JSON inside JSON strings.  That is
+        /// faithful — they are what the engine actually receives — and the round-trip gate compares
+        /// them BYTE-WISE rather than structurally for exactly that reason.
+        #[arg(long = "dump-engine-config")]
+        dump_engine_config: Option<String>,
         /// Write the per-move acceptance counters to this TSV file: a `move`/`accepted`/`proposed`
         /// header, one row per move that was proposed (alphabetical), then a lumped `termOperator` row
         /// for the model-parameter operators and an `iterations` total.  Use it to check that a run

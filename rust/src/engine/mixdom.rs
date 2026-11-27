@@ -431,7 +431,7 @@ pub(crate) fn mixdom_forward_logz_ordered(
 
 /// JSON wire form of a MixDom model at the wasm boundary.  `""` ⇒ `None`.  Per-domain `exch` (upper-tri
 /// A(A−1)/2) + `freq` (A) rebuild the RAW `Q_d`; `ext` (F·F row-major) + `frag` (F) the fragment chain.
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct MixDomDomainWire {
     pub ins_rate: f64,
     pub del_rate: f64,
@@ -473,7 +473,7 @@ pub fn mixdom_forward_logz_from_data(d: &HistoryData, p: &MixDomParamsR) -> f64 
 /// Wire form of a MixDom TERM (slice 2b): the `MixDomParamsR` fields + the leaf NAMES (the base
 /// HistoryData wire lacks them, needed by `mixdom_column_order`'s leaf-label postorder) + the
 /// `resampleOrdering` selection weight.  `""` / empty-domains ⇒ `None` (⇒ no MixDom chain).
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct MixDomTermWire {
     pub kappa_main: f64,
     pub dom_dist: Vec<f64>,

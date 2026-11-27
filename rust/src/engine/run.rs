@@ -185,11 +185,31 @@ pub(crate) fn nrc_two() -> f64 { 2.0 }
 pub(crate) fn nrc_four() -> usize { 4 }
 pub(crate) fn nrc_ten_usize() -> usize { 10 }
 // S37 adapt-weights (--adapt-weights): TS run-analysis defaults — objective 'esjd', interval 200, gain 0.4.
+/// ★ **W2-1 — skip a `+∞` f64 when serialising, because JSON cannot encode infinity.**
+///
+/// `serde_json` writes a non-finite `f64` as `null`, and `null` is NOT a valid `f64` on the way back — so
+/// a config containing `band_width: ∞` (the PRODUCTION default: this repo's standing rule is to run the
+/// FULL envelope) serialised to something the engine then refuses to load.
+///
+/// ★ The fix matches the convention the TS callers already use, stated in
+/// `ts/experiments/engine-vs-ts-bench.ts:118`: *"band_width / max_seq_length / max_branch_length are
+/// OMITTED so serde supplies +Infinity (JSON can't encode it)"*.  Omitting is therefore not a workaround —
+/// it is the existing wire contract, and `--dump-engine-config` was the thing not following it.
+///
+/// ⛔ **Only `+∞` may be skipped, and that is a correctness condition, not tidiness.** Skipping is sound
+/// exactly because the field's `#[serde(default = …)]` supplies `+∞` when absent, so absent and `+∞` mean
+/// the same thing.  A `-∞` or `NaN` means something DIFFERENT, has no absent-form, and must NOT be
+/// silently turned into `+∞` — those still serialise to `null` and still fail loudly on the way back,
+/// which is the right outcome for a value the engine should never have held.
+pub(crate) fn skip_positive_infinity(v: &f64) -> bool {
+    v.is_infinite() && v.is_sign_positive()
+}
+
 pub(crate) fn nrc_adapt_objective() -> String { "esjd".to_string() }
 pub(crate) fn nrc_adapt_interval() -> usize { 200 }
 pub(crate) fn nrc_adapt_gain() -> f64 { 0.4 }
 
-#[derive(serde::Deserialize, Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct NativeRunConfig {
     pub lambda: f64,
@@ -223,17 +243,17 @@ pub struct NativeRunConfig {
     // bit-identical-gated — these just thread the CLI flag → the EngineState::new positional args / x5_json that
     // run_mcmc_native hardcoded).  serde defaults = the TS options-spec defaults ⇒ a JSON omitting them (incl.
     // the engine-logsub shims' `..Default::default()`) runs the pre-wiring full-envelope path byte-identically.
-    #[serde(default = "nrc_inf")] pub band_width: f64,
+    #[serde(skip_serializing_if = "skip_positive_infinity", default = "nrc_inf")] pub band_width: f64,
     #[serde(default)] pub local_envelope: bool,
     #[serde(default)] pub minimal_realign_envelope: bool,
     #[serde(default = "nrc_true")] pub realign_only_when_necessary: bool,
     #[serde(default = "nrc_scale_bound")] pub scale_bound: f64,
     #[serde(default = "nrc_two")] pub max_internal_seq_len_ratio: f64,
-    #[serde(default = "nrc_inf")] pub max_seq_length: f64,
-    #[serde(default = "nrc_inf")] pub max_branch_length: f64,
+    #[serde(skip_serializing_if = "skip_positive_infinity", default = "nrc_inf")] pub max_seq_length: f64,
+    #[serde(skip_serializing_if = "skip_positive_infinity", default = "nrc_inf")] pub max_branch_length: f64,
     #[serde(default = "nrc_four")] pub pendant_tries: usize,
     #[serde(default)] pub pendant_sigma: f64, // RAW --pendant-sigma default 0.0; coerced 0.0⇒1.0 at use (DEFAULT_PENDANT_SIGMA)
-    #[serde(default = "nrc_inf")] pub slide_reach: f64,
+    #[serde(skip_serializing_if = "skip_positive_infinity", default = "nrc_inf")] pub slide_reach: f64,
     #[serde(default = "nrc_one")] pub slide_decay: f64,
     #[serde(default = "nrc_one")] pub slice_width: f64,
     #[serde(default = "nrc_ten_usize")] pub slice_steps: usize,
@@ -242,7 +262,7 @@ pub struct NativeRunConfig {
     #[serde(default)] pub w_batch_reattach: f64,
     #[serde(default = "x5_bmtr_n")] pub bmtr_candidates: usize,
     #[serde(default = "x5_bmtr_ext")] pub bmtr_external: String,
-    #[serde(default = "x5_inf")] pub bmtr_reach: f64,
+    #[serde(skip_serializing_if = "skip_positive_infinity", default = "x5_inf")] pub bmtr_reach: f64,
     #[serde(default = "x5_true")] pub bmtr_realign: bool,
     #[serde(default = "x5_bmtr_beta")] pub bmtr_beta: f64,
     pub indel_prior_h: f64,
@@ -1344,4 +1364,141 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
     MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
+}
+
+/// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**
+///
+/// `NativeRunConfig` gained `Serialize` so the native binary can write out the RESOLVED engine question —
+/// the exact four arguments `engine_run_mcmc_native` takes. That dump is the foundation of the wasm tier's
+/// post-TS oracle (W2-2): a Node harness feeds these bytes to the WASM engine and compares the trajectory
+/// digest against a frozen golden cell.
+///
+/// ⛔ **So the dump must LOSE NOTHING.** A field that serialises but does not deserialise back would make
+/// the wasm leg run a DIFFERENT question than the native leg — and the comparison would still produce a
+/// number, so the harness would report a confident wrong answer rather than failing.
+///
+/// ⚠ **The round-trip is asserted over `serde_json::Value`, not via `PartialEq` on the struct**, because
+/// the config carries `f64` fields and a derived `PartialEq` would make the contract depend on float
+/// equality semantics (`NaN != NaN`) that have nothing to do with serialisation. The `Value` comparison is
+/// field-for-field and recurses into every nested wire.
+///
+/// ⚠ **And a `Value` round-trip alone has one blind spot, which the field COUNT closes:** a field dropped
+/// from serialisation ENTIRELY is absent from both sides and compares equal. The stated count is a
+/// hand-written literal for the same reason `STATED_COUNTS` is elsewhere in this repo — so a field that
+/// stops being written is a visible, deliberate edit rather than a silent narrowing of the dump.
+#[cfg(test)]
+mod dump_engine_config_contract {
+    use super::*;
+
+    /// ✔ MEASURED 2026-11-27 from a real `--dump-engine-config` run: the serialised config has this many
+    /// top-level fields. ⛔ If this changes, a field was added to or removed from the engine's question —
+    /// which is exactly when someone should re-read whether the wasm harness still asks the same thing.
+    const SERIALISED_FIELD_COUNT: usize = 107;
+
+    /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
+    /// contents are what the engine literally receives; a re-serialisation that changed key order inside
+    /// one of them would be invisible to a structural comparison and fatal to a digest comparison.
+    const EMBEDDED_JSON_CHANNELS: &[&str] = &["adapt_json", "tkfdp_json", "trait_json", "mode2_json"];
+
+    fn round_trip(cfg: &NativeRunConfig) -> NativeRunConfig {
+        let text = serde_json::to_string(cfg).expect("config must serialise");
+        serde_json::from_str(&text).expect("config must deserialise from its own output")
+    }
+
+    /// ⛔ **The PRODUCTION default, not `Default::default()`.**
+    ///
+    /// ★ This distinction is the whole reason the first version of this test was VACUOUS and shipped a
+    /// broken dump.  `NativeRunConfig` uses *derive*-Default, which gives `band_width: 0.0` — while the
+    /// value every real run carries is `f64::INFINITY` (the full envelope, which this repo's standing rule
+    /// requires for divergent alignments).  A fixture built from `Default::default()` therefore exercises
+    /// the ONE value of that field which serialises cleanly, and says nothing about the one that does not.
+    ///
+    /// ✔ MEASURED before the fix: `--dump-engine-config` wrote `"band_width": null` and the WASM engine
+    /// refused the result with `invalid type: null, expected f64` — i.e. the dump could not drive the very
+    /// engine it exists to drive, while this test was green.
+    fn production_defaults() -> NativeRunConfig {
+        NativeRunConfig {
+            band_width: f64::INFINITY,
+            max_seq_length: f64::INFINITY,
+            max_branch_length: f64::INFINITY,
+            slide_reach: f64::INFINITY,
+            bmtr_reach: f64::INFINITY,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_config_round_trips_field_for_field() {
+        let mut populated = production_defaults();
+        populated.lambda = 0.011;
+        populated.mu = 0.0101;
+        populated.seed = 7;
+        populated.n = 13;
+        populated.adapt_json = r#"{"objective":"esjd","interval":200}"#.to_string();
+        populated.trait_json = r#"{"states":["us","uk"]}"#.to_string();
+        populated.mode2_json = r#"{"ne":1.25}"#.to_string();
+        populated.tkfdp_json = Some(r#"{"cap":2}"#.to_string());
+
+        for (label, cfg) in [
+            ("derive-default", NativeRunConfig::default()),
+            ("production-default", production_defaults()),
+            ("populated", populated),
+        ] {
+            let before = serde_json::to_value(&cfg).expect("to_value");
+            let after = serde_json::to_value(round_trip(&cfg)).expect("to_value");
+            assert_eq!(before, after, "{label}: the config did not round-trip field-for-field");
+
+            let (b, a) = (before.as_object().unwrap(), after.as_object().unwrap());
+            for ch in EMBEDDED_JSON_CHANNELS {
+                assert_eq!(b.get(*ch), a.get(*ch), "{label}: embedded channel {ch} did not survive byte-wise");
+            }
+        }
+    }
+
+    /// ★★ **A `+∞` field must be OMITTED, never written as `null`** — the defect that shipped a dump the
+    /// WASM engine refused.
+    ///
+    /// ⚠ Asserted in BOTH directions. Writing `null` is the bug; but so is omitting a FINITE value, which
+    /// would silently substitute `+∞` on the way back — a wrong answer where `null` was at least a loud
+    /// failure.
+    #[test]
+    fn an_infinite_field_is_omitted_and_a_finite_one_is_written() {
+        let inf = serde_json::to_value(production_defaults()).expect("to_value");
+        let obj = inf.as_object().unwrap();
+        for f in ["band_width", "max_seq_length", "max_branch_length", "slide_reach", "bmtr_reach"] {
+            assert!(
+                !obj.contains_key(f),
+                "{f} is +∞ and must be OMITTED (serde's default supplies +∞ when absent). Writing it                  yields `null`, which is not a valid f64 — the dump then cannot drive the WASM engine it                  exists to drive, and the failure surfaces as `invalid type: null, expected f64`."
+            );
+        }
+        // And the round-trip really does restore +∞, not 0.0 — omission is only sound because the serde
+        // default says so, and this is what checks that it still does.
+        let back = round_trip(&production_defaults());
+        assert!(back.band_width.is_infinite() && back.band_width.is_sign_positive(), "band_width lost its +∞");
+        assert!(back.bmtr_reach.is_infinite(), "bmtr_reach lost its +∞");
+
+        // The other direction: a FINITE value must be written, or it would round-trip to +∞.
+        let finite = NativeRunConfig { band_width: 4.0, ..production_defaults() };
+        let v = serde_json::to_value(&finite).expect("to_value");
+        assert_eq!(v.get("band_width").and_then(|x| x.as_f64()), Some(4.0), "a finite band_width must be written");
+        assert_eq!(round_trip(&finite).band_width, 4.0, "a finite band_width must survive the round-trip");
+    }
+
+    #[test]
+    fn the_dump_writes_every_field_it_is_supposed_to() {
+        let v = serde_json::to_value(NativeRunConfig::default()).expect("to_value");
+        let n = v.as_object().expect("the config serialises as an object").len();
+        assert_eq!(
+            n, SERIALISED_FIELD_COUNT,
+            "the engine's serialised question changed size ({n} fields, expected {SERIALISED_FIELD_COUNT}). \
+             That is not automatically wrong — but the wasm oracle (W2-2) feeds exactly these bytes to the \
+             WASM engine, so a field that appeared or vanished changes what the two legs are comparing. \
+             Re-read the harness, then update this literal deliberately."
+        );
+        // Non-vacuity: the channels the doc calls out must actually be present, or the byte-wise
+        // assertion above is checking four `None`s against four `None`s.
+        for ch in EMBEDDED_JSON_CHANNELS {
+            assert!(v.get(*ch).is_some(), "the embedded channel {ch} is missing from the dump");
+        }
+    }
 }
