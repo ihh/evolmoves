@@ -1,0 +1,168 @@
+/**
+ * ★ **W5-6's census — the register must not be able to go stale silently.**
+ *
+ * `ts/stat-successor-register.ts` names a Rust successor for every one of the 114
+ * `_stat_`/`_ultrastat_` suites.  Its whole value is that *"all of them are ported"* (owner decision
+ * D-A) becomes a burn-down a reader can check, and **D12 is checked against it** — so a register that
+ * has drifted from the filesystem is worse than no register at all: it reads as coverage.
+ *
+ * ⛔ This asserts the drift in BOTH directions, which is the T-6 discipline the repo applies to every
+ * hand-maintained list:
+ *   * a **MISSING** row — a `_stat_` suite exists with no entry.  That is how a new statistical gate
+ *     gets written and silently never ported.
+ *   * a **STALE** row — an entry names a file that no longer exists.  That is how a register keeps
+ *     claiming credit for work whose subject was renamed or deleted.
+ *
+ * ★ And it asserts over SETS, not counts.  A count check passes when one suite is added and another
+ * deleted in the same change — and the whole point is to notice exactly that.
+ *
+ * ⚠ TIER-1 deliberately: it reads the filesystem and imports a data module, needs no binary and no
+ * fixture, so the drift guard runs on every commit rather than only in a heavy lane.
+ */
+import { describe, test, expect } from '@jest/globals';
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+  ASSERT_NOTHING_TODAY,
+  STAT_SUCCESSOR_REGISTER,
+  type StatSuccessorRow,
+} from '../stat-successor-register';
+
+const HERE = __dirname;
+
+/** Every `_stat_`/`_ultrastat_` suite on disk — the population D-A commits to porting. */
+function suitesOnDisk(): string[] {
+  return fs
+    .readdirSync(HERE)
+    .filter(f => /^_(ultra)?stat_.*\.test\.ts$/.test(f))
+    .sort();
+}
+
+describe('the W5-6 stat-successor register cannot drift from the filesystem', () => {
+  const disk = suitesOnDisk();
+  const registered = STAT_SUCCESSOR_REGISTER.map(r => r.suite).sort();
+
+  test('every suite on disk has a row, and every row names a suite on disk', () => {
+    // A non-vacuity floor first: if the glob ever matched nothing, every set comparison below would
+    // pass trivially.  114 is the measured population; it may grow, never silently empty.
+    expect(disk.length).toBeGreaterThanOrEqual(100);
+
+    const missing = disk.filter(s => !registered.includes(s));
+    const stale = registered.filter(s => !disk.includes(s));
+    if (missing.length) {
+      throw new Error(
+        `MISSING from ts/stat-successor-register.ts (${missing.length}):\n  ${missing.join('\n  ')}\n` +
+          `A statistical suite with no row is one nobody can notice was never ported. Add a row naming ` +
+          `its subject, its reference TIER (the field that decides whether it is portable at all), and ` +
+          `its Rust successor.`,
+      );
+    }
+    if (stale.length) {
+      throw new Error(
+        `STALE rows in ts/stat-successor-register.ts (${stale.length}) — these files do not exist:\n  ` +
+          `${stale.join('\n  ')}\nA row naming a deleted or renamed suite keeps claiming credit for ` +
+          `work whose subject is gone. Delete the row, or re-point it at the new filename.`,
+      );
+    }
+    // Set equality, stated once both directions are known to be empty.
+    expect(registered).toEqual(disk);
+  });
+
+  test('no duplicate rows, and every field is substantive', () => {
+    const seen = new Set<string>();
+    for (const r of STAT_SUCCESSOR_REGISTER) {
+      if (seen.has(r.suite)) throw new Error(`duplicate row for ${r.suite}`);
+      seen.add(r.suite);
+    }
+    // ⛔ A row whose text is a placeholder is a row that looks like a measurement and is not. The
+    //    thresholds are deliberately low — this catches `''`, `'TODO'`, `'?'`, not short-but-real text.
+    const thin = (s: string) => s.trim().length < 12 || /^(tbd|todo|\?+|n\/a|unknown)$/i.test(s.trim());
+    for (const r of STAT_SUCCESSOR_REGISTER) {
+      for (const [field, value] of [
+        ['subject', r.subject],
+        ['reference', r.reference],
+        ['successor', r.successor],
+      ] as Array<[string, string]>) {
+        if (thin(value)) {
+          throw new Error(
+            `${r.suite}: '${field}' is a placeholder (${JSON.stringify(value)}). The register's value is ` +
+              `that each row was MEASURED by reading the suite; a placeholder is the one thing that makes ` +
+              `it worse than absent.`,
+          );
+        }
+      }
+      // `blockers` is allowed to be the single word `nothing` — that is the most informative value it
+      // can hold (it means "portable today"), so it is exempt from the length floor.
+      expect(r.blockers.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  /**
+   * ★ The seven suites that assert NOTHING are named in the register's own docs, and that list must
+   * stay true — in BOTH directions.
+   *
+   * ⛔ It is the register's most consequential claim: for those seven, "port the suite" has no
+   * meaning, because there is no assertion to reproduce.  Porting them requires DECIDING a threshold
+   * the TypeScript never committed to.  If one of them acquires a real assertion the list must shrink;
+   * if a new suite is written as a diagnostic printer the list must grow, or the next reader believes
+   * the problem is bounded at seven when it is not.
+   */
+  test('the ASSERT_NOTHING_TODAY list matches the suites that really have no live assertion', () => {
+    const trivialOnly: string[] = [];
+    for (const suite of disk) {
+      const src = fs.readFileSync(path.join(HERE, suite), 'utf-8');
+      const total = (src.match(/\bexpect\s*\(/g) ?? []).length;
+      const trivial = (src.match(/expect\(true\)\s*\.toBe\(true\)/g) ?? []).length;
+      // No `expect` at all, or every `expect` is the tautology.
+      if (total === 0 || (total > 0 && total === trivial)) trivialOnly.push(suite);
+    }
+    trivialOnly.sort();
+    const declared = [...ASSERT_NOTHING_TODAY].sort();
+    const nowAsserting = declared.filter(s => !trivialOnly.includes(s));
+    const newlyTrivial = trivialOnly.filter(s => !declared.includes(s));
+    if (nowAsserting.length) {
+      throw new Error(
+        `ASSERT_NOTHING_TODAY is STALE — these suites now have a real assertion, so remove them:\n  ` +
+          `${nowAsserting.join('\n  ')}`,
+      );
+    }
+    if (newlyTrivial.length) {
+      throw new Error(
+        `These suites assert NOTHING (only expect(true).toBe(true), or no expect at all) and are not in ` +
+          `ASSERT_NOTHING_TODAY:\n  ${newlyTrivial.join('\n  ')}\n` +
+          `A statistical gate that cannot fail reads as coverage. Either give it a real assertion, or ` +
+          `add it to the list so the port knows it must INVENT one rather than translate one.`,
+      );
+    }
+    expect(trivialOnly).toEqual(declared);
+    // Non-vacuity: the detector must actually find the known seven, or a regex typo would make both
+    // set comparisons trivially pass with two empty lists.
+    expect(trivialOnly.length).toBeGreaterThanOrEqual(7);
+  });
+
+  /**
+   * The two headline facts the register's docs assert, re-derived from the rows so the prose cannot
+   * drift from the data it summarises.
+   *
+   * ⚠ Pinned as INEQUALITIES against the measured values, not as equalities: a row's `blockers` text is
+   * expected to be corrected as ports land (that is the burn-down working), and an exact pin would turn
+   * every legitimate correction into a red test.  What must not happen silently is the SHAPE changing —
+   * W5-2 ceasing to be the dominant blocker, or the "portable today" set emptying.
+   */
+  test('W5-2 is the dominant blocker and the portable-today set is non-empty', () => {
+    const mentions = (needle: string) =>
+      STAT_SUCCESSOR_REGISTER.filter((r: StatSuccessorRow) => r.blockers.includes(needle)).length;
+    const w52 = mentions('W5-2');
+    const w51 = mentions('W5-1');
+    const free = STAT_SUCCESSOR_REGISTER.filter(r => /^nothing\b/i.test(r.blockers.trim())).length;
+    // Measured 2026-11-25: W5-2 45, W5-1 9, portable-today 53 of 114.
+    expect(w52).toBeGreaterThan(w51);
+    expect(w52).toBeGreaterThanOrEqual(20);
+    expect(free).toBeGreaterThanOrEqual(20);
+    // Every row's referenceTier must be one of the four — a typo'd tier would silently fall out of
+    // every per-tier count a reader makes from this file.
+    for (const r of STAT_SUCCESSOR_REGISTER) {
+      expect(['mathematics', 'rust-already', 'ts-only', 'both']).toContain(r.referenceTier);
+    }
+  });
+});

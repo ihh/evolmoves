@@ -119,10 +119,11 @@ smoke test stays green with the engine broken — T-3), from a smoke script **in
 own fixture (`ts/__tests__/__data__/` moves there too, so a check pointing at the live tree would break
 on the move and be "fixed" into vacuity).  ONE job, no elaboration — the attic's end date is W10-8.
 
-★ **PHASE A IS UNDER WAY — TEN increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
-W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · **W6.A-5**), each with its own landmark below.
-★ **The W6.A Phase-A trio is COMPLETE.  What REMAINS in Phase A: `W10-5`'s first draft**, **`W5-6`**,
-**`W12-0`**, and the **`W6.A-2` byte-31 bisection** — the last belonging here not because it is a decision (it is DECIDED,
+★ **PHASE A IS UNDER WAY — ELEVEN increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
+W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · W6.A-5 · **W5-6**), each with its own landmark
+below.  ★ **The W6.A Phase-A trio is COMPLETE.  What REMAINS in Phase A: `W10-5`'s first draft**,
+**`W12-0`** (the 299-suite census — the same shape as W5-6, so reuse its census-test form), and the
+**`W6.A-2` byte-31 bisection** — the last belonging here not because it is a decision (it is DECIDED,
 D-L option (ii)) but because **that bisection IS its sizing step**: it is the plan's one UNSIZED funded
 increment and it must land before W3.A-2 freezes a PARITY cell.  ⚠ `W4-8` is **OUT** of Phase A (its
 three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
@@ -192,6 +193,42 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 11 — W5-6: the 114-suite successor REGISTER, and nine gates that assert nothing (2026-11-25)
+Plan `doc/plans/rust-endgame.md` §3 W5-6.  Owner decision **D-A** is that ALL 114
+`_stat_`/`_ultrastat_` suites are ported — no "drop it" option — so the register is a **BURN-DOWN, not
+a triage**, and it is what **D12 is checked against**.  `ts/stat-successor-register.ts` (114 rows) +
+`ts/__tests__/stat-successor-register.test.ts` (4 tier-1 census tests).
+- **★ The field that does the work is `referenceTier`, not `size`.**  A statistical suite is portable
+  only if its REFERENCE is, and that is exactly what differs between suites that otherwise look like
+  siblings: `mathematics` (closed form / exact enumeration / quadrature — Rust can compute it) **40**,
+  `rust-already` (a quantity the engine already produces) **27**, `both` **11**, and `ts-only` (⛔ the
+  reference ITSELF is TypeScript that must be ported first — an independent importance sampler, a
+  TS-side grid, the flux LUMPING, the forward simulator) **36**.
+- **★★ HEADLINE 1: `W5-2` — porting the flux-state LUMPING — is the single highest-leverage item in all
+  of W5, named in the blockers of 45 of the 114.**  Nothing else is close (`W5-1`, the forward simulator
+  for the SBC family, unblocks 9), and **53 suites are portable TODAY with no blocker at all** — which
+  is where a burn-down should start.  That is a scheduling fact the plan could not previously state.
+- **★★ HEADLINE 2: ⛔ NINE of the 114 "statistical gates" ASSERT NOTHING** — only
+  `expect(true).toBe(true)`, and `_stat_alignsubtree_bias_quick_chain` has no `expect` at all.  They
+  compute a real statistic and `console.log` it.  ⇒ **they cannot fail, so porting them faithfully would
+  port a NO-OP**, and "port" there means DECIDING a threshold the TypeScript never committed to — new
+  work, not translation.  Named in `ASSERT_NOTHING_TODAY` so the next reader does not discover them one
+  at a time.
+- **⚠ The count was SEVEN until the census test ran, and that is the most useful thing here.**  Ten
+  survey agents reading the suites flagged seven; the census test found two more
+  (`_stat_samplemidpoint_unbalanced`, `_ultrastat_db_3leaf_Kinf`) on its FIRST execution, by COUNTING
+  `expect(` per file rather than reading for the pattern.  ✔ Both verified by hand before being added.
+  T-6 paying for itself immediately — against this register's OWN provenance.
+- **The census fails in four ways, each proven to bite independently:** a MISSING row (a `_stat_` file
+  with no entry — how a new gate gets written and silently never ported), a STALE row (an entry naming a
+  deleted file — how a register keeps claiming credit), a PLACEHOLDER field (`TODO`/`?`/empty — the one
+  thing that makes a register worse than absent), and a drifted `ASSERT_NOTHING_TODAY`.  ⚠ Asserted over
+  SETS, not counts: a count check passes when one suite is added and another deleted in the same change,
+  which is precisely the event worth noticing.  ⚠ A pure-STALE case needs a row ADDED for a
+  non-existent file — a RENAME trips the missing check first, since it is both.
+- **GATES:** the 4 census tests green · typecheck 0 · tier-1 unaffected (`test-tier-partition` still
+  partitions the estate with the new suite in it).
 
 ### Rust-endgame Phase A, increment 10 — W6.A-5: `init`'s tolerant decode, and three defects found beside it (2026-11-25)
 Plan `doc/plans/rust-endgame.md` §3 W6.A-5, the last row of the W6.A Phase-A trio.  The native `init`
