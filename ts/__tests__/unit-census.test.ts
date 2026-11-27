@@ -21,7 +21,13 @@
  */
 import { describe, test, expect } from '@jest/globals';
 import * as fs from 'fs';
-import { D13_DROPS, STATED_COUNTS, UNIT_CENSUS, type UnitCensusRow } from '../unit-census';
+import {
+  D13_DROPS,
+  STATED_COUNTS,
+  TRUNCATED_PROSE_UNRECOVERABLE,
+  UNIT_CENSUS,
+  type UnitCensusRow,
+} from '../unit-census';
 import {
   auditCitedPaths,
   citedPathRegex,
@@ -122,8 +128,8 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
 
   test('every candidate suite has a row, and every row names a candidate on disk', () => {
     // Non-vacuity floor FIRST: if the predicate ever excluded everything, the set comparisons below
-    // would pass trivially with two empty lists.  334 is the measured population; it may move, never
-    // silently empty.
+    // would pass trivially with two empty lists.  The floor is well below the measured population (see
+    // STATED_COUNTS, which the test below pins exactly); it may move, never silently empty.
     expect(disk.length).toBeGreaterThanOrEqual(300);
 
     const missing = disk.filter(s => !registered.includes(s));
@@ -215,6 +221,53 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
   });
 
   /**
+   * ★★ **No NEW truncated prose, and no stale entry in the unrecoverable list.**
+   *
+   * An emit step once severed 662 of this file's 1008 prose fields mid-sentence at a character cap, and
+   * 765 fields across both registers were restored from the authoring agents' journals.  The 117 rows in
+   * `TRUNCATED_PROSE_UNRECOVERABLE` are the residual whose source did not survive.
+   *
+   * ⛔ This is asserted in BOTH directions, and both matter:
+   *   * a truncated field NOT in the list — the defect GROWING, which is what would happen the next time
+   *     anyone generates rows through a character budget.  That is the one that must never pass.
+   *   * a listed row whose prose is now complete — the debt OUTLIVING its repair, which is how a register
+   *     keeps apologising for work somebody already did.
+   *
+   * ⚠ Detected on a trailing U+2026 rather than on length: the cap left exactly that marker, and a field
+   * that legitimately ENDS in an ellipsis would be indistinguishable — which is itself a reason never to
+   * write one.
+   */
+  test('prose truncation cannot grow, and the unrecoverable list cannot go stale', () => {
+    const ELLIPSIS = '\u2026';
+    const truncated = UNIT_CENSUS.filter(r =>
+      ([r.subject, r.destination, r.blockers] as const).some(v => v.trimEnd().endsWith(ELLIPSIS)),
+    )
+      .map(r => r.suite)
+      .sort();
+    const declared = [...TRUNCATED_PROSE_UNRECOVERABLE].sort();
+    const fresh = truncated.filter(s => !declared.includes(s));
+    const repaired = declared.filter(s => !truncated.includes(s));
+    if (fresh.length) {
+      throw new Error(
+        `${fresh.length} row(s) carry NEWLY truncated prose:\n  ${fresh.join('\n  ')}\n` +
+          `A register's prose IS its payload — 'destination' is the routing instruction a porter follows. ` +
+          `Do not emit rows through a character budget; write the field in full. If this came from a ` +
+          `regeneration, the authoring agent's journal has the untruncated text (that is how 765 fields ` +
+          `were recovered once already).`,
+      );
+    }
+    if (repaired.length) {
+      throw new Error(
+        `TRUNCATED_PROSE_UNRECOVERABLE is STALE — these rows now read in full, so remove them:\n  ` +
+          `${repaired.join('\n  ')}\nThe list is a DEBT, and a debt that outlives its repair makes the ` +
+          `register apologise for work somebody already did.`,
+      );
+    }
+    expect(truncated).toEqual(declared);
+    expect(truncated.length).toBe(STATED_COUNTS.truncatedProseRows);
+  });
+
+  /**
    * ★★ **A path a row claims ALREADY EXISTS must exist — the provenance-lie guard.**
    *
    * A census row's value is that it was written by READING the code, and the reader cannot check that by
@@ -231,8 +284,8 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
   test('a path a row claims already exists does exist', () => {
     const audit = auditCitedPaths(UNIT_CENSUS, 'suite', ['subject', 'blockers'], fs.existsSync);
     if (audit.dangling.length) throw new Error(danglingCitationMessage(audit, 'destination'));
-    // Non-vacuity: a regex that stopped matching would leave `dangling` empty forever.  Measured 529 in
-    // `subject` alone when this landed, so the floor has a wide margin and is not a restatement.
+    // Non-vacuity: a regex that stopped matching would leave `dangling` empty forever.  The floor sits far
+    // below the measured citation count, so it is a floor and not a restatement of today's number.
     expect(audit.cited).toBeGreaterThanOrEqual(400);
   });
 
@@ -289,7 +342,8 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
    */
   test('the derived shape matches what the docs claim', () => {
     const kp = UNIT_CENSUS.filter((r: UnitCensusRow) => r.population === 'kernel-plugin-unit');
-    // Measured 2026-11-25: 220 of 334, against the plan's stated 299.
+    // ⚠ The EXACT counts live in STATED_COUNTS and are pinned by the test above; these are floors, so a
+    //   row corrected as a port lands does not turn the suite red.
     expect(kp.length).toBeGreaterThanOrEqual(180);
     expect(kp.length).toBeLessThan(UNIT_CENSUS.length);
     // The estate is dominated by invariants + reduction identities — the plan's reason a FREEZE cannot

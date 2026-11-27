@@ -168,7 +168,8 @@ describe('the W5-6 stat-successor register cannot drift from the filesystem', ()
       fs.existsSync,
     );
     if (audit.dangling.length) throw new Error(danglingCitationMessage(audit, 'successor'));
-    // Non-vacuity: measured 218 across the three fields when this landed.
+    // Non-vacuity: the floor sits far below the measured citation count across the three fields, so a
+    // regex that stopped matching cannot leave `dangling` trivially empty.
     expect(audit.cited).toBeGreaterThanOrEqual(150);
   });
 
