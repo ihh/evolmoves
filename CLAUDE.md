@@ -303,7 +303,19 @@ it**.  `ts/unit-census.ts` (335 rows) + `ts/__tests__/unit-census.test.ts` (4 ti
   `assertKinds` fails (the list is empty exactly when the row was never actually read).  Plus a
   non-vacuity floor on the population itself (`≥300`), because a predicate that excluded everything
   would make both set comparisons pass with two empty lists — this file's own worst failure mode.
-- **GATES:** `npx jest unit-census` **4/4** · tier-1 **369/369 suites, 3243/3243 tests** · typecheck 0.
+- **★★ AND THE FIRST EDIT TO THE FILE PROVED THE PROSE WAS UNGUARDED — so the counts are now CHECKED
+  LITERALS.**  Adding the self-row moved `tooling-or-io` **88 → 89** and the candidate total **334 →
+  335** — and both figures had ALREADY been written into three documents (this file, the plan, the module
+  header).  That is T-6 drift inside the register built to prevent it, and the numbers are the one part of
+  a census a reader takes on trust (Pattern 8).  ⇒ `STATED_COUNTS` is a hand-written literal block and a
+  fifth test re-derives **every** entry from the rows, EXACTLY (population table both directions, the D13
+  `rustCounterpart` split, portable-today, and `D13_DROPS.length`).  ⛔ Deliberately NOT computed from
+  `UNIT_CENSUS` at load: a derived constant always agrees with itself, so a row reclassified out of the
+  D13 population would move the number with no diff and no failure.  ✔ Proven to bite on exactly that
+  defect — reclassifying ONE `kernel-plugin-unit` row as `tooling-or-io` fails with the ±1; a population
+  that stops occurring fails; and an `n/a-not-kernel` row filed INSIDE D13 fails (a contradiction in
+  terms, since that value means "not this population").
+- **GATES:** `npx jest unit-census` **5/5** · tier-1 **369/369 suites, 3243/3243 tests** · typecheck 0.
   ⛔ No Rust source, no engine source, no `rust/` change at all: this increment is one data module plus
   one test, so the heavy tiers are unaffected BY CONSTRUCTION rather than by measurement.
 

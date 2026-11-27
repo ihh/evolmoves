@@ -21,7 +21,7 @@
  */
 import { describe, test, expect } from '@jest/globals';
 import * as fs from 'fs';
-import { D13_DROPS, UNIT_CENSUS, type UnitCensusRow } from '../unit-census';
+import { D13_DROPS, STATED_COUNTS, UNIT_CENSUS, type UnitCensusRow } from '../unit-census';
 
 const HERE = __dirname;
 
@@ -141,6 +141,48 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
     // Non-vacuity: the detector must find the known nine, or a regex typo would make both comparisons
     // pass with two empty lists.
     expect(dropped.length).toBe(9);
+  });
+
+  /**
+   * ★★ **Every headline count in the module docs, re-derived from the rows.**
+   *
+   * ⛔ The counts are hand-written literals in `STATED_COUNTS` precisely so that a change is visible in
+   * the diff; this is what holds them to the data.  Without it the docs are Pattern 8 — a claim a reader
+   * cannot check sitting in the one place they would trust — and the very first edit to this file proved
+   * the exposure is real, not theoretical: adding the census's own self-row moved `tooling-or-io`
+   * 88 → 89 and the candidate total 334 → 335, and both figures had already been written into three
+   * documents.
+   *
+   * ⚠ Asserted as EXACT equality, unlike the shape test below.  The two are different obligations: the
+   * shape test tolerates rows being corrected as ports land, whereas a stated count is a claim about the
+   * data AS IT IS — if it moves, the sentence quoting it is simply false, and the fix is to edit the
+   * literal, which is the record that the population moved.
+   */
+  test('the stated counts are the derived counts, exactly', () => {
+    expect(UNIT_CENSUS.length).toBe(STATED_COUNTS.rows);
+
+    const byPop = new Map<string, number>();
+    for (const r of UNIT_CENSUS) byPop.set(r.population, (byPop.get(r.population) ?? 0) + 1);
+    // Both directions: a population that STOPPED occurring must not silently vanish from the table.
+    expect([...byPop.keys()].sort()).toEqual(Object.keys(STATED_COUNTS.byPopulation).sort());
+    for (const [pop, n] of Object.entries(STATED_COUNTS.byPopulation)) {
+      expect({ pop, n: byPop.get(pop) ?? 0 }).toEqual({ pop, n });
+    }
+
+    const kp = UNIT_CENSUS.filter(r => r.population === 'kernel-plugin-unit');
+    const byRc = new Map<string, number>();
+    for (const r of kp) byRc.set(r.rustCounterpart, (byRc.get(r.rustCounterpart) ?? 0) + 1);
+    for (const [rc, n] of Object.entries(STATED_COUNTS.d13ByRustCounterpart)) {
+      expect({ rc, n: byRc.get(rc) ?? 0 }).toEqual({ rc, n });
+    }
+    // ⛔ `n/a-not-kernel` inside the D13 population would be a contradiction in terms: it is the value
+    //    that MEANS "not this population", so a row carrying both is mis-filed one way or the other.
+    expect(byRc.get('n/a-not-kernel') ?? 0).toBe(0);
+
+    expect(kp.filter(r => /^nothing\b/i.test(r.blockers.trim())).length).toBe(
+      STATED_COUNTS.d13PortableToday,
+    );
+    expect(D13_DROPS.length).toBe(STATED_COUNTS.d13Drops);
   });
 
   /**

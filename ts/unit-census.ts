@@ -7,14 +7,14 @@
  * calls W12 the largest single item in the programme.
  *
  * ## ⛔ THE HEADLINE: the D13 population is **220**, not the 299 the plan states
- * Derived by reading all **334** candidate suites (every `ts/__tests__/*.test.ts` that is not `_stat_`,
+ * Derived by reading all **335** candidate suites (every `ts/__tests__/*.test.ts` that is not `_stat_`,
  * `_ultrastat_`, `native-cli-*`, `engine-logsub-*`, `_diag_*`, `cli-*` or `cli.test.ts`) and classifying
  * each with a written reason.  The other **114** are not kernel/plugin spec-faithfulness assertions:
  *
  * | population | n | what it is |
  * |---|---|---|
  * | `kernel-plugin-unit` | **220** | ★ the D13 population: an assertion about the kernel's or a plugin's maths/semantics that the executable spec must carry |
- * | `tooling-or-io` | 88 | a parser, writer, registry, manifest builder, CLI helper, benchmark harness, ledger or agent tool.  Real code; NOT an assertion the executable spec carries |
+ * | `tooling-or-io` | **89** | a parser, writer, registry, manifest builder, CLI helper, benchmark harness, ledger or agent tool.  Real code; NOT an assertion the executable spec carries |
  * | `wasm-parity` | 15 | TS-library vs WASM — the **W2** population, which has its own oracle problem |
  * | `golden-or-fixture` | 7 | pins a committed golden/fixture rather than a property |
  * | `other` / `web-or-app` | 3 / 1 | stubs, forensic scripts for closed investigations, and the browser layer |
@@ -24,7 +24,7 @@
  * register counting 220 against an acceptance condition quoting 299 would read as 79 missing rows.  ⛔ And
  * it is NOT simply good news — see the next paragraph.
  *
- * ## ⚠ The 88 `tooling-or-io` suites are classified OUT of D13, NOT written off
+ * ## ⚠ The 89 `tooling-or-io` suites are classified OUT of D13, NOT written off
  * Many of their subjects DO have Rust counterparts already (the manifest builder, the Stockholm/Newick
  * readers, the options spec, the consensus and model-finder analytics), so their assertions still have to
  * be re-established somewhere — they are simply not the population D-B's sentence was about.  Each such row
@@ -33,9 +33,9 @@
  *
  * ## ★ What the routing buys, which is the row's actual purpose
  * `assertKinds` is an ARRAY because most suites make SEVERAL kinds and the routing depends on the MIX.
- * Measured over all 334: `invariant` 268, `wiring-or-registration` 156, `closed-form-pin` 155,
- * `refusal-or-validation` 130, `reduction-identity` 126, `differential` 54, `roundtrip` 40, `statistical`
- * 37, `golden-byte-pin` 28.  ⇒ the estate is dominated by **invariants and reduction identities**, which is
+ * Measured over all 335: `invariant` 268, `wiring-or-registration` 157, `closed-form-pin` 155,
+ * `refusal-or-validation` 131, `reduction-identity` 126, `other` 73, `differential` 54, `roundtrip` 40,
+ * `statistical` 37, `golden-byte-pin` 28.  ⇒ the estate is dominated by **invariants and reduction identities**, which is
  * exactly the plan's claim that a FREEZE cannot replace it: freezing what the engine currently says is the
  * opposite of checking it against the spec (T-2).  A suite that is 80% reduction identities plus one byte
  * pin routes differently from one that is only a byte pin, and that is why the field is a list.
@@ -44,6 +44,13 @@
  * `rustCounterpart` — `exists` 109, `partial` 70, `absent` 41 — is what separates *"re-express the
  * assertion"* from *"port the subject first"*.  **142 of the 220 are portable TODAY** (no blocker).  Sizes:
  * XS 30, S 88, M 67, L 34, XL 1.
+ *
+ * ⚠ **Every number in this header is a CHECKED LITERAL, not prose.**  They live in `STATED_COUNTS`
+ * below and `unit-census.test.ts` re-derives each one from the rows, so a reclassification that moves a
+ * count turns the census RED with the correct value in the message instead of leaving a stale figure in a
+ * comment.  ★ That guard exists because the first thing that happened to this file was exactly that drift:
+ * adding the census's own self-row moved `tooling-or-io` 88 → 89 and the candidate count 334 → 335, and
+ * the two figures had already been written into three documents (T-6, in the register built to prevent it).
  *
  * ## ⚠ NINE rows inside the 220 carry a DROPPED-BECAUSE, and that is permitted — but only just
  * D-B leaves no "drop it" option for this population, and D11 allows a `DROPPED-BECAUSE` only where the
@@ -110,6 +117,37 @@ export type UnitAssertKind =
  * ★ The NINE suites inside the D13 population that carry a `DROPPED-BECAUSE`, named so a tenth cannot
  * appear without being noticed.  SEVEN are the single standing dynfield exception; see the module docs.
  */
+/**
+ * ★ **The census's headline counts, as CHECKED LITERALS.**
+ *
+ * Hand-written so a change is VISIBLE IN THE DIFF, and re-derived from the rows by
+ * `unit-census.test.ts` so the module docs above cannot drift from the data they summarise.
+ *
+ * ⛔ **Do not compute these from `UNIT_CENSUS` at load time.**  A derived constant always agrees with
+ * itself, so a row silently reclassified out of the D13 population would move the number with no diff and
+ * no failure — and a count that cannot be wrong is a count that cannot be checked.  The literal is the
+ * assertion; the test is what holds it to the rows.  When a reclassification is deliberate, edit the
+ * literal: that edit IS the record that the population moved.
+ */
+export const STATED_COUNTS = {
+  /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
+  rows: 335,
+  byPopulation: {
+    'kernel-plugin-unit': 220,
+    'tooling-or-io': 89,
+    'wasm-parity': 15,
+    'golden-or-fixture': 7,
+    other: 3,
+    'web-or-app': 1,
+  },
+  /** Within the D13 population only — the field that separates re-express from port-the-subject. */
+  d13ByRustCounterpart: { exists: 109, partial: 70, absent: 41 },
+  /** Within the D13 population: rows whose `blockers` is `nothing` — where a burn-down can start. */
+  d13PortableToday: 142,
+  /** The declared drops; `D13_DROPS` is the list, this is its length, asserted against it. */
+  d13Drops: 9,
+} as const;
+
 export const D13_DROPS: readonly string[] = [
   'column-dynfield.test.ts',
   'dynfield-emission-parity.test.ts',
