@@ -256,21 +256,21 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 Plan `doc/plans/rust-endgame.md` §3 W12-0.  W12 is the **largest single item in the programme** and its
 acceptance condition is owner decision **D-B** — *"Again: all of them. I realize it's a mammoth task…"*
 — so, like W5-6, the deliverable is a **BURN-DOWN a reader can check**, and **D13 is checked against
-it**.  `ts/unit-census.ts` (335 rows) + `ts/__tests__/unit-census.test.ts` (4 tier-1 census tests).
+it**.  `ts/unit-census.ts` (335 rows) + `ts/__tests__/unit-census.test.ts` (5 tier-1 census tests).
 - **⛔⛔ THE HEADLINE IS A CORRECTION TO THIS WORKSTREAM'S OWN BASIS: the D13 population is 220, not
-  299.**  Derived by READING all **334** candidate suites and classifying each with a written reason.
-  The other 114 are `tooling-or-io` **88**, `wasm-parity` **15** (the W2 population),
+  299.**  Derived by READING all **335** candidate suites and classifying each with a written reason.
+  The other 115 are `tooling-or-io` **89**, `wasm-parity` **15** (the W2 population),
   `golden-or-fixture` **7**, `other` **3**, `web-or-app` **1**.  ⚠ Stated as a MEASUREMENT, not a
   negotiation: the 299 is not reproducible from any classification derivable here, and the discrepancy
   MATTERS because D13 is checked against this file — a register counting 220 against an acceptance
   condition quoting 299 reads as **79 missing rows**.
-- **⛔ AND IT IS NOT SIMPLY GOOD NEWS — the 88 `tooling-or-io` suites are classified OUT of D13, NOT
+- **⛔ AND IT IS NOT SIMPLY GOOD NEWS — the 89 `tooling-or-io` suites are classified OUT of D13, NOT
   written off.**  Many of their subjects already HAVE Rust counterparts (`io/`, `cli/`, `analysis/`), so
   their assertions still have to be re-established; they are just not the population D-B's sentence was
   about.  Reading *"220"* as *"114 suites we get to skip"* is the single misreading the register's docs
   exist to prevent, and it is called out in the module header as well as here.
 - **★ THE ROUTING PAYS OFF EXACTLY WHERE THE PLAN SAID IT WOULD, and the numbers are the argument.**
-  `assertKinds` is an ARRAY, and over all 334 the estate is dominated by **`invariant` 268** and
+  `assertKinds` is an ARRAY, and over all 335 the estate is dominated by **`invariant` 268** and
   **`reduction-identity` 126** against **`golden-byte-pin` 28** — i.e. the MEASURED confirmation of
   §3's claim that a FREEZE cannot replace W12.  Freezing what the engine currently says is the opposite
   of checking it against the spec (T-2), and four fifths of this estate is the second thing.
