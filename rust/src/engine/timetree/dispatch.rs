@@ -1027,7 +1027,14 @@ pub(crate) fn mode2_log_prior_onto(acc: f64, m2: &Mode2State, tree: &Tree) -> f6
 /// bit-neutral. The same argument covers `apply_score_accept`, whose chain also ends in `log_bl_prior`.
 /// ⚠ That invariant lives in a DIFFERENT file and is pinned by `log_bl_prior_never_returns_negative_zero`:
 /// reorder this fold so `trait_c` follows a term that CAN be `-0.0`, or change that accumulator's seed, and
-/// the neutrality silently breaks while this doc still reads as true. `log_prior_full` escapes into
+/// the neutrality silently breaks while this doc still reads as true.
+/// ⛔ **SCOPE — this argument covers the TWO sites where `trait_c` is the RIGHT addend** (here and
+/// `apply_score_accept`). It does NOT cover the four reattach-family weight priors in `topology/moves.rs`,
+/// where `trait_c` is the LEFT addend (`trait_prior(..) + owner_prior_const`) and the mirror hazard applies
+/// to `owner_prior_const` instead. ✔ Traced, and it does not bite there — propagation would additionally
+/// need `engine_prior` to be `-0.0`, and the downstream `reattach_weight` fold kills it — but `owner_prior_const`
+/// CAN be `-0.0` in principle (`block_gibbs::log_dirichlet_density` seeds `-log_b`, which is `-0.0` for a
+/// uniform Dirichlet), so the claim is scoped rather than stated as universal. `log_prior_full` escapes into
 /// `logPriors[]`, and Rust prints `-0.0` as `-0`, so a sign-of-zero flip is an observable byte difference.
 #[inline]
 pub(crate) fn full_prior_from_param(pp_no_bl: f64, bl_rate: Option<f64>, trait_c: f64, h: &History, mode2: Option<&Mode2State>) -> f64 {

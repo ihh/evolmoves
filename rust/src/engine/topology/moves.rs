@@ -72,6 +72,19 @@ pub(crate) fn prune_graft_move(
     // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
     // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
     // `trait_prior` is the same kind of term and was simply left out.
+    //
+    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
+    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
+    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
+    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
+    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
+    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
+    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
+    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
+    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
+    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
+    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
+    // mover × bl-prior).
     let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
     let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
@@ -1081,6 +1094,19 @@ pub(crate) fn nni_move_impl(
     // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
     // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
     // `trait_prior` is the same kind of term and was simply left out.
+    //
+    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
+    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
+    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
+    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
+    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
+    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
+    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
+    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
+    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
+    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
+    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
+    // mover × bl-prior).
     let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
     let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
@@ -1185,6 +1211,19 @@ pub(crate) fn prune_graft_align_move(
     // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
     // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
     // `trait_prior` is the same kind of term and was simply left out.
+    //
+    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
+    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
+    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
+    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
+    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
+    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
+    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
+    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
+    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
+    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
+    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
+    // mover × bl-prior).
     let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
     let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
@@ -1267,6 +1306,19 @@ pub(crate) fn slide_node_move(
     // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
     // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
     // `trait_prior` is the same kind of term and was simply left out.
+    //
+    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
+    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
+    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
+    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
+    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
+    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
+    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
+    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
+    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
+    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
+    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
+    // mover × bl-prior).
     let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
     let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;

@@ -388,8 +388,37 @@ and omitted entirely from 88 accept arms and from `apply_score_accept`.
   below"* locator that was three; and the headline tier figure, which I had bumped to **1025/1025 while the
   backstop had not run** — reverted to *"1019 MEASURED + 6 PENDING"*, because `X/Y` in this file means
   passed/total MEASURED, not arithmetic.
+- **★★ AND THE COMPLETENESS CRITIC FOUND THE CLASS THE FIX ITSELF CREATES — re-measuring AFTER the
+  remediation, which is the one thing the lenses structurally could not do.**  §A5f is a **ONE-family**
+  gate, so it reproduces exactly the blindness §A5 had and W6.A-9 exists to fix: with no owner and no
+  bl-prior the weight prior is `0.0 + (T + 0.0)` — one non-zero term, **no grouping to get wrong** — and
+  the header SOLD that as an advantage (*"needs NO second prior family"*).  True for the omission half;
+  blind to the POSITION half.  ⚠ The four sites fold `E(bl folded IN) + (T + O)` where the canonical
+  accept-path order is `E(no bl) + O + bl + T`: ✔ MEASURED **8.5%** of randomised f64 trials differ, worst
+  **4.55e-13**.  ⛔ NOT a regression — the ordering is PRE-EXISTING and `reattach_mtm_move` already carried
+  a DEFERRED-BY-NAME note for it; the four K=1 sites are now shape-IDENTICAL to their two K>1 siblings.
+  ⇒ the note is PROPAGATED to all four (re-ordering would re-baseline all six at once — its own decision,
+  not a side effect of adding a term), and the gate that would see it is opened as plan row **W6.A-9b /
+  §A5g**.
+- **⛔ The critic also caught a DECLARED EXEMPTION resting on FALSE arithmetic — which I had introduced.**
+  §A5f's structural-zero note said *"a DEGREE-2 ROOT, so `enumerateNNIMoves` yields 2(n−3) = 0
+  interchanges"*.  **`2(n−3)` is 2 at n=4, not 0**, and it matches NONE of the three fixtures.  ✔ The
+  measured counts are **0 / 4 / 8**; the real rule is the both-endpoints-degree-≥3 filter, and
+  `gappedDna` is `((A,B)P,(C,D)Q)R` whose degree-2 root disqualifies both of its internal edges.  The
+  CONCLUSION survives, the DERIVATION did not — and a declared exemption resting on a wrong reason is
+  worse than no exemption.  Replaced by the mechanism + the measured counts (no formula: the count is a
+  property of each fixture's SHAPE, not of n), and the predicate is now an explicit per-case SET rather
+  than `name.includes('DNA')`, which would have granted the exemption to any future DNA fixture.
+- **⚠ Two further scope corrections from the critic:** the `-0.0` argument covers only the TWO sites where
+  `trait_c` is the RIGHT addend — at the four weight priors it is the LEFT one, and `owner_prior_const`
+  CAN be `-0.0` in principle (`log_dirichlet_density` seeds `-log_b`, `-0.0` for a uniform Dirichlet);
+  traced, it does not bite, and the doc is now SCOPED instead of universal.  And §A5f reaches **two of the
+  four** functions it fixed (SPRA and slideNode are not run) — now DECLARED in its header rather than left
+  for a reader to infer from the title.
 - **GATES:** cargo · `golden verify` exit 0 unmoved · §A5e + §A5f at 0.00e+0 · all three clippy
-  seam-gates 0 · typecheck 0 · **wasm REBUILT (both targets)** — the engine moved and TS reaches it over
+  seam-gates 0 · typecheck 0 · **tier-1 + the full `native-cli` tier** (⚠ named by the critic: no golden
+  cell and no cargo test enters any of the four weight-prior functions, since all six K=1 move weights
+  default to 0.0, so `native-cli` is their ENTIRE gate surface) · **wasm REBUILT (both targets)** — the engine moved and TS reaches it over
   wasm, so the §A5e/§A5f evidence is only obtainable with a current build ([[wasm-rebuild-target-nodejs]],
   a three-incident class here) · the FULL `engine-logsub-parity` backstop (the certifying measurement for
   a shared-form change).

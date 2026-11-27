@@ -21534,6 +21534,11 @@ describe('P2 §A5f — Rust engine trait-CTMC × K=1 topology movers (the reatta
     { name: 'pruneGraft', code: 8, wPruneGraft: 6, wNni: 0, ts: { pruneGraft: 6 } },
     { name: 'nni', code: 10, wPruneGraft: 0, wNni: 6, ts: { nni: 6 } },
   ];
+  // ⛔ **DECLARED COVERAGE GAP: the fix touched FOUR functions, this gate reaches TWO.**  `prune_graft_align_move`
+  //    (SPRA) and `slide_node_move` (slideNode / slideNodeAlign) carry the identical edit and are NOT run here.
+  //    ⚠ Mitigating but not sufficient: the four expressions are TEXTUALLY IDENTICAL at the four sites, so this
+  //    is a coverage gap rather than a suspected copy-paste divergence — said out loud instead of letting the
+  //    describe's header (which names all four) imply otherwise.
   for (const cse of CASES) {
     for (const mv of MOVERS) {
       test(`${cse.name} × ${mv.name}: the K=1 weight prior carries trait_prior — 0.00e+0`, async () => {
@@ -21620,13 +21625,22 @@ describe('P2 §A5f — Rust engine trait-CTMC × K=1 topology movers (the reatta
         //    self-rejects is green against ANY weight-prior defect: the weight prior is never compared
         //    because no candidate is ever taken.
         expect(nMoveProposed).toBeGreaterThan(1);
-        // ★ `nni` on the 4-taxon DNA fixture is a DECLARED STRUCTURAL ZERO, not a tuning failure: that
-        //    fixture has a DEGREE-2 ROOT, so `enumerateNNIMoves` yields 2(n−3) = 0 interchanges and every
-        //    proposal takes the empty-set reject path (CLAUDE.md records this for the original NNI gate).
-        //    ⇒ its `maxHRΔ = 0.00e+0` carries NO information about the weight prior, and saying so is the
-        //    honest form.  It still asserts something real — that the empty-set reject path stays in rng
-        //    LOCKSTEP across the tiers — so the cell is kept rather than skipped.
-        const structuralZero = mv.name === 'nni' && cse.name.includes('DNA');
+        // ★ `nni` on the 4-taxon DNA fixture is a DECLARED STRUCTURAL ZERO, not a tuning failure.
+        // ⛔ **The MECHANISM, not a formula** — an earlier version of this comment said "2(n−3) = 0
+        //    interchanges", which is arithmetically FALSE (2(n−3) is 2 at n=4) and matched none of the
+        //    three fixtures.  `enumerateNNIMoves` keeps only internal edges with BOTH endpoints of degree
+        //    ≥ 3.  `gappedDna` is `((A,B)P,(C,D)Q)R` — R is DEGREE-2, so both of its edges (R–P, R–Q) are
+        //    disqualified and nothing else is internal.  ✔ MEASURED interchange counts across the three
+        //    fixtures: **0 / 4 / 8** (`gappedProt` qualifies on U–P and V–Q, 2 each).  A formula is the
+        //    wrong form here: the count is a property of each fixture's SHAPE, not of n.
+        //    ⇒ this cell's `maxHRΔ = 0.00e+0` carries NO information about the weight prior.  It is kept
+        //    rather than skipped because it still asserts something real — that the empty-set reject path
+        //    stays in rng LOCKSTEP across the tiers.
+        // ⚠ The flag is per-CASE and explicit, not `cse.name.includes('DNA')`: a name-substring predicate
+        //    would silently grant the exemption to any future DNA fixture, including one that DOES have
+        //    qualifying edges — i.e. it would hide a real vacuity instead of declaring one.
+        const STRUCTURAL_ZERO_NNI = new Set(['gapped DNA (non-uniform pi)']);
+        const structuralZero = mv.name === 'nni' && STRUCTURAL_ZERO_NNI.has(cse.name);
         if (structuralZero) expect(nMoveAcc).toBe(0);
         else expect(nMoveAcc).toBeGreaterThan(0);
       });
