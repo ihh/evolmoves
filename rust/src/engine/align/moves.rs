@@ -565,7 +565,7 @@ pub(crate) fn summed_out_realign_fold(
     }
     // Reconcile anc (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
     let (new_anc, anc_hr) = reconcile_ancestral(history, &so.anc, &h_prime, child, q, pi, table);
-    let ell_new = summed_out_ell(&h_prime, &new_anc, so.model, q, pi, lambda, mu, r_frag);
+    let ell_new = summed_out_ell(&h_prime, so, &new_anc, q, pi, lambda, mu, r_frag);
     let ell_old = *cur_ll;
     let los_new = ell_new - base_new;
     let los_old = ell_old - base_old;

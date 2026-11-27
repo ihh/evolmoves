@@ -250,8 +250,18 @@ const ready = fs.existsSync(NATIVE);
   // ⚠ `--sample-cmixture` needs the C-MIXTURE model: with a plain `-m lg.json` the model-load refusal
   // ("--sample-cmixture requires a profile-mixture model") fires FIRST, so the case would pin the wrong
   // guard — the exact message-vs-exit-code circularity these pins exist to avoid.
+  // ⛔ **`--gtr` is NO LONGER HERE — W6.A-2 LIFTED that refusal (2026-11-27).**  Owner decision D-L
+  // (option (ii)) was to FIX THE SCORING rather than flip the `summed-out` `ownsSubstitution`
+  // declaration, because flipping it would make BOTH tiers refuse — a capability loss D-C forbids.  Two
+  // native-side defects were fixed (the §A7 ancestral term-op's pool position, and `summed_out_ell`
+  // evaluating the P_seq half at the LIVE rather than the BASE equilibrium); the composition is now
+  // byte-identical native == TS and its gate lives in `native-cli-summed-out.test.ts`
+  // ("W6.A-2: --summed-out-msa --gtr is byte-identical native == TS, and NON-VACUOUS").
+  //
+  // ★ This test BREAKING is what told us the lift had landed — the designed signal, not an accident:
+  // a refusal pin should fail the day its refusal is deliberately retired, and the fix is to move the
+  // row from the refusal list to a parity gate, never to loosen the assertion.
   const COMPOSITIONS: Array<[string, string[], string?]> = [
-    ['--gtr', ['--gtr']],
     ['--gamma', ['--gamma', '4']],
     ['--invariable', ['--invariable']],
     ['--sample-indel', ['--sample-indel']],
@@ -270,6 +280,22 @@ const ready = fs.existsSync(NATIVE);
       expect(r.stderr).toContain('Deferred-by-name');
     });
   }
+
+  test('W6.A-2: --summed-out-msa × --gtr is NO LONGER refused — it RUNS and agrees with TS', () => {
+    // The mirror of the rows above: this composition must NOT be in the refusal list. Pinned positively
+    // so a future edit that re-adds it (or a regression that re-introduces the divergence and tempts
+    // someone to re-refuse) fails HERE rather than quietly shrinking the native's capability surface.
+    const nOut = path.join(dir, 'w6a2-n.sto');
+    const tOut = path.join(dir, 'w6a2-t.sto');
+    const base = (o: string) => ['--input', inp, '-m', LG, '--seed', '42', '--iterations', '20',
+      '--summed-out-msa', '--gtr', '-o', o];
+    const n = runNative(base(nOut));
+    const t = runTS(base(tOut));
+    expect(n.stderr ?? '').not.toContain('refused by name');
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+  });
 
   test('CONTROL: --summed-out-msa ALONE is still byte-identical native == TS (the refusal is scoped)', () => {
     const nOut = path.join(dir, 'ctl-n.sto');

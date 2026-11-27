@@ -1447,7 +1447,7 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     cls: 'port',
     w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
     size: 'XL',
-    why: '`--summed-out-msa × <flag>`, the generic claimant refusal — part of the `owner-fixed-alignment-narrowings` XL family. ⛔ The XL bucket NAMES that family but the sized table has NO ROW for it, which is why this register exists.',
+    why: '`--summed-out-msa × <flag>`, the generic claimant refusal — part of the `owner-fixed-alignment-narrowings` XL family. ⛔ The XL bucket NAMES that family but the sized table has NO ROW for it, which is why this register exists.  ★ **W6.A-2 (shipped 2026-11-27) removed `--gtr` from this list and is the TEMPLATE for the rest**: the two defects it fixed were the §A7 term-op POOL POSITION and `summed_out_ell` evaluating the P_seq half at the LIVE rather than the BASE equilibrium, plus the GTR arms differencing `engine_likelihood` against a `summed_out_ell` `cur_ll`. ⚠ The `--weight-slice-branch` sibling (`move_classes.rs:160-175`) is the SAME wrong-factor shape — `slice_branch_move` scores the folded peel while the target is `summed_out_ell` — so it is a scoring fix of the same kind, not a new investigation.',
   },
   {
     file: 'commands/mcmc.rs',

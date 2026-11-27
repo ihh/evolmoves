@@ -2081,7 +2081,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     //
     //   composition                        native      TS        verdict
     //   --summed-out-msa --sample-cmixture  refused     —         (already refused, B3 step 5)
-    //   --summed-out-msa --gtr              exit 0      exit 0    ★ SILENT DIVERGE (byte 31, line 2)
+    //   --summed-out-msa --gtr              exit 0      exit 0    ✔ W6.A-2 FIXED — byte-identical, refusal LIFTED
     //   --summed-out-msa --invariable       exit 0      exit 0    ★ SILENT DIVERGE (byte 31, line 2)
     //   --summed-out-msa --gamma 4          PANIC 101   exit 0    state.rs:594 assert, no CLI mirror
     //   --summed-out-msa --sample-indel     PANIC 101   exit 0    state.rs:595 assert, no CLI mirror
@@ -2125,8 +2125,18 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // first at trace iteration 10); `--gamma`/`--sample-indel` are still PANIC-101-at-construction.
     //
     // ★ WHICH TIER IS WRONG, per composition (the faithfulness question the refusals turn on):
-    //   --gtr                   NEITHER tier is provably right; they disagree and the refusal is the
-    //                           remedy (the ancestral density reads the FOLDED `params.sub`).
+    //   --gtr                   ✔ W6.A-2 RESOLVED (D-L option (ii), owner 2026-11-22: fix the SCORING,
+    //                           do NOT flip the declaration).  TWO defects, both native-side, both now
+    //                           fixed; the composition is byte-identical and the refusal is LIFTED.
+    //                           (1) the §A7 ancestral term-op was pooled LAST while the reference
+    //                           registers it FIRST (`ts/run-analysis.ts:632` before the GTR push at
+    //                           `:650`) — the pool order IS the selectMove order; (2) `summed_out_ell`
+    //                           evaluated the P_seq half at the LIVE q/pi, where the reference freezes it
+    //                           at the BASE equilibrium at construction.  ⛔ The old reading — "NEITHER
+    //                           tier is provably right … the ancestral density reads the FOLDED
+    //                           params.sub" — was wrong twice over: the reference was right throughout,
+    //                           and reading `params.sub` is exactly what makes a folded generator COMPOSE
+    //                           (CLAUDE.md's Batch-G analysis, which the owner upheld).
     //   --gamma / --invariable  TS is the SUPERSET: its per-branch pairwise factorisation under a mixture
     //                           is a documented APPROXIMATION (exact only for single-class reversible
     //                           TKF92 — see CLAUDE.md F2.9), and the engine has no mixture ancestral
@@ -2150,7 +2160,6 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ("--partition", partition_on, "both claim the substitution factor"),
             ("--sample-tkfdp", sample_tkfdp, "both claim the substitution factor"),
             ("--mixdom", mixdom || sample_mixdom, "both claim the substitution AND indel factors"),
-            ("--gtr", gtr, "the summed-out ancestral density reads the FOLDED generator params.sub, and the composition is a MEASURED SILENT native-vs-TS divergence (both tiers exit 0, outputs differ at byte 31)"),
             ("--gamma", has_gamma, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine asserts this, previously as exit 101)"),
             // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8 — a refusal reason asserting a stale fact).  This
             // read "MEASURED SILENT native-vs-TS divergence (p_inv seeds at 0, so the engine's

@@ -58,6 +58,86 @@ const ROWS = ['A ACGTACGTAC', 'B ACGTACGTTC', 'C AGGTACGTAC', 'D ACGTACCTAC'];
     expect(read(so)).toBe(read(tso));
   });
 
+  /**
+   * ★★ **W6.A-2 — `--summed-out-msa --gtr`, the composition that was a MEASURED SILENT DIVERGENCE.**
+   *
+   * Owner decision **D-L** (2026-11-22, *"Yes, (ii) is correct."*): do NOT flip the `summed-out`
+   * `ownsSubstitution` declaration — that would make BOTH tiers refuse and is a capability loss **D-C**
+   * forbids — **fix the SCORING** so the composition agrees and stays available.
+   *
+   * ⛔ TWO independent native-side defects had to be fixed, and this gate pins BOTH, because either one
+   * alone leaves the composition wrong:
+   *   1. **the §A7 ancestral term-op was pooled LAST.**  The reference registers it FIRST
+   *      (`ts/run-analysis.ts:632` pushes `summedOutAncestralTerm` before the GTR push at `:650`), and the
+   *      pool order IS the `selectMove` order, so the same RNG draw chose a DIFFERENT op.
+   *   2. **`summed_out_ell` evaluated the P_seq half at the LIVE q/pi.**  The reference freezes it at the
+   *      BASE equilibrium at construction (`fixedPairHMMAncestralTarget(params, params.sub.getEqmProbs())`
+   *      → `makeFixedPairHMM(pi)` ONCE), while `logServiceA` keeps the LIVE params — so only the AUX half
+   *      may track a sampled frequency.  Scoring the GTR arms' `new_ll` with `engine_likelihood` while
+   *      `cur_ll` was `summed_out_ell` was the same bug's other face (the #86/#90D wrong-factor class).
+   *
+   * ⚠ **The non-vacuity assertion is load-bearing, not decoration.**  Before the fix the native REJECTED
+   * every GTR move under summed-out, so the chain sat at ONE logL value — and a frozen chain compared
+   * against a frozen chain would be the easiest possible way to make this test green while wrong.  The
+   * distinct-value floor is what separates "agrees" from "neither tier moved".
+   */
+  test('W6.A-2: --summed-out-msa --gtr is byte-identical native == TS, and NON-VACUOUS', () => {
+    for (const [tag, extra] of [
+      ['freq', ['--summed-out-msa', '--gtr']],
+      ['exch', ['--summed-out-msa', '--gtr', '--weight-gtr-exch', '1']],
+    ] as Array<[string, string[]]>) {
+      const nOut = path.join(dir, `w6a2-n-${tag}.sto`);
+      const tOut = path.join(dir, `w6a2-t-${tag}.sto`);
+      const nTrace = path.join(dir, `w6a2-n-${tag}.tsv`);
+      const tTrace = path.join(dir, `w6a2-t-${tag}.tsv`);
+      const args = (o: string, tr: string) => base(o, [...extra, '--trace', tr, '--thinning', '1']);
+      const n = runNative(args(nOut, nTrace));
+      const t = runTS(args(tOut, tTrace));
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+
+      // ⛔ The TRACE, not just `-o`.  T-13: this divergence was first seen as a `-o` difference, but a
+      //    mis-scored chain can reach the same final history while every per-iteration score differs —
+      //    and `out.sto` is the layer this repo has repeatedly measured as the BLIND one.
+      const nT = read(nTrace);
+      const tT = read(tTrace);
+      const logL = (txt: string) =>
+        txt.trim().split('\n').slice(1).map(l => l.split('\t')[1]);
+      const nL = logL(nT);
+      const distinct = new Set(nL).size;
+      // eslint-disable-next-line no-console
+      console.log(`[W6.A-2 ${tag}] trace equal: ${nT === tT}; distinct logL: ${distinct}/${nL.length}`);
+      // NON-VACUITY FIRST: a frozen chain (the pre-fix native state) must not be able to pass.
+      expect(distinct).toBeGreaterThan(5);
+      expect(nT).toBe(tT);
+      expect(read(nOut)).toBe(read(tOut));
+    }
+  });
+
+  /**
+   * ★ The P_seq half must be FROZEN at the base equilibrium while the auxiliary half tracks the live
+   * params — the distinction the fix turns on, asserted DIRECTLY rather than only through the cross-tier
+   * comparison above.
+   *
+   * ⚠ If a future change froze BOTH halves, the GTR move would become a no-op on the target and the chain
+   * would stop responding to sampled frequencies; if it froze NEITHER, we are back to the original bug.
+   * This test separates those two failure modes from each other: a `--gtr` summed-out run must differ from
+   * the same run with the substitution sampler OFF (the aux half does respond), and `--summed-out-msa`
+   * ALONE must stay byte-identical to the reference (nothing moved that should not have).
+   */
+  test('W6.A-2: the GTR sampler moves the summed-out chain, and summed-out ALONE is unchanged', () => {
+    const withGtr = path.join(dir, 'w6a2-withgtr.sto');
+    const noGtr = path.join(dir, 'w6a2-nogtr.sto');
+    const tsNoGtr = path.join(dir, 'w6a2-ts-nogtr.sto');
+    expect(runNative(base(withGtr, ['--summed-out-msa', '--gtr'])).status).toBe(0);
+    expect(runNative(base(noGtr, ['--summed-out-msa'])).status).toBe(0);
+    expect(runTS(base(tsNoGtr, ['--summed-out-msa'])).status).toBe(0);
+    // The sampler is not inert: the live auxiliary half responds to the sampled frequencies.
+    expect(read(withGtr)).not.toBe(read(noGtr));
+    // And the composition's fix did not disturb the owner on its own.
+    expect(read(noGtr)).toBe(read(tsNoGtr));
+  });
+
   test('owns-both-factors exclusivity: --summed-out-msa + an indel owner is refused (exit 1)', () => {
     for (const owner of [['--mixfrag'], ['--sample-mixfrag'], ['--mixdom'], ['--sample-mixdom'], ['--electric-monk']]) {
       const r = runNative(base(path.join(dir, `x-${owner[0].replace(/\W+/g, '')}.sto`), ['--summed-out-msa', ...owner]));

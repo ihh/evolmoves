@@ -577,7 +577,7 @@ pub(crate) fn apply_score_accept_summed_out(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = summed_out_ell(h, &so.anc, so.model, q, pi, lambda, mu, r);
+    let new_ll = summed_out_ell(h, so, &so.anc, q, pi, lambda, mu, r);
     let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
     let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();

@@ -488,7 +488,7 @@ impl EngineState {
         let tkfdp = x5.tkfdp.take().and_then(build_tkfdp_resident); // §A1 Inc 2: cap-2 TkfDp resident from x5_json
         // CO-3 summed-out-MSA resident from the x5 channel (model selector only; anc seeded below).  `None` ⇒
         // byte-identical.  Carried via x5 (not a positional arg) to avoid breaking every engine_move_chain call.
-        let mut summed_out = x5.summed_out_model.map(|m| SummedOutResident { model: m, anc: FxHashMap::default() });
+        let mut summed_out = x5.summed_out_model.map(|m| SummedOutResident { model: m, anc: FxHashMap::default(), seq_q: Vec::new(), seq_pi: Vec::new() });
         // §X5b scope: sliceBranch's peel (make_peeled_log_sub) is SINGLE-CLASS + FOLDED-generator v1.  It
         // peels the RESIDENT `q` + scores the resident `indel_factor` in `g̃`; that is bit-identical to TS's
         // `makePeeledLogSub(params.sub)` + `computeLogIndel` ONLY when the model is FOLDED (base / GTR / +Γ
@@ -702,6 +702,15 @@ impl EngineState {
         // refuses `--summed-out-msa × {--replica, --checkpoint/--resume}` by name via the
         // `OWNER_CAPS` carry bits (`replica_uncarried_owner` / `resume_uncarried_owner`).
         if let Some(so) = &mut summed_out {
+            // ★ W6.A-2: FREEZE the P_seq half's substitution parameters here, at construction, because that
+            // is where the reference freezes them — `ts/run-analysis.ts:578` passes
+            // `params.sub.getEqmProbs()` into the term's constructor and
+            // `ts/summed-out-examples.ts:140` builds the pair HMM from it ONCE.  `q_res`/`pi_res` are the
+            // BASE generator (summed-out refuses every substitution OWNER, so there is no owner-derived
+            // generator these could be confused with), and they are captured BEFORE the move loop can move
+            // them — `--gtr` is the only thing that can, and it moves the resident `q`/`pi`, not these.
+            so.seq_q = q_res.clone();
+            so.seq_pi = pi_res.clone();
             so.anc = sample_ancestral_sequences(&history, &q_res, &pi_res, &obs_table, &mut rng);
         }
         // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
@@ -715,7 +724,7 @@ impl EngineState {
         let trait_ref = trait_model.as_ref();
         let cur_ll = if let Some(so) = &summed_out {
             // CO-3: the both-factors summed-out target `ell(h, anc0)` (overlay anc0 → seqLogLik + logServiceA).
-            summed_out_ell(&history, &so.anc, so.model, &q_res, &pi_res, lambda, mu, r)
+            summed_out_ell(&history, so, &so.anc, &q_res, &pi_res, lambda, mu, r)
         } else if let Some(md) = &mixdom_term {
             mixdom_forward_logz_ordered(&history, &md.params, &md.psi, &md.leaf_names, &obs_table)
         } else {
@@ -2400,6 +2409,26 @@ impl EngineState {
         // harmless.  Pooling by WEIGHT>0 (a weight-0 op is never selected, rng ∈ [0,1) ⇒ measure-zero
         // fall-through) is bit-identical to TS's presence-pooling for the selection SEQUENCE.
         let mut term_axes: Vec<(u8, f64)> = Vec::new();
+        // §A7 ancestral-sequence Gibbs term: resampleAncestral(108).  ★ Pooled FIRST — BEFORE gtr — because
+        // that is where the REFERENCE registers it: `ts/run-analysis.ts:632` pushes `summedOutAncestralTerm`
+        // into `priorTerms` and the GTR term is pushed at `:650`, AFTER it.  The pool order IS the
+        // `selectMove` order, so a reversed pool maps the same RNG draw to a DIFFERENT op.
+        //
+        // ⛔ **W6.A-2, and the THIRD instance of the term-op PUSH-ORDER class.**  This block used to sit
+        // LAST (after the trait ops), carrying the claim *"the standalone term registers after the
+        // substitution/indel/tree-prior terms in the CLI priorTerms order; the gate runs it as the SOLE term
+        // family ⇒ its pool position is exact"*.  Both halves were wrong in the way that matters: there is
+        // no standalone ancestral term reachable from the CLI (`commands/mcmc.rs` sets
+        // `w_resample_ancestral` to 1.0 iff `--summed-out-msa`, else 0.0), and *"the gate runs it as the
+        // SOLE term family"* is precisely why the position was never TESTED — a one-element pool is
+        // order-free, so the claim was unfalsifiable by its own gate.  ✔ MEASURED: with it last,
+        // `--summed-out-msa --gtr` diverged native-vs-TS from trace iteration 1 (both tiers exit 0, a
+        // ~9.5-nat gap, accept counts 16/40 vs 20/40); moving this one block makes it byte-identical.
+        // ★ Moving it is byte-neutral for the §A7 gate for the same reason the old comment gave: that gate
+        // pools ONE op, and a single-element pool has no order.
+        if w_resample_ancestral > 0.0 {
+            term_axes.push((108, w_resample_ancestral));
+        }
         if has_gtr {
             // exchBlockGibbs(14) BEFORE freqBlockGibbs(15) — the gtr term's operator[0]/[1] order.
             term_axes.push((14, w_exch));
@@ -2645,13 +2674,6 @@ impl EngineState {
             if tm.indicators.is_some() && tm.w_bssvs > 0.0 {
                 term_axes.push((107, tm.w_bssvs));
             }
-        }
-        // §A7 ancestral-sequence Gibbs term (`ancestralSequencesTerm`): resampleAncestral(108).  Pooled LAST
-        // (the standalone term registers after the substitution/indel/tree-prior terms in the CLI priorTerms
-        // order; the gate runs it as the SOLE term family ⇒ its pool position is exact).  The sampled
-        // residues are a Gibbs by-product (logProb=0, NOT in the target) ⇒ the op always-accepts, logHR=0.
-        if w_resample_ancestral > 0.0 {
-            term_axes.push((108, w_resample_ancestral));
         }
         // `total` = TS `totalWeight` EXACTLY: the builtin left-fold (alignSubtree → … → reattachMtm →
         // timeValidSlideMtm/Slide; the engine's unported builtins — alignBranchFull/alignNodeFull/PGA/
@@ -3036,7 +3058,17 @@ impl EngineState {
                 // cancels, the exch Gamma part is the delta) — the same value the old separate prior_delta
                 // gave, now grouped exactly like the runner's sumPrior differencing (+I/+Γ sub-prior, if the
                 // GTR chain co-samples a mixture, cancels too — but is summed into both to match TS rounding).
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
+                // ⛔ **W6.A-2 — the TARGET must be the RESIDENT owner's, not the folded base.**  Under
+                // `--summed-out-msa` the chain's `cur_ll` IS `summed_out_ell` (set at construction and by
+                // the ancestral arm), so scoring `new_ll` with `engine_likelihood` here would make
+                // `new_ll - cur_ll` a difference of TWO DIFFERENT TARGETS — the #86/#90D WRONG-FACTOR class,
+                // and the exact shape the `--summed-out-msa x --sample-indel` refusal describes by name.
+                // ✔ MEASURED: it froze the chain (every GTR move rejected) where the reference moves.
+                let new_ll = if let Some(so) = summed_out.as_ref() {
+                    summed_out_ell(history, so, &so.anc, &q_prime, pi, *lambda, *mu, *r)
+                } else {
+                    engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
+                };
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -3074,7 +3106,17 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
                 // Gamma+Dirichlet prior rides in engine_prior (exch unchanged ⇒ its Gamma part cancels, the
                 // freq Dirichlet part is the delta) — grouped exactly like the runner's sumPrior differencing.
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
+                // ⛔ **W6.A-2 — the TARGET must be the RESIDENT owner's, not the folded base.**  Under
+                // `--summed-out-msa` the chain's `cur_ll` IS `summed_out_ell` (set at construction and by
+                // the ancestral arm), so scoring `new_ll` with `engine_likelihood` here would make
+                // `new_ll - cur_ll` a difference of TWO DIFFERENT TARGETS — the #86/#90D WRONG-FACTOR class,
+                // and the exact shape the `--summed-out-msa x --sample-indel` refusal describes by name.
+                // ✔ MEASURED: it froze the chain (every GTR move rejected) where the reference moves.
+                let new_ll = if let Some(so) = summed_out.as_ref() {
+                    summed_out_ell(history, so, &so.anc, &q_prime, &pi_new, *lambda, *mu, *r)
+                } else {
+                    engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
+                };
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
@@ -5243,7 +5285,7 @@ impl EngineState {
                     let log_q_old = log_ancestral_sequences_prob(history, &so.anc, q, pi, obs_table);
                     let new_anc = sample_ancestral_sequences(history, q, pi, obs_table, rng);
                     let log_q_new = log_ancestral_sequences_prob(history, &new_anc, q, pi, obs_table);
-                    let new_ll = summed_out_ell(history, &new_anc, so.model, q, pi, *lambda, *mu, *r);
+                    let new_ll = summed_out_ell(history, so, &new_anc, q, pi, *lambda, *mu, *r);
                     let log_accept = (log_q_old - log_q_new) + (temper(bp, new_ll) - temper(bp, *cur_ll));
                     let accepted = rng.random().dln() < log_accept; // history unchanged ⇒ no length-cap flip
                     if accepted {
@@ -5637,6 +5679,77 @@ mod factor_source_guards {
 
     /// The resident indel factor is assembled from the `IndelFactor::Rates { lambda: *lambda, .. }`
     /// literal in exactly ONE place (the `run_move` local); every consumer reads that local.
+    /// ★★ **W6.A-2 — every TERM-OP arm that can run under an owner with its OWN target must dispatch on
+    /// that owner, not score the folded base.**
+    ///
+    /// ⛔ This is the INDEL-factor guard's class, ONE LEVEL UP, and it is here because the existing guard
+    /// did not catch it: that one pins which INDEL factor a call reads, and said nothing about which
+    /// TARGET the arm differences against.  Under `--summed-out-msa` the chain's `cur_ll` IS
+    /// `summed_out_ell`, so a `new_ll` taken from `engine_likelihood` makes `new_ll - cur_ll` a difference
+    /// of two DIFFERENT functions — the #86/#90D wrong-factor class.  ✔ MEASURED: it froze the chain (every
+    /// GTR move rejected) where the reference moves, which is how it stayed invisible — a frozen chain
+    /// still exits 0 and still writes a plausible history.
+    ///
+    /// ★ Scoped to the GTR arms BY NAME rather than "every arm", because that is the honest scope today:
+    /// the other substitution term-ops (+Γ/+I, the codon owners) are REFUSED under summed-out, so they
+    /// have no reachable configuration in which the dispatch matters.  ⚠ The day one of those refusals
+    /// lifts (they are W6.B PORT rows), its arm needs the same dispatch — and the refusal-lift is exactly
+    /// when someone will be editing that arm.
+    ///
+    /// A SOURCE-TEXT test on purpose, for the same reason its sibling is: it is the only form that catches
+    /// a NEW arm written the old way, which is how this one drifted in.
+    #[test]
+    fn the_gtr_arms_score_against_the_resident_owner_target() {
+        const STATE: &str = include_str!("state.rs");
+        let marker = "mod factor_source_guards {";
+        let src = &STATE[..STATE.find(marker).expect("guard module marks the scanned region")];
+        // Both GTR block-Gibbs arms build a proposed generator named `q_prime`; each must consult the
+        // summed-out resident before falling back to the folded base.
+        let dispatches = src.matches("if let Some(so) = summed_out.as_ref() {").count();
+        assert!(
+            dispatches >= 2,
+            "expected both GTR block-Gibbs arms (exch + freq) to dispatch on the summed-out resident for \
+             their target, found {dispatches} dispatch site(s). An arm that scores `new_ll` with \
+             `engine_likelihood` while `cur_ll` is `summed_out_ell` differences TWO DIFFERENT TARGETS."
+        );
+        // And the dispatch must actually reach the owner's target, not merely branch.
+        let owner_target = src.matches("summed_out_ell(history, so, &so.anc,").count();
+        assert!(
+            owner_target >= 2,
+            "the summed-out dispatch must call `summed_out_ell` with the resident, found {owner_target} \
+             call(s); branching without changing the scored function is a no-op that reads as a fix."
+        );
+    }
+
+    /// ★ The §A7 ancestral term-op is pooled FIRST — the reference's registration order.
+    ///
+    /// ⛔ The pool order IS the `selectMove` order, so this is not stylistic: with the op pooled LAST,
+    /// `--summed-out-msa --gtr` mapped the same RNG draw to a different op and diverged from the reference
+    /// from trace iteration 1.  `ts/run-analysis.ts:632` pushes `summedOutAncestralTerm` into `priorTerms`
+    /// BEFORE the GTR term at `:650`.
+    ///
+    /// ⚠ Pinned POSITIONALLY (the 108 push must precede the 14/15 pushes in the source) rather than by
+    /// running a chain, because the behavioural gate for this lives cross-tier in
+    /// `native-cli-summed-out.test.ts` — and a one-element pool is order-free, so no pure-Rust chain test
+    /// can see the ordering at all. That blind spot is precisely what let the old position survive with a
+    /// comment claiming "the gate runs it as the SOLE term family ⇒ its pool position is exact".
+    #[test]
+    fn the_ancestral_term_op_is_pooled_before_the_gtr_ops() {
+        const STATE: &str = include_str!("state.rs");
+        let marker = "mod factor_source_guards {";
+        let src = &STATE[..STATE.find(marker).expect("guard module marks the scanned region")];
+        let anc = src.find("term_axes.push((108, w_resample_ancestral));")
+            .expect("the §A7 ancestral term-op push must exist");
+        let exch = src.find("term_axes.push((14, w_exch));").expect("the GTR exch push must exist");
+        let freq = src.find("term_axes.push((15, w_freq));").expect("the GTR freq push must exist");
+        assert!(
+            anc < exch && anc < freq,
+            "the §A7 ancestral term-op (108) must be pushed BEFORE the GTR ops (14, 15): the reference \
+             registers `summedOutAncestralTerm` before the GTR term (ts/run-analysis.ts:632 vs :650), and \
+             the pool order is the selectMove order."
+        );
+    }
+
     #[test]
     fn the_indel_factor_literal_survives_only_at_its_construction_site() {
         let n: usize = scanned_sources()

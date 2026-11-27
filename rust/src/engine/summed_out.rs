@@ -216,10 +216,37 @@ pub(crate) fn summed_out_fixed_seq_logl(h: &History, hmm: &SummedOutFixedPairHmm
 /// `ell` core over a FULL-residue history — the verbatim Inc-1 seq/aux fns (H2: delegate, never reimplement,
 /// or the Inc-1 nodeMarginalCorrection float-association ULP returns).
 pub(crate) fn summed_out_ell_history(full: &History, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
+    // The value-gate / direct-API entry: base == live, so one pair serves both halves.
+    summed_out_ell_history_split(full, model, q, pi, q, pi, lambda, mu, r)
+}
+
+/// `ell` with the two halves' substitution parameters supplied SEPARATELY.
+///
+/// ⛔ **The split is the W6.A-2 fix and it is not cosmetic.**  The reference evaluates
+/// `opts.seqLogLik(full) + logServiceA(full, p, …)` (`ts/ancestral-target.ts:147`) where `seqLogLik` closes
+/// over a pair HMM built ONCE from the BASE equilibrium and `p` is the LIVE params.  Passing one pair for
+/// both halves — which is what this function used to do — makes a GTR frequency move move the P_seq half,
+/// which the reference's never does.
+///
+/// ⚠ `lambda`/`mu`/`r` are deliberately NOT split: they reach only the auxiliary half and the
+/// `tkf92-identity` P_seq, and `--summed-out-msa × --sample-indel` is refused by name, so they cannot move
+/// under this owner.  Splitting them would be unreachable code asserting a distinction nothing can observe.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn summed_out_ell_history_split(
+    full: &History,
+    model: u8,
+    seq_q: &[f64],
+    seq_pi: &[f64],
+    q: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+) -> f64 {
     let seq_ll = if model == 0 {
-        summed_out_fixed_seq_logl(full, &SummedOutFixedPairHmm::new(pi))
+        summed_out_fixed_seq_logl(full, &SummedOutFixedPairHmm::new(seq_pi))
     } else {
-        summed_out_tkf92_seq_logl(full, q, pi, lambda, mu, r)
+        summed_out_tkf92_seq_logl(full, seq_q, seq_pi, lambda, mu, r)
     };
     seq_ll + summed_out_aux_total(full, q, pi, lambda, mu, r)
 }
@@ -290,8 +317,25 @@ pub(crate) fn log_ancestral_sequences_prob(h: &History, anc: &FxHashMap<Node, Ve
 
 /// `ell(h, anc)` — the chain's both-factors TARGET (overlay anc, then the `ell` core).  cur_ll carries this.
 #[allow(dead_code)]
-pub(crate) fn summed_out_ell(h: &History, anc: &FxHashMap<Node, Vec<u32>>, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
-    summed_out_ell_history(&with_summed_out_seqs(h, anc), model, q, pi, lambda, mu, r)
+/// The chain target `ell(h, anc)`.
+///
+/// ★ Takes the RESIDENT rather than loose `(anc, model)`, so the FROZEN P_seq parameters travel with it and
+/// a call site cannot pass the live ones by accident — the same "make the wrong call unrepresentable" shape
+/// as `ProposalSpace`/`TargetSpace` in `engine/target.rs`.  `anc` is passed separately because one caller
+/// (the ancestral resample arm) scores a PROPOSED overlay that is not yet the resident's.
+pub(crate) fn summed_out_ell(
+    h: &History,
+    so: &SummedOutResident,
+    anc: &FxHashMap<Node, Vec<u32>>,
+    q: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+) -> f64 {
+    summed_out_ell_history_split(
+        &with_summed_out_seqs(h, anc), so.model, &so.seq_q, &so.seq_pi, q, pi, lambda, mu, r,
+    )
 }
 
 /// CO-3 summed-out-MSA resident (`ts/ancestral-target.ts withAncestralSeqs`): owns the ancestral-sequence
@@ -303,6 +347,27 @@ pub(crate) fn summed_out_ell(h: &History, anc: &FxHashMap<Node, Vec<u32>>, model
 pub struct SummedOutResident {
     pub model: u8,
     pub anc: FxHashMap<Node, Vec<u32>>,
+    /// ★ **The FROZEN substitution parameters the P_seq half is evaluated at — NOT the live resident
+    /// ones.**  Captured once at construction from the base model, because that is what the reference
+    /// does: `ts/run-analysis.ts:578` builds the term as
+    /// `fixedPairHMMAncestralTarget(params, params.sub.getEqmProbs(), …)` and
+    /// `ts/summed-out-examples.ts:140` then does `const hmm = makeFixedPairHMM(pi, …)` ONCE, so
+    /// `seqLogLik` closes over a pair HMM built from the BASE equilibrium.  The `tkf92-identity` model
+    /// freezes the same way (`tkf92IdentitySeqLogLik` builds one `AlignmentAuxiliaryForwardCache(params)`
+    /// "at the fixed `params.sub`").
+    ///
+    /// ⛔ **W6.A-2 — this is the byte-31 divergence.**  `summed_out_ell` used the LIVE `q`/`pi` for BOTH
+    /// halves, so a GTR frequency move moved the native's P_seq and not the reference's.  ✔ MEASURED: with
+    /// no substitution sampler the two agree (q/pi never move — which is why `--summed-out-msa` ALONE was
+    /// always byte-identical), and under `--gtr` they diverge from the first accepted freq move.
+    ///
+    /// ★ Only the P_seq half freezes.  `logServiceA` takes the LIVE params in the reference too
+    /// (`ts/ancestral-target.ts:147` — `opts.seqLogLik(full) + logServiceA(full, p, …)` with
+    /// `p = liveParams ?? params`), so `summed_out_aux_total` must keep reading the resident `q`/`pi`.
+    /// Freezing both halves would make the GTR move a no-op on the target, which is NOT what the
+    /// reference does.
+    pub seq_q: Vec<f64>,
+    pub seq_pi: Vec<f64>,
 }
 
 /// Value-gate entry (CO-3 Inc-2a): `logAncestralSequencesProb`.  Takes the BASE (leaves-only) history + the

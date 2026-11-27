@@ -119,25 +119,31 @@ smoke test stays green with the engine broken — T-3), from a smoke script **in
 own fixture (`ts/__tests__/__data__/` moves there too, so a check pointing at the live tree would break
 on the move and be "fixed" into vacuity).  ONE job, no elaboration — the attic's end date is W10-8.
 
-★ **PHASE A IS UNDER WAY — THIRTEEN increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
-W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · W6.A-5 · W5-6 · W12-0 · **W10-5**), each with
-its own landmark below.  ★ **The W6.A Phase-A trio is COMPLETE and ALL THREE REGISTERS are built** —
-W5-6's 114-row stat register (D12), W12-0's 336-row unit census (D13), and W10-5's 222-row refusal
-register (D11) — which share one census-test form: a population DERIVED from the filesystem or the Rust
-source, compared to the rows as SETS in both directions, plus hand-written `STATED_COUNTS` the test
-re-derives exactly.  ★ **ONE item REMAINS in Phase A: the `W6.A-2` byte-31 bisection** — belonging here
-not because it is a decision (it is DECIDED, D-L option (ii)) but because **that bisection IS its sizing
-step**: it is the plan's one UNSIZED funded increment and it must land before W3.A-2 freezes a PARITY
-cell.  (W10-5's TASK-LIST half — closing #164, re-pointing #170/#174 — is still open but needs the
-tracker, not the source.)  ⚠ W12-0's census says the D13 population is **220, not the plan's 299** — read
-its landmark before quoting either number, and ⛔ do NOT read the gap as 115 suites of saved work.  ⚠ `W4-8` is **OUT** of Phase A (its
+★★ **PHASE A IS COMPLETE — FOURTEEN increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
+W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · W6.A-5 · W5-6 · W12-0 · W10-5 · **W6.A-2**),
+each with its own landmark below.  ★ **ALL THREE REGISTERS are built** — W5-6's 114-row stat register
+(D12), W12-0's 336-row unit census (D13), and W10-5's 222-row refusal register (D11) — sharing one
+census-test form: a population DERIVED from the filesystem or the Rust source, compared to the rows as
+SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives exactly.  And **W6.A-2,
+the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
+refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
+kept it in Phase A.
+★ **NEXT: Phase B** (§6) — the two long poles start in parallel: **W2** (the wasm tier's oracle; until it
+exists, deleting TS removes that tier's only oracle) and **W9** (repointing the web layer onto Rust/wasm),
+plus the **B-6b RE-BASELINE WINDOW** (W11-1 / O5, the fixed shared Audit summation order), which must land
+while the 1019-case `engine-logsub-parity` backstop still pins the fold order against an independent
+implementation.  ⚠ Two Phase-A-adjacent tails remain OPEN and are not blockers: **W10-5's TASK-LIST half**
+(closing #164, re-pointing #170/#174 — it needs the tracker, not the source), and **W12-0's review
+critic**, which a usage limit cut off (see increment 13's landmark for the four named, unverified
+candidates).  ⚠ W12-0's census says the D13 population is **220, not the plan's 299** — read its landmark
+before quoting either number, and ⛔ do NOT read the gap as 115 suites of saved work.  ⚠ `W4-8` is **OUT** of Phase A (its
 three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
 ⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
 still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **444 suites / 5019 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **444 suites / 5033 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -171,8 +177,11 @@ margin — re-run it alone before treating it as a regression);
 **(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
-seconds) **/ ≈745 tests, ~37 min** (⚠ the 745 is INHERITED-UNVERIFIED (741 + W1-4's 2 new `native-cli-import-sidecars` cells + W1-5's 2 new `native-cli-import-manifest` cells — MEASURED: `npx jest native-cli-import` 29 → 31) — it needs the full 37-min run and is the one tier
-figure nobody has re-measured; the SUM in the headline above carries that caveat with it) (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
+seconds) **/ 759 tests, 39.4 min** — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
+W6.A-2.  ★ This retires a long-standing caveat: the figure carried here for weeks was *"≈745,
+INHERITED-UNVERIFIED … the one tier figure nobody has re-measured"*, and the SUM in the headline above
+inherited that caveat with it.  Measured, it was **759** — the inherited number was 14 low, so every
+headline SUM quoting it was understated (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
 `native-cli-tranche0-guards` (53), the Tranche-0 guard-audit gate, + a net +1 in `native-cli-tuning-flags` where the vacuous
 `max-branch-length` PARITY cell became a refusal cell plus a `--max-seq-length` parity cell; before that, +1 suite / +15 tests on 2026-10-31:
 `native-cli-invariable-zero-generator`, the native-vs-**TS-CLI** per-iteration-trace +I gate; before that, +1 suite / +7 tests:
@@ -184,8 +193,12 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **359 cargo tests** (`cargo test --release --features cli`; ★ **362 under `--features "cli gpu"`**, the
-extra 14 being the five `wgpu_*_parity.rs` files + the gpu-gated `engine/tests.rs` cases — and that tier is
+Rust: **363 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
+cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
+quoting; ⛔ not done in this increment because a gpu build overwrites the same
+`rust/target/release/evolmoves` the 73 `native-cli-*` suites spawn.  The extra cases are the five
+`wgpu_*_parity.rs` files + the gpu-gated `engine/tests.rs` cases — and that tier is
 **green for the first time ever**, measured 2026-11-25: until then nobody had run the golden tier on a gpu
 build at all, which is why a control test's unstated build premise could sit there undetected.  The figure is the SUM over all test binaries — the lib subtotal alone is 249, and the `[[bin]]` target now carries 3 — the `commands::mcmc::fingerprint_tests` resume-fingerprint drift guards, the FIRST tests in the native-binary crate; 289 → 303 on 2026-11-20 = the R1e batch-1 `cli` golden family, `rust/tests/golden_cli.rs` (7) + 3 `cli::golden` unit tests + 1 `golden_mcmc.rs` layer-order pin; 303 → 315 over 2026-11-20/21 = the #193/#194/#196 γ batch (3 `kernels::tkf92` domain-edge guards + 6 in `numerics::{math,gamma}`) plus the #196-followup batch (3 new `tkf92` high-precision/domain-edge guards − 1 deleted TAUTOLOGICAL test + 1 `golden_kernel` re-derived-bound pin); 315 → **347** on 2026-11-23/24 = the endgame's Phase-A increments 1-5 (W1-1/W1-2 + W10-3's profile DIAGNOSTIC + W1-3 path normalisation + W1-4's `{{outdir}}` sink + W1-5's byte-property normalisation gate); 347 → **348** on 2026-11-25 = `a_differing_toolchain_is_reported_as_a_candidate_cause_not_a_verdict`, which pins the branch the retracted feature-independence claim had left dead.  348 → **359** the same day = increment 9 (W6.D-3 + W6.A-17): the new `rust/tests/resume_snapshot_version.rs` (5, spawning the binary so the ORDER is gated on the real control flow), 2 `snapshot::version_tests`, 2 `cli::launch::tests`.  ⚠ **MEASURE the subtotals, do not itemise from memory**: `--list` gives `cli::golden::tests` **11 → 28**, `golden_mcmc.rs` **14 → 27**, `golden_cli.rs` 8, `golden_kernel.rs` 17, lib 249 — and an interim per-increment itemisation in this line summed to 339 against a measured 341, i.e. the breakdown was wrong while the headline was right.  Interim figures of 327/333/334/339 circulated mid-batch and are ALL WRONG — re-measure with the `--list` recipe, never inherit a count + the CI det-math clippy gate
 (`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`).
@@ -254,6 +267,67 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase A, increment 14 — W6.A-2: the byte-31 divergence was TWO defects (2026-11-27)
+Plan `doc/plans/rust-endgame.md` §3 W6.A-2 — **the last Phase-A item**, and the plan's one UNSIZED funded
+increment (its sizing step WAS the bisection).  Owner decision **D-L** (2026-11-22, *"Yes, (ii) is
+correct."*): ⛔ do NOT flip the `summed-out` `ownsSubstitution` declaration — that makes BOTH tiers refuse,
+a capability loss **D-C** forbids — **fix the SCORING** so `--summed-out-msa --gtr` agrees and stays
+available.  ✔ **It does: byte-identical, and the refusal is LIFTED.**
+- **★★ TWO INDEPENDENT NATIVE-SIDE DEFECTS, each proven to bite ALONE.**  Neither is sufficient; the
+  bisection found them one at a time, and the first fix made the symptom *worse* before the second landed.
+- **(1) THE TERM-OP PUSH ORDER — the THIRD instance of that class** (after Tranche 0's TKF-DP one).  The
+  §A7 ancestral op (108) was pooled **LAST**; the reference registers it **FIRST** —
+  `ts/run-analysis.ts:632` pushes `summedOutAncestralTerm` into `priorTerms` before the GTR term at
+  `:650`.  **The pool order IS the `selectMove` order**, so the same RNG draw chose a DIFFERENT op.
+  ⛔ **Its comment is the lesson: *"the gate runs it as the SOLE term family ⇒ its pool position is
+  exact"*.  The hedge WAS the hole** — a one-element pool is order-free, so that claim was
+  **unfalsifiable by its own gate**, and the position had therefore never been tested against a
+  co-active term.  (The same comment also asserted a "standalone term" ordering; there is no standalone
+  ancestral term reachable from the CLI — `commands/mcmc.rs` sets `w_resample_ancestral` to 1.0 iff
+  `--summed-out-msa`.)
+- **(2) `summed_out_ell` EVALUATED THE P_seq HALF AT THE LIVE q/pi.**  ★ The reference splits the two
+  halves: `ts/ancestral-target.ts:147` is `opts.seqLogLik(full) + logServiceA(full, p, …)` where
+  `seqLogLik` closes over a pair HMM built **ONCE** from the base equilibrium
+  (`fixedPairHMMAncestralTarget(params, params.sub.getEqmProbs())` → `makeFixedPairHMM(pi)`) and only
+  `logServiceA` takes the LIVE params.  ⇒ **only the AUXILIARY half may track a sampled frequency**; the
+  native tracked both, so a GTR move moved the native's P_seq and not the reference's.  ⚠ The native's
+  own doc already said *"model 0 = fixed-pairhmm (`pi` = base eqm)"* while the call site passed the live
+  one — the intent was written down and the code did something else.
+- **★ And the same bug's OTHER FACE, in the GTR arms:** `new_ll` came from `engine_likelihood` while
+  `cur_ll` was `summed_out_ell`, so `new_ll − cur_ll` differenced **two different targets** — the
+  #86/#90D wrong-factor class, and the exact shape the `--summed-out-msa × --sample-indel` refusal in the
+  same block describes BY NAME.  ✔ MEASURED: it **froze the chain** (every GTR move rejected) where the
+  reference moves — which is why it stayed invisible, since a frozen chain still exits 0 and still writes
+  a plausible history.
+- **SHIPPED as a shape, not a patch:** `SummedOutResident` carries `seq_q`/`seq_pi` frozen at
+  construction, and `summed_out_ell` takes the **RESIDENT** rather than loose `(anc, model)` — so the
+  frozen pair travels with it and a call site **cannot pass the live pair by accident** (the
+  `ProposalSpace`/`TargetSpace` idiom).  `summed_out_ell_history_split` makes the two halves' parameters
+  separate arguments; the value-gate entry passes one pair twice, byte-neutrally.
+- **✔ MEASURED byte-identical native == TS on 10 DEFAULT-weight configs** (5 seeds × {60,150} iters,
+  **13–68 distinct logL** each) plus the freq-only, exch-on and weight-1000 isolations.
+  **✔ byte-NEUTRAL on 12 non-summed-out configs** (`-o` AND trace, pre- vs post-fix binary) — including
+  `--summed-out-msa` ALONE, which confirms the pool move is inert when it is the only term op.
+- **⛔ THE OLD REFUSAL'S REASON WAS WRONG TWICE OVER** — *"NEITHER tier is provably right … the ancestral
+  density reads the FOLDED `params.sub`"*.  The reference was right throughout, and **reading
+  `params.sub` is exactly what makes a folded generator COMPOSE** (CLAUDE.md's own Batch-G analysis,
+  which the owner upheld).  A refusal whose stated reason is a guess is worse than one that says so.
+- **★ THE BISECTION'S OWN LESSON, worth more than either fix: I twice "confirmed" a hypothesis that was
+  wrong, and the CONTROL is what caught it.**  The target-mixing fix alone moved the native FURTHER from
+  the reference; the order fix alone closed `DEFAULT` and `exch-only` and left `freq-only` open — and the
+  `exch-only` pass was **VACUOUS** (TS's acceptance table had no `exchBlockGibbs` row at all: the move
+  never fired).  What settled it was dumping `blk`/`alpha_fwd`/`pi_new` from BOTH tiers and finding the
+  **proposals bit-identical** — which falsified "the proposal differs" and left only the accept.
+- **GATES:** cargo **363** (+2 source-text guards: the pool position, and the owner-target dispatch —
+  both proven to bite) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370
+  suites, 3255/3255** · `native-cli-summed-out` **7/7** (two new W6.A-2 cells; ⚠ the distinct-logL floor
+  is LOAD-BEARING — pre-fix the native froze at **4/60** distinct values, and a frozen chain compared
+  against a frozen chain is the easiest possible way to be green and wrong) · `native-cli-combination-matrix`
+  **95/95** · the FULL `native-cli-*` tier **73/73 suites, 759/759 tests** with the `--gtr` row RE-BASELINED from a refusal pin to a positive runs-and-agrees pin
+  (★ its breaking is the DESIGNED signal: a refusal pin should fail the day its refusal is deliberately
+  retired, and the fix is to move the row, never to loosen the assertion) · clippy 0 · typecheck 0 ·
+  `npm run build:wasm` re-run (the engine moved, so TS reaches it over wasm).
 
 ### Rust-endgame Phase A, increment 13 — W10-5's refusal register, and 662 truncated fields (2026-11-26)
 Plan `doc/plans/rust-endgame.md` §3 W10-5 (first draft) + the W12-0 review's dominant finding.
