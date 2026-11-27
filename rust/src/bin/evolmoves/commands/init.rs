@@ -45,8 +45,15 @@ pub(crate) fn run(cmd: Cmd) {
         .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
     let (alphabet, q_flat, pi, lambda, mu, r) = load_model_dense_json(&model_text)
         .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
-    // DEFERRED-BY-NAME: multi-char (codon) alphabet init + IUPAC-collapse tolerant decode +
-    // the mixture `getRepresentativeDense` model path (dense single-class model only here).
+    // DEFERRED-BY-NAME: multi-char (codon) alphabet init + the mixture `getRepresentativeDense` model
+    // path (dense single-class model only here).
+    //
+    // ⚠ **"IUPAC-collapse tolerant decode" was in this list until 2026-11-25 and is now IMPLEMENTED**
+    // (W6.A-5, see the two-part decode below).  An adversarial review found it still declared here —
+    // in the very file that implements it — after the increment had retired the same stale claim in
+    // the TEST HEADER and in `model.rs`.  ⇒ *a deferral list is only as honest as its least-recently-
+    // read copy*; when a deferral is lifted, grep for every instance of its name, not just the one
+    // the change happened to be editing.
     if alphabet.iter().any(|t| t.chars().count() != 1) {
         eprintln!("Error: codon/multi-char-alphabet init is DEFERRED-BY-NAME in the native port");
         exit(1);

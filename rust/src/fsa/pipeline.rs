@@ -156,8 +156,14 @@ pub enum InitDecode {
 /// CENTRAL `DEFAULT_GAP_CHARS` (`-`, `.`, `~`), so a tilde gap is skipped too.
 ///
 /// ⚠ `'*'` is skipped before the decode, matching the reference's `initDecodeObserved`: it is the
-/// internal-node PLACEHOLDER this project's own Stockholm writer emits, so a round-tripped warm start
-/// must not read it as a residue.
+/// internal-node PLACEHOLDER this project's own Stockholm writer emits, so an input DERIVED from a warm
+/// start must not read it as a residue.
+///
+/// ⛔ **CORRECTED:** an earlier version of this said the native `init` *"could not re-read its own
+/// writer's output"*.  ✔ That is false and an adversarial review caught it — `init` reads **FASTA
+/// only** (`parse_fasta`), while the writer emits **Stockholm**, so no round trip exists to be broken.
+/// What is true is narrower and still worth the branch: a FASTA extracted from an alignment can carry
+/// `*`, and before this it was a hard refusal.
 pub fn encode_with_gaps_tolerant(
     s: &str,
     ext: &crate::iupac::ExtendedAlphabet,
@@ -167,6 +173,30 @@ pub fn encode_with_gaps_tolerant(
     let mut residues: Vec<u32> = Vec::new();
     let mut col_map: Vec<u32> = Vec::new();
     for (k, ch) in s.chars().enumerate() {
+        // ⛔ **A NON-BMP CHARACTER IS REFUSED BY NAME, and this is a DECLARED NARROWING rather than an
+        //    oversight — it closes a SILENT divergence this very function opened.**
+        //
+        //    The port is ASCII/BMP-faithful by a pre-existing, repo-wide declaration
+        //    (`sequence.rs`: *"the TS reference indexes strings by UTF-16 code units … whereas we
+        //    iterate by Unicode scalar values"*).  For an ASTRAL character the two differ in COUNT:
+        //    JS sees TWO code units, each an unknown ⇒ TWO wildcards; Rust sees ONE scalar ⇒ ONE.
+        //    ✔ MEASURED on a protein FASTA containing U+1F600: reference rows `arnxx` (and siblings
+        //    padded to width), native `arnx` — a DIFFERENT alignment, both at exit 0.
+        //
+        //    ⚠ Before W6.A-5 this input was refused LOUDLY (`Symbol '…' not in alphabet`); making the
+        //    decode tolerant turned that into a silent cross-tier divergence, which is strictly worse.
+        //    Matching the reference instead would mean porting UTF-16 indexing through the encoder AND
+        //    `n_cols` — i.e. re-litigating a declared repo-wide scope decision, for input that is not
+        //    biological sequence.  So the narrowing is NAMED here and the failure is loud again.
+        if ch as u32 > 0xFFFF {
+            return Err(format!(
+                "Non-BMP character U+{:04X} in input: this port is ASCII/BMP-faithful (see \
+                 `sequence.rs`), and the reference would decode it as TWO wildcard residues where \
+                 this decodes ONE, giving a different alignment. Refusing rather than diverging \
+                 silently. Remove the character, or report it if you have a real use for it.",
+                ch as u32
+            ));
+        }
         if ch == '*' {
             continue; // the internal-node placeholder, never a residue
         }
@@ -200,7 +230,15 @@ pub fn encode_with_gaps_tolerant(
 /// (residues, col_map).
 ///
 /// ⚠ **This is the reference's `decodeChar === undefined` branch, and `init` no longer uses it** —
-/// see [`encode_with_gaps_tolerant`].  Kept because the codon path and other callers still take it.
+/// see [`encode_with_gaps_tolerant`].
+///
+/// ⛔ **CORRECTED 2026-11-25:** the first version of this note said it was *"kept because the codon
+/// path and other callers still take it"*.  ✔ MEASURED — both halves false: there is NO codon caller
+/// (the codon path is `encode_codon_with_gaps`), and there is exactly **ONE** caller in the whole
+/// crate, `bin/evolmoves/model.rs`'s tree-less `mcmc` BioNJ warm start.  It is kept because THAT
+/// caller must stay STRICT: the reference's counterpart there (`alignedInputToMSA`) takes no tolerance
+/// argument at all, so widening this function would have silently widened a path the reference does
+/// not widen.  One caller, one reason — stated as such instead of as a plural.
 pub fn encode_with_gaps(s: &str, alphabet: &[String]) -> Result<(Vec<u32>, Vec<u32>), String> {
     let mut residues: Vec<u32> = Vec::new();
     let mut col_map: Vec<u32> = Vec::new();

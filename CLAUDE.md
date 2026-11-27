@@ -194,6 +194,62 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### W6.A-22 — a `.` or `~` gap character PANICKED the release binary (2026-11-25, found by W6.A-5's review)
+Found by the W6.A-5 adversarial review (5 lenses → 43 candidates → 3 refute-by-default verifiers each,
+117 agents) and verified independently before fixing.  ⛔ **`.` is the STANDARD Stockholm/Pfam
+insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
+- **MECHANISM: two different gap sets, four lines apart, in `io/mod.rs parse_tree_and_msa`.**
+  `is_gap_token(t, gap_char)` is a SINGLE character (every caller passes `'-'`); `decode_residue` three
+  lines later tests the CENTRAL `DEFAULT_GAP_CHARS` (`-`, `.`, `~`) and returns **-1** for all three.
+  So a `.` was not a gap by the first test, the decoder said -1, and the only thing in the way was a
+  `debug_assert!` — ✔ MEASURED **compiled out of the shipped binary** (`build-info`:
+  `debug_assertions: false`), the exact shape Batch C ⑨ converted two of to `assert!` *"precisely
+  because the builds are not equivalent"*.  Then `idx as u32` = **4294967295**, truncated to **255** in
+  the leaf fill ⇒ *"observed symbol 255 is outside the observation table"*, **exit 101**.
+- **✔ MEASURED with a control that proves the measurement has power:** a 4-taxon protein Stockholm whose
+  only unusual character is a `.` ⇒ native **101**, reference **0**; same for `~`; the `-` control
+  **0 on both and byte-identical**.  `--strict-input` could not help (`.`/`~` are GAPS, not unknown
+  residues).  `marginal-likelihood` panicked identically.  ⚠ `--electric-monk` was IMMUNE — its sibling
+  parser passes `gaps_as_missing = true` so the decoder returns the WILDCARD, not -1, which is why the
+  comment above `parse_tree_and_msa` could credit that sibling with *"always doing it correctly"* while
+  describing a broken function.
+- **★ FIXED STRUCTURALLY, not by making the two tests agree:** the gap decision is DERIVED ONCE per row
+  into a mask that BOTH loops consume.  ⛔ The second half of the defect is why that matters — the
+  COLUMN loop had its own gap test, so a `.` was marked PRESENT for a residue the sequence did not
+  contain, a length/column disagreement an error-free parse would never reveal.
+- **★ The reference's predicate, ported:** `ts/msa.ts` is
+  `const isGap = decodeChar ? (c) => !isPlaceholder(c) && decodeChar(c) === -1 : (c) => c === gapChar`
+  plus `seq.filter(x => x !== -1)` — under a tolerant decoder the gap test IS *"the decoder says -1"*.
+  The 2026-10-28 sweep adopted `decode_residue` and inherited its -1-for-gap return but **ASSERTED the
+  -1 unreachable** instead of porting the matching predicate: a half-ported change, not a decision.
+- **✔ AFTER:** all three gap chars exit 0 on both tiers with **byte-identical** output, and the native
+  gives the SAME answer for all three.  2 cargo gates, both halves proven to bite (the residue half
+  reproduces `4294967295` by name; the column half fails on the ALIGNMENT comparison).
+- ⚠ **NOT fixed and NOT this item's:** `marginal-likelihood`'s VALUE still differs cross-tier (native
+  `-304.830604` vs TS `-171.8375`) — but the `-` CONTROL differs **identically**, so that is a
+  pre-existing `marginal-likelihood` divergence unrelated to gap characters.
+- **Also from that review, each verified before acting:** `init.rs` still declared the tolerant decode
+  DEFERRED-BY-NAME **in the file that implements it** (the increment had retired the same stale claim in
+  the test header and in `model.rs` but not there — *a deferral list is only as honest as its
+  least-recently-read copy*); my `encode_with_gaps` note claimed it was *"kept because the codon path
+  and other callers still take it"* — ✔ both halves false, there is NO codon caller and exactly ONE
+  caller; my *"could not re-read its own writer's output"* was false (`init` reads **FASTA only**, the
+  writer emits **Stockholm**, so no round trip exists); and `uses_extended` is read by ONE of **FIVE**
+  consumers, not four — the fifth being `wasm_api.rs:1554`, which serializes only `parsed.history` and
+  so **cannot carry the flag across the WASM boundary at all**, making W6.A-19 a direct input to W9.
+  ⚠ One finding was REFUTED by a control I added: `calibrate-weights` reporting a 100%-frozen chain on
+  degenerate input does the same on the CLEAN control, so it is a fixture artifact.
+- **★ And a NEW NARROWING of my own, declared rather than left silent:** a **non-BMP** character now
+  refuses BY NAME.  The port is ASCII/BMP-faithful by a pre-existing repo-wide declaration
+  (`sequence.rs`), and for an astral character the tiers differ in COUNT — ✔ MEASURED, reference `arnxx`
+  (TWO wildcards, JS iterating UTF-16 code units) vs native `arnx` (ONE scalar), a DIFFERENT alignment
+  at exit 0 on both.  W6.A-5's tolerant decode had turned a LOUD refusal into that silent divergence;
+  matching instead would mean porting UTF-16 indexing through the encoder AND `n_cols`, i.e.
+  re-litigating a declared scope for input that is not biological sequence.
+- **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
+  **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
+  three clippy seam-gates 0 · typecheck 0.
+
 ### Rust-endgame Phase A, increment 11 — W5-6: the 114-suite successor REGISTER, and nine gates that assert nothing (2026-11-25)
 Plan `doc/plans/rust-endgame.md` §3 W5-6.  Owner decision **D-A** is that ALL 114
 `_stat_`/`_ultrastat_` suites are ported — no "drop it" option — so the register is a **BURN-DOWN, not
@@ -271,7 +327,7 @@ have made the flag a no-op (the shape W6.A-3 had just repaired).
   silent `*`, so restoring the indices while forgetting to swap the alphabet gives plausible-and-wrong
   output at exit 0 — which is why they are gated on one condition.
 - **★★ AND THE SURVEY FOUND THREE DEFECTS BESIDE IT, each now a plan row.  One ROOT CAUSE for the worst
-  two:** `ParsedTreeMsa::uses_extended` is read by **ONE of its FOUR** consumers — only
+  two:** `ParsedTreeMsa::uses_extended` is read by **ONE of its FIVE** consumers — only
   `commands/mcmc.rs:2497` — though the field was introduced by the 2026-10-28 ingest fix for exactly
   this class.  ⇒ **`marginal-likelihood` prints `log p(D) = -inf ± NaN` at EXIT 0** where the reference
   gives `-28.6887` (control: on a clean history both tiers are FINITE), and **`consensus-alignment`
@@ -290,11 +346,17 @@ have made the flag a no-op (the shape W6.A-3 had just repaired).
   degenerate character** — the ≤1-ULP joint-distance residual `native-cli-init.test.ts`'s own header
   already documents, flipping a BioNJ near-tie.  Protein is byte-identical even on the maximally-tied
   fixture, which is why the new gate is protein.
-- **GATES:** cargo **359** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · `native-cli-init`
+- **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · `native-cli-init`
   **12/12** (6 new, each proven to bite: drop the restore ⇒ 4 red; `min` instead of first-expansion-base
-  ⇒ 4 red incl. the dedicated collapse-map test; drop the `*` skip ⇒ exactly 1 red) ·
-  `native-cli-flag-surface` 21/21 · tier-1 **367/367 suites, 3235/3235** · all three clippy seam-gates 0 ·
-  typecheck 0.
+  ⇒ 4 red incl. the dedicated collapse-map test; drop the `*` skip ⇒ exactly 1 red) · tier-1
+  **367/367 suites, 3235/3235** · all three clippy seam-gates 0 · typecheck 0.
+  ⚠ **An earlier version of this line cited `native-cli-flag-surface` 21/21 as a gate for this
+  increment.  That was misleading and the review was right to flag it:** that suite's COMPLETE-SURFACE
+  test probes only `command: 'mcmc'` flags, so it has **zero `init` coverage** and could not have
+  noticed `init --strict-input` missing.  ⇒ the whole W6.A-5 defect CLASS — a spec flag absent from the
+  native clap — is unguarded for every non-`mcmc` subcommand, which is exactly what **W6.A-8**
+  (widening that test to every subcommand) exists for, and this increment is the second row to be
+  blocked by its absence.
 
 ### Rust-endgame Phase A, increment 9 — W6.D-3 + W6.A-17: two format/identity fields refused BY NAME (2026-11-25)
 Plan `doc/plans/rust-endgame.md` §3 W6.D-3 (the owner's groundwork when relegating O4b) plus a NEW

@@ -354,22 +354,69 @@ pub fn parse_tree_and_msa_tol(
     // `Strict` restores a LOUD refusal naming the symbol (TS `--strict-input`); `Lenient` (the default on
     // both tiers) maps an unrecognised character to the wildcard.  `uses_extended` tells the caller to
     // install the matching CSR obs-table; canonical-residue input never sets it ⇒ byte-identical.
+    // ⛔⛔ **THE GAP PREDICATE IS THE DECODER'S ANSWER, and until 2026-11-25 it was NOT — which made an
+    // ORDINARY Pfam alignment PANIC the release binary.**
+    //
+    // This loop used to ask `is_gap_token(t, gap_char)` (a SINGLE character, and every caller passes
+    // `'-'`) while `decode_residue` just below tests the CENTRAL `DEFAULT_GAP_CHARS` (`-`, `.`, `~`) and
+    // returns **-1** for all three.  Two different gap sets, four lines apart.  So for a `.` or `~`:
+    // the token was NOT a gap by the first test, the decoder returned -1, and the only thing in the way
+    // was a `debug_assert!` — ✔ MEASURED **compiled out of the shipped binary** (`build-info` reports
+    // `debug_assertions: false`), which is the exact shape Batch C ⑨ converted two of to `assert!`
+    // *"precisely because the builds are not equivalent"*.  Control flow then did
+    // `ungapped.push(idx as u32)` = `(-1i64) as u32` = 4294967295, truncated to **255** in the leaf
+    // fill, and the peel panicked: *"observed symbol 255 is outside the observation table"*.
+    //
+    // ✔ MEASURED, with the `-` control passing on both tiers and byte-identical: a 4-taxon protein
+    // Stockholm whose only unusual character is a `.` ⇒ **native exit 101, reference exit 0**; same for
+    // `~`.  ⚠ `.` is the STANDARD Stockholm/Pfam insert-gap character, so this was reachable from a
+    // plain `mcmc -i <pfam.sto>`; `--strict-input` could not help, because `.`/`~` are GAPS, not
+    // unknown residues.  `marginal-likelihood` panicked the same way.  `--electric-monk` was immune —
+    // its sibling parser passes `gaps_as_missing = true`, so the decoder returns the WILDCARD rather
+    // than -1, which is why the comment above could credit that sibling with "always doing it
+    // correctly" and still be describing a broken function.
+    //
+    // ★ **THE REFERENCE'S PREDICATE, ported:** `ts/msa.ts` is
+    // `const isGap = decodeChar ? (c) => !isPlaceholder(c) && decodeChar(c) === -1 : (c) => c === gapChar`
+    // — under a tolerant decoder the gap test IS *"the decoder says -1"* — plus
+    // `const ungapped = seq.filter(x => x !== -1)`.  The 2026-10-28 sweep adopted `decode_residue` and
+    // inherited its -1-for-gap return, but ASSERTED the -1 unreachable instead of porting the matching
+    // predicate: a half-ported change, not a decision (nothing in the plan or the findings records a
+    // narrowing here).
+    //
+    // ⇒ the gap decision is DERIVED ONCE, per row, and the column loop below consumes the SAME mask.
+    // Two loops that must agree about what a gap is are two loops that will eventually disagree — which
+    // is what happened, and it also made the column count and the sequence length disagree, so the
+    // column loop marked a `.` PRESENT for a residue the sequence did not contain.
     let ext = crate::iupac::extended_observed_alphabet(alphabet);
     let mut uses_extended = false;
     let mut seqs_by_node: FxHashMap<Node, Vec<u32>> = FxHashMap::default();
+    // `gap_mask[row][col] == true` ⇔ that token contributes no residue.
+    let mut gap_mask: Vec<Vec<bool>> = Vec::with_capacity(row_tokens.len());
     for (node, toks) in &row_tokens {
         let mut ungapped: Vec<u32> = Vec::new();
+        let mut mask: Vec<bool> = Vec::with_capacity(toks.len());
         for t in toks {
+            // The caller's `gap_char` is honoured FIRST so an exotic (non-central) gap character still
+            // works, then the decoder decides.  For every caller in the crate `gap_char` is `'-'`,
+            // which is in the central set, so this union equals the reference's predicate exactly; the
+            // extra arm only preserves a capability the reference does not have.
             if is_gap_token(t, gap_char) {
+                mask.push(true);
                 continue;
             }
             let idx = crate::iupac::decode_residue(t, &ext, tolerance, false)?;
-            debug_assert!(idx >= 0, "decode_residue returned a gap for a non-gap token");
+            if idx < 0 {
+                mask.push(true); // a CENTRAL gap char (`.`/`~`) the caller's `gap_char` did not name
+                continue;
+            }
+            mask.push(false);
             if idx as usize >= alphabet.len() {
                 uses_extended = true;
             }
             ungapped.push(idx as u32);
         }
+        gap_mask.push(mask);
         seqs_by_node.insert(*node, ungapped);
     }
 
@@ -384,8 +431,10 @@ pub fn parse_tree_and_msa_tol(
     }
     for col in 0..aln_len {
         let mut msa_col: Vec<(Node, usize)> = Vec::new();
-        for (node, toks) in &row_tokens {
-            if !is_gap_token(&toks[col], gap_char) {
+        for (ri, (node, _)) in row_tokens.iter().enumerate() {
+            // ★ The SAME mask the residue loop built — not a second gap test.  When these two
+            //   disagreed, a `.` was counted as a present residue the sequence did not contain.
+            if !gap_mask[ri][col] {
                 let p = seq_pos.get_mut(node).unwrap();
                 msa_col.push((*node, *p));
                 *p += 1;
@@ -691,4 +740,109 @@ pub fn detect_alphabet_spec(stk: &str) -> &'static str {
         }
     }
     classify_residues(rows.iter().copied()).unwrap_or(DetectedSeqKind::Dna).spec()
+}
+
+#[cfg(test)]
+mod gap_predicate_tests {
+    use super::*;
+
+    /// A 4-taxon protein Stockholm whose only unusual character is `g` in one row.
+    fn sto(gap: char) -> String {
+        format!(
+            "# STOCKHOLM 1.0\n#=GF NH ((A:0.1,B:0.12)E:0.05,(C:0.15,D:0.11)F:0.06)G;\n\
+             A ARNDCQEGHIKLMFPSTWYV\nB ARNDCQEGHIKLMFPST{gap}YV\nC ARNDCQEGHIKLMFPSTWYC\n\
+             D ARNDCQEGHIKLMFPSTWYA\n//\n"
+        )
+    }
+
+    fn rows(text: &str) -> (String, Vec<(String, String)>) {
+        parse_stockholm_min(text).expect("parse")
+    }
+
+    const LG: &str = "arndcqeghilkmfpstwyv";
+    fn alphabet() -> Vec<String> {
+        LG.chars().map(|c| c.to_string()).collect()
+    }
+
+    /// ★★ **ALL THREE central gap characters must be gaps, and give the SAME parse.**
+    ///
+    /// ⛔ Before 2026-11-25 `.` and `~` produced a residue index of `-1` cast to `u32` =
+    /// **4294967295**, truncated to 255 in the leaf fill, and the peel PANICKED — *in the release
+    /// binary*, because the only guard was a `debug_assert!` that is compiled out.  ✔ MEASURED end to
+    /// end at the time: native `mcmc` exit **101** on a plain Stockholm whose only unusual character
+    /// was a `.`, where the reference exits 0.  ⚠ `.` is the STANDARD Stockholm/Pfam insert-gap
+    /// character, so that was reachable from an ordinary input file.
+    ///
+    /// ★ The assertion is EQUALITY of the three parses, not merely "none of them errors": the defect's
+    /// second half was that the COLUMN loop used a different gap test from the residue loop, so a `.`
+    /// was counted PRESENT for a residue the sequence did not contain — a length/column disagreement
+    /// that an error-free parse would not reveal.
+    #[test]
+    fn every_central_gap_char_is_a_gap_and_parses_identically() {
+        let alph = alphabet();
+        let mut parsed = Vec::new();
+        for gap in ['-', '.', '~'] {
+            let text = sto(gap);
+            let (nwk, r) = rows(&text);
+            let p = parse_tree_and_msa(&nwk, &r, &alph, '-')
+                .unwrap_or_else(|e| panic!("gap {gap:?} must parse, got: {e}"));
+            // Every residue index must be in range — the defect pushed 4294967295 here.
+            for (node, seq) in &p.history.seqs {
+                for (i, &idx) in seq.iter().enumerate() {
+                    assert!(
+                        (idx as usize) < alph.len(),
+                        "gap {gap:?}: node {node} position {i} decoded to {idx}, outside the \
+                         {}-symbol alphabet — this is the -1-cast-to-u32 defect",
+                        alph.len()
+                    );
+                }
+            }
+            parsed.push((gap, p.history));
+        }
+        // The three must be the SAME history: same sequences AND same alignment columns.
+        let (_, ref base) = parsed[0];
+        for (gap, h) in &parsed[1..] {
+            assert_eq!(
+                h.seqs, base.seqs,
+                "gap {gap:?} gave different SEQUENCES from '-' — the residue loop's gap test differs"
+            );
+            // `PairwiseData` derives neither `PartialEq` nor `Debug`, so compare a DERIVED
+            // summary — `(lo, hi, pairs)` per branch — which is exactly the property at issue
+            // (which positions are aligned to which).
+            let summary = |h: &HistoryData| -> Vec<(Node, Node, Vec<[usize; 2]>)> {
+                h.pairwise.iter().map(|p| (p.lo, p.hi, p.pairs.clone())).collect()
+            };
+            assert_eq!(
+                summary(h), summary(base),
+                "gap {gap:?} gave a different ALIGNMENT from '-' — the COLUMN loop's gap test differs \
+                 from the residue loop's, which is the half of the defect an error-free parse hides"
+            );
+            assert_eq!(h.seq_len, base.seq_len, "gap {gap:?} gave different sequence LENGTHS");
+        }
+    }
+
+    /// An exotic (non-central) `gap_char` the caller names is still honoured — the union arm.
+    ///
+    /// ⚠ The reference's tolerant branch IGNORES `gapChar` entirely (its predicate is "the decoder
+    /// says -1"), so this arm preserves a capability the reference does not have rather than matching
+    /// it.  Every caller in the crate passes `'-'`, for which the union equals the reference exactly.
+    #[test]
+    fn a_caller_supplied_gap_char_outside_the_central_set_is_still_honoured() {
+        let alph = alphabet();
+        // `x` is not a central gap char, and IS the protein wildcard — so if `gap_char` were ignored
+        // it would decode to the wildcard index instead of being skipped.
+        let text = sto('x');
+        let (nwk, r) = rows(&text);
+        let as_gap = parse_tree_and_msa(&nwk, &r, &alph, 'x').expect("parse with gap_char 'x'");
+        let as_residue = parse_tree_and_msa(&nwk, &r, &alph, '-').expect("parse with gap_char '-'");
+        // Treating it as a gap gives B one FEWER residue than treating it as the wildcard.
+        let len_of = |h: &HistoryData, node: Node| {
+            h.seqs.iter().find(|(n, _)| *n == node).map(|(_, s)| s.len()).unwrap_or(0)
+        };
+        let b_gap = len_of(&as_gap.history, 1);
+        let b_res = len_of(&as_residue.history, 1);
+        assert_eq!(b_res, b_gap + 1, "gap_char must change whether 'x' contributes a residue");
+        assert!(as_residue.uses_extended, "'x' as a residue is the protein WILDCARD, i.e. extended");
+        assert!(!as_gap.uses_extended, "'x' as a gap contributes no residue, so nothing is extended");
+    }
 }
