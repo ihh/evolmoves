@@ -67,6 +67,52 @@ export function log1mexp(x: Real): Real {
 }
 
 /**
+ * ★★ **The κ-slide Hastings ratio, computed in LOGIT space so `κ → 1⁻` never has to be represented.**
+ *
+ * The indel ratio move is `κ' = expit(logit(κ) + δ)` with `δ = σz`, whose Hastings ratio is
+ * `log[ κ'(1−κ') / (κ(1−κ)) ]`.  Written that way it must MATERIALISE `1 − κ`, and that is where it
+ * fails — not through cancellation in the subtraction (`1 − κ` is EXACT for `κ ≥ ½` by Sterbenz) but
+ * because **`κ` itself cannot resolve `1 − κ`**: the f64 spacing just below 1 is `2⁻⁵³ ≈ 1.1e-16`, so a
+ * `κ` near 1 carries only as many significant digits of `1 − κ` as that spacing allows, and none at all
+ * once `1 − κ < 1.1e-16`.
+ *
+ * ✔ **MEASURED against 60-digit mpmath at the production σ = 0.3** — relative error of the shipped form
+ * against this one: κ = 0.909 (the model default λ/μ) 6.5e-15 vs 1.1e-16; κ = 0.999 2.4e-13 vs 7.5e-16;
+ * κ = 1−1e-6 1.5e-10 vs 1.4e-15; κ = 1−1e-9 4.3e-07 vs 6.8e-15; κ = 1−1e-12 **2.8e-04** vs 2.5e-14. At
+ * κ = 1−1e-15 the shipped form fails outright. The support is all of `(0,1)` — the default is
+ * `--indel-kappa-max 1.0` — so `κ → 1⁻` needs no special configuration.
+ *
+ * ## The identity
+ * With `t = logit(κ)`: `log κ = −softplus(−t)`, `log(1−κ) = −softplus(t)`, so the ratio telescopes to
+ * `logHR = (softplus(t) + softplus(−t)) − (softplus(t′) + softplus(−t′))`, `t′ = t + δ`.
+ *
+ * ★ Exact, branch-free in κ, no threshold and no fitted constant — the `\secref{logspace}` `expm1`
+ * shape (#193/#196): the cure is algebraic, not a tolerance.
+ *
+ * ⛔ **This MUST stay bit-identical to Rust `numerics::math::kappa_logit_slide_log_hr`.** The two tiers
+ * share the engine-vs-TS parity gates; a divergence here is a divergence in every `--sample-indel` chain.
+ *
+ * ⚠ **A limit this does NOT fix:** the move's STATE is `κ`, and `expit(t)` saturates to exactly `1` once
+ * `t ≳ 37`. This makes the HR right at every representable κ; it cannot make `1` mean `1 − 8e-17`.
+ */
+export function kappaLogitSlideLogHR(kappa: Real, delta: Real): Real {
+  const t = Util.log(kappa / (1 - kappa));
+  const tn = t + delta;
+  return (softplus(t) + softplus(-t)) - (softplus(tn) + softplus(-tn));
+}
+
+/**
+ * `log(1 + eˣ)`, in the overflow-free form `max(x,0) + log1p(e^−|x|)`.
+ *
+ * ⛔ The naive `log(1 + exp(x))` overflows for `x ≳ 709` and loses the whole answer for `x ≲ −37` (where
+ * `1 + eˣ` rounds to 1 and the log to 0, discarding `eˣ`). Both ends are reachable from `logit(κ)` at
+ * the extremes of the κ support.
+ */
+export function softplus(x: Real): Real {
+  return Math.max(x, 0) + Util.log1p(Util.exp(-Math.abs(x)));
+}
+
+/**
  * φ(x) = e^x − 1 − x, accurate to a few ulp for EVERY x.  Mirrored
  * operation-for-operation by `rust/src/numerics/math.rs exp_m1_minus_x`
  * (bit-identical under WASM, where both bind the same libm).

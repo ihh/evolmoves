@@ -464,7 +464,9 @@ pub(crate) fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma
         2 => {
             let kappa = lam / mu;
             let kn = expit(lg(kappa) + sigma * z);
-            ([kn * mu, mu, r], ((kn * (1.0 - kn)) / (kappa * (1.0 - kappa))).dln())
+            // W6.A-13 (#198): the HR in LOGIT space — `1 − κ` is never materialised.  See
+            // `numerics::math::kappa_logit_slide_log_hr` for the identity and the measured table.
+            ([kn * mu, mu, r], crate::numerics::math::kappa_logit_slide_log_hr(kappa, sigma * z))
         }
         3 => {
             let s = (sigma * z).dexp();

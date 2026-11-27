@@ -128,7 +128,8 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 4 increments shipped, and TRACK B-1 IS COMPLETE**: **W2-5** (track B-3,
+★ **PHASE B IS UNDER WAY — 5 increments shipped; TRACK B-1 IS COMPLETE** and the first float-mover
+(**W6.A-13**) has landed: **W2-5** (track B-3,
 the one the plan flags as irrecoverable-if-forgotten), **W2-1** (`--dump-engine-config`), **W2-2** (the
 wasm tier's oracle — `npm run test:wasm-tier`, now a CI job) and **W2-6** (the export census).  ⇒ **the
 wasm tier keeps an oracle after TS is deleted**, and the census says exactly how much of the surface that
@@ -208,7 +209,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **373 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **376 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -282,6 +283,44 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 5 — W6.A-13 (#198): the κ-slide HR in logit space (2026-11-27)
+Plan §3 W6.A-13, track **B-6** — the first of the two float-movers, which by RULE 1 must land BEFORE the
+tranches they would re-baseline.
+- **⚠ PLAN/TASK CORRECTION — the mechanism is NOT cancellation.**  Both the row and task #198 frame this
+  as *"`log(1−κ)` via `log1p(−κ)` is a cancelling form"*.  ⛔ `1 − κ` is **EXACT** for `κ ≥ ½` by
+  **Sterbenz's lemma**, so no `log1p(−κ)` is called for.  The real defect is **REPRESENTABILITY IN κ
+  ITSELF**: the f64 spacing just below 1 is `2⁻⁵³ ≈ 1.1e-16`, so a κ near 1 carries only as many
+  significant digits of `1 − κ` as that spacing allows — and NONE once `1 − κ < 1.1e-16`.  ⇒ the cure is
+  not a stabler subtraction but **never materialising `1 − κ` at all**.
+- **★ SHIPPED: the HR in LOGIT space.**  With `t = logit(κ)`, `log κ = −softplus(−t)` and
+  `log(1−κ) = −softplus(t)`, so `log[κ'(1−κ')/(κ(1−κ))]` telescopes to
+  `(softplus(t)+softplus(−t)) − (softplus(t′)+softplus(−t′))` — exact, branch-free in κ, **no threshold
+  and no fitted constant**: the `\secref{logspace}` #193/#196 shape, where the cure is algebraic rather
+  than a tolerance.  Single-sourced per tier (`numerics::math::kappa_logit_slide_log_hr` /
+  `mathutil.kappaLogitSlideLogHR`) and applied at **all FOUR matched sites** — 2 Rust
+  (`engine/target.rs` base, `engine/state.rs` mixdom) and 2 TS (`indel-rates.ts`, `mixdom-train.ts`).
+- **✔ MEASURED against 60-digit mpmath at the production σ = 0.3** (shipped → new, relative):
+  κ = 0.909 (the model default λ/μ) 6.5e-15 → 1.1e-16 · 0.999 **2.4e-13** → 7.5e-16 · 1−1e-6 1.5e-10 →
+  1.4e-15 · 1−1e-9 4.3e-07 → 6.8e-15 · 1−1e-12 **2.8e-04** → 2.5e-14 — and at κ = 1−1e-15 the shipped
+  form fails OUTRIGHT (non-finite).  The support is all of (0,1): the clap default is
+  `--indel-kappa-max 1.0`, so κ → 1⁻ needs no special configuration.
+- **★★ AND THE BLAST RADIUS IS ZERO, MEASURED rather than hoped.**  4 configs × 200 iterations **with
+  the κ move firing and accepting** (5/7 accepted, 65–74 distinct logL) are byte-identical pre-vs-post,
+  because a ~2e-7 HR shift flips an accept only with probability ~2e-7 per proposal.  ⇒ it stays a
+  float-mover in PRINCIPLE (its pre-freeze sequencing stands) while re-baselining **nothing** today.
+- **⚠ THE FIRST HIGH-κ CELL WAS VACUOUS, AND THE ACCEPTANCE TABLE CAUGHT IT — the THIRD instance this
+  session.**  `indelKappaSlide` had **no row at all**: `--weight-indel-rate`/`-r` dominate the selection,
+  so a nonzero κ weight was never actually selected.  Forcing
+  `--weight-indel-kappa 1 --weight-indel-rate 0 --weight-indel-r 0` is what made the cell real.
+  ★ **A weight that is nonzero is not a move that ran**, and the tell is an ABSENT row, not a `0 / 0`
+  one — recorded in agent memory as [[check-the-move-actually-fired]].
+- **GATES:** cargo **376** (+3 — a BIT-IDENTITY pin against 9 TS-dumped values at 17 significant figures,
+  since a drift here is a different chain for every `--sample-indel` run and not a rounding detail; an
+  exact-zero identity-proposal pin; and a comparison against the shipped EXPRESSION, so the test states
+  the DEFECT rather than a number somebody would re-baseline) · `golden verify` exit 0 `KNOWN DEFECT=3
+  OK=41` unmoved · tier-1 **370/370, 3255/3255** · the 13 indel-touching `native-cli` suites **129/129** ·
+  clippy 0 · typecheck 0 · wasm rebuilt (both tiers moved together).
 
 ### Rust-endgame Phase B, increment 4 — W2-6: the export census, and what W2-2 does NOT cover (2026-11-27)
 Plan §3 W2-6, completing track **B-1**.  `rust/tests/wasm_export_census.rs` — 134 rows + 3 tests.

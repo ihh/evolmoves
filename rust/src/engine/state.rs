@@ -4165,7 +4165,8 @@ impl EngineState {
                 let (lam_n, mu_n, op) = if is_kappa {
                     let kappa = lam / mu;
                     let kappa_n = 1.0 / (1.0 + (-((kappa / (1.0 - kappa)).dln() + sigma * z)).dexp()); // expit(logit(κ)+σz)
-                    (kappa_n * mu, mu, ((kappa_n * (1.0 - kappa_n)) / (kappa * (1.0 - kappa))).dln())
+                    // W6.A-13 (#198): the HR in LOGIT space — see `kappa_logit_slide_log_hr`.
+                    (kappa_n * mu, mu, crate::numerics::math::kappa_logit_slide_log_hr(kappa, sigma * z))
                 } else {
                     let s = (sigma * z).dexp();
                     (lam * s, mu * s, 2.0 * s.dln())

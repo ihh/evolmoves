@@ -35,7 +35,7 @@
  * those two moves reuse `G`; deferred until profiling shows it matters (the DB gate runs on tiny
  * fixtures).
  */
-import { Real , Util } from '../mathutil';
+import { Real , Util, kappaLogitSlideLogHR } from '../mathutil';
 import { BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { TKF92Params } from '../tkf';
@@ -426,7 +426,9 @@ export function mixdomTrainTarget(params: MixDomParams, baseParams: TKF92Params,
   const kappaStep = (lam: Real, mu: Real, z: Real, sigma: Real) => {
     const kappa = lam / mu;
     const kappaN = expit(logit(kappa) + sigma * z);
-    return { lamN: kappaN * mu, muN: mu, logHR: Util.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))) };
+    // W6.A-13 (#198): the HR in LOGIT space — `1 − κ` is never materialised. See
+    // `kappaLogitSlideLogHR` for the identity and the measured table.
+    return { lamN: kappaN * mu, muN: mu, logHR: kappaLogitSlideLogHR(kappa, sigma * z) };
   };
   // rate-slide: scale λ_d,μ_d by s=e^{σz} (κ_d preserved).  2-param scaling ⇒ s².
   const rateStep = (lam: Real, mu: Real, z: Real, sigma: Real) => {

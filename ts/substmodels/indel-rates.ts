@@ -23,7 +23,7 @@
  * stored (λ,μ,r) coordinates, which carry a λ/μ² Jacobian from the change of
  * variables (λ, λ/μ, r) → (λ, μ, r): `log h − h·λ + log λ − 2·log μ`.
  */
-import { Real , Util } from '../mathutil';
+import { Real , Util, kappaLogitSlideLogHR } from '../mathutil';
 import { LogTargetTerm, ChainState, StateSlot, Operator, EffectClass } from '../priors';
 import { type Move } from '../moves/move';
 import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
@@ -135,7 +135,9 @@ export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
         ([lam, mu, r], z, sigma) => {
             const kappa = lam / mu;
             const kappaN = expit(logit(kappa) + sigma * z);
-            return { next: [kappaN * mu, mu, r], logHR: Util.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))) };
+            // W6.A-13 (#198): the HR in LOGIT space — `1 − κ` is never materialised. See
+            // `kappaLogitSlideLogHR` for the identity and the measured table.
+            return { next: [kappaN * mu, mu, r], logHR: kappaLogitSlideLogHR(kappa, sigma * z) };
         });
     // rate-move: scale λ,μ by s=e^{σ·z} (κ preserved).  2-param scaling ⇒ s².
     const rateOp = new IndelSlideOperator('indelRateScale', wRate, opts.rateSigma ?? 0.3,

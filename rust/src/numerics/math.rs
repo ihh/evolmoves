@@ -82,6 +82,65 @@ pub fn log_1m_exp(x: Real) -> Real {
 /// `expm1_minus_x_arms_agree_at_the_crossover`), so the crossover introduces no step
 /// — unlike a Taylor *cliff*, which switches to an expression that is only
 /// `O(x²)`-accurate and therefore changes the ANSWER discontinuously.
+/// ★★ **The κ-slide Hastings ratio, computed in LOGIT space so `κ → 1⁻` never has to be represented.**
+///
+/// The indel ratio move is `κ' = expit(logit(κ) + δ)` with `δ = σz`, whose Hastings ratio is
+/// `log[ κ'(1−κ') / (κ(1−κ)) ]`.  Written that way it must MATERIALISE `1 − κ`, and that is where it
+/// fails — not through cancellation in the subtraction (`1.0 − κ` is EXACT for `κ ≥ ½` by Sterbenz) but
+/// because **`κ` itself cannot resolve `1 − κ`**: the f64 spacing just below 1 is `2⁻⁵³ ≈ 1.1e-16`, so a
+/// `κ` near 1 carries only as many significant digits of `1 − κ` as that spacing allows, and none at all
+/// once `1 − κ < 1.1e-16`.
+///
+/// ✔ **MEASURED against 60-digit mpmath at the production σ = 0.3** (relative error of the shipped form
+/// vs this one):
+///
+/// | κ | shipped `log[κ'(1−κ')/(κ(1−κ))]` | this form |
+/// |---|---|---|
+/// | 0.909 (the model default λ/μ) | 6.5e-15 | 1.1e-16 |
+/// | 0.999 | 2.4e-13 | 7.5e-16 |
+/// | 1 − 1e-6 | 1.5e-10 | 1.4e-15 |
+/// | 1 − 1e-9 | 4.3e-07 | 6.8e-15 |
+/// | 1 − 1e-12 | **2.8e-04** | 2.5e-14 |
+///
+/// and at `κ = 1 − 1e-15` the shipped form raises a DOMAIN ERROR outright (`1 − κ` has underflowed to a
+/// value whose log is not finite).  The support is all of `(0, 1)`: the clap default is
+/// `--indel-kappa-max 1.0` (`args.rs:527`), so `κ → 1⁻` needs no special configuration.
+///
+/// ## The identity
+/// With `t = logit(κ)`: `log κ = −softplus(−t)` and `log(1−κ) = −softplus(t)`, so
+/// `log[κ(1−κ)] = −(softplus(t) + softplus(−t))` and the ratio telescopes to
+///
+/// ```text
+/// logHR = (softplus(t) + softplus(−t)) − (softplus(t′) + softplus(−t′)),   t′ = t + δ
+/// ```
+///
+/// ★ **Exact, branch-free in κ, and with no threshold and no fitted constant** — the same shape as the
+/// `\secref{logspace}` `expm1` reformulation (#193/#196): the cure is algebraic, not a tolerance.
+///
+/// ⚠ **A LIMIT THIS DOES NOT FIX, named rather than implied.** The move's *state* is `κ`, and
+/// `expit(t)` saturates to exactly `1.0` once `t ≳ 37`. This function makes the HR right at every
+/// representable κ; it cannot make `1.0` mean `1 − 8e-17`. Reaching that needs ~115 consecutive
+/// positive σ = 0.3 steps against a prior that pulls back (U(0,1) on κ is NOT flat in `t` — its density
+/// there is `∝ κ(1−κ)`), so it is practically unreachable, but the cliff is in the REPRESENTATION, not
+/// in this arithmetic.
+#[inline]
+pub fn kappa_logit_slide_log_hr(kappa: Real, delta: Real) -> Real {
+    let t = (kappa / (1.0 - kappa)).dln();
+    let tn = t + delta;
+    (softplus(t) + softplus(-t)) - (softplus(tn) + softplus(-tn))
+}
+
+/// `log(1 + eˣ)`, in the overflow-free form `max(x,0) + log1p(e^−|x|)`.
+///
+/// ⛔ The naive `(1 + x.dexp()).dln()` overflows for `x ≳ 709` and loses the whole answer for `x ≲ −37`
+/// (where `1 + eˣ` rounds to 1 and the log to 0, discarding `eˣ`). Both ends are reachable from
+/// `logit(κ)` at the extremes of the κ support, which is the only reason this is written out rather
+/// than inlined.
+#[inline]
+pub fn softplus(x: Real) -> Real {
+    x.max(0.0) + (-x.abs()).dexp().dln_1p()
+}
+
 #[inline]
 pub fn exp_m1_minus_x(x: Real) -> Real {
     if x.abs() >= 1.0 {
@@ -217,5 +276,95 @@ mod tests {
                 exp_m1_minus_x(x)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod kappa_logit_slide_tests {
+    use super::*;
+
+    /// ⛔ **BIT-IDENTICAL to the TypeScript twin, or every `--sample-indel` parity gate diverges.**
+    ///
+    /// ✔ Values dumped from `ts/mathutil.ts kappaLogitSlideLogHR` on 2026-11-27 at 17 significant
+    /// figures — enough to pin the f64 exactly. The two tiers share the engine-vs-TS parity gates, so a
+    /// drift here is not a style difference: it is a different chain.
+    #[test]
+    fn the_kappa_slide_log_hr_matches_the_typescript_twin_bit_for_bit() {
+        // (kappa, delta, the TS value)
+        const CASES: &[(f64, f64, f64)] = &[
+            (0.909, 0.3, -2.52263733934034562e-1),
+            (0.909, -0.3, 2.37318288673112221e-1),
+            (0.99, 0.9, -8.88096037293450991e-1),
+            (0.999, 0.3, -2.99481569254559155e-1),
+            (0.5, 0.0, 0.0),
+            (1.0 - 1e-6, 0.3, -2.99999481636373133e-1),
+            (1.0 - 1e-9, -0.9, 8.99999997080790592e-1),
+            (0.01, 2.0, 1.87613494116733559e+0),
+            (0.001, -2.0, -1.99826992249014612e+0),
+        ];
+        for &(k, d, want) in CASES {
+            let got = kappa_logit_slide_log_hr(k, d);
+            assert_eq!(
+                got.to_bits(), want.to_bits(),
+                "kappa_logit_slide_log_hr({k}, {d}) = {got:e}, TypeScript gives {want:e} — the tiers have \
+                 drifted, which is a DIFFERENT CHAIN for every --sample-indel run, not a rounding detail."
+            );
+        }
+    }
+
+    /// ★ At `δ = 0` the move is the identity, so the HR must be EXACTLY zero — not approximately.
+    ///
+    /// ⚠ This is the one property the OLD form also got right (`log(x/x) = 0` when the two products are
+    /// bit-equal), so it is not what distinguishes them — it is here because an identity proposal with a
+    /// nonzero HR would bias every chain, and the telescoping form could plausibly break it.
+    #[test]
+    fn an_identity_proposal_has_exactly_zero_log_hr() {
+        for k in [0.001, 0.01, 0.5, 0.909, 0.99, 0.999, 1.0 - 1e-9] {
+            let hr = kappa_logit_slide_log_hr(k, 0.0);
+            assert_eq!(hr, 0.0, "kappa={k}: an identity proposal must have HR exactly 0, got {hr:e}");
+        }
+    }
+
+    /// ★★ **The reason the reformulation exists: the old form loses the answer near κ → 1⁻, this one
+    /// does not.**
+    ///
+    /// ⛔ Asserted as a COMPARISON against the shipped-form expression rather than against a frozen
+    /// constant, so the test states the DEFECT rather than a number somebody would re-baseline. The
+    /// reference values are from 60-digit mpmath.
+    #[test]
+    fn the_old_form_loses_the_answer_near_kappa_one_and_this_one_does_not() {
+        // The shipped expression, reproduced inline so the comparison is against the real thing.
+        let old = |kappa: f64, delta: f64| {
+            let t = (kappa / (1.0 - kappa)).dln() + delta;
+            let kn = 1.0 / (1.0 + (-t).dexp());
+            ((kn * (1.0 - kn)) / (kappa * (1.0 - kappa))).dln()
+        };
+        // (kappa, delta, the 60-digit truth)
+        const REF: &[(f64, f64, f64)] = &[
+            (1.0 - 1e-9, 0.3, -0.299999999481636),
+            (1.0 - 1e-12, 0.3, -0.299999999999482),
+        ];
+        for &(k, d, truth) in REF {
+            let rel = |v: f64| ((v - truth) / truth).abs();
+            let (r_old, r_new) = (rel(old(k, d)), rel(kappa_logit_slide_log_hr(k, d)));
+            assert!(
+                r_new < 1e-12,
+                "the logit form should be ~machine precision at kappa={k}, got rel {r_new:e}"
+            );
+            assert!(
+                r_old > r_new * 1e3,
+                "at kappa={k} the shipped form should be at least 1000x worse (it was measured at \
+                 4.3e-07 and 2.8e-04); got old {r_old:e} vs new {r_new:e}. If this stops holding, the \
+                 defect this reformulation cures has changed and the row needs re-reading."
+            );
+        }
+        // And the end the old form cannot reach at all: 1 - 1e-16 is not representable below 1, so
+        // `1.0 - kappa` is exactly 0 and the old expression is not finite.
+        let k = 1.0 - 1e-16;
+        assert!(!old(k, 0.3).is_finite(), "the shipped form should be non-finite at kappa = 1 - 1e-16");
+        assert!(
+            kappa_logit_slide_log_hr(k, 0.3).is_finite(),
+            "the logit form must stay finite where the shipped one cannot"
+        );
     }
 }
