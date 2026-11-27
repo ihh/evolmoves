@@ -582,8 +582,19 @@ impl CarriedClvScorer {
         // Per-class generators for the pendant/half block-diagonal exp matrices (raw-q when single-class).
         let revs = build_scorer_revs(&spec, block_a);
         let (history_j, history_x, l_jx) = delete_branch(base, j, x);
-        let nbrs: Vec<Node> =
+        let mut nbrs: Vec<Node> =
             neighbours_of(j, &base.tree).into_iter().filter(|&v| v != x).collect();
+        // ⛔ CANONICAL ORDER.  `neighbours_of` iterates `tree.iter()` — an `FxHashSet`, i.e. an order that
+        // is a function of the SET's construction history, not of its content.  This was the ONE
+        // `neighbours_of` consumer of fourteen that did not sort; the other thirteen all do, on the next
+        // line, because a float that depends on hash order is the [[canonical-enumeration-ledger-reproducibility]]
+        // class this repo has fixed repeatedly (checkpoint/resume, replica rungs, the ledger).
+        // ⚠ The anchors are very probably INTERCHANGEABLE here — `merge_branches` is l↔n symmetric in the
+        // ways that matter (the branch length is `llm + lmn`, and f64 `+` IS commutative ⇒ bit-identical;
+        // `make_branch_key` canonicalises the key; `tp_nodes` is sorted immediately below) — but that is an
+        // INFERENCE about every downstream reader of `contracted`, and sorting two elements costs nothing.
+        // ✔ MEASURED byte-neutral when this sort was added, so it buys consistency, not a behaviour change.
+        nbrs.sort_unstable();
         if nbrs.len() != 2 {
             return None; // scorer valid only for degree-3 j (batch-path precondition)
         }
