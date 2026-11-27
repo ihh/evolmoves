@@ -108,7 +108,16 @@ MEASURED the suspicious ones native-vs-TS.
 4. **message mismatch** / missing arity guard.
 5. **TS defect** — pin it so the gate fails when TS is fixed.
 
-## T0.1 — trait × bl-prior / Mode-2: CONFIRMED but MIS-LOCATED
+## T0.1 — trait × bl-prior / Mode-2: CONFIRMED but MIS-LOCATED  ✔ **FIXED 2026-11-27 (W6.A-9)**
+
+★ **CLOSED.** The fold position was MEASURED off the reference (`ts/run-analysis.ts` pushes
+`exponentialBranchLength` at :1220 and `traitCTMC` at :1240 ⇒ TS is `(E+owner+bl)+T`) and the engine now
+folds `trait_c` there, in ONE place (`full_prior_from_param`), with the 79 inline Mode-2 folds routed
+through it.  Gated by `engine-logsub-parity` §A5e, which reproduces the 3.553e-15 below under both
+perturbations.  ⚠ The UNFAITHFUL-PERMISSIVE half named in the next paragraph was closed separately: trait ×
+`--time-tree` is refused by name at `commands/mcmc.rs:2006`.  Detail: CLAUDE.md's Phase-B increment-6
+landmark + the plan's W6.A-9 row (which carries three corrections to its own scope).
+
 
 The plan suspected the trait prior was missing from the reattach accept/weight prior. **Measured: it is NOT.**
 The trait prior IS folded into both the reattach WEIGHT prior and the reattach weight LIKELIHOOD — both read

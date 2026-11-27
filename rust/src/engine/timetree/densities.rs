@@ -787,10 +787,13 @@ pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &
 
     let (mut hp, m2n, op_log_hr) = built.unwrap();
     derive_branch_lengths_into(&m2n.node_times, &m2n.clock_rates, &hp.tree, root, &mut hp.branch_length);
+    // ★ W6.A-9: the §A5 trait prior at the CLI position (after bl).  Constant across the toggle ⇒ cancels
+    // analytically, but it changes the f64 fold SEED, so it must be present on BOTH sides (Class-E).
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
     // bl-prior FRESH: cur on the base `history` (pre-toggle bl), new on the proposed `hp` (derived bl) —
     // the SA toggle changes derived lengths, so a baked pre-move bl-prior would be stale (task #83).
-    let cur_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), m2, &history.tree);
-    let new_prior = mode2_log_prior_onto(param_prior_const + log_bl_prior(&hp, bl_rate), &m2n, &hp.tree);
+    let cur_prior = full_prior_from_param(param_prior_const, bl_rate, trait_c, history, Some(m2));
+    let new_prior = full_prior_from_param(param_prior_const, bl_rate, trait_c, &hp, Some(&m2n));
     // new_ll of the proposed (toggled) history: the ACTIVE substitution factor (sub_factor_core — an OVERRIDE
     // owner's SubFactor:: variant, NOT Folded{base q}; #86/#89A) + the resident indel_factor (ConstantZero for
     // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner

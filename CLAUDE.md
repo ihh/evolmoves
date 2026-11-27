@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-26)
+## Current state (last updated 2026-11-27)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -128,8 +128,12 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 5 increments shipped; TRACK B-1 IS COMPLETE** and the first float-mover
-(**W6.A-13**) has landed: **W2-5** (track B-3,
+★ **PHASE B IS UNDER WAY — 6 increments shipped; TRACKS B-1 AND B-6 ARE BOTH COMPLETE.**  ★ **B-6 is
+CLOSED: BOTH float-movers have landed** (**W6.A-13** the κ-slide HR, **W6.A-9** the trait prior's fold
+POSITION), so the RULE-1 sequencing constraint no longer blocks **W3.A-2** or **W3.B-4**.  ⚠ Measured, each
+re-baselined NOTHING — both are byte-neutral on every config tried and `golden verify` is unmoved — but
+that is an OUTCOME, not a reason they could have been deferred: RULE 1 binds on whether a change CAN move a
+float, which is not knowable before the measurement.  The B-1 increments: **W2-5** (track B-3,
 the one the plan flags as irrecoverable-if-forgotten), **W2-1** (`--dump-engine-config`), **W2-2** (the
 wasm tier's oracle — `npm run test:wasm-tier`, now a CI job) and **W2-6** (the export census).  ⇒ **the
 wasm tier keeps an oracle after TS is deleted**, and the census says exactly how much of the surface that
@@ -159,7 +163,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **444 suites / 5033 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **444 suites / 5039 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -190,7 +194,8 @@ batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledge
 this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
-**(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019, ~93 min** (never run it concurrently with other jest; +7 on
+**(2)** `npx jest engine-logsub-parity` **alone** — **1025/1025, ~93 min** (never run it concurrently with other jest;
++6 on 2026-11-27 = the `§A5e` describe, W6.A-9's trait × second-prior-family gate; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
 seconds) **/ 759 tests, 39.4 min** — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
@@ -283,6 +288,59 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 6 — W6.A-9 (T0.1/#101): the trait prior's POSITION in the fold (2026-11-27)
+Plan `doc/plans/rust-endgame.md` §3 W6.A-9, track B-6 — the **second and last** float-mover RULE 1 pulled
+into Phase B, and it CLOSES B-6.  The §A5 trait prior was folded in the WRONG PLACE in `log_prior_full`
+and omitted entirely from 88 accept arms and from `apply_score_accept`.
+- **★ The position is MEASURED off the reference, not inferred.**  `ts/run-analysis.ts` pushes
+  `exponentialBranchLength` at **:1220** and `traitCTMC` at **:1240**, so TS's flat left-fold `sumPrior` is
+  `(E + owner + bl) + T`, with the dated terms (:1388+) after both.  The engine folded `T` BEFORE `bl`.
+- **⚠ WHY A CANCELLING TERM STILL MATTERS — the Class-E pattern, fourth instance.** `trait_prior` is
+  history-INDEPENDENT, so it cancels ANALYTICALLY in `new − cur`.  It does not cancel in f64: a shared
+  addend changes the fold SEED and `(a+T) − (b+T) ≠ a − b`.  `apply_score_accept` already RECEIVED
+  `trait_ref` and used it ONLY for `engine_likelihood` — while the comment four lines below it argues that
+  `owner_prior`, a term constant across the very same move, MUST be included for exactly this reason.
+- **SHIPPED AS ONE DERIVATION, NOT 94 EDITS:** `full_prior_from_param` gained a `trait_c` parameter folded
+  after `bl` and before the dated terms, and that is now the ONLY place the CLI fold order is written.
+  ★ The **79 inline Mode-2 folds** that spelled its body by hand (`mode2_log_prior_onto(param_prior_const +
+  log_bl_prior(…), …)`) are ROUTED THROUGH it — the same float ops in the same order ⇒ bit-neutral — which
+  removes the second place the order had to be kept in step, and the place `trait_c` would have been added
+  twice.  ⚠ **PLAN CORRECTION: that seed path is 79 sites across THREE files, not 77 in one** — 73 in
+  `state.rs` plus **6 the row never mentioned**, in DATED HELPERS (`timetree/densities.rs` 2,
+  `topology/moves.rs` 4).
+- **⛔⛔ PLAN CORRECTION — the row's "DOUBLE-COUNT hazard in the 6 trait arms" UNDERSTATES it, and the
+  mechanical fix is a NATS-LEVEL REGRESSION.**  In those arms `trait_prior(tm)` is **the moving quantity**:
+  it is evaluated TWICE, straddling the mutation of `tm`, and that re-evaluation IS the trait prior delta.
+  Substituting the loop-invariant `trait_c` — the edit the other 88 arms correctly take — **silently zeroes
+  the delta**.  Caught by reading the arm before trusting the uniform rewrite; the arms keep
+  `trait_prior(tm)`, moved into the `trait_c` SLOT so only its POSITION changes.
+- **THE GATE CLOSES A DEFERRAL §A5'S OWN HEADER DECLARED.**  That gate runs base TKF92 with trait as the
+  SOLE param-prior family — and with one family a fold has no ORDER to get wrong, so it was structurally
+  unable to see this.  Its header said so (*"co-active-family prior-fold … DEFERRED-BY-NAME"*), which is
+  this repo's standard tell for an untested property.  NEW **§A5e** (6 tests): trait × `bl-prior` and
+  trait × `indel+bl`, 3 fixtures, all **0.00e+0**.
+- **★★ PROVEN TO BITE, BOTH HALVES — AND THE TWO COMPOSITIONS ARE NOT REDUNDANT.**  OMISSION
+  (`apply_score_accept` drops `trait_c`): **6 of 6 fail**.  ORDER (trait before bl): **only the 3 `indel+bl`
+  cases fail**; all three `bl-prior` cases stay at 0.00e+0.  ⇒ **f64 `+` is COMMUTATIVE, so a two-term fold
+  `(bl, T)` cannot distinguish ANY ordering — only ASSOCIATIVITY fails, so catching a mis-ORDERED term needs
+  a THIRD term to change the GROUPING.**  A two-family gate can prove a term is PRESENT but never that it is
+  in the right PLACE.  ✔ Both perturbations reproduce the Tranche-0 audit's independently measured
+  **3.553e-15**, which is what ties the gate to the defect it was written for.
+- **⚠ Non-vacuity is asserted, not assumed:** each case re-runs the identical chain with the second family
+  switched OFF and requires the traces to DIFFER (90-119 of 120 rows do).  The defect lives in the fold
+  SEED, so a dormant second family would degenerate §A5e into a copy of §A5 — green against the bug.
+- **BYTE-NEUTRAL for every non-trait run, MEASURED:** `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved**; a pre-vs-post native A/B over **12 configs** (base / bl / indel / indel+bl / gtr / gamma4 /
+  invariable / gtr+gamma+bl / cat / raser / time-tree / time-tree+yule) byte-identical on `-o` **AND** the
+  full `--trace --thinning 1`.  ⛔ No trait model ⇒ `trait_c == 0.0` ⇒ `p + 0.0 == p` bit-exactly, so the
+  neutrality is STRUCTURAL, not a property of the configs that happened to be sampled.
+- ⚠ **Trait × `--time-tree` is CLI-REFUSED** (`commands/mcmc.rs:2006`), so the 6 dated-helper sites are
+  correct-by-construction but UNREACHABLE from the CLI today — fixed anyway, and said out loud rather than
+  presented as covered.
+- **GATES:** cargo **376**/0 · `golden verify` exit 0 unmoved · §A5e 6/6 at 0.00e+0 · all three clippy
+  seam-gates 0 · typecheck 0 · the FULL `engine-logsub-parity` backstop (the certifying measurement for a
+  shared-form change, since TS reaches this code over wasm).
 
 ### Rust-endgame Phase B, increment 5 — W6.A-13 (#198): the κ-slide HR in logit space (2026-11-27)
 Plan §3 W6.A-13, track **B-6** — the first of the two float-movers, which by RULE 1 must land BEFORE the

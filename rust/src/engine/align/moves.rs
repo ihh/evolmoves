@@ -672,11 +672,14 @@ pub(crate) fn cat_realign_fold(
     // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the SAME full_prior_from_param fold the CAT
     // reassign/alpha arms use (e_prior[indel, NO bl] + cat_log_prior, then bl via CLI order; task #83).
     let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
-    let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, history, mode2);
+    // ★ W6.A-9: the §A5 trait prior rides at the CLI position (after bl) on BOTH sides, so it cancels
+    // EXACTLY in `new − cur` — the same both-sites discipline the decoupled-base likelihood above uses.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
     let mut patched = rs.clone();
     patched.z_map = rep.new_z_map.clone();
     patched.profiles = rep.new_profiles.clone();
-    let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     // TS buildAlignProposal fold: logAccept = (logHR + priorDelta) + hookLogHR; accept draw LAST.
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
@@ -829,10 +832,13 @@ pub(crate) fn branch_site_realign_fold(
     // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the full_prior_from_param fold the branch-site
     // reassign/weight/ω arms use (e_prior[indel, NO bl] + branch_site prior, then bl via CLI order; task #83).
     let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
-    let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, history, mode2);
+    // ★ W6.A-9: the §A5 trait prior rides at the CLI position (after bl) on BOTH sides, so it cancels
+    // EXACTLY in `new − cur` — the same both-sites discipline the decoupled-base likelihood above uses.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
     let mut patched = rs.clone();
     patched.z_map = rep.new_z_map.clone();
-    let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, &h_prime, mode2);
+    let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
     let accept_draw = child.random().dln();

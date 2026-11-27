@@ -500,15 +500,23 @@ pub(crate) fn apply_score_accept(
     // `sumPrior(proposed) − currentPrior = (E_new + O) − (E_cur + O)` cancels it BIT-EXACTLY — dropping it makes
     // `(E_new+O)−(E_cur+O)` (TS) vs `E_new−E_cur` (engine) diverge by ~1e-15 when a bl/indel prior E is also
     // active (adversarial-review Finding 1).  Zero ⇒ byte-identical to the pre-fix path.
+    // ★ W6.A-9 (T0.1 / #101): the §A5 trait prior, folded AFTER bl — the reference's registration order
+    // (`exponentialBranchLength` :1220, `traitCTMC` :1240).  ⛔ This function already RECEIVED `trait_ref` and
+    // used it ONLY for `engine_likelihood`, never for the prior.  A branch-length move leaves the trait prior
+    // CONSTANT, so it cancels analytically in `new − cur` — but the same argument applies to `owner_prior`,
+    // which the comment directly below says must be included for exactly this reason: a shared addend changes
+    // the f64 fold seed, so `(a+T)−(b+T) ≠ a−b`.  Omitting it diverged 3.553e-15 from TS whenever trait was
+    // co-active with a bl/indel/gtr prior.  `trait_ref: None` ⇒ `+0.0` ⇒ byte-identical for every non-trait run.
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
     // curPrior BEFORE applying the change (reads the resident branch lengths).
-    let cur_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
+    let cur_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate) + trait_c; // bl AFTER owner (CLI order; task #83), trait AFTER bl (W6.A-9)
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
     let new_ll = engine_likelihood(h, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
-    let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate); // bl AFTER owner (CLI order; task #83)
+    let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate) + trait_c; // bl AFTER owner (CLI order; task #83), trait AFTER bl (W6.A-9)
     let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the

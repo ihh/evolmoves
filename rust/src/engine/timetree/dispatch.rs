@@ -994,13 +994,31 @@ pub(crate) fn mode2_log_prior_onto(acc: f64, m2: &Mode2State, tree: &Tree) -> f6
 /// rounding propagates into the running sum — a per-family delta is analytically identical but diverges
 /// ~1e-14 in a combined chain.  `pp_no_bl` is the substitution+indel+OWNER subtotal WITHOUT the
 /// branch-length prior (`engine_prior(bl=None) + owner` at that state); this helper appends `bl` AFTER the
-/// owner (CLI order — the CLI registers `exponentialBranchLength` AFTER every substitution owner) and then
-/// folds the Mode-2 dated terms on last.  bl-after-owner is required for an owner-plugin + `--bl-prior-rate`
-/// chain (task #83); for the common no-owner / no-bl case it is bit-identical (`engine_prior(bl=None)+bl ==
-/// engine_prior(bl)`; `log_bl_prior(None)=0`).  Mode-1 (no mode2) ⇒ the dated fold is inert.
+/// owner (CLI order — the CLI registers `exponentialBranchLength` AFTER every substitution owner), then the
+/// §A5 trait prior, and then folds the Mode-2 dated terms on last.  bl-after-owner is required for an
+/// owner-plugin + `--bl-prior-rate` chain (task #83); for the common no-owner / no-bl case it is
+/// bit-identical (`engine_prior(bl=None)+bl == engine_prior(bl)`; `log_bl_prior(None)=0`).  Mode-1 (no
+/// mode2) ⇒ the dated fold is inert.
+///
+/// ★ **W6.A-9 (T0.1 / #101) — `trait_c` enters HERE, after `bl` and before the dated terms, and this is the
+/// ONLY place the position is written.**  ⛔ The position is MEASURED off the reference, not inferred:
+/// `ts/run-analysis.ts` pushes `exponentialBranchLength` at **:1220** and `traitCTMC` at **:1240**, so TS's
+/// flat left-fold `sumPrior` is `(E + owner + bl) + T` — and the dated terms (`constantCoalescentFixedNe` et
+/// al., :1388+) come after both.  The engine used to fold trait BEFORE bl in `log_prior_full` and to omit it
+/// entirely from all 88 non-trait accept arms; `trait_prior` is history-INDEPENDENT so it cancels
+/// ANALYTICALLY in `new − cur`, but not in f64 — `(a+T)−(b+T) ≠ a−b` — which is the **Class-E** pattern this
+/// repo has now hit four times (reattach weight prior, realign prior delta, trait weight prior, here).
+/// Measured consequence before the fix: `maxHRΔ = 3.553e-15` on a trait × `--bl-prior-rate` chain, with `-o`
+/// and all 1200 trace rows byte-identical at the CLI — CLI-INVISIBLE, chased under the canary rule.
+///
+/// ⚠ **`trait_c` is the PRIOR scalar, never the trait likelihood.**  The data likelihood is a third additive
+/// factor inside `engine_likelihood`; passing it here would double-count it against `cur_ll`.
+///
+/// ✔ **Byte-neutral for every non-trait chain by construction**: no trait model ⇒ `trait_c == 0.0` ⇒
+/// `p + 0.0 == p` bit-exactly for every finite `p` and for ±∞.
 #[inline]
-pub(crate) fn full_prior_from_param(pp_no_bl: f64, bl_rate: Option<f64>, h: &History, mode2: Option<&Mode2State>) -> f64 {
-    let p = pp_no_bl + log_bl_prior(h, bl_rate);
+pub(crate) fn full_prior_from_param(pp_no_bl: f64, bl_rate: Option<f64>, trait_c: f64, h: &History, mode2: Option<&Mode2State>) -> f64 {
+    let p = pp_no_bl + log_bl_prior(h, bl_rate) + trait_c;
     match mode2 {
         Some(m2) => mode2_log_prior_onto(p, m2, &h.tree),
         None => p,

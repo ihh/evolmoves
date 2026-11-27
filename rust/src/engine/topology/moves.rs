@@ -723,8 +723,11 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             (e.parent, e.child, None, None)
         }
     };
+    // ★ W6.A-9: §A5 trait prior at the CLI position (after bl), on the home AND every candidate weight —
+    // a K-trial logSumExp does NOT cancel a shared addend the way a 2-state ratio does (Class-E).
+    let trait_c = trait_ref.map_or(0.0, trait_prior);
     // (4) K forward trials via the dated wrapper.
-    let prior_hist = mode2_log_prior_onto(param_prior_const + log_bl_prior(history, bl_rate), &base, &history.tree);
+    let prior_hist = full_prior_from_param(param_prior_const, bl_rate, trait_c, history, Some(&base));
     // INC-O2b: hoist the dated-forward base weight target (invariant across the K dated tries).  INC-O2d: + edge-peel sweeps.
     let base_llh_fwd = history_weight_target(history, spaces.target(), indel_factor, trait_ref);
     let (mut dfwd_pc0, mut dfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
@@ -737,7 +740,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             let mut cm = base.clone();
             cm.node_times = nt.clone();
             cm.clock_rates = nr.clone();
-            mode2_log_prior_onto(param_prior_const + log_bl_prior(&bd.h_prime, bl_rate), &cm, &bd.h_prime.tree)
+            full_prior_from_param(param_prior_const, bl_rate, trait_c, &bd.h_prime, Some(&cm))
         } else {
             0.0
         };
@@ -800,7 +803,8 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     let mut prior_hp = base.clone();
     prior_hp.node_times = new_times.clone();
     prior_hp.clock_rates = new_rates.clone();
-    let prior_hist_hp = mode2_log_prior_onto(param_prior_const + log_bl_prior(&h_prime, bl_rate), &prior_hp, &h_prime.tree);
+    let trait_c = trait_ref.map_or(0.0, trait_prior); // ★ W6.A-9 (reverse direction; see the forward note above)
+    let prior_hist_hp = full_prior_from_param(param_prior_const, bl_rate, trait_c, &h_prime, Some(&prior_hp));
     // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).  INC-O2d: + sweeps.
     let base_llh_rev = history_weight_target(&h_prime, spaces.target(), indel_factor, trait_ref);
     let (mut drev_pc0, mut drev_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
@@ -812,7 +816,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             let mut cm = base.clone();
             cm.node_times = ntr;
             cm.clock_rates = nrr;
-            mode2_log_prior_onto(param_prior_const + log_bl_prior(&bd_r.h_prime, bl_rate), &cm, &bd_r.h_prime.tree)
+            full_prior_from_param(param_prior_const, bl_rate, trait_c, &bd_r.h_prime, Some(&cm))
         } else {
             0.0
         };
