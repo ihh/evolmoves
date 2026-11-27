@@ -1744,3 +1744,65 @@ fn the_harness_spawns_only_the_native_binary() {
          {spawn_free} spawn NOTHING"
     );
 }
+
+/// ★★ **W2-2 — the wasm-tier harness must import NO TypeScript kernel module.**
+///
+/// `scripts/wasm-tier/verify.mjs` is the wasm tier's oracle AFTER the TS kernel is deleted: it feeds the
+/// native binary's own resolved engine question to the WASM build and compares the trajectory digest
+/// against a frozen golden cell.
+///
+/// ⛔ **If it imported the TS kernel it would be the very thing it replaces** — and it would stop working
+/// on precisely the day it is most needed, with the breakage surfacing as a module-not-found error long
+/// after anyone remembers why. Its own header asserts "imports NO `ts/` kernel module, by construction";
+/// this is what makes that a checked fact rather than a comment.
+///
+/// ⚠ **Needles assembled at runtime**, for the same reason the sibling scanner does it: a source-text
+/// guard stated plainly in the text it guards trips on itself. (That sibling's first version did exactly
+/// that.)
+///
+/// ⚠ **Scoped to the KERNEL, not to all of `ts/`.** The harness may legitimately reference a `ts/` PATH in
+/// prose — its header explains why `ts/ledger/kernel-provenance.generated.ts` cannot serve as the
+/// staleness record. What must not appear is an `import`/`require` of a kernel module.
+#[test]
+fn the_wasm_tier_harness_imports_no_typescript_kernel() {
+    const HARNESS: &str = include_str!("../../scripts/wasm-tier/verify.mjs");
+    const WRITER: &str = include_str!("../../scripts/wasm-tier/write-provenance.mjs");
+
+    // An import/require whose specifier reaches into `ts/`.  Assembled so this file does not match.
+    let import_forms: Vec<String> = [("imp", "ort"), ("requ", "ire")]
+        .iter().map(|(a, b)| format!("{a}{b}")).collect();
+    let ts_specifiers: Vec<String> = ["'../../ts/", "\"../../ts/", "'../ts/", "\"../ts/", "'./ts/", "\"./ts/"]
+        .iter().map(|s| s.to_string()).collect();
+
+    for (label, src) in [("verify.mjs", HARNESS), ("write-provenance.mjs", WRITER)] {
+        for line in src.lines() {
+            // Only statement lines, not prose: a doc line mentioning a path is fine and is EXPECTED
+            // (the header explains why the gitignored TS provenance file cannot be used).
+            let t = line.trim_start();
+            if t.starts_with('*') || t.starts_with("//") || t.starts_with("/*") {
+                continue;
+            }
+            if import_forms.iter().any(|k| t.contains(k.as_str()))
+                && ts_specifiers.iter().any(|s| line.contains(s.as_str()))
+            {
+                panic!(
+                    "{label} imports a TypeScript module:\n    {line}\n\
+                     This harness IS the wasm tier's post-retirement oracle. Importing `ts/` makes it die \
+                     with the kernel it was built to outlive."
+                );
+            }
+        }
+    }
+
+    // Non-vacuity: the scanner must actually be reading the files, or the loop above is vacuous for
+    // any reason (a renamed path, an empty include).  Both carry their own name in the header.
+    assert!(HARNESS.contains("wasm-tier"), "the harness source did not load");
+    assert!(WRITER.contains("provenance"), "the writer source did not load");
+    // And it must see real import statements, or the `import_forms` needle has drifted and would never
+    // match a BAD line either.
+    let imports_seen = HARNESS.lines().filter(|l| {
+        let t = l.trim_start();
+        !t.starts_with('*') && !t.starts_with("//") && import_forms.iter().any(|k| t.contains(k.as_str()))
+    }).count();
+    assert!(imports_seen >= 3, "the import scanner found only {imports_seen} import statements — the needle has drifted");
+}

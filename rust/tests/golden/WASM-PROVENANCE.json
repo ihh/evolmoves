@@ -1,0 +1,9 @@
+{
+  "_comment": "W2-2: the COMMITTED record of which wasm build the wasm-tier harness was last verified against. rust/pkg is gitignored, so without this a stale wasm is undetectable — and a stale wasm produces a number rather than an error (T-4, three incidents). Regenerate with scripts/wasm-tier/write-provenance.mjs IN THE SAME CHANGE as the engine edit that moved it.",
+  "artifacts": {
+    "rust/pkg/evolmoves_bg.wasm": "7c4d4aec969186f5cdf24b2079ac94d0af15b2f68eae4b61f7327643481882cc",
+    "rust/pkg-web/evolmoves_bg.wasm": "7c4d4aec969186f5cdf24b2079ac94d0af15b2f68eae4b61f7327643481882cc"
+  },
+  "git_commit": "3c573f985794f9d4dffdbca857afdd59b33c4e9a",
+  "git_dirty_at_write": true
+}

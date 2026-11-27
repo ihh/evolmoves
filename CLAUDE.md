@@ -128,9 +128,11 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 2 increments shipped** (**W2-5**, track B-3, the one the plan flags as
-irrecoverable-if-forgotten; and **W2-1**, the head of track B-1, which also measured the wasm oracle's
-core end-to-end so **W2-2 is unblocked**).  The remaining tracks (§6): **W2** (the wasm tier's oracle; until it
+★ **PHASE B IS UNDER WAY — 3 increments shipped, and TRACK B-1's SPINE IS COMPLETE**: **W2-5**
+(track B-3, the one the plan flags as irrecoverable-if-forgotten), **W2-1** (`--dump-engine-config`) and
+**W2-2** (the wasm tier's oracle — `npm run test:wasm-tier`, now a CI job).  ⇒ **the wasm tier keeps an
+oracle after TS is deleted**, which was the track's whole purpose; what remains in B-1 is **W2-6** (the
+export census).  The remaining tracks (§6): **W2** (the wasm tier's oracle; until it
 exists, deleting TS removes that tier's only oracle) and **W9** (repointing the web layer onto Rust/wasm),
 plus the **B-6b RE-BASELINE WINDOW** (W11-1 / O5, the fixed shared Audit summation order), which must land
 while the 1019-case `engine-logsub-parity` backstop still pins the fold order against an independent
@@ -204,7 +206,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **369 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **370 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -278,6 +280,47 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 3 — W2-2: the wasm tier keeps an oracle (2026-11-27)
+Plan §3 W2-2, completing track **B-1**'s spine.  `scripts/wasm-tier/verify.mjs` +
+`scripts/wasm-tier/write-provenance.mjs`, `npm run test:wasm-tier`, and a `wasm-tier` CI job.
+- **THE PROBLEM:** 14 jest suites compare a TS library path against the WASM build, and every one dies
+  with the TS kernel — after retirement both legs reach the same Rust engine, so they would compare a
+  thing to itself.  The wasm tier is one the project SHIPS (the browser runs it; the ledger's audit tier
+  rests on native⇔wasm bit-identity), so it cannot be left without an oracle.
+- **THE REPLACEMENT, in one number per cell:** run the native binary at a golden cell's own argv with
+  `--reproducible --dump-engine-config`, feed **those exact bytes** to
+  `engine_run_mcmc_native_trajectory_hash`, assert the digest equals the cell's FROZEN
+  `trajectory-digest`.  ✔ **4 of 7 mcmc cells verified** (`base-dna 3596ac42a66ac461`, `gtr`, `gamma4`,
+  `gy94-codon`); the other three are REFUSAL cells with no trajectory to digest and are skipped by name.
+  ★ One comparison covers the WHOLE engine — every move, every kernel, the entire accept stream — against
+  a value the golden tier has already provenanced.
+- **★★ THE STALENESS GATE NEEDED A COMMITTED ARTIFACT, AND THERE WAS NONE.**  T-4 (a native-only rebuild
+  leaving the wasm leg on old code) has bitten this repo **three times**, and a stale wasm does not fail
+  loudly — it produces a NUMBER.  `npm run provenance` already computes digests but writes
+  `ts/ledger/kernel-provenance.generated.ts`, which `.gitignore:38` EXCLUDES, while `rust/.gitignore`
+  excludes `/pkg` and `/pkg-web` — so **nothing about the built wasm survived in git**.  ⇒ NEW
+  `rust/tests/golden/WASM-PROVENANCE.json`, the first committed record, and a mismatch **REFUSES with
+  exit 2** rather than warning.  ⚠ Its regeneration must land in the SAME commit as the engine edit that
+  moved it, or there is a window in which the tier verifies against the wrong engine while the commit
+  looks clean.
+- **⛔ EXIT 2 (cannot run) IS DELIBERATELY DISTINCT FROM EXIT 0.**  *"The harness could not run"* must
+  never read as *"the engine agrees"* — a CI job that silently passes when `rust/pkg` is absent is the
+  exact failure mode this tier exists to prevent.  Measured: clean 0, `--perturb` 0, no-cells 2, stale
+  wasm 2, missing provenance 2.
+- **★ A FOURTH NON-VACUITY CONDITION THE ROW DID NOT NAME — and it was a real hole in my first version.**
+  It reported *"7 cells, 0 failures"* while COMPARING only 4, because refusal cells are skipped.  So
+  `compared` is now counted separately and zero is exit 2: a family that drifted to all-refusal cells
+  would otherwise iterate seven and assert nothing.  ⚠ The same shape as the row's own condition (c) (an
+  empty `--only` filter), one level in.
+- **★ `--perturb` INVERTS THE VERDICT, on purpose:** under it a PASS is the failure, because it would mean
+  the dumped config is not reaching the engine and every green verify is vacuous.  It is a CI step.
+- **The header's claim that it imports no `ts/` kernel module is a CHECKED FACT**, not a comment —
+  `the_wasm_tier_harness_imports_no_typescript_kernel` (proven to bite by adding a real import).  ⚠ Scoped
+  to import/require STATEMENTS, so the header may still DISCUSS a `ts/` path in prose, which it must:
+  it explains why the gitignored TS provenance file cannot serve as the staleness record.
+- **GATES:** cargo **370** (+1) · `npm run test:wasm-tier` 4/4 cells · `--perturb` detected 4/4 · tier-1
+  **370/370 suites, 3255/3255** · typecheck 0.  ⛔ No engine source touched, so no backstop.
 
 ### Rust-endgame Phase B, increment 2 — W2-1: `--dump-engine-config`, and a dump broken for every real run (2026-11-27)
 Plan §3 W2-1, the head of track **B-1** (the wasm tier's oracle).  Writes the RESOLVED engine question —

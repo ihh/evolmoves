@@ -134,6 +134,43 @@ jobs:
       - name: Golden fixtures (evolmoves golden verify)
         run: ./rust/target/release/evolmoves golden verify
 
+  # ── W2-2: the WASM TIER'S ORACLE.  Fourteen jest suites compare a TS library path against the WASM
+  #    build, and every one of them dies with the TS kernel — after retirement both legs reach the same
+  #    Rust engine, so they would compare a thing to itself.  This job keeps that tier an oracle: for each
+  #    mcmc golden cell it dumps the native binary's RESOLVED engine question, feeds those exact bytes to
+  #    the WASM export, and asserts the digest equals the cell's FROZEN trajectory-digest.
+  #    ⛔ It needs BOTH wasm targets built (the committed provenance record covers pkg and pkg-web) and
+  #    the native binary, so it cannot ride in the `rust` job, which builds no wasm.
+  wasm-tier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo
+            rust/target
+          key: ${{ runner.os }}-cargo-wasm-tier-${{ hashFiles('rust/Cargo.lock') }}
+      - run: npm ci
+      # Both wasm targets: the provenance record covers pkg AND pkg-web, and a partial build would make
+      # the staleness check refuse (exit 2) rather than silently verify against half an artifact.
+      - run: npm run build:wasm
+      - name: Build the native binary
+        run: cargo build --release --features cli --manifest-path rust/Cargo.toml
+      # ⚠ The harness exits 2 when it CANNOT RUN (stale wasm, missing binary, no cells matched) and 1 when
+      #    a digest differs.  Both fail the job — "the harness could not run" must never read as "the
+      #    engine agrees", which is the failure mode this whole tier exists to prevent.
+      - name: wasm tier (native == wasm, one digest per golden cell)
+        run: npm run test:wasm-tier
+      # The harness's own self-test: perturbing one config field MUST change the digest.  If it does not,
+      # the dumped config is not reaching the engine and every green result above is vacuous.
+      - name: wasm tier self-test (--perturb must be detected)
+        run: node scripts/wasm-tier/verify.mjs --perturb
+
   # ── W1-7: the RE-BASELINE guardrail.  Golden verification is already gated transitively (the `rust`
   #    job's `cargo test --features cli` runs the three golden tiers), so an ENGINE CHANGE cannot merge
   #    unnoticed.  What was unguarded is the opposite move: making a failing tier green by re-minting or
