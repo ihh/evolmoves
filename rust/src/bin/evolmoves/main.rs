@@ -17,6 +17,7 @@ use evolmoves::models::mixdom_d3f1::{mixdom_d3f1_term_wire, MIXDOM_D3F1_ALPHABET
 use evolmoves::engine::HistoryData;
 use evolmoves::io::{parse_stockholm_min, parse_tree_and_msa, parse_tree_and_msa_fixed_gaps_as_missing, ParsedTreeMsa};
 use std::fs;
+use evolmoves::numerics::exec_mode::GpuPolicy;
 use std::process::exit;
 
 // ---- modules (split out of the former 4.9k-line main.rs; pure code motion) ----
@@ -41,14 +42,30 @@ fn main() {
 /// Dispatch a parsed CLI.  Factored out of `main` so `launch` can re-enter with a synthetic mcmc
 /// argv (recursion) — reusing the ENTIRE clap→config→run path, so a replayed manifest is bit-identical
 /// to a direct `mcmc` run with the same flags.
-fn dispatch(cli: Cli) {
+/// Apply the top-level GLOBAL flags (`--fast`, `--reproducible`/`--ledger`, `--gpu`) to the process
+/// state, and return whether the GPU tier is actually engaged.
+///
+/// ⛔ **Factored out for `launch` (W6.A-18), and the bug it fixes is a SILENT ONE.** `launch` builds a
+/// synthetic `["evolmoves","mcmc", …]` argv and re-enters the dispatcher; that argv carries no globals,
+/// so re-running this block with it RESET the process state the OUTER invocation had set —
+/// `set_reproducible(false)` over an Audit run.  ✔ MEASURED: `--reproducible launch <m>` produced a
+/// trace BYTE-IDENTICAL to a plain fast `mcmc` and DIFFERENT from `--reproducible mcmc` (first at
+/// iteration 27, ~1 ULP), i.e. **the audit/ledger tier was unreachable through the replay path** — the
+/// one path whose whole purpose is reproducible replay.  ⇒ the replay now MERGES: the outer decision
+/// stands unless the manifest's own options ask for more.
+///
+/// ⚠ `prior_reproducible` / `prior_gpu` are what the caller already established (`false` / `Neither`
+/// for a fresh process); on the replay re-entry they are the outer invocation's, so a manifest that
+/// says nothing cannot UNDO a command-line `--reproducible`.
+fn apply_globals(cli: &Cli, prior_reproducible: bool, prior_gpu: GpuPolicy) -> bool {
     // ExecMode (INC-O2* Phase-2): the native CLI is FAST (ExecMode::Throughput) BY DEFAULT — the
     // reassociated/SIMD hot kernels (up-down sweep, matmul); DB-correct + deterministic per-binary, but NOT
     // cross-tier bit-identical.  `--reproducible`/`--ledger` opts into the bit-identical,
     // native⇔wasm-reproducible, ledger-auditable Audit path.  Set BEFORE any engine run (covers launch
     // re-entry).  The lib DEFAULT stays Audit, so wasm/TS + any non-CLI embedder are unaffected — only the
     // binary flips here.
-    if cli.fast && cli.reproducible {
+    let reproducible = cli.reproducible || prior_reproducible;
+    if cli.fast && reproducible {
         eprintln!("Error: --fast (now the default) and --reproducible/--ledger are contradictory.");
         exit(1);
     }
@@ -56,15 +73,15 @@ fn dispatch(cli: Cli) {
     // accept / Hastings / RNG stay on the deterministic CPU engine).  It is a ~1e-3-perturbed, DB-correct but
     // NOT bit-identical posterior ⇒ NEVER audit/ledger-eligible ⇒ contradictory with --reproducible/--ledger.
     // Default `neither` ⇒ the policy is Neither ⇒ no engine kernel reads the GPU ⇒ byte-identical to today.
-    use evolmoves::numerics::exec_mode::{
-        gpu_compiled_in, set_gpu_policy, set_mode, ExecMode, GpuPolicy,
-    };
-    let gpu = GpuPolicy::parse(&cli.gpu).unwrap_or_else(|| {
+    use evolmoves::numerics::exec_mode::{gpu_compiled_in, set_gpu_policy, set_mode, ExecMode};
+    let parsed_gpu = GpuPolicy::parse(&cli.gpu).unwrap_or_else(|| {
         eprintln!("Error: --gpu must be one of neither|felsenstein|both (got '{}').", cli.gpu);
         exit(1);
     });
+    // A policy this invocation did not state falls back to the caller's.
+    let gpu = if parsed_gpu == GpuPolicy::Neither { prior_gpu } else { parsed_gpu };
     let mut gpu_on = gpu != GpuPolicy::Neither;
-    if gpu_on && cli.reproducible {
+    if gpu_on && reproducible {
         eprintln!("Error: --gpu (the GPU-f32 statistical tier) and --reproducible/--ledger (the bit-identical audit tier) are contradictory — the GPU tier is never audit/ledger-eligible.");
         exit(1);
     }
@@ -97,7 +114,7 @@ fn dispatch(cli: Cli) {
     if gpu_on {
         set_mode(ExecMode::GpuF32); // the statistical GPU tier (non-reproducible, never audit)
     } else {
-        evolmoves::numerics::detgemm::set_reproducible(cli.reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
+        evolmoves::numerics::detgemm::set_reproducible(reproducible); // --reproducible ⇒ Audit; else ⇒ Throughput (fast default)
     }
     // ★ **REPORT WHAT THE GPU ACTUALLY DID (W6.A-3 part 2).**  Fixing "the binary cannot offload" left
     // the sibling untouched: on a build that CAN, `--gpu` still declined silently.  ✔ MEASURED on 2×
@@ -106,25 +123,45 @@ fn dispatch(cli: Cli) {
     // about none.  The engine records the first outcome; this prints it ONCE, after the run.
     //
     // ⚠ Registered BEFORE the subcommand so it also fires on the `exit()` paths the handlers take.
+    gpu_on
+}
+
+/// Prints the GPU gate's first outcome once, on drop, so it fires on the `exit()` paths too.
+struct GpuReport;
+impl Drop for GpuReport {
+    fn drop(&mut self) {
+        use evolmoves::numerics::exec_mode::{gpu_offload_note, GPU_FELS_MIN_COLS_DEFAULT};
+        match gpu_offload_note() {
+            Some(note) => eprintln!("GPU: {note}."),
+            // The gate was never reached: this subcommand runs no Felsenstein peel at all, so
+            // `--gpu` could not have applied.  Saying so beats silence — the alternative is a
+            // user believing a GPU number came out of `consensus-tree`.
+            None => eprintln!(
+                "GPU: --gpu was requested but no Felsenstein peel ran, so it had no effect on \
+                 this subcommand."
+            ),
+        }
+        let _ = GPU_FELS_MIN_COLS_DEFAULT;
+    }
+}
+
+fn dispatch(cli: Cli) {
+    let gpu_on = apply_globals(&cli, false, GpuPolicy::Neither);
     if gpu_on {
         let _report = GpuReport;
-        struct GpuReport;
-        impl Drop for GpuReport {
-            fn drop(&mut self) {
-                use evolmoves::numerics::exec_mode::{gpu_offload_note, GPU_FELS_MIN_COLS_DEFAULT};
-                match gpu_offload_note() {
-                    Some(note) => eprintln!("GPU: {note}."),
-                    // The gate was never reached: this subcommand runs no Felsenstein peel at all, so
-                    // `--gpu` could not have applied.  Saying so beats silence — the alternative is a
-                    // user believing a GPU number came out of `consensus-tree`.
-                    None => eprintln!(
-                        "GPU: --gpu was requested but no Felsenstein peel ran, so it had no effect on \
-                         this subcommand."
-                    ),
-                }
-                let _ = GPU_FELS_MIN_COLS_DEFAULT;
-            }
-        }
+        return dispatch_cmd(cli.cmd);
+    }
+    dispatch_cmd(cli.cmd)
+}
+
+/// ★ W6.A-18 — the `launch` RE-ENTRY: apply the replay's globals MERGED with the outer invocation's,
+/// then run the command.  Never `dispatch`, which would start from `false`/`Neither` and discard them.
+pub(crate) fn dispatch_replay(cli: Cli) {
+    let prior_reproducible = evolmoves::numerics::detgemm::is_reproducible();
+    let prior_gpu = evolmoves::numerics::exec_mode::gpu_policy();
+    let gpu_on = apply_globals(&cli, prior_reproducible, prior_gpu);
+    if gpu_on {
+        let _report = GpuReport;
         return dispatch_cmd(cli.cmd);
     }
     dispatch_cmd(cli.cmd)

@@ -195,4 +195,118 @@ maybe('native launch == native mcmc (faithful manifest replay)', () => {
       for (const f of files) { try { fs.unlinkSync(f); } catch { /* */ } }
     }
   }, 300000);
+
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════
+  // W6.A-18 — `launch`'s replay must carry the TOP-LEVEL GLOBAL flags.
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════
+
+  test('--reproducible survives the launch re-dispatch (the AUDIT tier is reachable through replay)', () => {
+    // ⛔ **THE DEFECT.** `commands/launch.rs` built a synthetic `["evolmoves","mcmc", …]` argv and
+    // re-entered `dispatch`, which re-ran `set_reproducible(cli.reproducible)` — with `false`, because
+    // the synthetic argv carries no globals.  So the outer `--reproducible` was OVERWRITTEN and
+    // `--reproducible launch <m>` ran in THROUGHPUT: the audit/ledger tier was unreachable through the
+    // one path whose entire purpose is reproducible replay.
+    //
+    // ⛔⛔ **AND WHY THE SIBLING TEST ABOVE COULD NOT SEE IT: it compares `out.sto`.**  This repo has
+    // MEASURED that layer as blind to ULP-level ExecMode differences — T4.2 over four cells: trajectory
+    // digest 4/4 discriminating, `trace.tsv` 2/4, **`out.sto` 0/4** — because reassociation shifts
+    // `log_hr` by ~1 ULP without flipping an accept on a short chain.  Both legs of that test are
+    // spawned through a helper that prepends `--reproducible`, so one leg silently ran Throughput and
+    // the byte comparison still passed.  Third recorded instance of the trap.
+    //
+    // ⇒ **this test compares the TRACE**, at `--thinning 1`, and asserts BOTH directions plus the
+    //   non-vacuity control that makes them distinguishable.
+    const input = tmp('in', DNA);
+    const files: string[] = [input];
+    const sink = (n: string) => { const p = tmp(n, ''); files.push(p); return p; };
+    try {
+      // A manifest written by the reference, repointed at our own sinks, tracing every iteration.
+      const seed = tmp('seedmanifest', '');
+      files.push(seed);
+      const tsOut = sink('tsout');
+      const w = ts(['mcmc', '-i', input, '-s', '42', '-n', '40', '--thinning', '1', '-o', tsOut, '--manifest', seed]);
+      expect(w.status).toBe(0);
+      const m = JSON.parse(fs.readFileSync(seed, 'utf-8'));
+      const lOut = sink('lout'); const lTrace = sink('ltrace');
+      m.outputs.outputAbsPath = lOut; m.outputs.traceAbsPath = lTrace;
+      m.options.output = lOut; m.options.trace = lTrace;
+      const manifest = tmp('manifest', JSON.stringify(m));
+      files.push(manifest);
+
+      const read = (p: string) => fs.readFileSync(p, 'utf-8');
+      const runLaunch = (globals: string[]) => {
+        try { fs.unlinkSync(lTrace); } catch { /* */ }
+        const r = spawnSync(NATIVE, [...globals, 'launch', manifest], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+        expect(r.status).toBe(0);
+        return read(lTrace);
+      };
+      const runMcmc = (globals: string[]) => {
+        const o = sink('mout'); const t = sink('mtrace');
+        const r = spawnSync(NATIVE, [...globals, 'mcmc', '-i', input, '-s', '42', '-n', '40',
+          '--thinning', '1', '-o', o, '--trace', t], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+        expect(r.status).toBe(0);
+        return read(t);
+      };
+
+      const launchAudit = runLaunch(['--reproducible']);
+      const launchFast = runLaunch([]);
+      const mcmcAudit = runMcmc(['--reproducible']);
+      const mcmcFast = runMcmc([]);
+
+      // ⛔ THE CONTROL FIRST — without it the two assertions below are the same assertion, and the test
+      //    would pass on a fixture where the two exec modes happen to coincide (which this repo has
+      //    measured as a real possibility).
+      expect(mcmcAudit).not.toBe(mcmcFast);
+
+      // ★ The deliverable, both directions: the replay lands in whichever tier the COMMAND LINE asked
+      //   for, not whichever the synthetic argv's absent globals imply.
+      expect(launchAudit).toBe(mcmcAudit);
+      expect(launchFast).toBe(mcmcFast);
+      expect(launchAudit).not.toBe(launchFast);
+    } finally {
+      for (const f of files) { try { fs.unlinkSync(f); } catch { /* */ } }
+    }
+  }, 600000);
+
+  test("a manifest's own `gpu` option is replayed, not falsely refused as unported", () => {
+    // ⛔ `native_flags` came from `Cli::command().find_subcommand("mcmc").get_arguments()`, which
+    // EXCLUDES the three `global = true` args, so a manifest carrying `options.gpu` — the encoding the
+    // REFERENCE writes, and which the reference HONOURS (measured: it prints "Compute backend: GPU
+    // (WebGPU/WGSL f32)") — was refused "launch: manifest option --gpu not yet supported by the native
+    // binary".  That is FALSE: W6.A-3 ported `--gpu` two commits earlier.  A Pattern-8 refusal
+    // prescribing work already done.
+    //
+    // ⚠ FEATURE-AWARE, like the two `--gpu` gates in `native-cli-flag-surface`: on the canonical
+    //   `--features cli` build the honoured flag WARNS and falls back; on a `--features "cli gpu"` build
+    //   it engages.  Either way it must NOT be refused.
+    const bi = spawnSync(NATIVE, ['build-info'], { encoding: 'utf-8', timeout: 60000, cwd: REPO });
+    expect(bi.status).toBe(0);
+    const hasGpu = (JSON.parse(bi.stdout).cargo_features as string[]).includes('gpu');
+
+    const input = tmp('in', DNA);
+    const out = tmp('o', '');
+    const manifest = tmp('manifest', JSON.stringify({
+      manifestVersion: 1,
+      command: 'mcmc',
+      options: { iterations: '5', seed: '42', gpu: true },
+      inputs: { inputAbsPath: input, modelAbsPath: null },
+      outputs: { outputAbsPath: out, traceAbsPath: null },
+    }));
+    try {
+      const r = spawnSync(NATIVE, ['launch', manifest], { encoding: 'utf-8', timeout: 180000, cwd: REPO });
+      const err = r.stderr ?? '';
+      expect(err).not.toContain('not yet supported by the native binary');
+      expect(r.status).toBe(0);
+      if (hasGpu) {
+        // The offload gate RECORDS its first outcome and the CLI reports it once (W6.A-3 part 2).
+        expect(err).toContain('GPU:');
+      } else {
+        // The declared fallback, announced rather than silent.
+        expect(err).toContain('WARN: --gpu');
+        expect(err).toContain('built WITHOUT the GPU host');
+      }
+    } finally {
+      for (const f of [input, out, manifest]) { try { fs.unlinkSync(f); } catch { /* */ } }
+    }
+  }, 300000);
 });

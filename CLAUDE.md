@@ -306,8 +306,23 @@ refused by name, before anything else is examined.*
   `options.gpu` in a manifest is refused *"not yet supported by the native binary"* though W6.A-3
   ported it two commits earlier.  ⛔ Invisible because `native-cli-launch`'s parity test compares
   **`out.sto` only** — the layer this repo has twice measured as BLIND to ULP-level ExecMode
-  differences (T4.2: digest 4/4, trace 2/4, `out.sto` **0/4**).  Third recorded instance.  Filed as
-  **W6.A-18**, NOT fixed here: it is a distinct root cause and its gate must compare the TRACE.
+  differences (T4.2: digest 4/4, trace 2/4, `out.sto` **0/4**).  Third recorded instance.
+- **★ W6.A-18 THEN SHIPPED (same day), and the fix is a SINGLE AUTHORITY rather than a second source of
+  truth.**  The global preamble is extracted as `apply_globals(cli, prior_reproducible, prior_gpu)`,
+  called by `dispatch` (from `false`/`Neither`) and by a new `dispatch_replay` (from the LIVE state,
+  read via `detgemm::is_reproducible()` / `exec_mode::gpu_policy()` — the authorities that already hold
+  it), so the replay MERGES rather than resets and a manifest that says nothing cannot UNDO a
+  command-line `--reproducible`; `native_flags` now CHAINS the top-level command's arguments, a
+  derivation rather than a list.  ✔ MEASURED both directions plus the control: `--reproducible launch`
+  trace == `--reproducible mcmc` trace, plain `launch` == plain `mcmc`, and **the two DIFFER** — the
+  control that makes those two distinguishable assertions rather than one.  ★ **GATED ON THE TRACE**,
+  proven to bite by reverting both halves — and the decisive observation is that the **four
+  PRE-EXISTING cases in the same file stayed GREEN**, i.e. the blindness measured rather than argued.
+  ⚠ ONE residual NAMED: `gpu: "both"` (the native's 3-valued spelling) is still dropped, because the
+  spec types `gpu` as a BOOLEAN and both tiers' `coerceOption` map a string through `v === 'true'`
+  identically — the difference is that the reference's `launch` passes options to the mcmc action
+  DIRECTLY while the native reconstructs an argv from overrides-vs-defaults.  `gpu: true`, the only
+  spelling either WRITER emits, works.
 - **⛔ AND THE CRITIC CAUGHT ME CORRECTING THE FALSE `rho` CLAIM IN ONE OF ITS THREE COPIES** — the
   plan row even REASONED FROM the false premise.  All three now agree.  That is this file's own
   update-together rule, violated inside a single commit's deliverables.
