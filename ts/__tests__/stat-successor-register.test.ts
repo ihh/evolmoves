@@ -27,6 +27,7 @@ import {
   STAT_SUCCESSOR_REGISTER,
   type StatSuccessorRow,
 } from '../stat-successor-register';
+import { auditCitedPaths, danglingCitationMessage } from './__test_helpers__/cited-paths';
 
 const HERE = __dirname;
 
@@ -138,6 +139,37 @@ describe('the W5-6 stat-successor register cannot drift from the filesystem', ()
     // Non-vacuity: the detector must actually find the known seven, or a regex typo would make both
     // set comparisons trivially pass with two empty lists.
     expect(trivialOnly.length).toBeGreaterThanOrEqual(7);
+  });
+
+  /**
+   * ★★ **A path a row claims ALREADY EXISTS must exist — the provenance-lie guard.**
+   *
+   * The rationale, the present/future asymmetry and the measurements are in
+   * `__test_helpers__/cited-paths.ts`, shared with `unit-census.test.ts`: the two endgame registers have
+   * the same shape and the same exposure, and writing the predicate twice is the drift class these
+   * registers exist to catch, applied to their own guards.
+   *
+   * ★ **This register was MEASURED before the guard was added, and the asymmetry is exact:** `subject` 182
+   * citations, `reference` 28, `blockers` 8 — **zero missing in all three** — while the future-tense
+   * `successor` carries 26 dangling paths, every one a Rust module the port will create.  So the three
+   * present-tense fields are audited and `successor` is exempt, for the same reason `destination` is in the
+   * sibling.
+   *
+   * ⚠ `reference` is the field that makes this worth having HERE in particular.  It names what the suite
+   * compares against — and after retirement an oracle that has silently moved is not a cosmetic problem:
+   * it is the whole question of whether the suite is portable at all (that is what `referenceTier` routes
+   * on).  A dangling `reference` path is a port plan built on an oracle nobody can find.
+   */
+  test('a path a row claims already exists does exist', () => {
+    const audit = auditCitedPaths(
+      STAT_SUCCESSOR_REGISTER,
+      'suite',
+      ['subject', 'reference', 'blockers'],
+      fs.existsSync,
+    );
+    if (audit.dangling.length) throw new Error(danglingCitationMessage(audit, 'successor'));
+    // Non-vacuity: measured 218 across the three fields when this landed.
+    expect(audit.cited).toBeGreaterThanOrEqual(150);
   });
 
   /**

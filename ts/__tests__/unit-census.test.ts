@@ -22,6 +22,11 @@
 import { describe, test, expect } from '@jest/globals';
 import * as fs from 'fs';
 import { D13_DROPS, STATED_COUNTS, UNIT_CENSUS, type UnitCensusRow } from '../unit-census';
+import {
+  auditCitedPaths,
+  citedPathRegex,
+  danglingCitationMessage,
+} from './__test_helpers__/cited-paths';
 
 const HERE = __dirname;
 
@@ -44,6 +49,72 @@ function isCensusCandidate(f: string): boolean {
 function candidatesOnDisk(): string[] {
   return fs.readdirSync(HERE).filter(isCensusCandidate).sort();
 }
+
+/**
+ * ★ **The shared provenance helper's own tests.**
+ *
+ * `auditCitedPaths` is what makes the path guard in BOTH endgame registers non-vacuous, so a bug in it
+ * switches off two guards at once and silently — the exact failure mode the guards exist to prevent, one
+ * level up.  It takes its filesystem probe as a parameter for this reason: the cases below need no fixture
+ * files and no temp directory.
+ *
+ * ⚠ They live here, in the helper's first consumer, rather than in a `cited-paths.test.ts` of their own —
+ * a new `*.test.ts` under `ts/__tests__/` is a census CANDIDATE and would need its own row, which is a
+ * self-reference for a file that tests the census's own infrastructure.  One place, both registers served.
+ */
+describe('the shared cited-path audit', () => {
+  const EXISTS = (p: string) => p === 'rust/src/real.rs' || p === 'ts/real.ts';
+
+  test('it names the row and the field of every dangling citation, and counts the rest', () => {
+    const rows = [
+      { suite: 'a.test.ts', subject: 'rust/src/real.rs:12 ok', blockers: 'nothing' },
+      { suite: 'b.test.ts', subject: 'rust/src/gone.rs:3 moved', blockers: 'needs ts/real.ts' },
+      { suite: 'c.test.ts', subject: 'ts/real.ts and ts/vanished.ts', blockers: 'nothing' },
+    ];
+    const audit = auditCitedPaths(rows, 'suite', ['subject', 'blockers'], EXISTS);
+    // 5 citations total: real.rs, gone.rs, real.ts(blockers), real.ts, vanished.ts
+    expect(audit.cited).toBe(5);
+    expect(audit.dangling).toEqual([
+      { row: 'b.test.ts', field: 'subject', path: 'rust/src/gone.rs' },
+      { row: 'c.test.ts', field: 'subject', path: 'ts/vanished.ts' },
+    ]);
+    // The message must name BOTH remedies — a reader who re-points a row that should have moved its
+    // citation to the future-tense field turns a true row into a false one.
+    const msg = danglingCitationMessage(audit, 'destination');
+    expect(msg).toContain('b.test.ts [subject] → rust/src/gone.rs');
+    expect(msg).toContain('RENAMED');
+    expect(msg).toContain("'destination'");
+  });
+
+  test('it does not fire on text that is not a resolvable repo path', () => {
+    // ⛔ The false-POSITIVE direction is the one that gets a guard switched off.  None of these is a
+    //    checkable path: a bare filename, a bare identifier, a module path with no extension, a line
+    //    reference with no root, or an unrecognised root.
+    const rows = [
+      {
+        suite: 'x.test.ts',
+        subject:
+          'engine.rs, directed_topology, crate::engine::state, :506, node_modules/foo/bar.ts, ' +
+          'rust/src/engine/state (no extension)',
+        blockers: 'nothing',
+      },
+    ];
+    const audit = auditCitedPaths(rows, 'suite', ['subject', 'blockers'], () => false);
+    expect(audit).toEqual({ cited: 0, dangling: [] });
+  });
+
+  test('the regex is fresh per call, so repeated audits agree', () => {
+    // The `g` flag makes a shared regex literal stateful.  `citedPathRegex()` returns a new one each call
+    // precisely so a second audit cannot start from a leftover `lastIndex` — a bug that would present as
+    // an intermittently-passing guard rather than as a failure.
+    const rows = [{ suite: 'a.test.ts', subject: 'rust/src/gone.rs and ts/also-gone.ts', blockers: 'x' }];
+    const first = auditCitedPaths(rows, 'suite', ['subject'], () => false);
+    const second = auditCitedPaths(rows, 'suite', ['subject'], () => false);
+    expect(second).toEqual(first);
+    expect(first.dangling.map(d => d.path)).toEqual(['rust/src/gone.rs', 'ts/also-gone.ts']);
+    expect(citedPathRegex().lastIndex).toBe(0);
+  });
+});
 
 describe('the W12-0 unit census cannot drift from the filesystem', () => {
   const disk = candidatesOnDisk();
@@ -141,6 +212,28 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
     // Non-vacuity: the detector must find the known nine, or a regex typo would make both comparisons
     // pass with two empty lists.
     expect(dropped.length).toBe(9);
+  });
+
+  /**
+   * ★★ **A path a row claims ALREADY EXISTS must exist — the provenance-lie guard.**
+   *
+   * A census row's value is that it was written by READING the code, and the reader cannot check that by
+   * reading.  So a row naming `rust/src/engine/tests.rs:506 hd_root_marginal_matches_closed_form` is making
+   * exactly the kind of claim the golden tier learned to guard mechanically
+   * (`every_test_a_cell_names_in_its_provenance_actually_exists`): plausible, load-bearing, and silently
+   * false the moment someone renames the file.
+   *
+   * ★ **`destination` is EXEMPT BY DESIGN** — it is a FUTURE-TENSE field, and W12's entire output is new
+   * Rust test homes, so a destination naming a file that does not exist yet is the NORMAL case.  The
+   * present/future asymmetry, the measurements behind it, and the weaker "must be marked NEW" form that was
+   * tried and rejected all live in `__test_helpers__/cited-paths.ts`, which both endgame registers share.
+   */
+  test('a path a row claims already exists does exist', () => {
+    const audit = auditCitedPaths(UNIT_CENSUS, 'suite', ['subject', 'blockers'], fs.existsSync);
+    if (audit.dangling.length) throw new Error(danglingCitationMessage(audit, 'destination'));
+    // Non-vacuity: a regex that stopped matching would leave `dangling` empty forever.  Measured 529 in
+    // `subject` alone when this landed, so the floor has a wide margin and is not a restatement.
+    expect(audit.cited).toBeGreaterThanOrEqual(400);
   });
 
   /**
