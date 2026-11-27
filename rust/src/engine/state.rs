@@ -2221,7 +2221,7 @@ impl EngineState {
             // bl-prior is appended FRESH on the CURRENT history at every dated accept-arm fold below, i.e.
             // `full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref())` —
             // which reads the OLD derived lengths for cur (pre-derive) and the NEW ones for new (post-derive).
-            // ★ W6.A-9 routed the 79 dated arms through that ONE helper; they used to spell its body inline as
+            // ★ W6.A-9 routed the 72 dated arms in this file (78 repo-wide) through that ONE helper; they used to spell its body inline as
             // `mode2_log_prior_onto(param_prior_const + log_bl_prior(…), mode2.as_ref().unwrap(), …)`, which is
             // the SAME float ops in the SAME order (⇒ bit-neutral) but was a second place the CLI fold order
             // had to be kept in step — and it was the place `trait_c` would have had to be added twice.

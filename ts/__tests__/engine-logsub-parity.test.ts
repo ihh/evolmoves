@@ -21341,10 +21341,17 @@ describe('P2 §A5e — Rust engine trait-CTMC × a SECOND prior family (bl / ind
           .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
           .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
         let maxBL = 0; for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
-        // ⛔ NON-VACUITY CONTROL: the same chain with the second family switched OFF.  The defect lives in
-        //    the fold SEED, so a dormant second family degenerates this gate into a copy of §A5 — green
-        //    against the bug.  The two traces MUST differ.
-        const off = runEngine(0, 0, 0);
+        // ⛔ NON-VACUITY CONTROL: the same chain with the BL family switched off and EVERYTHING ELSE held.
+        //    The defect lives in the fold SEED, so a dormant second family degenerates this gate into a copy
+        //    of §A5 — green against the bug.  The two traces MUST differ.
+        // ★ It drops ONLY `blRate` (wasm arg 12) and keeps `indelH`/`w*` — so the MOVE POOL is IDENTICAL and
+        //    the RNG selection stream is unchanged, and a trace difference can only mean the bl prior moved
+        //    an accept.  ⛔ An earlier version used `runEngine(0, 0, 0)`, which for `indel+bl` ALSO removed
+        //    the three indel ops: `indel_prior_h <= 0` means "the whole indel move is absent", so the pool
+        //    went 9 slots → 6 and the traces diverged for a reason that has nothing to do with the prior
+        //    fold.  That made the control NEAR-TAUTOLOGICAL on the one composition whose power depends on
+        //    the third family being live — i.e. unable to fail exactly where it was needed.
+        const off = runEngine(0, comp.indelH, wI);
         let offDiff = 0;
         for (let i = 0; i < N; i++) if (off.trace[i].accepted !== out.trace[i].accepted || off.trace[i].log_hr !== out.trace[i].log_hr) offDiff++;
         const moved = Math.abs(eRate - RATE0) + EXCH0.reduce((s, v, k) => s + Math.abs(tsExch[k] - v), 0) + FREQ0.reduce((s, v, k) => s + Math.abs(tsFreq[k] - v), 0);
@@ -21356,6 +21363,11 @@ describe('P2 §A5e — Rust engine trait-CTMC × a SECOND prior family (bl / ind
         // The four trait ops must all FIRE — else the trait prior never enters the fold and the gate is
         // measuring a plain bl/indel chain.
         for (const code of [104, 105, 106, 107]) expect((codeCounts[code] ?? 0) > 0).toBe(true);
+        // ⛔ And the THIRD family must be live, asserted directly rather than inferred from the control.
+        //    Only `indel+bl` can detect a mis-ORDERED term (commutativity, above), and that power rests
+        //    entirely on the indel prior being a nonzero third addend — so if the indel ops stopped being
+        //    selected, this composition would silently become a duplicate of `bl-prior`.
+        if (comp.indelH > 0) for (const code of [2, 3, 4]) expect((codeCounts[code] ?? 0) > 0).toBe(true);
         expect(moved).toBeGreaterThan(1e-6);
         expect(offDiff).toBeGreaterThan(0); // the second prior family is ENGAGED
       });
@@ -21466,6 +21478,159 @@ describe('§N7 native config-struct — engine_run_mcmc_native(--trait-ctmc) == 
       expect(c104).toBe(true); expect(c105).toBe(true); expect(c106).toBe(true); expect(c107).toBe(true);
       expect(moved).toBeGreaterThan(1e-6);
     });
+  }
+});
+
+// ============================================================================
+// ★★ §A5f (W6.A-9 EXTENSION) — trait-CTMC × the K=1 topology movers: the reattach WEIGHT prior.
+//
+// ⛔ **A SECOND, INDEPENDENT site class, found by this increment's own adversarial review.**  The reattach
+// family scores each candidate through `reattach_weight`, which folds a PRIOR into the trial weight:
+//     w      = (log_lh_prime   − log_prob_align_fwd) + prior_prime + dest_lift − mid_fwd − log_q
+//     w_home = (log_lh_history − log_prob_align_rev) + prior_hist  + src_lift  − mid_rev − log_q_tilde
+// The K>1 movers (`reattach_mtm_move`, `batch_reattach_move`) fold `trait_prior` into that constant.  The
+// four K=1 movers — **pruneGraft, nni, SPRA, slideNode** — did NOT, on the recorded grounds that
+// *"the K=1 moves cancel it exactly, so only this K-try MTM needs it"*.
+//
+// ⛔ **That justification is FALSE, and it is the very claim W6.A-9 refutes one layer out.**  The
+// non-cancellation is NOT a property of the K-trial `logSumExp`: the prior sits **MID-fold**, with three
+// further addends after it, so even the K=1 two-state ratio `w − w_home` MOVES when the same constant is
+// added to both priors.  ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape:
+// **42.3% of cases differ, worst |Δ| 9.1e-13**.
+//
+// ## Why this needs its OWN describe rather than a third §A5e composition
+// §A5e runs `treeScale + branchSlide` only, so it never reaches a reattach weight at all — the two site
+// classes are disjoint.  And unlike §A5e this one needs NO second prior family: with base TKF92 the weight
+// prior's `engine_prior(…)` term is exactly 0.0, so `prior = 0.0 + T`, and T still fails to cancel because
+// of its POSITION in the fold.  ⇒ trait alone is enough to expose it.
+//
+// ## Non-vacuity
+// The movers must actually PROPOSE and ACCEPT, and the topology must actually CHANGE — a K=1 topology gate
+// that only ever self-rejects would be green against any weight-prior defect whatsoever.  All three are
+// asserted.
+// ============================================================================
+describe('P2 §A5f — Rust engine trait-CTMC × K=1 topology movers (the reattach WEIGHT prior) == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 7731, N = 120;
+  const DEMES = ['A', 'B', 'C'], D = 3, nExch = 3;
+  const EXCH0 = [0.5, 0.3, 0.2], FREQ0 = [0.5, 0.3, 0.2], RATE0 = 1.0;
+  const EXCH_KAPPA = 100, FREQ_KAPPA = 100, RATE_SIGMA = 0.3, POISSON = D - 1;
+  // `wPruneGraft` is wasm arg 20, `wNni` is arg 28 (0-based from `history_json`); everything else as §A5.
+  // ⚠ WEIGHT 6, not 1, and the reason is MEASURED.  The defect is a fold-POSITION residual that moves
+  //    `w − w_home` only when the arithmetic is locally sensitive — ~42% of comparisons.  At weight 1 the
+  //    mover is proposed ~10 times in N=120 and the perturbation was detected on only **2 of 6** cells;
+  //    the other four read 0.00e+0 WITH THE BUG PRESENT.  Weight 6 gives **71 proposals** per cell and
+  //    detection on **3 of 6**.
+  // ⚠ STATED HONESTLY: 3 of 6 is detection, not blanket coverage.  The residual is value-dependent — the
+  //    weight prior enters mid-fold, and whether that changes `w − w_home` depends on the local magnitudes,
+  //    so a cell can run 71 proposals with 25 accepts and still read 0.00e+0 while the defect is present.
+  //    ⇒ read a GREEN §A5f as "no cell detected a difference", not as "every cell proved agreement"; its
+  //    value is that a REVERT turns the suite red, which is what a regression gate owes.
+  const MOVERS = [
+    { name: 'pruneGraft', code: 8, wPruneGraft: 6, wNni: 0, ts: { pruneGraft: 6 } },
+    { name: 'nni', code: 10, wPruneGraft: 0, wNni: 6, ts: { nni: 6 } },
+  ];
+  for (const cse of CASES) {
+    for (const mv of MOVERS) {
+      test(`${cse.name} × ${mv.name}: the K=1 weight prior carries trait_prior — 0.00e+0`, async () => {
+        const h0base = cse.hist();
+        const rm = cse.rm();
+        const leaves = [...GetTreeNodes(h0base.tree)].filter((n) => degree(n, h0base.tree) === 1).sort((a, b) => a - b);
+        const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % D]]));
+        const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
+        const leafTrait = leafDemes(h0, 'phylogeography.deme', DEMES);
+        const resumeExtra = new Map<string, StateSlot>([
+          ['trait.exchangeabilities', { kind: 'RealArray', value: [...EXCH0] }],
+          ['trait.frequencies', { kind: 'RealArray', value: [...FREQ0] }],
+          ['trait.rate', { kind: 'RealArray', value: [RATE0] }],
+          ['trait.indicators', { kind: 'IntegerArray', value: new Array<number>(nExch).fill(1) }],
+        ]);
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+          moveWeights: { treeScale: 1, branchSlide: 1, ...mv.ts },
+          priorTerms: [traitCTMCTerm({
+            states: DEMES, init: { exchangeabilities: EXCH0, frequencies: FREQ0, rate: RATE0 },
+            exchKappa: EXCH_KAPPA, freqKappa: FREQ_KAPPA, rateSigma: RATE_SIGMA,
+            bssvs: true, bssvsPoissonMean: POISSON,
+          })],
+          resumeExtra, thinning: 1, burnIn: 0, logScaleBound: 0.1, bandWidth: Infinity,
+          subtreeExpansionProb: 0.5, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const leafTraitArr = [...leafTrait.entries()].map(([n, d]) => [n, d]);
+        const traitJson = JSON.stringify({
+          d: D, exch: EXCH0, freq: FREQ0, rate: RATE0, indicators: new Array<number>(nExch).fill(1),
+          leaf_trait: leafTraitArr, poisson_mean: POISSON,
+          exch_kappa: EXCH_KAPPA, freq_kappa: FREQ_KAPPA, rate_sigma: RATE_SIGMA,
+          w_exch: 1, w_freq: 1, w_rate: 1, w_bssvs: 1,
+        });
+        const out = JSON.parse(mod.engine_move_chain!(
+          serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1,
+          0, 0, 0, 0, 0, 0, 0, 0, 0.5, mv.wPruneGraft, 2, Infinity, Infinity, 0, 4, 1, 0, mv.wNni, 0, true,
+          '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '',
+          '', '', Infinity, false, 0, false, '', '', traitJson, '')) as {
+            trace: { move_type: number; log_hr: number; accepted: boolean }[];
+            final_branch_lengths: [number, number, number][];
+            final_trait: [number[], number[], number, number[] | null];
+          };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 8 ? 'pruneGraft' : t === 10 ? 'nni' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, nMoveProposed = 0, nMoveAcc = 0;
+        for (let i = 0; i < N; i++) {
+          const t = out.trace[i].move_type;
+          if (mtName(t) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].accepted) nAcc++;
+          if (t === mv.code) { nMoveProposed++; if (out.trace[i].accepted) nMoveAcc++; }
+        }
+        const tsExch = result.finalExtra.get('trait.exchangeabilities')!.value as number[];
+        const tsFreq = result.finalExtra.get('trait.frequencies')!.value as number[];
+        const tsRate = (result.finalExtra.get('trait.rate')!.value as number[])[0];
+        const [eExch, eFreq, eRate] = out.final_trait;
+        let maxParam = Math.abs(eRate - tsRate);
+        for (let k = 0; k < D; k++) maxParam = Math.max(maxParam, Math.abs(eFreq[k] - tsFreq[k]));
+        for (let k = 0; k < nExch; k++) maxParam = Math.max(maxParam, Math.abs(eExch[k] - tsExch[k]));
+        // Final branch lengths keyed by (lo,hi) ⇒ the KEY SET validates the final TOPOLOGY too.
+        const tsFinalBL = [...result.finalHistory.tree]
+          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+        let maxBL = 0, blKeyMismatch = 0;
+        if (out.final_branch_lengths.length !== tsFinalBL.length) blKeyMismatch++;
+        for (let i = 0; i < Math.min(out.final_branch_lengths.length, tsFinalBL.length); i++) {
+          if (out.final_branch_lengths[i][0] !== tsFinalBL[i][0] || out.final_branch_lengths[i][1] !== tsFinalBL[i][1]) blKeyMismatch++;
+          maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[A5f ${cse.name} ${mv.name}] N=${N} accepted=${nAcc} ${mv.name}=${nMoveProposed}/${nMoveAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} blKeyMismatch=${blKeyMismatch}`);
+        expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+        expect(maxParam).toBe(0); expect(maxBL).toBe(0); expect(blKeyMismatch).toBe(0);
+        // ⛔ NON-VACUITY: the K=1 mover must actually be PROPOSED, and — except for one DECLARED
+        //    structural zero — at least one must be ACCEPTED.  A gate whose topology mover only ever
+        //    self-rejects is green against ANY weight-prior defect: the weight prior is never compared
+        //    because no candidate is ever taken.
+        expect(nMoveProposed).toBeGreaterThan(1);
+        // ★ `nni` on the 4-taxon DNA fixture is a DECLARED STRUCTURAL ZERO, not a tuning failure: that
+        //    fixture has a DEGREE-2 ROOT, so `enumerateNNIMoves` yields 2(n−3) = 0 interchanges and every
+        //    proposal takes the empty-set reject path (CLAUDE.md records this for the original NNI gate).
+        //    ⇒ its `maxHRΔ = 0.00e+0` carries NO information about the weight prior, and saying so is the
+        //    honest form.  It still asserts something real — that the empty-set reject path stays in rng
+        //    LOCKSTEP across the tiers — so the cell is kept rather than skipped.
+        const structuralZero = mv.name === 'nni' && cse.name.includes('DNA');
+        if (structuralZero) expect(nMoveAcc).toBe(0);
+        else expect(nMoveAcc).toBeGreaterThan(0);
+      });
+    }
   }
 });
 

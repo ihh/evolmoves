@@ -64,8 +64,17 @@ pub(crate) fn prune_graft_move(
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it).
     // CONSTANT across a topology move but NOT bit-cancelling in `(c+a)−(c+b)`.  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
+    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
+    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
+    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
+    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
+    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
+    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
+    // `trait_prior` is the same kind of term and was simply left out.
+    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     // logZF = logSumExp([logW]) (K=1).  Non-finite ⇒ reject with NO select/accept draw.
     let log_zf = log_w; // single-element logSumExp = the element
@@ -216,11 +225,20 @@ pub(crate) fn reattach_mtm_move(
     // (Dir+Dir+Gamma+BSSVS).  It is CONSTANT across a reattach (trait params unchanged) ⇒ cancels in EXACT
     // arithmetic, but NOT through the K-trial `logSumExp` (`logSumExp(w+c)−logSumExp(w'+c) ≠ logSumExp(w)−
     // logSumExp(w')` in float — the Class-E non-cancellation), so it must enter EVERY trial weight's prior.
-    // (The K=1 moves — pruneGraft/nni/SPRA — cancel it exactly, so only this K-try MTM needs it.)
+    // ⛔⛔ **RETRACTED (W6.A-9, 2026-11-27): this comment used to read "(The K=1 moves — pruneGraft/nni/SPRA
+    // — cancel it exactly, so only this K-try MTM needs it.)"  That is FALSE.**  The K-trial `logSumExp` is
+    // not what breaks the cancellation — `reattach_weight` puts the prior MID-fold
+    // (`(lh − af) + prior + lift − mid − q`, three addends after it), so even the K=1 two-state ratio
+    // `w − w_home` MOVES when the same constant is added to both priors.  ✔ MEASURED over 200 000 randomised
+    // f64 trials in that exact six-term shape: 42.3% of cases differ, worst |Δ| 9.1e-13.  The four K=1
+    // weight priors (pruneGraft / nni / SPRA / slideNode) now fold `trait_prior` too.
     // `trait_prior` is history-independent, so one constant serves all four weight priors.  CO-2: the MutSel
     // owner prior (factorOverride) is ALSO history-independent ⇒ folds in the same way (Class-E).  trait=0 for
-    // a MutSel chain ⇒ the trait+mutsel sum order is moot; the owner-const-before-bl #83 ordering under
-    // --bl-prior-rate is deferred-by-name (shared with trait × bl-prior #101) — the gate runs no bl-prior.
+    // a MutSel chain ⇒ the trait+mutsel sum order is moot.
+    // ⚠ STILL DEFERRED-BY-NAME and NOT closed by W6.A-9: the owner-const-before-bl #83 ORDERING here.  This
+    // fold is `engine_prior(…, bl, …) + (T + owner)` — owner AFTER bl and trait BEFORE owner — where
+    // `full_prior_from_param` is `E(no bl) + owner + bl + T`.  The two differ under `--bl-prior-rate`, and no
+    // gate runs a bl-prior with a topology move, so the discrepancy is unmeasured rather than known-benign.
     // T2.6: the sub-OWNER scalar prior (mutsel / RASER / …) rides in `owner_prior_const` (== the old explicit
     // `mutsel_scalar_prior` term for a MutSel chain, byte-identical; now also carries the RASER ν/α const).
     let trait_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
@@ -723,8 +741,11 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             (e.parent, e.child, None, None)
         }
     };
-    // ★ W6.A-9: §A5 trait prior at the CLI position (after bl), on the home AND every candidate weight —
-    // a K-trial logSumExp does NOT cancel a shared addend the way a 2-state ratio does (Class-E).
+    // ★ W6.A-9: §A5 trait prior at the CLI position (after bl), on the home AND every candidate weight.
+    // ⚠ NOT "because a K-trial logSumExp does not cancel a shared addend the way a 2-state ratio does" —
+    // ✔ MEASURED, a 2-state ratio does not cancel it either: the prior sits MID-fold in `reattach_weight`,
+    // so `w − w_home` moves in 42.3% of randomised f64 trials (worst |Δ| 9.1e-13).  The K-count is not the
+    // mechanism; the fold POSITION is.  (Class-E.)
     let trait_c = trait_ref.map_or(0.0, trait_prior);
     // (4) K forward trials via the dated wrapper.
     let prior_hist = full_prior_from_param(param_prior_const, bl_rate, trait_c, history, Some(&base));
@@ -803,7 +824,6 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     let mut prior_hp = base.clone();
     prior_hp.node_times = new_times.clone();
     prior_hp.clock_rates = new_rates.clone();
-    let trait_c = trait_ref.map_or(0.0, trait_prior); // ★ W6.A-9 (reverse direction; see the forward note above)
     let prior_hist_hp = full_prior_from_param(param_prior_const, bl_rate, trait_c, &h_prime, Some(&prior_hp));
     // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).  INC-O2d: + sweeps.
     let base_llh_rev = history_weight_target(&h_prime, spaces.target(), indel_factor, trait_ref);
@@ -1053,8 +1073,17 @@ pub(crate) fn nni_move_impl(
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
+    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
+    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
+    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
+    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
+    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
+    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
+    // `trait_prior` is the same kind of term and was simply left out.
+    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1148,8 +1177,17 @@ pub(crate) fn prune_graft_align_move(
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
+    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
+    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
+    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
+    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
+    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
+    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
+    // `trait_prior` is the same kind of term and was simply left out.
+    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1221,8 +1259,17 @@ pub(crate) fn slide_node_move(
     };
     // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
     // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + owner_prior_const;
+    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
+    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
+    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
+    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
+    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
+    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
+    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
+    // `trait_prior` is the same kind of term and was simply left out.
+    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
+    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
+    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {

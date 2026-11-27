@@ -627,3 +627,59 @@ pub struct IndelMoveCfg {
     pub w_rate: f64,
     pub w_r: f64,
 }
+
+/// ★ **W6.A-9's byte-neutrality rests on this, and it lives one file away from the claim.**
+///
+/// `full_prior_from_param` and `apply_score_accept` both append `+ trait_c` to a subtotal whose
+/// right-most addend is `log_bl_prior(...)`.  With no trait model `trait_c == +0.0`, and `x + 0.0 == x`
+/// bit-exactly for every f64 EXCEPT `-0.0` (`(-0.0) + (+0.0) == +0.0`, a different bit pattern) and a
+/// signalling NaN (which Rust arithmetic never mints).  A sum is `-0.0` only when BOTH addends are, so the
+/// subtotal cannot be `-0.0` provided `log_bl_prior` never is — which is what this pins.
+///
+/// ⛔ It is not decoration: `log_prior_full` escapes the engine into `logPriors[]`, and Rust formats
+/// `-0.0` as `-0`, so a sign-of-zero flip is an OBSERVABLE byte difference in a shipped artifact, not a
+/// no-op.  Change the accumulator's seed below from `0.0` to something that can be `-0.0`, or reorder the
+/// fold in `full_prior_from_param` so `trait_c` follows a term that can be `-0.0`, and this fails.
+#[cfg(test)]
+mod bl_prior_zero_sign_tests {
+    use super::*;
+
+    /// `x + 0.0 != x` bitwise for exactly `-0.0` among the finite values — the premise of the pin.
+    #[test]
+    fn adding_positive_zero_is_bit_neutral_except_for_negative_zero() {
+        for x in [1.0f64, -1.0, 0.0, f64::INFINITY, f64::NEG_INFINITY, f64::MIN_POSITIVE, -f64::MIN_POSITIVE] {
+            assert_eq!((x + 0.0).to_bits(), x.to_bits(), "x + 0.0 must be bit-neutral for {x}");
+        }
+        // The one finite counterexample, stated as a FACT so the doc above cannot drift back to the
+        // false "bit-exact for every finite p" form.
+        assert_ne!(((-0.0f64) + 0.0).to_bits(), (-0.0f64).to_bits());
+        assert_eq!(((-0.0f64) + 0.0).to_bits(), 0.0f64.to_bits());
+    }
+
+    /// The load-bearing invariant: `log_bl_prior` never returns `-0.0`, on ANY path.
+    #[test]
+    fn log_bl_prior_never_returns_negative_zero() {
+        let neg_zero = (-0.0f64).to_bits();
+        let mk = || History {
+            tree: Default::default(), branch_length: Default::default(),
+            seq_len: Default::default(), seqs: Default::default(), pairwise: Default::default(),
+        };
+        // (1) the `None` path — a literal `+0.0`.
+        let h = mk();
+        assert_ne!(log_bl_prior(&h, None).to_bits(), neg_zero, "the rate=None path must return +0.0");
+        assert_eq!(log_bl_prior(&h, None).to_bits(), 0.0f64.to_bits());
+        // (2) the empty-branch-set path — the `+0.0` seed, returned untouched.
+        assert_ne!(log_bl_prior(&h, Some(1.0)).to_bits(), neg_zero, "the empty-tree path must return +0.0");
+        // (3) a real sum that lands exactly on zero: with rate = 1, each term is `ln(1) - 1*ell = -ell`,
+        //     so a single branch of length 0 would give -0.0 — except ell must be > 0, which the guard
+        //     enforces by returning -inf.  Walk a spread of rates/lengths and assert none is -0.0.
+        for rate in [1e-6f64, 0.5, 1.0, 2.0, 1e6] {
+            for ell in [1e-12f64, 1.0, 1.0 / rate, 1e9] {
+                let mut hh = mk();
+                hh.branch_length.insert(crate::tree::make_branch_key(0, 1), ell);
+                let v = log_bl_prior(&hh, Some(rate));
+                assert_ne!(v.to_bits(), neg_zero, "log_bl_prior returned -0.0 at rate={rate} ell={ell}");
+            }
+        }
+    }
+}

@@ -1014,8 +1014,21 @@ pub(crate) fn mode2_log_prior_onto(acc: f64, m2: &Mode2State, tree: &Tree) -> f6
 /// ⚠ **`trait_c` is the PRIOR scalar, never the trait likelihood.**  The data likelihood is a third additive
 /// factor inside `engine_likelihood`; passing it here would double-count it against `cur_ll`.
 ///
-/// ✔ **Byte-neutral for every non-trait chain by construction**: no trait model ⇒ `trait_c == 0.0` ⇒
-/// `p + 0.0 == p` bit-exactly for every finite `p` and for ±∞.
+/// ✔ **Byte-neutral for every non-trait chain** — no trait model ⇒ `trait_c == +0.0`.
+/// ⛔ **BUT NOT because "`p + 0.0 == p` for every finite `p`" — that is FALSE.** `-0.0` is finite and is the
+/// one finite counterexample: `(-0.0) + (+0.0) == +0.0`, a DIFFERENT bit pattern. (The only other
+/// counterexample is a signalling NaN, which Rust arithmetic and libm never mint.) An earlier version of
+/// this doc asserted the false form, and it was the entire written justification for the neutrality claim.
+///
+/// ★ **The real invariant: the addend immediately LEFT of `trait_c` is always `log_bl_prior(...)`, and that
+/// function structurally cannot return `-0.0`** — `None` returns the literal `+0.0`, and the accumulator is
+/// seeded `+0.0`, so `s` is `+0.0 + t` and never `-0.0` (`engine/target.rs::log_bl_prior`). Since a sum is
+/// `-0.0` only when BOTH addends are, `pp_no_bl + log_bl_prior(..)` cannot be `-0.0` either ⇒ `+ trait_c` is
+/// bit-neutral. The same argument covers `apply_score_accept`, whose chain also ends in `log_bl_prior`.
+/// ⚠ That invariant lives in a DIFFERENT file and is pinned by `log_bl_prior_never_returns_negative_zero`:
+/// reorder this fold so `trait_c` follows a term that CAN be `-0.0`, or change that accumulator's seed, and
+/// the neutrality silently breaks while this doc still reads as true. `log_prior_full` escapes into
+/// `logPriors[]`, and Rust prints `-0.0` as `-0`, so a sign-of-zero flip is an observable byte difference.
 #[inline]
 pub(crate) fn full_prior_from_param(pp_no_bl: f64, bl_rate: Option<f64>, trait_c: f64, h: &History, mode2: Option<&Mode2State>) -> f64 {
     let p = pp_no_bl + log_bl_prior(h, bl_rate) + trait_c;

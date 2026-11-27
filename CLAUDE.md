@@ -163,7 +163,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **444 suites / 5039 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **444 suites / 5039 tests** (the SUM of the three tiers below; ⚠ the backstop term is 1019 measured + 6 pending — see tier (2)), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -194,7 +194,11 @@ batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledge
 this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
-**(2)** `npx jest engine-logsub-parity` **alone** — **1025/1025, ~93 min** (never run it concurrently with other jest;
+**(2)** `npx jest engine-logsub-parity` **alone** — **1019/1019 MEASURED, +6 PENDING (1025 total), ~93 min**
+⚠ **The 1019 is a measured full-tier pass on the PRE-W6.A-9 engine** (recorded by `ce7b9db5`); W6.A-9 adds
+6 §A5e tests and changes a shared form TS reaches over wasm, so those 1019 have NOT yet been re-run against
+the current engine.  ⛔ Do not quote 1025/1025 until the certifying run lands — `X/Y` in this file means
+passed/total MEASURED, not arithmetic (never run it concurrently with other jest;
 +6 on 2026-11-27 = the `§A5e` describe, W6.A-9's trait × second-prior-family gate; +7 on
 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe, see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
@@ -299,16 +303,20 @@ and omitted entirely from 88 accept arms and from `apply_score_accept`.
 - **⚠ WHY A CANCELLING TERM STILL MATTERS — the Class-E pattern, fourth instance.** `trait_prior` is
   history-INDEPENDENT, so it cancels ANALYTICALLY in `new − cur`.  It does not cancel in f64: a shared
   addend changes the fold SEED and `(a+T) − (b+T) ≠ a − b`.  `apply_score_accept` already RECEIVED
-  `trait_ref` and used it ONLY for `engine_likelihood` — while the comment four lines below it argues that
+  `trait_ref` and used it ONLY for `engine_likelihood` — while the `owner_prior` comment just below argues that
   `owner_prior`, a term constant across the very same move, MUST be included for exactly this reason.
 - **SHIPPED AS ONE DERIVATION, NOT 94 EDITS:** `full_prior_from_param` gained a `trait_c` parameter folded
   after `bl` and before the dated terms, and that is now the ONLY place the CLI fold order is written.
-  ★ The **79 inline Mode-2 folds** that spelled its body by hand (`mode2_log_prior_onto(param_prior_const +
+  ★ The **78 inline Mode-2 folds** that spelled its body by hand (`mode2_log_prior_onto(param_prior_const +
   log_bl_prior(…), …)`) are ROUTED THROUGH it — the same float ops in the same order ⇒ bit-neutral — which
   removes the second place the order had to be kept in step, and the place `trait_c` would have been added
-  twice.  ⚠ **PLAN CORRECTION: that seed path is 79 sites across THREE files, not 77 in one** — 73 in
-  `state.rs` plus **6 the row never mentioned**, in DATED HELPERS (`timetree/densities.rs` 2,
-  `topology/moves.rs` 4).
+  twice.  ⚠ **PLAN CORRECTION: the seed path is 78 sites across THREE files** — 72 in `state.rs` plus **6 the
+  row never mentioned**, in DATED HELPERS (`timetree/densities.rs` 2, `topology/moves.rs` 4).  ⚠⚠ **And a
+  CORRECTION TO MY OWN CORRECTION, caught by this increment's review: I first wrote 79/73.**  A bare
+  `grep -c` over the parent returns 73 — but **one of those hits is inside a COMMENT**.  ✔ The code count
+  is 72, cross-checked independently: non-comment `full_prior_from_param(` in `state.rs` goes **90 → 162,
+  i.e. +72 exactly**.  ⛔ A count offered AS a measured correction has to be measured itself; `grep -c` on
+  a pattern that also appears in prose is not a measurement.
 - **⛔⛔ PLAN CORRECTION — the row's "DOUBLE-COUNT hazard in the 6 trait arms" UNDERSTATES it, and the
   mechanical fix is a NATS-LEVEL REGRESSION.**  In those arms `trait_prior(tm)` is **the moving quantity**:
   it is evaluated TWICE, straddling the mutation of `tm`, and that re-evaluation IS the trait prior delta.
@@ -338,9 +346,53 @@ and omitted entirely from 88 accept arms and from `apply_score_accept`.
 - ⚠ **Trait × `--time-tree` is CLI-REFUSED** (`commands/mcmc.rs:2006`), so the 6 dated-helper sites are
   correct-by-construction but UNREACHABLE from the CLI today — fixed anyway, and said out loud rather than
   presented as covered.
-- **GATES:** cargo **376**/0 · `golden verify` exit 0 unmoved · §A5e 6/6 at 0.00e+0 · all three clippy
-  seam-gates 0 · typecheck 0 · the FULL `engine-logsub-parity` backstop (the certifying measurement for a
-  shared-form change, since TS reaches this code over wasm).
+- **★★ THE ADVERSARIAL REVIEW FOUND A SECOND, INDEPENDENT SITE CLASS — and the record's reason for skipping
+  it was the very claim this increment refutes.**  The reattach family folds a prior into each trial weight
+  (`reattach_weight`: `w = (lh − af) + prior + lift − mid − q`).  The K>1 movers carry `trait_prior` there;
+  the FOUR K=1 movers — **pruneGraft / nni / SPRA / slideNode** — did not, on the recorded grounds that
+  *"the K=1 moves cancel it exactly, so only this K-try MTM needs it"*.  ⛔ **FALSE.** The non-cancellation
+  is NOT a property of the K-trial `logSumExp`: the prior sits **MID-fold**, with three addends after it, so
+  even a K=1 two-state ratio moves.  ✔ MEASURED, 200 000 randomised f64 trials in that exact six-term shape:
+  **42.3% differ, worst |Δ| 9.1e-13.**  All four now fold it.  ★ The comment above each site already stated
+  the principle *for `owner_prior`* — the same shape as `apply_score_accept`, where the argument for one
+  constant term sat four lines from the omission of another.
+- **NEW GATE §A5f** (6 tests, trait × pruneGraft/nni): the §A5e sibling for that site class — disjoint,
+  since §A5e runs only treeScale+branchSlide and never reaches a reattach weight.  ⚠ **It needs NO second
+  prior family**: with base TKF92 the weight prior's `engine_prior` term is exactly 0.0, so `prior = 0.0 + T`
+  and T still fails to cancel because of its POSITION.
+- **⚠ ITS DETECTION RATE IS STATED, NOT ASSUMED — 3 of 6, not 6 of 6.**  Reverting the fix turns 3 cells red
+  (1.42e-14 / 2.84e-14); the other three read 0.00e+0 **with the bug present**, because the residual is
+  value-dependent.  Raising the mover weight 1 → 6 (10 → **71** proposals/cell) moved detection 2/6 → 3/6.
+  ⇒ read a green §A5f as *"no cell detected a difference"*, not *"every cell proved agreement"*.
+- **★ And §A5f's own non-vacuity assertion caught a vacuous cell on its first run:** `nni × 4-taxon DNA`
+  reported `71/0` — zero accepts, because that fixture has a DEGREE-2 ROOT ⇒ `2(n−3) = 0` interchanges ⇒
+  every proposal takes the empty-set reject path.  Its `0.00e+0` carried no information about the weight
+  prior.  **DECLARED as a structural zero** (asserting `accepted == 0`, and that the reject path stays in rng
+  LOCKSTEP) rather than kept as fake evidence or silently skipped.
+- **⛔ THE REVIEW ALSO FOUND THAT MY OWN BYTE-NEUTRALITY JUSTIFICATION WAS FALSE AS WRITTEN.**  I wrote
+  *"`p + 0.0 == p` bit-exactly for every finite `p`"* — ✔ MEASURED FALSE: **`-0.0` is finite and is the one
+  finite counterexample** (`(-0.0) + (+0.0) == +0.0`, different bits).  The claim HOLDS, but for a reason
+  that lives in a DIFFERENT FILE and was recorded nowhere: the addend immediately left of `trait_c` is always
+  `log_bl_prior(...)`, whose `None` path returns a literal `+0.0` and whose accumulator is `+0.0`-seeded, so
+  it can never return `-0.0` — and a sum is `-0.0` only when BOTH addends are.  ⇒ now PINNED by
+  `log_bl_prior_never_returns_negative_zero` (proven to bite: seeding that accumulator `-0.0` fails it by
+  name).  ⛔ Not pedantry: `log_prior_full` escapes into `logPriors[]` and Rust prints `-0.0` as `-0`, so a
+  sign-of-zero flip is an observable byte difference.
+- **⚠ AND A CORRECTION TO MY OWN PLAN CORRECTION: the seed path is 78 sites, not 79** (72 in `state.rs`, not
+  73).  A bare `grep -c` returns 73 — **one hit is inside a COMMENT**.  Cross-checked: non-comment
+  `full_prior_from_param(` in `state.rs` goes **90 → 162 = +72 exactly**.  ⛔ A count offered AS a measured
+  correction has to be measured itself.
+- **⚠ Three further prose defects the review caught and this increment fixed:** the plan row's line numbers
+  were ALL stale (`state.rs:2751`/`:2773` were bare `}`; the trait arms were at 5218+, not 5135; the
+  `log_prior_full` fold at 1522, not 1513) ⇒ replaced by NAMES per the increment-9 rule; a *"four lines
+  below"* locator that was three; and the headline tier figure, which I had bumped to **1025/1025 while the
+  backstop had not run** — reverted to *"1019 MEASURED + 6 PENDING"*, because `X/Y` in this file means
+  passed/total MEASURED, not arithmetic.
+- **GATES:** cargo · `golden verify` exit 0 unmoved · §A5e + §A5f at 0.00e+0 · all three clippy
+  seam-gates 0 · typecheck 0 · **wasm REBUILT (both targets)** — the engine moved and TS reaches it over
+  wasm, so the §A5e/§A5f evidence is only obtainable with a current build ([[wasm-rebuild-target-nodejs]],
+  a three-incident class here) · the FULL `engine-logsub-parity` backstop (the certifying measurement for
+  a shared-form change).
 
 ### Rust-endgame Phase B, increment 5 — W6.A-13 (#198): the κ-slide HR in logit space (2026-11-27)
 Plan §3 W6.A-13, track **B-6** — the first of the two float-movers, which by RULE 1 must land BEFORE the
