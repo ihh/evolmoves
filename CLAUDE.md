@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-23)
+## Current state (last updated 2026-11-26)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -119,20 +119,22 @@ smoke test stays green with the engine broken — T-3), from a smoke script **in
 own fixture (`ts/__tests__/__data__/` moves there too, so a check pointing at the live tree would break
 on the move and be "fixed" into vacuity).  ONE job, no elaboration — the attic's end date is W10-8.
 
-★ **PHASE A IS UNDER WAY — ELEVEN increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
-W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · W6.A-5 · **W5-6**), each with its own landmark
-below.  ★ **The W6.A Phase-A trio is COMPLETE.  What REMAINS in Phase A: `W10-5`'s first draft**,
-**`W12-0`** (the 299-suite census — the same shape as W5-6, so reuse its census-test form), and the
-**`W6.A-2` byte-31 bisection** — the last belonging here not because it is a decision (it is DECIDED,
-D-L option (ii)) but because **that bisection IS its sizing step**: it is the plan's one UNSIZED funded
-increment and it must land before W3.A-2 freezes a PARITY cell.  ⚠ `W4-8` is **OUT** of Phase A (its
+★ **PHASE A IS UNDER WAY — TWELVE increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
+W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · W6.A-5 · W5-6 · **W12-0**), each with its own
+landmark below.  ★ **The W6.A Phase-A trio is COMPLETE, and BOTH censuses are built** (W5-6's 114-row
+stat register + W12-0's 335-row unit census, which share one census-test form).  **What REMAINS in
+Phase A: `W10-5`'s first draft** and the **`W6.A-2` byte-31 bisection** — the latter belonging here not
+because it is a decision (it is DECIDED, D-L option (ii)) but because **that bisection IS its sizing
+step**: it is the plan's one UNSIZED funded increment and it must land before W3.A-2 freezes a PARITY
+cell.  ⚠ W12-0's census says the D13 population is **220, not the plan's 299** — read its landmark
+before quoting either number, and ⛔ do NOT read the gap as 79 suites of saved work (see below).  ⚠ `W4-8` is **OUT** of Phase A (its
 three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
 ⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
 still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **441 suites / 4999 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **443 suites / 5007 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -140,8 +142,8 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **367 of 367 suites, 3235 of 3235
-tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-24 (+3 suites / +31 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; and `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **369 of 369 suites, 3243 of 3243
+tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-26 (+5 suites / +39 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21; `stat-successor-register`, W5-6's register census, 4; and `unit-census`, W12-0's unit census, 4).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
@@ -249,6 +251,61 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase A, increment 12 — W12-0: the unit census, and a 79-suite correction to its own basis (2026-11-26)
+Plan `doc/plans/rust-endgame.md` §3 W12-0.  W12 is the **largest single item in the programme** and its
+acceptance condition is owner decision **D-B** — *"Again: all of them. I realize it's a mammoth task…"*
+— so, like W5-6, the deliverable is a **BURN-DOWN a reader can check**, and **D13 is checked against
+it**.  `ts/unit-census.ts` (335 rows) + `ts/__tests__/unit-census.test.ts` (4 tier-1 census tests).
+- **⛔⛔ THE HEADLINE IS A CORRECTION TO THIS WORKSTREAM'S OWN BASIS: the D13 population is 220, not
+  299.**  Derived by READING all **334** candidate suites and classifying each with a written reason.
+  The other 114 are `tooling-or-io` **88**, `wasm-parity` **15** (the W2 population),
+  `golden-or-fixture` **7**, `other` **3**, `web-or-app` **1**.  ⚠ Stated as a MEASUREMENT, not a
+  negotiation: the 299 is not reproducible from any classification derivable here, and the discrepancy
+  MATTERS because D13 is checked against this file — a register counting 220 against an acceptance
+  condition quoting 299 reads as **79 missing rows**.
+- **⛔ AND IT IS NOT SIMPLY GOOD NEWS — the 88 `tooling-or-io` suites are classified OUT of D13, NOT
+  written off.**  Many of their subjects already HAVE Rust counterparts (`io/`, `cli/`, `analysis/`), so
+  their assertions still have to be re-established; they are just not the population D-B's sentence was
+  about.  Reading *"220"* as *"114 suites we get to skip"* is the single misreading the register's docs
+  exist to prevent, and it is called out in the module header as well as here.
+- **★ THE ROUTING PAYS OFF EXACTLY WHERE THE PLAN SAID IT WOULD, and the numbers are the argument.**
+  `assertKinds` is an ARRAY, and over all 334 the estate is dominated by **`invariant` 268** and
+  **`reduction-identity` 126** against **`golden-byte-pin` 28** — i.e. the MEASURED confirmation of
+  §3's claim that a FREEZE cannot replace W12.  Freezing what the engine currently says is the opposite
+  of checking it against the spec (T-2), and four fifths of this estate is the second thing.
+- **★ Within the 220, the field that separates the two kinds of work is `rustCounterpart`:** exists
+  **109** / partial **70** / absent **41** — *re-express the assertion* vs *port the subject first* —
+  and **142 of the 220 are portable TODAY** (`blockers: 'nothing'`), so the burn-down has somewhere to
+  start without waiting on any other row.
+- **⚠ NINE rows inside the 220 carry a `DROPPED-BECAUSE`, all nine check out, but SEVEN of them are ONE
+  standing exception rather than seven decisions** — the cap>2 dynfield family (plan §0 "Stays", a
+  directive, not a judgement made here).  The other two are `geometric-gap-target` (a reference plugin
+  for the TS closure-term architecture the **no-closures HARD RULE forbids in Rust**; library-only, no
+  CLI flag, no `doc/tex/` section) and `warm-init` (**dead TypeScript** — both exported functions have
+  zero production call sites).  A TENTH needs an owner exception, and the census test refuses one added
+  quietly **in both directions** (an undeclared drop fails; a declared drop that someone later ports
+  fails as STALE, so the excuse list cannot outlive its reason).
+- **★ The census includes ITSELF, and that was not a tidiness choice.**  Its first run reported
+  `unit-census.test.ts` MISSING — the register guard is a candidate under its own predicate.  The fix
+  was an honest ROW (*"stays in jest until W12 completes, then DROPPED-BECAUSE the population it guards
+  no longer exists; ⛔ must NOT travel to the attic with the kernel — it is the artifact D13 is CHECKED
+  AGAINST"*), not an exclusion: a register that excludes itself has a hole exactly where no reader
+  looks for one.  The precedent was already in the data — the 28-batch census had classified its
+  sibling `stat-successor-register.test.ts` that way without being told to.
+- **The population PREDICATE lives in the TEST, not the data** (`isCensusCandidate`): the complement of
+  the other workstreams' populations, with **each exclusion annotated by the workstream that owns it**
+  (`_stat_` → W5, `native-cli-` → W3/§4.2, `engine-logsub` → the backstop, `_diag_` → W2, `cli-*` +
+  `cli.test.ts` → deleted as a unit by W10-2).  An UN-annotated exclusion is how a suite falls between
+  two registers and is never ported by either.
+- **Each guard is proven to BITE, both directions:** an undeclared drop fails naming the suite and
+  citing D-B; a declared drop that is no longer dropped fails as `D13_DROPS is STALE`; an empty
+  `assertKinds` fails (the list is empty exactly when the row was never actually read).  Plus a
+  non-vacuity floor on the population itself (`≥300`), because a predicate that excluded everything
+  would make both set comparisons pass with two empty lists — this file's own worst failure mode.
+- **GATES:** `npx jest unit-census` **4/4** · tier-1 **369/369 suites, 3243/3243 tests** · typecheck 0.
+  ⛔ No Rust source, no engine source, no `rust/` change at all: this increment is one data module plus
+  one test, so the heavy tiers are unaffected BY CONSTRUCTION rather than by measurement.
 
 ### Rust-endgame Phase A, increment 11 — W5-6: the 114-suite successor REGISTER, and nine gates that assert nothing (2026-11-25)
 Plan `doc/plans/rust-endgame.md` §3 W5-6.  Owner decision **D-A** is that ALL 114
