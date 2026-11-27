@@ -119,22 +119,25 @@ smoke test stays green with the engine broken — T-3), from a smoke script **in
 own fixture (`ts/__tests__/__data__/` moves there too, so a check pointing at the live tree would break
 on the move and be "fixed" into vacuity).  ONE job, no elaboration — the attic's end date is W10-8.
 
-★ **PHASE A IS UNDER WAY — TWELVE increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
-W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · W6.A-5 · W5-6 · **W12-0**), each with its own
-landmark below.  ★ **The W6.A Phase-A trio is COMPLETE, and BOTH censuses are built** (W5-6's 114-row
-stat register + W12-0's 335-row unit census, which share one census-test form).  **What REMAINS in
-Phase A: `W10-5`'s first draft** and the **`W6.A-2` byte-31 bisection** — the latter belonging here not
-because it is a decision (it is DECIDED, D-L option (ii)) but because **that bisection IS its sizing
+★ **PHASE A IS UNDER WAY — THIRTEEN increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
+W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · W6.A-5 · W5-6 · W12-0 · **W10-5**), each with
+its own landmark below.  ★ **The W6.A Phase-A trio is COMPLETE and ALL THREE REGISTERS are built** —
+W5-6's 114-row stat register (D12), W12-0's 336-row unit census (D13), and W10-5's 222-row refusal
+register (D11) — which share one census-test form: a population DERIVED from the filesystem or the Rust
+source, compared to the rows as SETS in both directions, plus hand-written `STATED_COUNTS` the test
+re-derives exactly.  ★ **ONE item REMAINS in Phase A: the `W6.A-2` byte-31 bisection** — belonging here
+not because it is a decision (it is DECIDED, D-L option (ii)) but because **that bisection IS its sizing
 step**: it is the plan's one UNSIZED funded increment and it must land before W3.A-2 freezes a PARITY
-cell.  ⚠ W12-0's census says the D13 population is **220, not the plan's 299** — read its landmark
-before quoting either number, and ⛔ do NOT read the gap as 79 suites of saved work (see below).  ⚠ `W4-8` is **OUT** of Phase A (its
+cell.  (W10-5's TASK-LIST half — closing #164, re-pointing #170/#174 — is still open but needs the
+tracker, not the source.)  ⚠ W12-0's census says the D13 population is **220, not the plan's 299** — read
+its landmark before quoting either number, and ⛔ do NOT read the gap as 115 suites of saved work.  ⚠ `W4-8` is **OUT** of Phase A (its
 three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
 ⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
 still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **443 suites / 5007 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **444 suites / 5019 tests** (the SUM of the three tiers below), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -142,8 +145,8 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **369 of 369 suites, 3243 of 3243
-tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-26 (+5 suites / +39 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21; `stat-successor-register`, W5-6's register census, 4; and `unit-census`, W12-0's unit census, 4).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **370 of 370 suites, 3255 of 3255
+tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-26 (+5 suites / +39 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21; `stat-successor-register`, W5-6's register census, 5; `unit-census`, W12-0's unit census, 10; and `refusal-register`, W10-5's refusal census, 5).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
@@ -251,6 +254,101 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase A, increment 13 — W10-5's refusal register, and 662 truncated fields (2026-11-26)
+Plan `doc/plans/rust-endgame.md` §3 W10-5 (first draft) + the W12-0 review's dominant finding.
+`ts/refusal-register.ts` (222 rows) + `ts/__tests__/refusal-register.test.ts` (5) +
+`ts/__tests__/__test_helpers__/native-refusals.ts` (the `die()`-site extractor).
+- **★ THE POPULATION IS DERIVED FROM THE RUST SOURCE.**  This is the **D11** artifact and D11 is **D-C**
+  (*"No capability losses"*), so the load-bearing property is not that each row is well described but
+  that **no refusal is ABSENT** — an undispositioned refusal is how a capability loss enters without
+  anybody deciding to accept one.  `util.rs` defines the single `die(msg) -> !`, so the population is
+  well-defined; the extractor is brace- and string-aware, and the KEY is `file + message`, never a line
+  number.
+- **⛔ UNFILTERED, for a MEASURED reason.**  A first pass filtered the messages by keyword and found 72 —
+  and **MISSED the `--sample-dynfield` refusal** at `commands/mcmc.rs:210`, the single most consequential
+  one in the file (the one standing owner-approved omission, plan §0's "Stays").  Its wording contains
+  none of the words a filter reaches for.  Classifying all **246 sites / 222 distinct messages** is more
+  work than filtering to 72 and is the only version that cannot miss one.
+- **NINE classes; five are disposed of by their CLASS alone** (`precondition` 31, `argument-validation`
+  61, `error-propagation` 43, `native-only-tooling` 20, `internal-invariant` 2 — a per-row paraphrase of
+  *"this wraps an IO error"* 43 times is the placeholder text that makes a register worse than absent),
+  and **four owe a per-row `why` + `w6b`** (`port` 45, `mirrored-refusal` 10, `composition-guard` 7,
+  `dropped-because` 3).  ⛔ **There is no `permanent-narrowing` member on the union type** — D-C leaves
+  that column empty by directive, so a proposed entry is a visible edit to a type in a reviewed diff
+  rather than a row somebody slipped into a data file.
+- **★ THE FINDING: 24 PORT refusals are ABSENT from W6.B's sized table.**  W6.B carries 16 sized rows and
+  then names *"~28 items absent with no disposition yet — the register must cover them all"*; these rows
+  are that coverage, each marked `ABSENT` so the set is greppable.  **ELEVEN were MEASURED against the
+  reference** (fixture `test.stk`, `-n 3`) rather than inferred from the refusal's own wording; **NINE
+  RUN on the TS CLI** (exit 0, output written) ⇒ real gaps: `--max-seconds`, `--ledger-tier`,
+  `--manifest`, `--diagnostics-json`, `--leaf-annotations`, `--tabulate-time-grid`, `--trait-kind`,
+  `--reattach-attach nn`, finite `--max-branch-length`.
+- **⛔⛔ AND ONE CORRECTION TO THE PLAN'S OWN LIST.**  W6.B names `fbd-sampled-ancestor-move` as an absent
+  PORT item.  ✔ MEASURED: the TS CLI **REFUSES** `--weight-fbd-sa 1` with the **identical message, word
+  for word** (the native copied it verbatim).  MIRRORED, not a gap — the move is unsupported on BOTH
+  tiers and lifting it needs a `\secref{fbdsa}` amendment, i.e. a SPEC item.  ⇒ one item comes OFF the
+  funded list.  ★ That is the register earning its keep in the direction nobody looks: its job is as much
+  to stop work that is not needed as to find work that is.
+- **★ The measurement also RECLASSIFIED a row the keyword cut had wrong.**  `--max-branch-length`'s
+  message MENTIONS the reference (*"the TypeScript reference MIS-CARRIES the likelihood…"*), which read
+  as *mirrored* — but the reference RUNNING it with a defect is the OPPOSITE of mirroring it.  ✔ TS runs
+  it ⇒ a PORT (lift the refusal, retire the pin).  **A refusal that talks ABOUT the other tier is not one
+  the other tier SHARES, and only a measurement separates them.**
+- **⚠ Three rows record a QUESTION rather than an answer** — `--calibrate-correction` × a non-coalescent
+  prior, `--sample-tkfdp × --gamma/--invariable`, `--checkpoint × --adapt-weights` — all with a plausible
+  MIRRORED reading, none measured today, each `why` saying so in those words.  ⛔ A register that guessed
+  would be worse than one that asks: a wrongly-funded PORT row costs an increment, a wrongly-dismissed
+  one costs a capability.
+- **Proven to BITE:** a new undispositioned refusal in the binary (reported BY ITS MESSAGE), a reworded
+  refusal (drift on purpose — the wording is how a reader knows which capability a row is about), and a
+  fourth `dropped-because` slipped into the data.
+
+### ⛔ The W12-0 review's dominant finding — 662 of 1008 census fields were TRUNCATED (2026-11-26)
+Found by the W12-0 adversarial review (6 lenses, 290 agents) and reported by **~10 INDEPENDENT lens
+agents** — which is what a defect looks like when it is in the **SHAPE of the artifact** rather than in
+any one row: no single row reads as wrong, and every reader of any batch hits it.
+- **MECHANISM: an emit step applied a per-field CHARACTER CAP** (~340 for `destination`), severing **662
+  of `ts/unit-census.ts`'s 1008 prose fields** and **343 of 456** in `ts/stat-successor-register.ts`
+  mid-sentence, each terminated with a literal `…`.  ⛔ `destination` is the routing instruction a porter
+  follows and `blockers` is what tells them whether they can start — so the cap cut away exactly the
+  content the registers exist to carry, **while leaving every row looking complete**.
+- **✔ RECOVERABLE, and RECOVERED: 765 of 1005 fields RESTORED** from the authoring agents' own journals,
+  which record their returns verbatim and untruncated (median `destination` **869 chars** against the 340
+  the cap left).  `stat-successor-register.ts` is **fully restored, 343 of 343**.
+- **⛔ 240 fields across 117 rows have NO SURVIVING SOURCE** — that batch's journal is not on disk, so the
+  full text never outlived the emit.  Not recoverable by reading harder; only by RE-SURVEYING those 117
+  suites.  Declared in `TRUNCATED_PROSE_UNRECOVERABLE` as a **DEBT**, guarded BOTH directions (a newly
+  truncated field fails ⇒ the defect cannot grow; a listed row that now reads in full fails as STALE ⇒
+  the debt cannot outlive its repair).  Both proven to bite.
+- **⚠ Every truncated row is still correctly CLASSIFIED.**  `population`, `rustCounterpart`, `size` and
+  `assertKinds` are structured fields the cap never touched, so every count in `STATED_COUNTS` and every
+  routing decision stands.  What is missing is the REASONING ⇒ read such a row as **"classified, not yet
+  briefed"**.
+- **★ THE REUSABLE LESSON: never emit a register's prose through a character budget.**  The structured
+  fields survived because they are short by nature; the prose did not, and prose is the payload.  If rows
+  must be generated, the authoring agent's journal is the recovery path — which is how 765 fields came
+  back, and is only available because the returns were recorded.
+- **Also from the review, verified independently before acting:** `_rng_replay.test.ts`'s drop claimed
+  *"no production consumer"*, ✔ FALSE for two of the three components its own `subject` names —
+  `withCallCount` has TWO unconditional production call sites (`mcmc-runner.ts:3868` wraps the MAIN chain
+  RNG; `replica-mcmc.ts:660`) and its counter is persisted into the **shipped checkpoint format**
+  (`rngCallCount`, written `:4471`, read back as `resumeRngCallCount`).  Only `fastForwardRNG` is dead.
+  ★ The drop **STANDS** on the ground that actually holds (`grep` for a Rust counterpart = **0 hits**);
+  the false second ground was inherited from `ts/rng.ts:95-101`'s own doc comment (*"Used for per-proposal
+  debug replay"*) rather than measured from the call sites — Pattern 8, propagated from the subject's
+  under-stated docs INTO a register row.
+- **⚠ THE REVIEW IS INCOMPLETE AND THAT IS RECORDED, NOT GLOSSED:** 41 verifier agents and **the
+  COMPLETENESS CRITIC** were cut off by a weekly usage limit.  So the LENSES ran to completion (88 raw
+  candidates, 224 verdicts) but **the class the FIXES create was never re-measured** — which this repo
+  has recorded twice as the critic's unique contribution.  ⇒ the remaining high/medium candidates are
+  UNTRIAGED, and the next session should re-run the critic before treating W12-0 as reviewed.
+  ★ Named candidates worth starting from: the census predicate scans only `ts/__tests__/`, so **9 live
+  tier-1 suites under `ts/wasm/__test__/` are in NEITHER register**; the `_diag_` exclusion is annotated
+  *"W2's second population"* but W2 may claim only 5 of the 11 on disk; the drop detector is scoped to
+  `kernel-plugin-unit`, so a `DROPPED-BECAUSE` on any non-D13 row is unguarded; and `d13PortableToday` is
+  derived by a PREFIX regex over free prose (`/^nothing\b/i`), so a row that starts *"nothing for half…"*
+  counts as portable.  ⛔ None of these is verified — they are the review's output, not findings.
 
 ### Rust-endgame Phase A, increment 12 — W12-0: the unit census, and a 79-suite correction to its own basis (2026-11-26)
 Plan `doc/plans/rust-endgame.md` §3 W12-0.  W12 is the **largest single item in the programme** and its
