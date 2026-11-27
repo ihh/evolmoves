@@ -320,7 +320,11 @@ tranches they would re-baseline.
   exact-zero identity-proposal pin; and a comparison against the shipped EXPRESSION, so the test states
   the DEFECT rather than a number somebody would re-baseline) · `golden verify` exit 0 `KNOWN DEFECT=3
   OK=41` unmoved · tier-1 **370/370, 3255/3255** · the 13 indel-touching `native-cli` suites **129/129** ·
-  clippy 0 · typecheck 0 · wasm rebuilt (both tiers moved together).
+  clippy 0 · typecheck 0 · wasm rebuilt (both tiers moved together) · ★ **and the FULL
+  `engine-logsub-parity` backstop re-run as the certifying measurement — 1019/1019 in 93.6 min, every
+  `maxHRΔ` exactly `0.00e+0`.**  ⇒ the two tiers moved together, which is the property a shared-form
+  reformulation has to prove: had only Rust been edited, these 1019 cases are exactly what would have
+  gone red.
 
 ### Rust-endgame Phase B, increment 4 — W2-6: the export census, and what W2-2 does NOT cover (2026-11-27)
 Plan §3 W2-6, completing track **B-1**.  `rust/tests/wasm_export_census.rs` — 134 rows + 3 tests.
