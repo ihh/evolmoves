@@ -327,7 +327,12 @@ available.  ✔ **It does: byte-identical, and the refusal is LIFTED.**
   **95/95** · the FULL `native-cli-*` tier **73/73 suites, 759/759 tests** with the `--gtr` row RE-BASELINED from a refusal pin to a positive runs-and-agrees pin
   (★ its breaking is the DESIGNED signal: a refusal pin should fail the day its refusal is deliberately
   retired, and the fix is to move the row, never to loosen the assertion) · clippy 0 · typecheck 0 ·
-  `npm run build:wasm` re-run (the engine moved, so TS reaches it over wasm).
+  `npm run build:wasm` re-run (the engine moved, so TS reaches it over wasm) · ★ **and the FULL
+  `engine-logsub-parity` backstop re-run as the CERTIFYING measurement for an engine change —
+  **1019/1019 in 93.0 min, every `maxHRΔ` exactly `0.00e+0`**.  ⚠ Two non-zero figures in that log are
+  NOT residuals and should not be misread as ones: `factNull=1.42e-14` is a TKF-DP factorisation-null
+  diagnostic (its `subΔ`/`priorΔ`/`singletonΔ`/`H0Δ` are all `0.00e+0`), and `logσΔ=(1.06e-1,…)` is an
+  adaptation-WIDTH comparison on a line whose `maxHRΔ`/`maxParamΔ`/`maxBLΔ` are all `0.00e+0`.
 
 ### Rust-endgame Phase A, increment 13 — W10-5's refusal register, and 662 truncated fields (2026-11-26)
 Plan `doc/plans/rust-endgame.md` §3 W10-5 (first draft) + the W12-0 review's dominant finding.
