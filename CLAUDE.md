@@ -128,11 +128,13 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 3 increments shipped, and TRACK B-1's SPINE IS COMPLETE**: **W2-5**
-(track B-3, the one the plan flags as irrecoverable-if-forgotten), **W2-1** (`--dump-engine-config`) and
-**W2-2** (the wasm tier's oracle — `npm run test:wasm-tier`, now a CI job).  ⇒ **the wasm tier keeps an
-oracle after TS is deleted**, which was the track's whole purpose; what remains in B-1 is **W2-6** (the
-export census).  The remaining tracks (§6): **W2** (the wasm tier's oracle; until it
+★ **PHASE B IS UNDER WAY — 4 increments shipped, and TRACK B-1 IS COMPLETE**: **W2-5** (track B-3,
+the one the plan flags as irrecoverable-if-forgotten), **W2-1** (`--dump-engine-config`), **W2-2** (the
+wasm tier's oracle — `npm run test:wasm-tier`, now a CI job) and **W2-6** (the export census).  ⇒ **the
+wasm tier keeps an oracle after TS is deleted**, and the census says exactly how much of the surface that
+covers: `chain` 64 / `needs-cell` 29 / `needs-probe` 26 / `io` 10 / `none-needed` 5.  ⚠ **W2-3 is NOT
+made redundant by W2-2** — a chain digest proves AGREEMENT, a probe LOCALISES a disagreement.  The
+remaining tracks (§6): **W2** (the wasm tier's oracle; until it
 exists, deleting TS removes that tier's only oracle) and **W9** (repointing the web layer onto Rust/wasm),
 plus the **B-6b RE-BASELINE WINDOW** (W11-1 / O5, the fixed shared Audit summation order), which must land
 while the 1019-case `engine-logsub-parity` backstop still pins the fold order against an independent
@@ -206,7 +208,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **370 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **373 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -280,6 +282,37 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 4 — W2-6: the export census, and what W2-2 does NOT cover (2026-11-27)
+Plan §3 W2-6, completing track **B-1**.  `rust/tests/wasm_export_census.rs` — 134 rows + 3 tests.
+- **✔ ALL FIVE of the row's measured figures VERIFY exactly** (181 `pub fn` any / **134** `^pub fn` /
+  159 `#[wasm_bindgen` / 79 `^pub fn engine_`, and the `.d.ts`'s 134 — which is why 134 and the
+  unreproducible "167" were conflated).  The census asserts over the **134 top-level `pub fn`**: exactly
+  the set that becomes a `.d.ts` export.
+- **★ THE FINDING, derived rather than guessed: W2-2's four digest-bearing cells exercise base TKF92,
+  +Γ4, GTR and GY94-codon — so 29 owner-specific numeric exports are NOT covered today.**  They are not
+  un-oracle-able; they need a CELL that turns that owner on.  ⇒ a concrete W3.A work-list, not a gap.
+  Classes: `chain` **64** / `needs-cell` **29** / `needs-probe` **26** / `io` **10** / `none-needed` **5**.
+- **⚠ The `needs-probe` bucket is structure, not residue.**  The chain runs the FULL envelope, so the
+  **banded / local / linear-space** `smide_*` variants are never on its path — alongside the FSA
+  warm-start aligner (`init`, not a chain), the stepping-stone marginal likelihood, and the post-run
+  readouts.  Those are precisely what W5 and W2-3 are for.
+- **⛔ TWO LIMITS STATED IN THE FILE, because a census that overclaims is worse than none.**  **(1)** It
+  asserts every export has a **DECLARED** oracle, not that the oracle is **PROVEN** to cover it —
+  `chain` is a reading of the call path, not a measured per-export assertion.  **(2) Chain coverage
+  covers the COMPUTATION, not the WRAPPER:** a `#[wasm_bindgen]` export is a thin shim over a Rust fn the
+  chain also calls, so a bug in the SHIM (argument order, a units or layout conversion) moves no
+  trajectory digest and is invisible here.  ⇒ `chain` must NOT be read as *"this export is tested"*.
+- **★ Which is why W2-3 is NOT made redundant by W2-2, and the census says so rather than letting a
+  reader infer it:** a chain digest proves **AGREEMENT**; a probe **LOCALISES** a disagreement.  Five of
+  W2-3's seven named probes sit in the `chain` class here and should still be built.
+- **The class IS the disposition** for four of the five, the same design as the refusal register's
+  self-disposing classes: a per-row paraphrase of *"the chain exercises this"* sixty-four times is the
+  placeholder text that makes a register worse than absent.
+- **GATES:** cargo **373** (+3) · both acceptance directions proven to bite (a fake export ⇒ *"1 wasm
+  export(s) have NO declared oracle"* naming it; a stale row ⇒ fails) · `golden verify` exit 0 `KNOWN
+  DEFECT=3 OK=41` unmoved · `npm run test:wasm-tier` 4/4 · clippy 0 · typecheck 0.  ⛔ No engine source
+  touched — one new test file, so no wasm rebuild and no backstop.
 
 ### Rust-endgame Phase B, increment 3 — W2-2: the wasm tier keeps an oracle (2026-11-27)
 Plan §3 W2-2, completing track **B-1**'s spine.  `scripts/wasm-tier/verify.mjs` +
