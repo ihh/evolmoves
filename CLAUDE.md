@@ -416,9 +416,11 @@ and omitted entirely from 88 accept arms and from `apply_score_accept`.
   four** functions it fixed (SPRA and slideNode are not run) — now DECLARED in its header rather than left
   for a reader to infer from the title.
 - **GATES:** cargo · `golden verify` exit 0 unmoved · §A5e + §A5f at 0.00e+0 · all three clippy
-  seam-gates 0 · typecheck 0 · **tier-1 + the full `native-cli` tier** (⚠ named by the critic: no golden
-  cell and no cargo test enters any of the four weight-prior functions, since all six K=1 move weights
-  default to 0.0, so `native-cli` is their ENTIRE gate surface) · **wasm REBUILT (both targets)** — the engine moved and TS reaches it over
+  seam-gates 0 · typecheck 0 · **tier-1 370/370 suites, 3255/3255 tests** (identical to the
+  pre-increment baseline) · **the full `native-cli` tier 73/73 suites, 759/759 tests** — ⚠ named by the
+  critic as the one tier that matters here: **no golden cell and no cargo test enters ANY of the four
+  weight-prior functions**, because all six K=1 move weights default to `0.0`, so `native-cli` is their
+  ENTIRE gate surface and the first GATES list omitted it · **wasm REBUILT (both targets)** — the engine moved and TS reaches it over
   wasm, so the §A5e/§A5f evidence is only obtainable with a current build ([[wasm-rebuild-target-nodejs]],
   a three-incident class here) · ★ **the FULL `engine-logsub-parity` backstop re-run as the CERTIFYING
   measurement — 1031/1031, every `maxHRΔ` exactly `0.00e+0`** (1019 + 6 §A5e + 6 §A5f).  ⇒ the two tiers
