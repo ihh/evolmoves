@@ -128,7 +128,8 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **NEXT: Phase B** (§6) — the two long poles start in parallel: **W2** (the wasm tier's oracle; until it
+★ **PHASE B IS UNDER WAY — 1 increment shipped** (**W2-5**, track B-3, the one the plan flags as
+irrecoverable-if-forgotten).  The remaining tracks (§6): **W2** (the wasm tier's oracle; until it
 exists, deleting TS removes that tier's only oracle) and **W9** (repointing the web layer onto Rust/wasm),
 plus the **B-6b RE-BASELINE WINDOW** (W11-1 / O5, the fixed shared Audit summation order), which must land
 while the 1019-case `engine-logsub-parity` backstop still pins the fold order against an independent
@@ -138,6 +139,15 @@ critic**, which a usage limit cut off (see increment 13's landmark for the four 
 candidates).  ⚠ W12-0's census says the D13 population is **220, not the plan's 299** — read its landmark
 before quoting either number, and ⛔ do NOT read the gap as 115 suites of saved work.  ⚠ `W4-8` is **OUT** of Phase A (its
 three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
+⚠ **TWO NUMBERING NAMESPACES LOOK ALIKE — check which before chasing one.**  **GitHub issues** run
+**#1–#70** (`gh issue view <n>`; 36 of them, and the #38–#54 block is the external-tester sweep), while
+**"task #100–#198"** is a SEPARATE internal pending-task numbering — `gh issue view 190` does not
+resolve.  This file cites both styles interchangeably, so a bare `#NNN` under 70 is probably GitHub and
+over 100 is probably a task.  ★ TS-side REFERENCE DEFECTS now go to GitHub (#67/#68/#69/#70 were filed
+2026-11-27 for defects that had been CLAUDE.md prose only) — because the plan's `TS defect (MEASURED)`
+table is archived when the endgame completes, and a defect pinned by a gate still needs a durable record
+to ACT on.  ⇒ pinning stops a regression; an issue is what lets someone fix it.
+
 ⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
 still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
@@ -193,7 +203,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **363 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **366 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -267,6 +277,53 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame PHASE B begins — W2-5: `ordered_edges` is a RULE, not a language artifact (2026-11-27)
+Plan `doc/plans/rust-endgame.md` §6 Phase B track **B-3** — taken first because it is the one item the
+plan flags *"MUST be done BEFORE TS is deleted or the contract is unrecoverable; do it early so it cannot
+be forgotten"*, and it is decision-free and S.  `rust/src/io/newick.rs::ordered_edges_contract`.
+- **⛔ THE ROW'S PREMISE WAS WRONG, and that changed the deliverable.**  W2-5 calls the oracle *"a
+  JavaScript `Set` insertion order — a language artifact, not an algorithm"* and concludes *"after TS
+  deletion there is nothing to compare against"*.  ✔ MEASURED, both halves false: `ts/tree.ts parseNewick`
+  ends with `for (const node of nodes) { … tree.add(makeBranchKey(node.id, node.parent)) }` — **a loop
+  over an ARRAY INDEXED BY NODE ID**.  The `Set` merely preserves an order that is already sorted.  ⇒ the
+  right deliverable is the RULE, which survives deletion, not only a frozen list.
+- **★ THE RULE, in two halves, and only one of them is worth freezing.**  **(1) The EDGE LIST is fully
+  determined by the numbering:** every non-root node appears exactly once, ascending by id, paired with
+  its parent — and because an internal node is numbered at its CLOSING paren, after all its children, a
+  parent always outranks them, so `make_branch_key` packs `(lo,hi) = (child,parent)` and **the i-th
+  entry's child IS `i`**.  The root is the max id and is absent.  ⇒ `ordered_edges` carries NO information
+  beyond the parent map.  **(2) The NUMBERING is first-appearance order in the token stream** (a leaf at
+  its name token, an internal at its `)`), which is NOT derivable from the tree shape — so `node_names` is
+  the half that actually pins anything, and ⚠ freezing only the edge lists would have been near-vacuous.
+- **SHIPPED: 11 fixtures + THREE cargo tests.**  The fixtures carry `node_names` AND `ordered_edges`
+  transcribed from the TS oracle **while it still exists** (and verified native == TS on the same run,
+  all 11).  The tests are the frozen answer; the STRUCTURAL rule (which holds for every well-formed
+  Newick, not just the eleven — this is what survives TS deletion); and the numbering invariant that makes
+  half (1) a theorem rather than a coincidence.  Shapes: balanced, caterpillar, unbalanced, unnamed
+  internals, polytomy, trifurcating root, cherry, ladder, no-lengths, numeric-looking names.
+- **★★ AND IT FOUND A REFERENCE DEFECT — tracked as GitHub issue #67.**  `((A,B)X,(C,D)X)R;` — two
+  internal nodes sharing a name — parses to **6** nodes, not 7, with all four leaves hanging off ONE `X`:
+  the two clades silently MERGE, exit 0, no warning, because `getNodeId` is keyed on the NAME and
+  memoises `nameToId`.  ✔ **The native reproduces it exactly** over all 11 shapes ⇒ a FAITHFUL port of a
+  reference defect, NOT a divergence.  ⛔ PINNED rather than fixed (as the one `well_formed: false`
+  fixture, which is why the structural assertion is scoped to the well-formed ones): fixing it changes
+  what every duplicate-named Newick in the wild parses to, so it is a two-tier behaviour change needing a
+  back-compat decision — and the frozen fixture must be re-baselined in the SAME commit or the fix will
+  read as a regression.
+- **★ TRACKING, which this increment also repaired.**  Three measured TS-side defects had been CLAUDE.md
+  PROSE ONLY for a month ("pinned not fixed") — pinned by gates so they cannot REGRESS, but with no
+  durable record to ACT on, and the plan's own `TS defect (MEASURED)` table is archived when the endgame
+  ends.  ⇒ filed as **#68** (codon `--resume` decodes against the nucleotide alphabet), **#69**
+  (`--summed-out-msa --checkpoint` writes an UNRESUMABLE checkpoint), **#70** (`-m lg-c10.json --gtr` dies
+  with a raw wasm `RuntimeError: unreachable` instead of refusing).  ⚠ **And a namespace hazard recorded
+  at the top of this file:** GitHub issues run **#1–#70** while *"task #100–#198"* is a SEPARATE internal
+  numbering (`gh issue view 190` does not resolve), and this file cites both styles interchangeably.
+- **GATES:** cargo **366** (+3, each proven to bite — perturbing the push to `insert(0, …)` fails two of
+  the three and leaves the numbering invariant correctly green, since that one constrains ids not order) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · `native-cli-ordered-edges` + `rust-newick-parity`
+  **20/20** · clippy 0 · typecheck 0.  ⛔ No engine source touched, so no wasm rebuild and no backstop:
+  the only change is a `#[cfg(test)]` module plus doc comments.
 
 ### Rust-endgame Phase A, increment 14 — W6.A-2: the byte-31 divergence was TWO defects (2026-11-27)
 Plan `doc/plans/rust-endgame.md` §3 W6.A-2 — **the last Phase-A item**, and the plan's one UNSIZED funded
@@ -3310,11 +3367,11 @@ uncovered cells instead of rediscovering them one defect at a time.
   of an `OWNER_CAPS` *move* flag against the TS registry, enabled by deserializing `disablesMoves` /
   `factorComposition`; one-directional — TS disables ⇒ engine must refuse; engine-stricter must be NAMED). It
   caught the stale `summed-out` record on its first run.
-- **THREE TS-side defects found, pinned not fixed:** `--sample-gy-omega`/`--sample-site-omega` + `--resume` →
+- **THREE TS-side defects found, pinned not fixed — ★ now TRACKED as issues #68/#69/#70 (filed 2026-11-27; they had been prose-only here for a month):** `--sample-gy-omega`/`--sample-site-omega` + `--resume` (**#68**) →
   TS writes a checkpoint (exit 0) then **dies** `Symbol 'T' not in alphabet` (codon seqs decoded against the
   nucleotide alphabet; the native resumes fine); `--summed-out-msa --checkpoint` → TS writes an **unresumable**
-  checkpoint then dies `unknown StateSlot kind: 'AncestralSeqs'`; `-m lg-c10.json --gtr` → TS dies with a raw
-  wasm `RuntimeError: unreachable` instead of refusing at config time (the native refuses cleanly).
+  checkpoint then dies `unknown StateSlot kind: 'AncestralSeqs'` (**#69**); `-m lg-c10.json --gtr` → TS dies with a raw
+  wasm `RuntimeError: unreachable` instead of refusing at config time (the native refuses cleanly) (**#70**).
 - **PLAN CORRECTIONS.** (a) `--sample-cmixture --gamma 4` "panics natively while TS exits 0" **does not
   reproduce** — both tiers refuse with the identical message (Cluster H closed it). (b) "`-m lg.json`
   crashes TS under a cmixture path" **does not reproduce**; nor does the variant the code comment asserted
