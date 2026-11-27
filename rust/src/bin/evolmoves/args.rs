@@ -1623,6 +1623,12 @@ pub(crate) enum Cmd {
         /// Min match posterior for an annealer merge candidate (fsa aligner; default 0.01).
         #[arg(long = "match-prob-threshold")]
         match_prob_threshold: Option<f64>,
+        /// Reject sequences containing unknown characters instead of decoding them as wildcards.
+        /// Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to the extended
+        /// observed alphabet, and map any unrecognized character to a full wildcard.  The warm start
+        /// writes the OBSERVED code, so ambiguity survives into the alignment.
+        #[arg(long = "strict-input", default_value_t = false)]
+        strict_input: bool,
         /// Suppress progress output.
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,

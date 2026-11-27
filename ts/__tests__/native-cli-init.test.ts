@@ -16,8 +16,12 @@
  * fsa-distance-expm-shared-pade) can't flip a BioNJ near-tie — robust whether the TS CLI runs the
  * wasm FSA backend (= the same Rust kernels the native binary calls) or the pure-TS reference.
  *
- * DEFERRED-BY-NAME (native init): `profile-nj` aligner; codon/multi-char-alphabet init; the
- * IUPAC-collapse tolerant decode; the mixture `getRepresentativeDense` model path.
+ * DEFERRED-BY-NAME (native init): codon/multi-char-alphabet init; the mixture
+ * `getRepresentativeDense` model path.
+ *
+ * ⚠ TWO entries LEFT this list: the `profile-nj` aligner is exercised above (it was described as
+ * deferred in three places while being fully implemented and exiting 0), and the IUPAC-collapse
+ * TOLERANT DECODE shipped as W6.A-5 — see the second describe below.
  */
 import { describe, test, expect } from '@jest/globals';
 import { spawnSync } from 'child_process';
@@ -146,4 +150,209 @@ maybe('native init == TS CLI (byte-for-byte)', () => {
       try { fs.unlinkSync(model); } catch { /* */ }
     }
   }, 60000);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// W6.A-5 — the TOLERANT two-part decode.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** `ts/__tests__/__data__/lg.json` — a real LOWERCASE protein model, so the case rule is exercised. */
+const LG = path.resolve(__dirname, '__data__', 'lg.json');
+
+/** The same model with every symbol uppercased, to exercise the OTHER branch of the case rule. */
+function lgUppercased(): string {
+  const d = JSON.parse(fs.readFileSync(LG, 'utf-8'));
+  const up = {
+    ...d,
+    alphabet: (d.alphabet as string).toUpperCase(),
+    rootprob: Object.fromEntries(Object.entries(d.rootprob).map(([k, v]) => [k.toUpperCase(), v])),
+    subrate: Object.fromEntries(Object.entries(d.subrate as Record<string, Record<string, number>>)
+      .map(([k, row]) => [k.toUpperCase(), Object.fromEntries(Object.entries(row).map(([k2, v2]) => [k2.toUpperCase(), v2]))])),
+  };
+  return tmp('lgUP', JSON.stringify(up));
+}
+
+const prot = (b: string) => [`>a`, 'ARND', `>b`, `ARN${b}`, `>c`, 'ARNC', `>d`, 'ARNE', ''].join('\n');
+
+maybe('native init tolerant decode == TS CLI (W6.A-5)', () => {
+  /**
+   * ⛔ **THE DEFECT.** The native `init` indexed the BASE alphabet directly and died
+   * `Error: Symbol 'X' not in alphabet arndcqeghilkmfpstwyv` on any degenerate or unknown residue,
+   * while the reference RUNS the same input and writes the code through. So the native `init` was
+   * STRICTER than the reference's DEFAULT — a capability narrowing — and adding `--strict-input`
+   * alone would have made the flag a no-op (the shape W6.A-3 had just repaired).
+   *
+   * ★ **PROTEIN, deliberately.** A measured DNA/binary/RNA `init` carries a PRE-EXISTING native-vs-TS
+   * tree divergence on an ill-conditioned fixture — the ≤1-ULP joint-distance residual this file's own
+   * header already documents, which can flip a BioNJ near-tie. Protein is byte-identical even on the
+   * maximally-tied fixture below, so a protein case tests the DECODE rather than the distance kernel.
+   * (The DNA cases above use a well-conditioned fixture for the same reason.)
+   */
+  test('every extended protein code is PRESERVED, byte-identically to the reference', () => {
+    // All five IUPAC protein codes plus the wildcard. The brief said "preserves X"; the reference
+    // preserves all SIX, which is what this asserts.
+    for (const code of ['X', 'B', 'Z', 'J', 'U', 'O']) {
+      const fasta = tmp(`deg${code}`, prot(code));
+      const on = tmp('on', ''); const ot = tmp('ot', '');
+      try {
+        const args = (o: string) => ['-i', fasta, '-m', LG, '-s', '42', '-o', o, '-q'];
+        const n = runNative(args(on));
+        const t = runTS(args(ot));
+        expect(n.status).toBe(0);
+        expect(t.status).toBe(0);
+        const nb = fs.readFileSync(on, 'utf-8');
+        expect(nb).toBe(fs.readFileSync(ot, 'utf-8'));
+        // ...and the code really is in the output, LOWERCASED to the model alphabet's case — so the
+        // byte equality above is not two tiers agreeing on having dropped it.
+        expect(nb).toContain(`b arn${code.toLowerCase()}`);
+      } finally {
+        for (const f of [fasta, on, ot]) { try { fs.unlinkSync(f); } catch { /* */ } }
+      }
+    }
+  }, 300000);
+
+  test('an unknown character becomes the WILDCARD; the three gap chars and `*` are skipped', () => {
+    const cases: Array<[string, string, string]> = [
+      // label, input row for `b`, the expected `b` output row
+      ['unknown ?', 'ARN?', 'b arnx'],
+      ['unknown @', 'ARN@', 'b arnx'],
+      ['unknown 1', 'ARN1', 'b arnx'],
+      // ★ `*` is this project's OWN internal-node placeholder, so before W6.A-5 the native `init`
+      //   could not re-read its own writer's output. It is skipped BEFORE the tolerance check.
+      ['placeholder *', 'ARN*', 'b arn-'],
+    ];
+    for (const [label, row, expected] of cases) {
+      const fasta = tmp('unk', ['>a', 'ARND', '>b', row, '>c', 'ARNC', '>d', 'ARNE', ''].join('\n'));
+      const on = tmp('on', ''); const ot = tmp('ot', '');
+      try {
+        const args = (o: string) => ['-i', fasta, '-m', LG, '-s', '42', '-o', o, '-q'];
+        expect(runNative(args(on)).status).toBe(0);
+        expect(runTS(args(ot)).status).toBe(0);
+        const nb = fs.readFileSync(on, 'utf-8');
+        if (nb !== fs.readFileSync(ot, 'utf-8')) throw new Error(`${label}: tiers differ\n${nb}`);
+        if (!nb.includes(expected)) throw new Error(`${label}: expected row ${expected}, got:\n${nb}`);
+      } finally {
+        for (const f of [fasta, on, ot]) { try { fs.unlinkSync(f); } catch { /* */ } }
+      }
+    }
+    // The three CENTRAL gap chars all normalise to `-`. ⚠ `~` is the one the untolerant encoder did
+    // not know about (it hardcodes `-`/`.`), so this is a third member of the same narrowing.
+    const gaps = tmp('gaps', ['>a', 'ARND', '>b', 'AR-D', '>c', 'AR.D', '>d', 'AR~D', ''].join('\n'));
+    const on = tmp('on', ''); const ot = tmp('ot', '');
+    try {
+      const args = (o: string) => ['-i', gaps, '-m', LG, '-s', '42', '-o', o, '-q'];
+      expect(runNative(args(on)).status).toBe(0);
+      expect(runTS(args(ot)).status).toBe(0);
+      expect(fs.readFileSync(on, 'utf-8')).toBe(fs.readFileSync(ot, 'utf-8'));
+    } finally {
+      for (const f of [gaps, on, ot]) { try { fs.unlinkSync(f); } catch { /* */ } }
+    }
+  }, 300000);
+
+  /**
+   * ★★ **THE LOAD-BEARING ONE: the COLLAPSE MAP is part of the answer, not a cosmetic stand-in.**
+   *
+   * The pipeline cannot see a residue index ≥ A, so a degenerate code collapses to the FIRST base of
+   * its IUPAC expansion — `B: ['D','N']` → `d`, which is base index 3, NOT the lowest constituent
+   * index (`n` = 2). That choice decides the guide distances and therefore the TREE. A gate checking
+   * only the residue letters would pass a wrong collapse map, so this one asserts the `#=GF NH` line
+   * of a `B` input equals that of a `D` input and DIFFERS from an `N` input.
+   */
+  test('the collapse representative is the FIRST expansion base, and it decides the tree', () => {
+    const nh = (row: string): string => {
+      const fasta = tmp('coll', prot(row));
+      const o = tmp('o', '');
+      try {
+        expect(runNative(['-i', fasta, '-m', LG, '-s', '42', '-o', o, '-q']).status).toBe(0);
+        const line = fs.readFileSync(o, 'utf-8').split('\n').find(l => l.startsWith('#=GF NH'));
+        if (!line) throw new Error('no #=GF NH line');
+        return line;
+      } finally {
+        for (const f of [fasta, o]) { try { fs.unlinkSync(f); } catch { /* */ } }
+      }
+    };
+    // `B` expands to ['D','N'] in IUPAC-table order ⇒ collapses to D.
+    expect(nh('B')).toBe(nh('D'));
+    expect(nh('B')).not.toBe(nh('N'));
+    // The CONTROL that keeps the inequality meaningful: two genuinely different bases differ.
+    expect(nh('D')).not.toBe(nh('N'));
+    // `X` is the full wildcard, whose expansion is every base in order ⇒ collapses to base 0 (`a`).
+    expect(nh('X')).toBe(nh('A'));
+  }, 300000);
+
+  test('--strict-input accepts KNOWN codes and gaps, and refuses only an unknown character', () => {
+    // ⚠ "Strict" means "must be a known code", NOT "must be canonical": `X`/`B` ARE in the extended
+    //   alphabet, so `decode_residue` returns before consulting the mode. A `--strict-input` that
+    //   rejected `X` would be a different flag wearing the same name.
+    for (const [row, shouldRefuse] of [['ARNX', false], ['ARNB', false], ['AR-D', false], ['ARN?', true], ['ARN@', true]] as Array<[string, boolean]>) {
+      const fasta = tmp('strict', ['>a', 'ARND', '>b', row, '>c', 'ARNC', '>d', 'ARNE', ''].join('\n'));
+      const o = tmp('o', '');
+      try {
+        const n = runNative(['-i', fasta, '-m', LG, '--strict-input', '-s', '42', '-o', o, '-q']);
+        const t = runTS(['-i', fasta, '-m', LG, '--strict-input', '-s', '42', '-o', tmp('ot', ''), '-q']);
+        if (shouldRefuse) {
+          expect(n.status).toBe(1);
+          // The reference's message, verbatim — including the EXTENDED alphabet it names.
+          expect(n.stderr ?? '').toContain("not in alphabet 'arndcqeghilkmfpstwyvBZJUOX'");
+          expect(n.stderr ?? '').toContain('run without --strict-input');
+          expect(t.status).not.toBe(0);
+          // ⚠ The MESSAGE matches; the stderr STREAM does not and must not be asserted equal. The
+          //   reference's refusal is an UNCAUGHT NODE THROW (stack trace + `Node.js vNN` footer); the
+          //   native prints one clean `Error:` line. The native is the better tier here, so this is a
+          //   DECLARED difference rather than something to match.
+          expect(t.stderr ?? '').toContain('not in alphabet');
+        } else {
+          expect(n.status).toBe(0);
+          expect(t.status).toBe(0);
+        }
+      } finally {
+        try { fs.unlinkSync(fasta); } catch { /* */ }
+        try { fs.unlinkSync(o); } catch { /* */ }
+      }
+    }
+  }, 300000);
+
+  test('the output case follows the MODEL alphabet, both directions', () => {
+    // A LOWERCASE model writes `arnb`; an UPPERCASE model writes `ARNB`. The reference stores the
+    // IUPAC codes uppercase and lowercases them at render time only when the base is all-lowercase —
+    // measured, since its own --strict-input message names the alphabet as `…wyvBZJUOX`.
+    const fasta = tmp('case', prot('B'));
+    const up = lgUppercased();
+    const onL = tmp('onL', ''); const otL = tmp('otL', '');
+    const onU = tmp('onU', ''); const otU = tmp('otU', '');
+    try {
+      expect(runNative(['-i', fasta, '-m', LG, '-s', '42', '-o', onL, '-q']).status).toBe(0);
+      expect(runTS(['-i', fasta, '-m', LG, '-s', '42', '-o', otL, '-q']).status).toBe(0);
+      expect(fs.readFileSync(onL, 'utf-8')).toBe(fs.readFileSync(otL, 'utf-8'));
+      expect(fs.readFileSync(onL, 'utf-8')).toContain('b arnb');
+
+      expect(runNative(['-i', fasta, '-m', up, '-s', '42', '-o', onU, '-q']).status).toBe(0);
+      expect(runTS(['-i', fasta, '-m', up, '-s', '42', '-o', otU, '-q']).status).toBe(0);
+      expect(fs.readFileSync(onU, 'utf-8')).toBe(fs.readFileSync(otU, 'utf-8'));
+      expect(fs.readFileSync(onU, 'utf-8')).toContain('b ARNB');
+    } finally {
+      for (const f of [fasta, up, onL, otL, onU, otU]) { try { fs.unlinkSync(f); } catch { /* */ } }
+    }
+  }, 300000);
+
+  test('NO REGRESSION: canonical-only input is unchanged, and a PRE-ALIGNED degenerate input works', () => {
+    // ⛔ The restore is GATED on an observed code actually being present (the reference's own
+    //    condition), so with clean input the alphabet argument and the history are untouched. That
+    //    gate IS the byte-neutrality guarantee for every pre-existing `init` output.
+    const clean = tmp('clean', ['>a', 'ARND', '>b', 'ARNC', '>c', 'ARNE', '>d', 'ARNG', ''].join('\n'));
+    // A PRE-ALIGNED input takes the other branch of the encode (it also builds a column map).
+    const prealigned = tmp('prealigned', ['>a', 'ARND-C', '>b', 'ARNB-C', '>c', 'ARN-CC', '>d', 'ARNE-C', ''].join('\n'));
+    for (const fasta of [clean, prealigned]) {
+      const on = tmp('on', ''); const ot = tmp('ot', '');
+      try {
+        const args = (o: string) => ['-i', fasta, '-m', LG, '-s', '42', '-o', o, '-q'];
+        expect(runNative(args(on)).status).toBe(0);
+        expect(runTS(args(ot)).status).toBe(0);
+        expect(fs.readFileSync(on, 'utf-8')).toBe(fs.readFileSync(ot, 'utf-8'));
+      } finally {
+        for (const f of [on, ot]) { try { fs.unlinkSync(f); } catch { /* */ } }
+      }
+    }
+    for (const f of [clean, prealigned]) { try { fs.unlinkSync(f); } catch { /* */ } }
+  }, 300000);
 });

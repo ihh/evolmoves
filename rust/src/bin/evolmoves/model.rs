@@ -338,8 +338,18 @@ pub(crate) fn build_treeless_bionj_parsed(
         seed,
     };
     let out = initial_alignment_pipeline(&input);
-    // The warm-start pipeline decodes residues itself (canonical indices only — a degenerate code is
-    // collapsed to a representative base for the BioNJ guide), so no extended obs-table is needed.
+    // The warm-start pipeline decodes residues itself, so no extended obs-table is needed here.
+    //
+    // ⛔ **CORRECTED 2026-11-25 — the previous version of this comment was a Pattern-8 claim.** It read
+    // *"canonical indices only — a degenerate code is collapsed to a representative base for the BioNJ
+    // guide"*, describing a collapse that did not exist on THIS path: `encode_with_gaps` above REFUSES
+    // a degenerate residue outright (`Symbol 'X' not in alphabet …`).  ✔ And that refusal is FAITHFUL
+    // rather than a gap — measured, the reference's own tree-less warm start (`alignedInputToMSA`)
+    // takes no tolerance argument at all and refuses the same input, so this path must stay strict.
+    //
+    // ⚠ Which is why W6.A-5's tolerant decode is a NEW function (`encode_with_gaps_tolerant`) used only
+    // by `init`, not a change to `encode_with_gaps`: its two callers genuinely need different
+    // semantics, and making it tolerant in place would have silently widened THIS one.
     evolmoves::io::ParsedTreeMsa { history: out.history, node_names: out.names, uses_extended: false }
 }
 

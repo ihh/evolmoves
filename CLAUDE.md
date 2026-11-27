@@ -119,11 +119,10 @@ smoke test stays green with the engine broken — T-3), from a smoke script **in
 own fixture (`ts/__tests__/__data__/` moves there too, so a check pointing at the live tree would break
 on the move and be "fixed" into vacuity).  ONE job, no elaboration — the attic's end date is W10-8.
 
-★ **PHASE A IS UNDER WAY — NINE increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
-W4-1/-2/-3 · W6.A-3/-6 · **W6.D-3 + W6.A-17**), each with its own landmark below.  ★ **What REMAINS in
-Phase A is now short: `W6.A-5`** (⚠ re-scoped XS → **M**: the defect is not the missing flag but TS's
-two-part decode — see its landmark), **`W10-5`'s first draft**, **`W5-6`**, **`W12-0`**, and the
-**`W6.A-2` byte-31 bisection** — the last belonging here not because it is a decision (it is DECIDED,
+★ **PHASE A IS UNDER WAY — TEN increments shipped** (W1-1/-2 · W10-3 · W1-3 · W1-4 · W1-5 · W1-7 ·
+W4-1/-2/-3 · W6.A-3/-6 · W6.D-3 + W6.A-17 (+ W6.A-18) · **W6.A-5**), each with its own landmark below.
+★ **The W6.A Phase-A trio is COMPLETE.  What REMAINS in Phase A: `W10-5`'s first draft**, **`W5-6`**,
+**`W12-0`**, and the **`W6.A-2` byte-31 bisection** — the last belonging here not because it is a decision (it is DECIDED,
 D-L option (ii)) but because **that bisection IS its sizing step**: it is the plan's one UNSIZED funded
 increment and it must land before W3.A-2 freezes a PARITY cell.  ⚠ `W4-8` is **OUT** of Phase A (its
 three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
@@ -193,6 +192,72 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-endgame Phase A, increment 10 — W6.A-5: `init`'s tolerant decode, and three defects found beside it (2026-11-25)
+Plan `doc/plans/rust-endgame.md` §3 W6.A-5, the last row of the W6.A Phase-A trio.  The native `init`
+indexed the BASE alphabet directly and died `Error: Symbol 'X' not in alphabet …` on any degenerate or
+unknown residue, while the reference RUNS the same input and writes the code through — so the native was
+STRICTER than the reference's DEFAULT, a capability narrowing, and adding `--strict-input` alone would
+have made the flag a no-op (the shape W6.A-3 had just repaired).
+- **★ The row's M sizing was right and its scope was still too NARROW: the narrowing has FOUR reachable
+  members, not one.**  Beyond degenerate/unknown codes: **`~`** (the third central gap char —
+  `encode_with_gaps` hardcodes only `-`/`.`) and **`*`**, this project's OWN internal-node Stockholm
+  placeholder, which means the native `init` **could not re-read its own writer's output**.  ✔ And the
+  reference preserves **all six** protein codes (`BZJUOX` → `bzjuox`) and all twelve DNA ones, not just
+  the wildcard the brief named.
+- **SHIPPED as `encode_with_gaps_tolerant` + `InitDecode{Collapsed,Observed}` — a TAG, not the
+  reference's `decodeChar` CALLBACK**, per the no-closures rule.  ⛔ **A NEW function, not a tolerant
+  `encode_with_gaps`, and that is load-bearing:** its other caller (`model.rs`, the tree-less `mcmc`
+  warm start) sits where the REFERENCE ALSO REFUSES — measured, and `alignedInputToMSA` takes no
+  tolerance argument at all — so making it tolerant in place would have silently widened that path.
+- **✔ MEASURED BYTE-IDENTICAL to the reference on 11 protein cases × 3 aligners** (all six codes,
+  `?`/`@`/`1` → the wildcard, all three gap chars, `*`, mixed case, pre-aligned, uppercase model), and
+  `--strict-input` agrees exit-for-exit.
+- **★ THREE non-obvious rules, each measured and each gated:** **(1)** the collapse target is
+  `expansion[idx][0]` in IUPAC-TABLE order, **NOT** the lowest base index — `B: [D,N]` → `d` (index 3),
+  not `n` (2) — and it is **load-bearing for the TREE**, so the gate asserts a `B` input's `#=GF NH`
+  equals a `D` input's and DIFFERS from an `N` input's.  *A gate checking only residue letters would
+  pass a wrong collapse map.*  **(2)** `*` is skipped BEFORE the tolerance check, so `--strict-input`
+  does not reject it.  **(3)** the codes are stored UPPERCASE and lowercased at render time iff the base
+  alphabet is all-lowercase — hence `arnb` from `lg.json` while the strict message names `…wyvBZJUOX`;
+  an uppercase model writes `ARNB`, and both branches are gated.
+- **⚠ `--strict-input` does NOT reject a degenerate code** — `X`/`B`/`N` ARE in the extended alphabet, so
+  `decode_residue` returns before consulting the mode.  *Strict* means *known*, not *canonical*; a flag
+  that rejected `X` would be a different flag wearing the same name.
+- **⚠ DECLARED, not matched:** the reference's strict refusal is an UNCAUGHT NODE THROW (19 stderr lines,
+  stack trace, `Node.js vNN` footer); the native prints one clean `Error:` line.  The MESSAGE is
+  verbatim-equal, the STREAM is not, and the native is the better tier — so the gate pins the sentence
+  and records why it cannot pin the stream.
+- **NO REGRESSION, structurally:** the restore is GATED on an observed code being present (the
+  reference's own condition), so clean input leaves both the history and the alphabet argument
+  untouched.  ⚠ The restore and the alphabet are a MATCHED PAIR: the writer's out-of-range fallback is a
+  silent `*`, so restoring the indices while forgetting to swap the alphabet gives plausible-and-wrong
+  output at exit 0 — which is why they are gated on one condition.
+- **★★ AND THE SURVEY FOUND THREE DEFECTS BESIDE IT, each now a plan row.  One ROOT CAUSE for the worst
+  two:** `ParsedTreeMsa::uses_extended` is read by **ONE of its FOUR** consumers — only
+  `commands/mcmc.rs:2497` — though the field was introduced by the 2026-10-28 ingest fix for exactly
+  this class.  ⇒ **`marginal-likelihood` prints `log p(D) = -inf ± NaN` at EXIT 0** where the reference
+  gives `-28.6887` (control: on a clean history both tiers are FINITE), and **`consensus-alignment`
+  PANICS exit 101**.  ⛔ The latter is a SHARED defect with two failure modes — the reference writes the
+  literal string `undefined` into the consensus FASTA at exit 0 — so *"match the reference"* is not an
+  available fix and it needs an owner disposition (**W6.A-19**).  ★ Reachable from the native
+  toolchain's OWN output now that `init` writes degenerate codes, i.e. self-inconsistent with no
+  third-party file.  Plus **W6.A-20** (`mcmc` cannot read an aligned FASTA at all) and **W6.A-21**
+  (`mcmc --strict-input` refuses `*`, which the reference short-circuits by name).
+- **Two stale claims retired:** `profile-nj` was called DEFERRED-BY-NAME in three places while being
+  fully implemented and exiting 0; and `model.rs` carried a committed Pattern-8 claim that a degenerate
+  code *"is collapsed to a representative base for the BioNJ guide"* — no such collapse existed, that
+  path `die`s, and faithfully so.
+- **⚠ A PRE-EXISTING, SEPARATE divergence surfaced and is NOT this row's:** non-protein `init`
+  (DNA/binary/RNA) diverges native-vs-TS in the TREE on an ILL-CONDITIONED fixture **even with no
+  degenerate character** — the ≤1-ULP joint-distance residual `native-cli-init.test.ts`'s own header
+  already documents, flipping a BioNJ near-tie.  Protein is byte-identical even on the maximally-tied
+  fixture, which is why the new gate is protein.
+- **GATES:** cargo **359** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · `native-cli-init`
+  **12/12** (6 new, each proven to bite: drop the restore ⇒ 4 red; `min` instead of first-expansion-base
+  ⇒ 4 red incl. the dedicated collapse-map test; drop the `*` skip ⇒ exactly 1 red) ·
+  `native-cli-flag-surface` 21/21 · tier-1 **367/367 suites, 3235/3235** · all three clippy seam-gates 0 ·
+  typecheck 0.
 
 ### Rust-endgame Phase A, increment 9 — W6.D-3 + W6.A-17: two format/identity fields refused BY NAME (2026-11-25)
 Plan `doc/plans/rust-endgame.md` §3 W6.D-3 (the owner's groundwork when relegating O4b) plus a NEW

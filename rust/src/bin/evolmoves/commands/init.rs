@@ -9,14 +9,15 @@ use crate::*;
 pub(crate) fn run(cmd: Cmd) {
     let Cmd::Init {
         input, model, output, newick, seed, tau_init, posterior_threshold, gap_factor,
-        newton_iters, pair_strategy, aligner, top_k_factor, match_prob_threshold, quiet,
+        newton_iters, pair_strategy, aligner, top_k_factor, match_prob_threshold, strict_input, quiet,
     } = cmd else { unreachable!() };
     use evolmoves::engine::history_to_stockholm;
     use evolmoves::fsa::pair_selection::Strategy;
     use evolmoves::fsa::pipeline::{
-        encode_with_gaps, initial_alignment_pipeline, is_aligned, parse_fasta, Aligner,
-        FsaModelParams, PipelineInput, PresupTree,
+        encode_with_gaps_tolerant, initial_alignment_pipeline, is_aligned, parse_fasta, Aligner,
+        FsaModelParams, InitDecode, PipelineInput, PresupTree,
     };
+    use evolmoves::iupac::{extended_observed_alphabet, InputTolerance};
     use evolmoves::io::load_model_dense_json;
     use evolmoves::io::newick::{parse_newick, strip_newick_metadata};
     // Existence checks — input, model, newick (TS order + messages).
@@ -83,8 +84,20 @@ pub(crate) fn run(cmd: Cmd) {
         exit(1);
     }
 
+    // ★ **W6.A-5 — the TOLERANT two-part decode.**  Before this, `init` indexed the BASE alphabet
+    // directly and died *"Symbol 'X' not in alphabet …"* on any degenerate or unknown character —
+    // ✔ MEASURED, while the reference RUNS the same input and writes the code through.  So the native
+    // `init` was STRICTER than the reference's DEFAULT: a capability narrowing, and adding
+    // `--strict-input` alone would have made the flag a no-op (the shape W6.A-3 had just repaired).
+    //
+    // The pipeline sees `Collapsed` (a degenerate code → its first base, because the FSA stages index
+    // an A×A matrix); the WRITER sees `Observed` (the extended index kept), restored below.  Both runs
+    // make the same gap/skip decisions, so they are positionally parallel by construction.
+    let ext = extended_observed_alphabet(&alphabet);
+    let mode = if strict_input { InputTolerance::Strict } else { InputTolerance::Lenient };
     let aligned = is_aligned(&fasta.seqs);
     let mut sequences: Vec<Vec<u32>> = Vec::new();
+    let mut observed_seqs: Vec<Vec<u32>> = Vec::new();
     let mut presup_msa: Option<(Vec<Vec<u32>>, u32)> = None;
     if aligned {
         if !quiet {
@@ -93,9 +106,12 @@ pub(crate) fn run(cmd: Cmd) {
         let mut col_assignments: Vec<Vec<u32>> = Vec::new();
         let mut n_cols: u32 = 0;
         for s in &fasta.seqs {
-            let (residues, col_map) = encode_with_gaps(s, &alphabet)
+            let (residues, col_map) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Collapsed)
+                .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            let (observed, _) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Observed)
                 .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
             sequences.push(residues);
+            observed_seqs.push(observed);
             col_assignments.push(col_map);
             let cols = s.chars().count() as u32;
             if cols > n_cols {
@@ -105,9 +121,12 @@ pub(crate) fn run(cmd: Cmd) {
         presup_msa = Some((col_assignments, n_cols));
     } else {
         for s in &fasta.seqs {
-            let (residues, _col_map) = encode_with_gaps(s, &alphabet)
+            let (residues, _col_map) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Collapsed)
+                .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+            let (observed, _) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Observed)
                 .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
             sequences.push(residues);
+            observed_seqs.push(observed);
         }
     }
 
@@ -151,7 +170,40 @@ pub(crate) fn run(cmd: Cmd) {
     if !quiet {
         eprintln!("Done. Tree has {} branches; MSA has {} columns", out.n_branches, out.n_cols);
     }
-    let sto = history_to_stockholm(&out.history, &alphabet, &out.names, '-', '*', &[]);
+    // ★ **RESTORE the observed leaf symbols (reference issue #41).**  Same POSITIONS, so the inferred
+    // homology is untouched — only which character each residue prints as.  Rendered against the
+    // extended alphabet, whose base PREFIX is `alphabet` by construction, so a base index prints
+    // identically either way.
+    //
+    // ⛔ **GATED on an observed code actually being present, and that gate is the byte-neutrality
+    // guarantee** (it is the reference's own condition, not an optimisation): with no degenerate or
+    // unknown character in the input, `out_alphabet` stays the base alphabet and the history is
+    // untouched, so every pre-existing `init` output is byte-identical.  ✔ Measured across the
+    // suite's fixtures.
+    let mut out_history = out.history;
+    let mut out_alphabet: Vec<String> = alphabet.clone();
+    if observed_seqs.iter().any(|seq| seq.iter().any(|&i| i as usize >= ext.base_size)) {
+        for (leaf, observed) in observed_seqs.iter().enumerate() {
+            let leaf = leaf as u32;
+            match out_history.seqs.iter_mut().find(|(n, _)| *n == leaf) {
+                Some((_, seq)) => *seq = observed.clone(),
+                None => out_history.seqs.push((leaf, observed.clone())),
+            }
+        }
+        // ⚠ The degenerate codes follow the BASE alphabet's case, so a lowercase model file writes
+        //   `arnx`, not `arnX`.  ✔ MEASURED against the reference on `lg.json` (lowercase): its output
+        //   rows are `arnb` / `arnx`, while its own `--strict-input` message names the extended
+        //   alphabet as `arndcqeghilkmfpstwyvBZJUOX` — i.e. the codes are stored uppercase and
+        //   LOWERCASED at render time.  Reproducing that is what makes the two tiers byte-equal.
+        let lower_base = alphabet.iter().all(|c| *c == c.to_lowercase());
+        out_alphabet = ext
+            .alphabet
+            .iter()
+            .enumerate()
+            .map(|(i, c)| if i >= ext.base_size && lower_base { c.to_lowercase() } else { c.clone() })
+            .collect();
+    }
+    let sto = history_to_stockholm(&out_history, &out_alphabet, &out.names, '-', '*', &[]);
     match output {
         Some(path) => {
             fs::write(&path, &sto).unwrap_or_else(|e| { eprintln!("Error: write {path}: {e}"); exit(1) });

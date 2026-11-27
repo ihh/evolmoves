@@ -128,10 +128,79 @@ pub fn is_aligned(seqs: &[String]) -> bool {
     seqs.iter().all(|s| s.chars().count() == l) && seqs.iter().any(|s| s.contains('-'))
 }
 
+/// Which of the `init` warm-start's TWO decodes to apply — W6.A-5.
+///
+/// ⛔ **A TAG, not a closure**, per this project's hard rule (`CLAUDE.md`): the reference passes a
+/// `decodeChar` CALLBACK to `encodeWithGaps`, which would be a stored-closure-shaped port.  The two
+/// behaviours are a closed set, so they are data and the dispatch is a `match`.
+///
+/// ★ **Why `init` needs two decodes of the same input, which is the non-obvious part.** The FSA
+/// pipeline indexes an A×A substitution matrix, so it must never see a residue index ≥ A — a
+/// degenerate code has to COLLAPSE to a representative base.  But collapsing is a GUIDE-ONLY
+/// convenience: the warm start that gets WRITTEN must still carry the user's `X`/`N`/`B`, or `init`
+/// silently changes the data and the ambiguity never reaches the `mcmc` likelihood (reference issue
+/// #41).  So the same string is decoded twice — once collapsed for the pipeline, once observed for the
+/// writer — and the two runs are positionally parallel because the gap/skip decision is identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitDecode {
+    /// A degenerate/wildcard code collapses to the FIRST base of its expansion (what the pipeline sees).
+    Collapsed,
+    /// The extended-alphabet index is kept verbatim (what the output writer sees).
+    Observed,
+}
+
+/// Port of `encodeWithGaps`'s `decodeChar` branch — the `init` TOLERANT decode (W6.A-5).
+///
+/// ⚠ **The gap set is WIDER here than in [`encode_with_gaps`], and that is the reference's behaviour,
+/// not an accident.** The untolerant path skips a hardcoded `-`/`.`; `iupac::decode_residue` tests the
+/// CENTRAL `DEFAULT_GAP_CHARS` (`-`, `.`, `~`), so a tilde gap is skipped too.
+///
+/// ⚠ `'*'` is skipped before the decode, matching the reference's `initDecodeObserved`: it is the
+/// internal-node PLACEHOLDER this project's own Stockholm writer emits, so a round-tripped warm start
+/// must not read it as a residue.
+pub fn encode_with_gaps_tolerant(
+    s: &str,
+    ext: &crate::iupac::ExtendedAlphabet,
+    mode: crate::iupac::InputTolerance,
+    which: InitDecode,
+) -> Result<(Vec<u32>, Vec<u32>), String> {
+    let mut residues: Vec<u32> = Vec::new();
+    let mut col_map: Vec<u32> = Vec::new();
+    for (k, ch) in s.chars().enumerate() {
+        if ch == '*' {
+            continue; // the internal-node placeholder, never a residue
+        }
+        let idx = crate::iupac::decode_residue(&ch.to_string(), ext, mode, false)?;
+        if idx < 0 {
+            continue; // a gap
+        }
+        let idx = idx as usize;
+        let emit = match which {
+            InitDecode::Observed => idx,
+            InitDecode::Collapsed if idx < ext.base_size => idx,
+            // A degenerate/wildcard code → the first base of its expansion.  The `unwrap_or(0)` mirrors
+            // the reference's `bases && bases.length > 0 ? bases[0] : 0`; it is unreachable, because
+            // `extended_observed_alphabet` gives every extended index a non-empty expansion.
+            InitDecode::Collapsed => ext
+                .expansion
+                .iter()
+                .find(|(e, _)| *e == idx)
+                .and_then(|(_, bases)| bases.first().copied())
+                .unwrap_or(0),
+        };
+        residues.push(emit as u32);
+        col_map.push(k as u32);
+    }
+    Ok((residues, col_map))
+}
+
 /// Port of `encodeWithGaps` for the common single-char path with the `init` tolerant decode
 /// (uppercase/case-insensitive index; gaps `-`/`.` skipped; IUPAC-collapse DEFERRED — base
 /// residues only, byte-identical for non-ambiguous DNA/protein input).  Returns
 /// (residues, col_map).
+///
+/// ⚠ **This is the reference's `decodeChar === undefined` branch, and `init` no longer uses it** —
+/// see [`encode_with_gaps_tolerant`].  Kept because the codon path and other callers still take it.
 pub fn encode_with_gaps(s: &str, alphabet: &[String]) -> Result<(Vec<u32>, Vec<u32>), String> {
     let mut residues: Vec<u32> = Vec::new();
     let mut col_map: Vec<u32> = Vec::new();
