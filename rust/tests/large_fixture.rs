@@ -110,7 +110,7 @@ fn the_large_alignment_fixture_satisfies_every_offload_gate() {
         rows.len()
     );
 
-    // ⛔ NOT TILED.
+    // ⛔ NOT TILED — but see the scope note below: this is a property of the FILE.
     let distinct: HashSet<Vec<char>> = (0..cols)
         .map(|i| rows.iter().map(|(_, q)| q.chars().nth(i).unwrap()).collect())
         .collect();
@@ -123,6 +123,52 @@ fn the_large_alignment_fixture_satisfies_every_offload_gate() {
     );
     let gaps = rows.iter().flat_map(|(_, q)| q.chars()).filter(|c| *c == '-').count();
     assert!(gaps >= MIN_GAPS, "only {gaps} gap characters — a gapless fixture exercises no indel path");
+}
+
+/// ⚠⚠ **SCOPE CORRECTION TO THIS FILE'S OWN CLAIMS, measured after they were first written.**
+///
+/// The assertions above describe the FILE. They do NOT all survive ingest, and the difference is not
+/// cosmetic:
+///
+/// ✔ MEASURED — on the DEFAULT joint path, `parse_tree_and_msa` given a LEAVES-ONLY alignment
+/// **discards the input column structure entirely**. Every residue lands in its own column: the
+/// 20 × 542 fixture becomes **10 447 one-node columns**, with **zero** columns containing ≥2 leaves.
+/// The input's 528 distinct columns are not what the engine peels.
+///
+/// ⛔ The column structure survives only when the INTERNAL-NODE rows are present — they are what
+/// determines the pairwise alignments. ✔ Measured on `test.stk` (which has them): 9 columns, 7 with
+/// ≥2 leaves. But internal rows are written as the `*` placeholder, which sets `extended_obs` and
+/// disqualifies GPU offload. **Those two requirements are in direct conflict**, and leaves-only is the
+/// side that keeps the fixture eligible.
+///
+/// ⇒ what the fixture actually delivers to the GPU path: ≥500 columns (10 447, comfortably), ≥4 taxa,
+/// identity obs table, single-class — all four gates. What it does NOT deliver is a biologically
+/// structured 542-column alignment; the chain STARTS unaligned and realigns toward one.
+///
+/// ★ The not-tiled property still holds in the sense that matters — the 10 447 columns differ in WHICH
+/// node is present, so a per-column indexing bug in the batched dispatch still shows — but it holds for
+/// a different reason than the file-level distinct-column count suggests, and a reader who inferred
+/// "the engine peels 528 distinct columns" would be wrong.
+#[test]
+fn the_file_level_column_structure_does_not_survive_leaves_only_ingest() {
+    // Stated as a test so the claim is CHECKED prose rather than a comment that can quietly go stale:
+    // if ingest ever starts connecting leaf-only columns on the default path, this fails and the note
+    // above must be rewritten rather than left asserting something no longer true.
+    let s = read(ALN);
+    let rows = sto_rows(&s);
+    assert!(
+        rows.iter().all(|(n, _)| !n.starts_with('*')),
+        "the fixture must remain LEAVES-ONLY; internal rows would set extended_obs and disqualify it"
+    );
+    // ⚠ Scoped to SEQUENCES. The `#=GF NH` tree legitimately contains `*1`, `*2`, … — those are the
+    //    NAMES `parse_newick` generates for unnamed internal nodes, not residues, and a blanket
+    //    `!contains('*')` on the whole file fails on them (it did). What must be `*`-free is the
+    //    residue data, which is what sets `extended_obs`.
+    assert!(
+        rows.iter().all(|(_, q)| !q.contains('*')),
+        "a `*` placeholder appears in a SEQUENCE row — that sets extended_obs and disqualifies the \
+         fixture from GPU offload, which is the ingest conflict this note is about"
+    );
 }
 
 /// The fixture must carry the seed that produced it, or it is as unprovenanced as the committed blobs

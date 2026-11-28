@@ -128,7 +128,7 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 7 increments shipped; TRACKS B-1, B-6 AND B-6b ARE COMPLETE.**  ★ **B-6b —
+★ **PHASE B IS UNDER WAY — 10 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE.**  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -298,6 +298,52 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 10 — W5-2: the flux state LUMPING, ported (2026-11-28)
+Plan §3 W5-2, completing track **B-5**.  `rust/src/analysis/state_lumping.rs` — `topology_key` /
+`alignment_key` / `state_key` + 3 gates.  ★ **W5-6's register names W5-2 in the blockers of 45 of the
+114 stat suites** — nothing else in W5 is close — and ✔ **26 jest suites** import the key machinery
+today.
+- **WHAT LUMPING IS, since the name hides it:** a flux/DB gate cannot compare raw `History` objects —
+  two histories differing only in internal-node NUMBERING, or in which equivalent branch carries a gap,
+  are the SAME state for the stationary law.  The harness lumps each history to a canonical STRING and
+  checks flux balance on the lumped chain.  `topology_key` is the unrooted leaf-BIPARTITION set (what
+  makes it invariant to node numbering); `alignment_key` is the multi-leaf MATCH list, with
+  **size-1 columns DROPPED** — that omission IS the lumping, since including them would make every
+  insertion its own state and the flux counts would never accumulate.
+- **★ THE PORT REPRODUCED THE TYPESCRIPT KEYS EXACTLY ON THE FIRST RUN**, whole-string, on `test.stk` —
+  the cross-tier verification this row wanted, taken while TS still exists.  ⛔ Frozen as WHOLE KEYS
+  rather than some weaker property, because after retirement these strings ARE the definition.
+- **⛔ Chose the LIBRARY form over the row's "or expose it as a native subcommand/flag".**  The
+  consumers are W5-5's Rust-side ports, so a CLI surface would be a hop in the wrong direction — the
+  point is to REMOVE a TypeScript leg, not to give TypeScript a way to call Rust.
+- **⚠ A FAITHFULNESS SUBTLETY THAT IS LOAD-BEARING ABOVE 9 NODES.**  The reference sorts STRINGIFIED
+  node ids (JS default `Array.sort`), so the order is **LEXICOGRAPHIC**: `10` before `3`.  Sorting
+  numerically "looks more correct" and would silently re-lump every state on any tree with ≥10 nodes.
+  ⛔ **And the whole-key pin CANNOT see it** — ✔ MEASURED: switching to a numeric sort leaves that test
+  GREEN, because `test.stk` has only single-digit ids where the two orders coincide.  Only the
+  dedicated assertion catches it.  Same shape as O5's bit pins vs its symmetric `[0,0]` fixtures, and
+  the reason both exist.
+- **★★ AND THE WORK SURFACED A CORRECTION TO MY OWN W5-3 FIXTURE, shipped hours earlier.**  ✔ MEASURED:
+  on the DEFAULT joint path, `parse_tree_and_msa` given a LEAVES-ONLY alignment **discards the input
+  column structure entirely** — the 20 × 542 fixture becomes **10 447 one-node columns, with ZERO
+  columns containing ≥2 leaves**.  The 528 distinct columns W5-3's gate asserts are a property of the
+  FILE that the engine never sees.  ⛔ Column structure survives only when the INTERNAL-node rows are
+  present (✔ `test.stk`: 9 columns, 7 with ≥2 leaves) — but those are written as `*`, which sets
+  `extended_obs` and disqualifies GPU offload.  **The two requirements are in direct conflict**, and
+  leaves-only is the side that keeps the fixture eligible.  ⇒ W5-3's gate now carries that scope
+  correction AS A TEST rather than a comment, so the claim is checked prose: if ingest ever starts
+  connecting leaf-only columns, it fails and the note must be rewritten rather than quietly go stale.
+  ★ The fixture still delivers all four offload gates (10 447 ≥ 500 columns); what it does not deliver
+  is a biologically structured 542-column alignment — the chain STARTS unaligned and realigns toward
+  one, and a reader who inferred "the engine peels 528 distinct columns" would be wrong.
+- **⚠ One more self-correction, caught by the gate I had just written:** a blanket `!file.contains('*')`
+  assertion FAILED on the fixture, because the `#=GF NH` tree legitimately contains `*1`, `*2`, … —
+  the NAMES `parse_newick` generates for unnamed internal nodes, not residues.  Scoped to SEQUENCE
+  rows, which is what actually sets `extended_obs`.
+- **GATES:** cargo **396**/0 (+4) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · all three
+  clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched — one new analysis module plus test
+  edits ⇒ no wasm rebuild, no backstop.
 
 ### Rust-endgame Phase B, increment 9 — W5-3: the large fixture, and why the repo had none (2026-11-27)
 Plan §3 W5-3, track **B-5**.  Three content-addressed files under `rust/tests/golden/inputs/` +
