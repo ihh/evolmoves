@@ -150,7 +150,32 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
         // via `device.features.has('subgroups')`.
         const requiredFeatures: GPUFeatureName[] = [];
         if (adapter.features.has('subgroups')) requiredFeatures.push('subgroups' as GPUFeatureName);
-        const device = await adapter.requestDevice({ label: 'evolmoves-ts-wgpu', requiredFeatures });
+        // ⛔⛔ **RAISE `maxStorageBuffersPerShaderStage` TO WHAT THE ADAPTER OFFERS.**
+        //
+        // WebGPU's DEFAULT limit is 8 storage buffers per stage, and a device gets the default unless
+        // `requiredLimits` asks for more — even when the hardware supports more.  The dynfield
+        // field-pruning kernel binds **14**, so on every adapter this host has ever created,
+        // `dynfield-mm-prune-pipeline` failed validation and the dispatch silently produced `0.0`.
+        //
+        // ✔ MEASURED (2026-11-28, RTX 2080 Ti / Dawn-Vulkan): the adapter advertises
+        // `maxStorageBuffersPerShaderStage = 16`; Dawn's own diagnostic says so in as many words —
+        // *"This adapter supports a higher maxStorageBuffersPerShaderStage of 16, which can be
+        // specified in requiredLimits when calling requestDevice."*  Before this, `run-dynfield-parity`
+        // reported `gpu=0.000000` on all 120 trials, i.e. **max |diff| 37.88 against a 1e-3 tolerance**.
+        //
+        // ⚠ Requested from `adapter.limits`, never hardcoded: asking for more than the adapter offers
+        // makes `requestDevice` REJECT, which would turn a working GPU into no GPU at all.  Asking for
+        // exactly what is advertised cannot fail and cannot lower anything.
+        const requiredLimits: Record<string, number> = {};
+        const wantStorage = adapter.limits?.maxStorageBuffersPerShaderStage;
+        if (typeof wantStorage === 'number' && wantStorage > 0) {
+            requiredLimits.maxStorageBuffersPerShaderStage = wantStorage;
+        }
+        const device = await adapter.requestDevice({
+            label: 'evolmoves-ts-wgpu',
+            requiredFeatures,
+            ...(Object.keys(requiredLimits).length > 0 ? { requiredLimits } : {}),
+        });
         if (debug) console.error('[wgpu host] device label:', device.label);
         cachedHost = { device, queue: device.queue };
         if (!isBrowser()) patchProcessExitForCleanGpuTeardown();

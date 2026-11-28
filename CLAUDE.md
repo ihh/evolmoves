@@ -128,7 +128,7 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 10 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE.**  ★ **B-6b —
+★ **PHASE B IS UNDER WAY — 11 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -298,6 +298,57 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 11 — W2-8: the GPU tier was REPORTING GREEN WITHOUT RUNNING (2026-11-28)
+Plan §3 W2-8, track **B-7**.  ⛔⛔ **The row says the WGSL tier needs an ORACLE.  It understates the
+problem: the tier was NOT RUNNING, and said PASS.**
+- **✔ MEASURED: `npm run test:webgpu` invoked bare `node`, which has NO WebGPU adapter** — so **8 of its
+  13 scripts printed `SKIP: no WebGPU adapter` and the `&&` chain still EXITED 0**, on a machine with
+  two RTX 2080 Tis.  The silent-pass class, in the tier whose whole job is to catch GPU divergence.
+- **SIX parity scripts ran in NEITHER working configuration** — present in `test:webgpu` (where they
+  skipped) and absent from `scripts/test-gpu.sh` (the runner that supplies an adapter through the
+  node-gpu/Dawn wrapper).  **And 2 of the 5 native `wgpu_*_parity` test files were listed NOWHERE.**
+- **⛔⛔ ONE OF THE SIX WAS FAILING — a whole WGSL kernel non-functional on every adapter.**
+  `run-dynfield-parity`: `max |abs diff| = 37.88` against its own `1e-3` tolerance, with
+  `gpu=0.000000` on **all 120 trials**.  ★ ROOT CAUSE, and Dawn's diagnostic states the fix verbatim:
+  the dynfield field-pruning pipeline binds **14 storage buffers**; `requestDevice` passed
+  `requiredFeatures` but **no `requiredLimits`**; WebGPU's DEFAULT cap is **8**.  So
+  `dynfield-mm-prune-pipeline` failed validation, every dispatch returned `0.0`, and the harness
+  reported that silent zero as a numerical divergence.  ✔ FIXED — the host now requests
+  `maxStorageBuffersPerShaderStage` **from `adapter.limits`, never a hardcoded value** (asking for more
+  than advertised makes `requestDevice` REJECT, turning a working GPU into no GPU).  Now **3.7e-6**.
+- **⚠ The native half had the same shape.**  A single `cargo test --test A --test B --test C` ABORTS at
+  the first non-zero exit — and `wgpu_felsenstein_parity` / `wgpu_mixdom_parity` **PASS and then SIGSEGV
+  in Dawn teardown**, which `test-gpu.sh`'s own header warns about for the Dawn scripts but not here.
+  ⇒ the binaries after the first crasher never ran while the summary printed PASS: measured
+  **`wgpu_*_parity (1 tests)`** where ten were intended.  Now ONE BINARY PER INVOCATION, judged by
+  `test result: ok` rather than the exit code — the rule the file already applied to its other half.
+- **TIER: 15 → 21 checks; wgpu 12 tests across 5 binaries; 0 failed, 0 skipped.**
+- **★ `ts/webgpu` WAS IN NO GATE AT ALL** — excluded from typecheck, excluded from jest, absent from CI
+  — and the typecheck exclusion's stated reason (*"validated separately via `npm run test:webgpu`"*)
+  was the very command that skipped.  Now typechecked (and therefore in CI).  ⛔ It carried **4 real
+  type errors, every one a `RandomNumberGenerator` passed where the BRANDED `ForkedRng` is required**:
+  a shared master stream handed to an awaited consumer, which is *precisely* the interleaving hazard
+  that brand exists to turn into a compile error.
+- **⚠ Adding `ts/webgpu` pulled `ts/experiments` in through an IMPORT** (`exclude` governs ROOT
+  discovery only), surfacing 2 more — one of them a now-unused `@ts-expect-error` that had never been
+  evaluated because the file had never reached the typechecker.  Both fixed.
+- **RECURRENCE GUARD:** `ts/__tests__/webgpu-runner-census.test.ts` (7 tier-1 tests) — every `run-*.ts`
+  is wired or DECLARED not-a-check, every `wgpu_*.rs` is wired, the runner is per-binary, `test:webgpu`
+  points at the real runner, and `ts/webgpu` is typechecked.  ⚠ It reads filenames and runner TEXT and
+  imports nothing from `ts/webgpu` — the only way a CPU-only tier can hold a GPU-only tier accountable.
+  ⚠ Its first run failed on its OWN comment (the regex forbidding `--test A --test B` matched the
+  comment quoting that form) — the self-match that also bit the audit-order census; scoped to code lines.
+- **★ And the W12-0 unit census caught the new test file the moment tier-1 ran** — a candidate suite
+  with no row — then its `STATED_COUNTS` checked literals fired on the row addition (336 → 337,
+  `tooling-or-io` 90 → 91).  Both guards working exactly as built, on an unplanned occasion.
+- **⬜ STILL OPEN — the row's ACTUAL subject.**  18 of 21 scripts still take their oracle from the TS
+  kernel, and the ~19 hardcoded `1e-3`/`1e-4` tolerances are still CHOSEN rather than
+  `Bound::Derived`.  This increment made the tier RUN; re-pointing it at frozen Rust-side values is the
+  remaining L.
+- **GATES:** `npm run test:gpu` **21 PASS / 0 FAIL / 0 SKIP** (was 15 with 2 orphan binaries unrun) ·
+  tier-1 **371/371 suites, 3262/3262** · typecheck 0 **now including `ts/webgpu`** · `golden verify`
+  exit 0 `KNOWN DEFECT=3 OK=41` unmoved.
 
 ### Rust-endgame Phase B, increment 10 — W5-2: the flux state LUMPING, ported (2026-11-28)
 Plan §3 W5-2, completing track **B-5**.  `rust/src/analysis/state_lumping.rs` — `topology_key` /

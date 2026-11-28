@@ -102,7 +102,8 @@ async function main(): Promise<void> {
     }
     releaseHost();
     if (failed > 0) { console.error(`\n${failed} case(s) failed`); process.exitCode = 1; }
-    else { console.log('\nall cases pass'); process.exitCode = 0; }
+    // ⚠ PASS sentinel: `scripts/test-gpu.sh` judges by the printed verdict, not the exit code.
+    else { console.log('\nPASS run-fsa-viterbi-parity: all cases pass'); process.exitCode = 0; }
 }
 
 main().catch(e => { console.error(e); process.exitCode = 2; });

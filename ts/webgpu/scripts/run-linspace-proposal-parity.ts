@@ -30,7 +30,7 @@ import { SimulateHistory } from '../../simulator';
 import { TKF92Params, TKF92JointPairHMM } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
-import { seededRNG } from '../../rng';
+import { seededRNG, forkRng } from '../../rng';
 import { AlignNodes, logAlignNodesProb } from '../../mcmc';
 import { logHistoryRootPSWM } from '../../felsenstein';
 import { DeleteBranch, isValidHistory, History } from '../../history';
@@ -109,7 +109,7 @@ async function main(): Promise<void> {
             for (let seed = 1; seed <= 6; seed++) {
                 const rng = seededRNG(1000 + seed);
                 const [path, updated, logProbSample] =
-                    await AlignNodes(rng, m, x, hm, hx, l_mx, a, Infinity, null, params);
+                    await AlignNodes(forkRng(rng), m, x, hm, hx, l_mx, a, Infinity, null, params);
                 if (!isValidHistory(updated)) { console.log('  (B) FAIL: AlignNodes invalid history'); ok = false; break; }
                 const logProbScore = await logAlignNodesProb(m, x, updated, path, a, Infinity, null, params);
                 const d = Math.abs(logProbSample - logProbScore);

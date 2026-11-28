@@ -142,7 +142,10 @@ async function main(): Promise<void> {
         console.error(`\n${failed} case(s) failed`);
         process.exitCode = 1;
     } else {
-        console.log(`\nall cases pass`);
+        // ⚠ `scripts/test-gpu.sh` judges a Dawn check by the printed PASS/FAIL SENTINEL, not the
+        //    exit code (Dawn teardown can SIGSEGV after success).  Without this line the script
+        //    could not be wired into that runner at all — which is why it sat orphaned (W2-8).
+        console.log(`\nPASS run-fsa-pair-fb-parity: all cases pass`);
         process.exitCode = 0;
     }
 }

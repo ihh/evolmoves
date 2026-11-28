@@ -11,8 +11,15 @@
   // type-error signal.
   //
   // Scope: the Jest-tested library + tests.  The standalone tsx-run script
-  // trees — ts/experiments (diagnostics/benchmarks) and ts/webgpu (validated
-  // separately via `npm run test:webgpu`, and ignored by Jest) — are excluded;
+  // trees — ts/experiments (diagnostics/benchmarks) — are excluded;
+  //
+  // ⛔ `ts/webgpu` USED to be excluded here "validated separately via `npm run test:webgpu`".  That
+  // rationale did not hold: `test:webgpu` invokes bare `node`, which has no WebGPU adapter, so 8 of
+  // its 13 scripts printed "SKIP: no WebGPU adapter" and the chain still EXITED 0 (W2-8, measured
+  // 2026-11-28).  The directory was therefore in NO gate at all — not typecheck, not Jest, not CI —
+  // and it carried 4 real type errors, all of them `RandomNumberGenerator` passed where the BRANDED
+  // `ForkedRng` is required, i.e. a shared master stream handed to an awaited consumer: precisely the
+  // hazard that brand exists to make a compile error.  Now typechecked.
   // they are entrypoint scripts with intentionally loose typing and reference
   // fast-moving internals.
   //
@@ -37,5 +44,5 @@
   // harness, so a type error there silently weakens the only moment at which a frozen engine answer
   // can be certified against the TypeScript reference.
   "include": ["ts/**/*.ts", "scripts/golden/**/*.ts"],
-  "exclude": ["node_modules", "ts/experiments", "ts/webgpu", "ts/mcp", "ts/__tests__/mcp-server.test.ts"]
+  "exclude": ["node_modules", "ts/experiments", "ts/mcp", "ts/__tests__/mcp-server.test.ts"]
 }

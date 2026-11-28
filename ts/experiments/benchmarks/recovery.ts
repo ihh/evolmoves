@@ -36,17 +36,18 @@ import { GpuPolicy } from '../../gpu-policy';
 import { SimulateHistory } from '../../simulator';
 import { rHat } from '../../diagnostics';
 import { makeTKFLogLikelihood, PruneGraftAlign } from '../../mcmc';
-import { seededRNG } from '../../rng';
+import { seededRNG, forkRng } from '../../rng';
 import { spawn } from 'child_process';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
-// @ts-expect-error — tsconfig is module=commonjs but the runtime
-// (`type: module` + tsx) actually evaluates this file as ESM, where
-// `import.meta.url` is the canonical source of the file URL.  The cast
-// at the host runtime succeeds; tsc's type-check sees the wrong module shape.
+// ⚠ The `@ts-expect-error` that used to sit here is REMOVED, not relocated: under
+// `tsconfig.typecheck.json` there is no error to suppress, so the directive itself became an error
+// ("unused '@ts-expect-error'").  It was never evaluated before, because this file reached the
+// typechecker for the first time when `ts/webgpu` stopped being excluded (W2-8) — `exclude` governs
+// ROOT discovery only, and `run-replica-parallel-determinism.ts` imports from here.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -372,7 +373,9 @@ export async function displaceHistory(
         // truth unchanged).  Await + destructure.
         let h_prime: History, logHastingsRatio: Real;
         try {
-            [h_prime, logHastingsRatio] = await PruneGraftAlign(rng, i, j, x, l, n, h, l_lm, l_mx, bandWidth, params);
+            // ⚠ FORK before an awaited RNG consumer — `PruneGraftAlign` takes the branded `ForkedRng`
+            //    so that a shared master stream cannot reach an async consumer and interleave.
+            [h_prime, logHastingsRatio] = await PruneGraftAlign(forkRng(rng), i, j, x, l, n, h, l_lm, l_mx, bandWidth, params);
         } catch {
             continue;
         }

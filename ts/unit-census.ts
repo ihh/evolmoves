@@ -291,10 +291,10 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
 
 export const STATED_COUNTS = {
   /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
-  rows: 336,
+  rows: 337,
   byPopulation: {
     'kernel-plugin-unit': 220,
-    'tooling-or-io': 90,
+    'tooling-or-io': 91,
     'wasm-parity': 15,
     'golden-or-fixture': 7,
     other: 3,
@@ -3613,6 +3613,16 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST (tier-1) until W12 completes, then DROPPED-BECAUSE the population it guards no longer exists on disk. ⛔ Must NOT travel to the attic with the kernel: it is the artifact D13 is CHECKED AGAINST and it names RUST destinations, so it has to keep running while the burn-down runs — the same disposition its sibling `stat-successor-register.test.ts` carries for D12. ★ It is IN its own census deliberately: a register that excluded itself would have a silent hole exactly where a reader would not look for one, and the first run of this test caught precisely that (it reported itself MISSING).',
     size: 'XS',
     blockers: 'W12 completion retires it. W10-2 must not strand it in the attic — it guards the census, not the kernel.',
+  },
+  {
+    suite: 'webgpu-runner-census.test.ts',
+    population: 'tooling-or-io',
+    subject: 'scripts/test-gpu.sh + package.json `test:webgpu` + tsconfig.typecheck.json + the ts/webgpu/scripts/run-*.ts and rust/tests/wgpu_*.rs populations — a WIRING guard (W2-8), not an assertion about any kernel: it reads filenames and runner text and never imports from ts/webgpu.',
+    assertKinds: ['wiring-or-registration', 'other'],
+    rustCounterpart: 'n/a-not-kernel',
+    destination: 'STAYS IN JEST (tier-1) for as long as ts/webgpu does. ⛔ It cannot become a cargo test without inverting its purpose: the thing it holds accountable is a TypeScript-hosted GPU tier plus an npm script, so a Rust test would have to read package.json to assert the same facts. ★ If W9/W10 ever retire ts/webgpu in favour of the native wgpu lane, this row is DROPPED-BECAUSE its population is gone — but NOT before, because the Dawn scripts are the only per-kernel WGSL parity oracle and W2-8 exists to keep them running.',
+    size: 'XS',
+    blockers: 'nothing',
   },
   {
     suite: 'visit-ratio.test.ts',

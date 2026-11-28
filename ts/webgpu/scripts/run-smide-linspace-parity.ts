@@ -21,7 +21,7 @@ import { SmidePairHMM, SmideStateIndex, SmideStatePath, smideForwardTracebackLin
 import { smideForwardTracebackLinearSpaceWebGPU, smideLinearSpaceScoreWebGPU } from '../dispatchers/smide-linspace';
 import { FullEnvelope } from '../../envelope';
 import { LogProfile } from '../../felsenstein';
-import { mersenneTwisterRNG } from '../../rng';
+import { mersenneTwisterRNG, forkRng } from '../../rng';
 
 function makeHMM(): SmidePairHMM {
     const h = new SmidePairHMM(['A', 'C', 'G', 'T']);
@@ -73,7 +73,7 @@ async function main() {
         for (const budget of [Infinity, 1]) {
             const rng = mersenneTwisterRNG(7);
             for (let n = 0; n < 120; n++) {
-                const s = await smideForwardTracebackLinearSpaceWebGPU(host, h, x, y, env, rng, budget);
+                const s = await smideForwardTracebackLinearSpaceWebGPU(host, h, x, y, env, forkRng(rng), budget);
                 const scored = await smideLinearSpaceScoreWebGPU(host, h, x, y, env, s.path as SmideStatePath, budget);
                 const d = Math.abs(scored - s.logProb);
                 if (d > maxDiff) maxDiff = d;
@@ -109,7 +109,11 @@ async function main() {
         const env = FullEnvelope(x.length, y.length, h.getNumStates());
         const N = 1200;
         const cpu = new Map<string, number>(), gpu = new Map<string, number>();
-        const rngC = mersenneTwisterRNG(101), rngG = mersenneTwisterRNG(202);
+        // ⚠ `rngG` is minted through `forkRng` so it carries the `ForkedRng` brand the awaited GPU
+        //    sampler requires.  That brand means "a stream DEDICATED to this consumer", which this
+        //    already was — CPU and GPU deliberately use separate seeds here because the check is a χ²
+        //    over 1200 sampled paths, not a trajectory comparison, so any dedicated stream is valid.
+        const rngC = mersenneTwisterRNG(101), rngG = forkRng(mersenneTwisterRNG(202));
         for (let n = 0; n < N; n++) {
             const c = smideForwardTracebackLinearSpace(h, x, y, env, rngC, 1);
             cpu.set(c.path.join(''), (cpu.get(c.path.join('')) ?? 0) + 1);
@@ -142,7 +146,7 @@ async function main() {
         const rng = mersenneTwisterRNG(5);
         let maxDiff = 0;
         for (let n = 0; n < 8; n++) {
-            const s = await smideForwardTracebackLinearSpaceWebGPU(host, h, x, y, env, rng, budget);
+            const s = await smideForwardTracebackLinearSpaceWebGPU(host, h, x, y, env, forkRng(rng), budget);
             const scored = await smideLinearSpaceScoreWebGPU(host, h, x, y, env, s.path as SmideStatePath, budget);
             maxDiff = Math.max(maxDiff, Math.abs(scored - s.logProb));
         }
