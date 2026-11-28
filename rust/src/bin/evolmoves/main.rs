@@ -173,6 +173,7 @@ fn dispatch_cmd(cmd: Cmd) {
         cmd @ Cmd::Import { .. } => commands::import::run(cmd),
         cmd @ Cmd::Mcmc { .. } => commands::mcmc::run(cmd),
         cmd @ Cmd::ScoreMsa { .. } => commands::score_msa::run(cmd),
+        cmd @ Cmd::Simulate { .. } => commands::simulate::run(cmd),
         cmd @ Cmd::PosteriorPredictive { .. } => commands::posterior_predictive::run(cmd),
         cmd @ Cmd::MarginalLikelihood { .. } => commands::marginal_likelihood::run(cmd),
         cmd @ Cmd::ConsensusTree { .. } => commands::consensus_tree::run(cmd),

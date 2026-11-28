@@ -1430,6 +1430,38 @@ pub(crate) enum Cmd {
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
     },
+    /// Forward-simulate a TKF92 evolutionary history along a supplied tree and write it as Stockholm.
+    /// A deterministic, seeded GENERATOR: the same --seed and inputs reproduce the same bytes, so a
+    /// fixture can be regenerated from its seed instead of committed as an opaque blob.
+    Simulate {
+        /// Substitution+indel model JSON.  If omitted, a built-in model is auto-picked for --alphabet.
+        #[arg(short = 'm', long = "model")]
+        model: Option<String>,
+        /// Alphabet to auto-pick a built-in model for when -m is omitted (ignored when -m is given,
+        /// since the model file's own alphabet wins).
+        #[arg(long = "alphabet", default_value = "protein")]
+        alphabet: String,
+        /// The tree to simulate along: a path to a Newick file, or a literal Newick string.
+        #[arg(long = "newick")]
+        newick: String,
+        /// RNG seed.  The same seed reproduces the same history byte-for-byte.
+        #[arg(short = 's', long = "seed", default_value_t = 42)]
+        seed: u32,
+        /// Reject-and-retry the WHOLE history until every node is at most this many residues.
+        /// ⚠ This is a rejection sampler, not a truncation: a cap below the model's equilibrium
+        /// length yields whatever extreme short draw satisfies it (measured: a cap of 12 on the
+        /// default protein model gives length 2, not ~12), and a cap far below it fails by name
+        /// after 1000 redraws.  Use the model's indel rates to control length; use this as a
+        /// safety valve against a runaway draw.
+        #[arg(long = "max-seq-length")]
+        max_seq_length: Option<usize>,
+        /// Write the Stockholm here instead of stdout.
+        #[arg(short = 'o', long = "output")]
+        output: Option<String>,
+        /// Suppress the informational note about the auto-picked model.
+        #[arg(short = 'q', long = "quiet", default_value_t = false)]
+        quiet: bool,
+    },
     /// Posterior-predictive check (F4.3): simulate forward from posterior samples, compare summary
     /// statistics against the observed data, and report two-sided Bayesian p-values + posterior
     /// median + 95% CI per statistic.  (Port of the TS `posterior-predictive` subcommand.)

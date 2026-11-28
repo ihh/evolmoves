@@ -299,6 +299,58 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
 
+### Rust-endgame Phase B, increment 8 — W5-1: `evolmoves simulate`, and a panic behind a CLI flag (2026-11-27)
+Plan §3 W5-1, the head of track **B-5**.  A deterministic seeded GENERATOR of TKF92 histories:
+`commands/simulate.rs` + `rust/tests/simulate_cli.rs` (5 tests).  Pays three ways — it generates W5-3's
+large-alignment fixture, it gives the library-only simulator a SURFACE, and it is the provenanced
+generator **W3.C's 33 fixtures lack** (today they are committed files whose provenance is "someone made
+this once").
+- **⛔ IT IS A NATIVE-ONLY ADDITION, NOT A PORT, and that had to be established first.** The TS CLI has
+  **no `simulate` subcommand** — only `calibrate-weights --simulate`, which simulates fixtures internally
+  and never writes them out.  ⇒ there is no cross-tier oracle and **self-consistency IS the contract**.
+  Said out loud in the module header because every sibling subcommand in this binary IS a port, so a
+  reader will assume this one is too and go looking for a TS comparison that cannot exist.
+- **The gate is the plan's**: same seed ⇒ byte-identical twice; different seeds ⇒ differ.  ⚠ Plus a
+  NON-VACUITY floor on the row count — a generator emitting an empty or header-only Stockholm satisfies
+  both halves of that gate perfectly.
+- **★ Provenance travels WITH the fixture** (`#=GF sim.seed / sim.lambda / sim.mu / sim.r / sim.newick`),
+  because a generated file whose seed lives only in somebody's shell history is exactly as unprovenanced
+  as the committed blobs this subcommand exists to replace.
+- **⚠⚠ TWO MEASURED BEHAVIOURS PINNED BECAUSE BOTH MISLEAD.**
+  **(1) `--max-seq-length` is a REJECTION SAMPLER over the WHOLE history, not a truncation.**
+  `simulate_history_capped` redraws every node until all fit, so a cap BELOW the model's equilibrium
+  length does not give sequences "up to" the cap — it gives whatever extreme short-tail draw satisfies
+  it.  ✔ MEASURED on the modelless protein defaults: uncapped leaves ~23 residues, **cap 12 ⇒ length 2**.
+  A fixture generated on the natural reading would be silently degenerate.  Now in the help text, the
+  module doc AND a gate that fails if the semantics ever become truncation.
+  **(2) Exhausting the 1000-redraw budget PANICKED — exit 101 with a backtrace note.**  ✔ MEASURED
+  reachable, which took constructing a high-indel model (λ=0.9, μ=0.95) on long branches at cap 1; the
+  shipped defaults keep sequences short enough that three earlier attempts all exited 0.  A raw panic
+  behind a CLI flag is the shape this binary's own discipline refuses — *an exit code cannot say WHICH
+  guard fired*.  Now a named refusal (exit 1) naming the flag and explaining why a small cap fails.
+- **★ `catch_unwind`, NOT a re-implemented loop** — the rejection logic stays single-sourced in the
+  library and only its PRESENTATION changes.  ⚠ And the default **panic hook is silenced around it**:
+  catching the unwind alone still leaves a `panicked at …` line on stderr, which a reader (or a grep)
+  diagnoses as a crash.  ✔ Proven to bite — restoring the hook fails the gate by name.
+- **⚠ A docs defect caught by reading the output:** inserting the clap variant immediately before
+  `ScoreMsa {` put it AFTER `ScoreMsa`'s doc comment, so `score-msa`'s description silently became
+  `simulate`'s and `score-msa` lost its own.  `--help` is the symptom; the lesson is that a doc comment
+  binds to the NEXT item, so inserting "just before X" steals X's docs.
+- **★★ AND IT FOUND A REAL GAP IN W10-5's REFUSAL REGISTER — recorded as plan row W10-5b, not fixed
+  here.**  ✔ MEASURED: the register's population is the **`die()` idiom — 249 sites** — but there are
+  **94 `eprintln!(...); exit(1)` refusals** in `bin/evolmoves/commands/` (`init` 18,
+  `posterior-predictive` 12, `calibrate-weights` 12, `consensus-tree` 11, `simulate` 10,
+  `consensus-alignment` 10, `model-finder` 9, `score-msa` 7) that it cannot see.  ⛔ Not cosmetic: that
+  set contains at least one DECLARED CAPABILITY NARROWING — `init`'s *"codon/multi-char-alphabet init is
+  DEFERRED-BY-NAME in the native port"* — which is exactly the class **D-C** and the register exist to
+  track, and ✔ it is ABSENT (grep: 0 hits).  ⇒ *"no undispositioned refusal"* currently holds for ~73% of
+  the refusal surface.  ⚠ NOT fixed as a rider: widening an extractor is a behaviour change for every
+  existing row (T-15) and needs its own re-measurement.
+- **GATES:** cargo **389**/0 (+5) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
+  `native-cli-flag-surface` 21/21 (a new subcommand must not disturb the `mcmc` surface probe) ·
+  `refusal-register` 5/5 · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched — a
+  new `[[bin]]` subcommand plus one integration-test file ⇒ no wasm rebuild and no backstop owed.
+
 ### Rust-endgame Phase B, increment 7 — W11-1/O5: the Audit fold order, re-sized XL → S-M (2026-11-27)
 Plan `doc/plans/rust-endgame.md` §3 W11-1, track **B-6b** — the re-baseline window.  ★ **It needed no
 re-baseline.**  `rust/src/numerics/audit_order.rs` (module doc = the normative statement; 6 gates).

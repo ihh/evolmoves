@@ -4,6 +4,7 @@ pub(crate) mod launch;
 pub(crate) mod import;
 pub(crate) mod mcmc;
 pub(crate) mod score_msa;
+pub(crate) mod simulate;
 pub(crate) mod posterior_predictive;
 pub(crate) mod marginal_likelihood;
 pub(crate) mod consensus_tree;
