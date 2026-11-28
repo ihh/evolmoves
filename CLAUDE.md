@@ -299,6 +299,48 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
 
+### Rust-endgame Phase B, increment 9 — W5-3: the large fixture, and why the repo had none (2026-11-27)
+Plan §3 W5-3, track **B-5**.  Three content-addressed files under `rust/tests/golden/inputs/` +
+`rust/tests/large_fixture.rs` (3 tests).
+- **⛔⛔ THE ROW SAID "PROMOTE + SANITISE, NOT AUTHOR" — and that rests on a sequence count that counts
+  PLACEHOLDER ROWS.**  §4.4 promotes `syfa-0.before.fasta` as *"22 × 913 … at 22 rows it satisfies BOTH
+  dimensions"*.  ✔ MEASURED: **10 of those 22 rows are internal-node rows whose residues are entirely
+  `*`** (`A12`..`A21`, ZERO amino acids).  It has **12 sequences**.  And it is not an outlier — every
+  `syfa-*` is 22 rows / 12 sequences, every `globins-*` is 18 rows / 10.  ⇒ it clears the GPU dimension
+  (913 columns) but **cannot serve W6.A-16**, whose divergence appears only above `fullThreshold = 16`
+  SEQUENCES.  **No fixture in the repo satisfied both dimensions**, so the promote-and-sanitise plan was
+  not available.
+- **⛔ AND A HISTORY WRITTEN BY THIS PROJECT'S OWN WRITER CANNOT BE A GPU FIXTURE.**  The offload gate
+  requires an IDENTITY obs table; `history_to_stockholm` renders every internal node as the `*`
+  placeholder; and `*` sets `extended_obs`.  ✔ MEASURED with **W2-1's `--dump-engine-config`** (an
+  instrument that existed for exactly this kind of question): the full simulated history reports
+  `extended_obs: true`, the same file with internal rows removed reports `false`.  ⇒ the fixture is
+  **leaves-only**, and the engine builds the internal sequences itself.
+- **★ RESOLUTION — GENERATED, not promoted, which is W5-1's second payoff.**  `evolmoves simulate` at
+  seed 2026 over a 20-leaf balanced tree under LG08 with `insrate` 0.00996 / `delrate` 0.01 (chosen so
+  the TKF92 equilibrium length is ~500: `(λ/(μ−λ))/(1−r)` = 498).  ★ Strictly better provenance than a
+  promoted blob — the `#=GF sim.*` lines mean the fixture can be regenerated FROM ITSELF, which is the
+  property W3.C's 33 committed fixtures lack.
+- **MEASURED properties:** 20 sequences × 542 columns, **528 distinct** columns, 393 gaps, residue set
+  `-acdefghiklmnpqrstvwy` — no `*`, no IUPAC.  All four offload gates (≥500 cols, single-class, identity
+  obs table, ≥4 taxa) + both dimensions (≥500 cols AND ≥17 sequences) + not-tiled (≥400 distinct, ≥50
+  gaps).
+- **A COMPANION UNALIGNED FASTA** (same 20 taxa, gaps stripped) serves W6.A-16's TREELESS requirement,
+  ⚠ with a gate asserting the two files carry the **SAME taxa** — otherwise the two dimensions drift
+  apart into two unrelated fixtures and the "one fixture serves both" property is lost silently.
+- **★ Each assertion is a PRECONDITION OF A GATE ELSEWHERE, which is why they are asserted directly
+  rather than trusted.**  The not-tiled requirement is the sharpest: a tiled fixture clears the
+  500-column gate while making every GPU lane identical, so a per-column indexing bug in the batched
+  dispatch would be INVISIBLE — T-3's hazard reappearing inside the instrument built to escape it.
+  ✔ Proven to bite: injecting one `*` fails the identity-obs assertion by name.
+- **⚠ Cost MEASURED rather than feared:** the row budgets this for an `#[ignore]`d tranche ("no longer a
+  0.1 s cell").  One iteration on the fixture is **0.077 s**.  ⚠ Worth knowing why: leaves-only input
+  makes the engine build internal sequences, and the initial MSA balloons 542 → 10 447 columns — large,
+  but cheap at this scale.  That ballooning is a property of leaves-only input, not of this fixture.
+- **GATES:** cargo **392**/0 (+3) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved (the three new
+  `inputs/` directories do not orphan) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine
+  source touched — three data files plus one integration test ⇒ no wasm rebuild, no backstop.
+
 ### Rust-endgame Phase B, increment 8 — W5-1: `evolmoves simulate`, and a panic behind a CLI flag (2026-11-27)
 Plan §3 W5-1, the head of track **B-5**.  A deterministic seeded GENERATOR of TKF92 histories:
 `commands/simulate.rs` + `rust/tests/simulate_cli.rs` (5 tests).  Pays three ways — it generates W5-3's
