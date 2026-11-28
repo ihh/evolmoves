@@ -128,7 +128,13 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 6 increments shipped; TRACKS B-1 AND B-6 ARE BOTH COMPLETE.**  ★ **B-6 is
+★ **PHASE B IS UNDER WAY — 7 increments shipped; TRACKS B-1, B-6 AND B-6b ARE COMPLETE.**  ★ **B-6b —
+the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
+(*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
+already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
+certifying backstop, re-minting 9 cells) was not owed.  O5 was a SPECIFICATION + GATING exercise, XL →
+S-M.  ⬜ Two tails named in its landmark: the 82 TS-referential order comments (a W10 bulk edit) and
+`fsa/amap.rs`.  ★ **B-6 is
 CLOSED: BOTH float-movers have landed** (**W6.A-13** the κ-slide HR, **W6.A-9** the trait prior's fold
 POSITION), so the RULE-1 sequencing constraint no longer blocks **W3.A-2** or **W3.B-4**.  ⚠ Measured, each
 re-baselined NOTHING — both are byte-neutral on every config tried and `golden verify` is unmoved — but
@@ -292,6 +298,72 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 7 — W11-1/O5: the Audit fold order, re-sized XL → S-M (2026-11-27)
+Plan `doc/plans/rust-endgame.md` §3 W11-1, track **B-6b** — the re-baseline window.  ★ **It needed no
+re-baseline.**  `rust/src/numerics/audit_order.rs` (module doc = the normative statement; 6 gates).
+- **⛔⛔ THE ROW'S CENTRAL PREMISE IS FALSE ON THIS TREE, and that is the headline.**  It says O5
+  *"changes-numerics BY DEFINITION (fixes the order) ⇒ re-baseline every audit/golden fixture"* and
+  enumerates an ACCEPTED COST: cross-tier re-baseline, `build:wasm`, a 95-minute certifying backstop,
+  re-minting 9 cells, re-verifying the kernel family.  ✔ MEASURED: **all four named properties already
+  hold in Audit** and there is NO non-canonical order on the Audit likelihood path ⇒ **deleting TS moves
+  no bit** ⇒ none of that cost is owed.  ⚠ The wording predates O2c/O3c: it was written when it was
+  UNKNOWN whether the throughput reorderings would leak into Audit.  They did not — all 5
+  `dot_fast_reassoc` sites are `if throughput`, and that function holds the crate's ONLY `mul_add`.
+- **⚠ A CORRECTION TO THE ROW'S OWN WORDING: Audit is NOT "no reassociation".**  `matexp.rs` selects
+  `detgemm` precisely WHEN `is_reproducible()` — i.e. **in Audit** — and that is a `wide::f64x4` lane
+  kernel with a deliberately non-sequential (but FIXED) horizontal tree.  **The polarity is inverted from
+  every other gate: Audit = SIMD, Throughput = nalgebra BLAS.**  The property is *a FIXED, explicitly
+  written order*, and calling it "no reassociation" makes `detgemm` read as a violation of the tier it
+  defines.
+- **⚠ A SECOND CORRECTION, in the plan's FAVOUR:** the row says the native⇔wasm hash *"CANNOT see a
+  source-level reassociation"* and concludes TS is the only instrument.  True of that hash — but the **7
+  `mcmc` golden cells are cargo-side and DO detect a fold-order change** (measured discriminating 4/4 on
+  the trajectory digest, 2/4 on `trace.tsv`), and `rebaseline-guard` fires above 2 moved cells.  A
+  successor instrument already existed; it is narrower than the 1019 jest cases, not absent.
+- **WHAT ACTUALLY DIES WITH TS IS THE DEFINITION, not a bit.**  The order is specified BY REFERENCE in
+  **82 order comments** (*"Match `ts/mathutil.ts:41-45`"*, *"`ts/run-analysis.ts` pushes
+  `exponentialBranchLength` at :1220"*), and what ENFORCED it was the jest tier being deleted with its
+  subject.  ⇒ the deliverable is the order written down SELF-STANDINGLY (N1-N6) plus gates that hold it
+  without TypeScript.
+- **★★ THE BIT PINS, and the measurement that justifies them.**  `log_sum_exp`/`log_add_exp` frozen as
+  IEEE-754 hex (8 + 6 cases) **transcribed from TS while TS still exists** — the one part of O5 genuinely
+  blocked on the reference being present.  ⛔ The pre-existing `math.rs` tests were MEASURED unable to
+  see a fold-order change: reversing the accumulation moves `ordered_spread` by **ONE ULP** (`…cb` vs
+  `…cc`) and `log_sum_exp_basic` **stays green** — its fixtures are symmetric (`[0,0]`, `[1000,1000]`),
+  where order cannot reach them, and its tolerance is ~45 bits of slack.  A seventh instance of *a
+  fixture that cannot express the defect*.
+- **★ Plus an ORDER-SENSITIVITY gate**: reversing the input MUST move a bit.  Without it a future tidy
+  could sort the input "for numerical niceness", keep every pin green on the symmetric cases, and
+  silently re-baseline every chain.
+- **FMA-absence is now a CHECKED PRECONDITION** (`cfg!(target_feature = "fma")`), not a provenance
+  field.  ⛔ Before this `fma_enabled` was read at exactly ONE place — inside `differing_fields` — and
+  `golden_mcmc.rs` explicitly pins that a provenance mismatch must NOT change a verdict, so a
+  `RUSTFLAGS=-Ctarget-feature=+fma` build was reported as a candidate cause and nothing more.
+- **★ A `neighbours_of` CANONICALISATION CENSUS — 14 consumers, 8 sort, 6 DECLARED order-free** with a
+  per-site reason (set-valued result / singleton-by-guard / unique-under-degree-3).  Prompted by the one
+  site that was NEITHER (`CarriedClvScorer::new`), on the carried-CLV attach path that produces `log_hr`;
+  sorted, and ✔ MEASURED byte-neutral over 8 configs with `golden verify` unmoved — so it bought
+  consistency, not a behaviour change.
+- **⚠⚠ THAT GATE TOOK TWO CORRECTIONS, BOTH FOUND BY PERTURBING IT — it was green against the exact
+  defect it was written for.**  (1) Keyed on FILE, so declaring ONE site silently exempted every other
+  site in the same file — and the row's own prose claimed the opposite.  (2) A 22-line sort window let an
+  UNRELATED `tp_nodes.sort_unstable()` downstream vouch for an unsorted binding.  Now keyed on
+  **(file, CALL-LINE NEEDLE)** and on the **BINDING NAME**, skips comment lines (prose must not satisfy a
+  gate about code), and names the perturbed site exactly.  ★ *Write the perturbation before believing the
+  gate.*
+- **⚠ A MEASURED DIVERGENCE, DECLARED NOT FIXED:** TS `Math.max(...)` **propagates** NaN; the port's
+  `if x > max` scan **skips** it (`NaN > −∞` is false), so an ALL-NaN input gives `−∞` natively and NaN in
+  the reference.  The mixed case agrees.  Scope: a FAITHFULNESS question, not an ORDER one — but recorded
+  because `−∞` is a silently-plausible log-probability where NaN is loud, i.e. the port is the worse tier.
+- **⬜ TAILS, named:** the 82 TS-referential order comments still cite `ts/…` — the spec now exists for
+  them to point AT, but repointing is a bulk edit belonging with the retirement (W10); and
+  `fsa/amap.rs:99-101,162-170` (warm-start only, off the Audit target path) is the crate's last
+  uncanonicalised float-over-hash-map sum.
+- **GATES:** cargo **384**/0 (+6) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · all three
+  clippy seam-gates 0.  ⛔ No engine source touched beyond the two-element sort already measured: the
+  increment is one `#[cfg(test)]` module + its registration, so **no wasm rebuild and no backstop are
+  owed** — stated as a consequence of the change surface, not as a skipped step.
 
 ### Rust-endgame Phase B, increment 6 — W6.A-9 (T0.1/#101): the trait prior's POSITION in the fold (2026-11-27)
 Plan `doc/plans/rust-endgame.md` §3 W6.A-9, track B-6 — the **second and last** float-mover RULE 1 pulled
