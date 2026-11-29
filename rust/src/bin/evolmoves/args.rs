@@ -98,8 +98,10 @@ pub(crate) enum Cmd {
         checkpoint: Option<String>,
         #[arg(long = "resume")]
         resume: Option<String>,
-        /// With `--checkpoint`: write a snapshot every N iterations (0 = only at end).
-        #[arg(long = "snapshot-interval", default_value_t = 0)]
+        /// With `--checkpoint`: write a snapshot every N iterations (0 = only at end).  Default 1000, matching the options spec.
+        // ⚠ W6.A-7: 1000, matching the options spec (and so the TypeScript CLI).  clap defaulted to 0
+        //    ("only at end"), so with --checkpoint the two tiers wrote snapshots on different schedules.
+        #[arg(long = "snapshot-interval", default_value_t = 1000)]
         snapshot_interval: usize,
         /// INC-O0b (Phase-2 gate): write a deterministic FNV-1a digest of the per-move trajectory
         /// (each move's move_type || log_hr bits || accepted, folded in order, + the final MT stream
@@ -1168,7 +1170,11 @@ pub(crate) enum Cmd {
         #[arg(long = "bdsir-sample-n", default_value_t = false)]
         bdsir_sample_n: bool,
         /// With --bdsir: log-mean of the LogNormal prior on R_0 (default log 2 ⇒ median 2).
-        #[arg(long = "bdsir-r0-mean", default_value_t = std::f64::consts::LN_2)]
+        // ⚠ W6.A-7: `0.693`, NOT `std::f64::consts::LN_2`.  The options spec — which drives the
+        //    TypeScript CLI's commander default and is read at runtime — says the STRING "0.693",
+        //    so TS scores this prior at 0.693 while clap scored it at 0.6931471805599453.  A run
+        //    that never passes this flag therefore used a different prior on each tier.
+        #[arg(long = "bdsir-r0-mean", default_value_t = 0.693)]
         bdsir_r0_mean: f64,
         /// With --bdsir: log-sd of the LogNormal prior on R_0.
         #[arg(long = "bdsir-r0-sd", default_value_t = 0.5)]
@@ -1206,7 +1212,11 @@ pub(crate) enum Cmd {
         #[arg(long = "phydyn-sample-n", default_value_t = false)]
         phydyn_sample_n: bool,
         /// With --phydyn: log-mean of the LogNormal prior on R_0 (default log 2 ⇒ median 2).
-        #[arg(long = "phydyn-r0-mean", default_value_t = std::f64::consts::LN_2)]
+        // ⚠ W6.A-7: `0.693`, NOT `std::f64::consts::LN_2`.  The options spec — which drives the
+        //    TypeScript CLI's commander default and is read at runtime — says the STRING "0.693",
+        //    so TS scores this prior at 0.693 while clap scored it at 0.6931471805599453.  A run
+        //    that never passes this flag therefore used a different prior on each tier.
+        #[arg(long = "phydyn-r0-mean", default_value_t = 0.693)]
         phydyn_r0_mean: f64,
         /// With --phydyn: log-sd of the LogNormal prior on R_0.
         #[arg(long = "phydyn-r0-sd", default_value_t = 0.5)]
@@ -1243,7 +1253,11 @@ pub(crate) enum Cmd {
         #[arg(long = "epiinf-substeps", default_value_t = 100)]
         epiinf_substeps: i64,
         /// With --epiinf: log-mean of the LogNormal prior on R_e (default log 2 ⇒ median 2).
-        #[arg(long = "epiinf-re-mean", default_value_t = std::f64::consts::LN_2)]
+        // ⚠ W6.A-7: `0.693`, NOT `std::f64::consts::LN_2`.  The options spec — which drives the
+        //    TypeScript CLI's commander default and is read at runtime — says the STRING "0.693",
+        //    so TS scores this prior at 0.693 while clap scored it at 0.6931471805599453.  A run
+        //    that never passes this flag therefore used a different prior on each tier.
+        #[arg(long = "epiinf-re-mean", default_value_t = 0.693)]
         epiinf_re_mean: f64,
         /// With --epiinf: log-sd of the LogNormal prior on R_e.
         #[arg(long = "epiinf-re-sd", default_value_t = 0.5)]
@@ -1376,7 +1390,11 @@ pub(crate) enum Cmd {
         #[arg(long = "seir-phydyn-sample-n", default_value_t = false)]
         seir_phydyn_sample_n: bool,
         /// With --seir-phydyn: log-mean of the LogNormal prior on per-deme R_0 (default log 2 ⇒ median 2).
-        #[arg(long = "seir-phydyn-r0-mean", default_value_t = std::f64::consts::LN_2)]
+        // ⚠ W6.A-7: `0.693`, NOT `std::f64::consts::LN_2`.  The options spec — which drives the
+        //    TypeScript CLI's commander default and is read at runtime — says the STRING "0.693",
+        //    so TS scores this prior at 0.693 while clap scored it at 0.6931471805599453.  A run
+        //    that never passes this flag therefore used a different prior on each tier.
+        #[arg(long = "seir-phydyn-r0-mean", default_value_t = 0.693)]
         seir_phydyn_r0_mean: f64,
         /// With --seir-phydyn: log-sd of the LogNormal prior on R_0.
         #[arg(long = "seir-phydyn-r0-sd", default_value_t = 0.5)]
@@ -1918,4 +1936,118 @@ pub(crate) enum GoldenCmd {
         #[arg(long, default_value = "unknown")]
         date: String,
     },
+}
+
+/// ★★ **W6.A-7, discharged STRUCTURALLY (W8-1b's whole point): the clap defaults ARE the spec defaults.**
+///
+/// ⛔ Nothing guarded this. The option surface is stated in two places — the clap `#[arg(default_value…)]`
+/// attributes here, and `cli/options_spec_data.json` (generated from `ts/options-spec.ts`, which is what
+/// drives the TypeScript CLI's commander defaults). A disagreement means the two tiers run DIFFERENT
+/// parameters for a flag nobody passed, which is the quietest possible divergence: both exit 0, both write
+/// plausible output, and no gate compares them.
+///
+/// ✔ **MEASURED 2026-11-28: the plan's row names ONE divergence (`--snapshot-interval` 1000 vs 0). There
+/// are FIVE real ones.** The other four are a precision mismatch on the same constant: four phylodynamic
+/// `r0-mean` / `re-mean` priors default to `std::f64::consts::LN_2` (0.6931471805599453) in clap and to
+/// the string `"0.693"` in the spec. TS reads the spec value at runtime (`tree-prior-registry.ts`:
+/// `r0PriorLogMean: num(opts.bdsirR0Mean)`), so a `--bdsir` run that does not set `--bdsir-r0-mean`
+/// scores a DIFFERENT prior on each tier.
+///
+/// ⚠ Five further rows are REPRESENTATION, not divergence (`Infinity` vs `inf` for the same ±∞), and are
+/// declared below rather than "fixed" by making one side lie about its spelling.
+#[cfg(test)]
+mod spec_default_tests {
+    use clap::CommandFactory;
+    use std::collections::BTreeMap;
+
+    /// `(flag, spec, clap, why)` — pairs that differ in SPELLING only, for a value that is equal.
+    /// ⛔ A row here is a claim that the two denote the SAME value; it is not a way to silence a real
+    /// divergence. Each is `Infinity` (the JSON/JS spelling) against `inf` (Rust's `f64` Display).
+    const REPRESENTATION_ONLY: &[(&str, &str, &str)] = &[
+        ("band-width", "Infinity", "inf"),
+        ("forward-memory-budget", "Infinity", "inf"),
+        ("max-branch-length", "Infinity", "inf"),
+        ("max-seq-length", "Infinity", "inf"),
+        ("slide-reach", "Infinity", "inf"),
+    ];
+
+    /// Every `mcmc` flag's clap default, keyed by long name.
+    fn clap_defaults() -> BTreeMap<String, String> {
+        let cmd = super::Cli::command();
+        let mcmc = cmd
+            .get_subcommands()
+            .find(|c| c.get_name() == "mcmc")
+            .expect("the binary must have an `mcmc` subcommand");
+        let mut out = BTreeMap::new();
+        for a in mcmc.get_arguments() {
+            let Some(long) = a.get_long() else { continue };
+            let defs = a.get_default_values();
+            if defs.len() == 1 {
+                out.insert(long.to_string(), defs[0].to_string_lossy().into_owned());
+            }
+        }
+        out
+    }
+
+    fn spec_defaults() -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for s in evolmoves::cli::options_spec::specs_for("mcmc") {
+            let Some(d) = s.default.as_ref() else { continue };
+            // `cliFlag` is e.g. "-i, --input <file>" or "--band-width <k>".
+            if let Some(i) = s.cli_flag.find("--") {
+                let rest = &s.cli_flag[i + 2..];
+                let name: String =
+                    rest.chars().take_while(|c| c.is_alphanumeric() || *c == '-').collect();
+                if !name.is_empty() {
+                    out.insert(name, d.clone());
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_mcmc_clap_default_equals_the_spec_default() {
+        let (clap, spec) = (clap_defaults(), spec_defaults());
+        // ⛔ NON-VACUITY FIRST: an empty intersection makes every comparison below pass. ✔ Measured 206.
+        let common: Vec<&String> = spec.keys().filter(|k| clap.contains_key(*k)).collect();
+        assert!(
+            common.len() >= 150,
+            "only {} flags have a default on BOTH sides — the extraction broke, and an empty \
+             intersection would make this gate pass while asserting nothing",
+            common.len()
+        );
+
+        let mut bad: Vec<String> = Vec::new();
+        for k in common {
+            let (s, c) = (&spec[k], &clap[k]);
+            if s == c {
+                continue;
+            }
+            if REPRESENTATION_ONLY.iter().any(|(f, sp, cl)| f == k && sp == s && cl == c) {
+                continue;
+            }
+            bad.push(format!("--{k}: spec={s:?} clap={c:?}"));
+        }
+        assert!(
+            bad.is_empty(),
+            "the clap defaults disagree with the options spec, so the two tiers run DIFFERENT \
+             parameters for a flag nobody passed:\n  {}\n\
+             Fix the clap side to match the spec (TypeScript is the executable spec until retirement), \
+             or — if the values are genuinely the same and only spelled differently — add a \
+             REPRESENTATION_ONLY row saying so.",
+            bad.join("\n  ")
+        );
+    }
+
+    #[test]
+    fn no_representation_row_is_stale() {
+        let (clap, spec) = (clap_defaults(), spec_defaults());
+        for (f, sp, cl) in REPRESENTATION_ONLY {
+            let s = spec.get(*f).unwrap_or_else(|| panic!("--{f} has no spec default any more"));
+            let c = clap.get(*f).unwrap_or_else(|| panic!("--{f} has no clap default any more"));
+            assert_eq!((s.as_str(), c.as_str()), (*sp, *cl),
+                "--{f}'s pair moved to (spec={s:?}, clap={c:?}); an excuse must not outlive its reason");
+        }
+    }
 }

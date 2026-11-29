@@ -128,7 +128,7 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 11 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
+★ **PHASE B IS UNDER WAY — 12 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -298,6 +298,52 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 12 — W8-1 + W8-1b: the spec had TEN keys and the struct read SIX (2026-11-29)
+Plan §3 W8-1 / W8-1b, track **B-4**.
+- **⛔ `OptionSpec` parsed SIX of the ten keys and silently DISCARDED four** — `manifestRole`, `group`,
+  `mandatory`, `help`.  The discard is what mattered: **`manifestRole`** (binding 348 / non-binding 26 /
+  tier-forcing 1) is the field deciding whether an option BINDS a run's identity — the checkpoint
+  fingerprint, the manifest — and `group`/`help` are the entire user-facing surface.  A six-key struct
+  could not be the source of truth W8-2 needs, because four tenths of the spec would not survive the trip.
+  Now all ten, with a pinned order.
+- **★ NEW PUBLIC SURFACE `evolmoves capabilities`.**  Before it there was NO way to ask the binary what it
+  accepts: the only options/manifest entry points were `__parse-options` and `__build-manifest`, both
+  `hide = true` harnesses that COERCE a supplied JSON rather than dump the spec.  ✔ Emits 375 `mcmc`
+  entries with all ten keys, plus the 42-entry plugin registry (`PluginDescriptor` gained `Serialize`).
+  ⚠ A `--command` matching nothing REFUSES naming the valid set — an empty array is indistinguishable
+  from *"this subcommand takes no options"*, which a generator would consume silently.
+- **⚠ A MEASURED CORRECTION TO THE GATE SHAPE: byte-identity is NOT available, and a byte gate could
+  never pass.**  The committed JSON is generated from TypeScript object literals, so key order follows
+  each literal — over 479 entries there are **7 distinct orders** (474 canonical; 3 put `default` before
+  `group`, 2 move `choices`).  A fixed Rust struct cannot reproduce a per-entry order.  ⇒ the gate asserts
+  SEMANTIC equality over all ten keys (what the row asks for), and the non-uniformity is itself pinned as
+  a checked fact — with the instruction to ADD a byte gate rather than delete that test if it ever becomes
+  uniform.  Proven to bite: dropping `group` on write fails naming the key per entry.
+- **★★ W6.A-7 DISCHARGED — and WITHOUT the derivation W8-1b proposes.**  A cargo gate reads clap's OWN
+  defaults through `CommandFactory` and compares them to `specs_for("mcmc")`, holding the two existing
+  places in agreement by a CHECK rather than collapsing them into one.  That is the row's stated goal —
+  *"structurally instead of adding a third place for the same fact"* — at a fraction of the cost.
+- **⛔⛔ AND THE ROW'S COUNT IS WRONG: FIVE live divergences, not one.**  Besides `--snapshot-interval`
+  (spec 1000, clap 0), FOUR phylodynamic priors defaulted to `std::f64::consts::LN_2` =
+  **0.6931471805599453** in clap against the spec's string **`"0.693"`**: `--bdsir-r0-mean`,
+  `--phydyn-r0-mean`, `--seir-phydyn-r0-mean`, `--epiinf-re-mean`.  ✔ TS reads the spec value at runtime
+  (`tree-prior-registry.ts`: `r0PriorLogMean: num(opts.bdsirR0Mean)`), so **any `--bdsir`/`--phydyn` run
+  that did not pass the flag scored a different prior on each tier** — both exit 0, both write plausible
+  output, and no gate compared them.  All five fixed to match the reference.  Five further rows are
+  REPRESENTATION only (`Infinity` vs `inf` for the same ±∞) and are DECLARED, not "fixed" by making one
+  side lie about its spelling.
+- **⚠ A hand-rolled `--help` scraper reported a SIXTH, `--partition-model`, which is a FALSE POSITIVE** —
+  it picked up the NEXT flag's `[default: 1]`.  Clap's own API has no such failure mode.  ★ That is the
+  argument for reading the API rather than the help TEXT, and it is why the shipped gate does.
+- **⚠ W8-1b's DERIVATION is blocked on three keys clap cannot express, which splits the row.**
+  ✔ Measured: `manifestRole`, `group` (11 UI headings; `args.rs` uses `help_heading` **zero** times) and
+  the camelCase `key` have NO clap representation.  Deriving the JSON from clap means inventing
+  attributes for them first — a larger task than the row's framing, and no longer needed for W6.A-7.
+  ⇒ **W8-2 can proceed from the EXISTING JSON**; the authorship move is now an independent decision.
+- **GATES:** cargo **401**/0 (+5) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · the 11
+  `native-cli-resume*` suites 43/43 (the `--snapshot-interval` default moved) · the full `native-cli`
+  tier · 5 affected jest suites 44/44 · all three clippy seam-gates 0 · typecheck 0.
 
 ### Rust-endgame Phase B, increment 11 — W2-8: the GPU tier was REPORTING GREEN WITHOUT RUNNING (2026-11-28)
 Plan §3 W2-8, track **B-7**.  ⛔⛔ **The row says the WGSL tier needs an ORACLE.  It understates the
