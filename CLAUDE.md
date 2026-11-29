@@ -151,7 +151,7 @@ plus the **B-6b RE-BASELINE WINDOW** (W11-1 / O5, the fixed shared Audit summati
 while the 1019-case `engine-logsub-parity` backstop still pins the fold order against an independent
 implementation.  ⚠ Two Phase-A-adjacent tails remain OPEN and are not blockers: **W10-5's TASK-LIST half**
 (closing #164, re-pointing #170/#174 — it needs the tracker, not the source), and **W12-0's review
-critic**, which a usage limit cut off (see increment 13's landmark for the four named, unverified
+critic**, which a usage limit cut off (see PHASE A increment 13's landmark — ⚠ Phase B now has an increment 13 too — for the four named, unverified
 candidates).  ⚠ W12-0's census says the D13 population is **220, not the plan's 299** — read its landmark
 before quoting either number, and ⛔ do NOT read the gap as 115 suites of saved work.  ⚠ `W4-8` is **OUT** of Phase A (its
 three invariants attach to probes that do not exist — they are W4-7; see its PLAN CORRECTION).
@@ -299,7 +299,7 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
 
-### Rust-endgame Phase B, increment 13 — W8-7: a sidecar could name an INTERNAL node (2026-11-29)
+### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
 plus a one-commit both-directions window.  Measuring that window found two things the row did not
 anticipate, and the second is a live faithfulness defect.
@@ -329,12 +329,34 @@ anticipate, and the second is a live faithfulness defect.
   guard unprovable.  ⛔ **MIRRORS the reference, so it is not a narrowing** — `validateLeafAnnotations`
   checks membership of `leafNodes`.  ⚠ If FBD sampled ancestors are ever un-refused (an SA is a
   legitimately DATED degree-2 observed-internal node) BOTH tiers need revisiting together.
-- **★★ THE OTHER FINDING — the two dump artifacts are NOT symmetric, so W8-7's flip order cannot treat
-  them alike.**  W8-1 made `options_spec_data.json` round-trip LOSSLESSLY; ✔ measured, `PluginDescriptor`
-  reads **18 of 40** keys and drops **22**.  Flipping that artifact's authorship would make the binary
-  the source of truth for a registry whose type cannot HOLD more than half of it, truncating the EvolBrew
+- **★★ THE OTHER FINDING — the second dump artifact could not be flipped at all, and FIXING it (W8-7b)
+  is the increment's larger half.**  W8-1 made `options_spec_data.json` round-trip LOSSLESSLY; ✔ measured,
+  `PluginDescriptor` read **18 of 40** keys.  Flipping its authorship would have made the binary the
+  source of truth for a registry whose type cannot HOLD more than half of it, truncating the EvolBrew
   surface (`parameters`, `operators`, `outputs`, `displayName`, `doc`, …) on the first regeneration.
-  ⇒ `w8_7_key_census` declares all 22 with a MEASURED reason and fails **both directions**.
+- **⛔⛔ AND MY OWN FIRST CENSUS UNDERSTATED IT BY AN ORDER OF MAGNITUDE.**  It compared the key UNION of
+  the two sides and reported *"22 dropped"*.  ✔ Measured PER ENTRY, the same build also **INVENTED 404
+  keys** and dropped **394** — every `Option::None` serialized as `null` and every false `bool` as
+  `false`, where the committed registry simply OMITS them.  **A union comparison cannot see either,
+  because the key exists somewhere in the corpus.**  ⇒ ★ **compare registries ENTRY BY ENTRY, both
+  directions** — the sibling gate in `options_spec.rs` had it right from the start, and this one was
+  green over all **798** discrepancies.
+- **SHIPPED (W8-7b): all 40 keys, `skip_serializing_if` throughout so ABSENT STAYS ABSENT**, and the
+  registry is now whole-document deep-equal through the type.  ⚠ Six structured payloads are
+  `serde_json::Value` deliberately: they have no native consumer, and `Value` is lossless BY
+  CONSTRUCTION, where hand-modelling six nested shapes would reintroduce the very defect being repaired
+  — a struct silently dropping a field nobody noticed.  ⇒ **W8-7 step (2) is UNBLOCKED**, which is the
+  prerequisite for W8-4 emitting `web/public/registry.json` natively.
+- **★★ A SECOND INSTRUMENT LESSON, and this one caught MY verification rather than the code: a Python
+  cross-check said deep-equal where the Rust gate said 42 differ.**  `priority` is stored as an INTEGER
+  and was typed `Option<f64>`, so it round-tripped `35` → `35.0` on every entry — but Python's
+  `10 == 10.0` is `True` while `serde_json::Value`'s is `false`.  ⇒ **when two checks disagree, believe
+  the one that distinguishes more.**  Now `Option<serde_json::Number>`, which preserves whichever form
+  the dump emits.  ✔ The lossiness PRE-DATES this increment and no previous check could see it.
+- **⚠ Carrying a key is NOT deriving behaviour from it**, and the census says so: four keys
+  (`requiresLeafAnnotations`, `requiresBinaryTree`, `ingestGapsAsMissing`, `impliesTimeTreeMessage`)
+  encode facts the native still reimplements by hand — each ✔ measured to agree cross-tier TODAY, each
+  now a drift site.  Deriving them is W8-8's business, named rather than quietly absorbed.
 - **✔ No dropped key is read from the descriptor anywhere under `rust/src/`** (measured by grepping each
   key's snake_case and JSON spellings; every non-zero hit was a generic English word matching an
   unrelated identifier).  Where the behaviour exists it is HAND-WRITTEN per flag — four rows, each
@@ -350,10 +372,12 @@ anticipate, and the second is a live faithfulness defect.
 - **★ My own placeholder guard caught me:** the census requires every reason to be >8 chars, and my first
   pass used the bare class label `"ui-text"` for ten rows.  The fix was to write real reasons naming each
   field's CONSUMER — not to loosen the threshold, which is the move the guard exists to prevent.
-- **GATES:** cargo **407**/0 (+6: 4 integration proven to bite — reverting the degree check fails exactly
+- **GATES:** cargo **408**/0 (+7: 4 integration proven to bite — reverting the degree check fails exactly
   the one test while the non-vacuity and unknown-name cases correctly stay green — plus the 2-test census,
   which fails both ways) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the 10
-  sidecar-touching `native-cli` suites **286/286** · tier-1 **371/371 suites, 3262/3262** · all three
+  sidecar-touching `native-cli` suites **286/286** · the 6 registry-consuming suites (manifest / launch /
+  import / validate-composition / flag-surface / owner-caps) **84/84** · tier-1 **371/371 suites,
+  3262/3262** · all three
   clippy seam-gates 0 · typecheck 0 · ★ **and the W10-5 refusal register fired on its own, as designed** —
   the 7 collapsed `die()` sites went STALE and the 2 new ones were UNDISPOSITIONED, so `STATED_COUNTS`
   moved 248→243 sites / 224→219 rows in a deliberate, visible edit.  ⛔ No engine source touched, so no

@@ -10,47 +10,50 @@
 
 use serde::Deserialize;
 
-/// The subset of `PluginDescriptor` fields the manifest path reads.  serde ignores every other field
-/// present in the JSON.
+/// **The full `PluginDescriptor` — all 40 registry keys, round-tripping LOSSLESSLY.**
 ///
-/// ⚠ **That subset is 18 of the registry's 40 keys — 22 are dropped**, which is a far larger hole than
-/// the "displayName / category / doc / …" sample this comment used to give.  The full set, each row
-/// classified by measurement, is [`w8_7_key_census::DROPPED`]; it is gated in BOTH directions, so the
-/// list cannot quietly grow and cannot outlive its reason.
+/// ⚠ This type used to hold 18 of 40 and was described as reading "the fields the manifest path
+/// consumes".  That was a reasonable scope while the dump flowed TS → Rust; it is the wrong scope for
+/// W8, where the binary becomes the source of `web/public/registry.json` (W8-4).  The web layer renders
+/// from `displayName` / `description` / `parameters` / `operators` / `outputs` / `doc` — all of which
+/// this type discarded, so emitting the registry natively would have truncated it.
 ///
-/// ⛔ **Read that census before flipping this artifact's authorship** (W8-7 step 3).  Unlike
-/// `options_spec_data.json` — which W8-1 made round-trip losslessly — making the native binary the
-/// source of truth here would truncate 22 keys on the first regeneration.
+/// ⛔ **MEASURED before the widening: 22 keys dropped, and — per entry — 394 dropped plus 404
+/// INVENTED** (`None` → `null`, `false` → `false`, where the registry simply omits them).  Hence
+/// `skip_serializing_if` on every optional field: **absent must stay absent**.
+///
+/// The round trip is gated per entry, in both directions, by [`w8_7_key_census`] — which also records
+/// why a key-UNION comparison was green over all 798 of those discrepancies.
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct PluginDescriptor {
     pub name: String,
     #[serde(rename = "flagKey")]
     pub flag_key: String,
-    #[serde(rename = "cliFlag", default)]
+    #[serde(rename = "cliFlag", default, skip_serializing_if = "Option::is_none")]
     pub cli_flag: Option<String>,
-    #[serde(rename = "exclusiveGroup", default)]
+    #[serde(rename = "exclusiveGroup", default, skip_serializing_if = "Option::is_none")]
     pub exclusive_group: Option<String>,
-    #[serde(rename = "exclusiveGroups", default)]
+    #[serde(rename = "exclusiveGroups", default, skip_serializing_if = "Option::is_none")]
     pub exclusive_groups: Option<Vec<String>>,
-    #[serde(rename = "impliesTimeTree", default)]
+    #[serde(rename = "impliesTimeTree", default, skip_serializing_if = "is_false")]
     pub implies_time_tree: bool,
-    #[serde(rename = "sampledFlagKey", default)]
+    #[serde(rename = "sampledFlagKey", default, skip_serializing_if = "Option::is_none")]
     pub sampled_flag_key: Option<String>,
-    #[serde(rename = "optionKeys", default)]
+    #[serde(rename = "optionKeys", default, skip_serializing_if = "Option::is_none")]
     pub option_keys: Option<Vec<String>>,
-    #[serde(rename = "conflictsWith", default)]
+    #[serde(rename = "conflictsWith", default, skip_serializing_if = "Option::is_none")]
     pub conflicts_with: Option<Vec<String>>,
-    #[serde(rename = "requiresGroup", default)]
+    #[serde(rename = "requiresGroup", default, skip_serializing_if = "Option::is_none")]
     pub requires_group: Option<String>,
-    #[serde(rename = "requiredOptionKeys", default)]
+    #[serde(rename = "requiredOptionKeys", default, skip_serializing_if = "Option::is_none")]
     pub required_option_keys: Option<Vec<String>>,
-    #[serde(rename = "requiresInput", default)]
+    #[serde(rename = "requiresInput", default, skip_serializing_if = "Option::is_none")]
     pub requires_input: Option<Vec<String>>,
-    #[serde(rename = "alphabetKinds", default)]
+    #[serde(rename = "alphabetKinds", default, skip_serializing_if = "Option::is_none")]
     pub alphabet_kinds: Option<Vec<String>>,
-    #[serde(rename = "ownsSubstitution", default)]
+    #[serde(rename = "ownsSubstitution", default, skip_serializing_if = "is_false")]
     pub owns_substitution: bool,
-    #[serde(rename = "ownsIndel", default)]
+    #[serde(rename = "ownsIndel", default, skip_serializing_if = "is_false")]
     pub owns_indel: bool,
     /// The MCMC moves this plugin forces to weight 0 (`PluginDescriptor.disablesMoves`).
     ///
@@ -64,16 +67,108 @@ pub struct PluginDescriptor {
     /// `['sliceBranch']` onto every `override-single-class` owner), so it is now a reliable
     /// single-source signal rather than a hand list — which is what makes cross-checking it worthwhile.
     /// `engine::move_classes::owner_caps_slice_branch_matches_registry` consumes it.
-    #[serde(rename = "disablesMoves", default)]
+    #[serde(rename = "disablesMoves", default, skip_serializing_if = "Option::is_none")]
     pub disables_moves: Option<Vec<String>>,
     /// How this owner composes with `params.sub` (`'folded-composable'` | `'folded-exclusive'` |
     /// `'override-single-class'`) — the one declared bit Cluster H derives `conflictsWith` and
     /// `disablesMoves` from.  Carried so the Rust guard can tell a FOLDED owner (whose sliceBranch TS
     /// deliberately keeps live) from an OVERRIDE owner (where TS disables it).
-    #[serde(rename = "factorComposition", default)]
+    #[serde(rename = "factorComposition", default, skip_serializing_if = "Option::is_none")]
     pub factor_composition: Option<String>,
-    #[serde(default)]
-    pub priority: Option<f64>,
+    /// Display priority (higher sorts nearer the top of its EvolBrew panel list). ZERO native
+    /// consumers — carried only so the registry round-trips.
+    ///
+    /// ⛔ **`serde_json::Number`, not `f64`, and that is a correctness choice.** The committed registry
+    /// stores these as INTEGERS (`35`, `34`, …); an `f64` round-trips them to `35.0`, so all 42 entries
+    /// came back differing. ✔ That lossiness PRE-DATES W8-7b and was invisible to the key-union census,
+    /// which saw `priority` present on both sides.
+    ///
+    /// ⚠ And it was invisible to a Python cross-check too — Python's `10 == 10.0` is `True` while
+    /// `serde_json::Value`'s is `false`, so the scripted verification reported deep-equal while this
+    /// gate reported 42 discrepancies. **The typed gate is the stronger instrument; when the two
+    /// disagree, believe the one that distinguishes more.**
+    ///
+    /// `Number` preserves whichever form the dump emits, so this cannot regress if TS ever writes a
+    /// fractional priority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<serde_json::Number>,
+
+    // ───────────────────────────────────────────────────────────────────────────────────────────────
+    // W8-7b: the 22 keys the manifest path does not read, carried so the registry round-trips.
+    //
+    // ⛔ They are NOT decoration. The web layer renders from `displayName` / `description` /
+    //    `parameters` / `operators` / `outputs` / `doc`, so a binary that cannot hold them cannot be
+    //    the source of `web/public/registry.json` (W8-4) — which is the whole direction of W8.
+    //
+    // ⚠ The six structured payloads are `serde_json::Value` ON PURPOSE. They have no native consumer,
+    //   and `Value` is lossless BY CONSTRUCTION: hand-modelling six nested shapes would reintroduce the
+    //   exact defect this widening repairs — a struct silently dropping a field nobody noticed. (The
+    //   crate enables serde_json's `preserve_order`, so key order survives the round trip too.) If a
+    //   native consumer ever appears, THAT is the moment to give it a type.
+    // ───────────────────────────────────────────────────────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
+    #[serde(rename = "specType", default, skip_serializing_if = "Option::is_none")]
+    pub spec_type: Option<String>,
+    #[serde(rename = "variantOf", default, skip_serializing_if = "Option::is_none")]
+    pub variant_of: Option<String>,
+    #[serde(rename = "sampledParamsLabel", default, skip_serializing_if = "Option::is_none")]
+    pub sampled_params_label: Option<String>,
+    /// ⚠ BEHAVIOURAL: the native carries its own wording for the same implication, so the two can
+    /// drift. Carried here so the registry is complete; the drift is tracked in the key census.
+    #[serde(rename = "impliesTimeTreeMessage", default, skip_serializing_if = "Option::is_none")]
+    pub implies_time_tree_message: Option<String>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compositional: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<bool>,
+    #[serde(rename = "intrinsicSampling", default, skip_serializing_if = "Option::is_none")]
+    pub intrinsic_sampling: Option<bool>,
+    /// ⚠ BEHAVIOURAL: exactly ONE declarer (`electric-monk`); the native hardcodes the ingest mode.
+    #[serde(rename = "ingestGapsAsMissing", default, skip_serializing_if = "Option::is_none")]
+    pub ingest_gaps_as_missing: Option<bool>,
+    /// ⚠ BEHAVIOURAL: ✔ measured satisfied natively (`--masco` byte-identical cross-tier).
+    #[serde(rename = "requiresBinaryTree", default, skip_serializing_if = "Option::is_none")]
+    pub requires_binary_tree: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<Vec<String>>,
+    #[serde(rename = "proposalMoveKeys", default, skip_serializing_if = "Option::is_none")]
+    pub proposal_move_keys: Option<Vec<String>>,
+    /// ⚠ BEHAVIOURAL: ✔ measured mirrored by three hand-written per-flag refusals.
+    #[serde(rename = "requiresLeafAnnotations", default, skip_serializing_if = "Option::is_none")]
+    pub requires_leaf_annotations: Option<Vec<String>>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operators: Option<serde_json::Value>,
+    #[serde(rename = "groupNotes", default, skip_serializing_if = "Option::is_none")]
+    pub group_notes: Option<serde_json::Value>,
+    #[serde(rename = "outputDocs", default, skip_serializing_if = "Option::is_none")]
+    pub output_docs: Option<serde_json::Value>,
+    #[serde(rename = "optionMasters", default, skip_serializing_if = "Option::is_none")]
+    pub option_masters: Option<serde_json::Value>,
+    #[serde(rename = "inputLeafAnnotations", default, skip_serializing_if = "Option::is_none")]
+    pub input_leaf_annotations: Option<serde_json::Value>,
+}
+
+/// `skip_serializing_if` for a plain `bool` field: the committed registry OMITS a false flag rather
+/// than writing `false`, so emitting it would INVENT a key.
+///
+/// ⛔ Measured 2026-11-29, before this existed: the dump invented **404** keys across the 42
+/// descriptors — `"ownsSubstitution": false`, `"exclusiveGroups": null`, … — none of which the
+/// committed JSON contains. A key census comparing key UNIONS could not see any of it.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 const PLUGIN_DESCRIPTORS_JSON: &str = include_str!("plugin_descriptors.json");
@@ -151,148 +246,143 @@ mod tests {
     }
 }
 
-/// ★★ **W8-7 — the key census for the SECOND dump artifact, and why its flip is not symmetric with the
-/// first's.**
+/// ★★ **W8-7b — the registry round-trips through the Rust type LOSSLESSLY, per entry.**
 ///
-/// W8-1 widened [`OptionSpec`] to all ten option keys after measuring that it read six and discarded
-/// four. ✔ The same measurement on THIS artifact, 2026-11-29: `PluginDescriptor` reads **18 of 40**
-/// keys and drops **22** — a far larger hole, and one that W8-7 step (3) would otherwise flip across
-/// blind.
+/// # What this replaces, and why the first version was too weak
 ///
-/// ⛔ **The two artifacts are therefore NOT in the same state, and the plan's flip order must not treat
-/// them as interchangeable.** `options_spec_data.json` round-trips LOSSLESSLY through the Rust type
-/// (gated in `options_spec.rs`), so authorship can move with nothing lost.
-/// `plugin_descriptors.json` does not: flipping it would make the native binary the source of truth for
-/// a registry whose type cannot HOLD 22 of its keys, silently truncating the EvolBrew surface
-/// (`parameters`, `operators`, `outputs`, `displayName`, `doc`, …) on the first regeneration.
+/// ⛔ An earlier census (same day) compared the key UNION of the committed JSON against the union of
+/// the dump. It reported *"18 of 40 keys kept, 22 dropped"* — **and that understated the damage by an
+/// order of magnitude.** ✔ Measured PER ENTRY, the same build also **INVENTED 404 keys** and dropped
+/// **394**: every `Option::None` was serialized as `null` and every false `bool` as `false`, where the
+/// committed registry simply OMITS them. A union comparison cannot see either, because the key exists
+/// somewhere in the corpus.
 ///
-/// ✔ **No dropped key is read from the descriptor anywhere under `rust/src/`** — measured by grepping
-/// each key's snake_case and JSON spellings. Where the corresponding BEHAVIOUR exists natively it is
-/// hand-written per flag, not derived:
+/// ★ The reusable point: **compare registries ENTRY BY ENTRY, both directions.** The sibling gate in
+/// `options_spec.rs` got this right from the start (`every_committed_key_survives_the_round_trip`
+/// walks the entries); this one was written against key sets and was green over 798 discrepancies.
 ///
-/// * `requiresLeafAnnotations` — ✔ `--masco` / `--bdmm` / `--seir-phydyn` each refuse a missing deme
-///   sidecar on BOTH tiers, via three hand-written copies of the same refusal.
-/// * `requiresBinaryTree` — ✔ `--masco` with a clean leaves-only deme map is byte-identical cross-tier,
-///   so the native's own warm-start already satisfies it.
-/// * `ingestGapsAsMissing` — exactly ONE declarer (`electric-monk`), hardcoded natively.
-/// * `impliesTimeTreeMessage` — the native carries its own wording; only `impliesTimeTree` (the bool) is
-///   parsed.
+/// # The repair
 ///
-/// ⇒ dropping them is not a live capability loss. It IS [[hand-maintained-list-drift-class]]: four
-/// behavioural facts now live in two places with nothing holding them in step, which is exactly the
-/// shape that produced W6.A-7's five default divergences in the sibling artifact.
+/// `PluginDescriptor` now carries all 40 keys, every optional field with
+/// `skip_serializing_if`, so **absent stays absent**. ✔ The dump is now whole-document
+/// `deep-equal` to the committed JSON.
 ///
-/// ⛔ This census is NOT a licence to keep dropping keys. It fails in BOTH directions — a newly dropped
-/// key fails as undeclared, and a key the struct starts keeping fails as STALE — so the set can only
-/// change by a visible edit here.
+/// ⚠ Six structured payloads are `serde_json::Value` deliberately — see the field block above. They
+/// have no native consumer, and `Value` cannot drift from the JSON shape the way a hand-modelled
+/// struct can. That is a lossless-carriage decision, not a modelling shortcut.
+///
+/// # ⇒ W8-7 step (2) is UNBLOCKED
+///
+/// The binary can now be the source of truth for this registry without truncating it, which is the
+/// prerequisite for emitting `web/public/registry.json` natively (W8-4): the web layer renders from
+/// `displayName` / `description` / `parameters` / `operators` / `outputs` / `doc`, all of which the
+/// type previously discarded.
+///
+/// ⚠ **Carrying a key is not the same as DERIVING behaviour from it.** Four keys encode facts the
+/// native still reimplements by hand — `requiresLeafAnnotations`, `requiresBinaryTree`,
+/// `ingestGapsAsMissing`, `impliesTimeTreeMessage` — each ✔ measured to agree cross-tier TODAY, and
+/// each now a place the two tiers can drift ([[hand-maintained-list-drift-class]], the shape that
+/// produced W6.A-7's five default divergences in the sibling artifact). Deriving them is W8-8's
+/// business, not this widening's; recorded here so the next reader does not mistake carriage for
+/// consumption.
 #[cfg(test)]
 mod w8_7_key_census {
     use super::*;
     use serde_json::Value;
 
-    /// Keys present in the committed registry that the Rust type does not hold.
-    /// ⚠ Classified by MEASUREMENT (the grep above), not by reading the names.
-    const DROPPED: &[(&str, &str)] = &[
-        ("category", "ui-text: the EvolBrew section a plugin appears under"),
-        ("compositional", "ui-text: marks a plugin that composes rather than owning a factor"),
-        ("description", "ui-text: the one-line blurb in the EvolBrew plugin list"),
-        ("displayName", "ui-text: the human-readable name shown instead of the registry key"),
-        ("doc", "ui-text: the long-form help body for the EvolBrew detail pane"),
-        ("experimental", "ui-text: drives the EvolBrew experimental badge"),
-        ("groupNotes", "ui-text: the caveat shown beside an exclusive group"),
-        ("impliesTimeTreeMessage", "behavioural: native carries its own wording for the same implication"),
-        ("ingestGapsAsMissing", "behavioural: ONE declarer (electric-monk), hardcoded natively"),
-        ("inputLeafAnnotations", "ingest metadata: names the sidecars a plugin reads; no native consumer"),
-        ("intrinsicSampling", "ui-text: marks a plugin that samples without an explicit move weight"),
-        ("operators", "ui surface: the EvolBrew Moves panel"),
-        ("optionMasters", "ui surface: EvolBrew enable/disable wiring"),
-        ("outputDocs", "ui-text: per-output descriptions for the results view"),
-        ("outputs", "ui/report surface: trace rendering is TS-side (plugin-reports.ts)"),
-        ("parameters", "ui surface: the EvolBrew parameter panel"),
-        ("proposalMoveKeys", "ui surface: which move weights the EvolBrew Moves panel shows"),
-        ("requiresBinaryTree", "behavioural: MEASURED satisfied natively (masco byte-identical cross-tier)"),
-        ("requiresLeafAnnotations", "behavioural: MEASURED mirrored by three hand-written refusals"),
-        ("sampledParamsLabel", "ui-text: the label for a plugin's sampled-parameter block"),
-        ("specType", "registry metadata: which spec family a descriptor belongs to"),
-        ("variantOf", "registry metadata: links a sampled variant back to its fixed sibling"),
+    /// Keys whose VALUE the native still reimplements by hand rather than deriving from the registry.
+    /// ⚠ Not a drop list any more — all 40 keys are carried. This is a DRIFT list.
+    const HAND_IMPLEMENTED: &[(&str, &str)] = &[
+        ("impliesTimeTreeMessage", "native carries its own wording for the same implication"),
+        ("ingestGapsAsMissing", "ONE declarer (electric-monk); the native hardcodes the ingest mode"),
+        ("requiresBinaryTree", "MEASURED satisfied natively (--masco byte-identical cross-tier)"),
+        ("requiresLeafAnnotations", "MEASURED mirrored by three hand-written per-flag refusals"),
     ];
 
     fn raw() -> Vec<serde_json::Map<String, Value>> {
         serde_json::from_str(PLUGIN_DESCRIPTORS_JSON).expect("plugin_descriptors.json parses")
     }
 
+    /// ★ The load-bearing gate: PER ENTRY, in BOTH directions, over keys AND values.
     #[test]
-    fn the_dropped_key_set_is_declared_and_neither_grows_nor_goes_stale() {
+    fn the_registry_round_trips_through_the_rust_type_without_loss_or_invention() {
         let before = raw();
         let after: Vec<serde_json::Map<String, Value>> =
             serde_json::from_str(&serde_json::to_string(&all_plugins()).expect("serialize"))
                 .expect("re-parse");
         assert_eq!(before.len(), after.len(), "descriptor count changed on parse");
 
-        let keys = |v: &[serde_json::Map<String, Value>]| {
-            let mut s: Vec<String> = v.iter().flat_map(|m| m.keys().cloned()).collect();
-            s.sort();
-            s.dedup();
-            s
-        };
-        let committed = keys(&before);
-        let kept = keys(&after);
-
-        let actually_dropped: Vec<&str> =
-            committed.iter().map(|s| s.as_str()).filter(|k| !kept.contains(&k.to_string())).collect();
-        let declared: Vec<&str> = DROPPED.iter().map(|(k, _)| *k).collect();
-
-        let undeclared: Vec<&&str> = actually_dropped.iter().filter(|k| !declared.contains(k)).collect();
+        let mut problems: Vec<String> = Vec::new();
+        for (b, a) in before.iter().zip(after.iter()) {
+            let who = b.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+            for (k, v) in b {
+                match a.get(k) {
+                    None => problems.push(format!("{who}: key `{k}` DROPPED")),
+                    Some(av) if av != v => problems.push(format!("{who}: `{k}` value changed")),
+                    _ => {}
+                }
+            }
+            for k in a.keys() {
+                if !b.contains_key(k) {
+                    // ⛔ The direction the union-based census was blind to: `None` -> `null`,
+                    //    `false` -> `false`, for keys the committed registry omits entirely.
+                    problems.push(format!("{who}: key `{k}` INVENTED"));
+                }
+            }
+        }
         assert!(
-            undeclared.is_empty(),
-            "{} registry key(s) are dropped by PluginDescriptor with NO declaration: {undeclared:?}. \
-             Add a row to DROPPED with a MEASURED reason, or widen the struct. An undeclared drop is \
-             how a behavioural fact silently stops crossing the boundary.",
-            undeclared.len()
+            problems.is_empty(),
+            "the registry does NOT round-trip ({} discrepancies). Until it does, the native binary \
+             cannot be the source of truth for web/public/registry.json without truncating it:\n  {}",
+            problems.len(),
+            problems.iter().take(20).cloned().collect::<Vec<_>>().join("\n  ")
         );
-
-        let stale: Vec<&&str> = declared.iter().filter(|k| !actually_dropped.contains(k)).collect();
-        assert!(
-            stale.is_empty(),
-            "DROPPED is STALE — the struct now keeps {stale:?}. Delete those rows: an excuse list must \
-             not outlive its reason, or the next reader believes a key is missing when it is not."
-        );
-
-        // ⛔ NON-VACUITY, both halves. A registry that lost its keys, or a type that held none, would
-        //    satisfy the two set comparisons above with two agreeing (and useless) lists.
-        assert_eq!(
-            committed.len(),
-            40,
-            "the committed registry no longer has 40 distinct keys — re-measure before touching DROPPED"
-        );
-        assert_eq!(kept.len(), 18, "PluginDescriptor no longer round-trips 18 keys");
-        assert_eq!(actually_dropped.len(), 22, "the drop count moved; DROPPED must be re-measured");
     }
 
-    /// ★ The four BEHAVIOURAL drops are the ones that matter, and they must stay visible as such. A
-    /// reader skimming `DROPPED` should not have to re-derive which rows are UI text and which encode a
-    /// fact the native reimplements by hand.
+    /// ⛔ NON-VACUITY. The round trip above passes trivially over an empty registry, or one whose
+    /// entries carry no keys. Both numbers are MEASURED and must move only by a visible edit.
     #[test]
-    fn the_behavioural_drops_are_labelled_as_such() {
-        let behavioural: Vec<&str> = DROPPED
-            .iter()
-            .filter(|(_, why)| why.starts_with("behavioural"))
-            .map(|(k, _)| *k)
-            .collect();
+    fn the_registry_is_not_empty_and_carries_every_key_it_used_to() {
+        let before = raw();
+        assert_eq!(before.len(), 42, "descriptor count changed — regenerate the dump + drift-guard");
+        let mut keys: Vec<&String> = before.iter().flat_map(|m| m.keys()).collect();
+        keys.sort();
+        keys.dedup();
         assert_eq!(
-            behavioural,
-            vec![
-                "impliesTimeTreeMessage",
-                "ingestGapsAsMissing",
-                "requiresBinaryTree",
-                "requiresLeafAnnotations"
-            ],
-            "the behavioural drop set changed — each is a fact the native reimplements by hand, so a \
-             new member is a new place for the two tiers to drift apart (W6.A-7's shape)"
+            keys.len(),
+            40,
+            "the committed registry no longer has 40 distinct keys; the round-trip gate would still \
+             pass over a smaller registry, so this floor is what stops it going vacuous"
         );
-        // Every reason must actually say something; a blank `why` makes the census worse than absent.
-        for (k, why) in DROPPED {
-            assert!(why.len() > 8, "DROPPED row {k:?} has a placeholder reason {why:?}");
+        // And the type must actually HOLD them — a struct that dropped them all would still satisfy
+        // the round trip if the JSON had been truncated to match.
+        let kept: Vec<String> = serde_json::from_str::<Vec<serde_json::Map<String, Value>>>(
+            &serde_json::to_string(&all_plugins()).expect("serialize"),
+        )
+        .expect("re-parse")
+        .iter()
+        .flat_map(|m| m.keys().cloned())
+        .collect();
+        let mut kept: Vec<String> = kept;
+        kept.sort();
+        kept.dedup();
+        assert_eq!(kept.len(), 40, "PluginDescriptor no longer emits all 40 registry keys");
+    }
+
+    /// ★ The four keys the native reimplements by hand stay NAMED. Carrying a key is not deriving
+    /// behaviour from it, and the difference is exactly where the two tiers drift apart.
+    #[test]
+    fn the_hand_implemented_keys_are_named_and_still_present_in_the_registry() {
+        let before = raw();
+        for (k, why) in HAND_IMPLEMENTED {
+            assert!(why.len() > 8, "HAND_IMPLEMENTED row {k:?} has a placeholder reason {why:?}");
+            assert!(
+                before.iter().any(|m| m.contains_key(*k)),
+                "HAND_IMPLEMENTED names {k:?}, which no descriptor declares — the list is STALE, and \
+                 an excuse list must not outlive its reason"
+            );
         }
+        assert_eq!(HAND_IMPLEMENTED.len(), 4, "the hand-implemented set changed — each member is a \
+             place the two tiers can drift, so a new one needs a measurement, not just a row");
     }
 }
