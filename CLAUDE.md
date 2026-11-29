@@ -128,7 +128,7 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 12 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
+★ **PHASE B IS UNDER WAY — 13 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -298,6 +298,67 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 13 — W8-7: a sidecar could name an INTERNAL node (2026-11-29)
+Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
+plus a one-commit both-directions window.  Measuring that window found two things the row did not
+anticipate, and the second is a live faithfulness defect.
+- **⛔⛔ SEVEN call sites printed `"taxon {name} is not a leaf of the input tree"` while testing
+  `node_names.iter().position(|n| n == name)` — which is `is not a NODE`.**  Pattern 8 in its purest
+  form: the message asserted a property the predicate never tested.  An internal node's name therefore
+  RESOLVED, the row was accepted, and it was dropped downstream with no diagnostic.
+- **✔ MEASURED cross-tier** on a tree whose internal nodes are named `x`/`y`/`z`.  `--dates` naming `x`:
+  **native exit 0**, output **BYTE-IDENTICAL** to the run without that row (so the date was dropped, not
+  used); the reference REFUSES — *"Annotation 'sampling.date' references x which is not a leaf in the
+  tree."*  Same shape for `--masco-deme-data`.  ⇒ **a mistyped tip name that happens to collide with an
+  internal label silently loses that tip's date — and tip dates are what calibrate the clock.**
+- **★ AN UNKNOWN NAME ALREADY REFUSED ON BOTH TIERS, WHICH IS WHY THIS SURVIVED.**  The ordinary typo is
+  caught; only the one colliding with a real internal label is not.  A gate written against `NOSUCHTAXON`
+  — the natural test to write — is green against this defect.
+- **★ And TWO of the seven refused only INCIDENTALLY, so an exit-code check was green while the
+  diagnosis was wrong.**  `--constraint a,x` blamed MONOPHYLY and told the user to *"supply a conforming
+  starting tree"* — **impossible work**, since no tree makes an internal node a leaf.
+  `--date-uncertainty x:…` refused with *"has no --dates entry"*; had the user ALSO listed `x` in
+  `--dates` (which the native accepted!), it would have gone straight through.  ⇒ this repo's standing
+  rule, demonstrated again: **pin a refusal on the MESSAGE — an exit code cannot say which guard fired.**
+- **SHIPPED as ONE derivation:** `util.rs leaf_node_by_name(parsed, name, ctx)`, replacing all seven
+  hand-written copies.  Leaf ⟺ **degree 1** ([[leaf-is-degree1-root-arbitrary]], root-independent),
+  computed from `history.edges`.  The two failure modes stay SEPARABLE — *"is not in the input tree"* vs
+  *"is an INTERNAL node … (degree N)"* — because the reference raises them from different functions
+  (`loadLeafAnnotationsTSV` vs `validateLeafAnnotations`) and collapsing them would make the repaired
+  guard unprovable.  ⛔ **MIRRORS the reference, so it is not a narrowing** — `validateLeafAnnotations`
+  checks membership of `leafNodes`.  ⚠ If FBD sampled ancestors are ever un-refused (an SA is a
+  legitimately DATED degree-2 observed-internal node) BOTH tiers need revisiting together.
+- **★★ THE OTHER FINDING — the two dump artifacts are NOT symmetric, so W8-7's flip order cannot treat
+  them alike.**  W8-1 made `options_spec_data.json` round-trip LOSSLESSLY; ✔ measured, `PluginDescriptor`
+  reads **18 of 40** keys and drops **22**.  Flipping that artifact's authorship would make the binary
+  the source of truth for a registry whose type cannot HOLD more than half of it, truncating the EvolBrew
+  surface (`parameters`, `operators`, `outputs`, `displayName`, `doc`, …) on the first regeneration.
+  ⇒ `w8_7_key_census` declares all 22 with a MEASURED reason and fails **both directions**.
+- **✔ No dropped key is read from the descriptor anywhere under `rust/src/`** (measured by grepping each
+  key's snake_case and JSON spellings; every non-zero hit was a generic English word matching an
+  unrelated identifier).  Where the behaviour exists it is HAND-WRITTEN per flag — four rows, each
+  verified: `requiresLeafAnnotations` (all three deme flags refuse on both tiers),
+  `requiresBinaryTree` (`--masco` with a clean map is byte-identical cross-tier), `ingestGapsAsMissing`
+  (one declarer, hardcoded), `impliesTimeTreeMessage` (native carries its own wording).  ⇒ **not a
+  capability loss**, but [[hand-maintained-list-drift-class]] — the exact shape that produced W6.A-7's
+  five default divergences in the sibling artifact one increment earlier.
+- **⚠ PLAN CORRECTION: the row's both-directions JEST window is the wrong instrument.**
+  `committed == serializableSpecs()` dies with TypeScript, so the durable half belongs in cargo — where
+  it now is.  The ORDER is recorded in the row: options-spec first (ready, lossless), plugin-descriptors
+  **only after the struct is widened**, `web/public/registry.json` last.
+- **★ My own placeholder guard caught me:** the census requires every reason to be >8 chars, and my first
+  pass used the bare class label `"ui-text"` for ten rows.  The fix was to write real reasons naming each
+  field's CONSUMER — not to loosen the threshold, which is the move the guard exists to prevent.
+- **GATES:** cargo **407**/0 (+6: 4 integration proven to bite — reverting the degree check fails exactly
+  the one test while the non-vacuity and unknown-name cases correctly stay green — plus the 2-test census,
+  which fails both ways) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the 10
+  sidecar-touching `native-cli` suites **286/286** · tier-1 **371/371 suites, 3262/3262** · all three
+  clippy seam-gates 0 · typecheck 0 · ★ **and the W10-5 refusal register fired on its own, as designed** —
+  the 7 collapsed `die()` sites went STALE and the 2 new ones were UNDISPOSITIONED, so `STATED_COUNTS`
+  moved 248→243 sites / 224→219 rows in a deliberate, visible edit.  ⛔ No engine source touched, so no
+  wasm rebuild and no backstop.
+
 
 ### Rust-endgame Phase B, increment 12 — W8-1 + W8-1b: the spec had TEN keys and the struct read SIX (2026-11-29)
 Plan §3 W8-1 / W8-1b, track **B-4**.

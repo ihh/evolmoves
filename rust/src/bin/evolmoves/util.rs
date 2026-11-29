@@ -135,3 +135,47 @@ pub(crate) fn extract_nh_newick(record: &str) -> Option<String> {
     }
     None
 }
+
+/// ★★ **Resolve a taxon NAME to its LEAF node, refusing an internal node BY NAME.**
+///
+/// ⛔ **MEASURED 2026-11-29: six call sites said `"taxon {name} is not a leaf of the input tree"` while
+/// testing `node_names.iter().position(|n| n == name)` — which is `is not a NODE`.** An internal node's
+/// name therefore RESOLVED, and the row was accepted and then silently dropped downstream. Pattern 8:
+/// the message asserted a fact (leaf-ness) the predicate never tested.
+///
+/// ✔ Measured cross-tier on `test.stk` (internal nodes `x`, `y`, `z`):
+/// * `--dates` naming `x` ⇒ **native exit 0**, output BYTE-IDENTICAL to the run without that row (so the
+///   date was dropped, not used); the reference REFUSES, `Annotation 'sampling.date' references x which
+///   is not a leaf in the tree.` ⇒ a mistyped tip name that happens to collide with an internal label
+///   silently loses that tip's date — and tip dates are what calibrate the clock.
+/// * `--masco-deme-data` naming `x` ⇒ same shape, exit 0 vs the reference's refusal.
+/// * An UNKNOWN name already refused on both tiers, which is why this went unnoticed: the common typo
+///   is caught, and only the one that collides with a real internal label is not.
+///
+/// ⚠ **Leaf ⟺ degree 1**, this repo's standing rule — root-independent, so it does not matter which node
+/// the tree is rooted at. Computed from `history.edges` directly rather than by building a `Tree`,
+/// because that is the structure the parser has already produced here.
+///
+/// ⚠ **`ctx` must name the FLAG**, not the function: an exit code cannot say which guard fired, so the
+/// refusal has to identify the sidecar the user must edit.
+///
+/// ⛔ **This restriction MIRRORS the reference and is not a narrowing** — `validateLeafAnnotations`
+/// (`ts/leaf-annotations.ts`) checks membership of `leafNodes`. If FBD sampled ancestors are ever
+/// un-refused (a sampled ancestor is a legitimately DATED degree-2 observed-internal node, which this
+/// predicate would reject), BOTH tiers need revisiting together — the restriction is not ours to relax
+/// unilaterally.
+pub(crate) fn leaf_node_by_name(parsed: &ParsedTreeMsa, name: &str, ctx: &str) -> usize {
+    let Some(node) = parsed.node_names.iter().position(|n| n == name) else {
+        die(format!("{ctx}: taxon {name:?} is not in the input tree"))
+    };
+    let n = node as evolmoves::tree::Node;
+    let degree = parsed.history.edges.iter().filter(|e| e[0] == n || e[1] == n).count();
+    if degree != 1 {
+        die(format!(
+            "{ctx}: taxon {name:?} is an INTERNAL node of the input tree (degree {degree}), not a leaf. \
+             Per-leaf sidecars may only name leaves; the reference refuses this too. \
+             ⚠ Supplying a different starting tree cannot help — rename the row to a leaf, or remove it."
+        ))
+    }
+    node
+}

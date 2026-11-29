@@ -1421,8 +1421,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 die(format!("--trait-data {tsv_path} line {}: expected exactly 2 tab-separated columns (name<TAB>state)", lineno + 1));
             }
             let (name, label) = (cols[0].trim(), cols[1].trim());
-            let node = parsed.node_names.iter().position(|n| n == name)
-                .unwrap_or_else(|| die(format!("--trait-data {tsv_path}: taxon {name:?} is not a leaf of the input tree")));
+            let node = leaf_node_by_name(&parsed, name, &format!("--trait-data {tsv_path}"));
             let idx = states.iter().position(|s| *s == label)
                 .unwrap_or_else(|| die(format!("--trait-data {tsv_path}: state {label:?} (taxon {name:?}) is not in --trait-ctmc {states_arg:?}")));
             leaf_trait.push((node as u32, idx));
@@ -1495,8 +1494,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     die(format!("--bdmm-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>type)", lineno + 1));
                 }
                 let (name, label) = (cols[0].trim(), cols[1].trim());
-                let node = parsed.node_names.iter().position(|n| n == name)
-                    .unwrap_or_else(|| die(format!("--bdmm-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                let node = leaf_node_by_name(&parsed, name, &format!("--bdmm-deme-data {path}"));
                 pairs.push((node, label.to_string()));
             }
             let types: Vec<String> = match bdmm_types.as_ref() {
@@ -1531,8 +1529,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     die(format!("--masco-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>deme)", lineno + 1));
                 }
                 let (name, label) = (cols[0].trim(), cols[1].trim());
-                let node = parsed.node_names.iter().position(|n| n == name)
-                    .unwrap_or_else(|| die(format!("--masco-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                let node = leaf_node_by_name(&parsed, name, &format!("--masco-deme-data {path}"));
                 pairs.push((node, label.to_string()));
             }
             let demes: Vec<String> = match masco_demes.as_ref() {
@@ -1582,8 +1579,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     die(format!("--seir-phydyn-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>deme)", lineno + 1));
                 }
                 let (name, label) = (cols[0].trim(), cols[1].trim());
-                let node = parsed.node_names.iter().position(|n| n == name)
-                    .unwrap_or_else(|| die(format!("--seir-phydyn-deme-data {path}: taxon {name:?} is not a leaf of the input tree")));
+                let node = leaf_node_by_name(&parsed, name, &format!("--seir-phydyn-deme-data {path}"));
                 pairs.push((node, label.to_string()));
             }
             let demes: Vec<String> = match seir_phydyn_demes.as_ref() {
@@ -1729,8 +1725,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                         die(format!("--dates {path} line {}: expected exactly 2 tab-separated columns (name<TAB>date)", lineno + 1));
                     }
                     let name = cols[0];
-                    let node = parsed.node_names.iter().position(|n| n == name)
-                        .unwrap_or_else(|| die(format!("--dates {path}: taxon {name:?} is not a leaf of the input tree")));
+                    let node = leaf_node_by_name(&parsed, name, &format!("--dates {path}"));
                     let date = evolmoves::io::decimal_year::parse_sampling_date(cols[1])
                         .unwrap_or_else(|e| die(format!("--dates {path} line {}: {e}", lineno + 1)));
                     out.push((node as evolmoves::tree::Node, date));
@@ -1768,8 +1763,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // check, only choose its wording.
             let resolve = |csv: &str, too_few: String| -> Vec<evolmoves::tree::Node> {
                 let v: Vec<evolmoves::tree::Node> = csv.split(',').map(|t| t.trim()).filter(|t| !t.is_empty())
-                    .map(|t| parsed.node_names.iter().position(|n| n == t)
-                        .unwrap_or_else(|| die(format!("--constraint/--calibrate: taxon {t:?} is not a leaf of the input tree"))) as evolmoves::tree::Node)
+                    .map(|t| leaf_node_by_name(&parsed, t, "--constraint/--calibrate") as evolmoves::tree::Node)
                     .collect();
                 if v.len() < 2 {
                     die(too_few);
@@ -1850,8 +1844,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 for raw in spec.split('|').map(|s| s.trim()).filter(|s| !s.is_empty()) {
                     let f: Vec<&str> = raw.split(':').map(|s| s.trim()).collect();
                     let name = f.first().copied().unwrap_or("");
-                    let node = parsed.node_names.iter().position(|n| n == name)
-                        .unwrap_or_else(|| die(format!("--date-uncertainty '{raw}': no leaf named {name:?}"))) as evolmoves::tree::Node;
+                    let node = leaf_node_by_name(&parsed, name, &format!("--date-uncertainty '{raw}'")) as evolmoves::tree::Node;
                     let point_date = leaf_dates.iter().find(|&&(nd, _)| nd == node).map(|&(_, d)| d)
                         .unwrap_or_else(|| die(format!("--date-uncertainty '{raw}': leaf {name:?} has no --dates entry")));
                     let point_age = date_origin - point_date;

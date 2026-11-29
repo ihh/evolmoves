@@ -208,19 +208,19 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 248,
+  sites: 243,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 224,
+  rows: 219,
   byClass: {
-    'argument-validation': 61,
+    'argument-validation': 56,
     'composition-guard': 7,
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
-    'mirrored-refusal': 10,
+    'mirrored-refusal': 11,
     'native-only-tooling': 20,
     port: 45,
-    precondition: 31,
+    precondition: 30,
   },
   /** PORT rows whose `w6b` records that W6.B's sized table has no row for them. */
   portAbsentFromW6B: 25,
@@ -233,6 +233,20 @@ export const STATED_COUNTS = {
  * future edit is local to the refusal that changed.
  */
 export const REFUSAL_REGISTER: readonly RefusalRow[] = [
+  {
+    file: 'util.rs',
+    lines: [],
+    message: '{ctx}: taxon {name:?} is not in the input tree',
+    cls: 'argument-validation',
+  },
+  {
+    file: 'util.rs',
+    lines: [],
+    message: '{ctx}: taxon {name:?} is an INTERNAL node of the input tree (degree {degree}), not a leaf. Per-leaf sidecars may only name leaves; the reference refuses this too. \u26a0 Supplying a different starting tree cannot help \u2014 rename the row to a leaf, or remove it.',
+    cls: 'mirrored-refusal',
+    why: 'A per-leaf sidecar (--dates / --masco-deme-data / --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --date-uncertainty / --constraint) naming an INTERNAL node. \u2714 MEASURED 2026-11-29: the reference REFUSES this (validateLeafAnnotations: "references x which is not a leaf in the tree"), while the native ACCEPTED it and silently dropped the row \u2014 --dates naming an internal node exited 0 with output byte-identical to the run without it, so a mistyped tip name colliding with an internal label silently lost that tip\u0027s date. MIRRORED, not a narrowing: the reference enforces the same leaf-only rule (degree === 1). \u26a0 If FBD sampled ancestors are ever un-refused (an SA is a legitimately DATED degree-2 observed-internal node) BOTH tiers need revisiting together.',
+    w6b: 'No W6.B row \u2014 this is not a capability gap but a faithfulness repair in the OTHER direction: the native was PERMISSIVE where the reference refuses, so porting the refusal removes nothing. It replaces SEVEN hand-written copies whose message claimed leaf-ness while the predicate tested node-existence (Pattern 8).',
+  },
   {
     file: 'commands/build_info.rs',
     lines: [26],
@@ -1133,12 +1147,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
   },
   {
     file: 'commands/mcmc.rs',
-    lines: [1425],
-    message: '--trait-data {tsv_path}: taxon {name:?} is not a leaf of the input tree',
-    cls: 'argument-validation',
-  },
-  {
-    file: 'commands/mcmc.rs',
     lines: [1427],
     message: '--trait-data {tsv_path}: state {label:?} (taxon {name:?}) is not in --trait-ctmc {states_arg:?}',
     cls: 'argument-validation',
@@ -1189,12 +1197,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
   },
   {
     file: 'commands/mcmc.rs',
-    lines: [1499],
-    message: '--bdmm-deme-data {path}: taxon {name:?} is not a leaf of the input tree',
-    cls: 'argument-validation',
-  },
-  {
-    file: 'commands/mcmc.rs',
     lines: [1508],
     message: '--bdmm-deme-data {path}: type {label:?} is not in the type set {types:?}',
     cls: 'argument-validation',
@@ -1221,12 +1223,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     file: 'commands/mcmc.rs',
     lines: [1531],
     message: '--masco-deme-data {path} line {}: expected exactly 2 tab-separated columns (name<TAB>deme)',
-    cls: 'argument-validation',
-  },
-  {
-    file: 'commands/mcmc.rs',
-    lines: [1535],
-    message: '--masco-deme-data {path}: taxon {name:?} is not a leaf of the input tree',
     cls: 'argument-validation',
   },
   {
@@ -1279,12 +1275,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
   },
   {
     file: 'commands/mcmc.rs',
-    lines: [1586],
-    message: '--seir-phydyn-deme-data {path}: taxon {name:?} is not a leaf of the input tree',
-    cls: 'argument-validation',
-  },
-  {
-    file: 'commands/mcmc.rs',
     lines: [1596],
     message: '--seir-phydyn-deme-data {path}: deme {label:?} is not in the deme set {demes:?}',
     cls: 'argument-validation',
@@ -1321,12 +1311,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
   },
   {
     file: 'commands/mcmc.rs',
-    lines: [1733],
-    message: '--dates {path}: taxon {name:?} is not a leaf of the input tree',
-    cls: 'argument-validation',
-  },
-  {
-    file: 'commands/mcmc.rs',
     lines: [1735],
     message: '--dates {path} line {}: {e}',
     cls: 'error-propagation',
@@ -1336,12 +1320,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [1742],
     message: '--time-tree: {e}',
     cls: 'error-propagation',
-  },
-  {
-    file: 'commands/mcmc.rs',
-    lines: [1772],
-    message: '--constraint/--calibrate: taxon {t:?} is not a leaf of the input tree',
-    cls: 'argument-validation',
   },
   {
     file: 'commands/mcmc.rs',
@@ -1368,12 +1346,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     file: 'commands/mcmc.rs',
     lines: [1847],
     message: '--date-uncertainty requires --dates (the point date each prior is centred on)',
-    cls: 'precondition',
-  },
-  {
-    file: 'commands/mcmc.rs',
-    lines: [1854],
-    message: '--date-uncertainty \'{raw}\': no leaf named {name:?}',
     cls: 'precondition',
   },
   {
