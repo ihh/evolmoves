@@ -20,6 +20,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { OPTION_SPECS } from '../options-spec';
 
 const REPO = path.resolve(__dirname, '..', '..');
 const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
@@ -91,11 +92,30 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
    * the `REFUSED` table's job.)
    */
   test('COMPLETE SURFACE: every TS mcmc flag is DEFINED natively (no clap "unexpected argument")', () => {
-    const spec = fs.readFileSync(path.join(REPO, 'ts', 'options-spec.ts'), 'utf-8');
-    const re = /command: 'mcmc'[^}]*?cliFlag: "(--[a-z0-9-]+)/g;
+    // ★★ **Reads the option spec as DATA, not as source TEXT — and that fixed a real hole.**
+    //
+    // This used to `readFileSync('ts/options-spec.ts')` and scrape it with
+    // `/command: 'mcmc'[^}]*?cliFlag: "(--[a-z0-9-]+)/g`. Two things went wrong with that:
+    //
+    // ⛔ (1) It MISSED 9 of 375 flags — every option whose `cliFlag` starts with a SHORT alias, because
+    //    the pattern required `cliFlag: "` to be followed IMMEDIATELY by `--`. The nine are
+    //    `-i/--input`, `-m/--model`, `-o/--output`, `-n/--iterations`, `-s/--seed`, `-t/--thinning`,
+    //    `-b/--burn-in`, `-q/--quiet`, `-v/--verbose`: the most-used flags in the whole CLI, never
+    //    probed by the test named COMPLETE SURFACE.
+    //
+    // ⚠ (2) When the spec's 479 entries moved into `options-spec.generated.ts` (authorship moved to
+    //    Rust, 2026-11-29) the regex matched NOTHING. The tripwire below is the only reason that
+    //    surfaced as a red test instead of as a permanently vacuous green one — a text scrape depends
+    //    on where the data happens to live AND on how it happens to be quoted.
     const flags = new Set<string>();
-    for (let m = re.exec(spec); m; m = re.exec(spec)) flags.add(m[1]);
-    expect(flags.size).toBeGreaterThan(300);           // tripwire: the regex still matches the spec
+    for (const s of OPTION_SPECS) {
+      if (s.command !== 'mcmc') continue;
+      const long = /--[a-z0-9-]+/.exec(s.cliFlag);
+      if (long) flags.add(long[0]);
+    }
+    // Tripwire: the spec is still reachable and still populated. Kept (not dropped as "now impossible")
+    // because an import that resolved to an empty array would make every assertion below vacuous.
+    expect(flags.size).toBeGreaterThan(300);
     const undefinedFlags: string[] = [];
     for (const f of flags) {
       const r = spawnSync(NATIVE, ['mcmc', '-i', '/nonexistent/evm-probe.sto', f],

@@ -143,12 +143,15 @@ And the gate exposure is measured, not assumed:
 | golden fixtures affected? | **No.** All 4 cells supply `#=GF NH`; `grep -c newick` over their argv = 0 |
 | native-cli byte-identity wall (72 suites) | 63 carry a tree; of the 9 that don't, **none** invokes `mcmc` on treeless input |
 
-The only gate that fails on a new option is **`ts/__tests__/options-spec-dump-parity.test.ts`**,
-because `serializableSpecs()` applies no command filter, so an `init`-scoped option must be
-regenerated into `rust/src/cli/options_spec_data.json` (`npx tsx
-ts/experiments/rust-port/dump-options-spec.ts`) in the same commit. That is a **sync, not a
-re-baseline**. ⚠ CLAUDE.md's standing warning applies: per-increment `-t` runs do not execute the
-dump-parity drift guards, so this surfaces only in a full suite run.
+⚠ **UPDATED 2026-11-29 — the option spec's AUTHORSHIP REVERSED, so this paragraph's instruction is
+obsolete.** It used to say that a new option must be regenerated into `rust/src/cli/options_spec_data.json`
+via `npx tsx ts/experiments/rust-port/dump-options-spec.ts`; both that JSON and that script are DELETED,
+and running the command would simply fail. **A new option is now ADDED to the authored Rust table**
+`rust/src/cli/options_spec_table.rs`, then `npm run gen:options-spec` regenerates
+`ts/options-spec.generated.ts`, and BOTH are committed together. The gate that fails otherwise is
+**`ts/__tests__/native-cli-options-spec-generated.test.ts`**. That is still a **sync, not a
+re-baseline**. ⚠ It lives in the `native-cli` tier (it needs the built binary), so a per-increment `-t`
+run will not execute it — the same standing warning, pointed at the new gate.
 
 Two gates that *look* like they would catch it and do not, worth knowing so we don't mis-scope:
 `native-cli-flag-surface.test.ts:93-103`'s COMPLETE-SURFACE extractor is `command: 'mcmc'`-only, so

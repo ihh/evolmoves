@@ -128,7 +128,7 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 13 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
+★ **PHASE B IS UNDER WAY — 14 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -177,8 +177,8 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **370 of 370 suites, 3255 of 3255
-tests, ZERO SKIPS, ~4.6 min** — ✔ re-measured 2026-11-26 (+5 suites / +39 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21; `stat-successor-register`, W5-6's register census, 5; `unit-census`, W12-0's unit census, 10; and `refusal-register`, W10-5's refusal census, 5).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **370 of 370 suites, 3261 of 3261
+tests, ZERO SKIPS, ~4.9 min** — ✔ re-measured 2026-11-29.  ⚠ The SUITE count is unchanged by coincidence, not by inaction: **+1** (`webgpu-runner-census`, 7 tests, W2-8) and **−1** (`options-spec-dump-parity`, 1 test, retired when the option spec's authorship moved to Rust — it asserted the direction that no longer holds), netting 370 suites and 3255 + 7 − 1 = 3261 tests.  Earlier figure 2026-11-26 (+5 suites / +39 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21; `stat-successor-register`, W5-6's register census, 5; `unit-census`, W12-0's unit census, 10; and `refusal-register`, W10-5's refusal census, 5).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
@@ -298,6 +298,79 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 14 — W8-1b/W8-2/W8-3: the option spec is AUTHORED IN RUST (2026-11-29)
+Plan §3 W8-1b/W8-2/W8-3, track **B-4**.  ★ **OWNER DECISION, 2026-11-29: *"authorship moved to Rust
+now."***  The 479-entry option spec used to be authored in `ts/options-spec.ts` and dumped INTO the
+crate; the arrow now points the other way.
+- **⛔ THE ROW'S OWN PROPOSAL COULD NOT SHIP, and that is why the decision mattered.**  W8-1b says to
+  DERIVE the spec from the clap definitions in `args.rs`.  ✔ MEASURED: **three keys have NO clap
+  representation** — `manifestRole` (which decides whether an option binds a run's identity: the
+  checkpoint fingerprint and the posted manifest read it), `group` (11 UI headings; `args.rs` uses
+  `help_heading` **zero** times), and the camelCase `key`.  Deriving from clap means inventing
+  attributes for all three first.  ⇒ the authored source is **`rust/src/cli/options_spec_table.rs`**, a
+  Rust table where those three keys have a first-class home, and **`options_spec_data.json` is DELETED**
+  — it existed only to carry TypeScript's answer into the crate.
+- **★ THE FLIP IS PINNED AS SEMANTICALLY IDENTICAL, which is the only safe way to move an authored
+  artifact.**  All **479 entries × 10 keys** compared pre- vs post-flip: **0 discrepancies, ORDER
+  identical, both `parseArg`s intact**.  Order is load-bearing — it is the clap/commander registration
+  order, so it IS the `--help` listing order on both tiers — and a cargo gate now pins that each
+  command's block stays contiguous, because a future "tidy" that sorted the table would silently
+  reorder every help screen.
+- **★ PLAN CORRECTION: the 3 web + 8 `ts/` consumers needed NO re-pointing.**  W8-2 budgets for that
+  work; it was not owed.  `ts/options-spec.ts` keeps its `OPTION_SPECS` export and becomes a thin
+  wrapper (**663 → 200 lines**) over the generated data, so every consumer compiles untouched — ✔
+  measured by typecheck + tier-1, not assumed.
+- **⚠ `parseArg` CANNOT be generated**, which is why the old dump always carried the note *"minus
+  parseArg"*: it is a FUNCTION and the generated module is data.  Exactly 2 of 479 specs have one (both
+  `parseFloat`, both `consensus-alignment`), read at exactly ONE call site.  They are reattached by
+  `command:key`, with a module-load check that THROWS if a renamed option would silently lose its
+  parser — the failure mode a data/behaviour split invites.
+- **The emitted file is COMMITTED, deliberately:** the web build must not depend on a cargo binary
+  existing, which is the exact coupling W8-4 flags as *"breaks the web BUILD"*.  A committed artifact
+  plus a regenerate-and-diff check keeps the web build dependency-free while still making drift red.
+- **⚠ THE DRIFT CHECK LIVES IN THE `native-cli` TIER, NOT TIER-1, and the reason is T-17.**  It needs
+  the binary, because the binary is what projects the table.  Hosting it in tier-1 would mean either a
+  false red on a fresh checkout or — far worse — a **silent skip in the tier most people run**.  ✔
+  Proven to bite: editing the authored table without regenerating turns 2 of its 6 tests red, naming
+  the first differing line, while the order test correctly stays green.
+- **★ One of its six tests exists because a generator must not vouch for itself:** a byte compare only
+  proves the file equals the renderer's own output, so a renderer that dropped a field would be
+  byte-identical and silently wrong.  A second test compares the committed DATA against the binary
+  **entry by entry, both directions** — the shape the sibling registry gate needed one increment
+  earlier, where a key-UNION comparison was green over 798 discrepancies.
+- **⚠ Field types stay `&'static str`**, which is what made the move provably behaviour-neutral.
+  Giving `kind` / `manifestRole` / `command` real Rust enums — so a typo becomes a compile error, the
+  one thing a JSON blob could never offer — is a REAL follow-up, NAMED in the table's header rather
+  than smuggled into the flip.
+- **The W8-1 round-trip tests were REWRITTEN, not deleted.**  Their subject (a committed JSON blob to
+  round-trip against) no longer exists, so they now assert what is still true: the projection carries
+  all ten keys, every `help` string is substantive (a present-but-EMPTY help would satisfy the old
+  key-presence check while destroying the surface CLAUDE.md governs), and `(command,key)` is unique.
+- **★ And the W12-0 unit census fired on its own, twice, in the two ways it was built to:** the deleted
+  suite's row went STALE, and that row's `subject` cited two files this increment removed — the
+  dangling-citation guard naming both.  `STATED_COUNTS` moved 337→336 rows / `tooling-or-io` 91→90 in a
+  deliberate edit.
+- **★★ A SECOND GUARD FIRED — and it exposed a COVERAGE HOLE IN A TEST NAMED "COMPLETE SURFACE".**
+  `native-cli-flag-surface`'s complete-surface probe read `ts/options-spec.ts` as TEXT and scraped it
+  with `/command: 'mcmc'[^}]*?cliFlag: "(--[a-z0-9-]+)/g`.  Moving the 479 entries out made it match
+  NOTHING — caught only by its own `expect(flags.size).toBeGreaterThan(300)` **tripwire**, without which
+  it would have reported *"0 undefined flags"* and been **permanently vacuous**.  ⛔ And the scrape was
+  ALREADY wrong: the pattern required `cliFlag: "` to be followed IMMEDIATELY by `--`, so it **missed 9
+  of 375** — every option with a SHORT alias, i.e. `-i/--input`, `-m/--model`, `-o/--output`,
+  `-n/--iterations`, `-s/--seed`, `-t/--thinning`, `-b/--burn-in`, `-q/--quiet`, `-v/--verbose`: the
+  most-used flags in the CLI, never probed by the test whose whole premise is that a hand-maintained
+  table *"can only pin the flags someone remembered"*.  ⇒ it now reads the spec as DATA
+  (`import { OPTION_SPECS }`), probing **375** rather than 366; ✔ all nine newly-probed flags are in
+  fact defined natively, so the hole was latent, not a live divergence.  ★ The reusable point: **a
+  source-TEXT scrape depends on where the data happens to live AND on how it happens to be quoted** —
+  and a non-vacuity floor is what turns that dependency into a red test instead of a silent one.
+- **GATES:** cargo **408**/0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
+  **370/370 suites, 3261/3261** (−1 suite / −1 test = the retired `options-spec-dump-parity`) · the
+  full `native-cli` tier **74/74 suites, 765/765 tests** (+1 suite / +6 tests = the new
+  regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
+  no wasm rebuild, no backstop.
+
 
 ### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing

@@ -50,7 +50,8 @@
     "test:linspace-proposal": "node --import tsx ts/webgpu/scripts/run-linspace-proposal-parity.ts",
     "profile:forward": "node --import tsx ts/webgpu/scripts/run-profile-forward.ts",
     "test:wasm-tier": "node scripts/wasm-tier/verify.mjs",
-    "wasm-provenance": "node scripts/wasm-tier/write-provenance.mjs"
+    "wasm-provenance": "node scripts/wasm-tier/write-provenance.mjs",
+    "gen:options-spec": "node scripts/gen-options-spec.mjs"
   },
   "author": "",
   "license": "ISC",

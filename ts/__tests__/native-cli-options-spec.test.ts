@@ -5,6 +5,16 @@
  * of inputs (defaults-absent, overrides, negation booleans, enums, int/Infinity, floats).  This is the
  * foundation launch/import sit on (consuming/producing a run manifest's full ~375-key options object).
  *
+ * ⚠ **SCOPE: this gate covers the coercion ALGORITHM, never the spec DATA — and since 2026-11-29 that
+ * is structural rather than incidental.** Both legs read the SAME spec: `rust/src/cli/options_spec_table.rs`
+ * is authored, and `ts/options-spec.generated.ts` is emitted from it. (It was equally true before the
+ * authorship flip, when the Rust side embedded a dump OF the TypeScript spec — the data has never been
+ * independently stated on the two sides.) So a wrong `default` or a wrong `kind` is INVISIBLE here: it
+ * moves both legs together. What catches a data change is
+ * `native-cli-options-spec-generated.test.ts` (the committed TypeScript must be exactly what the
+ * authored table projects) and `args.rs`'s `spec_default_tests` (clap's own defaults must equal the
+ * spec's — which is how W6.A-7's five live divergences were found).
+ *
  * Comparison target = JSON.parse(JSON.stringify(parseOptions(...))) so TS's `undefined` (omitted) +
  * `Infinity`→null serialization matches the native's (which omits undefined keys + emits null for a
  * coerced ±Infinity/NaN).  Order-independent deep-equal (serde_json has no preserve_order; byte key

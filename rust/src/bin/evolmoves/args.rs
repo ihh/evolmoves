@@ -1941,8 +1941,8 @@ pub(crate) enum GoldenCmd {
 /// ★★ **W6.A-7, discharged STRUCTURALLY (W8-1b's whole point): the clap defaults ARE the spec defaults.**
 ///
 /// ⛔ Nothing guarded this. The option surface is stated in two places — the clap `#[arg(default_value…)]`
-/// attributes here, and `cli/options_spec_data.json` (generated from `ts/options-spec.ts`, which is what
-/// drives the TypeScript CLI's commander defaults). A disagreement means the two tiers run DIFFERENT
+/// attributes here, and `cli/options_spec_table.rs` (the AUTHORED spec, which now also generates the
+/// TypeScript CLI's commander defaults). A disagreement means the two tiers run DIFFERENT
 /// parameters for a flag nobody passed, which is the quietest possible divergence: both exit 0, both write
 /// plausible output, and no gate compares them.
 ///

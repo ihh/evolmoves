@@ -3,11 +3,13 @@
 //! manifest's `options` object (the full ~375-key mcmc spec with defaults) byte-identically to TS.
 //! It does NOT touch the run path (the mcmc chain still parses via clap) — purely additive.
 //!
-//! The spec DATA (defaults / kinds / choices) is EMBEDDED from the committed
-//! `options_spec_data.json` (dumped from `OPTION_SPECS` by
-//! `ts/experiments/rust-port/dump-options-spec.ts`; a TS drift-guard keeps the two in sync).  Only the
-//! coercion ALGORITHM is hand-ported.  `parseArg` (a function; 2 consensus-alignment number options)
-//! is irrelevant — `coerceOption` is kind/choices/default-driven, never `parseArg`.
+//! ★ **The spec DATA (defaults / kinds / choices) is AUTHORED HERE** since 2026-11-29, in
+//! [`options_spec_table::OPTION_SPEC_TABLE`].  It used to be embedded from a committed
+//! `options_spec_data.json` dumped from TypeScript's `OPTION_SPECS`; the owner reversed that
+//! ("authorship moved to Rust now"), so the JSON is gone and `ts/options-spec.generated.ts` is emitted
+//! from this crate by `npm run gen:options-spec`.  Only the coercion ALGORITHM is hand-ported.
+//! `parseArg` (a function; 2 consensus-alignment number options) stays TypeScript-side and is
+//! irrelevant here — `coerce_option` is kind/choices/default-driven, never `parseArg`.
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -21,13 +23,12 @@ use serde_json::{Map, Value};
 /// cannot be the source of truth for the web layer (W8-2) or for a generated `options-spec.ts`, because
 /// four tenths of the spec would not survive the trip.
 ///
-/// ⚠ **The field order below is the CANONICAL one, and it is NOT byte-reproducible against the committed
-/// JSON — measured, and said out loud rather than discovered later.** The committed
-/// `options_spec_data.json` is generated from TypeScript object literals, so its key order follows each
-/// literal: over 479 entries there are **7 distinct orders**, with 474 matching the canonical one and 5
-/// deviating (3 put `default` before `group`, 2 move `choices`). A fixed Rust struct cannot reproduce a
-/// per-entry order, so the round-trip gate asserts SEMANTIC equality over all ten keys — which is what
-/// the plan asks for — and byte-equality stays the TypeScript generator's job.
+/// ⚠ **The field order below is the CANONICAL one, and it is now the ONLY one.** While the spec was
+/// generated from TypeScript object literals its key order followed each literal — over 479 entries
+/// there were **7 distinct orders** (474 canonical; 3 put `default` before `group`, 2 moved `choices`),
+/// which is why the W8-1 gate had to assert SEMANTIC rather than byte equality. Authoring the table in
+/// Rust makes the order uniform by construction, so the emitted TypeScript IS byte-reproducible and
+/// `native-cli-options-spec-generated.test.ts` asserts exactly that.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OptionSpec {
     pub command: String,
@@ -49,10 +50,32 @@ pub struct OptionSpec {
     pub help: String,
 }
 
-static SPEC_JSON: &str = include_str!("options_spec_data.json");
-
+/// ★ **Built from the AUTHORED table, not parsed from a committed JSON blob.**
+///
+/// Until 2026-11-29 this was `serde_json::from_str(include_str!("options_spec_data.json"))`, and that
+/// JSON was generated FROM TypeScript — so TypeScript was the author of the native binary's own option
+/// surface. The direction is now reversed (owner decision): [`options_spec_table::OPTION_SPEC_TABLE`]
+/// is the source, and `ts/options-spec.generated.ts` is emitted from it.
+///
+/// ⚠ Allocates per call, exactly as the JSON parse did — every caller already treats this as
+/// "materialise the table". Kept that way so the flip is behaviour-neutral rather than also a
+/// performance change; if it ever shows up in a profile, a `OnceLock<Vec<OptionSpec>>` is the fix.
 pub fn all_specs() -> Vec<OptionSpec> {
-    serde_json::from_str(SPEC_JSON).expect("options_spec_data.json must parse")
+    crate::cli::options_spec_table::OPTION_SPEC_TABLE
+        .iter()
+        .map(|s| OptionSpec {
+            command: s.command.to_string(),
+            key: s.key.to_string(),
+            manifest_role: s.manifest_role.to_string(),
+            cli_flag: s.cli_flag.to_string(),
+            kind: s.kind.to_string(),
+            group: s.group.to_string(),
+            mandatory: s.mandatory,
+            default: s.default.map(str::to_string),
+            choices: s.choices.map(|c| c.iter().map(|x| x.to_string()).collect()),
+            help: s.help.to_string(),
+        })
+        .collect()
 }
 
 /// Specs for one command, in registration order (OPTION_SPECS order, == commander / help order).
@@ -286,87 +309,105 @@ mod tests {
     }
 }
 
-/// ★★ **W8-1's round-trip gate: ALL TEN keys survive, not the six the struct used to read.**
+/// ★★ **W8-1 / W8-2 — the AUTHORED table projects all ten keys, and the projection cannot go vacuous.**
+///
+/// # What these assert now, and what they used to
+///
+/// Before 2026-11-29 the spec was a committed JSON blob generated FROM TypeScript, and these tests
+/// asserted that `OptionSpec` round-tripped it without loss — the gate that caught W8-1's four
+/// silently discarded keys (`manifestRole`, `group`, `mandatory`, `help`).
+///
+/// Authorship has since moved here (owner decision): [`options_spec_table::OPTION_SPEC_TABLE`] is the
+/// source, the JSON is gone, and `ts/options-spec.generated.ts` is emitted from this crate. A
+/// "round-trip" against a committed blob is therefore no longer a meaningful question — there is no
+/// blob — and keeping the old tests would have meant keeping a file whose only purpose was to be
+/// compared against.
+///
+/// ⚠ What IS still worth asserting, and is asserted below: the projection `SpecLit → OptionSpec →
+/// JSON` carries every key, and the table cannot quietly become empty or lose a field. The
+/// cross-tier half — that the committed TypeScript is exactly what this projects — lives in
+/// `ts/__tests__/native-cli-options-spec-generated.test.ts`, which needs the built binary.
 #[cfg(test)]
-mod w8_roundtrip_tests {
+mod w8_projection_tests {
     use super::*;
 
-    /// The ten keys the committed spec carries. ⛔ Hand-written, not derived from the struct: a list
-    /// derived from the thing under test always agrees with it, which is exactly how four keys went
-    /// missing for as long as they did.
+    /// ⛔ Hand-written, not derived from the struct: a list derived from the thing under test always
+    /// agrees with it, which is exactly how four keys stayed missing for as long as they did.
     const TEN_KEYS: &[&str] = &[
         "command", "key", "manifestRole", "cliFlag", "kind", "group", "mandatory", "default",
         "choices", "help",
     ];
 
-    fn raw() -> Vec<serde_json::Map<String, Value>> {
-        serde_json::from_str::<Vec<serde_json::Map<String, Value>>>(SPEC_JSON)
-            .expect("options_spec_data.json parses as objects")
+    /// The seven keys every option must carry. `mandatory` / `default` / `choices` are optional by
+    /// design (15 / 303 / 11 entries), which is why they are checked for presence SOMEWHERE instead.
+    const ALWAYS_PRESENT: &[&str] =
+        &["command", "key", "manifestRole", "cliFlag", "kind", "group", "help"];
+
+    fn projected() -> Vec<serde_json::Map<String, Value>> {
+        serde_json::from_str(&serde_json::to_string(&all_specs()).expect("serialize"))
+            .expect("re-parse")
     }
 
-    /// Every key present in the committed JSON is a key the struct round-trips — the assertion that
-    /// would have failed before W8-1, when `manifestRole` / `group` / `mandatory` / `help` were parsed
-    /// into nothing and serialized back as absent.
     #[test]
-    fn every_committed_key_survives_the_round_trip() {
-        let before = raw();
-        let specs = all_specs();
-        assert_eq!(before.len(), specs.len(), "entry count changed on parse");
-        let after: Vec<serde_json::Map<String, Value>> =
-            serde_json::from_str(&serde_json::to_string(&specs).expect("serialize"))
-                .expect("re-parse");
-
-        let mut dropped: Vec<String> = Vec::new();
-        for (i, (b, a)) in before.iter().zip(after.iter()).enumerate() {
-            for (k, v) in b {
-                match a.get(k) {
-                    None => dropped.push(format!("entry {i} ({}): key `{k}` DROPPED", b["key"])),
-                    Some(av) if av != v => {
-                        dropped.push(format!("entry {i} ({}): `{k}` {v} -> {av}", b["key"]))
-                    }
-                    _ => {}
-                }
-            }
-            for k in a.keys() {
-                if !b.contains_key(k) {
-                    dropped.push(format!("entry {i} ({}): key `{k}` INVENTED", b["key"]));
-                }
-            }
-        }
-        assert!(dropped.is_empty(), "round-trip is lossy:\n  {}", dropped.join("\n  "));
-    }
-
-    /// ⛔ NON-VACUITY: the round-trip above proves nothing unless the committed JSON actually CONTAINS
-    /// all ten keys. If the generator ever stopped emitting `help`, the comparison would pass over a
-    /// spec that no longer has it.
-    #[test]
-    fn the_committed_spec_contains_all_ten_keys() {
-        let before = raw();
-        assert!(before.len() >= 400, "spec shrank to {} entries", before.len());
+    fn the_projection_carries_every_one_of_the_ten_keys() {
+        let rows = projected();
+        assert!(rows.len() >= 400, "spec shrank to {} entries", rows.len());
         for k in TEN_KEYS {
-            let n = before.iter().filter(|e| e.contains_key(*k)).count();
-            assert!(n > 0, "no entry carries `{k}` — the spec lost a key the struct claims to model");
+            let n = rows.iter().filter(|e| e.contains_key(*k)).count();
+            assert!(
+                n > 0,
+                "no entry carries `{k}` — the projection lost a key the struct claims to model. This \
+                 is the assertion that would have failed before W8-1, when four keys were parsed into \
+                 nothing and serialized back as absent."
+            );
         }
-        // The four that were silently discarded before W8-1 are on EVERY entry; asserting that
-        // separately keeps "present somewhere" from passing for them.
-        for k in ["command", "key", "manifestRole", "cliFlag", "kind", "group", "help"] {
-            let n = before.iter().filter(|e| e.contains_key(k)).count();
-            assert_eq!(n, before.len(), "`{k}` must be on every entry, found on {n}/{}", before.len());
+        for k in ALWAYS_PRESENT {
+            let n = rows.iter().filter(|e| e.contains_key(*k)).count();
+            assert_eq!(n, rows.len(), "`{k}` must be on every entry, found on {n}/{}", rows.len());
         }
     }
 
-    /// ⚠ The committed key ORDER varies by entry, so byte-identity is not available — stated as a
-    /// CHECKED fact so nobody writes a byte gate that cannot pass.
+    /// ⛔ NON-VACUITY, and the one the table makes newly possible: a `help` string that is EMPTY would
+    /// satisfy "the key is present" while destroying the user-facing surface CLAUDE.md governs.
     #[test]
-    fn the_committed_key_order_is_not_uniform_so_byte_identity_is_unavailable() {
-        let orders: std::collections::HashSet<Vec<String>> =
-            raw().iter().map(|e| e.keys().cloned().collect()).collect();
-        assert!(
-            orders.len() > 1,
-            "the committed spec now has ONE key order ({} entries). Byte-identical re-serialization \
-             may have become possible — if so, add a byte gate and retire this test; do not simply \
-             delete it.",
-            raw().len()
-        );
+    fn every_option_has_substantive_user_facing_help_and_a_unique_identity() {
+        let specs = all_specs();
+        assert_eq!(specs.len(), 479, "option count changed — update this and regenerate the TS");
+        let mut seen = std::collections::HashSet::new();
+        for s in &specs {
+            assert!(
+                s.help.trim().len() > 8,
+                "`{}:{}` has placeholder help {:?} — help is USER-FACING: it says what the flag does \
+                 and what values are valid",
+                s.command, s.key, s.help
+            );
+            assert!(!s.cli_flag.trim().is_empty(), "`{}:{}` has no cliFlag", s.command, s.key);
+            assert!(
+                seen.insert((s.command.clone(), s.key.clone())),
+                "duplicate option `{}:{}` — the key is how PARSE_ARG and every consumer address it",
+                s.command, s.key
+            );
+        }
+    }
+
+    /// ⚠ ORDER is load-bearing: it is the clap/commander registration order, which determines `--help`
+    /// listing order on BOTH tiers. A future "tidy" that sorts the table would silently reorder every
+    /// help screen, so the grouping is pinned here.
+    #[test]
+    fn each_command_s_options_are_contiguous_in_the_table() {
+        let specs = all_specs();
+        let mut order: Vec<&str> = Vec::new();
+        for s in &specs {
+            if order.last().map(|c| *c != s.command.as_str()).unwrap_or(true) {
+                assert!(
+                    !order.contains(&s.command.as_str()),
+                    "command `{}` appears in two separate blocks — entries for one command must be \
+                     contiguous, because the table order IS the --help order",
+                    s.command
+                );
+                order.push(s.command.as_str());
+            }
+        }
+        assert_eq!(order.len(), 9, "command count changed: {order:?}");
     }
 }

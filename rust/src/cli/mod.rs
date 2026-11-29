@@ -1,6 +1,7 @@
 //! CLI / manifest support: the embedded options spec + plugin descriptors (generated from the TS registries), manifest builder, launch, BEAST import, composition validation, build provenance, golden fixtures.
 
 pub mod options_spec;
+pub(crate) mod options_spec_table;
 pub mod build_info;
 // The golden-fixture harness spawns the native binary and reads the filesystem, so it is native-only
 // (the wasm build has neither `std::process` nor a filesystem).  Its purpose is test-tier

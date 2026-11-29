@@ -291,10 +291,10 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
 
 export const STATED_COUNTS = {
   /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
-  rows: 337,
+  rows: 336,
   byPopulation: {
     'kernel-plugin-unit': 220,
-    'tooling-or-io': 91,
+    'tooling-or-io': 90,
     'wasm-parity': 15,
     'golden-or-fixture': 7,
     other: 3,
@@ -592,7 +592,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'exists',
     destination: 'the `cli` GOLDEN family: generalise the single W1-5 cell cli/import-manifest from ONE fixture to a per-XML cell over the 13-fixture corpus, gated by rust/tests/golden_cli.rs — the manifest byte freeze subsumes both the JSON round-trip block (serialise->parse->re-serialise idempotence is implied by a byte-stable frozen artifact) and the per-flag .expected golden (the option keys ARE in the frozen bytes). PLUS a new #[cfg(test)] mod in rust/src/cli/beast_import.rs for the two assertions a byte freeze cannot carry: the flag->plugin/option DERIVATION (the suite\'s whole point is that the lookup is the same derivation the importer uses, read from the live registries, not a parallel list) and only-registered-mcmc-option-keys-appear. ★ MEASURED: rust/src/cli/beast_import.rs has ZERO #[cfg(test)] today, so a 946-line port\'s only gate is the two differential native-cli-import-* suites (which die with TS) plus one golden fixture',
     size: 'L',
-    blockers: 'W8 (the Rust-generated descriptor artifacts cli/plugin_descriptors.json + cli/options_spec_data.json that the flag derivation must read, so \'derived not hand-written\' survives). W1-5\'s --no-provenance has landed, so manifest determinism is no longer a blocker. The 13 XML + 13 .expected fixtures must travel into the crate per W12\'s fixture rule',
+    blockers: 'W8 (the Rust-generated descriptor artifacts cli/plugin_descriptors.json + cli/options_spec_table.rs that the flag derivation must read, so \'derived not hand-written\' survives). W1-5\'s --no-provenance has landed, so manifest determinism is no longer a blocker. The 13 XML + 13 .expected fixtures must travel into the crate per W12\'s fixture rule',
   },
   {
     suite: 'beast-roundtrip.test.ts',
@@ -1640,7 +1640,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/substmodels/gtr-pooled.ts:31 pooledHolmesRubinStats (block 1 — kernel maths) and :132 gtrPooledFreqCollectionOperator + ts/multifamily-mcmc.ts runMultiFamilyMCMC/buildMultiFamilyDefault + ts/linkage.ts linkShared (blocks 2-3 — the F2.8 coupled-runner orchestration)',
     assertKinds: ['invariant', 'reduction-identity', 'wiring-or-registration', 'other'],
     rustCounterpart: 'absent',
-    destination: 'W12-2, as a `pooled_holmes_rubin_stats` additivity + N=1-reduction cargo test next to rust/src/kernels/holmes_rubin.rs:69 — BLOCKED on W6.B\'s XL `--families` port. MEASURED: `grep -rln "multifamily|multi_family|pooled_holmes|collection_operator|linkage" rust/src/` returns only unrelated string hits (fsa/pipeline.rs, options_spec_data.json); F2.8 is 0% ported and `--families`/`--family-workers`/`--shared-tree` are refused by name at commands/mcmc.rs:111/114/117. ★ PLAN CORRECTION: rust-endgame.md:454 files `gtr-pooled` as "**R7 class** (nothing to freeze)" — right about FREEZING, wrong as a DISPOSITION. D-C (it gets ported regardless) and D13 (every kernel/plugin unit assertion gets a Rust home) both post-date that row\'s R-class framing, and "pooled == Sigma per-family for Nij/Ti/rootOcc/logL, exactly" is precisely a spec-faithfulness assertion — it is also the ONLY block in the suite that is tier-independent (blocks 2-3 assert the TS collection-operator/linkage architecture: `globalAcceptance.proposed === rounds x movesPerRound`, slot scoping, which term carries the op). The assertion itself is XS; the L is the subject.',
+    destination: 'W12-2, as a `pooled_holmes_rubin_stats` additivity + N=1-reduction cargo test next to rust/src/kernels/holmes_rubin.rs:69 — BLOCKED on W6.B\'s XL `--families` port. MEASURED: `grep -rln "multifamily|multi_family|pooled_holmes|collection_operator|linkage" rust/src/` returns only unrelated string hits (fsa/pipeline.rs, options_spec_table.rs); F2.8 is 0% ported and `--families`/`--family-workers`/`--shared-tree` are refused by name at commands/mcmc.rs:111/114/117. ★ PLAN CORRECTION: rust-endgame.md:454 files `gtr-pooled` as "**R7 class** (nothing to freeze)" — right about FREEZING, wrong as a DISPOSITION. D-C (it gets ported regardless) and D13 (every kernel/plugin unit assertion gets a Rust home) both post-date that row\'s R-class framing, and "pooled == Sigma per-family for Nij/Ti/rootOcc/logL, exactly" is precisely a spec-faithfulness assertion — it is also the ONLY block in the suite that is tier-independent (blocks 2-3 assert the TS collection-operator/linkage architecture: `globalAcceptance.proposed === rounds x movesPerRound`, slot scoping, which term carries the op). The assertion itself is XS; the L is the subject.',
     size: 'L',
     blockers: 'W6.B `--families` / `--family-workers` / `--shared-tree` (XL, 0% ported) — it hard-blocks W10 under D-C',
   },
@@ -1920,7 +1920,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/options-spec.ts OPTION_SPECS.manifestRole + ts/ledger/ledger-safe.ts bindingOptionKeys / nonBindingOptionKeys / tierForcingOptionKeys — the anti-drift guard that every CLI option carries an EXPLICIT binding | non-binding | tie…',
     assertKinds: ['wiring-or-registration', 'invariant', 'closed-form-pin'],
     rustCounterpart: 'partial',
-    destination: 'W8 (descriptor authorship), re-expressed against rust/src/cli/options_spec.rs — NOT a W12 port. Both subjects are declared survivors (§0 keeps ts/options-spec.ts as a GENERATED descriptor-only artifact, and ledger-safe is ledger). ⛔ But MEASURED, the field does not survive into Rust CODE: the committed dump options_spec_data.json DOES ca…',
+    destination: 'W8 (descriptor authorship), re-expressed against rust/src/cli/options_spec.rs — NOT a W12 port. Both subjects are declared survivors (§0 keeps ts/options-spec.ts as a GENERATED descriptor-only artifact, and ledger-safe is ledger). ⛔ But MEASURED, the field does not survive into Rust CODE: the AUTHORED table options_spec_table.rs DOES ca…',
     size: 'S',
     blockers: 'W8 (reverse the descriptor authorship). Nothing blocks adding the Rust field + guard early',
   },
@@ -2270,7 +2270,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'GLOBAL_POLICIES + visibleGlobalPolicies + movePolicyKeys (ts/moves/move-registry.ts:349-394) + movePolicyDeps / moveCanPreserveAlignment (moves/move-descriptor.ts:152/158)',
     assertKinds: ['wiring-or-registration', 'invariant', 'closed-form-pin'],
     rustCounterpart: 'n/a-not-kernel',
-    destination: 'DROPPED-BECAUSE it is the EvolBrew config-page derived-visibility selector, which stays TypeScript under D-A. GLOBAL_POLICIES carries only presentation metadata (`label`, `summary`, `headline`, `boolInvertsFlag`) + an `optionKey` binding, and its consumers are web/src/panels/{MovesSection,SamplerPanel,DashboardPanel,model-helpers}.tsx. Not part of the 299 to port. ⚠ TWO follow-ups rather than a clean drop: (a) the suite should MOVE to web/src/__tests__/ with the sibling panel tests, since it will outlive the ts/ kernel tier and ts/__tests__ is attic-bound; (b) its one real wiring cell, `MCMC_KEYS.has(p.optionKey)` read off ts/options-spec.ts, must be re-pointed at the Rust-embedded spec (rust/src/cli/options_spec_data.json) or it starts checking an attic\'d file.',
+    destination: 'DROPPED-BECAUSE it is the EvolBrew config-page derived-visibility selector, which stays TypeScript under D-A. GLOBAL_POLICIES carries only presentation metadata (`label`, `summary`, `headline`, `boolInvertsFlag`) + an `optionKey` binding, and its consumers are web/src/panels/{MovesSection,SamplerPanel,DashboardPanel,model-helpers}.tsx. Not part of the 299 to port. ⚠ TWO follow-ups rather than a clean drop: (a) the suite should MOVE to web/src/__tests__/ with the sibling panel tests, since it will outlive the ts/ kernel tier and ts/__tests__ is attic-bound; (b) its one real wiring cell, `MCMC_KEYS.has(p.optionKey)` read off ts/options-spec.ts, must be re-pointed at the authored Rust spec (rust/src/cli/options_spec_table.rs) or it starts checking an attic\'d file.',
     size: 'XS',
     blockers: 'nothing to port; depends on the W6/W8 decision for where the web layer reads the option spec and move metadata from after retirement',
   },
@@ -2503,16 +2503,6 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'extend the existing `mod tests` in rust/src/cli/options_spec.rs (coerce_option is at :147; `int_infinity_and_normal` at :243 already covers \'Infinity\'->Null and \'5\'->5). ⚠ RE-EXPRESS, do not transcribe: serde_json cannot hold a non-finite Number, so Rust maps BOTH the Infinity sentinel AND an unparseable value to Value::Null — the TS discrimination the suite\'s second test exists to pin (`thinning: null` must stay NaN, NOT become Infinity, because the Infinity fallback is gated on `s.default === \'Infinity\'`) is COLLAPSED at the coerce_option layer and cannot be asserted there. It must be asserted one layer down at rust/src/cli/launch.rs:28 `value_arg`, which is where the Rust representation is turned back into an argv token. Also derive the key list from `s.default == "Infinity"` rather than hardcoding two keys',
     size: 'S',
     blockers: 'nothing to port — but a REAL latent defect must be settled first, which this suite\'s negative control is exactly about. launch.rs:28 `value_arg` maps EVERY Value::Null to the string "Infinity" (comment: "null = the coerced Infinity sentinel"), while coerce_option returns Null for ANY unparseable int/number. Measured: there are SEVEN Infinity-default specs (mcmc slideReach, bandWidth, maxSeqLength, maxBranchLength, forwardMemoryBudget + marginal-likelihood slideReach, bandWidth) and 219 mcmc `number`-kind specs with a NON-Infinity default. A manifest carrying any of those 219 as null replays natively as `--<flag> Infinity`; clap types them f64 so it parses SILENTLY (int-kind flags like --thinning are usize and fail loudly at exit 2 instead). Decide whether value_arg gates on the spec default before freezing the re-expressed assertion',
-  },
-  {
-    suite: 'options-spec-dump-parity.test.ts',
-    population: 'tooling-or-io',
-    subject: 'the committed rust/src/cli/options_spec_data.json vs the live ts/options-spec.ts OPTION_SPECS, via ts/experiments/rust-port/dump-options-spec.ts serializableSpecs()',
-    assertKinds: ['wiring-or-registration', 'differential'],
-    rustCounterpart: 'n/a-not-kernel',
-    destination: 'DISCHARGED BY W8-2, not a W12 row. The plan names this exact assertion (`options-spec-dump-parity.test.ts:16`) and W8-2\'s increment is to "REPLACE the symmetric parity test with a REGENERATE-AND-DIFF check" once W8-1b decides the authored artifact (derive the JSON from the clap definitions in args.rs). ⛔ Do NOT port it as-is: W8 already measured that `toEqual` is SYMMETRIC, so it cannot make either side authoritative, and after retirement the TS side it compares against is gone',
-    size: 'XS',
-    blockers: 'W8-1 + W8-1b + W8-2, which the plan requires to be ATOMIC (mid-flip the repo would hold two hand-edited artifacts behind a symmetric equality test). Also W8-8: the generator lives under ts/experiments/rust-port/, a Phase-4 deletion target that contains the codegen for a Phase-4 survivor',
   },
   {
     suite: 'options-spec-key-consistency.test.ts',
