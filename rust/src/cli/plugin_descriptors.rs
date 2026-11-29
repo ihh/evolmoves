@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 /// The subset of `PluginDescriptor` fields the manifest path reads.  serde ignores every other field
 /// present in the JSON (displayName / category / parameters / operators / doc / …).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct PluginDescriptor {
     pub name: String,
     #[serde(rename = "flagKey")]

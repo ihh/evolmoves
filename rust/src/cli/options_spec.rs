@@ -12,17 +12,41 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-#[derive(Debug, Clone, Deserialize)]
+/// ★★ **W8-1 — ALL TEN keys, in a PINNED serialization order.**
+///
+/// ⛔ This struct used to read SIX of the ten and silently DISCARD four — `manifestRole`, `group`,
+/// `mandatory` and `help`. Discarding is the part that mattered: `manifestRole` is what decides whether
+/// an option BINDS a run's identity (the checkpoint fingerprint, the manifest), `mandatory` is a
+/// validation fact, and `group`/`help` are the entire user-facing surface. A struct that drops them
+/// cannot be the source of truth for the web layer (W8-2) or for a generated `options-spec.ts`, because
+/// four tenths of the spec would not survive the trip.
+///
+/// ⚠ **The field order below is the CANONICAL one, and it is NOT byte-reproducible against the committed
+/// JSON — measured, and said out loud rather than discovered later.** The committed
+/// `options_spec_data.json` is generated from TypeScript object literals, so its key order follows each
+/// literal: over 479 entries there are **7 distinct orders**, with 474 matching the canonical one and 5
+/// deviating (3 put `default` before `group`, 2 move `choices`). A fixed Rust struct cannot reproduce a
+/// per-entry order, so the round-trip gate asserts SEMANTIC equality over all ten keys — which is what
+/// the plan asks for — and byte-equality stays the TypeScript generator's job.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OptionSpec {
     pub command: String,
     pub key: String,
+    #[serde(rename = "manifestRole")]
+    pub manifest_role: String,
     #[serde(rename = "cliFlag")]
     pub cli_flag: String,
     pub kind: String,
-    #[serde(default)]
+    pub group: String,
+    /// Present on 15 of 479 entries; absent means "not mandatory", so it is skipped rather than
+    /// written as `false` — writing it would add a key the reference does not have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mandatory: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choices: Option<Vec<String>>,
+    pub help: String,
 }
 
 static SPEC_JSON: &str = include_str!("options_spec_data.json");
@@ -259,5 +283,90 @@ mod tests {
         let ra = specs.iter().find(|s| s.key == "reattachAttach").unwrap();
         assert_eq!(coerce_option(ra, Some(&json!("uniform"))), Some(Value::String("uniform".into())));
         assert_eq!(coerce_option(ra, Some(&json!("bogus"))), Some(Value::String("likelihood".into())));
+    }
+}
+
+/// ★★ **W8-1's round-trip gate: ALL TEN keys survive, not the six the struct used to read.**
+#[cfg(test)]
+mod w8_roundtrip_tests {
+    use super::*;
+
+    /// The ten keys the committed spec carries. ⛔ Hand-written, not derived from the struct: a list
+    /// derived from the thing under test always agrees with it, which is exactly how four keys went
+    /// missing for as long as they did.
+    const TEN_KEYS: &[&str] = &[
+        "command", "key", "manifestRole", "cliFlag", "kind", "group", "mandatory", "default",
+        "choices", "help",
+    ];
+
+    fn raw() -> Vec<serde_json::Map<String, Value>> {
+        serde_json::from_str::<Vec<serde_json::Map<String, Value>>>(SPEC_JSON)
+            .expect("options_spec_data.json parses as objects")
+    }
+
+    /// Every key present in the committed JSON is a key the struct round-trips — the assertion that
+    /// would have failed before W8-1, when `manifestRole` / `group` / `mandatory` / `help` were parsed
+    /// into nothing and serialized back as absent.
+    #[test]
+    fn every_committed_key_survives_the_round_trip() {
+        let before = raw();
+        let specs = all_specs();
+        assert_eq!(before.len(), specs.len(), "entry count changed on parse");
+        let after: Vec<serde_json::Map<String, Value>> =
+            serde_json::from_str(&serde_json::to_string(&specs).expect("serialize"))
+                .expect("re-parse");
+
+        let mut dropped: Vec<String> = Vec::new();
+        for (i, (b, a)) in before.iter().zip(after.iter()).enumerate() {
+            for (k, v) in b {
+                match a.get(k) {
+                    None => dropped.push(format!("entry {i} ({}): key `{k}` DROPPED", b["key"])),
+                    Some(av) if av != v => {
+                        dropped.push(format!("entry {i} ({}): `{k}` {v} -> {av}", b["key"]))
+                    }
+                    _ => {}
+                }
+            }
+            for k in a.keys() {
+                if !b.contains_key(k) {
+                    dropped.push(format!("entry {i} ({}): key `{k}` INVENTED", b["key"]));
+                }
+            }
+        }
+        assert!(dropped.is_empty(), "round-trip is lossy:\n  {}", dropped.join("\n  "));
+    }
+
+    /// ⛔ NON-VACUITY: the round-trip above proves nothing unless the committed JSON actually CONTAINS
+    /// all ten keys. If the generator ever stopped emitting `help`, the comparison would pass over a
+    /// spec that no longer has it.
+    #[test]
+    fn the_committed_spec_contains_all_ten_keys() {
+        let before = raw();
+        assert!(before.len() >= 400, "spec shrank to {} entries", before.len());
+        for k in TEN_KEYS {
+            let n = before.iter().filter(|e| e.contains_key(*k)).count();
+            assert!(n > 0, "no entry carries `{k}` — the spec lost a key the struct claims to model");
+        }
+        // The four that were silently discarded before W8-1 are on EVERY entry; asserting that
+        // separately keeps "present somewhere" from passing for them.
+        for k in ["command", "key", "manifestRole", "cliFlag", "kind", "group", "help"] {
+            let n = before.iter().filter(|e| e.contains_key(k)).count();
+            assert_eq!(n, before.len(), "`{k}` must be on every entry, found on {n}/{}", before.len());
+        }
+    }
+
+    /// ⚠ The committed key ORDER varies by entry, so byte-identity is not available — stated as a
+    /// CHECKED fact so nobody writes a byte gate that cannot pass.
+    #[test]
+    fn the_committed_key_order_is_not_uniform_so_byte_identity_is_unavailable() {
+        let orders: std::collections::HashSet<Vec<String>> =
+            raw().iter().map(|e| e.keys().cloned().collect()).collect();
+        assert!(
+            orders.len() > 1,
+            "the committed spec now has ONE key order ({} entries). Byte-identical re-serialization \
+             may have become possible — if so, add a byte gate and retire this test; do not simply \
+             delete it.",
+            raw().len()
+        );
     }
 }

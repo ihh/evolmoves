@@ -1745,6 +1745,21 @@ pub(crate) enum Cmd {
         /// Path to a JSON file holding a BuilderConfig.
         config: String,
     },
+    /// Print this binary's own CLI/plugin metadata as JSON: the options-spec table (every flag, its
+    /// kind, group, default, choices and help text) and the plugin-descriptor registry.  This is the
+    /// machine-readable description of what the binary accepts — use it to generate a UI, validate a
+    /// manifest, or diff two builds' surfaces.
+    Capabilities {
+        /// Which table to print.
+        #[arg(long = "what", default_value = "all", value_parser = ["all", "options", "plugins"])]
+        what: String,
+        /// Restrict the options table to one subcommand (e.g. `mcmc`).  Ignored for `plugins`.
+        #[arg(long = "command")]
+        command: Option<String>,
+        /// Pretty-print instead of emitting one compact line.
+        #[arg(long = "pretty", default_value_t = false)]
+        pretty: bool,
+    },
     /// Re-run a prior `evolmoves mcmc` from its run-manifest JSON (bit-identical to the original run).
     Launch {
         /// Path to the manifest.json written by `evolmoves mcmc --manifest`.
