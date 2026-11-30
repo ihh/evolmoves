@@ -21,9 +21,15 @@ use crate::engine::MoveTraceRecord;
 use std::collections::BTreeMap;
 
 /// The builtin MoveType name for an engine move-code, or `None` if the code is a term-op (→ lumped
-/// `termOperator`). Only the ENGINE-IMPLEMENTED builtins appear; the other TS acceptanceCounts keys
-/// (alignBranchFull/alignNodeFull/batchReattach/tkfdpTopology) are unported ⇒ never fire ⇒ stay 0 (the
-/// gate 0-initialises the full key set).  §X5 adds pruneGraftAlign(95)/slideNode(96)/slideNodeAlign(97)/
+/// `termOperator`). Only the ENGINE-IMPLEMENTED builtins appear; the remaining TS acceptanceCounts keys
+/// (alignBranchFull/alignNodeFull/tkfdpTopology) are unported ⇒ never fire ⇒ stay 0 (the gate
+/// 0-initialises the full key set).
+///
+/// ⚠ **CORRECTED 2026-11-29: `batchReattach` used to be listed as unported in the sentence above, four
+/// lines from the `116 => "batchReattach"` arm that contradicts it.** ✔ MEASURED by
+/// `rust/tests/batch_reattach.rs`: with `w_batch_reattach > 0` the move is proposed and accepted. It is
+/// off by DEFAULT (weight 0), which is a different statement from "never fires" — and the difference
+/// matters, because the stale wording is why the census believed BMTR needed no Rust test.  §X5 adds pruneGraftAlign(95)/slideNode(96)/slideNodeAlign(97)/
 /// sliceBranch(98) — free codes ≥95 (2/3/4 are indel slides); the gate's `mtName` maps them to the TS
 /// move names.
 pub fn builtin_move_name(code: u8) -> Option<&'static str> {

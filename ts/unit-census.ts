@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 3,
+  ported: 5,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 3,
+  d13Ported: 5,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -552,7 +552,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⛔ MEASURED 2026-11-29 — NOT COVERED, despite the wording below. `rust/tests/zero_move_weight.rs` has NO BMTR row (0 mentions of batch_reattach/bmtr), NO golden cell passes --weight-batch-reattach, and `batch_reattach_move` has ZERO test callers repo-wide — only the production dispatch at engine/state.rs:2899. ⇒ real work, all 3 TS blocks. ORIGINAL ROUTING: EXPLOIT THE OVERLAP — zero new test code. All three assertions already have a Rust home in shape: (a) "fires + accepts" is a `require` non-vacuity clause on a W3.A-2 `mcmc` golden cell, since --move-stats surfaces per-move-type proposed/accepted and the golden tier RE-MEASURES it on every verify; (b) "weight 0 ⇒ never fires" is the default-off contract rust/engine/run.rs:664 already encodes (w_batch_reattach != 0.0 ⇒ the X5 field is omitted ⇒ byte-identical) and whose cargo home is rust/tests/zero_move_weight.rs; (c) "never throws under strictMoves" is the Rust default (a kernel assert is a panic, exit 101). So: add a BMTR row to zero_move_weight.rs and a BMTR cell to W3.A-2, and record the pointer here rather than writing a third copy.',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/tests/batch_reattach.rs::batch_reattach_fires_and_accepts_with_exhaustive_candidates,batch_reattach_runs_clean_when_subsampled_and_mixed_with_realigning_movers,batch_reattach_never_fires_at_its_default_weight',
   },
   {
     suite: 'batch-reattach-trajectory.test.ts',
@@ -574,7 +575,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⛔ MEASURED 2026-11-29 — NOT COVERED. The named host `engine_move_chain_runs_natively` passes `x5_json = ""`, so the BMTR arm (MT=116) is never enabled; it asserts move_type 0/1 (treeScale/branchSlide) only. ⇒ real work, both TS blocks. ORIGINAL ROUTING: DISCHARGED by machinery Rust already has twice over — add a `w_batch_reattach > 0` case to rust/src/engine/tests.rs::engine_move_chain_runs_natively, whose existing assertion IS "trajectory digest must be reproducible" across two runs, and the BMTR arm is then covered. Every `mcmc` golden cell\'s trajectory-digest layer re-asserts the same property on each verify, and ExecMode::Audit is the lib DEFAULT (only the [[bin]] flips it). ⛔ Do NOT re-create this as a Rust "wasm parity" test — see notes: the file name is a misnomer and copying it would mint a third, misleadingly-named copy of a check that exists.',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/tests/batch_reattach.rs::the_batch_reattach_arm_is_a_deterministic_function_of_its_seed',
   },
   {
     suite: 'batched-deferred-weights.test.ts',
