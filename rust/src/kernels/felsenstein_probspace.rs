@@ -1015,6 +1015,263 @@ mod tests {
         assert!((log_total - ps_total).abs() < 1e-9, "MSA Δ={}", (log_total - ps_total).abs());
     }
 
+    /// ★★ **W12 port of `ts/__tests__/felsenstein-probspace.test.ts` — the two things the tests above
+    /// structurally cannot reach.**
+    ///
+    /// The census claimed the Rust module already covered *"every structural case the TS suite
+    /// covers"*. ✔ Measured 2026-11-29, wrong on two counts:
+    ///
+    /// ⛔ **(1) NO REAL GENERATOR.** `rand_log_branch` builds a random ROW-STOCHASTIC matrix straight
+    /// from an LCG. That is a valid transition matrix but it is not `exp(Q·t)`: its rows carry no
+    /// relationship to any equilibrium, so the reversibility structure a real generator induces —
+    /// `π_i P_ij = π_j P_ji`, the near-identity at small `t`, the strongly off-diagonal mass at large
+    /// `t` — is never present. The reference drives JC69, a GTR-ish `Q_ij = r·π_j`, and LG08.
+    ///
+    /// ⛔ **(2) NO DEPTH-3 TREE.** The fixtures are a 3-node cherry and a 7-node depth-2 balanced tree;
+    /// the reference also runs an 8-taxon depth-3 tree. This adds it — for INPUT BREADTH.
+    ///
+    /// ⚠⚠ **AND A CORRECTION TO MY OWN FIRST CLAIM, which said depth-3 reaches the rescaling cascade
+    /// that depth-2 cannot.** ✔ MEASURED: it does not, and neither does any other test here. With the
+    /// rescale at `:227` disabled outright, **all eleven tests in this module still pass** — so none of
+    /// them exercises the rescaling at all. Three levels is nowhere near f64's underflow floor. The
+    /// depth at which it bites is measured and pinned by
+    /// [`probspace_rescaling_is_required_on_a_deep_tree`]; what THIS test adds is a real generator and
+    /// a deeper topology, not rescaling pressure.
+    ///
+    /// ⚠ The alphabet here is DNA + protein rather than reading `lg.json`: the property under test is
+    /// the probspace/log-space IDENTITY, which is generator-agnostic, and a test that read a model
+    /// file would couple this module to `ts/__tests__/__data__/` — a directory bound for the attic.
+    #[test]
+    fn probspace_matches_logspace_under_a_real_generator_and_a_depth_3_tree() {
+        use crate::numerics::matexp::ReversibleExp;
+        use nalgebra::DMatrix;
+
+        /// JC69: every off-diagonal equal, rows summing to zero, uniform equilibrium.
+        fn jc69(a: usize) -> (Vec<f64>, Vec<f64>) {
+            let mut q = vec![0.0; a * a];
+            for (i, row) in q.chunks_mut(a).enumerate() {
+                for (j, v) in row.iter_mut().enumerate() {
+                    *v = if i == j { -1.0 } else { 1.0 / (a as f64 - 1.0) };
+                }
+            }
+            (q, vec![1.0 / a as f64; a])
+        }
+
+        /// The reference's GTR-ish generator `Q_ij = r·π_j` with a NON-uniform π — reversible, and
+        /// (unlike JC69) its equilibrium actually distinguishes the states.
+        fn f81_like(a: usize) -> (Vec<f64>, Vec<f64>) {
+            let raw: Vec<f64> = (0..a).map(|i| 1.0 + (i % 5) as f64 * 0.7).collect();
+            let tot: f64 = raw.iter().sum();
+            let pi: Vec<f64> = raw.iter().map(|x| x / tot).collect();
+            let mut q = vec![0.0; a * a];
+            for i in 0..a {
+                let mut off = 0.0;
+                for j in 0..a {
+                    if i != j {
+                        q[i * a + j] = pi[j];
+                        off += pi[j];
+                    }
+                }
+                q[i * a + i] = -off;
+            }
+            (q, pi)
+        }
+
+        /// `log exp(Q·t)` in row-major order — the thing `rand_log_branch` is NOT.
+        fn log_p(q: &[f64], pi: &[f64], a: usize, t: f64) -> Vec<f64> {
+            let rev = ReversibleExp::new(&DMatrix::from_row_slice(a, a, q), pi);
+            let m = rev.log_exp_at(t);
+            let mut out = vec![0.0; a * a];
+            for i in 0..a {
+                for j in 0..a {
+                    out[i * a + j] = m[(i, j)];
+                }
+            }
+            out
+        }
+
+        // ⛔ DEPTH-3, 8 leaves: 0..7 leaves, 8..11 cherries, 12/13 the two halves, 14 the root.
+        //    Postorder = children strictly before parents.
+        fn depth3_params(a: usize, q: &[f64], pi: &[f64], lens: &[f64]) -> FelsensteinParams {
+            let mut lbm: Vec<Vec<f64>> = vec![vec![]; 15];
+            for (c, &t) in lens.iter().enumerate().take(14) {
+                lbm[c] = log_p(q, pi, a, t);
+            }
+            FelsensteinParams {
+                alphabet_size: a,
+                block_size: a,
+                postorder: vec![0, 1, 8, 2, 3, 9, 12, 4, 5, 10, 6, 7, 11, 13, 14],
+                children_of: vec![
+                    vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], // 0-7 leaves
+                    vec![0, 1],   // 8
+                    vec![2, 3],   // 9
+                    vec![4, 5],   // 10
+                    vec![6, 7],   // 11
+                    vec![8, 9],   // 12
+                    vec![10, 11], // 13
+                    vec![12, 13], // 14 root
+                ],
+                log_branch_matrix_per_child: lbm,
+                log_pi: pi.iter().map(|p| p.ln()).collect(),
+                n_nodes: 15,
+                obs_to_aug_offsets: vec![],
+                obs_to_aug_flat: vec![],
+            }
+        }
+
+        // Branch lengths spanning four decades: the near-identity regime (1e-3) where probspace is
+        // least stressed, and the near-equilibrium one (1.5) where the deepest CLVs are smallest.
+        let lens = [0.3, 0.05, 0.4, 0.02, 0.25, 0.6, 0.1, 0.35, 0.2, 0.15, 0.5, 0.08, 1.5, 0.001];
+
+        let mut checked = 0usize;
+        for (a, label) in [(4usize, "DNA"), (20, "protein")] {
+            for (q, pi, gen) in [(jc69(a).0, jc69(a).1, "JC69"), (f81_like(a).0, f81_like(a).1, "F81-like")] {
+                let params = depth3_params(a, &q, &pi, &lens);
+                let branch = ProbspaceBranchMatrices::from_params(&params);
+                let mut ps = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+                let mut ls = FelsensteinScratch::new(params.n_nodes, a);
+                let all: Vec<Node> = (0..15u32).collect();
+
+                let cols: Vec<(Vec<Node>, Vec<(Node, u8)>)> = vec![
+                    // full column
+                    (all.clone(), (0..8u32).map(|n| (n, (n as u8 * 3) % a as u8)).collect()),
+                    // all leaves the same residue — the maximal-CLV case
+                    (all.clone(), (0..8u32).map(|n| (n, 1u8)).collect()),
+                    // a gapped clade: nodes 10/11/13 and leaves 4..7 absent
+                    (vec![0, 1, 8, 2, 3, 9, 12, 14], (0..4u32).map(|n| (n, (n as u8 + 2) % a as u8)).collect()),
+                    // a single leaf present — the deepest, most rescaling-sensitive read-out
+                    (vec![0, 8, 12, 14], vec![(0u32, 2u8)]),
+                ];
+
+                for (k, (nodes, residues)) in cols.iter().enumerate() {
+                    let lv = column_log_prob(&params, nodes, residues, 14, &mut ls);
+                    let pv = column_log_prob_probspace(&params, &branch, nodes, residues, 14, &mut ps);
+                    assert!(
+                        lv.is_finite() && pv.is_finite(),
+                        "{label}/{gen} col {k}: non-finite (log={lv}, probspace={pv})"
+                    );
+                    assert!(
+                        (lv - pv).abs() < 1e-9,
+                        "{label}/{gen} col {k}: probspace {pv} vs log-space {lv} (Δ={:.3e}) — a depth-3 \
+                         disagreement is the rescaling cascade, which depth-2 fixtures cannot reach",
+                        (lv - pv).abs()
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        // ⛔ NON-VACUITY: if the column set or the generator loop ever emptied, every assertion above
+        //    would vanish silently. 2 alphabets × 2 generators × 4 columns.
+        assert_eq!(checked, 16, "the comparison matrix shrank to {checked} cells");
+    }
+
+    /// ★★ **The rescaling is REQUIRED here — and was exercised by nothing before this.**
+    ///
+    /// ⛔ ✔ MEASURED 2026-11-30: with the rescale at `:227` disabled, every other test in this module
+    /// still passes. The probspace peel carries a per-node SCALE instead of working in logs, so its
+    /// whole reason for existing is that a long chain of multiplications underflows — and no fixture
+    /// was deep enough to make that happen. A depth-2 or depth-3 tree lands around `logL ≈ −13 … −130`,
+    /// comfortably inside f64.
+    ///
+    /// The measured threshold, on a 20-state JC69 caterpillar at branch length 0.5:
+    ///
+    /// | levels | logL | probspace WITHOUT rescaling |
+    /// |---|---|---|
+    /// | 40 | −130.3 | agrees |
+    /// | 120 | −391.6 | agrees |
+    /// | **300** | **−979.5** | **`-inf`** |
+    ///
+    /// ⇒ 300 levels puts the running product past `ln(f64::MIN_POSITIVE) ≈ −708`, the CLV flushes to
+    /// zero, and the read-out is `-inf` against a perfectly finite true answer. That is a SILENT WRONG
+    /// ANSWER of the worst kind — a likelihood of zero for a state the chain can reach — and it is what
+    /// this test pins.
+    ///
+    /// ⚠ A caterpillar rather than a balanced tree ON PURPOSE: depth is what accumulates scale, and a
+    /// balanced tree deep enough to underflow would need 2^300 leaves.
+    #[test]
+    fn probspace_rescaling_is_required_on_a_deep_tree() {
+        use crate::numerics::matexp::ReversibleExp;
+        use nalgebra::DMatrix;
+
+        let a = 20usize;
+        let levels = 300usize;
+        let t = 0.5f64;
+
+        let mut q = vec![0.0f64; a * a];
+        for (i, row) in q.chunks_mut(a).enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = if i == j { -1.0 } else { 1.0 / (a as f64 - 1.0) };
+            }
+        }
+        let pi = vec![1.0 / a as f64; a];
+        let lp = {
+            let rev = ReversibleExp::new(&DMatrix::from_row_slice(a, a, &q), &pi);
+            let m = rev.log_exp_at(t);
+            let mut o = vec![0.0f64; a * a];
+            for i in 0..a {
+                for j in 0..a {
+                    o[i * a + j] = m[(i, j)];
+                }
+            }
+            o
+        };
+
+        // Caterpillar: leaf k (0..levels) hangs off internal node `levels + k`, which also carries the
+        // previous internal node as its second child — a chain `levels` deep.
+        let n = 2 * levels + 1;
+        let mut children: Vec<Vec<Node>> = vec![vec![]; n];
+        let mut lbm: Vec<Vec<f64>> = vec![vec![]; n];
+        let mut postorder: Vec<Node> = Vec::with_capacity(2 * levels);
+        for k in 0..levels {
+            let internal = (levels + k) as Node;
+            let leaf = k as Node;
+            children[internal as usize].push(leaf);
+            lbm[leaf as usize] = lp.clone();
+            if k > 0 {
+                let prev = (levels + k - 1) as Node;
+                children[internal as usize].push(prev);
+                lbm[prev as usize] = lp.clone();
+            }
+            postorder.push(leaf);
+            postorder.push(internal);
+        }
+        let root = (2 * levels - 1) as Node;
+        let params = FelsensteinParams {
+            alphabet_size: a,
+            block_size: a,
+            postorder: postorder.clone(),
+            children_of: children,
+            log_branch_matrix_per_child: lbm,
+            log_pi: pi.iter().map(|p| p.ln()).collect(),
+            n_nodes: n,
+            obs_to_aug_offsets: vec![],
+            obs_to_aug_flat: vec![],
+        };
+        let residues: Vec<(Node, u8)> = (0..levels).map(|k| (k as Node, (k % a) as u8)).collect();
+
+        let branch = ProbspaceBranchMatrices::from_params(&params);
+        let mut ps = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+        let mut ls = FelsensteinScratch::new(params.n_nodes, a);
+        let lv = column_log_prob(&params, &postorder, &residues, root, &mut ls);
+        let pv = column_log_prob_probspace(&params, &branch, &postorder, &residues, root, &mut ps);
+
+        // ⛔ The load-bearing assertion: FINITE. Without rescaling this is `-inf`.
+        assert!(
+            pv.is_finite(),
+            "probspace returned {pv} on a {levels}-level tree — the per-node rescaling did not fire, so \
+             the CLV underflowed to zero and a reachable state scored likelihood 0"
+        );
+        assert!((lv - pv).abs() < 1e-6, "deep tree: log-space {lv} vs probspace {pv}");
+
+        // ⛔ NON-VACUITY: the tree must actually be deep enough to need rescaling, or this is just
+        //    another shallow case. ln(f64::MIN_POSITIVE) ≈ −708.4.
+        assert!(
+            lv < -709.0,
+            "the fixture scores {lv}, which is INSIDE f64's range — it no longer exercises rescaling, \
+             and the assertion above has gone vacuous"
+        );
+    }
+
     /// Micro-benchmark: probspace vs log-space ns/column at protein scale (A=20),
     /// balanced 4-leaf tree.  Printed with `cargo test -- --nocapture`.
     #[test]

@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 8,
+  ported: 9,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 8,
+  d13Ported: 9,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1579,7 +1579,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-29 — PARTIAL. The claim "every structural case the TS suite covers" is WRONG on two counts: (a) the Rust fixtures build RANDOM row-stochastic log matrices from an LCG, so no real generator (JC69 / GTR-ish / LG08) is ever exponentiated; (b) there is no 8-taxon depth-3 tree — only cherry (3 nodes) and balanced (7) — and depth-3 is exactly where probspace RESCALING can diverge. ORIGINAL ROUTING: rust/src/kernels/felsenstein_probspace.rs tests — ★ ALREADY HOMED, which makes this the cheapest row in the batch and a useful D13 sizing datapoint (the 299 count is not 299 full ports). MEASURED: the Rust test mod already carries profile_probspace_matches_logspace_{cherry_dna,balanced_protein}, probspace_matches_logspace_{cherry_dna,balanced_dna,cherry_protein,balanced_protein}, probspace_whole_msa_matches_sum, and its column sets include a gapped leaf AND an all-gap (read-out-node-only) column plus a read-out at an internal subtree root — i.e. every structural case the TS suite covers. ONE residual leg: the TS suite drives REAL generators (JC69, a GTR-ish Q_ij=r·π_j, and LG08 read from __data__/lg.json via denseRateMatrixFromJSON) through precomputeFelsensteinParams, whereas the Rust tests synthesise random row-stochastic LOG-transition matrices directly from an LCG and never build from a Q — so the Rust parity never sees the output of the real exp(Q·t) eigensolve. Add one LG08-sourced case. ⚠ Also note the TS suite can no longer use ColumnLogProb as its oracle (it DELEGATES to the probspace kernel) and anchors on ColumnLogProfile instead — a self-oracle hazard the Rust mod already avoids by calling column_log_prob (the genuine log-space peel).',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/kernels/felsenstein_probspace.rs::probspace_matches_logspace_cherry_dna,probspace_matches_logspace_balanced_dna,probspace_matches_logspace_cherry_protein,probspace_matches_logspace_balanced_protein,probspace_whole_msa_matches_sum,probspace_matches_logspace_under_a_real_generator_and_a_depth_3_tree,probspace_rescaling_is_required_on_a_deep_tree',
   },
   {
     suite: 'felsenstein-updown-rust-parity.test.ts',
