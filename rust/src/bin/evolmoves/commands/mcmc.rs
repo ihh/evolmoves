@@ -317,13 +317,42 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     let auto_burn_in = auto_burn_in || target_ess.is_some();
     // The TS CLI's "implies --time-tree" auto-implies, as ONE ordered rule table (see
     // `apply_time_tree_implies`): a tree-prior selector, then --strict-clock, then --calibrate/--constraint.
-    // Order + the one-note-only behaviour mirror `ts/cli/evolmoves.ts` exactly.  (The per-prior
-    // `impliesTimeTreeMessage` lives in the plugin-descriptor registry, whose Rust struct does not expose
-    // that field yet, so the tree-prior rule implies SILENTLY — the pre-existing native behaviour.)
-    let tree_prior_selected = yule || birth_death || growth_coalescent_exp || growth_coalescent_logistic
-        || fbd || bdsky || bdsir || phydyn || epiinf || bdmm || masco || seir_phydyn;
+    // Order + the one-note-only behaviour mirror `ts/cli/evolmoves.ts` exactly.
+    //
+    // ★ **W6.A-15 (2026-11-29): the tree-prior rule used to imply SILENTLY.**  TS prints the selected
+    // prior's `impliesTimeTreeMessage`; the native printed nothing, because the Rust descriptor struct
+    // did not expose that field — ✔ measured on `--yule` / `--birth-death` / `--fbd`, all three exit 0
+    // with an EMPTY native stderr against a one-line TS note.  Not cosmetic: the note is how a user
+    // learns their run just became a DATED time-tree analysis, which changes what the output means.
+    // W8-7b widened the struct, so the message is now DERIVED from the registry rather than
+    // transcribed — the 12 wordings cannot drift from TS, and only the flag→field binding (which clap
+    // forces to be named) is local.
+    let tree_prior_flag: Option<&str> = if yule { Some("yule") }
+        else if birth_death { Some("birthDeath") }
+        else if fbd { Some("fbd") }
+        else if bdsky { Some("bdsky") }
+        else if bdsir { Some("bdsir") }
+        else if phydyn { Some("phydyn") }
+        else if seir_phydyn { Some("seirPhydyn") }
+        else if epiinf { Some("epiinf") }
+        else if growth_coalescent_exp { Some("growthCoalescentExp") }
+        else if growth_coalescent_logistic { Some("growthCoalescentLogistic") }
+        else if bdmm { Some("bdmm") }
+        else if masco { Some("masco") }
+        else { None };
+    // ⚠ An if/else CHAIN is faithful here only because the tree priors are MUTUALLY EXCLUSIVE — TS's
+    //    `selectTreePrior` refuses two at once ("both own the tree prior; choose one"), and the native
+    //    census refuses the same pairing earlier, so at most one arm can be live.
+    let tree_prior_note: String = tree_prior_flag
+        .and_then(|fk| {
+            evolmoves::cli::plugin_descriptors::all_plugins()
+                .into_iter()
+                .find(|p| p.flag_key == fk)
+                .and_then(|p| p.implies_time_tree_message)
+        })
+        .unwrap_or_default();
     let time_tree = apply_time_tree_implies(time_tree, quiet, &[
-        (tree_prior_selected, ""),
+        (tree_prior_flag.is_some(), tree_prior_note.as_str()),
         (strict_clock, "--strict-clock implies --time-tree."),
         (calibrate.is_some() || constraint.is_some(), "--calibrate / --constraint imply --time-tree."),
         // NB `--date-uncertainty` does NOT auto-imply in TS (its consumption sits inside

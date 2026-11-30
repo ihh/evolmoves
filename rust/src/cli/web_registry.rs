@@ -257,3 +257,64 @@ mod tests {
         assert_eq!(v["gitSha"], "deadbeef");
     }
 }
+
+/// ★ **W6.A-15's drift guard: every tree prior that TS announces, the native can announce too.**
+///
+/// ⛔ The native's flag→descriptor binding in `commands/mcmc.rs` is a 12-arm `if/else` chain, because
+/// clap gives each flag its own named field — there is no way to iterate them. That is the one part
+/// of the rule that stays hand-written, so it is the one part that can go stale: a NEW tree prior
+/// added to the registry with an `impliesTimeTreeMessage` but no arm would auto-imply SILENTLY, which
+/// is exactly the defect W6.A-15 repaired.
+///
+/// ⚠ This cannot check the `if/else` chain directly (it is in the `[[bin]]` crate, not the lib), so it
+/// pins the POPULATION: the set of descriptors carrying the message. A change to that set fails here
+/// and the failure names the chain as what to update.
+#[cfg(test)]
+mod implies_time_tree_tests {
+    use super::*;
+
+    /// The flag keys whose descriptor announces the `--time-tree` implication, and which
+    /// `commands/mcmc.rs`'s `tree_prior_flag` chain must therefore cover.
+    const ANNOUNCING: &[&str] = &[
+        "yule", "birthDeath", "fbd", "bdsky", "bdsir", "phydyn", "seirPhydyn", "epiinf",
+        "growthCoalescentExp", "growthCoalescentLogistic", "bdmm", "masco",
+    ];
+
+    #[test]
+    fn the_set_of_priors_that_announce_the_time_tree_implication_is_unchanged() {
+        let mut live: Vec<String> = crate::cli::plugin_descriptors::all_plugins()
+            .into_iter()
+            .filter(|p| p.implies_time_tree_message.is_some())
+            .map(|p| p.flag_key)
+            .collect();
+        live.sort();
+        let mut want: Vec<String> = ANNOUNCING.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(
+            live, want,
+            "the set of tree priors carrying `impliesTimeTreeMessage` CHANGED. Add (or remove) the \
+             matching arm in `commands/mcmc.rs`'s `tree_prior_flag` chain in the same commit — a prior \
+             with a message but no arm auto-implies --time-tree SILENTLY, which is W6.A-15's defect."
+        );
+    }
+
+    /// ⛔ NON-VACUITY: an empty message would satisfy the set check while printing nothing.
+    #[test]
+    fn every_announcing_prior_has_a_substantive_message_naming_its_flag() {
+        for p in crate::cli::plugin_descriptors::all_plugins() {
+            let Some(m) = p.implies_time_tree_message.as_deref() else { continue };
+            assert!(m.len() > 20, "{}: implies-message is a placeholder {m:?}", p.flag_key);
+            assert!(
+                m.contains("implies --time-tree"),
+                "{}: the message must say WHICH flag implies what; got {m:?}",
+                p.flag_key
+            );
+            let flag = p.cli_flag.as_deref().unwrap_or("");
+            assert!(
+                !flag.is_empty() && m.starts_with(flag),
+                "{}: the message must open with its own flag {flag:?}; got {m:?}",
+                p.flag_key
+            );
+        }
+    }
+}

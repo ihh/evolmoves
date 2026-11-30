@@ -299,7 +299,7 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
 
-### Rust-endgame Phase B, increment 15 — W8-4: the web registry, emitted natively (2026-11-29)
+### Rust-endgame Phase B, increment 15 — W8-4 + W6.A-15: the web registry emitted natively, and a silent auto-imply (2026-11-29)
 Plan §3 W8-4, track **B-4** — step (3) of W8-7's flip order, the one it puts LAST because it touches
 the web build.
 - **⛔ THE ROW UNDERSTATES THE SCOPE: three of the registry's six fields had no Rust home.**  It reads
@@ -351,9 +351,26 @@ the web build.
   So four cargo tests pin the structural contract: 9 output types, both base models, 42 plugins, every
   plugin output resolving, and the injected `version` (41 registry keys vs the dump's 40), each with a
   non-vacuity floor.
-- **GATES:** cargo **412**/0 (+4) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
+- **★ AND IT CLOSED TWO MORE ROWS.**  **W8-6** (*"expose `impliesTimeTreeMessage` on the Rust descriptor
+  struct"*) was already satisfied by W8-7b's widening — which **unblocked W6.A-15**, fixed here: ✔ measured,
+  `--yule`/`--birth-death`/`--fbd` auto-implied `--time-tree` with **EMPTY native stderr** against TS's
+  one-line note.  ⛔ Not cosmetic — that note is how a user learns their run just became a DATED analysis,
+  which changes what every output MEANS.  ✔ After: byte-identical to TS on three priors, `-q` still
+  silences it.  ★ The message is DERIVED from the registry so the 12 wordings cannot drift; only the
+  flag→field binding is local (clap forces it), so a cargo guard pins the POPULATION and names the
+  `if/else` chain as what to update.  ⚠ That chain is faithful ONLY because tree priors are mutually
+  exclusive — TS's `selectTreePrior` refuses two at once, as does the native census.
+- **⛔ And W8-5 is CLOSED AS A MEASURED NO-OP, its premise false.**  It says `evolmoves build-info`
+  *"already emits exactly this class of fact"*; ✔ `build-info` carries **NONE** of kernel-provenance's
+  three fields (`hash`/`commit`/`dirty`) and **structurally cannot** know the WASM hash, since it
+  describes the NATIVE binary's own compile.  Re-sourcing would LOSE the attestation.  ★ The motive does
+  not apply either: `scripts/emit-kernel-provenance.mjs` imports **only Node builtins**, so it survives
+  the retirement untouched.  ⚠ The one real observation, recorded: W2-2's committed
+  `WASM-PROVENANCE.json` already carries the same three facts for a different consumer (ledger RUNTIME
+  vs test-tier STALENESS).
+- **GATES:** cargo **414**/0 (+6) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **370/370 suites, 3261/3261** · `registry.test` 32/32 · the three censuses 19/19 · the full
-  `native-cli` tier · all three clippy seam-gates 0 · typecheck 0 · ✔ drift gate proven to bite
+  `native-cli` tier **75/75 suites, 770/770 tests** · the 10 tree-prior suites **285/285** · all three clippy seam-gates 0 · typecheck 0 · ✔ drift gate proven to bite
   (hand-editing the committed registry fails naming the line).  ⚠ **`cd web && npm run build` was NOT
   run — `web/node_modules` is absent in this environment.**  The build no longer depends on `ts/` or
   on cargo (it reads a committed file), and `web/src/registry.ts` is untouched, but that is reasoning,
