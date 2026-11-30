@@ -893,6 +893,147 @@ fn epiinf_master_eq_reductions() {
     assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
 }
 
+/// ★★ **W12 port of `ts/__tests__/epiinf.test.ts` — the five properties `epiinf_master_eq_reductions`
+/// does not carry.**
+///
+/// That test covers 5 of the reference's 10 blocks, and 3 of those 5 more weakly. ✔ Measured
+/// 2026-11-29; the gaps, each a different kind of blind spot:
+///
+/// * **an INDEPENDENT integration.** Every existing assertion compares the RK4 against an assembled
+///   *density* (bdsky / fbd closed forms). ⛔ A density can agree while `E` and `logQ` are BOTH wrong
+///   in compensating directions, because they enter it with opposite signs. The reference's
+///   forward-Euler block is the only assertion in the file sharing no code with the RK4, and it was
+///   the only one with no Rust counterpart.
+/// * **pointwise `E`/`logQ` against the closed form.** ✔ `fbd_e`/`fbd_log_q` had ZERO test callers
+///   repo-wide — the functions the EpiInf integrator is supposed to reproduce were never compared to
+///   it directly.
+/// * **the SUBCRITICAL regime** (`R_e < 1`, a declining epidemic). The existing test uses `R_e = 2`
+///   only. Subcritical is not a cosmetic variation: it is the regime BDSKY exists to detect, and it
+///   flips the sign of `λ − μ − ψ`, which is the exponent governing the whole integration.
+/// * **ρ = 1 with EXTANT tips.** The existing R2 runs a serial-only tree, so `n_extant == 0` and the
+///   `N₀·log ρ` extant-sampling term of the FBD density is multiplied by zero — i.e. the ρ = 1
+///   reduction never actually exercises the term that ρ is about.
+#[test]
+fn epiinf_independent_integration_subcritical_and_extant_sampling() {
+    use crate::engine::timetree::{fbd_e, fbd_log_q};
+
+    // ⛔ An INDEPENDENT integrator: forward Euler, written here, sharing no code with the RK4 under
+    //    test. Deliberately a different (and worse) method — agreement to Euler's own O(h) accuracy is
+    //    evidence about the ODE being solved, which a second RK4 could not give.
+    let euler = |lambda: f64, mu: f64, psi: f64, rho: f64, target: f64, steps: usize| -> (f64, f64) {
+        let tot = lambda + mu + psi;
+        let (mut e, mut l) = (1.0 - rho, 0.0f64);
+        let h = target / steps as f64;
+        for _ in 0..steps {
+            let de = mu - tot * e + lambda * e * e;
+            let dl = 2.0 * lambda * e - tot;
+            e += h * de;
+            l += h * dl;
+        }
+        (e, l)
+    };
+
+    for (re, delta, s, label) in [
+        (2.0f64, 1.3f64, 0.35f64, "supercritical R_e=2"),
+        // ⛔ THE SUBCRITICAL REGIME — a DECLINING epidemic, which the existing test never visits.
+        (0.8, 1.1, 0.4, "subcritical R_e=0.8"),
+        (1.0, 1.2, 0.3, "critical R_e=1"),
+    ] {
+        let (lambda, mu, psi) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+        for &rho in &[0.0f64, 0.5, 1.0] {
+            let ages = [0.1f64, 0.4, 0.9, 1.7];
+            let (e_rk4, l_rk4) =
+                integrate_epiinf_eq(lambda, mu, psi, rho, &ages, Some(400)).expect("integrates");
+
+            for (k, &age) in ages.iter().enumerate() {
+                // (a) vs the INDEPENDENT Euler integration.
+                //
+                // ⛔ Asserted as FIRST-ORDER CONVERGENCE, not against a fixed tolerance. Euler's global
+                //    error is O(h), so "how close is close enough" depends on the age, the rates and
+                //    the step count — exactly the kind of number that gets quietly widened until the
+                //    test passes. ⚠ My first version used a flat `< 1e-5` on logQ and FAILED at
+                //    age=1.7 with a residual of 1.5e-5, which is Euler behaving correctly.
+                //
+                //    Halving `h` must halve the error. That is a statement about the two integrators
+                //    solving the SAME ODE, it needs no tolerance, and a genuinely different ODE fails
+                //    it because the error would converge to a nonzero constant instead.
+                let (e_n, l_n) = euler(lambda, mu, psi, rho, age, 20_000);
+                let (e_2n, l_2n) = euler(lambda, mu, psi, rho, age, 40_000);
+                for (what, coarse, fine, exact) in [
+                    ("E", e_n, e_2n, e_rk4[k]),
+                    ("logQ", l_n, l_2n, l_rk4[k]),
+                ] {
+                    let (err_n, err_2n) = ((coarse - exact).abs(), (fine - exact).abs());
+                    if err_n < 1e-12 {
+                        continue; // already exact at the coarse step (ρ=1, age→0): nothing to halve
+                    }
+                    assert!(
+                        err_2n < err_n * 0.6,
+                        "{label} rho={rho} age={age}: {what} Euler error did not halve when h did \
+                         ({err_n:.3e} -> {err_2n:.3e}). A first-order method converging to a NONZERO \
+                         residual means the two integrators are solving different equations."
+                    );
+                }
+
+                // (b) vs the CLOSED FORM the integrator is supposed to reproduce. ✔ Before this,
+                //     fbd_e/fbd_log_q had zero test callers anywhere in the repo.
+                let e_cf = fbd_e(age, lambda, mu, psi, rho);
+                let q_cf = fbd_log_q(age, lambda, mu, psi, rho);
+                assert!(
+                    (e_rk4[k] - e_cf).abs() < 1e-8,
+                    "{label} rho={rho} age={age}: E numeric={} closed-form={e_cf}",
+                    e_rk4[k]
+                );
+                assert!(
+                    (l_rk4[k] - q_cf).abs() < 1e-7,
+                    "{label} rho={rho} age={age}: logQ numeric={} closed-form={q_cf}",
+                    l_rk4[k]
+                );
+            }
+            // ⛔ NON-VACUITY: E(0)=1−ρ and the comparisons above are trivially satisfied if E never
+            //    moves. At ρ=1 it starts at 0 and must RISE; the agreement is only meaningful on a
+            //    solution that actually evolves.
+            assert!(
+                e_rk4.iter().any(|&v| (v - (1.0 - rho)).abs() > 1e-3),
+                "{label} rho={rho}: E never moved off its initial value — the integration is inert"
+            );
+        }
+    }
+
+    // ⛔ ρ = 1 WITH EXTANT TIPS. The existing R2 reduction runs a serial-only tree, so n_extant == 0
+    //    and the FBD density's `N₀·log ρ` term is multiplied by zero — the ρ=1 case never exercises
+    //    the term ρ is about. Here two tips sit at age 0, so n_extant == 2.
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(0, 3));
+    tree.insert(make_branch_key(1, 3));
+    tree.insert(make_branch_key(2, 4));
+    tree.insert(make_branch_key(3, 4));
+    let mut nt = FxHashMap::default();
+    nt.insert(0u32, 0.0f64); // extant
+    nt.insert(1u32, 0.0); // extant
+    nt.insert(2u32, 0.3); // serial
+    nt.insert(3u32, 0.5);
+    nt.insert(4u32, 0.8);
+    let (re, delta, s) = (2.0f64, 1.3f64, 0.35f64);
+    let (lambda, mu, psi) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+    let (ne, serial, internal) = bdsky_tree_stats(&tree, &nt, 1.0);
+    assert_eq!(ne, 2, "the fixture must have TWO extant tips, or this case is the old one again");
+    let epi = epiinf_log_density(re, delta, s, 1.0, &internal, &serial, ne, true, Some(400));
+    let fb = fbd_log_density(&internal, &serial, ne, lambda, mu, psi, 1.0, true);
+    assert!(
+        (epi - fb).abs() < 1e-6,
+        "rho=1 with n_extant=2: epiinf={epi} fbd={fb} — the extant-sampling term disagrees"
+    );
+    assert!(epi.is_finite());
+
+    // …and the term is REACHED: at ρ<1 the same tree must score differently, or `rho` is inert here.
+    let epi_half = epiinf_log_density(re, delta, s, 0.5, &internal, &serial, ne, true, Some(400));
+    assert!(
+        (epi - epi_half).abs() > 1e-6,
+        "rho=1 and rho=0.5 scored the same on a tree with extant tips — rho is not reaching the density"
+    );
+}
+
 /// BDMM (Inc 15): the coupled E-system + g-propagator density, validated INDEPENDENTLY of the chain
 /// gate — K=1 ⇒ BDSKY (the load-bearing reduction), the FORWARD/no-transpose migration convention
 /// (asymmetric-migration sensitivity, which K=1 is blind to), and the skyline-mig⇒shared reduction.

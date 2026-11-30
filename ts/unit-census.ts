@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 7,
+  ported: 8,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 7,
+  d13Ported: 8,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1424,7 +1424,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-29 — PARTIAL (5 of 10 TS blocks, 3 of those weaker). `epiinf_master_eq_reductions` covers TS 3/4/5/6/7; GAPS = the INDEPENDENT forward-Euler cross-check (the only assertion sharing no code with the RK4), the pointwise E/logQ-vs-fbd comparison (fbd_e/fbd_log_q have zero test callers), the subcritical Re=0.8 regime, the rho=1 case with nExtant=2 (Rust runs serial-only, so the N0*log rho term is unexercised), and the term/operator/sampleInitial wiring blocks. ORIGINAL ROUTING: rust/src/engine/tests.rs::epiinf_master_eq_reductions (W12-5) — MOSTLY ALREADY DONE, which is the finding. That test already carries R1 (ρ=0 ⇒ bdsky L=1), R2 (ρ=1 ⇒ fbd), R3 (RK4 convergence), R5 (non-ascending ages ⇒ None) and R6 (the four out-of-support −∞ cases) — i.e. 8 of the TS suite\'s 10 blocks are re-expressed, and R4 (the age-0 serial-tip landmine) is a Rust assertion the TS suite does NOT have. The DELTA is only two things: (i) the INDEPENDENT forward-Euler integration of the same E-ODE (the TS suite\'s one assertion that shares no code with the RK4 — the most valuable single assertion in the file and absent Rust-side), and (ii) the sampleInitial in-support check against the existing `EngineState::sample_initial_epiinf` (state.rs:1163), which has no test',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/tests.rs::epiinf_master_eq_reductions,epiinf_independent_integration_subcritical_and_extant_sampling',
   },
   {
     suite: 'exec-mode.test.ts',
