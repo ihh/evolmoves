@@ -893,6 +893,102 @@ fn epiinf_master_eq_reductions() {
     assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
 }
 
+/// ★★ **W12 port of `ts/__tests__/mascot-serial.test.ts` — the MASCO structured coalescent's
+/// reduction, on a DATED tree.**
+///
+/// ⚠ MASCO was the ONE structured tree prior in this file with no reduction test: `bdsky`, `phydyn`,
+/// `epiinf` and `bdmm` all have siblings above. The gap mattered for a specific reason — MASCO's
+/// backward walk consumes the MERGED sampling+coalescence timeline, so a dated leaf has to enter as a
+/// sampling event at its own age. ⛔ If it did not, the interval lineage-counts would differ and the
+/// density would silently disagree with the serial coalescent while remaining perfectly finite.
+///
+/// The reduction is exact rather than approximate: at K=1 every lineage's deme-probability vector is
+/// `[1]`, so the no-coalescence penalty over an interval with `j` lineages is `C(j,2)·w/Ne` and each
+/// coalescence contributes `−log Ne` — precisely `coalescent_log_density`. ⇒ the two must agree for
+/// ANY `nsub`, which is what makes this a property rather than a tolerance.
+#[test]
+fn masco_structured_coalescent_reductions() {
+    use crate::engine::timetree::{coalescent_intervals, coalescent_log_density, masco_log_density};
+
+    // 3-leaf tree ((A,B)P, C)R — A,B contemporaneous, C dated at age `d_c`.
+    let (a, b, c, pp, r) = (0u32, 1u32, 2u32, 3u32, 4u32);
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(a, pp));
+    tree.insert(make_branch_key(b, pp));
+    tree.insert(make_branch_key(pp, r));
+    tree.insert(make_branch_key(c, r));
+    let nt = |d_c: f64, t_p: f64, t_r: f64| {
+        let mut m = FxHashMap::default();
+        m.insert(a, 0.0);
+        m.insert(b, 0.0);
+        m.insert(c, d_c);
+        m.insert(pp, t_p);
+        m.insert(r, t_r);
+        m
+    };
+    let one_deme = {
+        let mut m = FxHashMap::default();
+        m.insert(a, 0usize);
+        m.insert(b, 0);
+        m.insert(c, 0);
+        m
+    };
+
+    // ⛔ THE K=1 REDUCTION on DATED trees — the assertion the whole suite exists for.
+    //    The last row (d_c = 0.0) is the CONTEMPORANEOUS regression: with every tip at age 0 the
+    //    merged timeline collapses back to Kingman's, so a walk that mishandled sampling events
+    //    would still pass it. It is kept BECAUSE it is the weak case — it pins that generalising to
+    //    serial sampling did not break the case that worked before.
+    for (d_c, t_p, t_r) in [(0.5f64, 0.6f64, 1.0f64), (0.3, 0.5, 1.0), (0.9, 0.6, 1.2), (0.0, 0.5, 1.0)] {
+        let times = nt(d_c, t_p, t_r);
+        let ne = 1.3f64;
+        let (n, s_stat) = coalescent_intervals(&tree, &times);
+        let serial = coalescent_log_density(n, ne, s_stat);
+        let masco = masco_log_density(&tree, &times, &one_deme, &[ne], &[], 8, None);
+        assert!(
+            (masco - serial).abs() < 1e-9,
+            "K=1 dated reduction (d_c={d_c}): masco={masco} serial={serial} — if the dated tip did not \
+             enter as a SAMPLING event, the interval lineage-counts differ and S with them"
+        );
+        assert!(masco.is_finite());
+    }
+
+    // ⛔ NON-VACUITY for the loop above: the dated fixtures must actually differ from the
+    //    contemporaneous one, or "it reduces" is being asserted four times about one tree.
+    let flat = {
+        let t = nt(0.0, 0.5, 1.0);
+        let (n, s) = coalescent_intervals(&tree, &t);
+        coalescent_log_density(n, 1.3, s)
+    };
+    let dated = {
+        let t = nt(0.9, 0.6, 1.2);
+        let (n, s) = coalescent_intervals(&tree, &t);
+        coalescent_log_density(n, 1.3, s)
+    };
+    assert!((flat - dated).abs() > 1e-6, "the dated and contemporaneous fixtures score the same");
+
+    // A 2-deme dated fixture: finite, and SENSITIVE to which deme the dated tip is in. ⚠ The
+    // sensitivity check is what separates a working structured walk from one that silently ignores
+    // the deme labels — a density that is merely finite proves nothing about structure.
+    let times = nt(0.5, 0.6, 1.0);
+    let mk = |dc: usize| {
+        let mut m = FxHashMap::default();
+        m.insert(a, 0usize);
+        m.insert(b, 0);
+        m.insert(c, dc);
+        m
+    };
+    let d01 = masco_log_density(&tree, &times, &mk(1), &[1.0, 1.0], &[0.2, 0.2], 16, None);
+    let d00 = masco_log_density(&tree, &times, &mk(0), &[1.0, 1.0], &[0.2, 0.2], 16, None);
+    assert!(d01.is_finite() && d00.is_finite(), "2-deme dated density must be finite: {d01}, {d00}");
+    assert!(
+        (d01 - d00).abs() > 1e-3,
+        "moving the DATED tip between demes changed the density by {:.3e} — the deme labels are not \
+         reaching the backward walk",
+        (d01 - d00).abs()
+    );
+}
+
 /// ★★ **W12 port of `ts/__tests__/epiinf.test.ts` — the five properties `epiinf_master_eq_reductions`
 /// does not carry.**
 ///

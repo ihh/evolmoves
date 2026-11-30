@@ -161,6 +161,64 @@ mod tests {
         assert_eq!(got, expected, "SUBSTITUTION_OWNERS drifted from the TS plugin registry");
     }
 
+    /// ★★ **W12 port of `ts/__tests__/tree-prior-ownership.test.ts` — the ACCEPTING branch, and the
+    /// drift guard `TREE_PRIORS` never had.**
+    ///
+    /// ⛔ ✔ MEASURED 2026-11-30: the only `tree_priors` fixture in this file is the two-element
+    /// REJECTION above. The accepting branch is exercised at length **0** only (via
+    /// `..Default::default()`), so the predicate `tree_priors.len() > 1` written as `>= 1` would pass
+    /// every test here — i.e. a build that refused EVERY dated run would be green.
+    #[test]
+    fn exactly_one_tree_prior_is_accepted() {
+        for flag in TREE_PRIORS {
+            let a = ActiveComposition { tree_priors: vec![flag], ..Default::default() };
+            assert!(
+                a.check().is_ok(),
+                "a single tree prior ({flag}) must be ACCEPTED; got {:?}",
+                a.check()
+            );
+        }
+        // …and none at all is fine (an undated Mode-1 run).
+        assert!(ActiveComposition::default().check().is_ok());
+        // ⛔ NON-VACUITY: the list must be non-empty, or the loop asserts nothing.
+        assert!(TREE_PRIORS.len() >= 12, "TREE_PRIORS shrank to {}", TREE_PRIORS.len());
+    }
+
+    /// ★ `TREE_PRIORS` had NO drift guard, while its sibling `SUBSTITUTION_OWNERS` has one.
+    ///
+    /// ⛔ ✔ Measured: `grep TREE_PRIORS` returns three hits, all inside this file — so a tree prior
+    /// dropped from the list would make its double-ownership refusal silently VANISH, with nothing
+    /// red. The registry carries the same population (`exclusiveGroup: 'tree-prior'`), so the
+    /// cross-check is available and was simply absent.
+    #[test]
+    fn tree_priors_match_the_plugin_registry() {
+        let all = crate::cli::plugin_descriptors::all_plugins();
+        // ⚠ `exclusiveGroup == "tree-prior"` alone OVER-COLLECTS, and the first version of this test
+        //    failed because of it: the registry puts **13** descriptors in that group, because the
+        //    DEFAULT constant coalescent (`--time-tree`) shares it. ✔ Measured.
+        //
+        //    The discriminator is principled rather than an exclusion by name: a tree-prior SELECTOR
+        //    is one that IMPLIES `--time-tree` (and carries the message saying so), whereas the
+        //    default coalescent *is* `--time-tree` and cannot imply itself. That is the same
+        //    population W6.A-15's auto-imply chain covers, so the two stay consistent by construction.
+        let mut expected: Vec<String> = all
+            .iter()
+            .filter(|d| d.exclusive_group.as_deref() == Some("tree-prior"))
+            .filter(|d| d.implies_time_tree_message.is_some())
+            .filter_map(|d| d.cli_flag.clone())
+            .collect();
+        let mut got: Vec<String> = TREE_PRIORS.iter().map(|s| s.to_string()).collect();
+        expected.sort();
+        got.sort();
+        assert_eq!(
+            got, expected,
+            "TREE_PRIORS drifted from the TS plugin registry — a prior missing here loses its \
+             double-ownership refusal with no other test going red"
+        );
+        // ⛔ NON-VACUITY: a filter that matched nothing would make the comparison two empty lists.
+        assert_eq!(expected.len(), 12, "the tree-prior SELECTOR population changed: {expected:?}");
+    }
+
     /// ★ 2026-10-29 — THE CENSUS PUSH ORDER MUST EQUAL `SUBSTITUTION_OWNERS`' ORDER.
     ///
     /// `commands/mcmc.rs` builds `ActiveComposition.sub_owners` with a hand-written sequence of

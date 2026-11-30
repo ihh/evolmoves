@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 9,
+  ported: 11,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 9,
+  d13Ported: 11,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2010,7 +2010,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: '`runDeterminismHashVector`/`firstDivergence` (ts/ledger/determinism-harness.ts:34) — a pinned 3-leaf DNA chain through the real `runMCMC`, digested by `hashChainState` (ts/ledger/state-digest.ts:53) every 25 iterations',
     assertKinds: ['invariant', 'other'],
     rustCounterpart: 'exists',
-    destination: '★ ALREADY DISCHARGED — no new cargo test. `rust/src/engine/tests.rs:265 engine_move_chain_runs_natively` asserts BOTH halves this suite makes, on the same shape: `assert_eq!(h1, h2, "trajectory digest must be reproducible across identical native runs")` (:323) and `assert_ne!(h1, trajectory_fnv1a(&out_bl), "digest must be sensitive to a trajectory change")` (:325) — i.e. the reproducibility control AND the non-degeneracy guard that stops a constant hash passing it. The LEDGER-specific digest half follows its subject to **W9-16** (re-point the harness onto wasm), which the plan already owns as "the ONE place \'app-layer TS stays\' and \'no TS kernel\' conflict" (line 1344)',
+    destination: '⚠ MEASURED 2026-11-30 — PARTIAL, not "ALREADY DISCHARGED". `engine_move_chain_runs_natively` covers same-seed reproducibility, but: (a) it never varies the SEED (both runs use 999; its assert_ne perturbs the bl-prior, a different axis); (b) it digests the per-move TRAJECTORY, where the reference digests the chain STATE at 20 checkpoints — a state nondeterminism leaving the move/accept stream identical is invisible to it; (c) ✔ grep for hash_chain_state/state_digest over rust/ returns ZERO; (d) decisive: the reference runs alignSubtree+pruneGraftAlign+pruneGraft on a GAPPED fixture, Rust runs treeScale+branchSlide on an UNGAPPED one — the Map-iteration-order class it guards lives in the alignment/topology surgery the Rust test never enters. ORIGINAL ROUTING: ★ ALREADY DISCHARGED — no new cargo test. `rust/src/engine/tests.rs:265 engine_move_chain_runs_natively` asserts BOTH halves this suite makes, on the same shape: `assert_eq!(h1, h2, "trajectory digest must be reproducible across identical native runs")` (:323) and `assert_ne!(h1, trajectory_fnv1a(&out_bl), "digest must be sensitive to a trajectory change")` (:325) — i.e. the reproducibility control AND the non-degeneracy guard that stops a constant hash passing it. The LEDGER-specific digest half follows its subject to **W9-16** (re-point the harness onto wasm), which the plan already owns as "the ONE place \'app-layer TS stays\' and \'no TS kernel\' conflict" (line 1344)',
     size: 'XS',
     blockers: 'nothing for the kernel half (discharged today); W9-16 for the ledger half — and see notes: W9-16 has an unlisted prerequisite in `state-digest.ts`',
     ported: 'no',
@@ -2244,7 +2244,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — a new `masco_structured_coalescent_reductions`, sitting beside the ALREADY-PRESENT siblings bdsky_reductions_and_helpers (:652), phydyn_sir_coalescent_reductions (:773), epiinf_master_eq_reductions (:842), bdmm_multitype_reductions (:900). ★ MASCO is the ONE structured tree prior in that file with no reduction test, so this is a precedented drop-in rather than new shape. The reference (the serial coalescent over the same merged timeline) is already Rust ⇒ a direct re-expression, no oracle to port.',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/tests.rs::masco_structured_coalescent_reductions',
   },
   {
     suite: 'mascot-skyline.test.ts',
@@ -3165,7 +3166,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/reattach-marginal.ts:49 midpointColumnPSWM (the all-match midpoint stub, one peel + propagation) vs ts/felsenstein.ts:458 logHistoryRootPSWM on the actually-split history',
     assertKinds: ['reduction-identity'],
     rustCounterpart: 'exists',
-    destination: 'DISCHARGED BY EXTENSION into rust/src/engine/tests.rs:1030 midpoint_edge_peel_matches_root_pswm_under_mixture — the ONE suite in this batch that already has a live Rust peer. The peer is STRONGER on the axis this suite does not test (it runs MixtureCfg::trivial / +Γ / +I+Γ, with the invariant-class canary) and WEAKER on fixture breadth (1 edge × 1 u on a 2-node tree, vs 4 edges × 4 u with both internal and leaf endpoints on a 4-leaf tree). Widen the peer\'s fixture to the 4-leaf ungapped tree and loop the edges/u; do NOT add a second test.',
+    destination: '⚠ MEASURED 2026-11-30 — PARTIAL. The extension this row calls "DISCHARGED BY EXTENSION" has NOT been made. `midpoint_edge_peel_matches_root_pswm_under_mixture` is stronger on the mixture axis (trivial/+Γ/+I+Γ, 1e-12 vs the reference 1e-9) and WEAKER on fixture breadth: it runs ONE edge on a 2-NODE tree at u=0.4, against the reference 4 edges x 4 u values on a 4-leaf tree mixing internal-internal with leaf-internal endpoints. On a 2-node tree the split node has no sibling subtree, so the propagation half of the one-peel shortcut is near-trivial. ⚠ The line citation below is stale twice over. ORIGINAL ROUTING: DISCHARGED BY EXTENSION into rust/src/engine/tests.rs:1030 midpoint_edge_peel_matches_root_pswm_under_mixture — the ONE suite in this batch that already has a live Rust peer. The peer is STRONGER on the axis this suite does not test (it runs MixtureCfg::trivial / +Γ / +I+Γ, with the invariant-class canary) and WEAKER on fixture breadth (1 edge × 1 u on a 2-node tree, vs 4 edges × 4 u with both internal and leaf endpoints on a 4-leaf tree). Widen the peer\'s fixture to the 4-leaf ungapped tree and loop the edges/u; do NOT add a second test.',
     size: 'XS',
     blockers: 'nothing',
     ported: 'no',
@@ -3264,7 +3265,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/rng.ts:58 checkpointMTRNG + :71 mtStateToHex + :75 mtStateFromHex (exact MT19937 stream-position capture — the ledger seedIn/seedOut and the --resume payload)',
     assertKinds: ['roundtrip', 'invariant', 'refusal-or-validation'],
     rustCounterpart: 'exists',
-    destination: 'rust/src/numerics/rng.rs — EXTEND the existing `resume_state_roundtrip_continues_identical_stream` (:165-190). 3 of the 4 cells are ALREADY ported there (resume-reproduces-the-stream via both from_state and from_hex, the 8+624*8 hex-length pin, malformed-hex is_err). Two real gaps to add: (a) a snapshot taken at mti == 624 EXACTLY, where…',
+    destination: '⚠ MEASURED 2026-11-30 — PARTIAL (the row is accurate). `resume_state_roundtrip_continues_identical_stream` covers the stream continuation and the hex guards (more strictly than the reference). GAPS: the mti==624 REFILL BOUNDARY (Rust advances 137, the reference deliberately advances 630 to cross it), and a FIELD-level round-trip assert — Rust checks only that the stream continues, so a codec round-tripping to a different-but-stream-equivalent state passes. ⇒ the deep-copy block is N/A: save_state returns an owned Vec, so aliasing is unrepresentable. ORIGINAL ROUTING: rust/src/numerics/rng.rs — EXTEND the existing `resume_state_roundtrip_continues_identical_stream` (:165-190). 3 of the 4 cells are ALREADY ported there (resume-reproduces-the-stream via both from_state and from_hex, the 8+624*8 hex-length pin, malformed-hex is_err). Two real gaps to add: (a) a snapshot taken at mti == 624 EXACTLY, where…',
     size: 'XS',
     blockers: 'nothing',
     ported: 'no',
@@ -3352,7 +3353,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/sequence.ts:348 indexOfResidue, :172 parseAlphabet + ALPHABET_PRESETS, :89 lookupSymIndex, :362 symbolsToSequence, :422 LatentAlphabetMapping, :403 invertObservedSym',
     assertKinds: ['closed-form-pin', 'invariant', 'refusal-or-validation'],
     rustCounterpart: 'partial',
-    destination: 'MOSTLY ALREADY DONE — SPLIT. (a) indexOfResidue (case-folding both directions + the -1 miss) and parseAlphabet (char-string vs comma-token-list, `\\,` escape, empty reject, non-prefix-code reject, fixed-width codons) and ALPHABET_PRESETS are ALREADY ported, fixture-driven, at rust/src/sequence.rs:317-376 reading rust/src/testdata/i5_sequ…',
+    destination: '⛔ MEASURED 2026-11-30 — PARTIAL, and WORSE than `rustCounterpart: partial` suggests: FOUR of the six subject functions DO NOT EXIST IN RUST AT ALL. ✔ grep for lookup_sym_index / symbols_to_sequence / invert_observed_sym returns ZERO definitions. So blocks 3-9 (lookupSymIndex present/absent/EMPTY-STRING, symbolsToSequence incl. the EMPTY-ARRAY and one-bad-symbol cases, LatentAlphabetMapping + the 8-value observedSym table, invertObservedSym) need the SUBJECT ported first, not just the test. Covered today: index_of_residue_parity, parse_alphabet_parity, alphabet_presets_parity (the last weaker in kind — it compares the preset STRING, not the parsed token list). ORIGINAL ROUTING: MOSTLY ALREADY DONE — SPLIT. (a) indexOfResidue (case-folding both directions + the -1 miss) and parseAlphabet (char-string vs comma-token-list, `\\,` escape, empty reject, non-prefix-code reject, fixed-width codons) and ALPHABET_PRESETS are ALREADY ported, fixture-driven, at rust/src/sequence.rs:317-376 reading rust/src/testdata/i5_sequ…',
     size: 'XS',
     blockers: 'nothing',
     ported: 'no',
@@ -3927,7 +3928,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DISCHARGED — rust/src/cli/validate_composition.rs already carries the whole portable assertion: `TREE_PRIORS` (:71) + the `tree_priors.len() > 1` refusal (:99) with the message "… both own the tree prior; choose one.", gated by the EXISTING cargo test `two_tree_priors_rejected` (:202). The term-list half is UNREPRESENTABLE in Rust: the t…',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/cli/validate_composition.rs::exactly_one_tree_prior_is_accepted,tree_priors_match_the_plugin_registry,two_tree_priors_rejected',
   },
   {
     suite: 'tree-state-timetree.test.ts',
@@ -3990,7 +3992,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/fsa/viterbi_linspace.ts `pairViterbiLinearSpace` (Hirschberg divide-and-conquer) vs the full-matrix reference ts/fsa/viterbi_sl.ts `pairViterbi`',
     assertKinds: ['reduction-identity', 'invariant'],
     rustCounterpart: 'exists',
-    destination: 'rust/src/fsa/viterbi.rs::tests — EXTEND the existing `linspace_matches_full` (:347). It already covers 5 small fixtures x budgets {0, usize::MAX, 16} asserting `log_joint` + `kinds`, so most of this suite is DISCHARGED. What Rust LACKS and must gain is the third TS block: the LONG-sequence deep-recursion cases (Lx/Ly 240/210, 180/300, 32…',
+    destination: '⚠ MEASURED 2026-11-30 — PARTIAL. `linspace_matches_full` covers 3 of the reference 6 small fixtures and 2 of its 4 degenerate pairs. GAPS: the single/repeated-residue cells ([0]/[0], [0,0,0]/[0], [1]/[2,3,1]); the single-residue-vs-empty pairs ([2]/[] and []/[3]); the MEDIUM random pair (47x39) entirely; and the LONG deep-recursion cases (240x210, 180x300, 320x64) entirely — so the Hirschberg recursion multi-level path is untested. ⚠ The budget axis is NOMINALLY present but near-vacuous: it sweeps budgets on sequences of length <= 5, where budget 16 and the default max(256, 8*(Ly+1)) barely differ. ORIGINAL ROUTING: rust/src/fsa/viterbi.rs::tests — EXTEND the existing `linspace_matches_full` (:347). It already covers 5 small fixtures x budgets {0, usize::MAX, 16} asserting `log_joint` + `kinds`, so most of this suite is DISCHARGED. What Rust LACKS and must gain is the third TS block: the LONG-sequence deep-recursion cases (Lx/Ly 240/210, 180/300, 32…',
     size: 'XS',
     blockers: 'nothing. ⚠ One weakening to record, not a blocker: Rust\'s `ViterbiResult` carries only `kinds`, not `columns`, so "the same alignment" is asserted on the deri…',
     ported: 'no',
