@@ -442,3 +442,161 @@ mod i5_2_tests {
         }
     }
 }
+
+/// ★★ **W12 port of `ts/__tests__/iupac.test.ts` — the PROPERTIES, not a fixture.**
+///
+/// ⚠ The three tests in the module above (`csr_table_parity`, `extended_alphabet_parity`,
+/// `decode_residue_parity`) are FIXTURE-driven: they compare against a JSON blob generated from the
+/// TypeScript. That is the right shape for a cross-tier check and the WRONG shape for the executable
+/// spec — after retirement they assert "still matches this frozen blob", which cannot say *why* any
+/// entry is what it is. ⛔ A blob also cannot be read: nothing in it states that `U` decodes to `T` on
+/// DNA but to `C` on protein, which is a modelling decision someone could plausibly "fix".
+///
+/// These carry the 11 assertion blocks of the TS suite directly. ⚠ The TS count is 11, not the 9 a
+/// `grep -c 'test('` suggests — `it.each`/`test.each` blocks are missed by that, a trap worth knowing
+/// for this whole workstream.
+#[cfg(test)]
+mod ts_iupac_suite_port {
+    use super::*;
+
+    fn dna() -> Vec<String> {
+        "ACGT".chars().map(|c| c.to_string()).collect()
+    }
+    fn aa() -> Vec<String> {
+        "ARNDCQEGHILKMFPSTWYV".chars().map(|c| c.to_string()).collect()
+    }
+    fn idx_of(ext: &ExtendedAlphabet, s: &str) -> usize {
+        ext.alphabet.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in alphabet"))
+    }
+    /// Index of a BASE residue in the base alphabet — the TS suite's `indexOfResidue(AA, 'D')`.
+    fn base_idx(alph: &[String], s: &str) -> usize {
+        alph.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in base alphabet"))
+    }
+    fn expansion_of(ext: &ExtendedAlphabet, i: usize) -> Vec<usize> {
+        ext.expansion.iter().find(|(k, _)| *k == i).map(|(_, v)| v.clone()).expect("expansion")
+    }
+
+    /// TS block 1 — `detectAlphabetKind` classifies DNA / protein / other, case-insensitively.
+    #[test]
+    fn detect_alphabet_kind_classifies_dna_protein_and_other() {
+        assert_eq!(detect_alphabet_kind(&dna()), AlphabetKind::Dna);
+        let lower: Vec<String> = "acgt".chars().map(|c| c.to_string()).collect();
+        assert_eq!(detect_alphabet_kind(&lower), AlphabetKind::Dna, "must be case-insensitive");
+        assert_eq!(detect_alphabet_kind(&aa()), AlphabetKind::Protein);
+        let lower_aa: Vec<String> = "arndcqeghilkmfpstwyv".chars().map(|c| c.to_string()).collect();
+        assert_eq!(detect_alphabet_kind(&lower_aa), AlphabetKind::Protein);
+        let other: Vec<String> = ["X", "Y", "Z"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(detect_alphabet_kind(&other), AlphabetKind::Other);
+    }
+
+    /// TS blocks 2-4 — the DNA extended alphabet: base symbols first with identity expansion, the
+    /// IUPAC codes' base sets, and the wildcard.
+    #[test]
+    fn dna_extended_alphabet_keeps_bases_first_and_expands_iupac_codes() {
+        let ext = extended_observed_alphabet(&dna());
+        assert_eq!(ext.base_size, 4);
+        assert_eq!(ext.kind, AlphabetKind::Dna);
+        assert_eq!(ext.alphabet[..4].to_vec(), dna(), "base symbols must come first, in order");
+        for i in 0..4 {
+            assert_eq!(expansion_of(&ext, i), vec![i], "base {i} must expand to itself");
+        }
+
+        // ⛔ The exact base SETS, not just "some expansion exists". R is a purine (A,G) and Y a
+        //    pyrimidine (C,T); swapping them is a silent modelling error no shape check would catch.
+        assert_eq!(expansion_of(&ext, idx_of(&ext, "R")), vec![0, 2], "R = A,G (purine)");
+        assert_eq!(expansion_of(&ext, idx_of(&ext, "Y")), vec![1, 3], "Y = C,T (pyrimidine)");
+        let mut n = expansion_of(&ext, idx_of(&ext, "N"));
+        n.sort();
+        assert_eq!(n, vec![0, 1, 2, 3], "N covers every base");
+        // ⚠ On DNA, `U` is uracil ⇒ THYMINE, a single base — not a degeneracy. On protein the same
+        //    letter is selenocysteine ⇒ C (below). One letter, two meanings, decided by alphabet.
+        assert_eq!(expansion_of(&ext, idx_of(&ext, "U")), vec![3], "U -> T on DNA");
+
+        assert_eq!(ext.alphabet[ext.wildcard_index], "N", "the DNA wildcard is N");
+        let mut w = expansion_of(&ext, ext.wildcard_index);
+        w.sort();
+        assert_eq!(w, vec![0, 1, 2, 3]);
+    }
+
+    /// TS blocks 5-6 — the protein extended alphabet: the three two-way ambiguities, the wildcard,
+    /// and the two nearest-standard substitutions.
+    #[test]
+    fn protein_extended_alphabet_has_bzj_ambiguity_and_nearest_standard_u_and_o() {
+        let a = aa();
+        let ext = extended_observed_alphabet(&a);
+        assert_eq!(ext.kind, AlphabetKind::Protein);
+        assert_eq!(
+            expansion_of(&ext, idx_of(&ext, "B")),
+            vec![base_idx(&a, "D"), base_idx(&a, "N")],
+            "B = aspartate or asparagine"
+        );
+        assert_eq!(
+            expansion_of(&ext, idx_of(&ext, "Z")),
+            vec![base_idx(&a, "E"), base_idx(&a, "Q")],
+            "Z = glutamate or glutamine"
+        );
+        assert_eq!(
+            expansion_of(&ext, idx_of(&ext, "J")),
+            vec![base_idx(&a, "I"), base_idx(&a, "L")],
+            "J = isoleucine or leucine"
+        );
+        assert_eq!(ext.alphabet[ext.wildcard_index], "X", "the protein wildcard is X");
+        assert_eq!(expansion_of(&ext, ext.wildcard_index).len(), 20);
+
+        // ⚠ NEAREST-STANDARD, not ambiguity: U (selenocysteine) and O (pyrrolysine) are real residues
+        //    with no standard-20 slot, so each maps to ONE substitute — a single-element expansion,
+        //    which is why asserting the exact vector matters rather than just its membership.
+        assert_eq!(expansion_of(&ext, idx_of(&ext, "U")), vec![base_idx(&a, "C")], "U -> C");
+        assert_eq!(expansion_of(&ext, idx_of(&ext, "O")), vec![base_idx(&a, "K")], "O -> K");
+    }
+
+    /// TS blocks 7-10 — `decodeResidue`: gaps, case-insensitive bases, degenerate codes, and the
+    /// lenient/strict split on an unknown symbol.
+    #[test]
+    fn decode_residue_handles_gaps_case_degeneracy_and_the_strict_split() {
+        let ext = extended_observed_alphabet(&dna());
+        let lenient = |c: &str| decode_residue(c, &ext, InputTolerance::Lenient, false);
+
+        // Every CENTRAL gap character, not just '-'. ⛔ `.` is the standard Stockholm/Pfam insert gap
+        //    and `~` appears in aligned FASTA; treating only '-' as a gap is a measured past defect.
+        for g in DEFAULT_GAP_CHARS {
+            assert_eq!(lenient(&g.to_string()).unwrap(), -1, "gap {g:?} must decode to -1");
+        }
+        assert!(DEFAULT_GAP_CHARS.len() >= 3, "the gap set shrank — this loop is weaker than it reads");
+
+        assert_eq!(lenient("A").unwrap(), 0);
+        assert_eq!(lenient("a").unwrap(), 0, "decoding is case-insensitive");
+        assert_eq!(lenient("t").unwrap(), 3);
+
+        assert_eq!(lenient("R").unwrap(), idx_of(&ext, "R") as i64, "a code decodes to its OWN index");
+        assert_eq!(lenient("n").unwrap(), ext.wildcard_index as i64);
+
+        // ⛔ The lenient/strict split. `Z` is a PROTEIN code, so on DNA it is unknown — the case a
+        //    reader is most likely to get wrong, since the letter exists in the other alphabet.
+        assert_eq!(lenient("Z").unwrap(), ext.wildcard_index as i64, "unknown -> wildcard when lenient");
+        assert_eq!(lenient("@").unwrap(), ext.wildcard_index as i64);
+        for bad in ["Z", "@"] {
+            let e = decode_residue(bad, &ext, InputTolerance::Strict, false)
+                .expect_err("strict mode must REFUSE an unknown residue");
+            assert!(e.contains("Unknown residue"), "strict refusal must name the cause: {e}");
+            assert!(e.contains(bad), "strict refusal must name the offending symbol: {e}");
+        }
+    }
+
+    /// TS block 11 — `degenerateCodesFor` omits codes the base alphabet cannot express.
+    #[test]
+    fn degenerate_codes_are_omitted_when_the_base_alphabet_cannot_express_them() {
+        // A 2-symbol toy alphabet is neither DNA nor protein, so NO IUPAC code applies and only the
+        // synthetic full-wildcard survives. ⛔ This is the guard against emitting a code whose
+        // constituent bases do not exist — an expansion into an out-of-range index.
+        let toy: Vec<String> = ["A", "C"].iter().map(|s| s.to_string()).collect();
+        let codes = degenerate_codes_for(&toy);
+        assert_eq!(codes.len(), 1, "only the wildcard applies to a 2-symbol alphabet: {codes:?}");
+        assert_eq!(codes[0].0, "?", "the synthetic wildcard symbol");
+        assert_eq!(codes[0].1, vec![0, 1], "and it covers both bases");
+
+        // NON-VACUITY: a real alphabet must yield MANY codes, else the assertion above would pass for
+        // a `degenerate_codes_for` that had simply stopped working.
+        assert!(degenerate_codes_for(&dna()).len() > 5, "DNA must still carry its IUPAC codes");
+    }
+}

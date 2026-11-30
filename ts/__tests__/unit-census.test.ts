@@ -21,6 +21,7 @@
  */
 import { describe, test, expect } from '@jest/globals';
 import * as fs from 'fs';
+import * as path from 'path';
 import {
   D13_DROPS,
   STATED_COUNTS,
@@ -370,5 +371,72 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
       expect(['exists', 'partial', 'absent', 'n/a-not-kernel']).toContain(r.rustCounterpart);
       expect(['XS', 'S', 'M', 'L', 'XL']).toContain(r.size);
     }
+  });
+});
+
+/**
+ * ★★ **The W12 BURN-DOWN guard: a `ported` claim must RESOLVE.**
+ *
+ * ⛔ 31 D13 rows arrived asserting *"ALREADY PORTED"* / *"DISCHARGED"* / *"zero new test code"* in
+ * their free-text `destination`. Those are claims in a provenance field — the thing a reader cannot
+ * verify by reading — and this project treats an unchecked one as a defect in its own right. The
+ * `ported` field replaces the prose with concrete cargo-test names, and these tests resolve every one
+ * against the Rust source.
+ *
+ * ⇒ a row can only claim a port that actually exists, and a port that is later renamed or deleted
+ * turns the census red instead of silently overstating progress.
+ */
+describe('the W12 burn-down cannot overstate itself', () => {
+  const REPO = path.resolve(__dirname, '..', '..');
+
+  /** `rust/path.rs::a,b,c` → `{ file, fns }`. */
+  function parsePorted(p: string): { file: string; fns: string[] } | null {
+    const i = p.indexOf('::');
+    if (i < 0) return null;
+    return { file: p.slice(0, i), fns: p.slice(i + 2).split(',').map((x) => x.trim()).filter(Boolean) };
+  }
+
+  test('every ported row names a Rust file that exists and fns that are IN it', () => {
+    const problems: string[] = [];
+    for (const r of UNIT_CENSUS) {
+      if (r.ported === 'no') continue;
+      const parsed = parsePorted(r.ported);
+      if (!parsed) {
+        problems.push(`${r.suite}: ported=${JSON.stringify(r.ported)} is not '<rust path>::<fn>[,<fn>]'`);
+        continue;
+      }
+      const abs = path.join(REPO, parsed.file);
+      if (!fs.existsSync(abs)) {
+        problems.push(`${r.suite}: ported names ${parsed.file}, which does not exist`);
+        continue;
+      }
+      if (parsed.fns.length === 0) {
+        problems.push(`${r.suite}: ported names no test fn — "it is ported" must say WHERE`);
+        continue;
+      }
+      const src = fs.readFileSync(abs, 'utf-8');
+      for (const fn of parsed.fns) {
+        // ⚠ Match a DEFINITION, not a mention: a name that only appears in a comment would otherwise
+        //    satisfy the guard, which is the failure mode it exists to prevent.
+        if (!new RegExp(`fn\\s+${fn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(`).test(src)) {
+          problems.push(`${r.suite}: ${parsed.file} has no \`fn ${fn}(\``);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test('the stated ported count is the derived one, exactly', () => {
+    const ported = UNIT_CENSUS.filter((r) => r.ported !== 'no');
+    expect(ported.length).toBe(STATED_COUNTS.ported);
+    // ⛔ D13 is the population D-B's decision is ABOUT, so its burn-down is counted separately — a
+    //    total that mixed in `tooling-or-io` progress would overstate the thing being tracked.
+    const d13 = ported.filter((r) => r.population === 'kernel-plugin-unit');
+    expect(d13.length).toBe(STATED_COUNTS.d13Ported);
+  });
+
+  test('a ported row is not ALSO marked DROPPED — those are contradictory dispositions', () => {
+    const both = UNIT_CENSUS.filter((r) => r.ported !== 'no' && r.destination.startsWith('DROPPED'));
+    expect(both.map((r) => r.suite)).toEqual([]);
   });
 });

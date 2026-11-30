@@ -95,6 +95,23 @@ export interface UnitCensusRow {
   size: 'XS' | 'S' | 'M' | 'L' | 'XL';
   /** What must land first, or `nothing`. */
   blockers: string;
+  /**
+   * ★ **The W12 BURN-DOWN field: where this suite's assertions NOW live in Rust.**
+   *
+   * `'no'` until ported.  Otherwise `'<rust path>::<fn>[,<fn>…]'` naming the concrete cargo tests
+   * that carry the assertions, e.g. `'rust/src/engine/tests.rs::log_gap_prob_moderate_matches_dp'`.
+   *
+   * ⛔ **This is CHECKED, not prose.**  `unit-census.test.ts` resolves every name against the file and
+   * fails if one is missing — because 31 rows arrived claiming *"ALREADY PORTED"* / *"DISCHARGED"* in
+   * their free-text `destination`, and an unverified claim in a provenance field is exactly what this
+   * project treats as a defect.  Converting those claims into resolvable names is what turns the
+   * census from a plan into a burn-down you can audit.
+   *
+   * ⚠ A row may be `ported` while its TypeScript suite still exists: the TS tier runs until the attic
+   * move (owner decision D-M), so `ported` means *the assertion has a Rust home*, NOT *the TS file is
+   * gone*.
+   */
+  ported: string;
 }
 
 export type UnitPopulation =
@@ -308,6 +325,10 @@ export const STATED_COUNTS = {
   d13Drops: 9,
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
+  /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
+  ported: 3,
+  /** …of those, the ones in the D13 population — the number D-B's decision is about. */
+  d13Ported: 3,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -332,6 +353,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE it is a declared stub that exercises no subject at all. Its own header says so ("For now this is a stub: the real instrumentation requires modifying mcmc.ts or exposing internal state", line 27-30), and it instructs the reader to reconstruct contexts from `/tmp/targeted-pair-aux-seed-*.json` files that no longer exist. It imports `fs` and `glob` and uses neither. Classified OUT of kernel-plugin-unit because there is no assertion to port — the nominal subject (`rust/src/engine/align/kernels.rs:733 log_align_nodes_prob`) does exist in Rust, and the DB-firewall property this file was reaching for IS carried there (the sampler and the reverse density are required to read ONE `SubSpace`, kernels.rs:737). Record the drop in the census so it is visible rather than silent.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_alignnodes_context_replay.test.ts',
@@ -342,6 +364,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE it is a forensic post-mortem script for a CLOSED investigation, with no substantive assertion. Measured: 2 `expect`s in 575 lines, BOTH harness preconditions (`target not null` :82, `replayedMove === \'alignSubtree\'` :91); everything else is `console.log`, ending in three printed candidate-fix deltas and the comment "↑ If ≈ 0, the fix works." The bug it chases (the bimodal-AS `rewindLogHR` bias / AlignNodes density mismatch) is recorded in CLAUDE.md as RESOLVED, and the matched-reverse DB property is now carried by the W5 flux/DB tier plus the Rust one-SubSpace DB firewall (`rust/src/engine/align/kernels.rs:733-739`). Classified OUT of kernel-plugin-unit because there is no assertion to re-express.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_alignnodes_sample_vs_density.test.ts',
@@ -352,6 +375,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` — a new case alongside `align_branch_runs_natively` (:380) / `log_history_root_pswm_single_node_one_hot` (:429), driving `rust/src/engine/align/kernels.rs:654 align_nodes` and `:733 log_align_nodes_prob` on a 2-node history. This is a W12-3/W12-4 spec-faithfulness assertion that a W3 freeze cannot replace: the claim is P == Q (the sampler\'s returned density equals the evaluator\'s), which is the DB precondition the Rust kernel comment at kernels.rs:737 already asserts in PROSE ("the DB firewall: the reverse density\'s per-M emission must equal the sampler\'s to the bit") but which NO cargo test checks. Port both layers: (A) the identity, at `Exact`/bit tolerance not 1.0; (B) the empirical histogram vs exp(density), which the TS suite computes into `maxFreqDeviation` (:116-125) and then never asserts.',
     size: 'S',
     blockers: 'nothing — `align_nodes`, `log_align_nodes_prob`, `History`, `DeleteBranch` and the byte-compatible MT19937 (`rust/src/numerics/rng.rs`) are all in-crate',
+    ported: 'no',
   },
   {
     suite: '_anc_desc_heuristic_bias.test.ts',
@@ -362,6 +386,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs`, next to the existing `log_gap_prob_underflow_stays_finite_and_matches_dp` (:137) and `log_gap_prob_moderate_matches_dp` (:149) — re-express the ONE live assertion: `rust/src/engine/indel.rs:87 log_pair_align_gap_prob` is INVARIANT under an anc/desc swap (TKF reversibility), currently `expect(lp_long).toBeCloseTo(lp_short, 10)` at :132. Everything else in the suite drops with its (closed) investigation. Worth keeping because the invariant is what makes the orientation rule safe for the gap term while `log_path_trans_prob` is direction-SENSITIVE, and that asymmetry is exactly what `rust/src/engine/align/kernels.rs:925-926` relies on when it calls `anc(lo,hi,&dir)`/`desc(...)` off the directed topology.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_envelope_reachability_pruning.test.ts',
@@ -372,6 +397,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/kernels/envelope.rs::tests` (the module already exists at :473 with `full_envelope_visits_in_range` / `coord_envelope_d_state_extension`). Directly expressible with no new subject code: `Envelope` is a public trait (`:36`, `visits/lx/ly`), `make_alignment_banded_envelope` (`:167`) returns a `CoordEnvelope`, and `SmideForwardMatrix::new<E: Envelope>` (`rust/src/kernels/smide.rs:55`) is generic over it — so the test\'s local backward-reachability wrapper becomes a `#[cfg(test)] impl Envelope`, run over the same 9 (Lx,Ly,K,seed) cases including the two protein-scale ones (150×150, 300×300).',
     size: 'S',
     blockers: 'nothing. ⚠ Note this suite is PRE-PROPOSAL evidence, not a pin on shipped behaviour — the ~3×-fewer-cells optimisation it justifies has NOT landed on any tier (no production reachability pruning in `rust/src/` or `ts/`), and its header says the evidence "precedes any proposal" because it would touch the spec-defined envelope. Port it as the invariant it is; the spec amendment stays a separate decision.',
+    ported: 'no',
   },
   {
     suite: '_rng_replay.test.ts',
@@ -383,6 +409,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
 
     size: 'XS',
     blockers: 'nothing (as a drop). If a Rust replay facility is ever wanted it is a NEW feature — a `fast_forward` on `rust/src/numerics/rng.rs` plus a per-move observation hook — not a port of this suite; size M.',
+    ported: 'no',
   },
   {
     suite: '_samplepaths_sample_vs_density.test.ts',
@@ -393,6 +420,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` — drive `rust/src/engine/align/kernels.rs:917 sample_paths` and `:945 log_sampled_paths_prob` over a fixed (subtree, root) and assert (A) returned density == evaluated density, (B) the empirical ψ histogram matches exp(density). ⚠ THE PORT IS "WRITE THE ASSERTION THE HEADER CLAIMS": this suite is VACUOUS as shipped — its last two lines are `// No assertion — diagnostic only.` + `expect(true).toBe(true)` (:106-107), and both deviations (`maxAbsDelta_samplerVsDensity`, `maxAbsDelta_empVsClaimed`) are computed and only printed. The identity is real and is currently witnessed ONLY by the TS-differential `engine-logsub-parity` §A leg (recorded as "logProb/rev/self all Δ=0.00e+0"), which dies with the TypeScript — so under Decision 1 this is exactly a W12 assertion the executable spec must carry natively.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'agent-tools.test.ts',
@@ -403,6 +431,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NOT a W12 row — it STAYS a TypeScript suite, RE-POINTED under W9-9. The plan already classifies this module itself: §4\'s "(c) APP-LAYER TS THAT LEGITIMATELY STAYS" list (rust-endgame.md:1311) names `agent/tools` explicitly, and W9-9 (:1338) assigns it: "`scripts/mcp-server.ts` / `ts/agent/tools.ts` (75 eager `ts/` files) — re-point at the native binary or the wasm engine via the existing `RunHost` injection seam". The three things it projects DO have Rust peers (`rust/src/cli/plugin_descriptors.json`, `rust/src/cli/validate_composition.rs`, `rust/src/cli/manifest_builder.rs`), so after W8 makes the descriptors single-source the suite\'s registry/exclusive-group/alphabet-mismatch assertions become assertions about the Rust-backed projection, not about TS kernel maths. Nothing here is a spec claim the executable spec carries.',
     size: 'M',
     blockers: 'W9-9 (the RunHost re-point) and W8 (descriptor source-of-truth) — the suite cannot change shape before the projection\'s source does',
+    ported: 'no',
   },
   {
     suite: 'alignment-auxiliary.test.ts',
@@ -413,6 +442,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/summed_out.rs` — add the module\'s FIRST `#[cfg(test)] mod tests` (it has none today). The two decisive assertions port with ZERO new subject code, because `summed_out.rs` is already a faithful port of this suite\'s subjects: `summed_out_aux_total` (:76) == `tkf92AlignmentAuxTotal`, `summed_out_pair_forward` (:36) == `tkf92PairForward`, `summed_out_pair_align_prob` (:46) == `logPairAlignProb` on delta profiles, `summed_out_tkf92_seq_logl` (:94), `summed_out_ell_history` (:218); `tkf92_root_length_log_prob` is the counterpart of `tkf92MarginalLengthLogProb` (which is a one-line ALIAS of `tkf92RootLengthLogProb`, ts/tkf.ts:1452-1458); and `rust/src/analysis/simulator.rs:294 simulate_history` supplies the random histories. So port (1) the EXACT decomposition `B + A_total == base_explicit` over ~60 random 2-6-leaf histories, with `base_explicit` built independently from `summed_out_pair_align_prob` + `tkf92_root_length_log_prob` + logπ, and (2) the MODEL-CONSISTENCY REDUCTION `Σ_anc exp(base_explicit) == engine_log_sub+log_indel` by enumerating internal residues on tiny trees — the highest-value assertion in the suite, since the header records that it is the one check the A+B identity structurally CANNOT make (A, B and base_explicit shared a wrong node normalisation that under-counted by ~4.4 nat/branch while the identity stayed green). Then (3) the `Σ_a q(a|x,y,t) = 1` normalisations plus the `count == C(Lx+Ly,Lx)` closed-form pin. The cache hit/miss case (:last) is a TS perf-cache wiring check with no Rust referent — drop with that reason.',
     size: 'L',
     blockers: 'the uniform-matches leg blocks on a PORT, and it cannot be dropped: `logUniformMatchesAuxForAlignment` + `logBinom` have no Rust peer, and `--align-aux uniform` is a live TS CLI choice (`ts/options-spec.ts:92`) that the native binary REFUSES by name — `rust/src/bin/evolmoves/commands/mcmc.rs:261` dies with "--summed-out-msa --align-aux uniform is not ported to the native engine (deferred-by-name)". Under the no-capability-losses directive that is a W6.A/W6.B port row this suite\'s uniform-matches assertions wait on. The two decisive identities and the tkf92-conditional normalisation have NO blocker.',
+    ported: 'no',
   },
   {
     suite: 'alignnodesprob-envelope-guard.test.ts',
@@ -423,6 +453,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs`. The guard is already ported and self-identifies: `rust/src/engine/align/kernels.rs:768` — `if !reverse_path_in_band(env.as_deref(), phi_mx) { return NEG_INF; }` under the comment "§X1 reverse membership guard (ts/mcmc.ts logAlignNodesProb L704-714): a matched-reverse path that EXITS a confining band scores density 0 (`−∞`) or DB breaks." What has no cargo test is the PROPERTY: no alignment log-density may exceed 0 (a normalised proposal cannot return probability > 1). Express it two ways, both cheap: a UNIT case (construct a path that exits the band and assert `−∞`; construct one inside and assert `≤ 0`), and the chain-level sweep under BOTH confining modes — `band_width = 3` and the §X3 local-envelope box (`uniform_admissible_log_env_coords_prob`, `rust/src/engine/align/moves.rs:1215`), since the suite\'s own header stresses that one guard covers both and that pre-fix ~4-8% of reverse densities were positive. Keep the non-vacuity floor (`checked > 500`); the TS version would pass trivially without it.',
     size: 'M',
     blockers: 'the chain-level sweep needs an observation point the Rust engine lacks — TS reads `bd.sumLog_h_1_align` / `sumLog_h_2_align` off the runner\'s `onProposal` breakdown, and there is no per-proposal align-density channel in `EngineState::step`. Either formulate it as the unit assertion on `log_align_nodes_prob` (no blocker, weaker) or add a test-only counter/max-tracker (small, and reusable by the other two align rows in this batch).',
+    ported: 'no',
   },
   {
     suite: 'alphabet-detect.test.ts',
@@ -433,6 +464,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-6 → `rust/src/io/mod.rs::tests` (the file already has `mod gap_predicate_tests` at :745) for the shared-rule pins, plus a new test module in `rust/src/analysis/model_finder.rs` (it has NO `#[cfg(test)]` today) for the consensus leg. EXISTS and is entirely UNTESTED in Rust: `classify_residues` (`rust/src/io/mod.rs:688`), `NUCLEOTIDE_CORE_FRACTION = 0.75` (`:679`), `detect_alphabet_spec` (`:727`, Stockholm-only, one caller at `commands/mcmc.rs:366`). Port the five `classifyResidues` blocks verbatim (dna/rna/protein; every IUPAC code as a minority still DNA; one non-nucleotide letter ⇒ protein; the `MKVHDSWRY` mostly-ambiguity case; gaps/non-letters skipped, empty ⇒ None) and the 0.75 literal pin. The FASTA leg is cheap to add (`rust/src/fsa/pipeline.rs:102 parse_fasta` exists; what is missing is a detector entry point); the warm-init alphabet-ARRAY detector has no Rust peer and that half is a declared narrowing, not a port.',
     size: 'S',
     blockers: '★ A REAL DIVERGENCE MUST BE FIXED FIRST — the consensus assertion FAILS against Rust today. `rust/src/analysis/model_finder.rs:127 detect_seq_type` is an INDEPENDENT reimplementation that does NOT call `io::classify_residues`: it uses a 0.95 nucleotide fraction with `nuc = ACGTUN` and NO IUPAC ambiguity set, where TS `model-finder.ts:155` is a one-line DELEGATION to the shared rule (which is precisely issue #50\'s fix). Measured on this suite\'s own exact repro, `classifyResidues([\'ACGTRY\',\'ACGTAC\'])`: 10 core of 12 letters = 0.833 < 0.95 ⇒ Rust returns AminoAcid where TS returns dna; the single-row `ACGTRYACGTACGTACGTAC` is 18/20 = 0.90 ⇒ same inversion. It is reachable: `model_finder.rs:637` is `opts.seq_type.unwrap_or_else(|| detect_seq_type(rows))`, i.e. live from `evolmoves model-finder` with no `--seq-type`. So the Rust port re-introduced the issue-#50 class in the model-finder path. File as a W6.A faithfulness row (fix = delegate to `io::classify_residues`, the TS shape), then the consensus assertion becomes the drift guard that keeps it single-sourced.',
+    ported: 'no',
   },
   {
     suite: 'ancestral-sampling.test.ts',
@@ -443,6 +475,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` (no ancestral test exists there today). PORT the substance: the hand-derived exact per-column posterior `P(r_I | data) ∝ Σ_{r_R} π(r_R)·P_RA·P_RI·P_IB·P_IC` is a closed-form pin computable in Rust (`ReversibleExp` / `expm_pade13`), and all three empirical-recovery legs re-express against existing subjects — `rust/src/engine/readouts.rs:488 sample_ancestral_sequences` (the draw), the `ancestral_onhp` reattach hook and the resampleAncestral arm in `rust/src/engine/state.rs`, with the density at `rust/src/engine/summed_out.rs:255 log_ancestral_sequences_prob`. The INVARIANT legs port too and are already half-stated in Rust prose: `with_summed_out_seqs` (`summed_out.rs:237`) documents "Every tree node gets a seqs entry (EMPTY for a zero-length internal) so the per-branch indexing never panics (H1: a hard precondition, not a nicety)" — which is exactly the length-consistency this suite asserts, unguarded by any cargo test. `canonical_root` is `rust/src/tree.rs:52`. DROP the five slot/codec/descriptor blocks (`op.kind === \'gibbs\'`, `op.name`, `term.stateSchema`, `term.logProb === 0`, `realignDecoupledFactors`, and the `getSlotCodec` serialize/deserialize round-trip at :80-86) — DROPPED-BECAUSE the Rust side deliberately has no `StateSlot` codec architecture under the no-closures HARD RULE (it carries `anc: FxHashMap<Node, Vec<u32>>` as a readable struct field), which is W12-4\'s expected drop class. ⚠ Preserve the codec test\'s PURPOSE rather than the test: it existed to prove the PERSISTED path preserves the draw, and the Rust analogue is the `--checkpoint`/`--resume` snapshot round-trip of `anc`, which belongs with W6.D-3\'s snapshot-version work, not here.',
     size: 'M',
     blockers: 'nothing hard. ⚠ One shaping question to settle when the row is taken: the Rust ancestral resident is reachable through `--summed-out-msa`, and the standalone-term path is INC-4\'s reattach-only hook (fires at K=1 on `reattach_mtm_move`), so the three TS legs (operator draw / `sampleInitial` seed / reconcile redraw) map onto two Rust entry points plus a possible small test-only harness for the isolated exact draw.',
+    ported: 'no',
   },
   {
     suite: 'ancestral-target.test.ts',
@@ -453,6 +486,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — four named cargo tests. The whole subject is ported: rust/src/engine/summed_out.rs:129-186 SummedOutFixedPairHmm::{log_joint,log_marginal,log_emit_m} (Example A verbatim, incl. the [M,Insert,Delete] push order), :95 summed_out_tkf92_seq_logl (the identity model), :254 log_ancestral_sequences_prob, :293 summed_out_ell, and — the piece I expected to be missing and is NOT — rust/src/engine/align/moves.rs:550 summed_out_realign_fold, a standalone pub(crate) (f64,bool) returner, so the identity-golden logHR≈0 test is a direct call, not an align-move reconstruction. The resident carries BOTH example models (model: 0 = fixed-pairhmm, 1 = tkf92-identity, summed_out.rs:218-224) and the resampleAncestral MH rides x5.w_resample_ancestral (op-108). Use simulate_history_capped (simulator.rs:383) for the two independent histories and the same brute-force enumerations (|y| <= |x|+8 for the marginal; 4^slots for the density normalisation).',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ancestral.test.ts',
@@ -463,6 +497,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — re-express against rust/src/engine/readouts.rs:488 sample_ancestral_sequences on a ONE-COLUMN history, which asks exactly this suite\'s question. The 40k-draw empirical-vs-exact comparison is statistical but belongs in the unit tier, not W5: this file is NOT in the 114 `_stat_`/`_ultrastat_` population W5-6 registers, it is a sub-second fast-tier suite, and the exact reference is a 4-state two-internal-node enumeration Rust can compute with ReversibleExp.',
     size: 'S',
     blockers: 'nothing — but note two granularity facts. (i) Rust has no separately-callable per-COLUMN sampler: the column body is inlined in sample_ancestral_sequences\' msa loop (readouts.rs:506-540), so the assertion attaches to the history-level fn. (ii) The Rust port is SINGLE-CLASS only (mixture/+Gamma ancestral DEFERRED-BY-NAME, readouts.rs:483-485) — irrelevant here, since this suite\'s fixture is a single-class 4-state reversible Q, but it bounds how far the row can be widened later.',
+    ported: 'no',
   },
   {
     suite: 'attach-locus-ratchet.test.ts',
@@ -473,6 +508,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/tests/attach_locus_ratchet.rs, with the 15 fixtures + lg.json moved to rust/tests/data/attach-locus/ under §4.4 content-addressing. The SURROGATE side ports cleanly: rust/src/engine/topology/carried_clv.rs:728 CarriedClvScorer::score_edge (+ the :1049 wasm export) is the same quantity, and :111 enumerate_attachment_candidates already yields the candidate set in canonical sorted-BranchKey order. The rank/Spearman helpers are ~30 lines. ⚠ The frozen TRUTH must travel AS DATA — see blockers; consider giving it a Derivation/Bound pair in the kernel golden family instead of a bare JSON, since that is the machinery that records a generator and refuses a silent re-baseline.',
     size: 'M',
     blockers: 'TWO, and the second is unrecoverable if ignored. (1) The fixtures live under ts/__tests__/__data__/, the directory W10-2 deletes, so they must travel before W10-2\'s `grep -rn \'__tests__/__data__\'` precondition can go empty. (2) ⛔ The frozen truth\'s GENERATOR is TypeScript — ts/experiments/gen-attach-fixture.ts, which the header names as the regeneration path — and it computes truthEdge from ts/reattach-marginal.ts:606 deferredReattachWeightFromSplit, which has ZERO Rust counterpart (the M3b deferred-pendant RB is DEFERRED-BY-NAME at rust/src/engine/topology/moves.rs:410 and --bmtr-defer-pendant is refused at commands/mcmc.rs:913). So after retirement the fixture set can be neither regenerated nor EXTENDED unless either the generator\'s sha is recorded retroactively (the W3.C-1 shape) or deferredReattachWeightFromSplit is ported — the same blocker as batched-deferred-weights.test.ts.',
+    ported: 'no',
   },
   {
     suite: 'attachment-proposal-bit-identical.test.ts',
@@ -483,6 +519,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a W3.A-2 `mcmc` GOLDEN CELL (e.g. mcmc/attach-proposal-pg-pga-nni-nnia) with the `trajectory-digest` + `out.sto` layers — NOT a cargo unit test, and not a re-implementation. ★ rust/src/engine/run.rs:521 trajectory_fnv1a folds exactly (move_type, log_hr.to_bits(), accepted) per record PLUS the whole final MT19937 state, i.e. a strict SUPERSET of the three per-record fields this golden pins; out.sto\'s `#=GF NH` carries the branch lengths. And the cell\'s argv is directly expressible: --weight-align (alignSubtree) / --weight-spr / --weight-spra / --weight-nni / --weight-nnia, with --expansion-prob and --scale-bound DEFAULTING to this fixture\'s 0.5 and 0.1 (args.rs:386,469), --minimal-realign-envelope defaulting OFF (args.rs:447, matching the golden\'s pinned-off flag) and --no-realign-only-when-necessary available at args.rs:450.',
     size: 'S',
     blockers: 'nothing (W1 is done). ⚠ The golden JSON lives under ts/__tests__/__data__/ and the fixture is inline in the suite, so minting the cell discharges the fixture-travel obligation for this file.',
+    ported: 'no',
   },
   {
     suite: 'batch-reattach-dated-reduction.test.ts',
@@ -493,6 +530,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs once the subject exists — BLOCKED, not droppable. rust/src/engine/topology/moves.rs:410 states the scope in writing: "Phase-1: Mode-1 sampled-pendant only (dated BMTR + deferred-pendant RB + usePeelBatch forEdge sweep are DEFERRED)". Once ported, the reduction is a cargo test driving batch_reattach_move and reattach_mtm_move from two MersenneTwisters at one seed (the shape engine/tests.rs already uses) — the TS suite\'s standalone LCG exists only to hand both engines identical draws, which a shared MT seed does natively.',
     size: 'L',
     blockers: 'port the DATED BMTR branch. ★ AND A PRIORITY CORRECTION: this is NOT a D-C capability row. `batchReattach` is a member of MODE1_TOPOLOGY_MOVES (ts/mcmc-runner.ts:1759-1762) and ts/run-analysis.ts:1561-1565 ZEROES every member of that list for any --time-tree run — so the dated BMTR is unreachable from the TS CLI and its absence is no capability loss. It is forced only by D-B (all kernel/plugin unit assertions get a Rust home) and by W5-6\'s row for _stat_db_batch_reattach_dated, which asserts the same path. ⇒ schedule it WITH that W5 row, and below the D-C-forced ports.',
+    ported: 'no',
   },
   {
     suite: 'batch-reattach-reduction.test.ts',
@@ -503,6 +541,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — a new `bmtr_n1_carried_reduces_to_reattach_mtm_k1` next to engine_move_chain_runs_natively. The subject is ported: rust/src/engine/topology/moves.rs:415 batch_reattach_move, dispatched at state.rs:2851-2855 as MT=116 with bmtr_candidates / bmtr_external_carried / bmtr_reach / bmtr_realign / bmtr_beta (state.rs:216-221). ⛔ Keep this in the cargo unit tier rather than folding it into W3.B-5\'s "§BMTR" engine-section freeze: a reduction identity is a COMPUTATION to be re-expressed, not a frozen value, which is W12\'s own stated reason for existing separately from W3.',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'batch-reattach-runmcmc.test.ts',
@@ -510,9 +549,10 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/mcmc-runner.ts runMCMC dispatch of moveWeights.batchReattach — the MoveType union, the selector prefix-sum, the dispatch arm and acceptanceCounts.batchReattach, under strictMoves',
     assertKinds: ['wiring-or-registration'],
     rustCounterpart: 'exists',
-    destination: 'EXPLOIT THE OVERLAP — zero new test code. All three assertions already have a Rust home in shape: (a) "fires + accepts" is a `require` non-vacuity clause on a W3.A-2 `mcmc` golden cell, since --move-stats surfaces per-move-type proposed/accepted and the golden tier RE-MEASURES it on every verify; (b) "weight 0 ⇒ never fires" is the default-off contract rust/engine/run.rs:664 already encodes (w_batch_reattach != 0.0 ⇒ the X5 field is omitted ⇒ byte-identical) and whose cargo home is rust/tests/zero_move_weight.rs; (c) "never throws under strictMoves" is the Rust default (a kernel assert is a panic, exit 101). So: add a BMTR row to zero_move_weight.rs and a BMTR cell to W3.A-2, and record the pointer here rather than writing a third copy.',
+    destination: '⛔ MEASURED 2026-11-29 — NOT COVERED, despite the wording below. `rust/tests/zero_move_weight.rs` has NO BMTR row (0 mentions of batch_reattach/bmtr), NO golden cell passes --weight-batch-reattach, and `batch_reattach_move` has ZERO test callers repo-wide — only the production dispatch at engine/state.rs:2899. ⇒ real work, all 3 TS blocks. ORIGINAL ROUTING: EXPLOIT THE OVERLAP — zero new test code. All three assertions already have a Rust home in shape: (a) "fires + accepts" is a `require` non-vacuity clause on a W3.A-2 `mcmc` golden cell, since --move-stats surfaces per-move-type proposed/accepted and the golden tier RE-MEASURES it on every verify; (b) "weight 0 ⇒ never fires" is the default-off contract rust/engine/run.rs:664 already encodes (w_batch_reattach != 0.0 ⇒ the X5 field is omitted ⇒ byte-identical) and whose cargo home is rust/tests/zero_move_weight.rs; (c) "never throws under strictMoves" is the Rust default (a kernel assert is a panic, exit 101). So: add a BMTR row to zero_move_weight.rs and a BMTR cell to W3.A-2, and record the pointer here rather than writing a third copy.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'batch-reattach-trajectory.test.ts',
@@ -523,6 +563,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject is the TS-only NN-kernel TRAINING-DATA SINK, not an assertion the executable spec carries. `grep -rn \'reattach_trace\\|log_trajectory\\|cand_branches\' rust/src` returns ZERO hits, and --nn-log-trajectories is already in the native CLI\'s refused-BY-NAME list, so the trace has no Rust object to assert about. Two of the three tests are purely about the log RECORD\'s shape (index alignment, chosenIdx in range, uniform-external ⇒ undefined) — the W2 precedent for column-memo and wasm-felsenstein-dedup-parity is exactly this shape. ⚠ ONE assertion IS spec-shaped and must be carried forward IF the sink is ever ported: "logTrajectory OFF == ON is chain-bit-identical" (the trace adds no rng), which is the pure-read-out claim doc/tex/nn-kernel.tex\'s additive-residual seam rests on. Record that condition on the drop, not just the drop.',
     size: 'XS',
     blockers: 'nothing to port — but the DROP is only honest if the capability side is booked: --nn-log-trajectories is a TS-CLI-reachable flag the native refuses, i.e. a DECLARED NARROWING owed a row in W6.B\'s register under D-C. If someone instead decides to port it, this row flips to kernel-plugin-unit / size S.',
+    ported: 'no',
   },
   {
     suite: 'batch-reattach-wasm-parity.test.ts',
@@ -530,9 +571,10 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/mcmc-runner.ts:3834 batchReattachMTM under ts/ledger/exec-mode.ts bitExactMode() — the wasm-f64 audit tier\'s byte-identical replay guarantee',
     assertKinds: ['invariant', 'wiring-or-registration'],
     rustCounterpart: 'exists',
-    destination: 'DISCHARGED by machinery Rust already has twice over — add a `w_batch_reattach > 0` case to rust/src/engine/tests.rs::engine_move_chain_runs_natively, whose existing assertion IS "trajectory digest must be reproducible" across two runs, and the BMTR arm is then covered. Every `mcmc` golden cell\'s trajectory-digest layer re-asserts the same property on each verify, and ExecMode::Audit is the lib DEFAULT (only the [[bin]] flips it). ⛔ Do NOT re-create this as a Rust "wasm parity" test — see notes: the file name is a misnomer and copying it would mint a third, misleadingly-named copy of a check that exists.',
+    destination: '⛔ MEASURED 2026-11-29 — NOT COVERED. The named host `engine_move_chain_runs_natively` passes `x5_json = ""`, so the BMTR arm (MT=116) is never enabled; it asserts move_type 0/1 (treeScale/branchSlide) only. ⇒ real work, both TS blocks. ORIGINAL ROUTING: DISCHARGED by machinery Rust already has twice over — add a `w_batch_reattach > 0` case to rust/src/engine/tests.rs::engine_move_chain_runs_natively, whose existing assertion IS "trajectory digest must be reproducible" across two runs, and the BMTR arm is then covered. Every `mcmc` golden cell\'s trajectory-digest layer re-asserts the same property on each verify, and ExecMode::Audit is the lib DEFAULT (only the [[bin]] flips it). ⛔ Do NOT re-create this as a Rust "wasm parity" test — see notes: the file name is a misnomer and copying it would mint a third, misleadingly-named copy of a check that exists.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'batched-deferred-weights.test.ts',
@@ -543,6 +585,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DEFERRED, not dropped — destination is a #[cfg(test)] reduction test beside the Rust batched_deferred_weights once it exists. The subject is the M3b deferred-pendant Rao-Blackwellised BMTR: `grep -rn \'deferred_reattach_weight\\|batched_deferred\' rust/src` returns ZERO hits, rust/src/engine/topology/moves.rs:410 names it DEFERRED, and rust/src/bin/evolmoves/commands/mcmc.rs:913 refuses --bmtr-defer-pendant outright. The assertion itself is cheap (three fields, toBe-exact, over the same prune\'s candidate set); the three-way cost is the subject.',
     size: 'L',
     blockers: 'port the M3b deferred-pendant path (deferredReattachWeightFromSplit + the shared-descendant batch prep + the length-bucketed ancestor premultiply). ★ SHARED BLOCKER: this is the SAME port attach-locus-ratchet.test.ts needs for its frozen-truth generator, and the same one batch-reattach-dated-reduction.test.ts sits behind — three rows, one work item. ⚠ Unlike dated BMTR, --bmtr-defer-pendant IS a TS CLI flag the native refuses by name, so this one IS a D-C capability row.',
+    ported: 'no',
   },
   {
     suite: 'bdmm-skyline.test.ts',
@@ -553,6 +596,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE-WAY split. (i) Tests (b) degenerate-L=2 ≈ L=1, (c) genuine-L=2 differs, and the per-interval delta/migration cases EXTEND the existing rust/src/engine/tests.rs::bdmm_multitype_reductions, which already carries R1 (K=1 ⇒ bdsky) and R3 (migOffdiagSky = L copies of one G ⇒ byte-identical to shared) — i.e. the hardest two are already there. (ii) The slot-LENGTH wiring (Re at L·K, delta/s at L, migration at L·K(K-1)) re-expresses as a state.rs test over sample_initial_bdmm + Mode2State\'s bdmm_* vectors; the native flags all exist (--bdmm-intervals, --bdmm-change-times, --bdmm-skyline-{delta,s,mig}, args.rs:1261-1288), so there is no capability blocker. (iii) ⛔ Test (a) — the LOAD-BEARING `Object.is(skyline(L=1), constant)` — is DROPPED-BECAUSE-STRUCTURAL: see notes, Rust has only ONE density function so the two-function drift it guards cannot exist.',
     size: 'S',
     blockers: 'nothing. ⚠ Check whether the Rust side has a −∞ branch for a wrong-LENGTH delta/s/migration slot (the TS suite asserts a clean −Infinity, not a throw): Rust\'s slots are typed Vecs on Mode2State, so the arity error may be a panic or unrepresentable — record which, do not assume the −∞ branch exists to port.',
+    ported: 'no',
   },
   {
     suite: 'bdmm.test.ts',
@@ -563,6 +607,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE-WAY split, and only the third is blocked. (i) E-system + density: EXTEND rust/src/engine/tests.rs::bdmm_multitype_reductions — R1 (E_1 == fbdE at K=1, and bdmmLogDensity == bdskyLogDensity) and R4 (asymmetric migration ⇒ no transpose) are ALREADY there, as is bdmm_leaf_missing_type_panics for the missing-type throw; ADD E_i(0) = 1−rho_i, the finite-difference-vs-RHS check (cheap — bdmm_e_rhs is its own fn at densities.rs:1375), long-branch finiteness (the bdmm_rescale guard, :1549), the uniform-pi Object.is reduction (origin_prior is already a parameter), and maxAge <= 0 ⇒ None. (ii) Term wiring: re-express over Mode2State\'s bdmm_* fields + sample_initial_bdmm (state.rs:1193) + the op-49..53 dispatch arms; ⛔ the validateTreePriorOwnership block ("rejects a second owner") is DROPPED-BECAUSE-STRUCTURAL — Rust has ONE TreePriorKind enum, so two owners are unrepresentable. (iii) Prevalence + ancestral-type: BLOCKED, see blockers.',
     size: 'L',
     blockers: 'W6.B PORT ROW — the two --bdmm READOUTS have no Rust counterpart at all. `grep -rn \'bdmm_prevalence\\|bdmm_node_type\\|bdmm_ancestral\' rust/src` returns ZERO hits, while the TS CLI writes <out>.bdmm-prevalence.tsv and per-type bdmm-anctype-* TSVs from them (ts/plugin-reports.ts:26, 233-256) and the native emits NEITHER ⇒ a capability loss under D-C, not merely a missing test. Eight of this suite\'s blocks (the prevalence describe + the whole ancestral-type describe) are blocked on it. ★ Good news for the port: the outside-pass posterior ships with its OWN independent oracle in-file — clamp-and-marginalise through bdmmLogDensity\'s clampType seam, which shares no code with the outside walk — and that oracle re-expresses in Rust the day the outside pass lands, so porting does not lose the cross-check. Groups (i) and (ii) have NO blocker.',
+    ported: 'no',
   },
   {
     suite: 'bdsir.test.ts',
@@ -573,6 +618,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND rust/src/engine/tests.rs:693 bdsir_sir_rk4_reductions (already ports ~6 of the 9 TS blocks: the I0=0 frozen-S reduction, the independent-from-scratch RK4 collocation, RK4 self-convergence, lambda-monotonicity, R_e=R0*S/N, and a STRONGER burnout->None guard than the TS stiff-case block). The RESIDUE that needs writing: (1) the A2 N->infinity LIMIT with the real I0=1 and the residual-proportional-to-1/N ratio check (the Rust test only does the EXACT I0=0 corner, so the real I0=1 path is untested); (2) the term-level blocks — prior assembly (density + R0 LogNormal + delta Exp + root prior), N <= #sampled-tips => -inf, sampleInitial validity — which belong in a new #[cfg(test)] mod next to rust/src/engine/timetree/dispatch.rs\'s prior path. The operator-name / stateSchema / sampleN-slot wiring blocks route to W8 (descriptor source-of-truth): Rust has no LogTargetTerm, its analogue is the op-code + weight wire',
     size: 'S',
     blockers: 'nothing — subject and test file both exist. The companion _stat_bdsir_db.test.ts is the W5 row and must not be duplicated here',
+    ported: 'no',
   },
   {
     suite: 'bdsky.test.ts',
@@ -583,6 +629,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND rust/src/engine/tests.rs:652 bdsky_reductions_and_helpers. Already ported: the L=1->FBD reduction, intervalOf low-closedness, the (Re,delta,s) reparam round-trip, and 3 of the 6 -inf guards. ★ MISSING AND THE HIGHEST-VALUE GAP: the header\'s own stated correctness-backbone #2 — the >=3-interval INDEPENDENT numerical-ODE cross-check (RK4/Simpson on E\' = mu-(lam+mu+psi)E+lam*E^2 and logQ\' = 2*lam*E-(lam+mu+psi), interval by interval, sharing no code with the closed-form c2-recursion). MEASURED: grep for an integrate_interval / ODE reference in engine/tests.rs returns ZERO hits, so the interval-boundary E-handoff and the cross-interval logQ accumulation — the header\'s named hiding place for a boundary bug — are asserted by NOTHING on the tier that is becoming the executable spec. Also missing: equal-rate-interval inertness (L=3 equal == L=1), the degenerate c1=0 (lam=mu, psi=0) => -inf-not-NaN guard, the psi=0-interval-containing-a-serial-tip guard, and bdskyTreeStats\'s rho-dependent tip split (called 4x in engine/tests.rs but only as a helper for the EpiInf/BDMM reductions; the only assertion on it is an incidental assert_eq!(ne0, 0) at :860)',
     size: 'S',
     blockers: 'nothing. _stat_bdsky_db.test.ts is the W5 row',
+    ported: 'no',
   },
   {
     suite: 'beast-roundtrip-corpus.test.ts',
@@ -593,6 +640,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the `cli` GOLDEN family: generalise the single W1-5 cell cli/import-manifest from ONE fixture to a per-XML cell over the 13-fixture corpus, gated by rust/tests/golden_cli.rs — the manifest byte freeze subsumes both the JSON round-trip block (serialise->parse->re-serialise idempotence is implied by a byte-stable frozen artifact) and the per-flag .expected golden (the option keys ARE in the frozen bytes). PLUS a new #[cfg(test)] mod in rust/src/cli/beast_import.rs for the two assertions a byte freeze cannot carry: the flag->plugin/option DERIVATION (the suite\'s whole point is that the lookup is the same derivation the importer uses, read from the live registries, not a parallel list) and only-registered-mcmc-option-keys-appear. ★ MEASURED: rust/src/cli/beast_import.rs has ZERO #[cfg(test)] today, so a 946-line port\'s only gate is the two differential native-cli-import-* suites (which die with TS) plus one golden fixture',
     size: 'L',
     blockers: 'W8 (the Rust-generated descriptor artifacts cli/plugin_descriptors.json + cli/options_spec_table.rs that the flag derivation must read, so \'derived not hand-written\' survives). W1-5\'s --no-provenance has landed, so manifest determinism is no longer a blocker. The 13 XML + 13 .expected fixtures must travel into the crate per W12\'s fixture rule',
+    ported: 'no',
   },
   {
     suite: 'beast-roundtrip.test.ts',
@@ -603,6 +651,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and the split is the point. (a) The 7 beastToBuilderConfig blocks => the SAME new #[cfg(test)] mod in rust/src/cli/beast_import.rs as the corpus row. These are cheap pure-function semantic assertions a byte freeze does NOT express as clearly, and three of them are REFUSAL facts worth keeping as named assertions: a strict clock must NOT silently become ucln-clock; branch-site-omega owns the substitution factor so goldman-yang must NOT co-activate; an unsupported BayesianSkyline must be SURFACED as data and still fall back to a legal constant-coalescent config. (b) The `agent/tools — import_beast` describe (3 blocks) => DROPPED-BECAUSE its subject ts/agent/tools.ts is W9 bucket (c) \'app-layer TS that legitimately STAYS\' — it survives retirement, so there is nothing to re-express; it is not a kernel/plugin assertion',
     size: 'M',
     blockers: 'nothing for half (a). ⚠ it overlaps the corpus row\'s \'every XML projects to a legal buildable config\' loop — port once, not twice',
+    ported: 'no',
   },
   {
     suite: 'benchmarks.test.ts',
@@ -613,6 +662,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject is an external-tool comparison harness, not an assertion the executable spec carries: it emits BEAST2/RevBayes/BAli-Phy configs for tools outside the port, it is permanently excluded from every CI tier (jest.config.mjs:50), and rust/benches/{engine_chain,engine_external}.rs are criterion micro-benches and a native-vs-wasm head-to-head, not a cross-tool harness. ⚠ THREE things to record rather than lose. (1) ts/benchmarks/metrics.ts\'s ESS DOES have a Rust peer (rust/src/analysis/trace_diag.rs:232 lugsail_ess, :345 trace_stop_ess), so if the harness survives, the essPerSecond == ess/2 and columnStats-finiteness blocks re-express there cheaply. (2) ★ the EvolMoves adapter emits `--subst-model hky85`, which the native CLI REFUSES BY NAME (rust/src/bin/evolmoves/commands/mcmc.rs:129) — so the harness as written cannot drive the Rust tier at all; that is a W6.B capability row under D-C, not a test-port row, and this census should surface it. (3) ★ benchmarks/fixtures/ DOES NOT EXIST in the repo (benchmarks/datasets/globins.fasta does), so the 4 tracer-log-parser blocks cannot run on a clean checkout — the suite is already 4/11 dead, which is why the exclusion comment reads as benign',
     size: 'XS',
     blockers: 'an owner decision: does the cross-tool benchmark harness survive retirement at all? If yes it needs retargeting at the native binary (and --subst-model ported or the adapter changed) plus the missing fixtures committed; if no, this is a clean drop',
+    ported: 'no',
   },
   {
     suite: 'birth-death.test.ts',
@@ -623,6 +673,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW #[test] fn birth_death_reductions_and_helpers in rust/src/engine/tests.rs, sited next to bdsky_reductions_and_helpers:652. ★ MEASURED AND THIS IS THE FINDING: there is NO Rust test for crBD, Yule, FBD, the coalescent, the growth coalescent, MASCO or node calibration ANYWHERE — engine/tests.rs\'s tree-prior coverage is exactly bdsky / bdsir / phydyn / epiinf / bdmm (the five hardest), while the five SIMPLEST priors, whose subject functions are all present and whose closed forms are all exact, are untested. So this is a from-scratch port, not an extension, and the suite\'s highest-value assertion — the Yule-reduction bit-check (mu=0, rho=1 => (N-1)*ln(lambda) - lambda*L, which is what pins the p_1 accountancy and the 2*t_1 + sum(t_i>=2) = L identity) — has no Rust analogue today. Everything in the suite is expressible: p_0/p_1 closed forms, p_1 = e^{-rt}(1-p_0)^2, p_0(0)=0/p_1(0)=1, p_0 -> mu/lambda, the survival-conditioning delta, the (d,eps)<->(lambda,mu) round-trip, eps=0 => the pure-birth point, and the five -inf guards',
     size: 'S',
     blockers: 'nothing. _stat_bd_db.test.ts + _stat_bd_sbc.test.ts are the W5 rows. ⚠ the one block that is structurally unrepresentable is \'term logProb throws without Mode-2 node times\': Rust\'s Mode2State is a required struct, not an optional extra-slot lookup, so the error cannot occur — that is a PER-BLOCK drop with a written reason, not a suite drop',
+    ported: 'no',
   },
   {
     suite: 'bmtr-batched-forward-wiring.test.ts',
@@ -633,6 +684,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE there is no Rust implementation to assert against, and this belongs to the W2-8 WebGPU-tier population rather than to W12. ★ MEASURED: rust/src/wgpu/ holds only dynfield.rs, felsenstein.rs, mixdom.rs, smide.rs, triad_prefix_scan.rs, and the Rust host loads just 7 of the 21 webgpu/kernels/wgsl/*.wgsl files — smide_forward_scalar_batched.wgsl, the shader this suite\'s GPU leg dispatches, is NOT one of them. --weight-batch-reattach exists natively (args.rs:491) but the BATCHED GPU Forward does not, so BOTH legs of this suite\'s comparison are TS: the reference leg (tsBatchDeferredForward) is itself being deleted. ⚠ If the batched GPU path is ported, the N=1-below-threshold reduction anchor becomes a cargo test in a new rust/src/wgpu/smide_batched.rs; if it is NOT ported, that is a GPU capability that exists in TS and not in Rust, i.e. a W6.B row under D-C (\'no capability losses\') — which this census should surface rather than drop quietly. ⚠ Also note the suite\'s own wiring claim (\'gpuBatchDeferredForward IS the production deferBatchImpl\') is asserted ONLY in the header comment; no expect() reads core-moves.ts, so the wiring half is already unguarded in TS',
     size: 'XL',
     blockers: 'an owner decision on whether the BMTR batched-GPU Forward is in the ported GPU surface ([[gpu-separate-web-native-paths]] keeps a native wgpu path, so it is answerable either way, but it has not been answered)',
+    ported: 'no',
   },
   {
     suite: 'bounded-pair-cache.test.ts',
@@ -643,6 +695,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject does not exist in Rust and the suite\'s decisive content is vacuous without it. ★ MEASURED: rust/src/engine/submodels/tkfdp.rs:225 tkfdp_ppmarg recomputes the pair-Felsenstein FRESH on every call — there is no memo, bounded or otherwise — and --tkfdp-pair-cache-max is accepted by the native CLI then explicitly discarded (rust/src/bin/evolmoves/commands/mcmc.rs:1249: `let _ = tkfdp_pair_cache_max; // RAM-only memo ceiling (correctness-neutral); not an engine field.`). With no cache, \'eviction can never change a result\' has nothing to be true of. ⚠ THREE things to record rather than lose. (1) The accepted-then-ignored flag is the exact shape W6.A-3 just repaired for --gpu; here it is genuinely correctness-neutral, but the native should SAY so (a one-line note) rather than silently accept — a W6.A-shaped XS row. (2) The TS header\'s rationale (\'the unbounded new Map grows ~301 B/entry … a long protein run OOMs\') inverts on the Rust tier: Rust trades memory for TIME, paying K_c^2 pair-Felsensteins where TS pays one on a hit — a named perf gap, not a correctness one. (3) If a Rust memo is ever added, THIS suite\'s memo-equivalence invariant (same value present / absent / evicted-then-recomputed, for a deterministic key->value) is the test that must land with it, and the exec-mode-tag hazard from [[rust-port-phase2-inc-o0]]\'s #192 finding applies to any such key',
     size: 'XS',
     blockers: 'nothing to port. A decision on whether --tkfdp-pair-cache-max should warn; and if a Rust memo lands, this becomes S',
+    ported: 'no',
   },
   {
     suite: 'branch-length-migration-bit-identical.test.ts',
@@ -653,6 +706,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW `mcmc` golden cell (e.g. mcmc/all-mode1-movers) under rust/tests/golden/, gated by rust/tests/golden_mcmc.rs. ★ The fit is EXACT rather than approximate, and that is worth stating: rust/src/engine/run.rs:521 trajectory_fnv1a folds precisely `(rec.move_type, rec.log_hr.to_bits(), rec.accepted)` for every trace record PLUS the full 624-word final RNG state — three of the golden\'s four fields, and a fourth the TS golden does not have — while the per-branch lengths come from the out.sto layer. Every knob is reachable natively: --weight-align / --weight-spra / --weight-spr / --weight-nnia / --weight-nni / --weight-scale / --weight-slide (args.rs:340-368), --expansion-prob 0.5 (:386), --scale-bound 0.1 (:469), --no-realign-only-when-necessary (:450), and --minimal-realign-envelope (:447) which is already default-false. ⚠ ONE REAL LOSS to record in the cell: a DIGEST cannot name WHICH record moved, and field-by-field attribution is exactly what every one of this golden\'s six documented re-baselines turned on (\'6/30 records shifted in logHR_bits ONLY — moveType, accepted and branches ALL unchanged, measured field by field, not read off the first jest mismatch\'). ⇒ the cell MUST also freeze a trace.tsv layer, and W1-7\'s rebaseline-guard must cover it, or that attribution evidence is gone and the next accuracy fix cannot be defended the way these six were',
     size: 'M',
     blockers: 'the cell must be MINTED while the TS CLI still exists (W10-8 ordering) — this is one of the suites whose port is gated on not having deleted the oracle. The 4-taxon 3-column DNA fixture with `*` placeholder internal rows must travel into rust/tests/golden/inputs/ content-addressed per §4.4',
+    ported: 'no',
   },
   {
     suite: 'branch-omega.test.ts',
@@ -663,6 +717,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW #[cfg(test)] mod in rust/src/engine/submodels/site_classes.rs (the peel entry points are pub(crate), so in-crate) for the two reduction identities and root-independence; the foreground-selector blocks can live there or in rust/src/engine/submodels/config.rs, since branch_omega_foreground_set is `pub` and therefore also reachable from rust/tests/. ★ MEASURED: `grep -c \'branch_site\\|branch_omega\' rust/src/engine/tests.rs` = 0 — the ENTIRE branch-omega / branch-site-omega family has zero Rust test coverage, so this suite\'s two highest-value assertions are unasserted on the tier becoming the executable spec: (i) C=1 => VALUE-bit-identical to Goldman-Yang M0, and (ii) ★ the DEGENERATE 2-class omega_0 = omega_1 => M0, which the header correctly calls the LOAD-BEARING splice-routing guard (an off-by-one in the branch->class lookup, or a dropped/double-counted branch, PASSES C=1 and FAILS here) — and which the suite backs with its own non-vacuity check that some branch really routes to class 1. Root-independence under shared-pi reversibility is expressible by calling the peel at two roots. The whole-tree-stem refusal is already written in Rust (config.rs:970 returns Err) and asserted by nothing. The term.stateSchema / operators [\'omegaSlide0\',\'omegaSlide1\'] wiring block routes to W8 — Rust has no LogTargetTerm; its analogue is the op code + w_omega',
     size: 'M',
     blockers: 'nothing — every subject function exists, including the foreground resolver. The 4-taxon / 4-codon MSA fixture must travel into the crate (§4.4). _stat_goldman_yang_branch_omega_db.test.ts is the W5 row',
+    ported: 'no',
   },
   {
     suite: 'branch-site-omega-column-cache.test.ts',
@@ -673,6 +728,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'RE-EXPRESS AS A STRUCTURAL GUARD, not as a port — a #[cfg(test)] source-text guard in the shape of engine/state.rs\'s factor_source_guards, asserting that rust/src/engine/submodels/site_classes.rs\'s branch-site path holds NO per-column likelihood memo, so the defect class cannot re-enter unnoticed. ★ MEASURED, and this is why: both Rust consumers recompute from scratch on every call — :211 branch_site_omega_log_sub_h rebuilds the MSA, re-derives the 4 class_params and peels every column, and :316 branch_site_reassign_sweep does the same plus 4 peels per swept column. There is no cache, so the whole content of this suite (a warm cache primed on H2 must score born-column H3 EXACTLY as a cold cache does, Object.is) is structurally unrepresentable: the defect requires a cache whose signature covers omega0/omega2 and the branch lengths but not the COLUMN SET. ⛔ Not a silent drop, because [[alignment-blind-column-cache-class]] records this as a 4-site class that has already bitten TWICE (rate4site LIVE, codon-site-omega and raser-persite latent), and the repo\'s own precedent for an unrepresentable-rather-than-tested class is the desym ALLOWED list and spellings_differ_so_do_not_merge_them. ⚠ If a Rust memo is ever added for perf, the H2/H3 warm-vs-cold equivalence is the test that must land with it. ⚠ Also record the perf inversion: Rust pays 4 full column peels per swept column where TS pays a cache hit',
     size: 'XS',
     blockers: 'nothing. ⚠ the \'reassignGibbs sweeps H3 without a missing entry\' block is the regression itself and likewise has no Rust failure mode; the \'seats all 3 columns\' assertion is subsumed by branch_site_block_sizes, which is also untested',
+    ported: 'no',
   },
   {
     suite: 'branch-site-omega-repair.test.ts',
@@ -683,6 +739,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW #[test] in rust/src/engine/tests.rs (or a #[cfg(test)] mod in rust/src/engine/align/moves.rs — the repair and the fold are both pub(crate)). ★ THE HIGHEST-VALUE ROW IN THIS BATCH, and the clearest instance of the third assertion kind W12 exists for: the born-seat REVERSE-DENSITY ALGEBRAIC IDENTITY — logHR + priorDelta(branch-site) + (ell_base(H\') - ell_base(H)) == L_bs(H\',z\') - L_bs(H,z) for ANY drawn z\', checked on a born-column fixture over 6 seeds and a destroyed-column fixture over 4 — is the DB proof for a move Rust already ships, and it is neither statistical (so W5 does not cover it) nor differential (so W3\'s freeze does not cover it: freezing what the engine says is the opposite of checking the identity). Rust asserts NOTHING about it today (grep -c branch_site in engine/tests.rs = 0). It is a pure-function algebra check over the repair\'s returned logHR plus three log-sub evaluations, so it ports directly. The no-column-change => logHR exactly 0 reduction ports with it. ⚠ The \'fixed-alignment: the repair fields are inert\' block is differential-shaped; its Rust analogue is \'with all w_align_* = 0 the branch-site chain is byte-identical with and without the repair wire\', which is expressible but awkward because moves.rs:897 diverts on `Some(rs)` rather than on a switchable flag — route that one block to a W3 cell pair instead of forcing it into a unit test',
     size: 'M',
     blockers: 'nothing. _stat_db_branch_site_omega_moving.test.ts and _stat_branch_site_omega_{db,sbc}.test.ts are the W5 rows; this suite is the ALGEBRAIC complement to them and must not be collapsed into them — the finding the TS header itself records is that, unlike CAT, there is NO G_0-profile-draw cancellation here, so the identity is the only exact statement available',
+    ported: 'no',
   },
   {
     suite: 'branch-site-omega.test.ts',
@@ -693,6 +750,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/engine/submodels/site_classes.rs (the subject module; the engine house style puts them in engine/tests.rs — either is fine, site_classes.rs is closer to the subject). The five reductions R1/R2/R2b/R3/R4 and the SITE_CLASS_OF index-table block all re-express directly against site_class_gridq + bran…',
     size: 'M',
     blockers: '`branchSiteClassPosterior` (the per-site P(positive selection) empirical-Bayes readout, 1 block) has NO Rust counterpart — grep finds no class_posterior anywhe…',
+    ported: 'no',
   },
   {
     suite: 'cache-canonical-hash.test.ts',
@@ -703,6 +761,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT — ~13 of 52 blocks are kernel semantics and get Rust homes; ~38 are the TS-only cache/hash layer and are DROPPED; 1 is a W2 block. (a) canonicalizeTree (3 blocks) → NEW tests mod in rust/src/engine/coord_keys.rs against canonicalize_tree (live kernel code: it keys the CAT / site-ω / branch-site z-maps). (b) columnCoordsKey (4 block…',
     size: 'M',
     blockers: 'nothing — all three carve-out subjects exist in Rust today',
+    ported: 'no',
   },
   {
     suite: 'cache-registry-guard.test.ts',
@@ -713,6 +772,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'The TS registry + its regex die with the kernel, but the PROPERTY transfers and Rust has the identical hazard, so: NEW Rust source-scan guard in the rust/src/engine/state.rs:5362 `mod factor_source_guards` house style (include_str! over the sources + an explicit ALLOWED list with a mandatory reason per entry), scanning for `thread_local!…',
     size: 'S',
     blockers: 'nothing — greenfield. ⚠ Decide the allow-list policy first: WHOLE_TREE_PEEL and LENGTH_CAP_REJ are not caches but ARE hidden mutable globals that change a nume…',
+    ported: 'no',
   },
   {
     suite: 'cache-vs-wasm-headroom.test.ts',
@@ -723,6 +783,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE it asserts nothing. ✔ MEASURED: `grep -c \'expect(\'` = 0 across the whole file; its single `test` body builds a string array and console.logs it. It cannot fail, so it is a benchmark, not a gate — and it is NOT underscore-prefixed and not `_stat_`, so it runs in the tier-1 fast suite on every commit with `timeout 240000`…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'calibrate-weights.test.ts',
@@ -733,6 +794,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/analysis/calibrate_weights.rs for the four library-shape blocks: simulate_fixture yields one sequence per leaf + a non-empty tree; reference_fixture REJECTS <3 sequences (the Err arm); the ranked list is sorted objective-descending and a single-point grid reduces to itself with optimum_at_edge fal…',
     size: 'S',
     blockers: '`simulatedFixtureSet` has no library-level Rust twin; the equivalent loop lives in the command (rust/src/bin/evolmoves/args.rs:1660 --sim-fixtures + commands/c…',
+    ported: 'no',
   },
   {
     suite: 'calibration-hd.test.ts',
@@ -743,6 +805,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'LARGELY ALREADY PORTED — ✔ rust/src/engine/tests.rs:506 hd_root_marginal_matches_closed_form (N=2/3/4 closed forms + the root==internal bit-identity at cladeSize=N), :548 hd_clade_dp_marginal_matches_closed_form (n=2/m=2, n=3/m=2, n=4/m=2, n=4/m=3 hand-derived mixtures, the \'genuinely ≠ sub-genealogy\' discriminator, and m=n⇒root), :588…',
     size: 'S',
     blockers: 'nothing. ⚠ One scoping note: the 3 `coalescentInternalAgeMarginal*` (sub-genealogy) blocks exercise a path NEITHER CLI selects — ts/run-analysis.ts:1281 import…',
+    ported: 'no',
   },
   {
     suite: 'calibration.test.ts',
@@ -753,6 +816,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW tests beside the hd_* family in rust/src/engine/tests.rs. ✔ MEASURED: `calibration_log_density` has NO Rust unit test at all today — only its logΓ helper does (tests.rs:619 calibration_log_gamma_is_calibration_ts_form), so all five family closed forms and the below-offset −∞ floor are currently unasserted on the tier that is becoming…',
     size: 'S',
     blockers: '⛔ ONE REAL GAP, found by this suite\'s own refusal block and NOT recorded anywhere in the plan: TS throws on a NEGATIVE offset (calibration.ts:120, `if (!(offs…',
+    ported: 'no',
   },
   {
     suite: 'candidate-scorer-bit-identical.test.ts',
@@ -763,6 +827,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED — route to W12-4 (state+moves) but schedule it AFTER the two W6.B port rows it depends on, then: NEW tests in rust/src/engine/topology/attach.rs. Two of the three claims are high value and genuinely portable once the seams land: (1) `NO scorer == ZERO scorer` becomes `an empty residual list is byte-identical to no seam` (the alwa…',
     size: 'L',
     blockers: 'TWO unported seams plus one deferred path. (a) the candidateScorer residual seam itself — CLAUDE.md records it as DEFERRED-BY-NAME (rust-port.md §15 D3, "the c…',
+    ported: 'no',
   },
   {
     suite: 'cap2-crp-conditional.test.ts',
@@ -773,6 +838,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Same NEW rust/src/engine/submodels/cap2_crp.rs as the row above (one port, two suites). The suite\'s own header states the correctness property precisely and it is the thing worth preserving: the CRP chain rule P_DP(C′) = P_DP(C′_W)·Q_rep holds EXACTLY only for the UN-renormalised predictive, so the gate must be on un-renormalised draw f…',
     size: 'M',
     blockers: '(a) the cap-2 helpers from the cap2-crp row (enumeration + partitionSummary + crpLogDensity) land first — this suite\'s reference enumerator is built on them.…',
+    ported: 'no',
   },
   {
     suite: 'cap2-crp.test.ts',
@@ -783,6 +849,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW rust/src/engine/submodels/cap2_crp.rs (sibling of cat.rs / tkfdp.rs) + its own `#[cfg(test)] mod tests`. ★ SHARE THE PORT WITH W5: ts/stat-successor-register.ts:316 already names this exact set as the blocker for the `_stat_column_crp_gibbs_invariance` DB gate ("port the cap-2 PARTITION ENUMERATOR and its key/summary trio … enumerate…',
     size: 'M',
     blockers: 'nothing material — the RNG is already bit-compatible (ts/rng.ts:92 `seededRNG = mersenneTwisterRNG`, and rust/src/numerics/rng.rs:131 documents `random()` as e…',
+    ported: 'no',
   },
   {
     suite: 'carried-clv-external-hprime.test.ts',
@@ -793,6 +860,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/engine/topology/carried_clv.rs. ★ This one is FULLY SELF-CONTAINED in Rust — no TS needed, and that is what makes it a good W12 anchor: both legs of the parity claim are Rust functions (score_external_hprime vs engine_log_sub over build_carried_hprime\'s h′), and the fixture generator is in-crate…',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'carried-clv-parity.test.ts',
@@ -803,6 +871,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'MERGE INTO the carried-clv-external-hprime row\'s module as its midpoint case; do NOT port as a second test. ✔ MEASURED SUBSUMPTION, read off the source: ts/mcmc.ts:2929-2942 shows pruneGraftCarriedLogSub is *literally* `buildCarriedHPrime(i,j,x,l,n,h,l_em,l_mx)` followed by `makeTKFLogLikelihoodComponents(params)(h_prime).logSub`, with…',
     size: 'XS',
     blockers: 'nothing — depends only on the carried-clv-external-hprime port landing first',
+    ported: 'no',
   },
   {
     suite: 'cat-informed-profile.test.ts',
@@ -813,6 +882,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/cat.rs — a new `mod tests` next to `cat_profile_informed_occupancy` (:106); the registration half belongs in rust/src/engine/state.rs where arm 117 is pushed only `if w_profile_informed_cat > 0.0` (:2515). The OFF-trajectory reduction is already STRUCTURAL in Rust (the axis is absent from `term_axes`, so no RNG…',
     size: 'S',
     blockers: 'nothing. Shares one fixture builder (a CatResident with hand-set z-map + profiles) with cat-repair and cat; build it once.',
+    ported: 'no',
   },
   {
     suite: 'cat-repair.test.ts',
@@ -823,6 +893,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/cat.rs — a `mod cat_repair_identity_tests` beside `cat_column_changing_repair` (:376). Every operand of the identity is already in the lib: `cat_log_sub_h` (:54), `cat_log_prior` (:305), `log_sub_history` for the decoupled base, `cat_coord_keys` (:344) for the NNI re-keying cases.',
     size: 'M',
     blockers: 'nothing. Note the last block (`the repair fields are inert when alignment moves are OFF`) is a 400-iteration runMCMC A/B that is unrepresentable in Rust — the…',
+    ported: 'no',
   },
   {
     suite: 'cat.test.ts',
@@ -833,6 +904,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/cat.rs — `build_cat_class_q` (:19), `crp_log_density` (:39), `cat_log_prior` (:305), `cat_reassign_sweep` (:506), `slice_sample` (:289) are all there and the file has ZERO tests. The reversibility / rows-sum-zero / unit-rate / Q_ij==pi_j invariants and the gtr-ON-vs-OFF prior delta port verbatim. TWO sub-blocks…',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'checkpoint-store-split.test.ts',
@@ -843,6 +915,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the SUBJECT is a TypeScript ESM bundling constraint, not an assertion the executable spec carries: the whole test is `fromMain === fromMemory` plus a save/load of a JSON string. Its only consumers are ts/mcmc-runner.ts:916, ts/replica-mcmc.ts, ts/run-analysis.ts:49 and ts/cli/evolmoves.ts:46 — all D1/D2 modules that move…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'cigartree-roundtrip.test.ts',
@@ -853,6 +926,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'RE-EXPRESS THE PROPERTY, do not port the format: rust/src/engine/history.rs — a new `mod tests` asserting (a) `HistoryData` (:22, already Serialize+Deserialize) survives a serde round-trip losslessly and (b) the round-tripped history scores the same `engine_likelihood`, which is exactly this suite\'s second `it`. ⚠ A LITERAL port needs a…',
     size: 'S',
     blockers: 'AN UNDECIDED PLAN QUESTION. ts/cigartree.ts is NOT on §0\'s survivor list and is not one of the 45 web value imports, yet the surviving bucket-(c) module ts/le…',
+    ported: 'no',
   },
   {
     suite: 'cigartree.test.ts',
@@ -863,6 +937,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SAME DECISION AS cigartree-roundtrip, and this is the half that does NOT re-express: the seven `encodeCigarString` cases pin exact CIGAR literals (\'2M1I1M\', \'1I1M1I1D1M1D1M\', \'3D2M\') for a format Rust does not implement, so there is no property to restate — it is either a new rust/src/io/cigartree.rs with these literals carried ove…',
     size: 'M',
     blockers: 'the same cigartree survive-or-port decision as the roundtrip row.',
+    ported: 'no',
   },
   {
     suite: 'class-move-weights.test.ts',
@@ -873,6 +948,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/adapt.rs — a new `mod tests` (the file has ZERO tests): `reweight_moves_by_esjd_members` (:15) takes `active_total` explicitly, so \'each class\'s raw total is preserved\' and the 0.1 ergodicity floor become EXACT unit assertions with no chain at all, and `adapt_move_class` (:182) is the class map. The C_class scaling hal…',
     size: 'S',
     blockers: 'nothing. ★ The Rust re-expression is STRICTLY STRONGER: test (a) is statistical in TS only because TS never exposes the effective weight vector — it infers w_i…',
+    ported: 'no',
   },
   {
     suite: 'cluster-likelihood-nary.test.ts',
@@ -883,6 +959,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. The CAP-2 half → rust/src/engine/submodels/tkfdp.rs: `tkfdp_block_cluster_id` (:498) / `tkfdp_block_members` (:356) carry the codec round-trip and the `pairClusterId == size-2 blockClusterId` identity, and `crp_log_density` (submodels/cat.rs:39) carries the `crpLogDensity(blockSizes) == crpCap2LogDensity(partitionSummary)` reducti…',
     size: 'S',
     blockers: 'nothing. ⚠ Do not file this suite under the blanket dynfield drop: two thirds of its blocks are cap-2 TKF-DP assertions on code that IS ported, and tkfdp.rs:55…',
+    ported: 'no',
   },
   {
     suite: 'coalescent-heterochronous.test.ts',
@@ -893,6 +970,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/densities.rs — a new `mod tests`; `coalescent_intervals` (:140) and `coalescent_log_density` (:151) are line-for-line ports of the two subjects and the WHOLE FILE has ZERO tests today. All six hand-computed S values (2.0, 1.4, the shifted-Kingman, the translation invariance, and the k=1 zero-contribution interval…',
     size: 'XS',
     blockers: 'nothing, but one reference is lost: Rust has no internal-ages-form `coalescentLogDensity`, so the \'matches the contemporaneous density\' block has no independ…',
+    ported: 'no',
   },
   {
     suite: 'codon-model.test.ts',
@@ -903,6 +981,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'FOUR destinations — route per describe, not per suite. (1) `validatePrefixCode` (5 blocks) → rust/src/sequence.rs:102 `validate_prefix_code`, verbatim. (2) genetic code / codon alphabet / stop codons → rust/src/models/codon.rs, where `genetic_code_spot_checks` (:408) ALREADY discharges ATG=M/TGG=W/TTT=F/GGG=G and \'no stop in the 61-sens…',
     size: 'L',
     blockers: 'the ecm-rest.json fixture must travel into the Rust tree first (§4.4 content-addressing / W10-2). Nothing else.',
+    ported: 'no',
   },
   {
     suite: 'codon-site-omega.test.ts',
@@ -913,6 +992,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/site_classes.rs — the M0 REDUCTION (a 1-cell grid + all-class-0 ⇒ `site_omega_log_sub_h` (:34) == `log_sub_history` over `build_gy94_rate_matrix`) is an EXACT-bound cargo test with both sides already in the lib, and `omega_block_sizes` (:368) carries the full-length-G / sums-to-#columns invariant. ⚠ `default_ome…',
     size: 'S',
     blockers: 'nothing. The slot/operator-name wiring block (two slots, two gibbs operators) re-expresses as the `term_axes` push order for the site-omega arms rather than a…',
+    ported: 'no',
   },
   {
     suite: 'column-crp-moves.test.ts',
@@ -923,6 +1003,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/tkfdp.rs — arms 110 (pottsSlide) and 111 (alphaZSlice) are pushed at rust/src/engine/state.rs:2586/:2589 with the σ-adapt at :1911, and `tkfdp_slot_to_potts` (:342) / `potts_to_slot` (:332) give the packed-slot view the \'exactly one entry moved\' assertion needs. The α_z slice\'s positivity/exploration invarian…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'column-crp-reassign.test.ts',
@@ -933,6 +1014,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (a) the sweep-mechanism describe -> the same NEW #[cfg(test)] mod tests in rust/src/engine/submodels/tkfdp.rs: 300 sweeps stay inside the enumerated cap-2 partition set with reciprocal, present partners (an INVARIANT over tkfdp_reassign_sweep\'s output, not a value freeze) and it visits >1 partition; plus the REDUCTION IDENTITY at…',
     size: 'M',
     blockers: 'the bookkeeping half needs the TKF-DP pinned-pair realign ported (W6.B capability row); the cache-eviction cell needs a native pair memo to EXIST before its in…',
+    ported: 'no',
   },
   {
     suite: 'column-crp-tempering.test.ts',
@@ -943,6 +1025,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED — port the subject first, then a #[cfg(test)] mod tests in rust/src/engine/submodels/tkfdp.rs for the decomposition/target cells plus the swap-criterion cell beside rust/src/bin/evolmoves/replica.rs. The Rust engine has NO coup temperature axis and NO logCoup component: tkfdp.rs:17 names T_coup as DEFERRED-BY-NAME (Inc 2-5) and c…',
     size: 'L',
     blockers: 'W6.B — the T_coup axis itself (--s-coup/--ladder-coup refused at commands/mcmc.rs:173) AND a logCoup component on the engine target. The assertion re-express i…',
+    ported: 'no',
   },
   {
     suite: 'column-crp.test.ts',
@@ -953,6 +1036,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW #[cfg(test)] mod tests in rust/src/engine/submodels/tkfdp.rs. WHY there and not a freeze: the load-bearing cell is a REDUCTION IDENTITY — at the all-singleton partition the cap-2 override must equal the ordinary folded logSub to 9 dp, i.e. \'installing the term is a no-op on the likelihood\'. A golden cell freezes whatever tkfdp_sub_…',
     size: 'S',
     blockers: 'nothing. tkfdp.rs\'s own header declares the C>=1 CMixtureResident base supported, so the C=1 cell is expressible at the library level; whether the native CLI…',
+    ported: 'no',
   },
   {
     suite: 'column-dynfield.test.ts',
@@ -963,6 +1047,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE cap>2 dynfield (--sample-dynfield and the whole 26-flag --dynfield-* / --weight-dynfield-* family) is OMITTED from the port by standing owner directive, so the TERM — its 14 slots, its reassign + siteClassGibbs operators, its archetype-DP prior — has no Rust subject to assert against. This is W12-5\'s named DROPPED-BECAUS…',
     size: 'XS',
     blockers: 'nothing (dropped). Lifting the drop means reversing the dynfield omission directive, and the port would then be XL — the term carries 14 state slots and a seco…',
+    ported: 'no',
   },
   {
     suite: 'column-memo.test.ts',
@@ -973,6 +1058,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (a) the ONE genuine kernel claim — \'tree insertion order is NOT part of the pruning context; the kernel is child-order invariant\' (issue #65 / task #12) — -> a cargo test in rust/src/tree.rs, whose directed_topology already sorts adjacency at :77/:85 but whose mod tests contains only pack_canonical and degree_basic, i.e. NO orde…',
     size: 'S',
     blockers: 'nothing.',
+    ported: 'no',
   },
   {
     suite: 'combination-matrix.test.ts',
@@ -983,6 +1069,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW cargo integration test rust/tests/composition_matrix.rs driving run_mcmc_native over the mode x plugin axes. The property is the one this repo keeps needing — every cell either runs to a FINITE trace or refuses with a RECOGNISED guard message, and an unrecognised throw is a failure — so the refusal leg must be pinned on the MESSAGE (…',
     size: 'L',
     blockers: 'W6.B for half the matrix (the multi-family runner + LinkageSpec, 0% ported). The single-family half is unblocked today. ⚠ Do not read the existing native-cli-c…',
+    ported: 'no',
   },
   {
     suite: 'consensus-stress.test.ts',
@@ -993,6 +1080,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the same NEW #[cfg(test)] mod tests in rust/src/analysis/consensus_alignment.rs — a 535-line fully-ported module with ZERO cargo tests, whose only current coverage is these TS suites plus a byte-freeze golden cell that cannot see a hang or an invalid MSA. ★ RE-EXPRESS the hang guard rather than transcribing it: the TS cells assert a WALL…',
     size: 'S',
     blockers: 'nothing.',
+    ported: 'no',
   },
   {
     suite: 'consensus.test.ts',
@@ -1003,6 +1091,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW #[cfg(test)] mod tests INSIDE rust/src/analysis/consensus_alignment.rs — in-module so it can reach the private decode_consensus and DecodeOpts (frontier_cap, min_count, beam_width), which no external test can. ⛔ Do NOT route this to the cli/consensus-alignment W2-4 golden cell: that freezes bytes from ONE fixture and cannot express \…',
     size: 'M',
     blockers: 'THREE gaps, each small but each must be decided rather than discovered: (1) the 4 dag.successors cells (SOURCE->X, X->SINK, X->X\', parallel-edge dedup) have N…',
+    ported: 'no',
   },
   {
     suite: 'cseries-models.test.ts',
@@ -1013,6 +1102,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and the split is the point. (a) the PER-COMPONENT arithmetic — detailed balance pi_i Q_ij = pi_j Q_ji below 1e-9, mean rate ~1, exchangeabilities proportional to S_LG — becomes `invariants`/`cross_checks` entries on W4\'s `rate-matrix` kernel probe, one cell per C-series class. This is W12-3/W4-8\'s declared shape (\'where an abso…',
     size: 'M',
     blockers: 'the six lg-c*.json assets must travel out of ts/__tests__/__data__/ first (W10-2\'s mechanical pre-condition, grep for that path empty). Note only lg-c10 is re…',
+    ported: 'no',
   },
   {
     suite: 'dates-calendar-equivalence.test.ts',
@@ -1023,6 +1113,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTRACT then re-express. The parser exists; the LOADER does not — the TSV read is inlined inside commands/mcmc.rs and there is no generic leaf-annotation registry at all (--leaf-annotations dies at commands/mcmc.rs:175), so the equivalence is only assertable through the CLI today. Extract a parse_dates_tsv into rust/src/io/ and put the t…',
     size: 'S',
     blockers: 'nothing; the extraction is XS. ⚠ If the extraction is skipped the claim degenerates into two frozen cells with no equality assertion, which is strictly weaker…',
+    ported: 'no',
   },
   {
     suite: 'decimal-year.test.ts',
@@ -1033,6 +1124,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND the existing #[cfg(test)] mod tests in rust/src/io/decimal_year.rs (:193). It carries 2 #[test]s against the TS suite\'s ~11 cases over 7 functions, so this is a pure re-express with no port and no new file — the cheapest row in the batch. Transcribe the closed-form pins verbatim (the leap table 2020/2021/1900/2000; dayOfYear(2020…',
     size: 'XS',
     blockers: 'nothing. The one cell that does not transfer verbatim is \'a pure decimal year == parseFloat(s)\' over [\'.5\',\'1e3\',\'-5.25\']: Rust\'s str::parse::<f64> ac…',
+    ported: 'no',
   },
   {
     suite: 'deferred-reattach-batched.test.ts',
@@ -1043,6 +1135,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED, and when unblocked the assertion should be RE-EXPRESSED, not transcribed. The suite freezes a trajectory fingerprint hash (\'20cfddb59006ff42\') over 60 moves\' accept flags + logHR to 10 dp + the final branch-length hex — but its own header says the hash exists only to be diffed across `git stash` against the Phase-A per-candid…',
     size: 'L',
     blockers: 'W6.B — --bmtr-defer-pendant is DEFERRED-BY-NAME natively: commands/mcmc.rs:914 dies with \'the deferred-pendant Rao-Blackwellised BMTR variant is not yet porte…',
+    ported: 'no',
   },
   {
     suite: 'deferred-reattach-move.test.ts',
@@ -1053,6 +1146,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/topology/moves.rs` — a new `mod bmtr_deferred_smoke` next to `batch_reattach_move` (:415), AFTER W6.B ports the deferred variant. ⚠ Port only the SMOKE half (gappy fixture: logHR never NaN, every accepted h\' passes `is_valid_history`, proposed>10, accepts>0). The ACCEPTANCE-PARITY half (|plainRate − deferRate| < 0.25 over 150 iters) is a weak restatement of the W5 flux gate `_stat_db_deferred_reattach.test.ts` and should be routed there, not duplicated — its own header already concedes the correctness proof lives in that gate.',
     size: 'S',
     blockers: 'W6.B must port the deferred-pendant RB variant first: `rust/src/engine/state.rs` wires only the Phase-1 Mode-1 SAMPLED-pendant BMTR, and `--bmtr-defer-pendant` dies by name at `rust/src/bin/evolmoves/commands/mcmc.rs:914` ("not yet ported … doc/plans/rust-port-bmtr-port-spec.md Part 4"). Under D-C that refusal is a funded capability loss, so this is a PORT row, not a drop.',
+    ported: 'no',
   },
   {
     suite: 'deferred-reattach-weight-gapped.test.ts',
@@ -1063,6 +1157,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the same new Rust `reattach_marginal` home — this is the DECISIVE assertion of the four and must not be collapsed into the ungapped sibling: it pins `deferredWeight` against an EXACT independently-computed marginal `M = logSumExp over DISTINCT φ_mx of logTarget(H\'(φ_mx))`, brute-forced by recursive enumeration, so it is an exact-oracle pin and not a differential check. Rust has everything the oracle needs (`engine::add_branch`, `engine_likelihood`) plus the enumerator is ~15 lines, so the oracle itself is cheap; the cost is the subject.',
     size: 'L',
     blockers: 'the subject port (as above). ⚠ Also carry the `Lm*Lx > 30` enumeration cap and the `nonAllMatch > 0` counter across — without the counter the gapped path can go unexercised and the suite silently degrades into a second copy of the ungapped one.',
+    ported: 'no',
   },
   {
     suite: 'deferred-reattach-weight-identity.test.ts',
@@ -1073,6 +1168,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/topology/moves.rs` (or a new `engine/topology/reattach_marginal.rs` mirroring `ts/reattach-marginal.ts`) — a cargo test re-expressing the ungapped-corner identity against the existing `prune_graft_align_forward`. ★ This is the cheapest of the four deferred rows because ONE of its two legs already exists in Rust; only `marginal_reattach_weight` has to be written. Keep the `mInvisibleSub == 0` assertion: it is what proves the fixture really is in the forced-midpoint corner, so the identity cannot pass vacuously on a gapped history.',
     size: 'M',
     blockers: '`ts/reattach-marginal.ts`\'s deferred-weight family (`marginalReattachWeight` :519, `marginalReattachWeightsForEdge` :544, `deferredReattachWeightFromSplit` :606, `deferredWeightPrep` :617, `batchedDeferredWeights` :652) has NO Rust counterpart — `find rust/src -name \'*reattach*\'` is empty and the only Rust peers are the PEEL pieces (`engine/topology/carried_clv.rs`, `engine/align/kernels.rs:209 midpoint_seqm_edge_peel`). Same W6.B subject port as the row above.',
+    ported: 'no',
   },
   {
     suite: 'deferred-reattach-weight-protein.test.ts',
@@ -1083,6 +1179,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the same new Rust `reattach_marginal` home. ★ Port BOTH teeth, and port the SECOND one deliberately: the upper-bound tooth (a true marginal upper-bounds any finite subset ⇒ `deferredWeight ≥ logSumExp(sampled distinct alignments) − 1e-6`) is the only assertion in the family that survives at a scale where exact enumeration is infeasible, and its direction is the COMPLEMENT of tooth 1\'s — an inflated value passes tooth 2 but fails tooth 1, a too-small value fails tooth 2. Rust already has the pieces for the sampler leg (`log_history_root_pswm`, `TKF92JointPairHMM` tables, `smide_traceback`, `state_path_to_pair_align`), so tooth 2 is cheaper than tooth 1.',
     size: 'L',
     blockers: 'the subject port (as above), plus W10-2\'s fixture travel: this suite reads `ts/__tests__/__data__/lg.json`, which must move into the Rust tree (or be read from `rust/src/testdata/`) before `grep -rn \'__tests__/__data__\'` can come back empty.',
+    ported: 'no',
   },
   {
     suite: 'desym-single-source.test.ts',
@@ -1093,6 +1190,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DISCHARGED — no new Rust work. The mirror already exists and is COMPLETE: `rust/src/numerics/desym.rs` carries `PI_COND_FLOOR` (:80), `pi_ill_conditioned` (:90), `exp_qt_pade_rowmajor` (:104), `desym_exp_ratio_rowmajor` (:165), and `mod tests` (3 tests at :248/:264/:290) + `mod desym_source_guards` (3 tests at :485/:527/:548). Mapping, checked test by test: TS#1 (floor predicate) ⇒ `the_floor_predicate_catches_small_but_not_merely_nonzero_pi`; TS#3 (guarded P stochastic + the non-vacuity raw-form >1e3 probe), TS#4 (well-conditioned π takes the eigensolve arm BIT-FOR-BIT) and TS#5 (`expQtPade` stochastic — subsumed, since the guarded arm IS Padé) all ⇒ `the_ratio_form_is_guarded_on_the_measured_degenerate_profile`; the scanner/tripwire/ALLOWED-staleness/census block ⇒ `desym_source_guards`. Only TS#2 — which reads `PI_COND_FLOOR` out of `rust/src/numerics/desym.rs` by regex to pin the two tiers equal — has no successor, and correctly so: it is a cross-tier constant pin whose second tier is being deleted.',
     size: 'XS',
     blockers: 'nothing',
+    ported:
+      'rust/src/numerics/desym.rs::the_floor_predicate_catches_small_but_not_merely_nonzero_pi,spellings_differ_so_do_not_merge_them,the_ratio_form_is_guarded_on_the_measured_degenerate_profile,no_hand_written_desymmetrisation_outside_this_module,the_scanner_recognises_every_shape_it_claims_to,the_sqrt_pi_division_census_is_pinned',
   },
   {
     suite: 'detgemm-fingerprint-parity.test.ts',
@@ -1103,6 +1202,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W2\'s wasm gate — a `wasm32` test invoking `detgemm_fingerprint` against the SAME five u64 literals. ⛔ DO NOT drop this as "already covered by cargo": the existing native test `detgemm::detgemm_fingerprint_matches_validated_wasm` (detgemm.rs:107-112) pins only the NATIVE values, and native==wasm holds BY TRANSITIVITY through the shared literals — this TS suite is what pins the WASM side. Delete it with nothing in its place and the #133 guard becomes a one-sided claim, re-opening exactly the hole that let the ~1-ULP `exp(Q·t)` divergence sit for months. The five literals and the decimal-STRING comparison (JS `number` cannot hold a u64) carry over unchanged; on the wasm side `assert_eq!` on `u64` is strictly better.',
     size: 'XS',
     blockers: 'W2 needs a wasm-target test runner that does not route through the TS kernel (`wasm-bindgen-test`, or a thin node harness). That harness is W2\'s shared prerequisite, not this row\'s.',
+    ported: 'no',
   },
   {
     suite: 'detmath-seam-guard.test.ts',
@@ -1113,6 +1213,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the BAN half is DISCHARGED by `rust/clippy.toml`\'s `disallowed-methods` (21 entries) + the three CI `cargo clippy -- -D clippy::disallowed_methods` invocations — compiler-level enforcement, strictly stronger than a regex scan. ★ But the COMPLETENESS half has NO Rust analogue and needs one: clippy enforces the list, and nothing asserts the list is COMPLETE. ⇒ a new cargo test in `rust/src/numerics/detm.rs` that DERIVES the expected ban set from the `DetMath` trait\'s 19 method signatures (:36-55) and asserts `clippy.toml` bans the bare `f64::*` counterpart of each, failing on BOTH a missing ban and a dead entry (T-6\'s shape). That this hole is real and not hypothetical is measured: `powi` sat UNBANNED for the whole programme on a false IEEE-754 ground until 2026-11-25, when a human reading the file found it — `x.powi(3)` "would have sailed past the guard" — which is precisely the drift the TS suite\'s part-2 ("no NEW holes") catches on its own side.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'detmath.test.ts',
@@ -1123,6 +1224,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/numerics/detm.rs mod tests` (:136) — WIDEN it. ⛔ The existing `detm_matches_libm_and_is_finite` is the one test there and it cannot catch the defect this suite exists to catch: three of its six assertions are TAUTOLOGICAL BY CONSTRUCTION (`1.0.dexp() == libm::exp(1.0)` against `fn dexp(self) { libm::exp(self) }` at :60; same for `dln` :64 and `dlog` :132), the other three are trivial anchors, and **15 of the 18 `DetMath` methods have no assertion at all** — so a MIS-BOUND method (`dasin` wired to `libm::acos`) is invisible. The TS suite is non-tautological precisely because its reference is INDEPENDENT (V8\'s libm vs Rust\'s fdlibm, agreeing to ~4.5 ULP). Re-express that: assert every `DetMath` method against `std::f64::*` at the same ~100 sample points with `FEW_ULP = 1e-15`. ★ The reference MUST be `std` (which lowers to the SYSTEM libm on a native build), not `libm::*`, or the port reproduces the tautology. Carry the idempotence test (`x.dexp() == x.dexp()`) as-is. The `detMathDeterministic()` wiring assertion needs no successor and should not get one: `DetMath` calls `libm::*` unconditionally on both targets, so there is no fallback to detect.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'diagnostics-m1.test.ts',
@@ -1133,6 +1235,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/analysis/trace_diag.rs` — a NEW `mod tests`. ⛔ NOT droppable despite the tooling-or-io label: this module is below the web layer, it is ALREADY ported, and it DECIDES WHEN A RUN STOPS (`--target-ess`, `--auto-burn-in` route through `trace_stop_ess` :345 and `auto_burn_in` :280). ★ MEASURED: `grep -c \'#\\[test\\]\' rust/src/analysis/trace_diag.rs` = **0** — 408 lines of ported estimators with ZERO cargo tests, whose only coverage today is the `wasm_api.rs:2322` §I1-runner differential value gate and the native-cli byte-identity suites, both of which die with TypeScript. So after retirement these estimators have NO assertion of their own at all. Present and ready to assert against: `vats_knudson_r_hat` (:210), `lugsail_ess` (:232), `lugsail_batch_means_variance` (:155), `geweke` (:255), `auto_burn_in` (:280), `distance_trace_ess` (:62). The AR(1)/white-noise fixtures port cheaply — `numerics/rng.rs MersenneTwister` + `engine/target.rs:417 standard_normal` (pub(crate), same crate) give the Gaussian stream.',
     size: 'M',
     blockers: 'three subjects are absent and must land first or their assertions have nothing to test: `effectiveSampleSize` (the Geyer initial-positive-sequence ESS — load-bearing here as the INDEPENDENT cross-estimator for `lugsailESS`, not a duplicate), `convergenceReport` (Rust\'s `trace_stop_ess` is a different shape: no classical R̂, no exposed Geweke z, no per-quantity map), and the classical `rHat` (the "single chain ⇒ classical R̂ is NaN while VK R̂ stays finite" assertion needs both estimators). ✔ Verified absent by grep for `fn effective_sample_size|fn autocorrelation|fn r_hat|fn convergence_report`.',
+    ported: 'no',
   },
   {
     suite: 'diagnostics.test.ts',
@@ -1143,6 +1246,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT THREE WAYS — this is the suite the census most needs to decompose. **(a) PORTABLE NOW** → `rust/src/analysis/trace_diag.rs mod tests` (the same new module as the M1 row): the degeneracy-guard block has full Rust peers (`distinct_topology_count_sigs` :310, `distinct_alignment_count_sigs` :314, `mixed_trace_ess` :320, `windowed_structure_ess` :111, `aln_dist` :29, `topo_dist` :40) and its assertions take `&[HistSig]` = `FxHashSet<String>` directly, so the frozen-trace flagging, the "NaN iff both frozen" rule and the "windowed == slow-path" reduction identity port with no new subject. `treeHeight`/`totalTreeLength` ⇒ `engine/postproc.rs:15 trace_tree_height` / `:52 trace_total_tree_length`. **(b) SUBJECT ABSENT** (needs a small port, then a test): `autocorrelation`, `effectiveSampleSize`, classical `rHat`, `perParameterESS` (incl. its per-branch ESS over common branches), `ancestralAccuracy`, `branchLengthDistance`, `totalAlignmentLength`. **(c) W6.B CAPABILITY ROW** — the ASDSF third (`historySplits`/`splitFrequencies`/`averageStdDevSplitFrequencies`): the native binary REFUSES the whole multi-chain surface by name (`commands/mcmc.rs:120` `--auto`, `:123` `--chains`, `:126` `--asdsf`), so under D-C this is a funded capability loss, and the test follows the subject.',
     size: 'L',
     blockers: '★ ONE non-obvious blocker for the ASDSF third, worth recording before anyone sizes it as a translation: Rust\'s bipartition set is **node-id keyed** (`engine/state.rs:88 robinson_foulds` over `bipartitions_leaf_id`), whereas TS\'s `robinsonFouldsDistance` takes `NodeNameMap`s on BOTH sides. ASDSF compares split frequencies ACROSS INDEPENDENTLY BUILT CHAINS, whose leaf-id assignments need not agree, so a name-keyed bipartition fn has to be written — the id-keyed one is sound only within one chain (which is all `history_signature` claims, correctly). Also blocked on the (b) list above; and the rooting-invariance describe needs the balanced-split canonicalisation re-expressed, which `bipartitions_leaf_id` roots at `canonical_root` on both sides and so probably already satisfies — verify, do not assume.',
+    ported: 'no',
   },
   {
     suite: 'dp6b-annealed-repair.test.ts',
@@ -1153,6 +1257,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/submodels/tkfdp.rs` — a new `mod repair_tests`, AFTER the subject is ported. ★ The n=0 reduction identity is the row\'s whole value and is exactly the kind D-B is funding: `annealedRepairBookkeeping(…, nRungs: 0)` must be BIT-IDENTICAL to `repairBookkeeping(…)` in both `logHR` and the partition slot, at T_coup=1 AND T_coup=5 — an `Exact`-bound assertion with no chosen tolerance, and the thing that proves the annealed construction is a strict generalisation rather than a second implementation. ⛔ NOT droppable: the standing dynfield exemption covers **cap>2** `--sample-dynfield` only; this is the **cap-2 Potts** TKF-DP, which is in the port (`tkfdp.rs` already carries `tkfdp_reassign_sweep` :513, `tkfdp_log_prior` :440, `potts_to_slot` :332).',
     size: 'M',
     blockers: '✔ MEASURED absent: `grep -rn \'repair_bookkeeping|annealed_repair|coupling_beta_ladder\' rust/src/` is EMPTY — Rust has the DP-3 sweep but not the DP-6a/DP-6b repair family. Both activating surfaces are also refused by name, so this is a W6.B PORT row twice over: `--tkfdp-realign` dies at `commands/mcmc.rs:1252` ("S-1 pinned-pair realign co-sampling is not ported … --sample-tkfdp is cap-2 FIXED-alignment") and the T_coup replica axis dies at `:173` (`--s-coup`/`--ladder-coup`), with `tkfdp.rs:17` recording T_coup as "Inc 2-5 (DEFERRED-BY-NAME)".',
+    ported: 'no',
   },
   {
     suite: 'dynfield-emission-parity.test.ts',
@@ -1163,6 +1268,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE cap>2 dynfield (`--sample-dynfield` and its 26-flag `--dynfield-*` / `--weight-dynfield-*` family) is OMITTED FROM THE PORT BY PRE-EXISTING OWNER DIRECTIVE — doc/plans/rust-endgame.md §0 "Stays", reaffirmed as the ONE standing exception to D-C and to W5-5\'s no-write-off rule, and refused as one named refusal in `commands/mcmc.rs`. Identical disposition and wording to the dynfield rows already in the W5-6 register (`ts/stat-successor-register.ts` `_stat_db_dynfield_column_changing`, `_stat_dynfield_arch_split_merge_db`). ⚠ TWO consequences to record ONCE for the whole dynfield population rather than per suite: **(a)** `rust/src/models/dynfield.rs::dynfield_mm_kernel` (:243) IS ported and has 2 cargo tests (`cherry_smoke_finite`, `single_node_zero_edge_finite`), but its only caller is the wasm export `dynfield_mm_block_log_lik_wasm` (`wasm_api.rs:3798`), consumed by `ts/wasm/dynfield-wasm.ts` — so at retirement it becomes DEAD CODE and needs its own keep-or-delete decision; **(b)** the frozen Python/jax reference scalars in this suite are the ONLY cross-implementation evidence for that kernel, so if `dynfield.rs` is kept, the 4 `dynfieldCherryBlockLogLik` pins (−3.751098598482, −6.451378890583, −10.392269874057, −14.547792317315) should be transcribed into its `mod tests` — its two existing tests assert only finiteness, negativity and a self-re-derivation.',
     size: 'XS',
     blockers: 'nothing to drop. If the directive were ever reversed this becomes XL, not M: only the MM kernel\'s inner loop is ported, while the HOST half (per-(c,θ) generator construction, `expm`, the β/P_F tables, `jumpWeights`, `fieldMarginalJoint`, `buildClusterContext`) plus `dynfield-archetype.ts`, `dynfield-hr.ts`, `dynfield-split-merge.ts` and `dynfield-simulator.ts` are all TS-only.',
+    ported: 'no',
   },
   {
     suite: 'dynfield-field-moves.test.ts',
@@ -1173,6 +1279,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE cap>2 dynfield is OMITTED FROM THE PORT BY STANDING DIRECTIVE (plan §0 "Stays" line 104; W12-5\'s explicit "DROPPED-BECAUSE is the DEFAULT for the dynfield population"; D11 names --sample-dynfield as the ONE standing exception to no-capability-losses). MEASURED: rust/src/models/dynfield.rs is 401 lines containing ONLY dynfield_mm_kernel (:243) — no field-parameter moves, no archetype state, no dynfield slots exist in Rust, and all 26 --dynfield-* flags are refused by name at rust/src/bin/evolmoves/commands/mcmc.rs:183-198.',
     size: 'XS',
     blockers: 'nothing — the directive is already in force; the only work is recording the row',
+    ported: 'no',
   },
   {
     suite: 'dynfield-history-wasm-parity.test.ts',
@@ -1183,6 +1290,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE — the plan already routes this one: §W2\'s membership correction table (line 451) reads "dynfield-history-wasm-parity | 3 | cap>2 dynfield, OMITTED BY DIRECTIVE | DELETE", and it is one of the 5 subtracted from R3\'s 19 to give 14. ★ MEASURED REASON THE PLAN DOES NOT STATE, which makes the DELETE clean rather than merely permitted: the suite\'s UNIQUE content is the pure-TS ADAPTER (dynfieldHistoryToKernelInputs — the History→flat-inputs Steiner-tree / partial-presence builder), and that adapter has ZERO Rust counterpart (grep for a Rust history→kernel-inputs builder returns nothing; Rust takes the flat inputs already built). The KERNEL half it also covers is NOT orphaned by the delete — rust/src/models/dynfield.rs carries its own #[cfg(test)] cases (:360, :395) and rust/tests/wgpu_dynfield_parity.rs is the live f64↔wgpu-f32 arrow.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'dynfield-hr-closed-form.test.ts',
@@ -1193,6 +1301,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the dynfield directive (as above). ✔ VERIFIED CLEAN, not assumed: ts/cluster/dynfield-hr.ts has EXACTLY ONE non-test consumer — ts/cluster/dynfield-hr-accum.ts:25, itself dynfield — so these GTR bridge-HR primitives are a dynfield-EXCLUSIVE re-implementation and are NOT shared with the PORTED Holmes-Rubin path (ts/substmodels/holmes-rubin.ts → rust/src/kernels/holmes_rubin.rs:69/651/820). No ported-kernel assertion is lost. ★ SALVAGE, and it should be recorded against W4-7 rather than thrown away: this suite contains a from-scratch TRAPEZOIDAL-QUADRATURE bridge-HR oracle plus an independent compound-CTMC oracle over the L·A^N state space (compoundBridgeHr, lines 150-208) — exactly the reference shape W4-7\'s PLANNED `holmes-rubin-estep` absolute probe needs, which the plan itself calls "hardest: an E-step is a matrix…" (line 693). Keep the derivation, drop the suite.',
     size: 'XS',
     blockers: 'nothing for the drop; the W4-7 salvage is S and belongs to W4, not W12',
+    ported: 'no',
   },
   {
     suite: 'dynfield-moves.test.ts',
@@ -1203,6 +1312,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the dynfield directive (as above).',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'dynfield-rate-axes.test.ts',
@@ -1213,6 +1323,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the dynfield directive. ⚠ THIS ONE LOOKS LIKE IT HAS A SHARED-PRIMITIVE LEG AND DOES NOT — worth recording so a later reader does not rescue it by mistake. Its leg (1) tests `yangGammaBinMeans`, which lives in ts/substmodels/gamma.ts next to the genuinely-shared `yangGammaRates` and so reads as a core +Γ primitive. ✔ MEASURED: `yangGammaBinMeans` has EXACTLY ONE non-test consumer in the whole tree — ts/cluster/dynfield-field-rate.ts:21/:50 — and Rust\'s rust/src/numerics/gamma.rs exports only `yang_gamma_rates` (:145, the MEDIAN method), with NO bin-means peer. The quantile-MEANS variant is dynfield-exclusive on both tiers, so the whole suite drops with the family.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'dynfield-split-merge.test.ts',
@@ -1223,6 +1334,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the dynfield directive (as above). ⚠ Its load-bearing assertion is the reciprocity bit-check log A_split(x→x\') = −log A_merge(x\'→x) < 1e-9 — the project\'s own reason-don\'t-experiment-for-DB proof shape — so if the directive were ever reversed this is the suite to port FIRST, not last.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'electric-monk-felsenstein.test.ts',
@@ -1233,6 +1345,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2\'s electric-monk sub-batch, as TWO cargo tests in the modules that own the two halves: (a) rust/src/engine/target.rs — IndelFactor::ConstantZero (:251, → 0.0 at :264) contributes exactly 0.0 to engine_likelihood, i.e. target == log_sub; (b) rust/src/io/mod.rs — the gaps-as-missing identity, that parse_tree_and_msa_fixed_gaps_as_missing (:180) + ObsTable::iupac (engine/run.rs:610) give the SAME log_sub as the ordinary gaps-as-absent parse (the wildcard leaf is summed out to 1). ⚠ ROUTE THE TWO SEPARATELY AND DO NOT SHIP (a) AS COVERAGE: in Rust (a) is NEAR-TAUTOLOGICAL — one match arm returning 0.0 — whereas in TS it is a real claim about an override registry. (b) is where the information is: the wildcard ObsTable genuinely could mis-light leaf states, and that is the mechanism behind W6.A-22\'s \'.\'-gap panic and the two 2026-10-28 ingest defects.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'electric-monk-input.test.ts',
@@ -1243,6 +1356,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2\'s electric-monk sub-batch → cargo tests in rust/src/io/mod.rs, but ONLY FOR THE WITH-TREE THIRD OF IT. What ports today: the independent JC69 oracle re-expressed against parse_tree_and_msa_fixed_gaps_as_missing (:180) + its two refusals, both already implemented (ragged rows → the rectangularity error at :219; an unobserved leaf → "Fixed-alignment mode requires an observed row for leaf \'…\'" at :244), plus the issue-#40 row-restore round-trip against restore_fixed_leaf_rows (:144, wired at commands/mcmc.rs:2718). ⛔ What does NOT port: TWO of the suite\'s THREE ingest cases are TREE-LESS (tree-less Stockholm, tree-less FASTA via the legacy --beast-mode alias) and the native binary REFUSES them — commands/mcmc.rs:404 `die("tree-less --electric-monk input is DEFERRED-BY-NAME in the native port (supply a `#=GF NH` tree)")`, while the tree-ful branch at :398 works. The classification is kernel-plugin-unit rather than tooling-or-io deliberately: the suite\'s load-bearing assertion is a LIKELIHOOD identity (that the missing-data ingest reproduces the closed-form JC69 answer over the ORIGINAL columns, pinned at −33.900079164040505), which is a spec-faithfulness claim the executable spec must carry — and the plan\'s own S-U8/S-U4 rows record that this missing-data math is LOAD-BEARING and currently UNSPECCED in LaTeX.',
     size: 'M',
     blockers: 'the tree-less --electric-monk native ingest is a REAL, MEASURED capability gap (commands/mcmc.rs:404) ⇒ a W6.B PORT row under D11, which W10-5\'s register should carry by name; it is not in the §0 "Stays" table, so no directive covers it. ⚠ A SECOND, narrower narrowing in the same function, not exercised by this suite but found while checking it: io/mod.rs:191 refuses multi-char (codon) fixed alignments outright ("a later increment").',
+    ported: 'no',
   },
   {
     suite: 'electric-monk-moves.test.ts',
@@ -1253,6 +1367,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2 → a NEW cargo test beside `owner_caps_slice_branch_matches_registry` in rust/src/engine/move_classes.rs\'s #[cfg(test)] module, PLUS the lib-side declarative electric-monk move set it needs to compare against. ★ This row is more valuable than it looks, because porting it CLOSES A GAP THAT MODULE\'S OWN DOC DEFERS BY NAME: move_classes.rs:1414-1420 states "the align/topology flags still cannot be cross-checked … `electric-monk` is the ONLY TS plugin that declares align/topology moves in `disablesMoves`, and it is not an `OWNER_CAPS` row … so there is no registry field to compare to". ✔ MEASURED: the registry HALF already exists (Rust deserializes `disables_moves` from the embedded plugin_descriptors.json and reads it for sliceBranch), but the ENGINE half does not — there is no Rust `ELECTRIC_MONK_DISABLED_MOVES`; the disabling is ~9 inline `eff_*` conditionals in the [[bin]] crate (commands/mcmc.rs:601 fixed_alignment, :2250, :2268-2270, :2276, + eff_tv_slide_mtm at :607), and commands/mcmc.rs:583-585 carries the three TS set definitions only as a COMMENT. So the port is \'add the declarative set, then cross-check\', not \'add a test\'.',
     size: 'M',
     blockers: 'W8 adjacency — after the W8-7 flip (step 3, plugin_descriptors.json becomes Rust-authored) the cross-check direction INVERTS, so either sequence this after W8-7 or accept a re-point in W8-8 (which already lists move_classes.rs:1368/:1378/:1431 as guards to re-point). ⚠ Also a crate-boundary choice: the lib cannot see the [[bin]]\'s `eff_*` bindings, so the declarative set must land in the lib (mirroring OwnerCaps\'s AlignSet/TopoSet) or the test must live in the [[bin]] crate — commands::mcmc::fingerprint_tests is the precedent that bin-crate tests are possible.',
+    ported: 'no',
   },
   {
     suite: 'engine-history-roundtrip.test.ts',
@@ -1263,6 +1378,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'REHOME (the plan\'s own routing — §4.2\'s "REHOME not freeze" row, line 1605, "their oracle is already Rust"), as a #[cfg(test)] round-trip in rust/src/engine/run.rs: run a short chain and assert `serialize_history_record(&s).to_history_data()` content-equals the resident `s.history` for every record. ✔ The pieces are all there today — HistoryRecord::to_history_data() exists at run.rs:54-70 — so this is expressible IN-PROCESS with no TS and no wasm, which is what makes it a rehome and not a freeze. Classified tooling-or-io because the SUBJECT is a marshalling adapter, not kernel maths: the TS function dies with the kernel (its one live non-test consumer is ts/mcmc-engine-driver.ts:93-94, itself attic-bound). ⚠ But the PROPERTY must be re-expressed rather than dropped: nothing else checks that a newly-added History field reaches HistoryRecord, and the record is what the native binary\'s final-history writer and every thinned sample go through.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'engine-io-parity.test.ts',
@@ -1273,6 +1389,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W2-4\'s `io` golden family — rust/tests/golden_io.rs, driven IN-PROCESS per owner decision D-K. The plan already routes it by name (line 475: "engine-io-parity | W2-4 `io` cell") and D-K names it as one of the four the decision absorbs. All three subjects ARE Rust functions already, so the port is "freeze the Rust answer and delete the TS oracle", with N2/N2-codon\'s byte-for-byte Stockholm text being the cheapest freeze shape in the whole estate.',
     size: 'S',
     blockers: 'nothing (D-K\'s in-process decision removed the "four of the five have no native CLI surface" blocker)',
+    ported: 'no',
   },
   {
     suite: 'engine-simulator-parity.test.ts',
@@ -1283,6 +1400,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W2-4\'s `io` golden family — rust/tests/golden_io.rs, in-process (plan line 476 + D-K, which explicitly records that the in-process choice is "precisely what removes its \'needs a spawnable surface\' blocker", so W5-1\'s `evolmoves simulate` subcommand stays useful for W5-3\'s fixture but is NO LONGER A PREREQUISITE here). The plan has already specified this cell\'s non-vacuity instruments at line 496: `layer-min-lines >= leaf count` AND a `layer-min-occurrences` of a gap character, "a gapless simulated history is the degenerate answer" — which is the right guard, since the suite\'s own non-vacuity check (totalLeafResidues > 0) would pass on a gapless draw.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'envelope.test.ts',
@@ -1293,6 +1411,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/envelope.rs `mod tests` (W12-3) — EXTEND, do not create. All five kinds are ported (FullEnvelope:44, CoordEnvelope:80, make_alignment_banded_envelope:167, StatePathEnvelope:340, LocalAlignmentEnvelope:415) and 4 cargo tests already exist (full_envelope_visits_in_range, coord_envelope_d_state_extension, banded_envelope_diagonal_alignment, state_path_envelope_simple_match_path). The DELTA is (a) the two connectivity REGRESSIONS — xend(Ly)=Lx+1 under a skewed trailing region, and the empty-guidepair/Ly=0 case — which no Rust test covers although the port DOES carry the fix (`params_begin[0]=0; params_end[ly]=lx+1`, envelope.rs:~228), and (b) LocalAlignmentEnvelope, which has no Rust test at all',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'epiinf.test.ts',
@@ -1300,9 +1419,10 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/timetree/epiinf.ts — integrateEpiinfEQ:81 (the master-equation RK4 E/logQ), epiinfLogDensity:137, epiinfTerm:342 / epiinfTermFixed:317',
     assertKinds: ['reduction-identity', 'closed-form-pin', 'invariant', 'refusal-or-validation', 'wiring-or-registration'],
     rustCounterpart: 'exists',
-    destination: 'rust/src/engine/tests.rs::epiinf_master_eq_reductions (W12-5) — MOSTLY ALREADY DONE, which is the finding. That test already carries R1 (ρ=0 ⇒ bdsky L=1), R2 (ρ=1 ⇒ fbd), R3 (RK4 convergence), R5 (non-ascending ages ⇒ None) and R6 (the four out-of-support −∞ cases) — i.e. 8 of the TS suite\'s 10 blocks are re-expressed, and R4 (the age-0 serial-tip landmine) is a Rust assertion the TS suite does NOT have. The DELTA is only two things: (i) the INDEPENDENT forward-Euler integration of the same E-ODE (the TS suite\'s one assertion that shares no code with the RK4 — the most valuable single assertion in the file and absent Rust-side), and (ii) the sampleInitial in-support check against the existing `EngineState::sample_initial_epiinf` (state.rs:1163), which has no test',
+    destination: '⚠ MEASURED 2026-11-29 — PARTIAL (5 of 10 TS blocks, 3 of those weaker). `epiinf_master_eq_reductions` covers TS 3/4/5/6/7; GAPS = the INDEPENDENT forward-Euler cross-check (the only assertion sharing no code with the RK4), the pointwise E/logQ-vs-fbd comparison (fbd_e/fbd_log_q have zero test callers), the subcritical Re=0.8 regime, the rho=1 case with nExtant=2 (Rust runs serial-only, so the N0*log rho term is unexercised), and the term/operator/sampleInitial wiring blocks. ORIGINAL ROUTING: rust/src/engine/tests.rs::epiinf_master_eq_reductions (W12-5) — MOSTLY ALREADY DONE, which is the finding. That test already carries R1 (ρ=0 ⇒ bdsky L=1), R2 (ρ=1 ⇒ fbd), R3 (RK4 convergence), R5 (non-ascending ages ⇒ None) and R6 (the four out-of-support −∞ cases) — i.e. 8 of the TS suite\'s 10 blocks are re-expressed, and R4 (the age-0 serial-tip landmine) is a Rust assertion the TS suite does NOT have. The DELTA is only two things: (i) the INDEPENDENT forward-Euler integration of the same E-ODE (the TS suite\'s one assertion that shares no code with the RK4 — the most valuable single assertion in the file and absent Rust-side), and (ii) the sampleInitial in-support check against the existing `EngineState::sample_initial_epiinf` (state.rs:1163), which has no test',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'exec-mode.test.ts',
@@ -1313,6 +1433,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the W12 population: the subject is ledger trust-tier plumbing, and §7.3\'s bucket (c) lists both `ts/ledger/*` and `gpu-policy` as app-layer TS that LEGITIMATELY STAYS ("there is NO Rust ledger … it is an AWS/web concern, not kernel"). The suite therefore stays as a live TS suite because its subject stays — this is not a port gap. The Rust-side half that DOES exist is already pinned: rust/src/numerics/exec_mode.rs::default_is_audit_and_bit_neutral asserts the 3-value ExecMode, is_audit() on all three variants, and the single-source property (detgemm::is_reproducible() derives from mode()). The 3→2 LedgerTier projection is deliberately TS-side — exec_mode.rs\'s own header says so. ⚠ One assertion is STRUCTURALLY non-portable: the `@ts-expect-error` block is a TypeScript PHANTOM-TYPE gate (TaggedRun<\'gpu-f32\'> not assignable to TaggedRun<\'wasm-f64\'>), checked by `tsc --noEmit`, not by jest; Rust bars the same path with a different mechanism (a closed enum + is_audit()), so there is nothing to re-express',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'expm-pade-parity.test.ts',
@@ -1323,6 +1444,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W2-3 probe `expm-pade` — the plan ALREADY routes this row (§1.2: "expm-pade-parity | W2-3 probe `expm-pade` | the cheapest probe-shape smoke"), and it is correctly counted in the 14-suite TS-library-vs-WASM population (3 blocks). Two riders do NOT belong in W2 and should rehome to rust/src/numerics/matexp_pade.rs\'s existing 3-test module: the column-mass-conservation invariant for a generator transpose, and the matVec-vs-naive-product pin — both are single-tier sanity assertions with no wasm leg. ⚠ The 9 fixtures are the load-bearing part and must travel: they were chosen to hit the LU partial-pivot ROW-SWAP branch (the two \'arbitrary asymmetric (swap-prone)\' matrices) that the generator-transpose fixtures never reach, plus s=0 vs s>0 scaling and the K=1 anchor',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'factor-composition.test.ts',
@@ -1333,6 +1455,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/move_classes.rs `mod tests` + rust/src/cli/plugin_descriptors.rs (W12-0 routes it; the port LANDS under W8-9). Rust already deserializes all three fields (plugin_descriptors.rs:32 conflicts_with, :58 disables_moves, :64 factor_composition) and carries two guards — `every_owner_caps_row_declares_a_factor_composition` and `owner_caps_slice_branch_matches_registry` — so assertions (1) and (b) are PARTLY covered. Two measured gaps: (i) both Rust guards iterate OWNER_CAPS (15 rows), not the 20 factor plugins, so a factor owner with no OWNER_CAPS row is unasserted — including every `override-single-class` owner that is not an engine resident; (ii) and the deeper one — the Rust guards READ the derived `disablesMoves`/`conflictsWith` out of the embedded dump, they do not DERIVE them from `factorComposition`. The dump is generated from the TS registry, so after W8-9 flips authorship Rust-side the DERIVATION itself must move with it or the two safety properties stop being derived from anything. Assertion (a) (`ownsSubstitution && !folded-composable ⇒ conflictsWith ⊇ {+Γ,+I}`) has NO Rust counterpart at all',
     size: 'S',
     blockers: 'W8-9 (re-cut the registries as Rust-generated descriptor-only data). Until that lands the Rust guard can only compare against a TS-generated artifact, so widening it now buys the scope fix but not the authorship fix',
+    ported: 'no',
   },
   {
     suite: 'factor-override-whitelist.test.ts',
@@ -1343,6 +1466,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE both defects it catches are UNREPRESENTABLE in the Rust architecture, measured not assumed: Rust has no string-keyed likelihood-factor override registry at all — `SubFactor` (engine/target.rs:57) and `IndelFactor` (:242) are closed enums dispatched by `match`, which is the no-closures HARD RULE applied to exactly this seam. (i) A plugin registering an override for a factor name the likelihood never CONSUMES (the silently-dead override) cannot exist: an enum variant nobody matches is a non-exhaustive-match compile error, not a runtime no-op. (ii) DUPLICATE ownership of one factor is already enforced elsewhere and gated — the substitution-owner mutual-exclusion census in commands/mcmc.rs plus OWNER_CAPS, cross-checked by `owner_caps_match_plugin_registry` / `substitution_owners_match_plugin_registry` / `the_mcmc_census_pushes_substitution_owners_in_registry_order`. (iii) The third block pins a BACK-COMPAT path ("without a recognised set the name check is skipped") that exists only because the TS validator takes the set as an optional parameter. This is precisely the drop density W12-4 predicts for `priors.ts` — "the closure-term architecture the Rust side deliberately does not have" — and the written reason is the architecture, not cost',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'family-pool-config.test.ts',
@@ -1353,6 +1477,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W6.B (the XL `--families` port) — NOT a W12 unit row. Measured: `--families` / `--family-workers` / `--shared-tree` is 0% ported and refused BY NAME at commands/mcmc.rs:111/114/117 (+ the three `--shared-topology-*` at :161); `grep -rln \'multifamily\\|FamilyWorkerPool\' rust/src/` is empty. The suite SPLITS on port: (a) the transportability gate and `cloneableFamilyConfig` assert that a config survives `structuredClone` / Node `postMessage` — structurally TS-specific plumbing with no Rust analogue (rayon/threads share memory), so those two describes DROP with the mechanism; (b) what survives is the DETERMINISM property the third describe pins (serial fallback == a direct per-family runMCMC under index-derived seeds, and `familyWorkers>1` never silently drops an observer), and that belongs with W6.B\'s own scheduling-independence gate — the plan already treats `diag-family-pool-equiv.ts` (pool@2 == pool@4, serial == pool) as the real contract, which this jest file explicitly says it is NOT. ⚠ Precedent: §1.2 already routes the sibling `gtr-pooled` suite to the "R7 class (nothing to freeze)" for importing runMultiFamilyMCMC',
     size: 'M',
     blockers: 'W6.B `--families`/`--family-workers`/`--shared-tree` — XL, 0% ported, funded by D-C and on the critical path. Nothing in this row is schedulable before the subject exists',
+    ported: 'no',
   },
   {
     suite: 'fbd-sa-likelihood.test.ts',
@@ -1363,6 +1488,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs (W12-5/W12-3 for the two likelihood pins) + W12-4 for the validity predicate. ★ The two LOAD-BEARING assertions port directly and cheaply, because each is a hand-assembled reference INDEPENDENT of the code under test: (1) the d-separation factorisation `log P_FC(F→C) + log Σ_r π_r P_RF(r→F) P_RD(r→D)` vs the production peel, and (2) the per-branch + degree-generic `Σ logPairAlignGapProb − Σ (deg−1)·marginalLength` indel reconstruction. Both mechanisms are already present Rust-side: `column_peel_inputs` (engine/likelihood.rs) keys "observed" off `h.seq(n)` presence exactly as TS keys off `seqs` membership, so a degree-2 observed node peels as (emission × descendant peel) for free; and `engine_log_indel` (engine/indel.rs:114/152) already computes the `(degree−1)` correction degree-generically. ⛔ The gap: `observedInternalNodes` and `isValidHistory` do NOT exist in Rust — `grep -rn \'is_valid_history\\|observed_internal\' rust/src/` returns NOTHING — so blocks (1) and (5) (SA detected as observed-internal; validity accepted; a no-SA history has an empty set) have no subject to assert against yet',
     size: 'S',
     blockers: 'nothing for the two likelihood pins. Blocks 1 and 5 need `isValidHistory`/`observedInternalNodes` ported first (W12-4 `history`) — and note that the TS relaxation is GATED on `degree===2 ∧ seqs.has(n)` precisely so it is inert without SAs, which is the property the no-SA block exists to pin',
+    ported: 'no',
   },
   {
     suite: 'fbd.test.ts',
@@ -1373,6 +1499,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs (W12-5) — a new `fbd_process_functions_and_reductions` + `fbd_sa_density_and_toggle` pair, sitting alongside the existing `bdsky_reductions_and_helpers` / `bdsir_sir_rk4_reductions` / `phydyn_sir_coalescent_reductions` / `epiinf_master_eq_reductions`, which establish the shape. ⛔ MEASURED: `rust/src/engine/timetree/densities.rs` carries ZERO `#[test]`, and there is NO FBD-specific Rust test anywhere — FBD is reached today ONLY as BDSKY\'s L=1 reduction TARGET inside `bdsky_reductions_and_helpers`, i.e. as the thing being compared against, never as the thing being checked. Everything the port needs already exists: fbd_c1_c2:412, fbd_e:419, fbd_log_q:428, fbd_log_density:442, fbd_tree_stats:510, fbd_log_density_sa:544, fbd_tree_stats_sa:637, plus bd_p0:342 / bd_log_p1:349 / birth_death_log_density:362 / lambda_mu_from_diversification_turnover:403 / yule_tree_stats:173 / root_age_log_prior:211 for the crBD and Yule reduction anchors, and `fbd_sa_toggle_move` (engine/state.rs:5019) for the toggle. ★ The highest-value blocks are the three REDUCTION BIT-CHECKS (ψ=0,ρ=1 ⇒ fbdLogDensity == birthDeathLogDensity; +μ=0 ⇒ (N−1)logλ − λL; r=1 with no SAs ⇒ fbdLogDensitySA == fbdLogDensity) and the two hand-assembled density cross-checks of \\eqref{eq:fbdsadensity} — each has an exact answer, so each is an `Exact`-bound test with no chosen tolerance. The two numerical ODE cross-checks (E′ and the q integral, integrated from scratch in the test) are the independent-instrument half and must travel too',
     size: 'M',
     blockers: 'nothing. ⚠ One shape constraint: `--weight-fbd-sa > 0` is REFUSED from the native CLI (commands/mcmc.rs:283, mirroring the TS refusal), so the toggle block must drive `fbd_sa_toggle_move` as an engine function — a binary-spawning gate would assert the refusal, not the move',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-degenerate.test.ts',
@@ -1383,6 +1510,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/likelihood.rs `mod tests` (W12-3) — the identity needs the real column peel, so it belongs where `column_log_prob_probspace` and a real `ObsTable::iupac` are both reachable, not in `iupac.rs`. ★ HIGHEST-VALUE ROW IN THE BATCH, and the reason is a measured gap rather than a preference: the MARGINALISATION identity — that the column log-prob of a degenerate observation equals the logSumExp of the column log-probs of its constituent bases, because the likelihood is LINEAR in each leaf\'s observation vector — is asserted NOWHERE in Rust. What Rust has instead is (a) `iupac.rs`\'s three tests, ALL of which are FIXTURE-PARITY against a committed TS-generated dump (`csr_table_parity`, `extended_alphabet_parity`, `decode_residue_parity`), and (b) the `b3_obs_coherence_tests`, which assert STRUCTURAL coherence (aug bounds every derived CSR, re-derivation reproduces the demoted structure-flag build byte-for-byte, `peel_blocks()` matches the PeelSpec). Neither says the expansion is SEMANTICALLY correct. The moment the TS dump stops being regenerated, (a) becomes an assertion against a frozen artifact with no live oracle — so this suite\'s four blocks (\'N\' == Σ over ACGT, \'R\' == Σ over A,G, singleton \'U\' == T, and \'N\' == the leaf being absent) are the only thing that would still check the expansion rather than merely check that it is unchanged',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-marginals.test.ts',
@@ -1393,6 +1521,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/felsenstein_probspace.rs `mod tests` (W12-3) — ADD the root-invariance readout identity to `updown_inside_matches_profile_and_outside_finite`, or as its sibling. ★ THE FINDING, read straight out of the Rust test\'s own doc comment (felsenstein_probspace.rs:938-943): "The AUTHORITATIVE outside-pass gate is the TS↔Rust bit-parity test (`carried-clv` / `reattach-wholetree-peel` … so it is pinned against the validated TS sweep, NOT a textbook inside-outside identity)." That is a stated dependency on an oracle the programme is deleting. The existing Rust test asserts only (1) inside parity — `down_log[root]` == the standalone probspace profile — and (2) that the outside messages are finite and non-degenerate; it does not assert what the outside pass is FOR. This suite carries exactly the surviving spec claim: `logSumExp_i γ_v[i] == ColumnLogProb` at EVERY present node (reversible-Q root invariance) and `Σ_col == computeLogSub`. ⚠ Worth recording: `computeColumnNodeMarginals` has NO production consumer — it is the NN-kernel Rung-0 (R²=1) anchor — so the PORT TARGET is the shared primitive `updown_column_probspace_into:447`, not the wrapper. Port the ASSERTION, not the module',
     size: 'S',
     blockers: 'nothing — it needs only a reversible-Q fixture and the existing FelsensteinUpDownScratch, both of which the neighbouring test already builds',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-order-invariance.test.ts',
@@ -1403,6 +1532,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs, next to `engine_log_sub_two_leaf_smoke` — permute the Tree insertion order and assert `to_bits()` equality (the plan already routes this as REHOME: §1.2 "felsenstein-order-invariance | 2 | child-order invariance is a Rust-side PROPERTY too | REHOME to cargo; no oracle at all", and §4 lists it under "REHOME not freeze"). The subject exists: `directed_topology` sorts adjacency ascending, which is what the TS fix was matched TO. The WASM leg folds into W2-2 (native == wasm over the whole engine). ⚠ TWO CORRECTIONS TO THE PLAN\'S OWN ROW, both measured: (1) the block count is 3, not 2 — the third is declared as `(mod && typeof mod.engine_log_sub === \'function\' ? test : test.skip)(` at :82, a conditional-alias form that neither `^\\s*test(` nor a bare `test(` regex matches, i.e. the SAME T-6 undercount the plan flags for `gap-prob-rust-parity`, occurring again inside the census; (2) the missed block IS the wasm leg, so "no oracle at all" is true of the suite\'s first two blocks only — it really does have a TS-vs-WASM differential leg today, and rehoming to cargo drops it (acceptably, since W2-2 subsumes it, but the drop should be stated rather than inherited from a miscount). The fixture choice is load-bearing and must travel: a DEGREE-3 star is the discriminating case because a 3-way CLV product is not commutative in f64 while a 2-child product is, so a 2-child fixture cannot catch a revert',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-paired-partial.test.ts',
@@ -1413,6 +1543,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW #[cfg(test)] mod in rust/src/engine/submodels/tkfdp.rs — the fn is pub(crate) so an in-file test mod is the right home, and ⚠ that file has ZERO #[test] today despite hosting both the partial kernel and the same-presence dispatch. Header states three independent references: (a) same-presence ⇒ equals the joint pairColumnLogProb, (b) H≡0 ⇒ equals ColumnLogProb(i;Q1)+ColumnLogProb(j;Q2) even for a PARTIAL pair, (c) a direct brute-force enumeration of the latent internal states. (c) is the asset: it shares no code with the DP and encodes the A1 conditional-Boltzmann birth convention (a column born on a branch where its partner is present draws from the joint\'s CONDITIONAL log π_J(c0|c2)=logJ−logP2[c2], not the bare equilibrium) — that convention is the thing a freeze cannot check. Plus column-order symmetry under (Q1,Q2,H)→(Q2,Q1,Hᵗ).',
     size: 'M',
     blockers: 'nothing — the subject is already ported and its Rust doc claims bit-identity to TS; the work is porting the latent-state enumerator plus History/Directed fixture construction',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-paired-wasm-parity.test.ts',
@@ -1423,6 +1554,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and the split is the point. (i) The numeric half (WASM==TS to ~1e-9, gapless DNA + gapped binary) → W2\'s native==wasm oracle on pair_column_log_prob_wasm — but note it degrades to a TARGET witness, not an independence witness (D6\'s distinction), since both legs become the same Rust source. (ii) ⛔ The two REGRESSION assertions are NOT about the kernel: MEASURED, both guards live in the dying TS shim — ts/wasm/felsenstein-paired-wasm.ts:127 (cross-presence ⇒ null) and :147 (read at SubtreeRoot(present), not the nominal root) — while rust/src/wasm_api.rs:1108 does only shape validation and takes whatever root/column_nodes it is handed. Their Rust-side analogue is rust/src/engine/submodels/tkfdp.rs tkfdp_ppmarg, which ALREADY has the symmetric gate (`p_i.len()==p_j.len() && p_i ⊆ p_j && res_i keys ⊆ res_j`, :248-251) and the subtree_root read (:275) — and is UNTESTED. ⇒ a cargo test in tkfdp.rs that the same-presence gate routes to `partial` in BOTH orderings (the TS bug caught only full-first; A-only-first silently scored over the smaller subtree, +0.5653 nats, and pinned the H≡0 CRP DB gate off zero) and that the joint read is at subtree_root. Shares a home with row 3\'s refusal half.',
     size: 'S',
     blockers: 'W2-2\'s native==wasm harness for the numeric half; nothing for the guard half',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-paired.test.ts',
@@ -1433,6 +1565,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/felsenstein_paired.rs #[cfg(test)] mod — EXTEND the existing 2 tests. The factorable-null reduction (H≡0 ⇒ Kronecker sum Q₁⊕Q₂ with π_ab=π_aπ_b ⇒ log p_pair = log p_single(Q1)+log p_single(Q2)) is ALREADY ported as `factorable_null_reduction`. Three residuals: the joint-equilibrium invariant (π_ab=π_aπ_b to 12 dp at H≡0; a normalised k² simplex at H≠0; exp(−H[0][1])>1 raises π_AC above the factorised value — the only check of the Potts SIGN convention), the standalone H≠0-changes-the-score-and-stays-finite claim (today only incidental inside `cache_is_a_pure_memo`\'s key test), and the mismatched-present-set refusal — ⛔ which Rust CANNOT express at the kernel (pair_column_log_prob takes column_nodes from its caller, so it has nothing to compare); that responsibility moved to the tkfdp_ppmarg dispatch, so the refusal lands in the same tkfdp.rs test as row 2\'s guard half.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-probspace.test.ts',
@@ -1440,9 +1573,10 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/felsenstein-probspace.ts:columnLogProbRescaled + felsensteinMSALogLikelihoodRescaled vs the log-space ColumnLogProfile peel → rust/src/kernels/felsenstein_probspace.rs:252 column_log_prob_probspace, :292 column_log_profile_probspace_into, :645 felsenstein_msa_log_likelihood_probspace',
     assertKinds: ['differential', 'invariant'],
     rustCounterpart: 'exists',
-    destination: 'rust/src/kernels/felsenstein_probspace.rs tests — ★ ALREADY HOMED, which makes this the cheapest row in the batch and a useful D13 sizing datapoint (the 299 count is not 299 full ports). MEASURED: the Rust test mod already carries profile_probspace_matches_logspace_{cherry_dna,balanced_protein}, probspace_matches_logspace_{cherry_dna,balanced_dna,cherry_protein,balanced_protein}, probspace_whole_msa_matches_sum, and its column sets include a gapped leaf AND an all-gap (read-out-node-only) column plus a read-out at an internal subtree root — i.e. every structural case the TS suite covers. ONE residual leg: the TS suite drives REAL generators (JC69, a GTR-ish Q_ij=r·π_j, and LG08 read from __data__/lg.json via denseRateMatrixFromJSON) through precomputeFelsensteinParams, whereas the Rust tests synthesise random row-stochastic LOG-transition matrices directly from an LCG and never build from a Q — so the Rust parity never sees the output of the real exp(Q·t) eigensolve. Add one LG08-sourced case. ⚠ Also note the TS suite can no longer use ColumnLogProb as its oracle (it DELEGATES to the probspace kernel) and anchors on ColumnLogProfile instead — a self-oracle hazard the Rust mod already avoids by calling column_log_prob (the genuine log-space peel).',
+    destination: '⚠ MEASURED 2026-11-29 — PARTIAL. The claim "every structural case the TS suite covers" is WRONG on two counts: (a) the Rust fixtures build RANDOM row-stochastic log matrices from an LCG, so no real generator (JC69 / GTR-ish / LG08) is ever exponentiated; (b) there is no 8-taxon depth-3 tree — only cherry (3 nodes) and balanced (7) — and depth-3 is exactly where probspace RESCALING can diverge. ORIGINAL ROUTING: rust/src/kernels/felsenstein_probspace.rs tests — ★ ALREADY HOMED, which makes this the cheapest row in the batch and a useful D13 sizing datapoint (the 299 count is not 299 full ports). MEASURED: the Rust test mod already carries profile_probspace_matches_logspace_{cherry_dna,balanced_protein}, probspace_matches_logspace_{cherry_dna,balanced_dna,cherry_protein,balanced_protein}, probspace_whole_msa_matches_sum, and its column sets include a gapped leaf AND an all-gap (read-out-node-only) column plus a read-out at an internal subtree root — i.e. every structural case the TS suite covers. ONE residual leg: the TS suite drives REAL generators (JC69, a GTR-ish Q_ij=r·π_j, and LG08 read from __data__/lg.json via denseRateMatrixFromJSON) through precomputeFelsensteinParams, whereas the Rust tests synthesise random row-stochastic LOG-transition matrices directly from an LCG and never build from a Q — so the Rust parity never sees the output of the real exp(Q·t) eigensolve. Add one LG08-sourced case. ⚠ Also note the TS suite can no longer use ColumnLogProb as its oracle (it DELEGATES to the probspace kernel) and anchors on ColumnLogProfile instead — a self-oracle hazard the Rust mod already avoids by calling column_log_prob (the genuine log-space peel).',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'felsenstein-updown-rust-parity.test.ts',
@@ -1453,6 +1587,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (i) ⛔⛔ THE LOAD-BEARING FINDING OF THIS BATCH: the suite\'s own header calls itself "the AUTHORITATIVE gate for the Rust outside pass", and rust/src/kernels/felsenstein_probspace.rs\'s test mod CONFIRMS it from the other side — updown_inside_matches_profile_and_outside_finite\'s doc says the outside messages are checked only for being "finite/structural where expected" because "the AUTHORITATIVE outside-pass gate is the TS↔Rust bit-parity test … the message convention is the reversible-model directional peel, tailored to the midpoint-PSWM reconstruction, so it is pinned against the validated TS sweep, not a textbook inside-outside identity". ⇒ deleting TS removes the ONLY authority on the restAtP convention, and W2\'s native==wasm cannot replace it (same Rust source both legs ⇒ a TARGET witness). The honest successor is a Rust-side MATHEMATICAL identity in that module (e.g. down[v]·restAtP[v] contracted over states reproduces the whole-column likelihood at EVERY node, which is convention-pinning rather than convention-trusting) or a W4 mpmath `kernel` cell for the outside messages. Routing it to W2 alone would be the freeze-instead-of-check failure mode D4 exists to catch. (ii) The second describe (setRustUpDownDisabled ON==OFF, Object.is on lSide/nSide prob AND logScale separately) → DROPPED-BECAUSE it A/Bs the TS fallback sweep, which is deleted with the kernel; there is no second implementation left to toggle between.',
     size: 'M',
     blockers: 'W2\'s oracle decision for the parity half; the outside-message convention needs an identity or an mpmath cell before it can be pinned at all — so this is a design increment, not a transcription',
+    ported: 'no',
   },
   {
     suite: 'felsenstein.test.ts',
@@ -1463,6 +1598,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'FOUR homes, because the suite is six different questions. (a) The closed-form pins → rust/src/kernels/felsenstein.rs tests: the 2-state exp(Q·t) entries to 15 digits, and the hand-written 4-taxon Jukes-Cantor peel (F5/F6/F7 written out symbolically, pMatch/pMismatch from an independent jukesCantorProbs) compared at 9 dp — a genuinely independent reference, and ⚠ the comment records that this formula carried a long-standing F5-vs-F6 typo masked by an old 2-dp tolerance, so the tolerance is load-bearing. ⛔ rust/src/kernels/felsenstein.rs has only 2 tests today and both are near-vacuous (one asserts log π_s on a single leaf; the other\'s doc visibly argues itself in circles and settles for "terminates and produces a finite result"). (b) The params-structure pins (postorderNodes order, parentToChildrenMap incl. the empty-leaf entry, maxNode/maxSymIndex, invertedObservationMap, logPi == eqm.map(log), DenseRateMatrix setProb/getEqmProbs) → the same mod / rust/src/engine/likelihood.rs. (c) ★ The Blocky reduction (ColumnLogProb over a C=2 BlockyRateMatrix == logSumExp_c [log w_c + ColumnLogProb under block c alone], 10 dp) → rust/src/engine/likelihood.rs, whose OWN doc at :856 already states the identity ("Σ_col log Σ_c w_c·f_c(col) — the marginalised profile mixture — == TS computeLogSub(BlockyRateMatrix)") and asserts it NOWHERE. (d) The Historian recon profile (logRootProfile on test.stk + __data__/test.stk.recon, per-node per-column posterior to 5 dp) → a `kernel`-family golden cell: it is the ONE assertion in this suite whose oracle is not EvolMoves\' own code, so it is the only piece that still carries information after retirement, and it should get a provenance block rather than becoming a sixth ungoverned fixture. (e) The +Γ PSWM multi-one-hot pin → extend rust/src/engine/tests.rs:429 log_history_root_pswm_single_node_one_hot, which MEASURED covers only A=4 SINGLE-CLASS; the Rust implementation DOES broadcast (align/kernels.rs light_up over `aug` blocks) but nothing asserts the K=2 ⇒ exactly-2-finite-entries teeth the TS test was written for (bug #1, 2026-06-12). (f) The C=2 WASM-vs-TS-fallback block (setForceTsFallback) → W2.',
     size: 'L',
     blockers: 'nothing structural; the Historian cell wants W4\'s Derivation/provenance shape so it is governed rather than inherited',
+    ported: 'no',
   },
   {
     suite: 'file-resolver.test.ts',
@@ -1473,6 +1609,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the thing it tests is a TS HOST ABSTRACTION with no Rust referent: `grep -rn \'FileResolver|file_resolver\' rust/src` returns NOTHING, the native binary reads fs directly, and the wasm boundary already takes strings/bytes from JS — so after retirement there is no injected backend and therefore no "both backends agree byte-for-byte" claim to make. Its stated purpose confirms this: it is "the enabling step before buildRunFromConfig (S2.3b) takes the resolver as a parameter", i.e. scaffolding for the browser host, and under the endgame the browser host talks to the wasm engine instead. ⚠ Two residuals must be NAMED rather than silently lost, and both are already homed: the writeManifest→readManifest roundtrip is covered by rust/src/cli/manifest_builder.rs plus the `cli/import-manifest` golden cell, and the "missing path" refusal (which asserts the error names the path AND lists the available keys) belongs in the native CLI\'s input-open error path as a native-cli refusal cell — the one assertion here with portable content. Its subjects are D2 deletion targets (ts/cli/evolmoves.ts), so this row cannot be a kernel/plugin drop in disguise.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'fsa-amap.test.ts',
@@ -1483,6 +1620,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/amap.rs #[cfg(test)] mod — EXTEND the existing 3. Two things the Rust tests structurally cannot see today: (1) they feed HAND-MADE hard posteriors (identical_seqs_perfectly_align sets 1.0 on the diagonal), whereas the TS suite runs real Forward-Backward marginals through pairPosteriors at PFAM rates (λ=0.0297, μ=0.0303, r=0.651) with an F81 Q — so the amap↔pair_posteriors INTEGRATION is unexercised in Rust; (2) the strictly-increasing colAssignments invariant (the partial-order MSA validity property — asserted in all three TS cases) and the nCols ∈ [maxSeqLen, totalResidues] bound are asserted by NO Rust test, and neither is the 3-sequence (A,A,B) case where the identical pair must share every column while a diverged third sequence is present.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'fsa-bionj.test.ts',
@@ -1490,9 +1628,10 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/fsa/bionj.ts:bionj → rust/src/fsa/bionj.rs:35 bionj',
     assertKinds: ['closed-form-pin', 'invariant', 'roundtrip'],
     rustCounterpart: 'exists',
-    destination: 'rust/src/fsa/bionj.rs tests — MOSTLY ALREADY HOMED, and from two directions: bionj.rs has four_taxon_cherry + two_taxa_single_branch, and rust/tests/fsa_parity.rs run_bionj pins branches, branch LENGTHS and node NAMES against three committed fixtures (fsa_bionj__{four_cherry,five_taxa,two_taxa}.json), which subsumes both the additive-cherry recovery and the name round-trip. ONE residual with real content: the non-negativity property on RANDOM NON-ADDITIVE distance matrices (6 taxa, uniform random symmetric entries) — i.e. the negative-branch CLIPPING guard, which no Rust test exercises and which is exactly the path a real noisy distance matrix takes. ⚠ Do NOT transcribe the TS test\'s topology check as written: it brute-forces makeBranchKey over internal ids 4..10 with a comment admitting "we don\'t have parseBranch in scope" (parseBranch IS exported from ../tree), and `const idx = b as unknown as number;` is assigned and never read — dead code. Rust has parse_branch; write it directly.',
+    destination: '⚠ MEASURED 2026-11-29 — PARTIAL. The in-src `four_taxon_cherry` asserts only tree.len() >= 4 and name membership; the real coverage is `rust/tests/fsa_parity.rs` (bionj_four_cherry/five_taxa/two_taxa) pinning the exact branch list against a committed fixture. GAP: TS block 2, the NON-ADDITIVE random matrix that exercises the negative-length CLIPPING guard — no Rust test feeds one, and the fixture tests assert equality with a frozen output rather than non-negativity, so a negative length there would pass. ORIGINAL ROUTING: rust/src/fsa/bionj.rs tests — MOSTLY ALREADY HOMED, and from two directions: bionj.rs has four_taxon_cherry + two_taxa_single_branch, and rust/tests/fsa_parity.rs run_bionj pins branches, branch LENGTHS and node NAMES against three committed fixtures (fsa_bionj__{four_cherry,five_taxa,two_taxa}.json), which subsumes both the additive-cherry recovery and the name round-trip. ONE residual with real content: the non-negativity property on RANDOM NON-ADDITIVE distance matrices (6 taxa, uniform random symmetric entries) — i.e. the negative-branch CLIPPING guard, which no Rust test exercises and which is exactly the path a real noisy distance matrix takes. ⚠ Do NOT transcribe the TS test\'s topology check as written: it brute-forces makeBranchKey over internal ids 4..10 with a comment admitting "we don\'t have parseBranch in scope" (parseBranch IS exported from ../tree), and `const idx = b as unknown as number;` is assigned and never read — dead code. Rust has parse_branch; write it directly.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'fsa-consensus.test.ts',
@@ -1503,6 +1642,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW #[cfg(test)] mod in rust/src/analysis/consensus_alignment.rs — ⛔ MEASURED: `grep -c \'#\\[test\\]\'` on that file is ZERO, yet it hosts decode_mea (:376), fsa_consensus_from_trace (:458) AND render_baliphy_map (:515), all three reachable from the shipped `consensus-alignment` subcommand (rust/src/bin/evolmoves/commands/consensus_alignment.rs:11). So the whole decoder has no unit coverage on the Rust side today, independent of retirement. The three assertions port cleanly and are all spec-faithfulness: a peaked trace (every sample agrees) must anneal to the agreed alignment with residue k of leaf 0 sharing a column with residue k of leaf 1; the output must be a VALID MSA on a DISAGREEING trace (each leaf\'s positions exactly [0..L-1] ascending — the property that fails if annealing double-places or drops a residue); and the decode must be deterministic for a fixed trace. Also pin columnReliabilities.length == consensus.length.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'fsa-derivatives.test.ts',
@@ -1513,6 +1653,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/derivatives.rs + rust/src/fsa/newton.rs test mods. Partially homed (derivatives.rs has 4 tests, newton.rs 1, and rust/tests/fsa_parity.rs pins fsa_derivatives__{basic_bin,lambda_eq_mu,high_tau} + fsa_newton__{basic_bin,high_init,many_iters} against committed fixtures) — but SIX assertions have no Rust equivalent and five of them are closed forms, i.e. exactly the kind Decision 1 says the executable spec must carry: β vs the textbook λ(η−α)/(μη−λα) with η=e^{−λτ}, α=e^{−μτ}; γ = 1−(μ/λ)·β/Φ; ★ β at λ=μ equals the L\'Hôpital limit s/(1+s) with s=μτ — Rust\'s lambda_equals_mu_no_singularity asserts only FINITENESS, so the 0/0 branch could return any finite number and stay green; the χ row-sum invariant (rows S,M,I,D each sum to 1 — the transition-matrix property, which is what catches a mis-assembled χ rather than a mis-scaled one); the SECOND-derivative check (central differences of the ANALYTIC ĝ vs the analytic ĥ at ~1e-7, one order better than differencing the value, over 6 randomized cases including λ=μ) — Rust has only a single-point gradient FD; and the τ ∈ [1e-4, 10] clip plus the shrinking-step property from both boundary starts. ★ The randomized-case generator is cheap in Rust: rust/src/kernels/block_gibbs.rs:85 sample_dirichlet and :22 sample_gamma_dirichlet are already pub, over numerics::rng::MersenneTwister.',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'fsa-distance.test.ts',
@@ -1523,6 +1664,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/distance.rs test mod + extend rust/tests/fsa_parity.rs:259 run_distance. ⛔⛔ THE SECOND MAJOR FINDING: the Rust tier tests the WRONG OBJECTIVE. MEASURED — run_distance calls distances_from_msa(..., true, 0, 0.0), i.e. use_indels=TRUE with min_aligned_sites=0, so Rust pins ONLY the opt-in JOINT τ with the fallback DISABLED, while the PRODUCTION DEFAULT (flipped 2026-07 because indel counts off a fixed heuristic MSA are statistically suspect) is substitution-only WITH the fallback — and rust/src/fsa/pipeline.rs:869-871 uses exactly that default for the warm start. ⇒ the default warm-start distance has zero Rust assertions and its only gate is this TS suite. Also `matched_column_counts` has NO Rust counterpart at all (the fallback\'s gating statistic, which the TS suite asserts on directly as ==1 and ==2) — add it first. What to port: the binary-JC closed form τ* = −½·ln((m−k)/(m+k)) over four (m,k) pairs (⚠ it needs tauInit 0.3, because the shared fixed-step Newton is only reliable inside the concave basin on a 2-state alphabet — the suite documents this as a known Newton limitation, so do not \'tidy\' the init); the 4-state GTR cross-check where the Newton optimum must equal a GOLDEN-SECTION max of the raw objective Σ_ab W_ab·log P(τ)_ab, which shares no code with the analytic derivatives (rust/src/analysis/model_finder.rs:396 golden_min needs pub(crate) or a short test-local copy; rust/src/fsa/derivatives.rs:196 expm_q_tau already supplies exp(Qτ)); the subs-only-vs-joint behavioural contrasts (≈ within 2% on a gap-free pair at tiny indel rates, >5% apart on a gap-dominated pair at λ=0.2/μ=0.25) and `default === subs-only`; and the three fallback cases (fires below the threshold, honours custom minAlignedSites/fallbackDistance under BOTH objectives, does NOT fire at exactly the threshold).',
     size: 'M',
     blockers: 'add matched_column_counts (or an equivalent) to rust/src/fsa/distance.rs — the suite\'s refusal assertions read it directly',
+    ported: 'no',
   },
   {
     suite: 'fsa-fitch.test.ts',
@@ -1530,9 +1672,10 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'ts/fsa/fitch.ts:38 fitchPresence — Fitch parsimony presence/absence, step D of the warm-start pipeline (W9 bucket (a) KERNEL/COMPUTE, starred = also on the D1 delete list)',
     assertKinds: ['closed-form-pin', 'invariant', 'other'],
     rustCounterpart: 'exists',
-    destination: 'rust/src/fsa/fitch.rs `mod tests` — EXTEND the existing `min_change_two_cherries`. ★ The existing Rust test explicitly DECLINES the assertion the TS suite makes: it says "Root can go either way; the TS impl picks PRESENT when ambiguous. Just check finite." So the top-down PARENT-PREFERENCE tie-break — the rule that makes Fitch deterministic, hence the warm start byte-reproducible — is UNPINNED in Rust while TS pins it (col 2 → root present). Also unpinned: the all-absent column (expect every internal absent) and the 2-leaf all-present degenerate. The differential half is already discharged by rust/tests/fsa_parity.rs:375 fitch_two_cherries against a committed TS fixture (⇒ W3.C-1 re-provenancing).',
+    destination: '⚠ MEASURED 2026-11-29 — PARTIAL, and the starred claim below is WRONG IN THE OTHER DIRECTION: parent-preference IS pinned in Rust, by `fitch_two_cherries` whose fixture column 2 is ambiguous and pins node4/node5/root all true. (It is pinned as a frozen TS-derived fixture, so it would be re-baselined rather than fail if someone regenerated it.) The in-src `min_change_two_cherries` explicitly DECLINES the ambiguity assertion — `let _ = r.presence[0][6];` at fitch.rs:167. REAL GAPS: the all-absent column (Rust col1 is [F,F,T,T], not [F,F,F,F]) and the 2-leaf degenerate. ORIGINAL ROUTING: rust/src/fsa/fitch.rs `mod tests` — EXTEND the existing `min_change_two_cherries`. ★ The existing Rust test explicitly DECLINES the assertion the TS suite makes: it says "Root can go either way; the TS impl picks PRESENT when ambiguous. Just check finite." So the top-down PARENT-PREFERENCE tie-break — the rule that makes Fitch deterministic, hence the warm start byte-reproducible — is UNPINNED in Rust while TS pins it (col 2 → root present). Also unpinned: the all-absent column (expect every internal absent) and the 2-leaf all-present degenerate. The differential half is already discharged by rust/tests/fsa_parity.rs:375 fitch_two_cherries against a committed TS fixture (⇒ W3.C-1 re-provenancing).',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'fsa-pair-fb.test.ts',
@@ -1543,6 +1686,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/pair_fb.rs `mod tests` — ADD the 4 blocks the Rust module does not have. Already there (4 of 8): `identical_seqs_match_diagonal`, `linear_space_matches_dense_small_strip`, `..._when_ly_gt_lx`, `..._with_infinite_budget_equals_dense`, plus fsa_parity.rs pair_fb×3. MISSING: (a) `logZ <= 0` (the Rust test asserts only `is_finite`); (b) the partial-doubly-stochastic match-posterior row/col sums <= 1 — the only block that checks each residue is spent by at most one column; (c) the THRESHOLD SWEEP {1e-2,1e-4,0.5} asserting dense and linear-space report identically AND that both W sums still equal Sigma_s N[s][M] (the Rust tests fix one threshold per test, so the FSA threshold convention is pinned at a point not over a range); (d) the TWO-PASS invariant FB -> newton_on_log_tau -> FB with logZ non-decreasing and tau* < tau_init (fsa::newton exists).',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'fsa-pipeline.test.ts',
@@ -1553,6 +1697,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/pipeline.rs `mod tests` (it would be its FIRST — the 958-line module has 0 `#[test]`), gated on a Rust history-validity checker from W12-4\'s `history` batch. ⛔ `isValidHistory` has NO Rust counterpart at ALL (`grep -rn \'valid_history\\|validate_history\' rust/src/` is empty), so the suite\'s primary assertion needs NEW Rust code, not a re-expression — that is what makes this M. PORTS: structural validity, pairwise.size == tree.size, max(seqLen) <= nCols <= sum(seqLen), every branch length strictly positive (the BioNJ zero-branch −∞ trap), and the presup-MSA path (2 seqs ⇒ exactly 1 branch) — PipelineOutput carries n_cols/n_branches so three of these are immediate. DROPS: the `taus` reported-for-fsa / undefined-for-viterbi-sl and `distances` return-shape assertions — Rust\'s PipelineOutput has neither field; that is a TS API-shape claim. ⚠ The byte half is NOT a substitute: cell `cli/init` freezes `--aligner viterbi-sl` ONLY (verified from its argv), so the fsa and profile-nj legs have no cell and no cargo test today.',
     size: 'M',
     blockers: 'a Rust history-validity checker (W12-4 `history` batch)',
+    ported: 'no',
   },
   {
     suite: 'gap-prob-rust-parity.test.ts',
@@ -1563,6 +1708,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W2-3\'s new `gap-prob` absolute kernel probe (the plan already routes it there at rust-endgame.md:471, noting "an independent DP reference already exists in gap-prob-underflow.test.ts") + W2-2\'s native==wasm whole-engine number. The SUITE itself dies with the TS leg — it has no meaning once there is no second implementation to compare — and under D13 it is NOT a W12 row.',
     size: 'S',
     blockers: 'W2-3 (the gap-prob probe + its mpmath generator section)',
+    ported: 'no',
   },
   {
     suite: 'gap-prob-underflow.test.ts',
@@ -1573,6 +1719,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — ★ ALREADY PORTED, 3 blocks for 3, with the SAME two fixtures (`extreme_logt` each entry ~e^-250, `moderate_logt`), the SAME (i,j) grids, and the SAME independent in-test log-space DP: `:137 log_gap_prob_underflow_stays_finite_and_matches_dp`, `:149 log_gap_prob_moderate_matches_dp`, `:159 gap_traceback_pdelete_finite_in_underflow`. ⇒ W12 work here is VERIFY-AND-DROP (record the pointer in the census), not a port. ★ It is also the TEMPLATE for this whole workstream: the valuable thing was the in-test SECOND IMPLEMENTATION (the DP), and porting that — not just the assertion — is why this row costs nothing now.',
     size: 'XS',
     blockers: 'nothing',
+    ported:
+      'rust/src/engine/tests.rs::log_gap_prob_underflow_stays_finite_and_matches_dp,log_gap_prob_moderate_matches_dp,gap_traceback_pdelete_finite_in_underflow',
   },
   {
     suite: 'geometric-gap-target.test.ts',
@@ -1583,6 +1731,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject is a reference plugin for the TS closure-term `PluggableFinalTarget` architecture that the no-closures HARD RULE deliberately forbids in Rust (W12-4\'s own note predicts the highest drop density exactly here), it is LIBRARY-ONLY (grep finds no CLI flag and no consumer outside its own test), and it has NO `doc/tex/` section — so D-C\'s no-capability-losses does not bind it. ⛔ Rust\'s `--final-target` is a DIFFERENT feature (`final_target_sub`: a dense substitution SWAP target, T2.2), not this seam, so a reader matching on the name will mis-mark this `partial`. ★ SALVAGE, cheap and tier-independent: `historyGapLengths` (maximal interior+terminal gap-run extraction off the pairwise alignments) and `gapMixtureLogL` (the C=1 closed form, the C=2 mixture, and the out-of-support ⇒ −∞ refusal) port to a ~40-line rust/src/models/ module with 2 cargo tests if the owner wants the seam demonstrated natively. ⚠ THIS IS THE ONE ROW IN THE BATCH THAT IS AN OWNER CALL, NOT A MEASUREMENT — see notes.',
     size: 'S',
     blockers: 'an owner decision on whether the owned-state PluggableFinalTarget seam is itself a capability under D-C',
+    ported: 'no',
   },
   {
     suite: 'golden-cell-argv.test.ts',
@@ -1593,6 +1742,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the SUBJECT is a TS test helper with exactly TWO consumers — `native-cli-import-manifest.test.ts:18` and `native-cli-import-sidecars.test.ts:15`, both TS-CLI-dependent and both in W10-2\'s FIRST attic batch — and a mirror with no consumers has nothing to drift from. The surviving authority is already Rust-side and self-guarding: `SINK_TOKENS`/`SINK_TOKEN_PREFIXES` as DATA, `render_sink_token` refusing an undeclared token, and `render_argv_with_paths` as the single derivation. ⛔ TIMING IS LOAD-BEARING: it must go in the SAME commit as those two suites — kept longer it is a tier-1 guard on dead code, removed earlier the two suites silently re-grow the per-suite renderer copies whose drift (`{{hash}}` → `h`) W1-4/W1-5 measured.',
     size: 'XS',
     blockers: 'W10-2\'s first attic batch / W3.A-6 converting the two `import` suites to cells',
+    ported: 'no',
   },
   {
     suite: 'golden-rebaseline-guard.test.ts',
@@ -1603,6 +1753,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST as an infra suite — NOT a W12 row. Its SUBJECT survives retirement (it guards the golden tier, which IS the post-retirement arbiter) and it is outside `ts/`: verified `scripts/golden/rebaseline-guard.ts` has ZERO import lines, so it reaches no attic module and W10-6\'s import guard is satisfied by construction. D3 keeps "the ledger/infra suites" in jest, and the `rebaseline-guard` CI job (ci.yml:143/177) runs it via `npx tsx`. ⚠ CONTINGENCY, recorded: if a later increment removes tsx/jest from CI entirely, the deliberate pure-decision / git-shell split (`rebaseline-guard.ts` vs `rebaseline-guard-cli.ts`) makes the port to a `cli::golden` submodule + an `evolmoves golden rebaseline-guard` subcommand an S — the 21 blocks are all pure function calls over two JSON strings.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'goldman-yang.test.ts',
@@ -1613,6 +1764,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/models/codon.rs `mod tests` (the Q maths) + a sibling test next to engine/submodels/config.rs:406 `gy94_full_prior` (the prior + the omegaSlide HR). ALREADY in Rust: `gy94_reversible_and_unit_rate` (reversibility, unit-rate, row sums), `genetic_code_spot_checks`, `connectivity_examples`. ★ MISSING, and these are the highest-value ones: (a) the TWO SELECTIVITY REDUCTIONS — kappa scales TRANSITIONS only, omega scales NON-SYNONYMOUS only (ratio pins at 2.0 and 0.5 with normalize=false) — the assertions that distinguish GY94 from any other reversible codon Q and the exact things a mis-wired `is_transition`/`amino_acid_of` breaks; (b) the closed-form pin omega=1,kappa=1,uniform pi,normalize=false ⇒ every single-change rate is EXACTLY 1/61; (c) ALL THREE refusal branches of `build_gy94_rate_matrix` — it returns `Result<_,String>` with wrong-length freqs, `!(omega>=0)||!(kappa>=0)` (NaN-rejecting), AND a freq-sum guard TS does not have, and NOT ONE is tested; (d) `log_gamma_pdf`\'s Exp(1)=Gamma(1,1) ⇒ `-x` pin and its non-positive-support behaviour; (e) the omegaSlide multiplicative HR == ln(omega\'/omega) and no-mutation-of-input, re-expressed against the run_move arm. The TS wiring block (slotName list, sampleInitial keys) maps onto `Gy94Model`\'s readable fields + `Gy94ModelWire`, not onto slot names.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'gpu-policy.test.ts',
@@ -1623,6 +1775,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST — NOT a W12 row. `gpu-policy` is named explicitly in W9\'s bucket (c) "APP-LAYER TS THAT LEGITIMATELY STAYS" (rust-endgame.md:1311), and the web WebGPU lane keeps it (6 `web/src` imports incl. `sampler.worker.ts`). ⚠ ⛔ BUT THE CENSUS MUST NOT READ "STAYS" AS "COVERED": rust/src/numerics/exec_mode.rs:114 describes `GpuPolicy` IN SOURCE as "the native mirror of ts/gpu-policy.ts" and has ZERO `#[test]` (the file\'s single `#[test]` is unrelated), and the mirror has THREE MEASURED DIVERGENCES — the TS default is `\'both\'` while the Rust default is `Neither`; TS has a THIRD gate `triadGapGpuEnabled()` (grouped with felsenstein) with no Rust counterpart; and TS\'s validator THROWS where Rust\'s `parse` returns `Option` and main.rs:77 dies. ⇒ an `exec_mode.rs mod tests` covering `parse` round-trip + `gpu_felsenstein`/`gpu_smide` over all three policies + the Neither default is OWED INDEPENDENTLY (W12-7, or W2\'s export census), and it is not a port of this suite because its default and gate set differ.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'growth-coalescent.test.ts',
@@ -1633,6 +1786,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/densities.rs `mod tests` — it would be the FIRST test in that file and in the whole directory (MEASURED: 4 files, `densities.rs` 2452 lines, **0 `#[test]`** total). Every subject exists: `:101 coalescent_interval_list`, `:140 coalescent_intervals`, `:232 exp_growth_b`, `:246 growth_coalescent_exp_log_density`, `:282 logistic_interval_integral`, `:294 growth_coalescent_logistic_log_density`, `GROWTH_G_EPS`, `growth_rate_log_prior`. ★ The reduction identities transfer almost verbatim BECAUSE the Rust port\'s own doc comment already CLAIMS them — `exp_growth_b` says "walked in the SAME order as `coalescent_intervals`\'s S ⇒ the g→0 density is bit-identical" — so a `to_bits()` assertion converts a prose claim a reader cannot check into a test (the highest-value kind in this estate). The in-test Simpson quadrature is an ABSOLUTE second implementation and must be ported WITH the assertion, not replaced by a freeze. ⚠ TWO re-expressions needed: `expGrowthIntervalIntegral` has no Rust peer (folded into `exp_growth_b`) ⇒ assert via a single-interval `exp_growth_b`; and the term-WIRING blocks map onto `TreePriorKind::GrowthExp`/`GrowthLogistic` dispatch + the `tree_prior_params` vector layout + the run_move slide arms, not onto slot/operator NAMES.',
     size: 'M',
     blockers: 'nothing (W5 covers the SAMPLER separately; this row is the density + its reductions)',
+    ported: 'no',
   },
   {
     suite: 'gtr-pooled.test.ts',
@@ -1643,6 +1797,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2, as a `pooled_holmes_rubin_stats` additivity + N=1-reduction cargo test next to rust/src/kernels/holmes_rubin.rs:69 — BLOCKED on W6.B\'s XL `--families` port. MEASURED: `grep -rln "multifamily|multi_family|pooled_holmes|collection_operator|linkage" rust/src/` returns only unrelated string hits (fsa/pipeline.rs, options_spec_table.rs); F2.8 is 0% ported and `--families`/`--family-workers`/`--shared-tree` are refused by name at commands/mcmc.rs:111/114/117. ★ PLAN CORRECTION: rust-endgame.md:454 files `gtr-pooled` as "**R7 class** (nothing to freeze)" — right about FREEZING, wrong as a DISPOSITION. D-C (it gets ported regardless) and D13 (every kernel/plugin unit assertion gets a Rust home) both post-date that row\'s R-class framing, and "pooled == Sigma per-family for Nij/Ti/rootOcc/logL, exactly" is precisely a spec-faithfulness assertion — it is also the ONLY block in the suite that is tier-independent (blocks 2-3 assert the TS collection-operator/linkage architecture: `globalAcceptance.proposed === rounds x movesPerRound`, slot scoping, which term carries the op). The assertion itself is XS; the L is the subject.',
     size: 'L',
     blockers: 'W6.B `--families` / `--family-workers` / `--shared-tree` (XL, 0% ported) — it hard-blocks W10 under D-C',
+    ported: 'no',
   },
   {
     suite: 'history.test.ts',
@@ -1653,6 +1808,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/surgery.rs #[cfg(test)] (the surgery algebra + the Split∘Merge and Add∘Delete involutions — add_branch/delete_branch/split_branch/merge_branches/suppress_degree2_nodes all exist there) + rust/src/engine/history.rs (BuildMSA column pin, Stockholm round-trip via history_to_stockholm, and the #27 leaf⟺degree-1 root-invarianc…',
     size: 'L',
     blockers: 'THREE subjects absent in Rust and needed before their assertions are expressible: is_valid_history (no validity predicate anywhere — grep for fn .*valid_histor…',
+    ported: 'no',
   },
   {
     suite: 'hmm.test.ts',
@@ -1663,6 +1819,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/indel.rs #[cfg(test)] for the gap-prob + gap-traceback pDelete block — EXTENDING what is already there, since log_gap_prob (engine/indel.rs:11) already carries two transplanted reference-DP tests (engine/tests.rs:137 log_gap_prob_underflow_stays_finite_and_matches_dp, :149 log_gap_prob_moderate_matches_dp); rust/src/engin…',
     size: 'M',
     blockers: 'The gap-traceback pDelete() accessor: TS initGapTracebackState returns an inspectable object whose pDelete() is asserted before and after update(D), whereas th…',
+    ported: 'no',
   },
   {
     suite: 'holmes-rubin-wasm-parity.test.ts',
@@ -1673,6 +1830,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W2 wasm gate — this is the W2 population by its own header ("#171 — TS≡WASM parity for the Holmes-Rubin E-step"), comparing logL / Ti / rootOcc / Nij at ~1e-9 relative. The port is a STRENGTHENING, not a transcription: the header states it "Skips its assertions gracefully when the WASM artifact is absent … holmesRubinEStepAuto then retur…',
     size: 'S',
     blockers: 'W2\'s wasm-presence policy must be settled first (hard-fail vs self-skip). This suite is the concrete instance of that choice — a self-skipping parity suite is…',
+    ported: 'no',
   },
   {
     suite: 'indel-ordering.test.ts',
@@ -1683,6 +1841,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/align/kernels.rs #[cfg(test)] for the reconcile dimension-matching in all three regimes, the q-sums-to-1 support enumeration, and the EXACT analytic flux symmetry π(a)K(a→b)=π(b)K(b→a) to 12 dp (reconcile_ordering exists at align/kernels.rs:1033); rust/src/engine/mixdom.rs or engine/state.rs for the axis-88 resampleOrderi…',
     size: 'M',
     blockers: 'Nothing to port — reconcile_ordering and the axis-88 op both exist. The only open question is where the COMBINATOR-level assertions live: Rust has no withIndel…',
+    ported: 'no',
   },
   {
     suite: 'integration.test.ts',
@@ -1693,6 +1852,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — but ONLY the residue after subtracting what is vacuous or already stronger: keep the isValidHistory-at-every-step invariant and the Stockholm/CIGAR round-trip; DROP the same-seed determinism claim, which rust/tests/golden_mcmc.rs (frozen trajectory digest) and engine_move_chain_runs_natively already assert stri…',
     size: 'S',
     blockers: 'Fix (or deliberately pin) the two unbalanced-Newick fixtures before porting, else the port freezes malformed input as the question. ⚠ Neither tier guards Newic…',
+    ported: 'no',
   },
   {
     suite: 'io-beast-xml.test.ts',
@@ -1703,6 +1863,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/io/beast_xml.rs + rust/src/cli/beast_import.rs #[cfg(test)] modules — NEITHER file has one today (they are absent from the list of rust/src files containing #[cfg(test)], despite being 509 + 946 lines), reading the SAME doc/examples/beast/*.xml corpus. TOOLING population: the subject is an XML parser plus a flag-mapping converte…',
     size: 'L',
     blockers: '★ THE ISSUE-#42 CALENDAR-DATE HALF IS ABSENT NATIVELY AND THE DIFFERENTIAL TIER IS BLIND TO IT BY CONSTRUCTION. MEASURED: rust/src/io/beast_xml.rs imports noth…',
+    ported: 'no',
   },
   {
     suite: 'io-newick-meta.test.ts',
@@ -1713,6 +1874,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/io/newick.rs #[cfg(test)] (it already has a test module) — but ONLY after parse_newick_with_metadata is WRITTEN. MEASURED absent: rust/src/io/newick.rs has only strip_newick_metadata (:40), which DISCARDS the bracket content or folds it into a leaf name; grep for node_metadata / branch_metadata / parse_range_value across rust/sr…',
     size: 'S',
     blockers: 'No Rust subject: parse_newick_with_metadata + parse_range_value must be ported, or an explicit written narrowing obtained. Until one of those, these 7 assertio…',
+    ported: 'no',
   },
   {
     suite: 'io-nexus.test.ts',
@@ -1723,6 +1885,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a new rust/src/io/nexus.rs (+ #[cfg(test)]) — OR DROPPED-BECAUSE the native tier has no NEXUS READ path at all and evolmoves import takes BEAST XML, not NEXUS. MEASURED: there is no parse_nexus anywhere under rust/src/; the only NEXUS code is a WRITER (rust/src/analysis/consensus.rs:306 render_tree_annotator_nexus). ⚠ The drop is a real…',
     size: 'M',
     blockers: 'No Rust subject at all. Needs the no-capability-losses ruling applied: either port parse_nexus (then the 5 tests transplant cleanly — they are self-contained s…',
+    ported: 'no',
   },
   {
     suite: 'io-protein-matrices.test.ts',
@@ -1733,6 +1896,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/models/protein_matrices.rs #[cfg(test)] — EXTEND the single existing test (lg_builds_and_normalises) into the 6-matrix property loop (reversibility π_i Q_ij = π_j Q_ji < 1e-12, Σ π_i(−Q_ii) = 1, non-negative off-diagonals, π sums to 1), the three published PAML π(Ala) pins (Dayhoff 0.087127, WAG 0.0866279, LG 0.079066), and the…',
     size: 'S',
     blockers: 'MEASURED: apply_empirical_frequencies (+F) has NO Rust counterpart — grep for apply_empirical / empirical_freq across rust/src/ returns nothing, only built_in_…',
+    ported: 'no',
   },
   {
     suite: 'io-writers.test.ts',
@@ -1743,6 +1907,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a new rust/src/io/writers.rs (+ #[cfg(test)]) for the three writers absent in Rust (grep finds no render_beast_log / render_mrbayes_t / render_mrbayes_p); the TreeAnnotator rows extend rust/src/analysis/consensus.rs tests once render_tree_annotator_nexus is WIDENED (it exists at consensus.rs:306 but only in the narrow consensus-tree call…',
     size: 'M',
     blockers: '★ The number-formatting pins are the load-bearing risk, and they are an instance of the divergence class already recorded in W6.A-6: the suite asserts EXACT li…',
+    ported: 'no',
   },
   {
     suite: 'iupac.test.ts',
@@ -1753,6 +1918,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/iupac.rs #[cfg(test)] — the subject is complete (detect_alphabet_kind:83, degenerate_codes_for:99, extended_observed_alphabet:150, decode_residue:207) and a test module already exists. ⚠ But the port is NOT redundant with the three tests already there: csr_table_parity / extended_alphabet_parity / decode_residue_parity are FIXTU…',
     size: 'XS',
     blockers: 'nothing',
+    ported:
+      'rust/src/iupac.rs::detect_alphabet_kind_classifies_dna_protein_and_other,dna_extended_alphabet_keeps_bases_first_and_expands_iupac_codes,protein_extended_alphabet_has_bzj_ambiguity_and_nearest_standard_u_and_o,decode_residue_handles_gaps_case_degeneracy_and_the_strict_split,degenerate_codes_are_omitted_when_the_base_alphabet_cannot_express_them',
   },
   {
     suite: 'kernel-firewall-guard.test.ts',
@@ -1763,6 +1930,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE its subject is the ts/ source tree itself, which W10-6 attics and W10-8 deletes — a lint over a directory that no longer ships has nothing left to assert. It does not get ported; it dies WITH its subject, and it is the clearest case in this batch of a suite that must not be counted against D-B. ⚠ But ONE obligation must b…',
     size: 'XS',
     blockers: 'nothing blocks the drop. The recommended replacement guard is itself unblocked and is worth landing BEFORE the attic, so the property is never left unguarded a…',
+    ported: 'no',
   },
   {
     suite: 'leaf-annotations-persistence.test.ts',
@@ -1773,6 +1941,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/trait_ctmc.rs` — a NEW `#[cfg(test)] mod tests` (the file has ZERO cargo tests today), re-expressing ONLY the second block: drive `surgery.rs delete_branch`/`add_branch` + a realigning chain and assert `trait_log_likelihood` (:119) stays finite with all D leaves still read. ⛔ The FIRST block is UNREPRESENTABLE and must be recorded as such, not ported: Rust `History` (engine/history.rs:43) has no annotation field at all — the leaf→trait map is a RESIDENT (`TraitModel.leaf_trait`, trait_ctmc.rs:17) keyed by Node id, so no surgery op can drop it and the drift the TS test exists to catch cannot occur by construction',
     size: 'S',
     blockers: 'nothing — the native `--trait-data` loader (commands/mcmc.rs:1413) already supplies `leaf_trait`, so the re-expression needs no new capability',
+    ported: 'no',
   },
   {
     suite: 'leaf-annotations-readers.test.ts',
@@ -1783,6 +1952,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/io/leaf_annotations.rs` (NEW). Reason it is NOT droppable despite being tooling-or-io: its subject is funded TWICE — §4.4\'s W6.B register names `leaf-annotations` in the unported-capability list (the flag dies at commands/mcmc.rs:176), and §3\'s bucket (a) lists `leaf-annotations` + `io/newick-meta` + `io/stockholm-annotations` as "KERNEL/COMPUTE ⇒ must come from wasm" (W9-15). The `#=GS` third FOLDS into the existing `io/stockholm_annotations.rs` tests (:120, :132) rather than becoming a second copy; the BEAST third folds into `io/beast_xml.rs`; the Newick third needs a new parser first',
     size: 'M',
     blockers: 'W6.B `leaf-annotations` (or W9-15), PLUS a `parse_newick_with_metadata`: Rust `io/newick.rs` only STRIPS `[&k=v]` (`strip_newick_metadata`, :40) and has no metadata-CAPTURE counterpart to `ts/io/newick-meta.ts`, so one third of this suite has no subject to assert about yet',
+    ported: 'no',
   },
   {
     suite: 'leaf-annotations.test.ts',
@@ -1793,6 +1963,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/io/leaf_annotations.rs` (NEW, same module as the readers row) — ★ and the port should UNIFY, not add a sixth copy: the native tier has NO generic registry/validator/merge/coercion machinery and instead carries FIVE bespoke 2-column TSV loaders in `commands/mcmc.rs` (`--trait-data` :1413, `--bdmm-deme-data` :1487, `--masco-deme-data` :1523, `--seir-phydyn-deme-data` :1574, `--dates` :1719), each re-spelling the same two refusals ("expected exactly 2 tab-separated columns", "taxon is not a leaf of the input tree"). That is [[hand-maintained-list-drift-class]] five times over, and this suite\'s 11 refusal blocks are exactly the assertions that would make one shared loader checkable',
     size: 'M',
     blockers: 'W6.B `leaf-annotations` — the flag is refused by name at commands/mcmc.rs:176, so a registry ported without it has no caller and the refusal tests would assert about dead code (the W6.A-3 silent-no-op shape)',
+    ported: 'no',
   },
   {
     suite: 'ledger-admin.test.ts',
@@ -1803,6 +1974,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the W12 population and the plan already says so three ways: §0 classifies `ts/ledger/` server + Lambda + StoragePort/dispatch/rank/antispam as "kernel-free" (line 102) ⇒ "no plan items" (line 221); §3 bucket (c) keeps it as app-layer TS because "there is NO Rust ledger" (✔ re-measured: `ls rust/src/ledger*` → no such file); and D3\'s acceptance condition states that the ledger/infra suites are what REMAINS in jest. ⇒ STAYS IN JEST, unported, no cargo home. It imports no kernel module (handlers/identity/block/dispatch/storage only), so it survives the attic move untouched',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-antispam.test.ts',
@@ -1813,6 +1985,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the W12 population — same §0/§3-bucket-(c)/D3 grounds as ledger-admin (`antispam` is named explicitly in §0\'s kernel-free row). STAYS IN JEST. ⚠ One block is a WALL-CLOCK assertion (`Date.now() - t0 < 5000` over 40k verifies, asserting verification cost is difficulty-independent) — the timing-flaky shape CLAUDE.md already records for `smide-forward-shim`\'s RSS-delta test; it stays in tier-1 after retirement, so it is worth re-expressing as a pure counting assertion rather than a clock read',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-client.test.ts',
@@ -1823,6 +1996,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the W12 population (§0 kernel-free; §3 bucket (c) names `ledger-client` and `server` among the 8 surviving ledger modules; D3). STAYS IN JEST. ⚠ ONE assertion will go stale rather than fail usefully: `rec.block.platform!.engine).toMatch(/^node-/)` pins a NODE-specific provenance string, and W9-8 moves the block PRODUCER off `ts/mcmc-runner` — nothing in the plan flags this coupling, so record the pointer here',
     size: 'XS',
     blockers: 'nothing to port; the `/^node-/` pin should be re-pointed when W9-8 lands',
+    ported: 'no',
   },
   {
     suite: 'ledger-determinism-gate.test.ts',
@@ -1833,6 +2007,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '★ ALREADY DISCHARGED — no new cargo test. `rust/src/engine/tests.rs:265 engine_move_chain_runs_natively` asserts BOTH halves this suite makes, on the same shape: `assert_eq!(h1, h2, "trajectory digest must be reproducible across identical native runs")` (:323) and `assert_ne!(h1, trajectory_fnv1a(&out_bl), "digest must be sensitive to a trajectory change")` (:325) — i.e. the reproducibility control AND the non-degeneracy guard that stops a constant hash passing it. The LEDGER-specific digest half follows its subject to **W9-16** (re-point the harness onto wasm), which the plan already owns as "the ONE place \'app-layer TS stays\' and \'no TS kernel\' conflict" (line 1344)',
     size: 'XS',
     blockers: 'nothing for the kernel half (discharged today); W9-16 for the ledger half — and see notes: W9-16 has an unlisted prerequisite in `state-digest.ts`',
+    ported: 'no',
   },
   {
     suite: 'ledger-dynamodb-store.test.ts',
@@ -1843,6 +2018,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the W12 population, and the plan already routes this exact suite by name: line 1688 reads "SELF-GATED SKIP ⇒ an infra suite, out of scope | survives Phase 4 as a `ts/ledger/` test (§0)". STAYS IN JEST (now in the `npm run test:env` tier — these are the 6 self-gated skips CLAUDE.md enumerated; it is one of the twelve `jest.config.mjs` ignore patterns)',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-epoch.test.ts',
@@ -1853,6 +2029,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. ★ The LOAD-BEARING block (its own header: "EXACT-RESUME EQUIVALENCE … 2 epochs of N with a full checkpoint serialize→deserialize→resume == 2N continuous, bit-for-bit") is a KERNEL contract and is already covered natively — 11 `native-cli-resume-*` families assert straight==resume byte-identical, `rust/tests/resume_snapshot_version.rs` re-asserts straight-10 == 5+resume-5, and W3.A-8 freezes two-step resume cells; the partial-epoch block (early stop + resume == one full epoch) is the same contract at a non-epoch boundary and belongs in that file. The remaining 4 blocks (genesis checkpoint, one block per epoch, `linksTo` hash chain, `moveState` genesis→epoch→wire) follow their subject to **W9-8** ("a signed block is produced with no `ts/mcmc-runner` import", L) + W6.B\'s TS-exact `manifestDigest` row (S, commands/mcmc.rs:3019)',
     size: 'M',
     blockers: 'W9-8 (block producer onto Rust/wasm) + W6.B `manifestDigest`; and the unlisted `state-digest.ts` repoint named in notes — Rust has no cigar-tree serialization at all, so `hash_chain_state` has nothing to port onto',
+    ported: 'no',
   },
   {
     suite: 'ledger-handlers.test.ts',
@@ -1863,6 +2040,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the W12 population — §0 line 102 names `StoragePort`/`dispatch`/`rank` kernel-free ⇒ no plan items; §3 bucket (c) keeps `ledger-handlers` and `storage`; D3 keeps the suite in jest. STAYS IN JEST. (The one quantitative pin, `repGpu = α·repCpu`, is EigenTrust reputation arithmetic, not kernel maths — deterministic, so it is a closed-form pin rather than a statistical one, and it has no spec claim behind it)',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-lambda.test.ts',
@@ -1873,6 +2051,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the W12 population — §0 line 102/221 measure `ts/ledger/lambda.ts`\'s import closure as kernel-free (10 ts/ files) and give it no plan items. STAYS IN JEST. The suite is pure AWS event→dispatch→response translation plus one named regression pin ("strips a NAMED API-GW stage prefix from rawPath (the /prod/health routing bug)"), which is deployment plumbing with no executable-spec content',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-provenance.test.ts',
@@ -1883,6 +2062,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. The DESCRIPTOR-INFERENCE half (16 of 26 blocks: flagKey activation, a valued flagKey off its default, boolean-false does NOT activate, exclusive-group precedence, registry-order determinism + dedup, self-registration) → cargo tests beside `exclusive_groups_of` (rust/src/cli/manifest_builder.rs:34) and `resolve_active` (:118), routed via **W8** — W8-9 names THIS FILE (`ts/ledger/plugin-provenance.ts:19` importing `plugin-registry-index` directly via `ledger-client.ts:13`) as the chain W8-4 does not fix. The `kernelProvenance`/`gatherPlatform`/`code.plugins`-attestation half → DROPPED-BECAUSE ledger app-layer (§0, §3 bucket (c)); its nearest Rust peer, `cli/build_info.rs BuildInfo` + `rust/build.rs`, is a different artifact (toolchain provenance for golden cells, not a signed `CodeProvenance`) and already has its own tests',
     size: 'S',
     blockers: 'W8-9 for the inference half. ⚠ And the Rust side is thinner than it looks: `resolve_active` takes the active list BY NAME (no options→ids inference), its group handling REJECTS two active members as an `exclusive-group` violation where TS RESOLVES the collision by precedence, and `cli/beast_import.rs:897-906` infers from an emitted FLAG LIST rather than a manifest\'s option values — so the precedence rule and both default-value rules are absent, not partial',
+    ported: 'no',
   },
   {
     suite: 'ledger-rank.test.ts',
@@ -1893,6 +2073,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out-of-population: the subject is a DECLARED SURVIVOR. §0\'s "What explicitly does NOT change" grants `ts/ledger/` server + Lambda + StoragePort/dispatch/rank/antispam, and D3 states that what remains in jest after retirement IS "the ledger/infra suites". Nothing here asserts kernel or plugin maths (rank = reputation·work…',
     size: 'XS',
     blockers: 'nothing — but if ts/mathutil.ts moves to the attic this needs a one-line W9 repoint (named because rank is consensus-visible: it is served by /rank and /rankbo…',
+    ported: 'no',
   },
   {
     suite: 'ledger-repro-canonical-enumeration.test.ts',
@@ -1903,6 +2084,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/dispatch.rs:905-917 (the UCLN `keys.sort_unstable()` site) + rust/src/engine/timetree/densities.rs:173-188 (`yule_tree_stats` treeLen sort) + rust/src/bin/evolmoves/snapshot.rs (the serializeExtra counterpart). IN-POPULATION despite the `ledger-` filename: the ledger is only the MOTIVE; the three subjects are ker…',
     size: 'S',
     blockers: 'nothing — both Rust sort sites already exist; this adds the assertion, not the behaviour',
+    ported: 'no',
   },
   {
     suite: 'ledger-reputation.test.ts',
@@ -1913,6 +2095,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out-of-population: declared survivor, and measured kernel-free (reputation.ts has no `../` imports at all). Its assertions (rank conserved to ~1, an anchored endorsement outranks ten zero-rep ones, a closed Sybil ring stays <0.02, intra-cluster self-endorsement cannot pump a cluster) are graph-algorithm properties of the…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-safe-classification.test.ts',
@@ -1923,6 +2106,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W8 (descriptor authorship), re-expressed against rust/src/cli/options_spec.rs — NOT a W12 port. Both subjects are declared survivors (§0 keeps ts/options-spec.ts as a GENERATED descriptor-only artifact, and ledger-safe is ledger). ⛔ But MEASURED, the field does not survive into Rust CODE: the AUTHORED table options_spec_table.rs DOES ca…',
     size: 'S',
     blockers: 'W8 (reverse the descriptor authorship). Nothing blocks adding the Rust field + guard early',
+    ported: 'no',
   },
   {
     suite: 'ledger-safe.test.ts',
@@ -1933,6 +2117,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out-of-population: declared survivor (ledger client + manifest builder). Its assertions are a POSTING POLICY, not a spec claim: a tier-forcing option (--gpu) is declined locally with the key named and the network never touched; an active non-binding field warns but still posts; options at their default are never flagged (…',
     size: 'XS',
     blockers: 'nothing to port; depends on the ledger-safe-classification row\'s W8 field surviving',
+    ported: 'no',
   },
   {
     suite: 'ledger-server.test.ts',
@@ -1943,6 +2128,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out-of-population: declared survivor; a boot-and-route integration test (health → manifest → block → leaderboard, 400 on a bad signature) plus an env-string parser. Kernel-free. Stays in jest.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-sqlite-store.test.ts',
@@ -1953,6 +2139,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out-of-population: declared survivor (StoragePort is named verbatim in §0\'s Stays row). Asserts the StoragePort abstraction holds unchanged against SQLite, that the admin owner-policy fields round-trip through the JSON `admin` column, and that data survives close/reopen. Kernel-free. ⚠ Already outside tier-1 — jest.confi…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'ledger-state-digest.test.ts',
@@ -1963,6 +2150,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W9-16 (REPOINT, not port). The subject is a ledger serializer — tooling, not kernel maths — but it is a SURVIVOR THAT IMPORTS THE DYING KERNEL (measured: state-digest.ts imports cigartree, priors, sequence; cigartree and priors are both D1). The plan already owns this shape: W9-16 says the determinism harness "must call WASM" because a b…',
     size: 'S',
     blockers: 'W9-16 / W9-8. ⛔ And an undecided question: nothing in Rust computes a canonical ChainState sha256 (the primitive exists — rust/src/numerics/sha256.rs — but com…',
+    ported: 'no',
   },
   {
     suite: 'ledger-transition.test.ts',
@@ -1973,6 +2161,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W9-8 (REPOINT, not port) — the block PRODUCER crossing to Rust. Same class as ledger-state-digest: a ledger writer whose INPUT is a kernel ChainState (imports priors, sequence). Assertions to carry: a built block verifies, b1.prev == b0.next == H(X1) chain linkage, a mismatched middle state breaks the link, seedIn/seedOut are the canonic…',
     size: 'S',
     blockers: 'W9-8; plus the undecided cross-tier question (whether a Rust-produced block must be verifiable against a TS-produced one — D-C\'s no-capability-losses implies…',
+    ported: 'no',
   },
   {
     suite: 'ledger.test.ts',
@@ -1983,6 +2172,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out-of-population: pure ledger-protocol crypto with ZERO kernel import (measured: no `../` import outside ts/ledger/). The load-bearing assertion — the provenance attestation never moves blockId, so two machines with different code+platform content-address the same transition identically (concordance) — is a ledger protoc…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'lg-matrix-integrity.test.ts',
@@ -1993,6 +2183,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/models/protein_matrices.rs `mod tests` (LG_S_LOWER:154, LG_PI:177, build_q all present). ⛔ The existing cargo test `lg_builds_and_normalises` (:268) CANNOT DISCHARGE THIS: it asserts rows-sum-0, unit mean rate and pi-sums-to-1, every one DERIVED from whatever constants it is handed, and `build_q` unit-normalises any input — so a…',
     size: 'S',
     blockers: 'nothing — the constants and build_q are already in Rust; the frozen-truth array travels with the port (no __data__ fixture needed, the truth is inline)',
+    ported: 'no',
   },
   {
     suite: 'linkage.test.ts',
@@ -2003,6 +2194,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'blocked on W6.B\'s `--families` port — the cross-family parameter-SHARING config layer must land WITH the multi-family runner, as pure data + tag dispatch (scope_by_slot map + default_scope), never as a port of `splitTermsByLinkage` over LogTargetTerm.stateSchema, which is the closure-term architecture Rust deliberately lacks. Then a car…',
     size: 'M',
     blockers: 'W6.B `--families` (XL, 0% ported; natively refused by name at rust/src/bin/evolmoves/commands/mcmc.rs:111). ⚠ W6.B\'s row does not mention linkage or parameter…',
+    ported: 'no',
   },
   {
     suite: 'local-envelope-pins.test.ts',
@@ -2013,6 +2205,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/envelope.rs\'s existing `mod tests` (L473) — it has Full/Coord/Banded/StatePath cases and NO LocalAlignmentEnvelope case at all, so the exhaustive-enumeration "both anchors matched in EVERY admitted alignment, interior still free" invariant lands there. ⛔ But the box-corner `+1` half cannot be covered by one test: Rust has NO GetPairwiseEnvelopeCoordinates function — the `+1` derivation is INLINED TWICE (engine/align/triad.rs:563-575 STD frame via aligned_pos, engine/align/moves.rs:1170-1182 DEG frame via col_get), so either write two tests or hoist the pair-resolution into one shared fn first (the hand-maintained-list-drift shape). The TKF92 joint HMM + transition matrix the enumerator needs already exist in Rust (kernels/tkf92.rs).',
     size: 'S',
     blockers: 'nothing hard. STRONGLY PREFERRED first: hoist the two inlined `[kp+1, xp+1]` box derivations into one helper, else the Rust test pins one copy and the other can drift — which is exactly the off-by-one class this suite exists to catch.',
+    ported: 'no',
   },
   {
     suite: 'manifest-builder.test.ts',
@@ -2023,6 +2216,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (a) The ~26 pure blocks → rust/src/cli/manifest_builder.rs\'s existing `mod tests` (L528, today only 3 tests against 26 blocks): the violation codes, the implies-timeTree wiring, M1 ownership drop, the MixFrag fixed/sampled collapse, the #90B override-owner × +Γ/+I conflicts-with sweep, the alphabet gate, and the determinism pin (identical config ⇒ byte-identical manifest JSON — cheap in Rust since serde_json already runs with preserve_order). (b) The two `evolmoves launch` round-trip blocks (incl. inline-inputData == path byte-identical) → a `launch` cell in the W3 `cli` golden family, driving the NATIVE binary; the surfaces exist (cli/launch.rs:96-116 materialise + native-cli-launch.test.ts + the hidden __build-manifest subcommand).',
     size: 'L',
     blockers: 'the round-trip half needs the `cli` golden family to accept a `launch` cell — R1e refused `launch` BY NAME ("NATIVE oracle ⇒ R5"), so that refusal must be re-decided under D-C. The pure half has no blocker.',
+    ported: 'no',
   },
   {
     suite: 'manifest-input-alternatives.test.ts',
@@ -2033,6 +2227,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/cli/manifest_builder.rs `mod tests` — but PORT-FIRST, not re-express. ★ MEASURED, this suite pins a LIVE capability narrowing: `inputLeafAnnotations` IS in the committed dump (7 occurrences in rust/src/cli/plugin_descriptors.json, matching the suite\'s toHaveLength(7)) but rust/src/cli/plugin_descriptors.rs\'s `PluginDescriptor` struct does NOT deserialize it, and BOTH Rust requiresInput gates (manifest_builder.rs:204-216 reporting, :326-339 throwing) consult ONLY `config.option_values`. ⇒ a config TS ACCEPTS (bdsky + inline `sampling.date` leafAnnotationData, no --dates) is REFUSED by the Rust builder. Under D-C that is a W6.B PORT row. Port = add the field + ONE `has_required_input` helper consumed by both gates (TS shares one rule; Rust duplicates the predicate, which is how they diverged).',
     size: 'S',
     blockers: 'port `inputLeafAnnotations` into plugin_descriptors.rs and collapse the two duplicated requiresInput checks onto one shared predicate. Until then the Rust test would assert the narrower behaviour.',
+    ported: 'no',
   },
   {
     suite: 'mascot-serial.test.ts',
@@ -2043,6 +2238,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — a new `masco_structured_coalescent_reductions`, sitting beside the ALREADY-PRESENT siblings bdsky_reductions_and_helpers (:652), phydyn_sir_coalescent_reductions (:773), epiinf_master_eq_reductions (:842), bdmm_multitype_reductions (:900). ★ MASCO is the ONE structured tree prior in that file with no reduction test, so this is a precedented drop-in rather than new shape. The reference (the serial coalescent over the same merged timeline) is already Rust ⇒ a direct re-expression, no oracle to port.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'mascot-skyline.test.ts',
@@ -2053,6 +2249,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Same home as mascot-serial: rust/src/engine/tests.rs (either folded into `masco_structured_coalescent_reductions` or its own `masco_skyline_reductions`). ★ The THREE `Object.is` reductions (L=1 == constant; a multi-interval skyline with the same Ne in every interval == constant; K=1 single-deme skyline == constant) are exactly the plan\'s "Exact-bound cargo test, no chosen tolerance" shape — they become `assert_eq!` on f64 bits, which is STRONGER in Rust than in TS. The strictly-between-the-two-flat-densities invariant and the non-positive-Ne ⇒ −∞ support check port directly. The three TERM blocks (6/7/8: sampleInitial seeding an L·K slot, explicit change-times fixing L) re-express against Mode2State.mascot_ne seeded in commands/mcmc.rs, or as a native-cli/golden `--masco-ne-intervals 3` cell — the slot length is the assertion either way.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'mascot.test.ts',
@@ -2063,6 +2260,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT THREE WAYS, and the split is the point. (a) Tests 1,2,4,5 (K=1 == Kingman; migrationGenerator rows sum to 0 with exact off-diagonals; K=2 finite + migration-sensitive; high-migration → panmictic with Ne_eff = K·Ne) → rust/src/engine/tests.rs, the same MASCO reductions test as the two suites above. (b) Test 3\'s closed-form half (K=1 term logProb == ne_hyper_log_prior + coalescent density) → same place, reading dispatch.rs:377-409\'s prior+density assembly. (c) ⛔ Tests 6+7 are 80k- and 120k-iteration MH invariance runs against an analytic Gamma(3,2) target — they are STATISTICAL and belong in a W5 batch, NOT W12; see notes, they are invisible to W5-6\'s register because the file is not named `_stat_`. (d) Test 3\'s `validateTreePriorOwnership([mascotTerm, constantCoalescentTerm])` throw ⇒ DROPPED-BECAUSE structurally unrepresentable: TreePriorKind (engine/timetree/state.rs:36) is a closed enum, so "two terms own the tree prior" is a type error not a runtime throw — record the reason at the enum. `providesTimeCalibration` likewise has no Rust field.',
     size: 'M',
     blockers: 'W5\'s Rust-native DB harness for tests 6+7 (the two Gamma-target slide-invariance blocks). The five unit blocks have no blocker.',
+    ported: 'no',
   },
   {
     suite: 'mathutil.test.ts',
@@ -2073,6 +2271,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/numerics/math.rs\'s EXISTING `mod tests` — ADD, do not create: the Rust `log_hypergeom_2f1_basic` only checks the trivial a=0 and (−1,−1) cases, so the TS suite\'s (−3,−2;1;z) == 1+6z+3z² two-term polynomial pin is genuinely new coverage, as are the empty-array ⇒ −∞ and single-element log_sum_exp edges. ⛔ Two of the four describes have NO Rust destination and should be recorded as such rather than ported: (1) the LINEAR `hypergeom2F1` does not exist in Rust at all (`grep -rn \'fn hypergeom\' rust/src/` ⇒ 0 hits) — the engine uses the log form only ⇒ DROPPED-BECAUSE no Rust counterpart is wanted; and its validation-throw assertions have no analogue by design (log_hypergeom_2f1 takes i64 and DOCUMENTS the precondition instead of throwing). (2) `sampleUniformSimplex` has 0 hits anywhere under rust/src/ and its only live TS consumers are ts/experiments/benchmarks/{recovery,column-memo-bench,profile-worker,diag-recovery-replica}.ts ⇒ route with the BENCHMARK-port decision, not with the kernel.',
     size: 'XS',
     blockers: 'nothing for the log_sum_exp / log-2F1 half. The sampleUniformSimplex half is blocked on an unanswered scope question — whether ts/experiments/benchmarks/ is ported at all (W10/W6.B), which the census should surface rather than silently absorb.',
+    ported: 'no',
   },
   {
     suite: 'mcmc-adaptive-weights.test.ts',
@@ -2083,6 +2282,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (a) The five pure-helper blocks → a NEW `#[cfg(test)] mod tests` in rust/src/engine/adapt.rs (the file has NONE today): direction + active-total preservation, the ergodicity floor holding under 100 sustained one-sided windows, the dead-window (zero total ESJD) no-op returning false, the single-active-move degeneracy, and the clamp arithmetic — which is the highest-value one because it is a CLOSED FORM (floor 0.1 each + reserve 1.8 by share of 1.4:0.7 ⇒ exactly 1.3 / 0.7), i.e. an Exact-bound test with no chosen tolerance. (b) The four runMCMC-integration blocks (OFF ⇒ bit-identical; ON-but-never-fired ⇒ bit-identical, proving the ESJD accumulation has no RNG side-effect; engaged ⇒ re-balanced with total+floor held; only initially-active moves enter the set) → a W3 `mcmc` golden cell pair (--adapt-weights at interval 40 vs the default run, the shape native-cli-adapt-weights.test.ts already uses) PLUS a cargo byte-neutrality assertion that `adapt_json == ""` yields an identical trajectory digest.',
     size: 'S',
     blockers: 'nothing. ⚠ Re-DERIVE, do not transcribe, the floor arithmetic: the Rust fn is PER-CLASS (`members: &[usize]` against a class total) where TS\'s is per-active-set, so the floor is floorFrac·classTotal/nMembers, not …/nActive — a transcribed constant would be wrong for any multi-class config.',
+    ported: 'no',
   },
   {
     suite: 'mcmc-checkpoint.test.ts',
@@ -2093,6 +2293,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and three of the five blocks are already discharged or must be dropped. (a) The resume-equivalence blocks (1 and 3) are SUBSUMED — the 11 native-cli-resume-*.test.ts suites already assert straight N == N/2 + resume N/2 BYTE-identically, and mcmc-resume-invariance.test.ts asserts it per-move; this suite only asserts final logL to 9 dp + per-leaf sequences (its own comment admits the byte comparison was abandoned; historyToCigarTree and stringify are imported only to be `void`ed at L98-99). ⇒ route to the existing native/zero-hop coverage + rust/tests/resume_snapshot_version.rs, no new test. (b) What is UNIQUE and NOT portable today: the PERIODIC mid-run snapshot (snapshot at iter 9 of a 15-iter run, resume at iter 10 → 30). ⛔ MEASURED: commands/mcmc.rs:2925-2928 prints "--snapshot-interval … deferred-by-name in the native binary — only a single end-of-run snapshot is written" ⇒ this suite\'s exact scenario is UNREACHABLE natively ⇒ a W6.B PORT row under D-C. (c) `errorSnapshotPath` + `onIterStart` ⇒ DROPPED-BECAUSE library-only MCMCConfig hooks with no CLI surface (0 hits in ts/options-spec.ts and in args.rs) whose only live consumers are ts/experiments/benchmarks/recovery-worker.ts and ts/experiments/profile-mixed-bare.ts. (d) The two CheckpointStore-adapter blocks ⇒ DROPPED-BECAUSE a TS-internal injection seam (the browser-safe in-memory store) that the wasm engine\'s returned `final_*` state replaces — a W9 web-layer concern, not a spec assertion.',
     size: 'M',
     blockers: 'W6.B must port periodic mid-run snapshot writing (--snapshot-interval). Without it the kernel half can only be re-expressed as end-of-run resume, which the 11 native suites already assert, so porting it as-is would add nothing.',
+    ported: 'no',
   },
   {
     suite: 'mcmc-engine-driver.test.ts',
@@ -2103,6 +2304,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE its oracle IS the retired TS kernel: `expect(maxLLd).toBe(0)` means "the Rust engine agrees with runMCMC", which is unanswerable once runMCMC is gone, and the header says so itself ("equivalent to runMCMC while the engine is still bit-identical (the pre-reordering baseline)"). Its successors are already named in the plan: W2-2 (native == wasm, feeding --dump-engine-config bytes to engine_run_mcmc_native_trajectory_hash and comparing against each mcmc cell\'s frozen digest) for the cross-target question, and the W3 mcmc golden cells for the value. ⚠ ONE thing neither successor covers and this suite is the only exerciser of: the driver\'s REVERSE-deserialization (engine JSON → History, via serializeHistoryData round-trip and the canon() sort) — which the web layer will depend on after W9 repoints web/src at the wasm engine. Keep a reduced round-trip assertion there rather than letting it vanish with the differential.',
     size: 'S',
     blockers: 'W2-2 must land first — it is the named successor. ⚠ Also note the suite SELF-SKIPS via `(engineBackendAvailable() ? describe : describe.skip)`, so it is silently vacuous on any checkout with a stale/absent rust/pkg — the T-4 shape.',
+    ported: 'no',
   },
   {
     suite: 'mcmc-resume-invariance.test.ts',
@@ -2113,6 +2315,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '★ The one suite in this batch whose assertion is BOTH still answerable after retirement and NOT already covered — its two legs are both native, so retirement does not weaken it at all. (a) The 13 per-MOVE straight==resume cells → a new rust/tests/resume_invariance.rs driving run_mcmc_native twice in-process (or extend resume_snapshot_version.rs). ⛔ This is NOT subsumed by the 11 native-cli-resume-* suites: those cross-section by MODEL/OWNER family at DEFAULT move weights (verified in native-cli-resume.test.ts\'s header and its CASES table), whereas this one cross-sections by MOVE (reattachMtm, batchReattach, pruneGraftAlign, pruneGraft, nni, nniAlign, slideNode, slideNodeAlign, alignSubtree, alignBranch, alignNode, branchSlide, mixed-all) — a different and uncovered axis. (b) The Set-order invariance describe → rust/src/tree.rs\'s `mod tests` (today only pack_canonical + degree_basic): assert directed_topology / postorder / canonical_root are identical for two Trees built by inserting the SAME branches in REVERSED order, plus an engine/tests.rs case that log_sub_history is bit-identical across it. ⚠ NOT vacuous in Rust despite directed_topology sorting: `Tree` is an FxHashSet and get_tree_nodes RETURNS one, so any rng-indexed selection iterating either re-opens mechanism 1 — the perturbation is constructible, so the test has teeth.',
     size: 'M',
     blockers: 'nothing — both halves are constructible against today\'s Rust. ⚠ State the cache premise explicitly: the TS test calls resetAllKernelCaches() before resuming to model a COLD cross-process resume; a fresh run_mcmc_native starts cold anyway (the INC-O2a eigendecomposition cache is per-EngineState), so say so in the Rust test or the equivalence is quietly weaker than TS\'s.',
+    ported: 'no',
   },
   {
     suite: 'mcmc-runner.test.ts',
@@ -2123,6 +2326,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT FOUR WAYS; naming one home would misrepresent it. (a) The TreeScaling / BranchSliding invariant describes (one scale factor for every branch; total path length conserved to 10 dp; logHR === 0 exactly) → a NEW `mod tests` in rust/src/engine/basic_moves.rs (tree_scale :126, branch_slide :14 — the file has no tests). (b) mixedAdaptScores\' two closed-form blocks (share-balancing 0.90+0.0 / 0.05+0.6 / 0.05+0.4, and the 1/ESS bottleneck tilt 0.9/30 / 0.05/30+0.6/3 / …, incl. tESS=Infinity ⇒ no topology budget) → rust/src/analysis/trace_diag.rs\'s `mod tests`, co-located with mixed_adapt_scores (:391). (c) The trace-projection / counter / thinning (20/5 ⇒ 4) / burn-in (burnIn 10 ⇒ 10 records, 20 proposed) / cap (lengthCapRejections; ratio<1 refusal; large ratio is a bit-for-bit no-op) / autopilot-ESS (stoppedReason=targetESS, essMetric alignment|topology|mixed) blocks → rust/src/engine/tests.rs beside trace_diagnostics_tree_height_and_total_length (:33) and engine_move_chain_runs_natively (:265); the config fields all exist (run.rs:401-407, :1197; CapCfg::from_initial state.rs:738; length_cap_rejections run.rs:1217; total_seq_length/max_seq_length topology/moves.rs:1466-1473). (d) NOT tests: the 4-block forwardMemoryBudget describe is a W6.B PORT row — commands/mcmc.rs:2221-2223 REFUSES a finite --forward-memory-budget by name ("the native engine\'s realign path is full-matrix only (the linear-strip traceback\'s RNG order is not reproduced) — deferred-by-name"), so it tests a capability the native tier does not have; and the Extension-F `op.adapt` block ⇒ DROPPED-BECAUSE it pins a JavaScript `this`-binding hazard (the runner used to call a detached `const adaptFn = op.adapt`) that Rust\'s `&mut self` makes unrepresentable.',
     size: 'XL',
     blockers: '★ PORT `is_valid_history` FIRST — it has ZERO occurrences anywhere under rust/ (verified `grep -rni \'valid_history|validhistory|validate_history\' rust/` ⇒ empty) and ~10 of these blocks assert it after every move family. See notes: it is load-bearing in TS PRODUCTION, not just in tests. Secondary: wall_clock_by_move_type and error_counts do not exist in MoveChainOut (only a scalar wall_clock_ms; --move-stats gives accepted/proposed, not the sumMs/sumMsSq this suite derives mean+stddev from) ⇒ add them or drop those 3 blocks with a reason. Plus W6.B for --forward-memory-budget.',
+    ported: 'no',
   },
   {
     suite: 'mcmc.test.ts',
@@ -2133,6 +2337,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-4 (state+moves) — a new `mod tests` beside rust/src/engine/align/triad.rs + engine/align/kernels.rs + engine/topology/moves.rs, sharing ONE H_abcdefgmxyz fixture builder (surgery::delete_branch + surgery::merge_branches already exist, engine/surgery.rs:32/:227). Every numeric subject exists: sample_paths/log_sampled_paths_prob (align…',
     size: 'L',
     blockers: 'nothing for the move battery. The validity half is blocked on W12-4 FIRST ADDING a Rust `is_valid_history` + a path/seqLen consistency predicate — neither exis…',
+    ported: 'no',
   },
   {
     suite: 'mcp-run-host.test.ts',
@@ -2143,6 +2348,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'KEPT AS A TS SUITE — W9-9\'s repoint target, NOT W12. The subject is an agent-tool host ABOVE the retirement line (the plan\'s W9-9 says re-point `scripts/mcp-server.ts`/`ts/agent/tools.ts` at the native binary or the wasm engine via the existing `RunHost` injection seam, `ts/agent/tools.ts:363`/`:379`). ⛔ This is NOT a DROPPED row: the…',
     size: 'S',
     blockers: 'W9-9 (the RunHost repoint). Until the host is Rust-backed the suite is a live TS-kernel consumer, so it also constrains W10-2\'s batch order',
+    ported: 'no',
   },
   {
     suite: 'mcp-server.test.ts',
@@ -2153,6 +2359,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'KEPT AS A TS SUITE — W9-9\'s repoint target, NOT W12. The protocol envelope + tool-name set is a TS/SDK concern with no Rust peer (grep for mcp/modelcontextprotocol across rust/src: ZERO hits). ⚠ ONE of its five blocks (`launch → get_diagnostics` round-trip) rides the NodeRunHost and therefore the TS kernel — it moves with mcp-run-host u…',
     size: 'XS',
     blockers: 'W9-9 for the launch round-trip block only. ⚠ Also note the suite is EXCLUDED from tier-1 (`mcp-server` is one of jest.config.mjs\'s twelve ignore patterns — it…',
+    ported: 'no',
   },
   {
     suite: 'minimal-envelope-pins.test.ts',
@@ -2163,6 +2370,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-3 (kernels) — EXTEND the existing `mod tests` in rust/src/kernels/envelope.rs:474, which already covers FullEnvelope, CoordEnvelope\'s D-extension, make_alignment_banded_envelope and StatePathEnvelope but has NOTHING for make_minimal_realign_band (kernels/envelope.rs:243) — the one envelope whose pins are DB-load-bearing. The TS test…',
     size: 'S',
     blockers: 'nothing — the subject is a complete line-for-line port (its own doc says so) and the module already has a test harness to extend',
+    ported: 'no',
   },
   {
     suite: 'mixdom-colorder.test.ts',
@@ -2173,6 +2381,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2 (models, mixdom sub-batch) — a `mod tests` in rust/src/engine/mixdom.rs beside mixdom_column_order (engine/mixdom.rs:301). The two fixtures are 3-row/5-row binary-alphabet Stockholms built inline; the order signature is a per-column present-node-NAME set, which Rust can build from `h.node_name`. ★ HIGH VALUE and cheap: this is the…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'mixdom-d3f1.test.ts',
@@ -2183,6 +2392,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2 (models, mixdom sub-batch) — a `mod tests` in rust/src/models/mixdom_d3f1.rs, which today has ZERO tests, asserting mixdom_d3f1_term_wire(…) → mixdom_forward_logz_for_columns (engine/mixdom.rs:262) reproduces each fixture\'s gold_log_Z_forward. ★★ THE RUST VERSION IS STRICTLY STRONGER AND THAT IS THE POINT: mixdom_d3f1_term_wire\'s…',
     size: 'M',
     blockers: '§4.4 content-addressing: mixdom-oracle.json must travel into rust/tests/golden/inputs/ before W10-2 deletes ts/__tests__/__data__/. ⚠ SEPARATE and worth naming…',
+    ported: 'no',
   },
   {
     suite: 'mixdom-sim-oracle.test.ts',
@@ -2193,6 +2403,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2 (models, mixdom sub-batch) — same `mod tests` as mixdom-colorder, in rust/src/engine/mixdom.rs, driving mixdom_forward_logz_ordered (engine/mixdom.rs:416). ★ Do NOT merge with mixdom-colorder\'s row and do NOT treat either as subsuming the other: colorder pins the order on hand-built 3-column fixtures, this one pins it END-TO-END a…',
     size: 'M',
     blockers: '§4.4 content-addressing of mixdom-sim-oracle.json (shared with mixdom-train, which reads the same file). The ψ-recovery helper (walk the aligned MSA per branch…',
+    ported: 'no',
   },
   {
     suite: 'mixdom-train.test.ts',
@@ -2203,6 +2414,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2 (models, mixdom sub-batch) — SPLIT in two, matching the suite\'s own two describes. (a) The #240b half goes beside rust/src/models/mixdom.rs mixdom_segment_posteriors (models/mixdom.rs:52, with MixDomSegPost/mixdom_block_dp/mixdom_forward_log_z/mixdom_inter_block_log_z all present and all UNTESTED): the FB consistency β̄(0)=logZ, Σ…',
     size: 'L',
     blockers: '§4.4 content-addressing of mixdom-sim-oracle.json. ⚠ The operator half needs the no-closures-rule decision recorded once: "an operator registry assertion becom…',
+    ported: 'no',
   },
   {
     suite: 'mixdom.test.ts',
@@ -2213,6 +2425,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2 (models, mixdom sub-batch) — SPLIT. (a) The three JAX-parity blocks route to the same `mod tests` as mixdom-d3f1 (engine/mixdom.rs mixdom_forward_logz_for_columns); keep them SEPARATE from mixdom-d3f1\'s, because these build the params from the ORACLE\'s raw S/π while d3f1\'s come from the committed checkpoint — two different produ…',
     size: 'M',
     blockers: '§4.4 content-addressing of mixdom-oracle.json (shared with mixdom-d3f1). The wiring half needs the same no-closures DROPPED-BECAUSE decision as mixdom-train (b)',
+    ported: 'no',
   },
   {
     suite: 'mode2-move-guards.test.ts',
@@ -2223,6 +2436,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-4 (state+moves) — but ⛔ THE SUBJECT MUST BE PORTED FIRST, and that is this row\'s finding. Measured: Rust has NO derived move-class sets. `MODE1_TOPOLOGY_MOVES`, `FIXED_ALIGNMENT_DISABLED_MOVES`, `FIXED_TOPOLOGY_DISABLED_MOVES` and `ELECTRIC_MONK_DISABLED_MOVES` appear in rust/src ONLY inside COMMENTS (engine/move_classes.rs:21/70/82…',
     size: 'M',
     blockers: 'BLOCKED: port the derived move-class sets (ALIGNMENT / MODE1_TOPOLOGY / MODE1_BRANCH_LENGTH / MODE2_NATIVE_TOPOLOGY / BUILTIN_MOVE_TYPES, with FIXED_ALIGNMENT_…',
+    ported: 'no',
   },
   {
     suite: 'model-finder.test.ts',
@@ -2233,6 +2447,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-6 (io + analysis) — a `mod tests` in rust/src/analysis/model_finder.rs, which is a COMPLETE port (compute_ic:71, detect_seq_type:127, model_finder:817, model_finder_partitioned:915, sharing prepare_sweep/run_sweep exactly as TS does) and has ZERO tests today. ★ ROUTE ONLY THE SEMANTICS HERE, NOT THE RENDERING: the `cli/model-finder`…',
     size: 'M',
     blockers: 'nothing — subject complete, harness absent. ⚠ Budget for runtime: four of the nine blocks carry 60-120 s jest timeouts because they run full sweeps; the Rust e…',
+    ported: 'no',
   },
   {
     suite: 'model-selectors.test.ts',
@@ -2243,6 +2458,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-6 (io + analysis) for the INDEL half; the SUBST half is BLOCKED on a W6.B PORT row. Measured split: `--indel-model` IS ported, inline in bin/evolmoves/commands/mcmc.rs:94-103, and faithfully — its accepted set {tkf92,tkf,mixfrag,sample-mixfrag,off,none,electric-monk,electricmonk,beast} is exactly TS\'s INDEL_MODEL_SELECTORS key set,…',
     size: 'S',
     blockers: 'BLOCKED (subst half) on a W6.B PORT row for `--subst-model`. ★ This is a D-C "no capability losses" item that I did not find named in the W6.B register: the na…',
+    ported: 'no',
   },
   {
     suite: 'monophyly.test.ts',
@@ -2253,6 +2469,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/engine/timetree/state.rs (that file has ZERO test modules today) beside its own `graft_keeps_clades` (:531) / `is_monophyletic_clade` (:490) / `pruned_leaf_set` (:506) — the brute-force oracle is `is_monophyletic_clade` on the FULL regraft, which Rust already has, so the strongest assertion re-expresses with no new machinery. The 0/−∞ indicator half → rust/src/engine/tests.rs beside `hd_clade_dp_marginal_matches_closed_form`. The two REFUSALS (unknown taxon at commands/mcmc.rs:1772; non-conforming start tree at :1936) → W3.A refusal cells, now expressible via W1-1\'s `expect_exit`.',
     size: 'S',
     blockers: 'nothing — the whole subject is ported (graft_keeps_clades is called symmetrically fwd+rev at engine/topology/moves.rs:705/782) and completely untested on the Rust side',
+    ported: 'no',
   },
   {
     suite: 'move-contract.test.ts',
@@ -2263,6 +2480,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject is the TS `Move`-class/descriptor ARCHITECTURE, and the hazard it guards is structurally absent in Rust: there is no Move trait object, no descriptor registry and no hidden closure state (the no-closures HARD RULE; the Rust analogue of an adapting move\'s state is the READABLE field `guarded_log_sigma`, engine/state.rs:421). ⚠ ONE assertion must be RE-HOMED, not dropped: `descriptor.samples === op.effectClass` (no drift). Its Rust consumer is the hand-transcribed class-weight census in bin/evolmoves/commands/mcmc.rs (~87 `c_param *` / `c_topo *` wire sites; the 73-param/7-branchLength/6-partition/1-topology census lives in a COMMENT at :1611-1625) whose single source of authority is the TS `effectClass` declarations. Attic\'ing TS removes that authority ⇒ the census must become Rust-side DATA with its own drift guard (a W6/W10 item, the [[hand-maintained-list-drift-class]] shape), BEFORE W10-6.',
     size: 'XS',
     blockers: 'nothing to drop; the carve-out (a Rust effectClass→class-weight data table + drift guard) must land before the TS registry is attic\'d',
+    ported: 'no',
   },
   {
     suite: 'move-policy-visibility.test.ts',
@@ -2273,6 +2491,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE it is the EvolBrew config-page derived-visibility selector, which stays TypeScript under D-A. GLOBAL_POLICIES carries only presentation metadata (`label`, `summary`, `headline`, `boolInvertsFlag`) + an `optionKey` binding, and its consumers are web/src/panels/{MovesSection,SamplerPanel,DashboardPanel,model-helpers}.tsx. Not part of the 299 to port. ⚠ TWO follow-ups rather than a clean drop: (a) the suite should MOVE to web/src/__tests__/ with the sibling panel tests, since it will outlive the ts/ kernel tier and ts/__tests__ is attic-bound; (b) its one real wiring cell, `MCMC_KEYS.has(p.optionKey)` read off ts/options-spec.ts, must be re-pointed at the authored Rust spec (rust/src/cli/options_spec_table.rs) or it starts checking an attic\'d file.',
     size: 'XS',
     blockers: 'nothing to port; depends on the W6/W8 decision for where the web layer reads the option spec and move metadata from after retirement',
+    ported: 'no',
   },
   {
     suite: 'move-state-roundtrip.test.ts',
@@ -2283,6 +2502,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/bin/evolmoves/snapshot.rs (a new `#[cfg(test)] mod tests` for the serde round-trip + snapshot idempotence) PLUS W3.A-9, the cargo resume-CONTINUITY gate, extended to `--burn-in > 0` with a guarded-slide owner live (e.g. `--sample-gy-omega`, codes 16/17). ★ The Rust analogue is `guarded_log_sigma` (engine/state.rs:421, lazy-init `guarded_slide_sigma` :429) + `MoveChainOut.final_guarded_log_sigma` (engine/run.rs:1320) — it is EMITTED but NOT RESTORED: there is no `resume_guarded_log_sigma` in `NativeRunConfig` and no field for it in `Snapshot` (only `IndelSnapshot{rates,sigma,window}` round-trips). So the exact property this suite pins is UNGUARDED on the Rust side for all ~25 guarded slide axes; porting the assertion requires porting the field first.',
     size: 'M',
     blockers: 'W6.D-3 (the Snapshot version-field groundwork `9b8d3f64` laid) — adding `guarded_log_sigma` to the snapshot is a format change, so the version bump has to be in place first',
+    ported: 'no',
   },
   {
     suite: 'msa-score.test.ts',
@@ -2293,6 +2513,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/analysis/msa_score.rs (that file has ZERO tests) for the hand-computed number pins (sps 10/12, tcs 3/4, the all-1 and all-0 reductions, the coreBlocksOnly 4→2 restriction) + the parser-dialect cells. The two THROWS → W3.A refusal cells against `evolmoves score-msa`. ⚠ A `cli/score-msa` golden cell already exists (R1e batch 1), so the BYTE answer is frozen but none of the hand-derived arithmetic, the reductions or the refusals are.',
     size: 'S',
     blockers: '★ A W6.A FAITHFULNESS REPAIR MUST LAND FIRST, or the refusal cell freezes a narrowing. rust/src/analysis/msa_score.rs\'s header claims a "FAITHFUL port of ts/msa-score.ts" but has exactly ONE `return Err(` (the residue-COUNT mismatch, :125) and ZERO case-insensitive comparison, so it MISSES the shipped issue-#47 residue-IDENTITY guard (`Taxon "A" differs … residue 1 (\'A\' vs \'T\')`) and the BAliBASE lower-case compare that guard needs — both pinned BY NAME in this suite.',
+    ported: 'no',
   },
   {
     suite: 'msa.test.ts',
@@ -2303,6 +2524,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/engine/history.rs (ZERO test modules today) for the `build_msa` / `build_msa_columns` column pins (:317/:328) and the empty-input reduction; the no-alphabet-char row filter → io/mod.rs\'s EXISTING test module. ⚠ GetPair/AlignedPos/ColumnNodes/ColumnResidues have NO named Rust peers — the Rust peel consumes `Vec<Vec<(Node, usize)>>` columns directly — so their transpose-symmetry / inverse-pair invariants must be re-expressed over the column representation, not translated. ⚠ The FOUR `isValidNodeNameMap` cells are DROPPED-BECAUSE UNREPRESENTABLE in the engine path: Rust carries `node_names: Vec<String>` indexed BY node id (io/mod.rs:54), so a forward/reverse disagreement cannot exist. (A bidirectional `NodeNameMaps{node_to_name,name_to_node}` does exist, but only in fsa/bionj.rs:25 — a consistency test there is the surviving sliver if wanted.)',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'multichain-mcmc.test.ts',
@@ -2313,6 +2535,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W6.B PORT FIRST (plan §7.1: `--auto` / `--chains` / `--asdsf`, L, 0% ported), then a cargo test module beside the ported stop logic in engine/run.rs (which already owns `stopped_reason` and the `--target-ess` single-chain stop) + the ASDSF split-frequency statistic beside analysis/trace_diag.rs (which already owns ESS / R-hat). The `numChains >= 2` refusal → a W3.A refusal cell. ⛔ MEASURED: `grep -rni asdsf rust/src` hits exactly ONE line — a COMMENT at engine/run.rs:1138 naming \'asdsf\' as a DEFER-BY-NAME `stopped_reason` — and `--chains`/`--asdsf` die at commands/mcmc.rs:123/126. No split-frequency machinery exists at all.',
     size: 'L',
     blockers: 'W6.B — the entire multi-chain subsystem (the assertions alone are S; the PORT is the L)',
+    ported: 'no',
   },
   {
     suite: 'multifamily-collection-operator.test.ts',
@@ -2323,6 +2546,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W6.B PORT FIRST (`--families` XL, 0% ported; dies at commands/mcmc.rs:111), then a W5 BATCH — this is a DB gate, not a unit test (two 40k/60k-step chains against an exact grid posterior, TV < 0.04/0.05). ★ It is NOT in the W5-6 register: all 114 rows of ts/stat-successor-register.ts are keyed on `_stat_`/`_ultrastat_` FILENAMES and this suite sits in the fast tier. ⚠ The \'VALUE\' cell (`exact.accRate - fam0.accRate > 0.1`) is a MIXING claim, not a correctness one, so it will not survive an RNG change and must be ported as a verdict-level claim (per W5-5\'s rule) or not at all.',
     size: 'L',
     blockers: 'W6.B (`--families`); and W5-2 (the flux/lumping machinery) for the DB half\'s reference, though the reference here is a closed-form grid softmax, i.e. `mathematics` in W5-6\'s own taxonomy and therefore portable once the subject is',
+    ported: 'no',
   },
   {
     suite: 'multifamily-collection.test.ts',
@@ -2333,6 +2557,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W6.B PORT FIRST. Then: the N=1 reduction identity (`mergedExtra(empty, fam) === fam` BY REFERENCE — the bit-identical path that \\eqnref{linkage-target}\'s N=1 reduction rests on) and the both-scopes refusal → cargo tests in the new multifamily module; the codec round-trip is RE-EXPRESSED not ported, since the Rust analogue is the typed per-owner `*ResumeState` serde structs + `Snapshot`, not a `Map<string, StateSlot>` ⇒ a serde round-trip test beside bin/evolmoves/snapshot.rs. ⚠ The third describe (`stateSchema scope tag (Inc 0)`) is VACUOUS and must be DROPPED, not translated: it builds a hand-written object literal and then asserts that literal carries the fields it was written with — it reads no production code at all (its only real content is a compile-time type check).',
     size: 'S',
     blockers: 'W6.B',
+    ported: 'no',
   },
   {
     suite: 'multifamily-coupled.test.ts',
@@ -2343,6 +2568,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W6.B PORT FIRST, then cargo tests in the new multifamily module: the COUPLING-IS-REAL invariant (a shared indel rate moves BOTH families\' data LLs), the prior-counted-once equality to 12 dp, the `globalAcceptance.proposed === rounds × movesPerRound` pin, and the LinkageSpec reduction (no spec ⇒ `globalAcceptance` undefined ⇒ independent chains). The three config guards (global Gibbs operator throws; globalExtra with no global term throws; a shared global override RUNS) → W3.A refusal cells once the subcommand surface exists.',
     size: 'L',
     blockers: 'W6.B. ⚠ ORDERING: this suite\'s own header says the correctness of the global accept is pinned by multifamily-global-move.test.ts\'s exact-oracle gate and that this one only pins the wiring on top — so port that suite\'s oracle FIRST, or this one asserts nothing about correctness.',
+    ported: 'no',
   },
   {
     suite: 'multifamily-global-move.test.ts',
@@ -2353,6 +2579,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W6.B PORT FIRST, then SPLIT the suite. (a) The closed-form `logAccept = ΣΔLL + ΔglobalPrior` pin (12 dp, AND explicitly distinguishable from the ×F value), the logHR-enters-once pin, the reject-leaves-state-unchanged-BY-REFERENCE invariant, the null-proposal −∞ auto-reject and the family-count-mismatch throw → a cargo test module beside the ported `global_metropolis_step`: every one of these runs against an INJECTED target, so they need no engine and no RNG. (b) The exact-oracle DB half (80k steps vs two exact grid posteriors, TV < 0.04 correct / > 0.1 prior-counted-twice) → a W5 batch. ★ It is NOT in the W5-6 register (all 114 rows are `_stat_`-prefixed filenames).',
     size: 'L',
     blockers: 'W6.B. ★ HIGHEST-VALUE suite in this batch: it is the only one of the twelve that pins a MAIN-BODY DEFINITIVE-SPEC equation — \\eqnref{linkage-target} (doc/tex/main.tex:8597), whose prose specs the counted-ONCE clause verbatim ("this single-counting is what distinguishes a shared global parameter from N independent copies of it") and the N=1 reduction. The correct-vs-counted-twice discrimination is exactly the reduction-identity shape W12 exists for.',
+    ported: 'no',
   },
   {
     suite: 'multifamily-mixdom-sharing.test.ts',
@@ -2363,6 +2590,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W6.B PORT FIRST, then cargo tests beside the ported override-sharing module and engine/submodels/\'s MixDom resident. The two load-bearing identities re-express directly: SPLIT EXACTNESS (`globalTerm.logProb + latentTerm.logProb === term.logProb`, with `latentTerm.logProb === 0` because ψ is auxiliary) and ONE-JOINT-TARGET (the per-family BLOCK data-LL equals that family\'s contribution to the GLOBAL SWEEP data-LL to 9 dp), plus the sharing-is-real perturbation (moving κ_main / a per-domain frequency moves BOTH families). The split\'s placement assertions (5 param slots scoped global, ψ per-family, `resampleOrdering` on the latent term, overrides on the global term) are wiring checks over whatever Rust shape replaces the split.',
     size: 'L',
     blockers: 'W6.B (`--families`) — AND a prior DESIGN decision with no Rust answer yet: Rust\'s MixDom is ONE resident struct (`MixDomResumeState`, `mixdom_d3f1_term_wire`, `holmes_rubin_mixdom_estep`, `reconcile_ordering`), so "split a term into a global-parameter half carrying the overrides and a per-family latent half" has no counterpart shape. MixDom-train itself IS ported, which is why rustCounterpart is `partial` rather than `absent`.',
+    ported: 'no',
   },
   {
     suite: 'multifamily-mixfrag-sharing.test.ts',
@@ -2373,6 +2601,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED on W6.B. The load-bearing assertion is a MATHS invariant of the Metropolis-within-Gibbs scheme, not TS plumbing: for a fixed (family history, shared mixture) the per-family BLOCK data-LL must EQUAL that family\'s contribution to the GLOBAL SWEEP data-LL, else block and sweep target different distributions. Home = a cargo invariant test beside the Rust multi-family driver (⚠ `rust/src/engine/multifamily.rs` is a name I am PROPOSING — grep for multifamily/multi_family/MultiFamily across rust/src returns NOTHING, so no module exists to point at). ★ Route as ONE tranche with multifamily-override-seam1 / -tkfdp-sharing / -mixdom-sharing: all four assert the SAME block==sweep coherence with a different factor owner, so a single invariant test parameterised over factor kinds replaces four suites. The `prepareOverrideSharing` policy half (globalSlots contains MIXFRAG_SLOT, term passes through unsplit) does NOT port as written — see notes.',
     size: 'M',
     blockers: 'W6.B `--families` port (XL, 0% ported; refusals at rust/src/bin/evolmoves/commands/mcmc.rs:111/114/117/161). Plus a decision on how Rust represents the global-vs-perFamily slot scope split, since it has no LogTargetTerm to split.',
+    ported: 'no',
   },
   {
     suite: 'multifamily-n1-bit-identical.test.ts',
@@ -2383,6 +2612,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED on W6.B. This is the cleanest reduction identity in the multifamily population and exactly the shape D-B/W12-2 prizes: a 1-family collection with no shared state runs EXACTLY the single-History chain (full per-iteration move-type + hex-f64 logHR + accept trace, byte-for-byte). ⚠ NOT a committed golden — the header says so explicitly ("Rather than a committed golden file, this compares two live runs in-process") so it is NOT a W3 freeze candidate. Home = a cargo reduction test beside the Rust multi-family driver, and ★ Rust has a strictly better instrument than the jest trace token: `engine::trajectory_fnv1a` / `--trajectory-hash` collapses the 24-row token comparison to one digest equality. The two throw tests (unowned global slot, empty collection) port as refusal assertions.',
     size: 'S',
     blockers: 'W6.B `--families` port',
+    ported: 'no',
   },
   {
     suite: 'multifamily-override-seam1.test.ts',
@@ -2393,6 +2623,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED on W6.B. Same block==sweep coherence invariant as the mixfrag/tkfdp rows but probed with a hand-built term rather than a real plugin, so its subject is the SEAM alone. Home = the same cargo invariant test (merge into that tranche). ⛔ The MECHANISM cannot be transliterated: the probe term is a closure-bearing LogTargetTerm whose `likelihoodFactorOverrides` map holds an async closure over `extra` — the precise architecture the no-closures HARD RULE forbids in new Rust. Re-express with a test-only tag-dispatched factor kind whose params are readable fields; the PROPERTY (one coherent joint target) is what ports.',
     size: 'S',
     blockers: 'W6.B `--families` port',
+    ported: 'no',
   },
   {
     suite: 'multifamily-sharedtree.test.ts',
@@ -2403,6 +2634,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED on W6.B, and ★ SPLIT by assertion kind rather than ported as one suite — this is the biggest suite in the batch (491 lines) and the kinds have different homes. (a) To a cargo module beside the Rust `--shared-tree` driver: the MTM K=1 EXACT reduction to the validated single-try move (same logAccept, same accept decision, same resulting tree, same RNG consumption — the highest-value row here); the ONCE-COUNTING property (the shared b_e prior and topology prior enter the accept as a SINGLE difference, never summed over families — the test\'s own comment calls this "the load-bearing mode-b property a flux-DB gate is blind to", so it must NOT be routed to W5); per-family data-LL == direct scoring at r_f·b_e; the shared-topology sync invariant; r_0≡1; the closed-form `scaleBranchLengths` = v·r pin; and the three refusals (differing trees rejected; a POOLED global-scoped override refused; override × shared-topology refused). (b) To a W5 batch: the two DIRECTIONAL checks (`r_1 > 1` averaged over 4 seeds; the topology migrates away from the unfavoured quartet in ≥1 of 6 seeds) — these are seed-thresholded stochastic recovery claims, and W5\'s verdict-not-bytes rule is the right contract for them.',
     size: 'L',
     blockers: 'W6.B `--shared-tree` + `--shared-topology-{moves,beta,mtm}` (part of the XL F2.8 family, 0% ported)',
+    ported: 'no',
   },
   {
     suite: 'multifamily-tkfdp-sharing.test.ts',
@@ -2413,6 +2645,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED on W6.B. `partial` because the SUBJECT under share exists in Rust (TKF-DP cap-2: `TkfDpResident`, `tkfdp_sub_logl`, `tkfdp_class_weight`, `--sample-tkfdp`) but the sharing/split seam is 0%. Two assertions are genuinely algebraic and must survive: the EXACT additive split (`globalTerm.logProb + latentTerm.logProb == term.logProb`) and the global prior\'s INDEPENDENCE of the per-family latents (a different partition / alphaZ leaves it unmoved) — together they encode the DB-safety scope decision the header spells out (only Potts H is shared; alphaZ stays per-family because `crpLogDensity(C_f | alphaZ)` depends on it, so a shared alphaZ would make the global accept miss the Σ_f CRP-prior change). In Rust that re-expresses as "the once-counted global Potts prior + Σ_f per-family CRP priors == the single-chain prior" over tag-dispatched priors; home = the shared multifamily cargo module plus rust/src/engine/submodels/ for the tkfdp half. The slot/operator-routing assertions (which ops land on `.params` vs `.latent`, scope tags) do NOT port — see notes.',
     size: 'M',
     blockers: 'W6.B `--families` port; plus the same no-LogTargetTerm re-expression decision as the other sharing suites',
+    ported: 'no',
   },
   {
     suite: 'mutsel-sites.test.ts',
@@ -2423,6 +2656,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A NEW `#[cfg(test)]` module in rust/src/engine/submodels/site_classes.rs — the subject is fully there (`mutsel_sites_log_sub_h`:664, `mutsel_sites_block_sizes`:715, `mutsel_sites_log_prior`:738, `mutsel_sites_reassign_sweep`:760, `MutSelSitesResident` at submodels/config.rs:1098) and ★ carries ZERO cargo tests today (`grep -rn \'fn mutsel\' rust/src` returns five tests, all in models/codon.rs, none for the sites mixture). So this is a high-value, unblocked row. The K=1 reduction is the anchor and is an `Exact` bit-identity on BOTH tiers — TS asserts `toBe` (Object.is) and the Rust `mutsel_sites_log_sub_h` with one profile builds the identical `build_mutsel_rate_matrix` and peels, so it ports as `assert_eq!` on bits with NO chosen tolerance. `mutselBlockSizes` FULL-length-K-including-zeros, the fitness-slide properties (exactly one (class, free-AA) coordinate moves, reference pinned, logHR 0, input not mutated), and the K=0 refusal all port directly. ⚠ The slot-NAME and operator-NAME/kind assertions drop (no `stateSchema`); their Rust meaning is the term-op code (77) plus the `MutSelSitesResident` field shape, and `readMutselClass`\'s StringMap round-trip becomes a `parse_mutsel_sites_json` wire-parse assertion.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'mutsel.test.ts',
@@ -2433,6 +2667,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND the EXISTING `mod tests` in rust/src/models/codon.rs:437-547 — five of this suite\'s identities are ALREADY re-expressed there (`mutsel_fixation_term_branches`:465, `mutsel_aa_equals_codon_broadcast`:474, `mutsel_flat_fitness_is_pure_mutation`:485, `mutsel_nuc_freqs_from_codon_eqm`:512, `mutsel_reversible`:533) against `fixation_term`:259 / `build_mutsel_rate_matrix_codon`:303 / `build_mutsel_rate_matrix`:391. So this is a GAP-FILL, not a port. The measured gaps: multi-nucleotide changes instantaneously forbidden; the three input-validation refusals (wrong-length fitness, wrong-length nucFreqs, negative kappa) and the wrong-length codon-fitness refusal; CODON-level reversibility with SYNONYMOUS-DIFFERING fitness (the Rust reversibility test uses an AA vector only, so it cannot see a codon-level asymmetry); the "synonymous CAN differ" directional check; and the unit-rate `-Σ π_i Q_ii = 1` pin. The plugin half routes separately: the Gaussian-prior closed form to `mutsel_scalar_prior` (engine/submodels/config.rs:590) and the fitnessSlide / kappaSlide `logHR = log(κ\'/κ)` properties to the code-63/64 arms in engine/state.rs:2079-2082.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'nn-features-invariance.test.ts',
@@ -2443,6 +2678,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED on W6.B\'s `--nn-log-trajectories` row (plan:972 / :1114, sized S), then a cargo test in rust/src/engine/topology/regraft.rs where `candidate_logits_for_host` / `propose_attachment_point_likelihood` / `attach_log_hr_likelihood` already live — that is where a Rust featurizer lands. ⛔ DO NOT DROP, and the reason is a spec obligation rather than a preference: doc/tex/nn-kernel.tex:64 is headed "The one obligation: canonical-history invariance" and :74 says it "cannot be inferred" and must be "established directly (by construction of the featuriser and an explicit invariance test)", with :133 adding that "the per-state-flux diagnostics cannot see a non-canonical weight". So this is a LaTeX-mandated spec-faithfulness assertion that NO statistical or differential gate can replace — the textbook third-kind assertion W12 exists for. The three invariance tests (child-order permutation, consistent node relabelling, both together ⇒ BIT-IDENTICAL Float32Array) port verbatim; the hand-computed 6-feature pin and the frozen schema-version/dim pin port as a closed-form cell. ⚠ The featurizer has no live caller today (no term supplies a candidateScorer), which is exactly why it needs a unit assertion and not a differential one.',
     size: 'S',
     blockers: 'W6.B `--nn-log-trajectories` / featurizer port; and a decision on whether Rust carries FEATURE_SCHEMA_VERSION 1 as data (a cross-tier log-format pin) or re-derives it',
+    ported: 'no',
   },
   {
     suite: 'nn-reward.test.ts',
@@ -2453,6 +2689,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE it is offline NN-training reward design with no spec claim, no shipped consumer, and the suite\'s own header disclaims it: "OFFLINE reward design (never touches the MH ratio), so this is a behavioural smoke test, not a correctness gate". Its only consumers are ts/experiments/nn-replay.ts and the deferred NN-kernel research thread, which this plan does not fund (nn-kernel.tex is a quarantined appendix, and the reward is not among the two gates it names). D-B does not bind — the row is classified OUT of the kernel/plugin population. ⚠ Record the drop, do not silently delete: if the NN thread resumes, the home is rust/src/analysis/ beside trace_diag.rs, which already holds the RF / branch-length / alignment distances the reward reuses. ⚠ One of its four tests is also near-vacuous (see notes), so the suite is weaker than its block count suggests.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'nn-trajectory-logger.test.ts',
@@ -2463,6 +2700,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ NOT a drop, and that is the point of routing it rather than counting it. The suite is tooling (its header: "a LOG-FIDELITY gate, not a correctness gate"), but its SUBJECT is a W6.B PORT row — `--nn-log-trajectories` is refused by name at rust/src/bin/evolmoves/commands/mcmc.rs:132 and sized S in the W6.B register (plan:972, :1114), and under D-C there are no capability losses, so the sink gets ported. A ported sink with no fidelity gate is a regression hole. Home = a cargo round-trip test beside the Rust sink (new; the natural neighbour is rust/src/engine/readouts.rs, where the other per-move readouts live): write rows, read them back, re-derive `selectionLogQ` from the logged logits and require exact equality with the direct call, plus chosenIdx-in-range, logits-aligned, every log q ≤ 0, and the row-version / feature-schema pins. ★ Downgrade the driver: the Rust test needs `run_mcmc_native` plus the sink, not a 120-iteration chain with a 60 s jest timeout (the timeout exists only because of full-suite parallel load).',
     size: 'S',
     blockers: 'W6.B `--nn-log-trajectories` port',
+    ported: 'no',
   },
   {
     suite: 'no-conflict-markers.test.ts',
@@ -2473,6 +2711,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'RE-HOME, do not drop — the W10-1b shape ("the SUBJECT survives Phase 4, so deleting the suite would un-enforce the guard") applies exactly. ✔ MEASURED: .github/workflows/ci.yml has NO conflict-marker check (grep for `conflict` / `<<<<<<<` in it is empty; its four jobs are rust / rebaseline-guard / native-cli / backstop), so deleting this suite removes the guard ENTIRELY and re-opens the regression it was written for — a marker committed into README.md, which the hand grep covering ts/ + doc/ + CLAUDE.md had not reached. Concrete home: a cargo test in a NEW rust/tests/repo_hygiene.rs walking the repo root as `CARGO_MANIFEST_DIR/..` and shelling `git ls-files` (precedent: rust/tests/golden_cli.rs:307 already reaches `../doc/examples/beast`). ⛔ It must NOT live in a `golden_*.rs` file: golden_kernel.rs:883 asserts `Command::new` count == 0 to prove TS-independence, and a `git` spawn there would trip that scanner. The SELF-exclusion needs re-pointing to the new path, and `rust/pkg` can drop out of the SKIP list (it is gitignored, so `git ls-files` never returns it).',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'no-silent-reject-guards.test.ts',
@@ -2483,6 +2722,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT three ways, and ★ this row carries the batch\'s one real finding. (a) The negative-branch-length refusal + the clamp-to-EXACTLY-t=0 pin (TS uses `toBe` on logAlpha/beta/gamma, i.e. bit-equality with the t=0 values) → a `#[cfg(test)]` module in rust/src/kernels/tkf92.rs, beside the existing log_gamma domain-edge tests at :471-740 — ⛔ GATED ON FIRST ADDING THE GUARD: `compute_tkf_indel_logs`:119 takes `t` unscreened and neither `tkf92_joint_log_transition`:265 nor `tkf92_triad_log_transition`:358 tests `t < 0` (a grep for a negative-length guard across rust/src/kernels/ and rust/src/engine/ finds only an unrelated comment at engine/timetree/densities.rs:171). Port the SUBJECT before the assertion. (b) The all-finite-or-minus-infinity triad grid over 6x6 (ellY, ellZ) including zeros → the same module; it is the sibling of `r_zero_is_bare_tkf91_triad`:437. (c) The move-weight describe is DISCHARGED by shipped Rust guards — `rust/src/engine/state.rs:2691` ("engine selectMove: total move weight must be a positive finite number") and the CLI pre-screen at rust/src/bin/evolmoves/commands/mcmc.rs:2325 carrying TS\'s message verbatim (task #188) — so re-express it as one cargo test on the state.rs predicate rather than a third copy; the CLI half is already differentially gated by native-cli-zero-move-weight, which is W3\'s population, not W12\'s.',
     size: 'M',
     blockers: 'The Rust negative-t guard DOES NOT EXIST and must be added before (a)/(b) can be written. It is XS of code but a HOT-PATH edit — compute_tkf_indel_logs runs per branch per iteration — so it needs byte-neutrality MEASURED for t >= 0, not argued.',
+    ported: 'no',
   },
   {
     suite: 'nucleotide.test.ts',
@@ -2493,6 +2733,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW rust/src/models/nucleotide.rs with a `mod tests` — but the HOIST comes first: the Q builder is TRIPLICATED in Rust and split across crates (analysis/model_finder.rs:234 build_nucleotide_rate_matrix, private + DNA_ALPHABET-hardcoded + empirical-pi; bin/evolmoves/model.rs:207 build_nucleotide_q, pub(crate) in the BIN crate so no lib test can reach it + uniform-pi only; model.rs:601 jc69_dna), and is_nucleotide_transition is duplicated too (model_finder.rs:226 vs model.rs\'s `is_ts` closure). Re-expressing the reductions against only one copy would leave the other two unguarded. The 3-test `nucleotideModelPrior — plugin wiring` describe is the suite\'s partial drop: DROPPED-BECAUSE nucleotideModelPrior has ZERO production consumers (grep over ts/, web/src/, scripts/: only its own definition and this test; no factor-registry/plugin-registry descriptor, no CLI flag, no run-analysis registration) — it is dead code, and the Rust side is PeelSpec/SubFactor data, not a closure term',
     size: 'S',
     blockers: '(1) hoist the three Rust copies into one lib module; (2) add the `normalize=false` path — NEITHER Rust copy has one, and the K80 kappa-ratio and JC69 all-off-diagonal-equal tests both pass normalize=false (with unit-rate normalisation the ratio assertion still holds but the JC69 equal-rates one becomes trivially true for a different reason); (3) RNA: model_finder.rs hardcodes DNA_ALPHABET so the C<->U transition case has no Rust surface there, only in model.rs',
+    ported: 'no',
   },
   {
     suite: 'options-infinity-cap.test.ts',
@@ -2503,6 +2744,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'extend the existing `mod tests` in rust/src/cli/options_spec.rs (coerce_option is at :147; `int_infinity_and_normal` at :243 already covers \'Infinity\'->Null and \'5\'->5). ⚠ RE-EXPRESS, do not transcribe: serde_json cannot hold a non-finite Number, so Rust maps BOTH the Infinity sentinel AND an unparseable value to Value::Null — the TS discrimination the suite\'s second test exists to pin (`thinning: null` must stay NaN, NOT become Infinity, because the Infinity fallback is gated on `s.default === \'Infinity\'`) is COLLAPSED at the coerce_option layer and cannot be asserted there. It must be asserted one layer down at rust/src/cli/launch.rs:28 `value_arg`, which is where the Rust representation is turned back into an argv token. Also derive the key list from `s.default == "Infinity"` rather than hardcoding two keys',
     size: 'S',
     blockers: 'nothing to port — but a REAL latent defect must be settled first, which this suite\'s negative control is exactly about. launch.rs:28 `value_arg` maps EVERY Value::Null to the string "Infinity" (comment: "null = the coerced Infinity sentinel"), while coerce_option returns Null for ANY unparseable int/number. Measured: there are SEVEN Infinity-default specs (mcmc slideReach, bandWidth, maxSeqLength, maxBranchLength, forwardMemoryBudget + marginal-likelihood slideReach, bandWidth) and 219 mcmc `number`-kind specs with a NON-Infinity default. A manifest carrying any of those 219 as null replays natively as `--<flag> Infinity`; clap types them f64 so it parses SILENTLY (int-kind flags like --thinning are usize and fail loudly at exit 2 instead). Decide whether value_arg gates on the spec default before freezing the re-expressed assertion',
+    ported: 'no',
   },
   {
     suite: 'options-spec-key-consistency.test.ts',
@@ -2513,6 +2755,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W8-1b, not a W12 row. The TS invariant is about COMMANDER\'s flag->attribute derivation; clap has no such derivation (the field name IS the Rust identifier and the long flag is an explicit #[arg(long="...")] attribute), so a "dead option" in Rust is a different and much narrower failure. The honest Rust successor is the bijection the W8-1b generator must carry: every generated spec `key` <-> exactly one clap long flag, in both directions — which W8-1b has to assert anyway to derive options_spec_data.json from args.rs, and which also discharges W6.A-7 (nothing today guards that clap defaults equal spec defaults; one live divergence, --snapshot-interval 1000 vs 0). The 4-case `derivation self-checks on known shapes` test (incl. --no-gtr-normalize -> gtrNormalize) becomes a negation-flag naming pin on the generator, next to the existing `is_negation_boolean` at options_spec.rs:41',
     size: 'S',
     blockers: 'W8-1b (the clap-derived generator). Until then there is no Rust artifact the invariant can be stated about',
+    ported: 'no',
   },
   {
     suite: 'oracle-constrained-dp-multileaf.test.ts',
@@ -2523,6 +2766,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and the split is the whole value of this row. (a) The `multi-leaf token parser` describe (parseColumnToken over the 7 3-leaf token shapes) and the lumping key (tokensToMultiLeafPartialOrder + multiLeafMatchKey) go to **W5-2** — the plan\'s single highest-leverage W5 item, named in the blockers of 45 of the 114 stat suites, with no Rust peer today (grep multi_leaf_match_key over rust/src/ returns nothing). ★ This suite is the ONLY unit coverage those functions have, so its parser table and bucketing round-trip MUST travel with the W5-2 port or the port lands unguarded. (b) The 5 fixture cases + the `multi-leaf DP at N=2 reduces to the 2-leaf constrainedForward` reduction describe are DROPPED-BECAUSE constrainedForwardMultiLeaf has zero consumers outside these two suites (same measurement as the sibling row) and its subject survives Phase 4 under experiments/',
     size: 'S',
     blockers: 'W5-2 for half (a). Half (b) is unblocked and out of scope',
+    ported: 'no',
   },
   {
     suite: 'oracle-constrained-dp.test.ts',
@@ -2533,6 +2777,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE out of the kernel/plugin population on two measured grounds. (1) The subject is experiments/oracle/boss-dp.ts, which imports ONLY ./boss-eval (zero ts/ kernel imports, verified) and lives at top-level experiments/, NOT under ts/ — and the plan\'s own D1/D2 attic/deletion lists do not name experiments/ (ts/stat-successor-register.ts:896 says so explicitly). So the subject SURVIVES Phase 4 unchanged and keeps running as TS. (2) Measured: `constrainedForward` has NO consumer anywhere outside this suite and its multileaf sibling — every other boss-dp importer (the 3 _stat_/_ultrastat_ suites + 6 ts/experiments scripts) imports only multiLeafMatchKey / tokensToMultiLeafPartialOrder / parseColumnToken / TreeShape, and the stat suites use the FROZEN per_alignment buckets as their oracle, not this DP. The assertion it makes is about the ORACLE, not about EvolMoves: the suite that checks the kernel against boss is _stat_makeTKFLogLikelihood_vs_boss, already routed (W5 register line 919) to a W3 golden `kernel` cell. If a Rust-side oracle ever needs the DP, re-home as rust/tests/oracle_constrained_dp.rs reading the same committed fixtures',
     size: 'M',
     blockers: 'nothing — it is not blocked, it is out of scope. Note the fixtures are already Rust-friendly: log_z_exact comes from the committed experiments/oracle/rust-oracle/ codegen binaries, so a future Rust port needs no TS reference',
+    ported: 'no',
   },
   {
     suite: 'output-renderers.test.ts',
@@ -2543,6 +2788,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/readouts.rs (W12-6 batch). Only ONE of the three renderer shapes exists in Rust, and it is hard-wired to a single plugin: engine_rate4site_report at :82 reimplements the site-quantity accumulator for --rate4site only (its doc at :69-72 says so, naming siteQuantityRenderer). Measured: grep over rust/src/ for OUTPUT_RENDERERS / node_label_render / trajectory_render returns EMPTY, and there is no native site-omega.tsv / raser-persite.tsv / bdmm-prevalence / growth-ne emitter at all. So the port is: generalise the site-quantity fold out of engine_rate4site_report, add the node-label (per-branch mean, branch decoded to parent/child, sorted by (lo,hi), node-id fallback) and trajectory (common-grid resample, mean/lo/hi, multi-series column triples in first-appearance order) renderers, and dispatch by an OutputType TAG with pure fns per the no-closures rule (never a stored renderer closure). The exact TSV pins (\'0\\t2.000000\', \'root\\tx\\t1.000000\', the \'age\\teurope_mean\\t...\' multi-series header) re-express verbatim in a `mod tests` there',
     size: 'M',
     blockers: 'W6.B. The node-label and trajectory renderers have NO native PRODUCER until the plugins that feed them are ported (--sample-site-omega, the --sample-raser-persite shift/switch-count reports, --branch-site-omega, and the BDSIR / PhyDyn / growth-coalescent / BDMM-prevalence trajectories), so the renderer can be ported and unit-tested but cannot be exercised by a real run until then. Port the renderer EARLY anyway — it is the sink every one of those capabilities needs, so it is on W6.B\'s own critical path',
+    ported: 'no',
   },
   {
     suite: 'pair-marginal.test.ts',
@@ -2553,6 +2799,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW `mod tests` in rust/src/engine/submodels/tkfdp.rs — which has ZERO tests today — next to tkfdp_ppmarg (:212, an explicit port of pPmarg) and the p_smarg folds (:385, :534), over kernels/felsenstein_paired.rs:471 pair_column_log_prob. ★ The routing fact that matters: the two kernel-LEVEL analogues ALREADY exist one layer down — felsenstein_paired.rs `factorable_null_reduction` (:655, the DP-0 gate: joint pair log-prob at H==0 equals the sum of the two single-site column log-probs) and `cache_is_a_pure_memo` (:733) — so what is genuinely MISSING is the MIXTURE-MARGINAL level: gate 1 (p_smarg == logSumExp_c [log w_c + p_single(c; Q^(c))] over a BlockyRateMatrix) and gate 2 at the marginal level (the K_c^2 pair sum factorises into two K_c singleton sums at H==0). Those two are the suite\'s real content and have no Rust peer at any layer',
     size: 'S',
     blockers: 'nothing. One re-expression note: the injectable-cache hit/miss COUNT test (misses==4 then hits==4, i.e. K_c^2 fresh pair-Felsensteins) does not port — Rust memoises a DIFFERENT layer (the column-independent PairBranchMatrices in a thread-local LRU inside pair_column_log_prob, felsenstein_paired.rs:188) and it is not injectable. Re-express as the property Rust\'s own doc already claims and `cache_is_a_pure_memo` already pins: a cache HIT is bit-identical to a fresh build',
+    ported: 'no',
   },
   {
     suite: 'pairalign.test.ts',
@@ -2563,6 +2810,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-1 (primitives). Rust has the DATA and the two operations but no TYPE: the canonical (lo,hi) pairwise map is HistoryData.pairwise (engine/history.rs:15-21, whose doc says it stores exactly what TS PairwiseAlignmentMap stores, lo<hi, sorted by loPos), transpose is open-coded at engine/history.rs:355-361 (swap then re-sort by the new x, with a comment citing PairwiseAlignment.transpose() + the constructor\'s sort-by-x), and compose is engine/surgery.rs:154 compose_pairwise (+ transpose_pairs) — surgery.rs has ZERO tests. Home: a `mod tests` in engine/surgery.rs for composition/transpose-involution, plus the orientation invariant next to the History::pairwise accessor. Decide explicitly whether to introduce a Rust PairwiseAlignment newtype or state the invariants on the existing Vec<[usize;2]> — the latter is cheaper and keeps the no-new-abstraction posture',
     size: 'S',
     blockers: 'nothing to port, but TWO assertions have no Rust subject and are this suite\'s partial drop: the `insert` order-and-uniqueness REFUSALS (y-clash, order violation) — Rust never builds a pairwise alignment by incremental insertion, so a validating mutable API would have to be INVENTED to host them, which is new work rather than translation. Also the expected composition comes from the committed fixture ts/__tests__/__data__/pairalign_test_data.json (367 bytes), which must travel into rust/tests/ before W10-2\'s `grep -rn \'__tests__/__data__\'` can come back empty',
+    ported: 'no',
   },
   {
     suite: 'partition-rate.test.ts',
@@ -2573,6 +2821,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'TWO new `mod tests`, NEITHER file has any test today. (a) rust/src/engine/submodels/config.rs next to :1383 parse_partition_spec (its doc says "Port of TS parsePartition + contiguify") — the codon-position and explicit-range label tables, the <3-column drop, the trailing \'rest\' category, and all four malformed-spec refusals (bad spec, hi<lo, empty name, nCols=0). (b) rust/src/engine/submodels/partition.rs next to :19 partition_log_sub_h (both linked and unlinked arms) and :62 partition_log_prior — the three reduction identities. ★ These are the highest-value rows in the batch and exactly what W12-2 is about: K=1 with r=1 and K=3 with all rates 1 are Object.is-BIT-IDENTICAL to base computeLogSub, and the all-categories-share-one-GTR unlinked case equals the shared-GTR score. Both --partition-model values are natively wired (bin/.../commands/mcmc.rs:1155), so nothing is unreachable',
     size: 'M',
     blockers: '⚠ MEASURE before freezing the bound: partition_log_sub_h builds one prefels per distinct category from a branch-length-SCALED History clone, so r_k == 1.0 reproduces the base lengths bit-exactly only if the scale is literally `l * 1.0` (bit-identical in IEEE) — confirm that in the Rust loop before pinning the reduction as `Exact` rather than `Derived`. Separately, the term-WIRING assertions (slot names, operator names, `kind: \'mh\'`, seeded q=p) are closure-term architecture with no Rust analogue; re-express against PartitionResident\'s readable fields and the run_move arm codes (e.g. w_freq/w_exch are zero under linked-rate), not as a schema list',
+    ported: 'no',
   },
   {
     suite: 'peeled-branch-logsub-bit-identical.test.ts',
@@ -2583,6 +2832,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW `mod tests` in rust/src/engine/topology/moves.rs — ZERO tests today — next to :1262 PeeledLogSub / :1295 make_peeled_log_sub (an explicit port of makePeeledLogSub, cited by file:line in its own doc). Direct re-expression: make_peeled_log_sub(h, target_space, u, v, root).evaluate(len) vs a full log_sub_history_space re-score of the same history with branch (u,v) set to `len`, over the same ~15 lengths, PLUS the non-vacuity pin the suite carries (static_sum/dyn_cols must PARTITION the MSA and both must be non-zero — without it the comparison can pass on a history where the peel does nothing)',
     size: 'M',
     blockers: 'TWO, and one shrinks the suite. (1) ⛔ The `block-diagonal +Gamma (block-restricted combine)` test is NOT portable as written: make_peeled_log_sub carries `assert!(mix.is_trivial(), "make_peeled_log_sub is single-class (§X5b v1)")` at moves.rs:1302, so a blocky +Gamma matrix PANICS — 1 of the 3 tests has no Rust surface until §X5b v1 is widened (the dense-DNA and the 61-codon GY94 tests are both single-class and DO port). (2) The fixture: the TS suite SIMULATES its history with SimulateHistory, so the Rust port needs W5-1 (`evolmoves simulate`) or a committed Stockholm fixture with the required static/dynamic column mix',
+    ported: 'no',
   },
   {
     suite: 'pendant-multiplier-proposal.test.ts',
@@ -2593,6 +2843,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT along the plan\'s own W12/W5 routing rule, and the suite\'s header has pre-made the split for us. (a) The three ANALYTIC assertions — the density integrates to 1 over the target length, the inversion symmetry logq(a,b) - logq(b,a) == -log a + log b (i.e. the Hastings ratio IS exactly the multiplier Jacobian, which is why reattach DB holds), and non-positive length is out of support (-inf) — go to a `mod tests` in rust/src/engine/target.rs, which has ZERO tests today, next to :427 log_normal_multiplier_sample / :434 log_normal_multiplier_log_density (consumed at topology/moves.rs:291-293; also exposed as the wasm value probe engine_log_normal_multiplier at :444). The inversion-symmetry identity is exact algebra -> an `Exact`-bound test, no chosen tolerance. (b) The 4th test — a 200,000-iteration Metropolis chain recovering a Gamma target\'s mean and variance — is a STATISTICAL/DB assertion that merely happens to live in the fast tier, so it routes to a **W5 batch** as an #[ignore]d heavy cell, not to W12',
     size: 'S',
     blockers: 'nothing. Unusually cheap for a statistical cell: mersenneTwisterRNG already has a byte-compatible Rust twin (numerics/rng.rs, to_bits()-identical f64 stream), so even half (b) ports without porting a reference. ⚠ Do not also port the INTEGRATION claim — the header states it is deliberately covered elsewhere (the exact \'inherited\' reduction, Gate 1 of _stat_db_reattach_mtm, plus the flux gate), so this suite is the proposal-MATH half only',
+    ported: 'no',
   },
   {
     suite: 'pga-fast-logsub-parity.test.ts',
@@ -2603,6 +2854,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a cargo test module beside the existing sibling pin `midpoint_edge_peel_matches_root_pswm_under_mixture` (rust/src/engine/tests.rs:1031); subject is rust/src/engine/topology/regraft.rs:580 (the `scorer` arm of log_lh_prime) + :378 `use_edge_peel`. W12-4. KERNEL because the header\'s own argument is the W12 thesis verbatim: "A cross-tier…',
     size: 'M',
     blockers: 'nothing — both Rust fast-path gates exist (`score_external_hprime`, `use_edge_peel`) and a mixture edge-peel pin is already in engine/tests.rs; the work is the…',
+    ported: 'no',
   },
   {
     suite: 'pga-forward-marginal-equivalence.test.ts',
@@ -2613,6 +2865,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED. Eventual home: a cargo test module in rust/src/engine/topology/regraft.rs (W12-4). ⛔ The field does not exist in Rust: `PgaBreakdown` (regraft.rs:91-110) has no `log_align_marginal_fwd` and `split_and_align` (engine/align/triad.rs:471) does not return a pendant marginal. The `other` assertion kind is a NEGATIVE pin — it asserts…',
     size: 'S',
     blockers: 'two, in order: (1) surface the pendant AlignNodes Forward marginal on `PgaBreakdown`; (2) port the BMTR deferred-pendant Rao-Blackwellised path — rust/src/engi…',
+    ported: 'no',
   },
   {
     suite: 'phydyn.test.ts',
@@ -2623,6 +2876,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'split by half, both cargo: the density half (A0 independent RK4, A1 route-A-accumulator == route-B Simpson, R1 frozen-S → exponential-growth coalescent with the Ne0-anchoring landmine, R2 R0=1 → constant-Ne SERIAL coalescent, C RK4 convergence + the I≥k / origin≤rootAge / invalid-param guards) → rust/src/engine/timetree/densities.rs:1281…',
     size: 'M',
     blockers: 'nothing — the full term semantics (sampled AND fixed variants, incl. the N>#leaves guard and the valid-origin bump loop) are already in Rust. ⚠ Two TS cases ha…',
+    ported: 'no',
   },
   {
     suite: 'pinned-realign-move.test.ts',
@@ -2633,6 +2887,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED. Eventual home: a TKF-DP pinned-realign arm\'s tests in rust/src/engine/align/moves.rs + the new tkfdp_pinned_realign module (W12-5). ⛔ Absent on two counts, not one: (a) the pinned-realign kernel itself (as the sibling row); (b) Rust has NO `proposeRealignAnchors` SEAM at all — the engine\'s reconcile hooks are bespoke per-owner…',
     size: 'L',
     blockers: 'port the pinned-pair realign MOVE into the engine\'s align dispatch (not just the span selector) AND relax the OWNER_CAPS TKF-DP align refusal for exactly that…',
+    ported: 'no',
   },
   {
     suite: 'pinned-realign.test.ts',
@@ -2643,6 +2898,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED. Eventual home: a new rust/src/engine/submodels/tkfdp_pinned_realign.rs beside submodels/tkfdp.rs, with the span enumerator as a pure fn over (msa, partition, branch-node-set) + a `#[cfg(test)]` module (W12-5). ⛔ Not ported: engine/move_classes.rs:706 and :733 declare the pinned-pair realign "a distinct kernel (not ported)" and t…',
     size: 'S',
     blockers: 'port the span selector. Under D-C (no capability losses) `--tkfdp-realign` must be ported, but ⚠ NO W6.B row names it — the only place it appears is as a nativ…',
+    ported: 'no',
   },
   {
     suite: 'pluggable-target.test.ts',
@@ -2653,6 +2909,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (a) PORT the load-bearing half to cargo tests in rust/src/engine/target.rs: the two-independent-halves additivity (`engine_likelihood = SubFactor::log_sub + IndelFactor::log_indel + trait`, target.rs:61 / :244) re-expressed with `IndelFactor::ConstantZero` as the genuine constant indel override and a `final_target_sub` dense swap…',
     size: 'M',
     blockers: 'nothing for (a). ⚠ For a FULL port of the seam: rust/src/engine/run.rs:277 `final_target_sub: Option<(Vec<f64>, Vec<f64>)>` is substitution-ONLY, so #157\'s in…',
+    ported: 'no',
   },
   {
     suite: 'plugin-descriptors-dump-parity.test.ts',
@@ -2663,6 +2920,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the plan already names this exact assertion for deletion: W8-7 step (3) flips `plugin_descriptors.json`\'s authorship and states "Each step deletes exactly one TS-as-oracle assertion", and W8-2 replaces the symmetric parity test with a REGENERATE-AND-DIFF check. Its successor is that check, not a cargo unit test. Classifi…',
     size: 'XS',
     blockers: 'W8-1 (the Rust dump surface) then W8-7\'s both-directions commit must land BEFORE this is deleted. ⛔ Deleting it earlier leaves the embedded JSON unguarded in…',
+    ported: 'no',
   },
   {
     suite: 'plugin-registry.test.ts',
@@ -2673,6 +2931,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND the existing test module in rust/src/cli/validate_composition.rs:137 (today 6 tests: `substitution_owners_match_plugin_registry`, `the_mcmc_census_pushes_substitution_owners_in_registry_order`, `two_sub_owners_rejected`, `two_tree_priors_rejected`, `conflicts_with_gamma`, `valid_single_owner_ok`) with the three uncovered halves: a…',
     size: 'M',
     blockers: '⛔ A MEASURED TIER DIVERGENCE must be resolved first, or porting the list assertion as written turns Rust red: TS declares `summedOutMsa` an INDEL owner (the te…',
+    ported: 'no',
   },
   {
     suite: 'posterior-stepping-stone.test.ts',
@@ -2683,6 +2942,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, both already have a Rust subject. (a) the pure estimator → EXTEND rust/src/analysis/stepping_stone.rs\'s test module (today 3: ladder_endpoints_exact, estimator_two_rung_known, recover_beta0_uses_untempered) with the EXACT analytical case (constant logL across rungs ⇒ log p(D) = c, and each increment = (β_{k+1}−β_k)·c — an `Exact`…',
     size: 'M',
     blockers: 'nothing. ⚠ One TS case has NO Rust counterpart BY DESIGN and must not be ported blind: the `betaPower × non-trivial params.temperature` rejection — commands/mc…',
+    ported: 'no',
   },
   {
     suite: 'postproc-mcc.test.ts',
@@ -2693,6 +2953,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'cargo tests in rust/src/analysis/consensus.rs beside :226 `max_clade_credibility` (+ `render_tree_annotator_nexus`, whose :214 already emits `[&prob={},length_mean={}]`). W12-6. ★ KERNEL, not tooling, and the evidence is in the definitive spec: main.tex:4545 (\\seclabel{posterior-summary}) DEFINES the reported tree as "the maximum-clade-…',
     size: 'S',
     blockers: 'nothing — the algorithm and the annotation renderer both exist. ⚠ The Rust renderer emits `[&prob=…,length_mean=…]` (a superset of TS\'s `[&prob=…]`), so the r…',
+    ported: 'no',
   },
   {
     suite: 'postproc-posterior-predictive.test.ts',
@@ -2703,6 +2964,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT three ways. (a) the structural invariants (every p-value in [0,1]; CI95 lo ≤ median ≤ hi) → cargo tests in rust/src/engine/postproc.rs beside :108 `pp_summary_stats` (a `[f64;7]` mirroring DEFAULT_SUMMARIES exactly, per its own doc comment) and :247 `pp_quantile`. (b) the two RENDERER shape tests (TSV one row per summary; HTML `<!D…',
     size: 'M',
     blockers: 'nothing for (a) and (b). ⚠ `args.summaries ?? DEFAULT_SUMMARIES` is a pluggable closure map that Rust fixes to the 7 `PP_STAT_NAMES`; the pluggability is corre…',
+    ported: 'no',
   },
   {
     suite: 'potts-model.test.ts',
@@ -2713,6 +2975,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'cargo tests in rust/src/engine/submodels/tkfdp.rs beside :306 `POTTS_KC8_H` and :332 `potts_to_slot` (W12-5). ★ The decisive assertion — the alphabetical→PAML remap of LG π reproducing EvolMoves\' canonical π — ports STRONGER in Rust: the anchor becomes the live production constant rust/src/models/protein_matrices.rs:177 `LG_PI` (identic…',
     size: 'S',
     blockers: 'nothing for the H-matrix half. ⛔ But a real gap this census surfaces: `POTTS_KC8_H` is a HAND "byte-copied" duplicate (its own doc comment at :302 says so) wit…',
+    ported: 'no',
   },
   {
     suite: 'prefels-cache-consistency.test.ts',
@@ -2723,6 +2986,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'TWO cargo homes. (1) `rust/src/numerics/matexp.rs` `mod tests` (next to `reversible_exp_cached`, matexp.rs:329): the END-TO-END purity invariant — evaluate a SEQUENCE of same-tree/different-object histories through one thread-local cache and require each value equal the cold-cache value. The existing tests pin `f64_bits_eq` key losslessness but NOTHING asserts the end-to-end purity the TS suite encodes. (2) `rust/src/engine/tests.rs::align_branch_runs_natively` (tests.rs:380) — it already runs w_align_branch=1 for 150 iters and asserts only `log_hr.is_finite()`; ADD `log_hr.abs() < 1e-9` so the Gibbs identity (the thing a corrupted target ratio breaks) is actually asserted',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'priors-extra-state.test.ts',
@@ -2733,6 +2997,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W3.A-9 (the plan\'s funded cargo resume-CONTINUITY gate, §3 row W3.A-9: `straight-N == N/2 + resume-N/2` byte-for-byte over the 11 shipped families, zero-hop). The transferable assertion is ONLY the round-trip half — require at least one family in that gate to carry a SAMPLED latent (`--sample-indel` / `--sample-gtr`) so the gate covers \'latent state survives the boundary\', not just the structural state. The toy-counter mechanism and the `snap.extra === undefined` legacy-shape back-compat are TS-format-specific and have no Rust subject (Rust\'s `Snapshot` is its own versioned format, already gated by `rust/src/bin/evolmoves/snapshot.rs::version_tests`)',
     size: 'S',
     blockers: 'nothing — W3.A-9 is already scheduled; this row only pins which families it must include',
+    ported: 'no',
   },
   {
     suite: 'priors-onHistoryProposed-wire.test.ts',
@@ -2743,6 +3008,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/align/moves.rs` `mod tests` — re-expressed over a LIVE consumer instead of a toy term, because Rust has no generic seam (the §A2 consumers are BESPOKE arms: `align_branch_move_mixdom`, `cat_realign_fold`, `branch_site_realign_fold`, `ancestral_onhp`; the DRY unification is deferred as #32). Two assertions survive: (a) hook-free ⇒ the chain is BIT-identical to the no-owner chain (the `None ⇒ +0.0` byte-neutrality every owner arm claims and that only the differential §A2 gates check today); (b) the additive fold, measured on the simplest live consumer — `ancestral_onhp` fires on reattachMtm at K=1 only, so its contribution is isolatable',
     size: 'S',
     blockers: 'nothing. ⚠ The constant-offset-toy-term half has no Rust subject and should NOT be synthesised; if #32 ever builds the generic seam, re-port that half then',
+    ported: 'no',
   },
   {
     suite: 'priors-sampled-params.test.ts',
@@ -2753,6 +3019,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE homes. (1) `rust/src/kernels/block_gibbs.rs` `mod tests` (next to `build_gtr_q`): the GTR fold\'s arity/validation refusals — exch length must be A(A−1)/2 against the π length, and the unit-rate `normalize` convention is the DEFAULT (TS\'s `gtr.normalize` absent ⇒ normalize). (2) `rust/src/engine/move_classes.rs` (the `OWNER_CAPS` mutual-exclusion census) — the Rust form of \'two terms both claiming one canonical slot throws\'; `owner_caps_match_plugin_registry` / `substitution_owners_match_plugin_registry` already cover the registry half, so the increment is the per-slot conflict case. (3) `rust/src/engine/state.rs` `mod tests`: the live-re-read invariant — an accepted param move must change the generator the NEXT iteration scores with (`recompute_cur_ll` + the resident rebuild), which today is only asserted differentially by the §A0 / native-cli parity gates',
     size: 'M',
     blockers: 'nothing. ⚠ The `indel.multiplier` assertions (half the suite) should be DROPPED, not ported: the slot is declared in `TKF92_SLOT_SPECS` (ts/tkf.ts:173) and read by the fold but NO production term owns it on either tier, and Rust has no multiplier concept at all — grep finds zero `indel_multiplier` under rust/src/',
+    ported: 'no',
   },
   {
     suite: 'priors-term-operators.test.ts',
@@ -2763,6 +3030,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'TWO homes. (1) `rust/src/runner.rs` `mod tests` — extend the existing `builtin_and_termop_split` (runner.rs:113), which already pins the builtin-vs-term-op counter split over op codes, with the per-op breakdown the `--move-stats` writer emits. (2) `rust/src/engine/state.rs` `mod tests` — the weight-proportionality assertion over the REAL term-op pool (`term_axes: Vec<(u8,f64)>`, state.rs:2402): equal weights on one builtin and one term-op code give a ~50/50 proposal split, and the normaliser is `builtins + Σ(term_axes)` as one separate left-fold (state.rs:2383 already calls that association load-bearing but no test reads it)',
     size: 'S',
     blockers: 'nothing. ⚠ The toy-operator REGISTRATION contract cannot be re-expressed: Rust has no `Operator` trait and no registry — the pool is hardcoded `if w > 0.0 { term_axes.push((code, w)) }` arms, and the TERM_OPS descriptor table was measured and DECLINED (gate-blindness audit (d)). Port the SEMANTICS over the real op codes, not the interface',
+    ported: 'no',
   },
   {
     suite: 'priors_history_hooks.test.ts',
@@ -2773,6 +3041,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE its subject is a term-registry WALKER, not kernel maths, and Rust has no term registry to walk (the §A2 consumers are bespoke `match` arms, so the hook ORDER is the enum arm order — structural, not data). ⚠ One assertion is worth carrying forward IF #32 ever builds the generic seam: the registration-order rng determinism, which is the [[canonical-enumeration-ledger-reproducibility]] class (a non-canonical walk order feeding rng is a ledger-reproducibility bug, and this repo has shipped two instances). Record it in the #32 row rather than re-homing an empty test',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'probe-batch-capacity.test.ts',
@@ -2783,6 +3052,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE it is GPU device-limit sizing arithmetic with no Rust subject and, after the attic, no CONSUMER either. ✔ Measured: the module itself survives (it imports only `./host`, bucket (c) \'app-layer TS that stays\'), but BOTH consumers — `ts/webgpu/dispatchers/batched-deferred-forward.ts` (imports `../../tkf`, `../../smide`, `../../felsenstein`, `../../envelope`) and the path that reaches it, `ts/moves/core-moves.ts:25` (a D1 DELETE GLOB) — go to the attic, so the suite would stay GREEN while guarding dead code. The native wgpu lane has no batched dispatch to size (`rust/src/wgpu/` = dynfield, felsenstein, mixdom, smide, triad_prefix_scan; `wgpu/felsenstein.rs:162` carries its own inline `max_buffer_size.min(max_storage_buffer_binding_size)`). If the BMTR batched-GPU Forward is ever re-homed natively, the sizing + this suite move to `rust/src/wgpu/` beside that math',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'proposal-models.test.ts',
@@ -2793,6 +3063,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A NEW LIB module `rust/src/models/proposal.rs` with its own `mod tests`, created by HOISTING the existing port out of the `[[bin]]` crate — this is W9\'s named residue, not a greenfield port. ⚠ THREE measured problems the hoist must fix: (a) `alphabet_kind` / `resolve_alphabet` / `build_nucleotide_q` / `build_modelless_params` live in `rust/src/bin/evolmoves/model.rs:132-270`, i.e. the BINARY crate, so they are NOT wasm-reachable — and the plan puts `proposal-models` in bucket (a) \'must come from wasm\' (§ three-bucket split), so the web cannot consume them as they stand; (b) the HKY85 builder is DUPLICATED in Rust — `bin/evolmoves/model.rs::build_nucleotide_q` (uniform π) and `rust/src/analysis/model_finder.rs:234::build_nucleotide_rate_matrix` (general π) are two independent ports of the same TS `buildNucleotideRateMatrix`; (c) `parse_alphabet` is duplicated too (`rust/src/sequence.rs:140` AND `bin/evolmoves/model.rs:154`). The registry METADATA (kinds / autoPick / promote / noParamsNote) becomes W8-generated descriptor data with a cargo drift guard, mirroring `plugin_descriptors.json`',
     size: 'L',
     blockers: 'mtREV + HIVb are UNPORTED — `rust/src/models/protein_matrices.rs:144` returns an error naming them (N8b). The suite\'s `test.each([\'wag\',\'jtt\',\'dayhoff\',\'mtrev\',\'hivb\'])` reversibility row cannot be ported until those two PAML strings land. The jc69 / f81 / gtr registry ENTRIES also have no Rust carrier (only their maths does, via `build_gtr_q(ones, π)`)',
+    ported: 'no',
   },
   {
     suite: 'raser-persite.test.ts',
@@ -2803,6 +3074,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT IN TWO, because the two halves are in different states. (1) The MIXTURE half → `rust/src/engine/submodels/site_classes.rs` `mod tests` (beside `site_nu_logsub_from_data`:521 and `nu_block_sizes`:532): the G=1 ≡ global-ν anchor, the all-pinned ≡ single-generator identity, full-length-G block sizes, and the `defaultNuGrid` geometric shape — ⚠ the grid builder is currently INLINE in `bin/evolmoves/commands/mcmc.rs:976-993` (with a good repeated-doubling comment) and should be hoisted to the lib so it is testable and wasm-reachable. (2) The READOUT half → a NEW `rust/src/numerics/` or `engine/readouts.rs` home for `class_switch_register` + a Van Loan block-exponential integral (grep finds ZERO `van_loan` / `transition_integral` / `robust_count` under rust/src/), with the INDEPENDENT 2-state-telegraph closed form `λ·tanh λ` / `λ·coth λ` as its pin — that closed form is the suite\'s strongest assertion and is oracle-grade, so it must survive',
     size: 'L',
     blockers: '⛔ The readout SUBJECT is unported and is a CAPABILITY GAP, not just a test gap: TS\'s `--sample-raser-persite` writes `<out>.raser-persite.tsv` + the node-label shift / switch-count reports via ts/plugin-reports.ts, and the native `commands/mcmc.rs` writes only the rate4site TSVs (CLAUDE.md records the site-nu readouts as \'deferred-by-name\'). Under the no-capability-losses directive this needs a W6-shaped PORT row FIRST — including the 2n×2n block exponential (`rust/src/numerics/matexp_pade.rs::expm_pade13` is the available carrier)',
+    ported: 'no',
   },
   {
     suite: 'raser.test.ts',
@@ -2813,6 +3085,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/models/raser.rs` `mod raser_tests` (3 tests today) + `rust/src/engine/submodels/config.rs` (for `raser_scalar_prior`:498 and the ν/α slide arms at state.rs:3172/3202). ✔ THREE of the suite\'s assertions are ALREADY there and one is STRONGER than TS: `m1_reproduces_base_byte_for_byte` (byte-identical vs TS\'s 9 dp), `compound_is_reversible` (+ rows-sum-zero), `obs_csr_is_leaf_broadcast`. FOUR are MISSING and are the actual port: (a) the ν=0 ⇒ block-diagonal ⇒ +Γ across-site mixture reduction (per-column logSumExp over rate classes) — the suite\'s load-bearing reduction, absent in Rust; (b) the ν>0 ≠ ν=0 contrast that keeps (a) non-vacuous; (c) `raser_scalar_prior` == log Gamma(ν; shape, rate) at a pinned value; (d) the nuSlide multiplicative Hastings `logHR == log(ν\'/ν)`',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'rate4site.test.ts',
@@ -2823,6 +3096,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/readouts.rs` `mod tests` — the module already carries `engine_rate4site` (:19), `rate4site_band` (:432) and the trace-averaged `engine_rate4site_report` (:82), and the native CLI writes all three TSVs (commands/mcmc.rs:2913), but ✔ MEASURED: `grep \'#\\[test\\]\' rust/src/engine/readouts.rs` returns NOTHING — the whole readout is gated only by differential native-vs-TS runs. All five assertions port directly: the K=1 EXACT anchor (`== 1.0`, not a tolerance), the uniform-data flatness, the conserved-<-variable ordering, lo ≤ mean ≤ hi, and the per-sample-α override (`engine_rate4site_report`\'s `Some(&alphas)` branch vs the fixed grid). The end-to-end TSV goes to the `rate4site` W3 cell that `rust/tests/golden_cli.rs:373` already names as planned (⚠ it is NOT in `rust/tests/golden/INDEX.json` yet)',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'realign-only-when-necessary.test.ts',
@@ -2833,6 +3107,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/topology/moves.rs` `mod tests` (beside `all_matches_persistent`:983) — ⛔ ✔ MEASURED: that function has ZERO cargo tests; its only validation is differential (the NNIA/§29 parity gates + native-cli). All six cases port onto `HistoryData` fixtures: gapless ⇒ all-persistent; an x-insertion relative to j is not a pendant match; a j↔x match whose column is GAPPED at the near endpoint ⇒ NON-persistent (the CONSERVATIVENESS case, which is the whole DB-safety argument in the function\'s own doc comment); empty pendant ⇒ vacuously true; the `near_far_endpoints` (carried_clv.rs:178) orientation invariant; and the downgraded-forward homology identity via `prune_graft_forward`. ⚠ The LIST-returning variant has a different Rust name and shape — `cross_topology_persistent_pin_columns` (topology/regraft.rs:48), the §X2 minimal-envelope pin — so the suite\'s `persistentXPos === [0,2]` assertion must be re-expressed against that function, not against the boolean',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'reassign-nary.test.ts',
@@ -2843,6 +3118,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and only the dynfield half drops. (a) The LF-5a EXACT-CONDITIONAL half re-expressed at cap-2 against rust/src/engine/submodels/tkfdp.rs:512 tkfdp_reassign_sweep — a new #[cfg(test)] mod in that file. This is a REAL hole: Rust ports the free+weigh+seat logic inline (:552-595) and crp_log_density (submodels/cat.rs:39) and tkfdp_block_cluster_id (:498) all exist, but NOTHING in cargo compares the sweep\'s conditional to an enumerated pi-conditional — the only cap-2 coverage is the §A1 value gate on tkfdp_sub_logl/tkfdp_log_prior, which never exercises the SWEEP. (b) The cap=3 latent-field configs and the whole LF-5b apexCredDraw describe: DROPPED-BECAUSE cap>2 dynfield is OMITTED FROM THE PORT BY PRE-EXISTING OWNER DIRECTIVE (rust-endgame.md §0 "Stays" line 104; reaffirmed as the ONE standing exception to D-C at line 42 and to W5-5\'s no-write-off rule at line 780; W12-5 makes it the DEFAULT for this population). apexCredDraw/reduceToCred additionally belong to the --tkfdp-realign pinned-pair realign kernel, itself a separate by-name native refusal.',
     size: 'M',
     blockers: 'nothing for the cap-2 half (every ingredient is already in tkfdp.rs; the work is the exact partition enumerator on the Rust side). The dynfield half needs nothing — it is a drop.',
+    ported: 'no',
   },
   {
     suite: 'reattach-marginal-coords.test.ts',
@@ -2853,6 +3129,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. Test 1 (\'peel-reuse changes nothing but cost\') → a cargo test beside rust/src/engine/tests.rs:1030 midpoint_edge_peel_matches_root_pswm_under_mixture, driving midpoint_seqm_edge_peel (engine/align/kernels.rs:209) with a POPULATED peel_cache vs `&mut None` across several u and asserting to_bits() equality. ★ This is an UNGATED Rust property today: grep for `peel_cache` over rust/src/engine/tests.rs and rust/tests/ returns NOTHING — the only bit-neutrality test on this kernel is engine/tests.rs:11 edge_peel_parallel_bit_identical_to_sequential, which gates the rayon par/seq axis, a DIFFERENT axis from cache/no-cache (INC-O2d\'s byte-neutrality was measured, never pinned). Test 2 → BLOCKED behind the W6.B deferred-pendant PORT row; its home is wherever the ported deferred weight lands.',
     size: 'S',
     blockers: 'test 1: nothing. test 2: the deferred-pendant BMTR port — refused by name at rust/src/bin/evolmoves/commands/mcmc.rs:913-914, pointer doc/plans/rust-port-bmtr-port-spec.md Part 4.',
+    ported: 'no',
   },
   {
     suite: 'reattach-marginal-gapped.test.ts',
@@ -2863,6 +3140,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND rust/src/engine/tests.rs:1030 midpoint_edge_peel_matches_root_pswm_under_mixture into a GAPPED variant (same file, no new module). The subject is fully ported — midpoint_seqm_edge_peel, log_history_root_pswm, sample_midpoint_core, split_branch all exist — but the existing probe\'s fixture is deliberately minimal and its own doc says so: ONE gapless edge, both nodes observed, identity pairwise, m all-match. So the P3 question this suite exists for — m occupying [lm-] / [-mn] / pure-m columns — is NOT reached in Rust at all. Port the 4-leaf gapped DNA + 20-state gapped protein fixtures as HistoryData, draw midpoints with sample_midpoint_core, and carry over the two non-vacuity gates (the column-type census must see >0 gapped midpoints; fresh-peel vs reused-peel must agree EXACTLY, not within 1e-9).',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'reattach-marginal-weight.test.ts',
@@ -2873,6 +3151,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED behind the W6.B deferred-pendant PORT row; destined for a cargo test beside the ported weight (expected home rust/src/engine/topology/regraft.rs, or a new engine/topology/deferred.rs). ⛔ NOT a drop: under D-C this is a capability the native lacks, and this suite is the EXACT-ENUMERATION oracle for it — strictly stronger than the flux gate _stat_db_deferred_reattach already carries in the W5-6 register, because it pins the weight\'s VALUE rather than the chain\'s reversibility. The Rust test must also port the distinct-alignment enumerator (dedup by match-SET, never by state path — the header records that summing per-path double-counts what the 2F1 gap sum already integrates, and that this was a real bug in an earlier version of this very enumeration); add_branch and engine_likelihood already exist.',
     size: 'L',
     blockers: 'the deferred-pendant BMTR port — refused by name at rust/src/bin/evolmoves/commands/mcmc.rs:913-914 (doc/plans/rust-port-bmtr-port-spec.md Part 4). Same single blocker as reattach-marginal-coords test 2 and the registered _stat_db_deferred_reattach.',
+    ported: 'no',
   },
   {
     suite: 'reattach-marginal.test.ts',
@@ -2883,6 +3162,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DISCHARGED BY EXTENSION into rust/src/engine/tests.rs:1030 midpoint_edge_peel_matches_root_pswm_under_mixture — the ONE suite in this batch that already has a live Rust peer. The peer is STRONGER on the axis this suite does not test (it runs MixtureCfg::trivial / +Γ / +I+Γ, with the invariant-class canary) and WEAKER on fixture breadth (1 edge × 1 u on a 2-node tree, vs 4 edges × 4 u with both internal and leaf endpoints on a 4-leaf tree). Widen the peer\'s fixture to the 4-leaf ungapped tree and loop the edges/u; do NOT add a second test.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'reattach-wholetree-peel.test.ts',
@@ -2893,6 +3173,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '★ THE HIGHEST-VALUE ROW IN THIS BATCH. A new #[cfg(test)] mod in rust/src/engine/align/kernels.rs, next to whole_tree_peel_root (:139) and the WHOLE_TREE_PEEL branch of midpoint_seqm_edge_peel (:250-275). The #115 fix is PRESENT in Rust, verbatim down to the reasoning — root the outside sweep at the MAX-id DEGREE>=2 node, because the max-id node can be an observed leaf whose all-ones aOut seed drops its emission — and it is guarded by NOTHING: grep over rust/src and rust/tests for `whole_tree_peel_root` returns only its definition, and for `WHOLE_TREE_PEEL` only the thread-local plus the RAII WholeTreePeelGuard (engine/align/moves.rs:96-102). Pre-fix this suite failed at worst ~1.5e+0, i.e. 1.5 NATS, so the unguarded surface is a nat-scale wrong answer, not a ULP. The Rust test needs a contracted tree whose max-id surviving node IS an observed leaf (the bug geometry) and a WholeTreePeelGuard around the call; the TS suite reaches that geometry only via a live chain, but Rust can construct it directly, which is strictly better than a 200-iteration chain plus a debug hook.',
     size: 'M',
     blockers: 'nothing. ⚠ but SCOPE the drop-in half rather than porting it at face value — see notes: Rust\'s own comment at engine/align/kernels.rs:250-256 records a MEASURED ~5.8e-4 divergence between the two rootings, so the TS suite\'s unconditional \'<1e-9 for every edge\' is fixture-limited.',
+    ported: 'no',
   },
   {
     suite: 'refusal-register.test.ts',
@@ -2903,6 +3184,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST (tier-1) until W6.B completes, then DROPPED-BECAUSE the population it guards no longer narrows anything. ⛔ Must NOT travel to the attic with the kernel: it is the artifact **D11** is CHECKED AGAINST, and it reads the RUST source rather than the TypeScript — so it is one of the few jest suites that gets MORE useful as the port lands, not less. ★ THIRD instance of the register-guard pattern (with `stat-successor-register.test.ts` for D12 and `unit-census.test.ts` for D13): each is in-population as `tooling-or-io`, each stays in jest, and each declares its own retirement condition. ⚠ It is also the one that could plausibly MOVE to Rust rather than retire — a cargo test could scan `commands/*.rs` and compare against a Rust-side register — which is worth deciding deliberately at W6.B rather than letting it die with the tier it happens to live in.',
     size: 'XS',
     blockers: 'Nothing to port — it already reads the Rust source. The open question is its HOME after retirement (jest vs a cargo test), which W6.B should settle.',
+    ported: 'no',
   },
   {
     suite: 'registry.test.ts',
@@ -2913,6 +3195,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, routed via W8-4. (a) The 12 descriptor↔options CROSS-REFERENCE invariants (flagKey/optionKeys/optionMasters/requiredOptionKeys resolve to real mcmc OPTION_SPECS keys; conflictsWith resolves to a real plugin and never to self; requiresGroup names a live exclusive group; proposalMoveKeys are /^weight[A-Z]/ AND ⊆ optionKeys; groupNotes.group is a real category with a non-empty note; exclusiveGroup XOR compositional; operator defaultWeight finite ≥0; parameter semanticType in the closed set) → extend rust/src/cli/plugin_descriptors.rs:118 mod tests, which today asserts only 4 things (42 descriptors, 20 factor plugins, non-empty name/flagKey, one gtr spot-check). ✔ The committed plugin_descriptors.json ALREADY carries every field these need (39 keys incl. operators/parameters/optionMasters/groupNotes/compositional/category/proposalMoveKeys/intrinsicSampling), so no TS re-derivation is required — the port is a serde struct WIDENING (the struct deserializes ~20 of 39 and its own doc says \'serde ignores every other field\'), exactly the shape W8-1 applies to OptionSpec. (b) The jest SNAPSHOT of the registry body → a `cli`-family golden cell on `evolmoves registry --json` (W8-4).',
     size: 'M',
     blockers: 'the 12 cross-checks: nothing but the struct widening — they can land now. The snapshot: W8-4 (`evolmoves registry --json` does not exist; the only options/manifest entries are the hidden __parse-options/__build-manifest harnesses). The two outputTypeTable invariants: OUTPUT_TYPE_TABLE has NO Rust representation at all and is absent from plugin_descriptors.json, yet web/src/registry.ts consumes it behind a schemaVersion gate ⇒ it must be authored somewhere in W8-4 before those two can be re-expressed.',
+    ported: 'no',
   },
   {
     suite: 'replica-mcmc.test.ts',
@@ -2923,6 +3206,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT four ways; a cargo test mod in rust/src/bin/evolmoves/replica.rs (joining the 3 existing [[bin]]-crate tests in commands/mcmc.rs fingerprint_tests). (a) The 1-rung reduction identity (\'a single-temperature replica reproduces the single chain\') is portable TODAY against run_replica_native (replica.rs:40) vs a 1-rung run_mcmc_native, compared by trajectory_fnv1a — and it is the most load-bearing assertion here, because the whole positional-seed scheme (seed + c·1_000_003 + totalIterDone·31) rests on rung 0 block 0 being byte-for-byte the single-chain config. (b) The swap mechanism (K rungs ⇒ K−1 swapStats entries, proposed>0, totalAccepted>0) needs run_replica_native to SURFACE swap stats — it returns only HistoryData. (c) adaptLadder (endpoints pinned, strictly increasing, an interior rung actually moved, off ⇒ unchanged + empty recentSwapRates), the #181 snapshot/resume of per-chain param extras, and the #175 cold-chain ESS auto-stop are each BLOCKED behind their own W6.B PORT row. (d) The refusal cell (adaptMoveWeights × rungConcurrency>1 throws /serial rungs/) maps onto the EXISTING native die() at commands/mcmc.rs:166-167 and is re-expressible now as a native-CLI stderr pin.',
     size: 'L',
     blockers: '(1) run_replica_native\'s RETURN TYPE — HistoryData only, so swapStats / the cold thinned trace / finalTemperatures / finalMoveWeights / coldEssStopped / finalChainExtras have no surface at all; the native CLI\'s own refusal at commands/mcmc.rs:2738-2750 says exactly this. (2) four W6.B PORT rows, each a by-name refusal: --adapt-ladder (mcmc.rs:169), --rung-concurrency>1 (:167), --s-coup/--ladder-coup (:172), --replica × --checkpoint/--resume (:2728) and --replica × --target-ess (:2730).',
+    ported: 'no',
   },
   {
     suite: 'replica-mode2-parallel.test.ts',
@@ -2933,6 +3217,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE its subject is the closure-term marshalling architecture that Rust deliberately does not have — the HARD RULE\'s own case. A TS tree-prior term is a closure over its opts, so it needs a second DATA construction path (buildSpec) plus a drift guard proving the two agree; in Rust a tree prior IS data (TreePriorKind + plain NativeRunConfig fields), there is no second construction path, so \'buildTerm(buildSpec(opts)) == build(opts)\' is not merely unported, it is UNREPRESENTABLE. The parallel rung path it exists for is also a by-name native refusal (--rung-concurrency, commands/mcmc.rs:166-167). This is the population W12-4 predicts (\'the priors.ts suites … expect the highest DROPPED-BECAUSE density here\'). ⛔ ONE assertion must NOT be dropped with it: the CENSUS test at :81-91 (\'every registry tree prior exposes a buildSpec; none left without one\'). Its Rust analogue — every TreePriorKind variant is reachable from a CLI flag and survives the NativeRunConfig round trip — is a live completeness property, and I found no cargo test asserting it. Re-home that one check to the W12-5 timetree batch.',
     size: 'XS',
     blockers: 'nothing (a drop + one re-homed census check). ⚠ the suite\'s HEADER is FALSE — see notes.',
+    ported: 'no',
   },
   {
     suite: 'replica-mode2.test.ts',
@@ -2943,6 +3228,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'BLOCKED behind the W6.B PORT row for Mode-2 replica rungs (--replica × --time-tree), then a cargo test mod in rust/src/bin/evolmoves/replica.rs. ⛔ NOT a drop, and the two invariants survive the architecture change intact: (a) target preservation (1-rung Mode-2 replica cold chain == single-chain, Object.is on every thinned logL) becomes the same trajectory_fnv1a equality as the base case; (b) NO ALIASING — TS gets per-rung independence from deserializeExtra(serializeExtra(E)), Rust would get it from RungCarry being Clone-with-owned-Vecs, so the PROPERTY (\'mutating one rung\'s carried dated state cannot touch another\'s\') is identical even though the mechanism is not. (c) The stale-BL-mirror regression (a Mode-2 rung with realign ON writes a Mode-1 tree.branchLengths mirror that must be STRIPPED on carry, else block re-entry throws a tree-state mode conflict) has no Rust analogue at all — Mode2State and branch_length are not two competing slots in one map — so that cell drops with a written reason while (a) and (b) port.',
     size: 'L',
     blockers: 'the --replica × --time-tree PORT row — refused by name at commands/mcmc.rs:2777-2782 (time_tree is a disjunct of replica_unsupported). Structurally it needs a Mode-2 arm in RungCarry (replica.rs:30 has six fields: indel / sub_mix / gtr / gy94 / raser / mutsel — no dated-state carry), and the refusal\'s own stated reason is that +Γ/+I and Mode-2 DO draw sampleInitial rng and so need the skip-on-resume guard.',
+    ported: 'no',
   },
   {
     suite: 'resume-extra-partial-seeding.test.ts',
@@ -2953,6 +3239,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A #[cfg(test)] test in rust/src/engine/run.rs. The SEMANTIC is already ported per family and Rust says so in its own comment at run.rs:711-713 (\'this matches TS runMCMC, which skips a term\'s sampleInitial when its slot is already present in resumeExtra, so a resume consumes NO rng for it\'), implemented as `if cfg.has_gamma && cfg.resume_sub_mix.is_none()` (:717) / `if cfg.has_invariable && cfg.resume_sub_mix.is_none()` (:721) and siblings. What is MISSING is any test of the matrix. Re-express as: for each resume_* field — absent ⇒ that family IS seeded; present ⇒ the supplied value survives verbatim AND the final RNG hex is unmoved (a STRONGER form of the TS assertion, which only checks value preservation). ★ Enumerate the resume_* field set from the struct rather than hand-listing it, the FINGERPRINT_DENY precedent — a hand list here is the [[hand-maintained-list-drift-class]] applied to a resume interlock.',
     size: 'S',
     blockers: 'nothing. ⚠ the ported test will NAME the one family with no resume_* field: summed_out (run.rs:549-557), where the absence is handled as an assert/refusal rather than a skip — a declared gap, not a defect, but it belongs in the test\'s own message so it cannot be silently \'fixed\' into vacuity.',
+    ported: 'no',
   },
   {
     suite: 'resume-safety-guard.test.ts',
@@ -2963,6 +3250,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A new #[cfg(test)] mod resume_safety_guards, modelled byte-for-byte on the house shape at rust/src/engine/state.rs:5362 mod factor_source_guards (scanner + a marker so it cannot pass vacuously + an ALLOWED allow-list keyed by fn name with a mandatory written reason). The PROPERTY is ported — canonical_root has 98 call sites and rust/src/tree.rs:75 already documents \'a pure function of tree CONTENT (not Set-iteration order)\' — but the GUARD is absent, and the hazard in Rust is STRICTLY WORSE than in TS: tree.rs:12 is `pub type Tree = FxHashSet<BranchKey>`, so iteration order is a hash order, not even a reproducible insertion order, and the TS defence-in-depth (GetTreeNodes returns canonically sorted) has no Rust equivalent. ⛔ Classified kernel-plugin-unit rather than tooling deliberately: the assertion is a ledger-reproducibility property of the sampler and Rust\'s own test estate already carries source-text guards of exactly this kind; the lint is the mechanism, not the subject.',
     size: 'M',
     blockers: 'nothing. ⚠ the Rust needle set must be WIDER than TS\'s three idioms (`.iter().next()` / `.keys().next()` on a Tree or FxHashMap, an indexed pick off a collected Vec, and a float accumulation ordered by `for b in &tree`), so budget for calibrating it against the 98 canonical_root sites rather than transliterating the three TS regexes.',
+    ported: 'no',
   },
   {
     suite: 'rng-checkpoint.test.ts',
@@ -2973,6 +3261,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/numerics/rng.rs — EXTEND the existing `resume_state_roundtrip_continues_identical_stream` (:165-190). 3 of the 4 cells are ALREADY ported there (resume-reproduces-the-stream via both from_state and from_hex, the 8+624*8 hex-length pin, malformed-hex is_err). Two real gaps to add: (a) a snapshot taken at mti == 624 EXACTLY, where…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'rng-fork.test.ts',
@@ -2983,6 +3272,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/numerics/rng.rs — add `MersenneTwister::fork(&mut self) -> MersenneTwister` as the ONE derivation, then route the ~16 inline replicas (`let seed = (rng.random() * 4294967296.0).floor() as u32; MersenneTwister::new(seed)`) in engine/state.rs:2701/2708/2733/2741/2749/2757/2763/2830/2836/2844/2854/2864/2872, engine/target.rs:328, e…',
     size: 'S',
     blockers: 'nothing — the single-sourcing must preserve `(rng.random()*2^32).floor() as u32` bit-for-bit, which is a mechanical move; it is byte-neutral by construction an…',
+    ported: 'no',
   },
   {
     suite: 'root-binary.test.ts',
@@ -2993,6 +3283,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. Layer 2 -> rust/src/engine/timetree/densities.rs, a new `#[cfg(test)] mod` for the structured densities: `masco_log_density` on a degree-3 root must return NEG_INFINITY and not panic. The branch EXISTS (`if kids.len() != 2 { return NEG_INFINITY }` at densities.rs:2183) but has ZERO cargo coverage — grep finds no cargo test touchin…',
     size: 'M',
     blockers: 'Layer 2 is unblocked (XS on its own). Layer 1 is blocked on porting insertBinaryRoot — and that is a LIVE native capability gap, not just a missing test: see n…',
+    ported: 'no',
   },
   {
     suite: 'run-analysis.test.ts',
@@ -3003,6 +3294,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE tooling: the subject is the options->config assembly driver, not an assertion the executable spec carries. Its three cells are each covered or vacuous elsewhere — the determinism cell (same seed twice => identical logLikelihoodThinned) is STRICTLY SUBSUMED by the golden `mcmc/*` cells, which freeze a trajectory-digest for…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'rust-decimal-year-parity.test.ts',
@@ -3013,6 +3305,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/io/decimal_year.rs::tests — fold the suite\'s 28-input table in as a FROZEN expectation table (19 value cases as f64 literals, 9 error cases as the exact message string). The existing two tests (`worked_values_match_the_header`, `errors`, :196-216) cover 6 values and 4 errors by `is_err()` ALONE, so the suite\'s load-bearing hal…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'rust-newick-parity.test.ts',
@@ -3023,6 +3316,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/io/newick.rs::tests — add the 8 fixtures as a frozen table (sorted (lo,hi,len|null) branches + the node-name-by-id array). The WRITE half is the priority: `tree_to_newick` has NO direct cargo test today (its only callers are wasm_api.rs:1929 and engine/history.rs:233), so after retirement its byte format would be pinned only tra…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'rust-stockholm-annotations-parity.test.ts',
@@ -3033,6 +3327,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/io/stockholm_annotations.rs::tests — fold the 8 fixtures in as frozen expectations. The two existing tests (:119-137) cover the four grains, the reserved `#=GF NH` skip and the join-vs-concat repeat rule; they do NOT cover empty text, an NH-only file, malformed/too-few-token lines being IGNORED (the `#=GS onlyone` / `#=GC feat`…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'seir-phydyn.test.ts',
@@ -3043,6 +3338,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/densities.rs — a new `#[cfg(test)] mod seir_tests` alongside `seir_phydyn_log_density` (:2382), `seir_structured_coalescent_log_density` (:2241) and `seir_sir_substeps` (:2227). ALL THREE have ZERO cargo tests today; their only gate is the §29 engine-logsub-parity differential, which dies with TS. Port in priorit…',
     size: 'L',
     blockers: 'nothing — the subject is fully ported; this is pure assertion re-expression. XC can be deferred behind R1/R2 if the increment needs splitting.',
+    ported: 'no',
   },
   {
     suite: 'sequence.test.ts',
@@ -3053,6 +3349,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'MOSTLY ALREADY DONE — SPLIT. (a) indexOfResidue (case-folding both directions + the -1 miss) and parseAlphabet (char-string vs comma-token-list, `\\,` escape, empty reject, non-prefix-code reject, fixed-width codons) and ALPHABET_PRESETS are ALREADY ported, fixture-driven, at rust/src/sequence.rs:317-376 reading rust/src/testdata/i5_sequ…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'simulator-regression.test.ts',
@@ -3063,6 +3360,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/analysis/simulator.rs — a new `#[cfg(test)] mod tests`; the file has ZERO tests today. The (Lx, bl) matrix cell ports almost verbatim and is cheap: `forward_sample_branch` (:111, private, so the test must live in-module) already carries the three asserts this suite exists to trip — logZ-finite (:197), the descendant-length windo…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'slidenode-attachment.test.ts',
@@ -3073,6 +3371,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/topology/attach.rs — a new `#[cfg(test)] mod tests` next to `propose_attachment_point_distance` (:369) and `distance_attach_log_hr` (:409); both have ZERO cargo tests, as does `bfs_node_depths` (timetree/densities.rs:1627) and `slide_node_move` (topology/moves.rs:1189). Highest-value cells first: (1) the uniform-corner RE…',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'smide-local-envelope-parity.test.ts',
@@ -3083,6 +3382,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/envelope.rs::tests — port the CONSEQUENCE, not the coercion: `make_alignment_banded_envelope` (:167) with `bandwidth = 0` on an m != x guide (the suite\'s Lm=4/Lx=6 pinned box, where two in-box inserts are REQUIRED) must admit only the guide diagonal, so no path exists; at `bandwidth = dx + dy` the indel path must be adm…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'smide-probspace-enveloped.test.ts',
@@ -3093,6 +3393,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and the plan\'s routing covers only half. Describe 2 (makeSmideForward BANDED production path, 2 blocks) is genuinely TS-library-vs-WASM => W2-3, which is why the plan\'s §1.2 census counts this suite in the 14 and §4.2:466 pairs it with smide-local-envelope-parity as \'one probe dimension\'. Describe 1 (checkEnvParity, BANDED + LOCAL, 6 of the 10 expects incl. the DB-critical bit-identical-PATH assertion) is TS-probspace vs TS-log-space with NO wasm in it, so W2\'s oracle re-point does NOT discharge it => it additionally needs a cargo test in rust/src/kernels/smide_probspace.rs `mod tests` (5 tests today) over build_probspace_forward_matrix_enveloped (:406) vs SmideForwardMatrix::get_log_f (kernels/smide.rs:246), with CoordEnvelope/AlignmentBandedEnvelope/LocalAlignmentEnvelope (kernels/envelope.rs) supplying the two envelope shapes and ONE shared smide_traceback (engine/align/kernels.rs:478) walking both matrices',
     size: 'M',
     blockers: 'W2-3 for the wasm half; nothing for the cargo half (every Rust peer exists today). Fixture __data__/lg.json must travel (W12 note 3 / §4.4 content-addressing).',
+    ported: 'no',
   },
   {
     suite: 'smide-probspace-matrix-traceback.test.ts',
@@ -3103,6 +3404,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/smide_probspace.rs `mod tests`. ★ But the assertion CHANGES SHAPE and that is the useful part: Rust has no single smideProbspaceForwardMatrixTraceback — wasm_api.rs:245 states that ProbspaceForwardMatrix::get_log_f (smide_probspace.rs:190) is \'also used by the engine\'s smide_traceback probspace walk — ONE source of truth\', so \'same seed => same path\' is near-STRUCTURAL in Rust (one walk, two matrices) rather than a measurement. What survives as a real test is (a) cellwise get_log_f agreement probspace-vs-log over the fixture grid, and (b) the (b)-block density identity logProb == logPathProb(path) − getLogForward, logProb ≤ 0.',
     size: 'S',
     blockers: 'An emission-aware path scorer. MEASURED: Rust has only log_path_trans_prob (engine/align/kernels.rs:703, TRANSITIONS only) — `grep -rn \'fn log_path_prob|fn log_path_emit_prob\' rust/src/` returns NOTHING — so the density identity needs a small trans×profile-emission helper first (shared with smide-probspace-traceback and statistical.test.ts).',
+    ported: 'no',
   },
   {
     suite: 'smide-probspace-traceback.test.ts',
@@ -3113,6 +3415,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/smide_probspace_traceback.rs `mod tests` (3 tests today) — all THREE describes, not two. Peers: smide_probspace_forward_traceback_linear_space (:806) and its log twin smide_forward_traceback_linear_space (kernels/smide.rs:796), both carrying the memory_budget parameter the suite varies (Infinity = whole-rect base case vs 64 = genuine cut recursion). ⚠ Do NOT route describe (b) to W5 just because it is a TV test: its fixture is a 3x3 DNA rectangle whose ENTIRE path support is enumerated in-test and the reference is the exact posterior from the full Forward matrix — that is closed-form arithmetic at N=20000, i.e. a sub-second cargo test, not a statistical lane.',
     size: 'S',
     blockers: 'Same emission-aware path scorer as the sibling suite (for describe (c) and for enumerating the exact posterior in describe (b)). Nothing else.',
+    ported: 'no',
   },
   {
     suite: 'smide-probspace.test.ts',
@@ -3123,6 +3426,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/smide_probspace.rs `mod tests`. 1:1 peers: probspace_log_forward_full (:238), probspace_log_forward_linear (:507), SmideForwardMatrix::get_log_forward (kernels/smide.rs:241), and the odds-convention INTERNAL form via smide_forward_likelihood_linear_space(..., internal = true) (kernels/smide.rs:857, whose doc comment already names it as \'exactly getLogF(Lx,Ly,E)\'). The empty-sequence corners (empty x / empty y / both empty) are the closed-form half and are the cheapest cells in the batch.',
     size: 'S',
     blockers: 'nothing. Fixture __data__/lg.json must travel.',
+    ported: 'no',
   },
   {
     suite: 'smide.test.ts',
@@ -3133,6 +3437,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE homes, because the suite is three populations wearing one filename. (1) The bulk (~30 of 42 blocks: the three ANALYTIC empty-sequence log-Forward formulas, the hand-computed Forward cells, forwardLikelihoodLinearSpace == full matrix, the budget-varying traceback distribution checks) => rust/src/kernels/smide.rs `mod tests` (12 tests today). (2) The path-algebra describes (ComposeSmideStatePaths, MostProbableStatePath, TransposeSmideStatePath) => rust/src/engine/tests.rs, where they are PARTLY DISCHARGED already — most_probable_state_path has 3 cases at :176/:183/:194 and a transpose round-trip at :415; the Rust peers are compose_smide_state_paths (engine/surgery.rs:240) and transpose_smide_state_path (engine/topology/attach.rs:428). (3) ⛔ The entire `linSpaceSampleOrScore — reverse-cut replay density` describe (5 blocks, incl. the two STRONGEST invariants in the suite: score(pi) === the sampler\'s reported logProb to 12 dp, and Sum_pi exp(score(pi)) === 1 over the enumerated support at every budget) has NO RUST SUBJECT AT ALL — `grep -rn \'linear_space_score|sample_or_score\' rust/src/` returns NOTHING. Its only production consumer is ts/webgpu/dispatchers/smide-linspace.ts:236 (the GPU linear-space proposal), so it routes to W2-8, not W12-3, and it needs the SUBJECT ported before the assertion can be re-expressed.',
     size: 'L',
     blockers: 'For 5 of 42 blocks: port linSpaceSampleOrScore (the sample-OR-score pair) + W2-8\'s WebGPU-oracle decision, since its sole consumer is the WGSL linspace dispatcher. For the other ~37: nothing.',
+    ported: 'no',
   },
   {
     suite: 'stat-successor-register.test.ts',
@@ -3143,6 +3448,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST (tier-1) until W5-5 completes, then DROPPED-BECAUSE the population it guards no longer exists on disk. ⛔ It must NOT travel to the attic with the kernel: it is the artifact D12 is CHECKED AGAINST and it names RUST successors, so it has to keep running while the burn-down runs. ★ And its ordering trap is already mitigated by its own design — if the _stat_ suites move to the attic before W5 finishes, readdirSync(__dirname) silently returns [] and every set comparison would pass vacuously; the `expect(disk.length).toBeGreaterThanOrEqual(100)` floor is the only thing that catches that, which makes that line load-bearing rather than decorative. Whoever executes W10-2 should know this guard goes red (correctly) the moment the _stat_ files move.',
     size: 'XS',
     blockers: 'W5-5 completion retires it. W10-2 must not strand it in the attic — it guards the register, not the kernel.',
+    ported: 'no',
   },
   {
     suite: 'statistical.test.ts',
@@ -3153,6 +3459,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — but route block by block, because MOST OF IT IS ALREADY DISCHARGED. The forward/reverse density agreements (logAlignNodesProb recovers AlignNodes to 8 dp; logSplitAndAlignProb recovers SplitAndAlign to 10 dp; logSampledPathsProb == SamplePaths\' logProb) are asserted BIT-EXACTLY (0.00e+0, not 8-10 dp) by the existing engine-logsub-parity families over align_nodes/log_align_nodes_prob (engine/align/kernels.rs:654/:733), split_and_align/log_split_and_align_prob (engine/align/triad.rs:471/:589) and sample_paths/log_sampled_paths_prob (:917/:945) => W3.B / existing cargo, no new test. What is NOT discharged anywhere and is the real deliverable: the two CLOSED-FORM HR pins over engine/basic_moves.rs — tree_scale (:126) must return N_branches * ln(alpha) to 12 dp, and branch_slide (:14) must return EXACTLY 0 with the two affected branch lengths summing to the original exactly — plus the log-alpha-uniform-on-[-A,A] proposal check (mean, variance A^2/3, hard range).',
     size: 'M',
     blockers: 'nothing — every Rust peer exists and is pub(crate), reachable from engine/tests.rs.',
+    ported: 'no',
   },
   {
     suite: 'stockholm-annotations.test.ts',
@@ -3163,6 +3470,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT ON DECODE-vs-ENCODE, and the split is sharp. DECODE (~8 blocks: the per-grain round-trips read right-to-left, the reserved-NH decode exclusion, repeated-key concatenation, parseStockholm ignoring markup) is DISCHARGED — rust/src/io/stockholm_annotations.rs:44 decode_stockholm_annotations exists with 2 tests, has a wasm export (wasm_api.rs:1942), and its differential suite rust-stockholm-annotations-parity is already routed to W2-4\'s in-process golden_io.rs (D-K). ENCODE (~14 blocks: encodeStockholmAnnotationLines + all four refusal families + the historyToStockholm GC/GR width check + the byte-identical-when-omitted pin) has NO RUST SUBJECT: rust/src/engine/history.rs:196-198 says so in its own doc comment — \'the #=GS/#=GC/#=GR annotation markup + multi-char-token (codon) column widths are LATER INCREMENTS\' — and the Rust writer emits only extra_gf lines (:236) with no width validation, no whitespace-token refusal, no reserved-NH refusal. => W12-6, gated on the W6.B decision below.',
     size: 'M',
     blockers: 'A SCOPE DECISION, not code. MEASURED: no production caller passes historyToStockholm\'s `annotations` argument — all 7 call sites (ts/cli/evolmoves.ts:709/746/1510/1827/2124/2664, web/src/useInputSources.ts:130) pass at most the legacy extraGF 5th arg — so the gs/gc/gr ENCODER is library-only, driven by this suite alone, and is NOT a D-C capability loss. BUT --leaf-annotations IS refused natively (rust/src/bin/evolmoves/commands/mcmc.rs:175) and is a W6.B PORT row under D-C, and that port needs the #=GS half. So: port the #=GS encode half with W6.B\'s --leaf-annotations; the #=GC/#=GR half is a candidate DROPPED-BECAUSE (unreached from either tier\'s CLI) and needs an owner call.',
+    ported: 'no',
   },
   {
     suite: 'submat.test.ts',
@@ -3173,6 +3481,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE homes. (1) The Dense half + the two JSON refusals => rust/src/models/submat.rs `mod tests` (2 tests today) — and the Jukes-Cantor closed form is ALREADY DISCHARGED there by jc_exp_at_half_saturation (:118), which pins the same P_ij = (1-e^{-4t/3})/4 identity plus row-sums-to-1; the two refusals are already IMPLEMENTED verbatim in io/mod.rs:596-608 (\'the loader does not assume uniform\' + per-symbol \'rootprob missing/non-numeric for symbol\'), so they only need asserting. (2) The exp(Q.t)-vs-INDEPENDENT-REFERENCE blocks (LG08 eigendecomp vs mathjs expm <= 1e-12; the non-reversible fallback; logExpBlocks == log(max(exp,0)) elementwise) => W12-3\'s own rule applies: an ABSOLUTE probe already exists (W4\'s reversible-expm / reversible-log-expm kernel cells at 60-digit mpmath, strictly stronger than mathjs expm), so these become `invariants` entries on that probe, not a second test. If a standalone Rust reference is wanted, numerics/matexp_pade.rs:170 expm_pade13 is the in-repo expmReference peer that shares no code with the eigensolve. (3) BlockyRateMatrix / getRepresentativeDense / blockyRateMatrixFromJSON => NO RUST SUBJECT (grep finds no BlockyRateMatrix struct and no representative_dense; Rust expresses a mixture as MixtureCfg/PeelSpec/PeelBlock + ProfileMix/class_qs, and the native plain-mixture path uses a PLACEHOLDER zero Q + class-0 pi, rust/src/bin/evolmoves/model.rs:37). => W12-2, blocked below.',
     size: 'L',
     blockers: 'The C-mixture plain-model resident (CLAUDE.md\'s named require_profile_mixture_owner deferral) blocks the getRepresentativeDense + blockyRateMatrixFromJSON blocks — the warm-start mixture-Q source the native tier currently refuses rather than builds. ★ AND A MEASURED TRAP for the rest: the Rust peer of denseRateMatrixFromJSON is io/mod.rs:583 load_model_dense_json, which is the port of TS loadModel, NOT of denseRateMatrixFromJSON — it applies the #163 unit-rate rescale that denseRateMatrixFromJSON does not. lg.json\'s expected rate is 1.0000000000000002 (|rate-1| = 2.2e-16), inside the rescale\'s own 1e-9 guard, so the LG-read assertion would port and pass BY ACCIDENT OF THE FIXTURE; on any non-unit-rate model file the two functions disagree.',
+    ported: 'no',
   },
   {
     suite: 'substitution-swap-target.test.ts',
@@ -3183,6 +3492,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs. The CAPABILITY is ported — NativeRunConfig.final_target_sub (engine/run.rs:277), EngineState.final_target (engine/state.rs:170), and the base-vs-swap proposal split at engine/state.rs:2231 — but the SUBJECT is not: a PluggableFinalTarget is a pair of CLOSURES (substitutionLogL / columnLogProb) that the no-closures HARD RULE forbids, so Rust swaps s.q/s.pi and sets a bool instead. Consequence for the port: assertion 1 (swap substitutionLogL == the full swap-model logSub) and assertion 3 (finalTarget logL == proposal indel + swap substitution — the FACTOR DECOMPOSITION) re-express exactly against engine_likelihood; assertion 2 (Sum_columns columnLogProb == the wholesale substitutionLogL) largely EVAPORATES, because peel_columns_sum IS the per-column sum by construction, so there is no second memo path to disagree. ★ Note the existing coverage and what it misses: the native --final-target <same model> exact-NO-OP gate (the 2026-10-29 owner-composition follow-up) pins the IDENTITY corner; this suite supplies the DIFFERENT-model corner, which nothing asserts today, and its non-vacuity check (|swapSub - propSub| > 1e-6) is what makes that corner non-trivial.',
     size: 'S',
     blockers: 'nothing. The fixture generator SimulateHistory has a Rust peer (rust/src/analysis/simulator.rs).',
+    ported: 'no',
   },
   {
     suite: 'substmodels-block-gibbs-engine.test.ts',
@@ -3193,6 +3503,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/block_gibbs.rs `mod tests` — A NEW MODULE, and this is the cheapest high-value cell in the batch. MEASURED: the peer set is 1:1 and COMPLETE — uniformization_alpha (:191), sub_simplex_block_alpha (:225), gamma_block_log_q (:166), log_gamma_pdf (:112), pick_block (:178), exch_pairs (:139), build_gtr_q (:292), gtr_params_from_rate_matrix (:270) — and `grep -c \'#\\[test\\]\' rust/src/kernels/block_gibbs.rs` is **0**. The whole data-informed block-conditional engine is ported and ENTIRELY UNASSERTED on the Rust side. Port the `direct arithmetic` describe (the hand-derived alpha_x = a_pi + rootOcc_x + N_.x + pi_x(M - G_x) check, gammaBlockLogQ == sum of per-element logGammaPdf, subSimplexBlockAlpha renormalising the block restriction to sum exactly S) verbatim. ⛔ Do NOT re-pin the GOLDEN half: the two frozen seed-7 proposals (logHR to the full f64 via toBe, exact slot arrays via toEqual) are a pin on the TS RNG DRAW ORDER captured from the pre-refactor inline operators; re-freezing those numbers in Rust would freeze the TS stream rather than the mathematics. That half is DISCHARGED by W3\'s mcmc/gtr golden cell + the existing engine-logsub-parity GTR block-Gibbs describes (final exch/freq BIT-IDENTICAL, 0.00e+0).',
     size: 'S',
     blockers: 'nothing.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-cmixture-fold.test.ts',
@@ -3203,6 +3514,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/cmixture.rs `mod tests` (2 tests today) for the MATHS, and a DROPPED-BECAUSE for the slot refusals. The maths is ported: engine::class_weight (:14, the getClassWeight port, already pinned by the 2 existing cargo tests from the 2026-10-30 1-ULP finding), CMixtureResident::class_qs() (engine/submodels/config.rs:1501), build_gtr_q / gtr_params_from_rate_matrix (kernels/block_gibbs.rs:292/:270) => port the unit-expected-rate-per-class invariant, the per-class pi / weight decomposition, and the logSub round-trip (restated as: the loaded model\'s own per-class (Q_c, pi_c, w_c) reproduce cmixture_log_sub_h == the model\'s logSub). ⛔ The FOUR message-pinned refusals (C.k frequency-length mismatch; a mix.* slot without its mates; mix.* x gtr.*; mix.* x rates.*) are DROPPED-BECAUSE the mix.* SLOT MAP DOES NOT EXIST IN RUST — there is no tkf92ParamsFromState and no BlockyRateMatrix to decompose; the engine holds a TYPED CMixtureResident, which cannot be half-constructed (killing the partial-slot refusal) and whose loader load_cmixture_model_file raises its own length error (killing the C.k refusal). The two MUTUAL-EXCLUSION refusals survive in a different form and are already DISCHARGED: mix.* x gtr.* IS --sample-cmixture x --gtr, refused by name via the ActiveComposition census / OWNER_CAPS and gated. This is the W12-4-shaped \'the subject is the closure/slot architecture Rust deliberately does not have\' case arriving inside W12-2 — record the reason per drop, as W12-4 requires.',
     size: 'M',
     blockers: 'The same blocker as submat\'s representative-Q blocks: the plain-model C-mixture resident (the require_profile_mixture_owner deferral) must exist before Rust can score a profile mixture with NO owner installed, which is what the round-trip\'s \'seed faithfulness\' property measures.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-cmixture-ops.test.ts',
@@ -3213,6 +3525,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND the existing `rust/src/engine/submodels/cmixture.rs` `#[cfg(test)] mod class_weight_tests` (:167) — that file already holds `class_weight`:34 and `cmixture_log_prior`:64, and the three arms are mixWeightGibbs(85)/mixProfileGibbs(86)/mixExchGibbs(87) in `engine/state.rs:3836/3867/3909`, with the proposal machinery (`sub_simplex_block_alpha`, `uniformization_alpha`, `pick_block`, `sample_dirichlet`) in `kernels/block_gibbs.rs`. kernel-plugin-unit because every assertion is a plugin-maths/semantics claim Rust must also satisfy: each class block stays a simplex, exchangeabilities stay positive, the proposal ratio is finite, and the two slots the operator does not own are untouched.',
     size: 'M',
     blockers: 'nothing — subject and arms all exist. TWO re-expressions, not ports: (a) the `expect(after.get(\'mix.frequencies\')).toBe(before.get(\'mix.frequencies\'))` slot-OBJECT-identity assertions have no Rust analogue (Rust mutates a `CMixtureResident` in place rather than swapping Map slots) ⇒ assert field equality on the untouched vectors; (b) the suite\'s `mix.weights` seed assertion is only `sum ≈ 1`, which is WEAKER than what Rust already pins — `class_weight_is_mult_first_and_differs_from_the_two_near_misses` fixes the mult-first `Σ_i(w·π_i)` association that the 2026-10-30 1-ULP seed bug turned on. Do not let the port regress to the TS form.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-gamma.test.ts',
@@ -3223,6 +3536,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, three named homes. (1) The special-function + Yang-rate half → EXTEND `rust/src/numerics/gamma.rs`\'s existing `mod tests` (already 3 tests from the #194/#196 γ batch, and it holds `reg_lower_inc_gamma`:39, `inv_reg_lower_inc_gamma`:111, `yang_gamma_rates`:145 — note its 2 existing cases already cover monotonicity and small-α, so the port adds the closed-form pins `P(1,x)=1−e^{−x}` / `P(2,x)=1−(1+x)e^{−x}`, the regime-boundary continuity, the inverse round-trip and the input refusals). (2) The block-count fold (K=4 ⇒ 4 components of size A; paired-slot and non-integer-K refusals) → new `mod tests` in `rust/src/engine/submodels/config.rs` over `MixtureCfg`/`SubModel` + `peel_blocks()`. (3) The alphaSlide log-RW Jacobian `log(α\'/α)` and the Exp/lognormal α-prior closed forms → `rust/src/engine/tests.rs` driving arm 13, next to the existing `log_indel_rates_prior_matches_closed_form`:459.',
     size: 'M',
     blockers: 'nothing. One assertion must be re-expressed rather than transliterated: `K=1 ⇒ tkf92ParamsFromState(...) toBe(params)` is OBJECT IDENTITY, a TS-only notion; Rust\'s equivalent is `MixtureCfg::is_trivial()` routing to the single-class peel, which is already pinned as the `engine_log_sub_invariable(p_inv=0) == engine_log_sub` reduction. The two `runMCMC` end-to-end smokes (term-op proposed > 0, logL finite) are subsumed by the existing `engine_move_chain` cargo cases and the native-cli tier — do not port them a third time.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-gtr.test.ts',
@@ -3233,6 +3547,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/kernels/block_gibbs.rs` — ✔ measured ZERO tests in that file today, and it holds every pure function under test: `sample_dirichlet`:85, `log_dirichlet_density`:93, `gtr_params_from_rate_matrix`:270, `build_gtr_q`:292 (whose `normalize: bool` arg IS the #163 lever). The operator-proposes-valid-state half → `rust/src/engine/tests.rs` driving exchBlockGibbs(14)/freqBlockGibbs(15), which is also where the W5 successors of `_stat_hr_blockgibbs_db` and `_stat_hr_freqblock_db` are headed per `ts/stat-successor-register.ts` — land them together so the fixture is built once.',
     size: 'M',
     blockers: 'nothing. One re-expression: there is no `gtr.normalize` SLOT in Rust (it is `build_gtr_q`\'s boolean argument), so the suite\'s \'absent slot ⇒ normalize, and the default is bit-identical to explicit [1]\' pair becomes `build_gtr_q(..,true)` vs `(..,false)` plus a default-resolution check at the CLI boundary (`--no-gtr-normalize`), not a slot test. Note also that the `sampleDirichlet` large-N empirical-mean case is the one STATISTICAL assertion in this suite (N=2000, |mean − 1/k| < 0.02) — it belongs with the pure-function module, not W5, because its reference is the closed-form Dirichlet mean.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-holmes-rubin-mixture.test.ts',
@@ -3243,6 +3558,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/kernels/holmes_rubin.rs` (✔ ZERO tests there today) for the mixture half — it holds `holmes_rubin_estep`:69 and `holmes_rubin_mixture_estep`:651, which are exactly the two sides of every reduction here. The POOLED half belongs in `rust/src/engine/likelihood.rs`\'s existing `#[cfg(test)]` region, three lines from `engine_holmes_rubin_estep_gtrmix`:1170 which implements `\\eqref{eq:gtrmixpool}`. This is the archetypal third-kind suite: C=1 ⇒ single-class exactly, C identical classes ⇒ per-class = w_c × single (which is what exercises the responsibility weighting γ_c), identical rate-1 classes pool back to single-class, and s_c recovered from the equilibrium-flux ratio with dwell RATE-weighted but counts PLAINLY summed. A freeze cannot replace any of them.',
     size: 'M',
     blockers: 'nothing. ⚠ Classification note: the test \'mixture logL matches the production mixture Felsenstein\' compares two TS implementations (HR peel vs Felsenstein peel), so it is an INTERNAL cross-check, not `differential` — in Rust it is `holmes_rubin_mixture_estep(..).log_l` vs `cmixture_log_sub_h`/`log_sub_history_mix`, both of which exist. The suite already carries its own non-vacuity guard (the rate-weighted dwell must DIFFER from a plain sum); keep it, it is what makes the s_c recovery test non-trivial.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-holmes-rubin.test.ts',
@@ -3253,6 +3569,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the SAME new `mod tests` in `rust/src/kernels/holmes_rubin.rs` as substmodels-holmes-rubin-mixture — the two suites share a subject file, a reversible-DNA-Q helper and a 4-taxon no-gap fixture, so they must be ONE Rust module, not two. Rust side: `holmes_rubin_estep`:69 with the oracle being `engine_log_sub`. The four assertions port verbatim over `HrResult`: logL == the oracle, rootOcc sums to #columns, dwell sums to totalBranchLength × #columns (exact only for the no-gap alignment — keep that fixture precondition), Nij hollow and non-negative.',
     size: 'S',
     blockers: 'nothing to port, but ⛔ THE HEADER\'S COMPANION CLAIM IS A GAP, not false: it says the expected-count/dwell-time FORMULAS \'are validated against Monte Carlo in ts/experiments/diag-hr-{branch,tree}.ts\' and the move \'is detailed-balance-validated in ts/experiments/diag-hr-db.ts\'. ✔ All three files exist — but they are `ts/experiments/*.ts`, NOT `.test.ts`, so NO tier runs them and they are TypeScript the retirement deletes. This suite pins only CONSERVATION LAWS, which a formula that is wrong in a mass-preserving way satisfies. ⇒ after retirement the Nij/Ti VALUES would have no validation anywhere, and that is a W12 scope item this census should surface (it is not W5\'s: the DB script validates the MOVE, not the E-step).',
+    ported: 'no',
   },
   {
     suite: 'substmodels-indel-rates.test.ts',
@@ -3263,6 +3580,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` — and this row is the cheapest in the batch because HALF OF IT IS ALREADY DONE: `log_indel_rates_prior_matches_closed_form`:459 already pins `log h − hλ + log λ − 2 log μ`, the −∞ support cases (κ∉(0,κ_max), r>1) and `None ⇒ 0`, i.e. the suite\'s entire \'prior log-density\' describe plus more (Rust additionally pins the `--indel-kappa-max` extension TS has no counterpart for). What is NOT ported is the OPERATOR-JACOBIAN describe: three cargo tests driving arms indelKappaSlide(2)/indelRateScale(3)/indelRSlide(4) in `engine/state.rs`, each asserting the two held coordinates plus the exact Jacobian (logit-κ, s², logit-r), and the sampleInitial validity/λ≥μ-throw cases.',
     size: 'S',
     blockers: 'nothing. The `tkf92ParamsFromState` indel-fold describe is also already covered — Rust threads λ/μ/r as resident scalars rather than through a slot fold, so \'no slot ⇒ base params by identity\' has no Rust analogue and should be dropped rather than simulated.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-invariable.test.ts',
@@ -3273,6 +3591,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/likelihood.rs`\'s existing `#[cfg(test)]` region for the composition + #163 half — ✔ `engine/likelihood.rs:1004-1005` IS the #163 rescale (`inv_scale = 1/(1−pv)`, `w = (1−pv)/k`), so \'the overall mean rate is independent of p_inv\' lands three lines from the code it pins, which is where the load-bearing assertion of this suite belongs. The block-count claims (+I alone ⇒ 2 blocks, +I+Γ ⇒ K+1, augmented eqm sums to 1) go over `MixtureCfg::peel_blocks()`/`PeelSpec`; the pInvSlide logit Jacobian and the Beta(1,1)/Beta(2,3) prior closed forms go to `rust/src/engine/tests.rs` driving arm pInvSlide(12).',
     size: 'M',
     blockers: 'nothing blocking, but ONE assertion has no Rust subject: `p_inv ∈ [0,1)` out-of-range THROWS in TS, and ✔ measured there is NO p_inv range guard anywhere in Rust (`grep` over `engine/submodels/config.rs` + `bin/evolmoves/commands/mcmc.rs` finds none). It is near-unreachable natively — `--invariable` is a BOOLEAN flag, p_inv is seeded internally and the logit-RW arm-12 keeps it strictly inside (0,1) — so re-express it as the INTERNAL invariant (p_inv ∈ (0,1) after every arm-12 accept), which is strictly stronger than the TS throw. The one thin reachability path is a hand-edited `--resume` snapshot (args.rs:91 restores the folded `[p_inv, gamma_alpha]`), which is the natural home for a guard if one is wanted. The four `runMCMC` smokes are subsumed by the native-cli tier.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-mixfrag-sampling.test.ts',
@@ -3283,6 +3602,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` driving mixfragExtSlide(114)/mixfragWeightSlide(115) (`engine/state.rs:3340,3371`) against `mixfrag_log_prior` (`engine/submodels/config.rs:832`) and `mixfrag_indel_score` (`engine/indel.rs:167`) — all three exist and `mixfrag_indel_score_from_data`:199 is already `pub`. The Jacobian assertions port verbatim (exactly one ext changes with the others and all weights held; at F=3 exactly one weight is held and the reallocated pair\'s total is preserved). Land it with the DB half of `_stat_mixfrag_mixture`, which the W5 register already calls portable TODAY against these same two functions.',
     size: 'M',
     blockers: 'nothing. The \'override reads the mixture from boundExtra\' describe is the one piece that must be re-expressed rather than transliterated: Rust has no override registry or `boundExtra` Map — its equivalent is that `mixfrag_sample: Some` makes the slides MUTATE `state.mixfrag` in place, so the assertion becomes \'after arm 114/115 accepts, the next `mixfrag_indel_score` uses the NEW mixture, and at a fixed mixture it equals the `--mixfrag` fixed path\'. That is the same claim through a better instrument.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-mixfrag-sim.test.ts',
@@ -3293,6 +3613,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/models/mixfrag.rs` — a NEW `simulate_mixfrag_cherry` plus these three assertions as its `#[cfg(test)]` module. ⚠ W12 must TAKE this from W5-1 rather than duplicate it: `ts/stat-successor-register.ts:976` already names \'port simulateMixFragCherry\' as the blocker for `_stat_mixfrag_mixture`\'s SBC half, and the register\'s §2 headline says W5-1 (the forward-simulator port) unblocks 9 SBC suites. Classified kernel-plugin-unit, not tooling: the subject is the MixFrag plugin\'s GENERATIVE counterpart, test (1) asserts it walks exactly the model\'s own pair-HMM matrix (`mixfrag_pair_trans_log`, row-normalised), and test (3) is a genuine MixFrag reduction identity (F=2-[r,r] indel score ≡ F=1(r)) evaluated on simulated data. Either classification ports it, since W5 needs the subject regardless — but calling it tooling would make it look droppable, and it is not.',
     size: 'M',
     blockers: 'the SUBJECT does not exist in Rust — ✔ measured, `grep -rn "mixfrag" rust/src` yields only `mixfrag_pair_trans_log`:85, `log_mixfrag_pair_gap_prob`:209, `mixfrag_marginal_length_log_prob`:260, `MixFragMixture` and arms 114/115; there is no simulator. So this is \'port the subject first\', ~115 lines per the register\'s estimate. The MT19937 it needs is already byte-compatible (`numerics/rng.rs`), so the walk is reproducible once written.',
+    ported: 'no',
   },
   {
     suite: 'substmodels-mixfrag.test.ts',
@@ -3303,6 +3624,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/models/mixfrag.rs` (✔ ZERO tests there today) for the five header-declared reductions and the validator: F=1 transition matrix ≡ TKF92 bit-for-bit (`kernels/tkf92.rs`), F=1 gap prob ≡ `log_pair_align_gap_prob` (DP vs ₂F₁), F=1 marginal length ≡ `tkf92_root_length_log_prob`, F=2-[r,r] ≡ TKF92(r) across all six gap-structure fixtures (the case that exercises the real 2F-state / F×F matrix-chain machinery), F=2 generic sanity (every emitting row stochastic, length distribution normalises to 1, gap log-probs ≤ 0), and `MixFragMixture::validate()`:45\'s four rejection conditions (already wired at `bin/evolmoves/commands/mcmc.rs:1356`, message-for-message with TS, but asserted by NO cargo test). The `indelRSlide`-zeroing move-weight override must be KEPT and re-expressed — Rust implements it as the #90D r-slide weight override at `engine/state.rs:2238`.',
     size: 'L',
     blockers: 'nothing for the reductions. TWO sub-parts have no Rust subject and should be dropped WITH their TS abstraction rather than simulated, and that is why the row is `partial`: (a) the per-branch MEMO bit-identity test (cold == warm == recompute) — ✔ measured, there is NO cache or memo anywhere in `models/mixfrag.rs` or `engine/indel.rs`; Rust recomputes per branch, so the test has no subject (a perf observation worth recording, not a correctness gap, since mixfrag is already native-vs-TS byte-identical); (b) the term-codec worker round-trip and the `isFactorOverriding`/`isMoveWeighting`/`isStateful`/`isDecomposable` capability-facet predicates, which test the TS plugin-registry abstraction — Rust\'s counterpart is the `IndelFactor::Override` enum plus `OWNER_CAPS`, already drift-guarded by `owner_caps_match_plugin_registry`.',
+    ported: 'no',
   },
   {
     suite: 'suppress-degree2.test.ts',
@@ -3313,6 +3635,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/engine/surgery.rs` (✔ ZERO tests there today), next to `suppress_degree2_nodes`:198 and `merge_branches`:227. The Rust fn is a complete faithful port taking and returning `HistoryData`, and it is LIVE on the native path (`bin/evolmoves/commands/mcmc.rs:418`, `commands/marginal_likelihood.rs:42`), so all five assertions port almost verbatim over `edges`/`branch_length`/`seqs`: degree-3 internals with no degree-2 node anywhere and leaves degree-1, `ℓ_PQ = ℓ_PR + ℓ_RQ`, leaf sequences unchanged, idempotence, and exactly the merged-out id removed with every survivor preserved. kernel-plugin-unit, not tooling: this is history surgery that every Mode-1 ingest runs and every topology move composes with, and the header is explicit that it asserts STRUCTURE (the likelihood is deliberately not preserved — TKF92 is not Chapman-Kolmogorov).',
     size: 'S',
     blockers: 'nothing. ⚠ TWO findings. (1) `isValidHistory` has NO Rust port — ✔ `grep -rn "fn is_valid_history|validate_history" rust/src` returns nothing — so the \'yields a valid history\' assertion must be re-expressed as the explicit invariants it stands for, or that validator ported (a separate decision, since it is also the leaf⟺degree-1 authority and the FBD-SA degree-2 relaxation site). (2) THE RUST DOC\'S ONE LOAD-BEARING ORDERING CLAIM IS ASSERTED BY NOTHING ON EITHER TIER: `surgery.rs:191-196` states it picks the lowest-id degree-2 node each pass \'so a CHAIN\'s branch-length float-sum reassociates identically to TS (single-root case is order-free)\' — but the TS idempotence fixture `(((A,B)u,(C,D)v)w,(E,F)z)R` has exactly ONE degree-2 node, so no test anywhere contains a degree-2 CHAIN. The port should add that case; it is the only configuration in which the stated ordering rule can be wrong.',
+    ported: 'no',
   },
   {
     suite: 'taxon-names.test.ts',
@@ -3323,6 +3646,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/io/mod.rs`, next to `reject_multifurcating`:36 — the exact structural sibling (an ingest refusal that names the offending input) in a file that already has a `#[cfg(test)]` module. ⛔ tooling-or-io by subject (it is a validator about the Newick SERIALISATION format, not kernel maths) but NOT droppable, and that distinction is the point of this row: what is missing in Rust is the CAPABILITY, not merely its test. ✔ MEASURED: `grep -rniE "newick.?(un)?safe|metachar|contains\\(\':\'\\)|punctuation"` over all of `rust/src/` finds nothing but one unrelated `cli/golden.rs` comment. And the path that needs the refusal IS ported — `io/mod.rs:532` / `bin/evolmoves/model.rs:282 build_treeless_bionj_parsed` are the port of `historyFromTreelessInput`, i.e. precisely where TS calls the validator — so the native tier will write a name containing `:` straight into the `#=GF NH` tree and silently change taxon identity on re-read, which is the hazard the TS module header describes.',
     size: 'S',
     blockers: '`assert_newick_safe_taxon_names` must be WRITTEN first — this is W6.A-shaped capability work (a missing refusal on a ported path, the same shape as W6.A-3/-5/-6), not a test port, so W12 should hand this row to W6 rather than own it. ⚠ Also note this suite is the ONLY coverage of that refusal anywhere in the estate: `grep -rln "A:one|newickUnsafe|not allowed: identifiers" ts/__tests__/` matches this file alone, so there is no native-cli gate to freeze and no W3 cell to inherit from — the refusal and its only gate die together at retirement.',
+    ported: 'no',
   },
   {
     suite: 'temperature.test.ts',
@@ -3333,6 +3657,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/kernels/tkf92.rs` `mod tests` — it already hosts the sibling reduction identity `r_zero_is_bare_tkf91_triad` (:437) and the mpmath pins, so the T=1 reduction + the T>1 flattening invariants land next to the code they constrain. ★ MEASURED: NO cargo test anywhere exercises `temp_indel != 1.0` (`grep temp_indel` across rust/src r…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'term-codec.test.ts',
@@ -3343,6 +3668,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the SUBJECT is the exact architecture the Rust side deliberately does not have — W12-4\'s named drop population, and the HARD RULE\'s own case. ✔ MEASURED: `grep -rn \'LogTargetTermSpec|buildTerm\' rust/src` returns ZERO hits. Both of its real properties are discharged STRUCTURALLY rather than by a test: (a) the clone/rou…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'test-tier-partition.test.ts',
@@ -3353,6 +3679,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE its subject is the jest harness itself and evaporates with the retirement: two of the three tiers it partitions ARE the differential estate (the 73 `native-cli-*` suites and the 1-file `engine-logsub-parity` backstop), which W3 freezes and W10 moves to the attic. Post-retirement there is no three-way split to assert — the…',
     size: 'XS',
     blockers: 'nothing (but it must be deleted BY W10-8, not left behind — it spawns jest over the whole estate and goes red the moment the tiers change)',
+    ported: 'no',
   },
   {
     suite: 'timetree-moves.test.ts',
@@ -3363,6 +3690,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A NEW `mod tests` under `rust/src/engine/timetree/` (recommend `mod.rs`, shared with the W12 rows for `timetree-rate-moves`, `timetree-strict-clock` and `tip-dates`), driving axes 19/20 through `run_move`/`EngineState::step` with only those weights live. ⛔ THE FINDING THAT SIZES THIS WHOLE TIMETREE GROUP: `rust/src/engine/timetree/` cont…',
     size: 'M',
     blockers: 'nothing. ⚠ Sized M not S because the axis arms are inline inside the ~300-line `match` in `engine/state.rs`, so a unit test must drive them through `run_move`…',
+    ported: 'no',
   },
   {
     suite: 'timetree-rate-moves.test.ts',
@@ -3373,6 +3701,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'The same new `mod tests` under `rust/src/engine/timetree/` as row 4 (axes 22/23/24 through `run_move`), plus the UCLN density sum against `lognormal_log_density` directly. Every cell has an exact Rust referent and NONE is asserted today (see row 4\'s zero-test finding): B-invariance under up-down, `logHR == −(N−1)·ln s`, exactly-one-rate…',
     size: 'M',
     blockers: 'nothing (shares row 4\'s `run_move` test plumbing; land them together)',
+    ported: 'no',
   },
   {
     suite: 'timetree-runner-validation.test.ts',
@@ -3383,6 +3712,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'The calibration-mandate half → `rust/src/bin/evolmoves/commands/mcmc.rs` (where `derive_mode2_wire_from_data` is called, :1741) as a mandate check + a cargo test in the `[[bin]]`\'s existing test module (the `commands::mcmc::fingerprint_tests` precedent — the only tests in the native crate). ✔ MEASURED: `grep -rn \'calibration source|cal…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'timetree-strict-clock.test.ts',
@@ -3393,6 +3723,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '★ THE HIGHEST-VALUE ROW IN THIS BATCH. Same new `mod tests` under `rust/src/engine/timetree/` as rows 4/5. The suite exists to pin a FIXED BUG — this repo\'s own record: using the UCLN κ↓ here \'biased the shared-rate marginal MEAN by ~0.75 nat (variance unaffected)\', i.e. a silent wrong stationary law on a shipped flag (`--strict-clock…',
     size: 'S',
     blockers: 'nothing (shares row 4\'s `run_move` plumbing)',
+    ported: 'no',
   },
   {
     suite: 'timetree-terms.test.ts',
@@ -3403,6 +3734,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A NEW `mod tests` in `rust/src/engine/timetree/densities.rs` — which today holds all fourteen tree priors plus both clock densities and has ZERO tests (measured). The closed-form pins port verbatim and are the point of the row: `−(N−1)·ln Ne − S/Ne` with the hand-computed `S = 2.0` on the 3-leaf fixture; `ln rate − rate/Ne − 2·ln Ne` (th…',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'timetree-topology.test.ts',
@@ -3413,6 +3745,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'The ENUMERATION half is largely DISCHARGED: `rust/src/engine/tests.rs:982 time_valid_edges_and_bfs` already pins ascending-BranchKey order, two `window_lo`/`window_hi` pairs and the older-subtree exclusion case. ⇒ ADD the missing cells there rather than opening a new file: the six hand-checked widths, the `Σ width == 2.0` total, the `win…',
     size: 'S',
     blockers: 'locate the Rust home of the per-candidate dated attachment WIDTH term (is it folded into `engine/topology/moves.rs:794`\'s count-only ratio, or into `dated_wra…',
+    ported: 'no',
   },
   {
     suite: 'tip-dates-wiring.test.ts',
@@ -3423,6 +3756,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Split three ways, and only one third is a cargo test. (1) The requires-`--dates` REFUSAL is already IMPLEMENTED natively and with more validation than TS has — `bin/evolmoves/commands/mcmc.rs:1847` dies with `--date-uncertainty requires --dates (the point date each prior is centred on)`, plus per-spec family/sd/half-width refusals at :18…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'tip-dates.test.ts',
@@ -3433,6 +3767,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Two homes. The pure densities → a NEW `mod tests` in `rust/src/engine/timetree/state.rs` (0 tests today) for the exact pins: `−ln(hi−lo)` inside with CLOSED endpoints, `−∞` outside and on NaN, the Gaussian pdf, and the family scales (0.4 for uniform[0.2,1.0], 0.6 for normal sd 0.3) — these are the numbers axis 34\'s proposal width is bui…',
     size: 'S',
     blockers: 'nothing (shares row 4\'s `run_move` plumbing)',
+    ported: 'no',
   },
   {
     suite: 'tkf-log-matrices.test.ts',
@@ -3443,6 +3778,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Split by assertion kind, and the split is the whole value of this row. (1) The two \'exp(logMatrix) == realMatrix to 1e-12, with `real == 0 ⇔ log == −∞`\' cells are UNPORTABLE AS WRITTEN — ✔ MEASURED: Rust has ONLY the log form, there is no real-space builder (`grep \'fn build_tkf91\'` returns just `build_tkf91_joint_log` and `build_tkf9…',
     size: 'S',
     blockers: 'nothing to port the underflow cell. For the discharge to be real, the `tkf91-joint-log` probe must cover a moderate-`t` point (check its committed cells) and W…',
+    ported: 'no',
   },
   {
     suite: 'tkf-log-probs.test.ts',
@@ -3453,6 +3789,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/tkf92.rs::tests (existing mod, next to compute_tkf_indel_logs at :119). ~60% ALREADY DISCHARGED: log_gamma_is_a_log_probability_across_the_whole_t_spectrum (:471), log_gamma_is_finite_and_negative_straddling_both_failure_points (:707) and log_gamma_is_accurate_past_the_overflow_onset (:544) already cover the t-spectrum finiteness + the far-t asymptote. The RESIDUE to add: the t=0 degenerate values (logAlpha=0, log1mAlpha/logBeta/logGamma=-inf, log1mBeta/log1mGamma=0), the small-t ANALYTIC LIMITS (log beta -> ln(lambda)+ln t, log gamma -> ln(lambda)+ln t - ln 2, log(1-alpha) -> ln(mu)+ln t at t=1e-12/1e-15/1e-18), and the large-t equilibrium limits (log beta -> ln(lambda/mu), log(1-beta) -> ln(1-lambda/mu))',
     size: 'S',
     blockers: 'nothing. ⚠ ONE re-expression: the suite\'s "log-form matches log(real-form)" rows compare against TS\'s real-space alpha/beta/gamma fields, and Rust\'s TkfIndelLogs (tkf92.rs:45) deliberately exposes LOGS ONLY ("Real-space gamma is GONE", :124) — so the comparand must be recomputed inline in the test (exp(-mu*t), the beta quotient) rather than read off the struct. Under Decision 1 that is the right direction: the executable spec no longer carries a real-space gamma',
+    ported: 'no',
   },
   {
     suite: 'tkf-params-codec.test.ts',
@@ -3463,6 +3800,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject is a TS worker-boundary serialization codec with no Rust counterpart and no Rust shape to acquire one. Measured: every caller is a worker-pool path (ts/replica-worker.ts:40, ts/family-worker.ts:32, ts/family-worker-pool.ts:111, ts/replica-mcmc.ts:816) — the native tier\'s --replica is SERIAL and --families/--family-workers/--chains are refused BY NAME, and Rust marshals config as plain serde structs. There is also no BlockyRateMatrix OBJECT in Rust to serialize (grep: the concept exists only as PeelSpec/PeelBlock per-block generators), so the suite\'s load-bearing assertion — "Blocky weight recovery from the COMBINED (weighted) equilibrium vector" — has no subject at all. ⚠ IF the native --families port later lands over a serde boundary, that one weight-recovery property is the piece worth re-asserting; nothing else in the suite is',
     size: 'XS',
     blockers: 'nothing (it is a drop). The conditional re-entry is the W6.B --families/--family-workers port',
+    ported: 'no',
   },
   {
     suite: 'tkf.test.ts',
@@ -3473,6 +3811,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, two homes. (a) the ComputeTKFProbs describe (5 of its 9 blocks) -> rust/src/kernels/tkf92.rs::tests, where the gamma/overflow/mpmath half is ALREADY DISCHARGED (the 5 mpmath log-gamma cells at :546-551 are the same 5 cells the TS suite pins) — the residue is the real-space beta/gamma L\'Hopital limits and the probability-range sweep. (b) the TRIAD half (15 blocks) -> a NEW `mod tests` in rust/src/engine/align/triad.rs, which today has ZERO tests: the subjects all exist (triad_elim :100, triad_forward :143, triad_traceback :173, split_triad_path :66, compose_triad_path :334, triad_index :43, and the ENGINE_TRIAD_YZ/TRIAD_FY/TRIAD_FZ tables at :22-28) and are validated ONLY by the TS differential (engine-logsub-parity), which dies with TS. ⚠ ALREADY DISCHARGED and must NOT be re-done: every entry of the 13x13 triad transition matrix is pinned against a FROZEN TS reference by rust/tests/tkf92_parity.rs reading committed rust/tests/fixtures/tkf92_triad__*.json — a golden-byte pin that SURVIVES retirement, so the \'valid transition probabilities\' range checks are subsumed',
     size: 'L',
     blockers: 'nothing blocks it, but TWO assertions need re-expression rather than transcription: (1) the \'TKF91 triad reduces to direct joint(t1+t2)\' MARGINALISATION identity (:700) has no Rust twin — tkf92.rs\'s r_zero_is_bare_tkf91_triad (:437) is a strictly WEAKER claim (self-loops finite, SS column / EE row NEG_INF), not sum-out-the-middle-node == direct joint — and the reduction is the single highest-value assertion in the suite; (2) the Jukes-Cantor 13-path manual-enumeration Forward pin (:796) needs a SmideForwardMatrix driver over a LogProfile, i.e. it lands in rust/src/kernels/smide.rs rather than either tkf home',
+    ported: 'no',
   },
   {
     suite: 'tkfdp-column-changing-smoke.test.ts',
@@ -3483,6 +3822,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/tkfdp.rs::tests (today ZERO tests) as a strictMoves-equivalent integration assertion — BUT ONLY AFTER the subject is ported. ⛔ The Rust engine REFUSES this configuration BY NAME: rust/src/engine/move_classes.rs:733 gives the tkfdp row allows_align: AlignSet::NONE / allows_topology: TopoSet::NONE with the message "TKF-DP is FIXED-alignment / FIXED-topology in the engine — align/topology moves are not wired, and the base align arm would score the FOLDED substitution factor while the carried target is the TkfDp factor". So the suite\'s whole premise (a TKF-DP chain with alignBranch LIVE) is unreachable natively. Its assertion is also exactly what the ts/stat-successor-register.ts:709 row for _stat_db_tkfdp_column_changing names as blocked on the same port, so the two should land together — the smoke suite is the cheap plumbing half of that one',
     size: 'S',
     blockers: 'the TKF-DP born-only repair + align-arm wiring — a W6.B-class engine port currently expressed as a by-name refusal at move_classes.rs:733. Nothing else: the fixture is inline (no __data__ travel needed)',
+    ported: 'no',
   },
   {
     suite: 'tkfdp-mixfrag-compose.test.ts',
@@ -3493,6 +3833,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs (35 existing tests, the right place for an engine_likelihood-level assertion) — drive engine_likelihood with SubFactor::TkfDp x IndelFactor::Override and assert the three-way (logSub, logCoup, logIndel) orthogonality plus NON-VACUITY of both halves. ✔ MEASURED reachable: nothing in rust/src/bin/evolmoves/commands/mcmc.rs excludes --sample-tkfdp x --mixfrag (the indel-owner exclusions at :256 and :1332 list summed-out/electric-monk/mixdom only, and the tkfdp OWNER_CAPS row declares owns_indel: false), so the composition runs today. ★ ROUTING NOTE worth recording in the census: in Rust the no-cross-talk half is STRUCTURAL — sub and indel are separate enum fields on separate dispatches, so "each override bites only its own component" is near-tautological. What is NOT tautological and must survive is the REACHABILITY + NON-VACUITY half (both owners resident simultaneously, each genuinely moving its own term by >1e-6)',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'tokenize-gap-config.test.ts',
@@ -3503,6 +3844,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'MOSTLY ALREADY DISCHARGED — route the pointer, do not re-port. (a) tokenizeFixedWidth + alphabetTokenWidth: rust/src/sequence.rs::tests already runs tokenize_fixed_width_parity (:359) and alphabet_token_width_parity (:342) off the committed fixture rust/src/testdata/i5_sequence_fixture.json, whose 13 tokenizeFixedWidth cases cover the mixed gap/non-gap throw (\'A-A\'), the ragged-column throw (\'AAAC\'), the width-0 refusal, the \'***\'/lone-\'*\' placeholder split and the all-gap \'.-~\' column. (b) the gap-char INGEST half: rust/src/io/mod.rs::gap_predicate_tests (:745) already pins that all three central gap chars parse IDENTICALLY — the same class as the native silent-wrong-answer where is_gap_token matched one-char tokens only and a codon \'---\' dropped the whole row. ⇒ RESIDUE for a new row in rust/src/sequence.rs::tests: multi-char isGapToken (\'---\' true, \'A-A\' false, \'\' false) and the width-2 generalisation of the ingest tokenizer',
     size: 'S',
     blockers: 'nothing. ★ FINDING: the third of this suite that exercises setGapChars/resetGapChars should be DROPPED, not ported — grep over ts/ and web/src/ shows setGapChars has ZERO production callers (only this suite), so it is a configurable mutable global with no consumer, and Rust deliberately has no counterpart (DEFAULT_GAP_CHARS is a const [char;3] passed as a parameter, sequence.rs:79). Porting it would import exactly the buried-mutable-state shape the project\'s hard rule forbids',
+    ported: 'no',
   },
   {
     suite: 'trace-dashboard.test.ts',
@@ -3513,6 +3855,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW rust/src/analysis/trace_dashboard.rs::tests, created as part of the --trace-dashboard PORT (a W6.B row). ⛔ The flag is currently refused BY NAME by the native binary, so there is no Rust subject today. The assertions are portable as-is and worth keeping because two of them are SAFETY properties, not formatting taste: (1) no external network reference at all (no src=/href=/https?://) — the stated reproducibility posture, and the only thing standing between an offline artifact and a CDN dependency; (2) the `</script>` break-out escape in the embedded JSON blob, which a port to a different string builder would silently lose. ★ NOTE for the census: the module header\'s claim that it is "browser-safe so the web results view can reuse it" is UNREALISED — grep over web/src/ finds no importer, the only consumers are ts/cli/evolmoves.ts:1913/1930 — so this is a CLI writer, not a web-or-app subject',
     size: 'M',
     blockers: 'the --trace-dashboard port itself (a W6.B PORT row under the no-capability-losses directive). ⚠ extractScalarParamSeries additionally needs the native trace to RECORD the per-iteration sampled `extra`s (TS gates this behind MCMCConfig.recordSampledExtras); the native trace does not, which the mcmc.rs:876 --rate4site refusal already names as a known native gap',
+    ported: 'no',
   },
   {
     suite: 'trace-reports.test.ts',
@@ -3523,6 +3866,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/readouts.rs::tests for the renderer INVARIANTS (strictly-increasing age grid, mean within [lo,hi], non-negative prevalence, exact TSV header) + a native-CLI shape assertion once the writers land. ⚠ `partial` is the honest answer and the asymmetry is sharp: engine_rate4site_report (readouts.rs:82) is the ONE trace-averaged report Rust has; grep finds NO site-omega, growth-ne-exp or bdmm-prevalence writer, and no OutputType->renderer DISPATCH TABLE at all — the generic plumbing this suite exists to gate is absent, so a port would otherwise reproduce the per-plugin special-casing the TS table replaced. ⛔ This suite is NOT a differential despite spawning a CLI: it spawns only the TS CLI and asserts shape, so it is a single-tier invariant suite and W3\'s freeze cannot absorb it',
     size: 'M',
     blockers: '(a) the trace-averaged report writers + the OutputType dispatch table (a W6.B PORT row); (b) the same native sampled-extras recording gap as trace-dashboard — these reports average over result.sampledExtras, which the native trace does not keep; (c) FIXTURE TRAVEL: the first case reads ts/__tests__/__data__/ecm-rest.json, so §4.4\'s content-addressing rule applies before W10-2 can pass',
+    ported: 'no',
   },
   {
     suite: 'trait-ctmc-masco-compose.test.ts',
@@ -3533,6 +3877,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — assert single tree-prior ownership (TreePriorKind::Masco), both slots seeded, both factors finite, and the perturbation orthogonality (bump a MASCO Ne => the genealogy density moves and trait_log_likelihood does not; bump TraitModel.rate => the converse). Both subjects exist: trait_ctmc.rs (trait_log_likelihood :119, trait_prior :144) and TreePriorKind::Masco. ★★ FINDING, and it is a REFUSAL-PAIR CONTRADICTION worth filing as a W6.A row on its own: the composition is UNREACHABLE natively and the two guards point at each other. commands/mcmc.rs:1982 refuses `--masco --trait-ctmc` under the default annotation kind and its message PRESCRIBES the remedy "give the trait CTMC a DISTINCT annotation with --trait-kind <key> (e.g. --trait-kind trait.host)" — but :212 refuses ANY non-default --trait-kind as deferred-by-name. A user who follows the advice verbatim gets a second die(), so the advice is unfollowable. ✔ The ENGINE is innocent and that bounds the fix: TraitModel carries leaf_trait: FxHashMap<Node, usize> (trait_ctmc.rs:17), i.e. an already-resolved node->state map with no annotation KIND in it, so the engine composes these two today and the whole blocker is the CLI ingest wire',
     size: 'S',
     blockers: 'the --trait-kind custom-annotation INGEST port (commands/mcmc.rs:212) — read a second per-leaf annotation column and feed leaf_trait from it. Small and CLI-local; the engine needs no change',
+    ported: 'no',
   },
   {
     suite: 'trait-ctmc.test.ts',
@@ -3543,6 +3888,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT by assertion kind, both homes in rust/src/engine/trait_ctmc.rs (TODAY ZERO TESTS, despite build_trait_rate_matrix :76 / trait_log_likelihood :119 / trait_bssvs_log_prior :62 / trait_indicators_connected :39 all existing — the module is validated only by the engine-logsub-parity differential, which dies with TS). (a) IN-LIB cargo tests, the bulk: reversibility pi_i*L_ij == pi_j*L_ji, rows-sum-zero, UNIT EXPECTED RATE, the BSSVS indicator-masking invariant (masked route exactly 0 while reversibility AND the unit-rate budget survive), the connectivity refusal (bssvsLogPrior -inf for a disconnected indicator set), the closed-form pin of trait_log_likelihood against a hand-assembled 3-leaf brute-force Felsenstein sum, and the tempering identity llHot-llCold == (1/T - 1)*traitLL. (b) the FOUR statistical blocks (4/5/7) -> a W5 batch, but a CHEAP one: tests 4 and 7 drive each operator against an ANALYTIC target (logGammaPdf / logDirichletDensity / bssvsLogPrior) with NO Felsenstein, so they are in-lib-feasible as #[ignore]d or short-N cargo tests rather than a full W5 harness — route them via W5-6 so they are not litigated twice',
     size: 'L',
     blockers: 'nothing for the in-lib half. ★ FINDING on block (5): sampleAncestralTrait is ABSENT from Rust (grep: no sample_ancestral_trait anywhere) — and it should be a DROPPED-BECAUSE rather than a port, because it has ZERO production callers in TS either (grep over ts/ and web/src/ finds only its own definition and this test). So its absence is NOT a capability loss and block (5) asserts the correctness of an unreachable function. ⚠ Record the drop at BLOCK granularity, not suite granularity — the other 7 blocks are high-value',
+    ported: 'no',
   },
   {
     suite: 'tree-consensus.test.ts',
@@ -3553,6 +3899,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/analysis/consensus.rs::tests (TODAY ZERO TESTS, despite being a complete port — its own header says "port of ts/tree-consensus.ts (maxCladeCredibilityTree + cladeSupportTSV + buildRooted)"). ★ Classified kernel-plugin-unit DELIBERATELY, against the first-glance reading that an MCC decoder is tooling: the three load-bearing assertions are literal transcriptions of a MAIN-BODY spec sentence, \\secref{posterior-summary} (main.tex:4544-4550) — "the sampled tree maximising the product of its clades\' marginal posterior probabilities, with each branch annotated by the posterior probability of its clade and its length summarised over the samples containing that clade". clade support == the fraction of samples containing the clade; score == sum of log supports (pinned exactly at 2*log(0.7) on a 7:3 mix); blMean/blMedian == the summary over the samples carrying that clade. Those are spec-faithfulness claims the executable spec must carry, so this is not droppable. The TSV header/row-order and empty-input-throws blocks ride along as the tooling part',
     size: 'S',
     blockers: 'nothing. ONE re-expression: Rust folds cladePosteriors INTO max_clade_credibility (:226) rather than exporting it, so the \'A|B\'=0.7 / \'A|C\'=0.3 posterior assertions must be read off MccResult.clades_tsv (or a test-only accessor) instead of a separate function. The MccSample input is a plain struct (ordered_edges + bl + names, :22), so the two 4-taxon fixtures transcribe directly',
+    ported: 'no',
   },
   {
     suite: 'tree-mrca-monophyly.test.ts',
@@ -3563,6 +3910,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/state.rs, a NEW `mod tests` (the file has ZERO tests today) — mrca_of (:464) and is_monophyletic_clade (:488) both exist and are in-crate reachable, and rust/src/tree.rs:72 directed_topology(&tree, root) builds the Directed the pair needs, so both fixtures (balanced + caterpillar) transcribe with no new scaffolding. ★ Why this is worth more than its 78 lines: these primitives are the DB argument for Extension I — the candidate filter is DB-preserving only because it is a pure function of the invariant attachment applied symmetrically forward and reverse — and they are consumed at three live sites (timetree/dispatch.rs:947/981 for calibration+constraint, timetree/state.rs:566 inside graft_keeps_clades, and commands/mcmc.rs:1936 for the start-of-run conformity check). Nothing unit-tests them on either tier except this suite; the caterpillar fixture\'s NESTED-clade cases ({0,1} and {0,1,2} both clades, {2,3} and {1,2} not) are the ones a naive leaf-set-size check passes and a correct implementation needs',
     size: 'XS',
     blockers: 'nothing. ONE honest difference to record rather than smooth over: TS mrca THROWS on an empty set (asserted, /empty/), whereas Rust mrca_of indexes taxa[0] unguarded and would PANIC; the empty case is pre-guarded one level up inside is_monophyletic_clade (:489). Port the assertion as a should_panic or add the explicit guard — do not silently drop the row, since the native --calibrate arity defect (Tranche 0 mechanism 5) was exactly a single-element taxon set reaching an MRCA computation',
+    ported: 'no',
   },
   {
     suite: 'tree-prior-ownership.test.ts',
@@ -3573,6 +3921,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DISCHARGED — rust/src/cli/validate_composition.rs already carries the whole portable assertion: `TREE_PRIORS` (:71) + the `tree_priors.len() > 1` refusal (:99) with the message "… both own the tree prior; choose one.", gated by the EXISTING cargo test `two_tree_priors_rejected` (:202). The term-list half is UNREPRESENTABLE in Rust: the t…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'tree-state-timetree.test.ts',
@@ -3583,6 +3932,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — ONE closed-form pin of `derive_branch_lengths_into` (engine/timetree/densities.rs:33) on this suite\'s own 3-leaf fixture (B = rho·(t_parent − t_child) over mixed rates 2.0/3.0/1.5/0.5). ★ There is NO such pin today: `mode2_bl_proposal_restores_verbatim_on_reject` (engine/tests.rs:1419) CALLS the derivation but…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'tree.test.ts',
@@ -3593,6 +3943,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-1. Two homes: (a) rust/src/tree.rs::tests — extend the existing `pack_canonical` / `degree_basic` with the Children/Parent (via `Directed.children`/`.parent`), Anc/Desc and postorder pins (`postorder` on the 5-node chain must give [2,5,4,3,1] — Rust pins no postorder ORDER anywhere today, only that it is a valid one); (b) rust/src/io…',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'unit-census.test.ts',
@@ -3603,6 +3954,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST (tier-1) until W12 completes, then DROPPED-BECAUSE the population it guards no longer exists on disk. ⛔ Must NOT travel to the attic with the kernel: it is the artifact D13 is CHECKED AGAINST and it names RUST destinations, so it has to keep running while the burn-down runs — the same disposition its sibling `stat-successor-register.test.ts` carries for D12. ★ It is IN its own census deliberately: a register that excluded itself would have a silent hole exactly where a reader would not look for one, and the first run of this test caught precisely that (it reported itself MISSING).',
     size: 'XS',
     blockers: 'W12 completion retires it. W10-2 must not strand it in the attic — it guards the census, not the kernel.',
+    ported: 'no',
   },
   {
     suite: 'webgpu-runner-census.test.ts',
@@ -3613,6 +3965,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST (tier-1) for as long as ts/webgpu does. ⛔ It cannot become a cargo test without inverting its purpose: the thing it holds accountable is a TypeScript-hosted GPU tier plus an npm script, so a Rust test would have to read package.json to assert the same facts. ★ If W9/W10 ever retire ts/webgpu in favour of the native wgpu lane, this row is DROPPED-BECAUSE its population is gone — but NOT before, because the Dawn scripts are the only per-kernel WGSL parity oracle and W2-8 exists to keep them running.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'visit-ratio.test.ts',
@@ -3623,6 +3976,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W5, NOT W12: rust/src/analysis/trace_diag.rs::tests, as the self-test of the `visit_ratio_intervals` helper the W5-6 register ALREADY schedules — its `_stat_alignsubtree_db_visit_ratio` row names exactly "a `visit_ratio_intervals` helper in `rust/src/analysis/trace_diag.rs` — the heavy statistic is ALREADY there: `lugsail_batch_means_var…',
     size: 'S',
     blockers: 'the `visit_ratio_intervals` port itself (W5; the register\'s `_stat_alignsubtree_db_visit_ratio` row) + widening `lugsail_batch_means_variance` to `pub(crate)`…',
+    ported: 'no',
   },
   {
     suite: 'viterbi-linspace.test.ts',
@@ -3633,6 +3987,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/viterbi.rs::tests — EXTEND the existing `linspace_matches_full` (:347). It already covers 5 small fixtures x budgets {0, usize::MAX, 16} asserting `log_joint` + `kinds`, so most of this suite is DISCHARGED. What Rust LACKS and must gain is the third TS block: the LONG-sequence deep-recursion cases (Lx/Ly 240/210, 180/300, 32…',
     size: 'XS',
     blockers: 'nothing. ⚠ One weakening to record, not a blocker: Rust\'s `ViterbiResult` carries only `kinds`, not `columns`, so "the same alignment" is asserted on the deri…',
+    ported: 'no',
   },
   {
     suite: 'warm-init.test.ts',
@@ -3643,6 +3998,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject is DEAD TypeScript: both exported functions have ZERO production call sites (grep over ts/, web/src/, scripts/, rust/ finds `resolveProposalQ` / `observedResidueFrequencies` only inside ts/warm-init.ts and this test), the module header admits it ("The invasive CLI/runner wiring … is a SEPARATE, later step — th…',
     size: 'S',
     blockers: 'an owner decision — drop the unwired module, or wire it first (wiring is new feature work, not a port). Note `ts/io/warm-init-input.ts` is a DIFFERENT, fully-w…',
+    ported: 'no',
   },
   {
     suite: 'warmstart-mixture-q.test.ts',
@@ -3653,6 +4009,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⛔ BLOCKED BY A DECLARED NARROWING. `refuse_profile_mixture_dense_only` (bin/evolmoves/model.rs:514) makes the native `init` / `calibrate-weights` / `posterior-predictive` REFUSE a `mixture` model BY NAME, and its own doc says "The TS CLI SUCCEEDS on all three (loadModel branches to blockyRateMatrixFromJSON for a mixture file), so this is…',
     size: 'M',
     blockers: 'W6.B / D-C\'s no-capability-losses lift of `refuse_profile_mixture_dense_only` (bin/evolmoves/model.rs:514) — the per-class (Q_c, pi_c) seam its sibling `requi…',
+    ported: 'no',
   },
   {
     suite: 'wasm-bottleneck-breakdown.test.ts',
@@ -3663,6 +4020,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE it ASSERTS NOTHING — ✔ measured: `grep -c \'expect(\'` is **0** for this file (not even an `expect(true).toBe(true)`); it times each case and `console.log`s a table. Its subject is also the TS-host precompute plus the TS→wasm crossing tax, which ceases to exist when the TS kernel is attic\'d. The Rust successor VENUE for…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'wasm-felsenstein-dedup-parity.test.ts',
@@ -3673,6 +4031,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'DROPPED-BECAUSE the subject is a TS-host batching layer around the wasm call with no Rust counterpart — no multiplicity/dedup path exists in kernels/felsenstein*.rs or engine/likelihood.rs (engine/align/kernels.rs:105 only REFERENCES the TS concept in a comment). I agree with the plan\'s L453 disposition, and the only portable content —…',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: 'yule.test.ts',
@@ -3683,4 +4042,5 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — directly beside `bdsky_reductions_and_helpers` (:652), `bdsir_sir_rk4_reductions` (:693), `phydyn_sir_coalescent_reductions` (:773), `epiinf_master_eq_reductions` (:842), `bdmm_multitype_reductions` (:900), the established home for tree-prior reduction pins. Every callee already exists: `yule_tree_stats` (engin…',
     size: 'S',
     blockers: 'nothing for the density / tree-stats / prior / support pins. The conjugate-Gamma lambda-Gibbs pin (mean 2/3.5, var 2/3.5^2 over 8000 draws, logHR == 0) needs t…',
+    ported: 'no',
   },];
