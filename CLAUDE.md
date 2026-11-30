@@ -128,7 +128,7 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 14 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
+★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -298,6 +298,67 @@ insert-gap character, so this was reachable from a plain `mcmc -i <pfam.sto>`.**
 - **GATES:** cargo **361** / 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
   **368/368 suites, 3239/3239** · `native-cli-{init,parity,electric-monk,summed-out}` **98/98** · all
   three clippy seam-gates 0 · typecheck 0.
+
+### Rust-endgame Phase B, increment 15 — W8-4: the web registry, emitted natively (2026-11-29)
+Plan §3 W8-4, track **B-4** — step (3) of W8-7's flip order, the one it puts LAST because it touches
+the web build.
+- **⛔ THE ROW UNDERSTATES THE SCOPE: three of the registry's six fields had no Rust home.**  It reads
+  as "point the prebuild at the binary", but `registry.json` is not `all_plugins()` — it also carries
+  `REGISTRY_SCHEMA_VERSION`, the **closed 9-row `outputTypeTable`** (every plugin `outputs` key
+  resolves against it) and `baseModels`.  All three are now data in `cli/web_registry.rs`.  ⚠ Small
+  (2.5 kB) but load-bearing: a plugin declaring an output the table cannot resolve renders a BLANK
+  panel with no error anywhere, which is why a cargo gate now checks every output resolves.
+- **★ WHY IT CANNOT WAIT FOR RETIREMENT:** `scripts/emit-registry.ts` imports
+  `ts/plugin-registry-index`, so on the day `ts/` moves to the attic the web build loses the file it
+  **cannot start without** — `loadRegistry()` throws and the app renders nothing.
+- **⛔ THE ARTIFACT IS COMMITTED, AND `predev`/`prebuild` ARE DROPPED.**  Pointing them at the binary
+  would make `npm run build` in `web/` require a cargo toolchain — the exact coupling the flip order
+  flags.  A committed artifact + a drift gate keeps the web build dependency-free.  ⚠ The trade is
+  named: a descriptor edit no longer shows up in the web until `npm run gen:web-registry` is re-run,
+  and the gate is what turns forgetting into a red test rather than a silent stale UI.
+- **⚠ `gitSha` IS `null` BY DESIGN, and the reasoning is the interesting part.**  W1-5's
+  `--no-provenance` discipline says a committed artifact must not carry a wall-clock/HEAD field.  But
+  ✔ measured, `gitSha` IS consumed twice — stamped into every manifest `App.tsx` builds, and shown in
+  the UI footer.  So nulling it loses information.  ⛔ The alternative is worse: a sha frozen at the
+  last regeneration would make the footer **name a build you are not running**.  **Absent is honest;
+  stale lies.**  `--git-sha` stays available for a live regeneration.
+- **⚠ `evolmovesVersion` is passed IN, not taken from the crate — a divergence REPORTED, not
+  resolved.**  The repo carries TWO disagreeing versions (`Cargo.toml` **0.1.0**, `package.json`
+  **1.0.0**) and `App.tsx` stamps this into every manifest.  Emitting `CARGO_PKG_VERSION` would
+  silently change what every web-built manifest records — a reconciliation nobody has made, arriving
+  as a side effect of moving a generator.  The generator passes `package.json`'s value, so the flip is
+  behaviour-neutral; which number is canonical is a release-engineering decision.
+- **⛔ BYTE-IDENTITY ACROSS TIERS IS UNAVAILABLE — measured, and pinned as a checked fact so nobody
+  writes a gate that cannot pass.**  The reference's plugin objects carry **32 distinct key orders
+  across 42 plugins** (they follow each TS object literal) and are not even all subsequences of one
+  canonical order; a fixed Rust struct emits ONE.  ⚠ Worse than the options spec's 7 orders.  ⇒ the
+  cross-tier gate compares SEMANTICALLY and the committed file adopts the uniform Rust order — which
+  is strictly better for a version-controlled artifact, since every future regeneration diffs cleanly.
+  ✔ Content was byte-for-byte the same SIZE (79 908 both), i.e. a pure permutation.
+- **★★ A JS/JSON BOUNDARY TRAP, caught by my own gate going red: `'k' in obj` and "k is in the JSON"
+  are different questions.**  A TS descriptor literally carries `outputDocs: undefined` — the key
+  EXISTS on the JS object (so `Object.keys` reports it) while `JSON.stringify` DROPS it.  Comparing
+  the live object against parsed JSON reported *"'outputDocs' missing"* for 5 plugins that are in fact
+  identical.  ⇒ **JSON round-trip the reference before a key-presence comparison**; the same family as
+  `10 === 10.0` being true in JS and false for a typed comparison, which bit W8-7b one increment ago.
+- **★ The root `.gitignore`'s bare `registry.json` matched at ANY depth**, so it also caught
+  `web/public/registry.json`.  Anchored to `/registry.json`.  ⚠ Its stated reason — *"carries a
+  churning gitSha"* — is precisely the property this design removed, which is a pleasing confirmation
+  that the determinism decision addressed the real blocker rather than working around it.
+- **The DURABLE gate is cargo-side, deliberately.**  The cross-tier comparison against
+  `emit-registry.ts` is the only thing that can catch the three tables being transcribed WRONG — and
+  it **dies with TypeScript**.  After that the byte gate is the generator vouching for itself (T-2).
+  So four cargo tests pin the structural contract: 9 output types, both base models, 42 plugins, every
+  plugin output resolving, and the injected `version` (41 registry keys vs the dump's 40), each with a
+  non-vacuity floor.
+- **GATES:** cargo **412**/0 (+4) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · tier-1
+  **370/370 suites, 3261/3261** · `registry.test` 32/32 · the three censuses 19/19 · the full
+  `native-cli` tier · all three clippy seam-gates 0 · typecheck 0 · ✔ drift gate proven to bite
+  (hand-editing the committed registry fails naming the line).  ⚠ **`cd web && npm run build` was NOT
+  run — `web/node_modules` is absent in this environment.**  The build no longer depends on `ts/` or
+  on cargo (it reads a committed file), and `web/src/registry.ts` is untouched, but that is reasoning,
+  not a measurement, and is stated as such.  ⛔ No engine source touched — no wasm rebuild, no backstop.
+
 
 ### Rust-endgame Phase B, increment 14 — W8-1b/W8-2/W8-3: the option spec is AUTHORED IN RUST (2026-11-29)
 Plan §3 W8-1b/W8-2/W8-3, track **B-4**.  ★ **OWNER DECISION, 2026-11-29: *"authorship moved to Rust

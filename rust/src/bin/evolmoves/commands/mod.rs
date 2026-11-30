@@ -5,6 +5,7 @@ pub(crate) mod import;
 pub(crate) mod mcmc;
 pub(crate) mod score_msa;
 pub(crate) mod capabilities;
+pub(crate) mod registry;
 pub(crate) mod simulate;
 pub(crate) mod posterior_predictive;
 pub(crate) mod marginal_likelihood;

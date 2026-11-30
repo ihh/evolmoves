@@ -1,0 +1,2430 @@
+{
+  "schemaVersion": 1,
+  "evolmovesVersion": "1.0.0",
+  "gitSha": null,
+  "outputTypeTable": {
+    "timed-tree": {
+      "label": "Dated tree",
+      "format": "Newick/Nexus + node dates",
+      "renderer": "tree-viewer",
+      "description": "The sampled time-tree (topology + node ages)."
+    },
+    "alignment": {
+      "label": "Alignment",
+      "format": "Stockholm/FASTA",
+      "renderer": "msa-viewer",
+      "description": "The sampled multiple sequence alignment."
+    },
+    "site-label": {
+      "label": "Per-site label",
+      "format": "per-column TSV (discrete)",
+      "renderer": "alignment-track",
+      "description": "A discrete label per alignment column (mixture class, site annotation)."
+    },
+    "site-quantity": {
+      "label": "Per-site value",
+      "format": "per-column TSV (real)",
+      "renderer": "alignment-track",
+      "description": "A quantitative value per alignment column (per-site ω, rate, selection posterior)."
+    },
+    "node-label": {
+      "label": "Per-branch label",
+      "format": "Nexus [&key=…] (discrete)",
+      "renderer": "annotated-tree",
+      "description": "A discrete label per node/branch (ancestral state, deme, shift-branch)."
+    },
+    "node-quantity": {
+      "label": "Per-node value",
+      "format": "Nexus [&key=…] (real)",
+      "renderer": "annotated-tree",
+      "description": "A quantitative value per node/branch (per-branch rate/ω, LBI)."
+    },
+    "trajectory": {
+      "label": "Time trajectory",
+      "format": "(time, value, hpd) TSV",
+      "renderer": "skyline-plot",
+      "description": "A quantity through time (R_e(t), N_e(t), prevalence I(t))."
+    },
+    "coupling-matrix": {
+      "label": "Column-coupling matrix",
+      "format": "pairwise matrix TSV",
+      "renderer": "heatmap",
+      "description": "A per-pair coupling (site×site / class×class)."
+    },
+    "scalar-posterior": {
+      "label": "Posterior estimate",
+      "format": "trace TSV",
+      "renderer": "histogram+trace",
+      "description": "A global sampled scalar/vector (histogram + trace)."
+    }
+  },
+  "baseModels": {
+    "substitution": {
+      "label": "Base substitution model",
+      "doc": "Felsenstein pruning under a fixed substitution matrix — your `-m` model (e.g. **LG08** for proteins) or a built-in model for the chosen or auto-detected alphabet. Its rates are the fixed *proposal*; **promote** it in **Parameters — what to sample** (GTR for nucleotide/empirical models, Goldman–Yang ω for codons) to infer them as a sampled *target*. [Le & Gascuel (2008)](https://pubmed.ncbi.nlm.nih.gov/18367465/); [Felsenstein (1981)](https://pubmed.ncbi.nlm.nih.gov/7288891/)."
+    },
+    "indel": {
+      "label": "TKF92 indels",
+      "doc": "The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrew samples). Its rates λ, μ, r are *held fixed* by default; enable them under **Parameters — what to sample → TKF92 (base indel)** to co-sample, then pick which of λ/μ, rate, and r to infer. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/)."
+    }
+  },
+  "plugins": [
+    {
+      "name": "yule-tree-prior",
+      "flagKey": "yule",
+      "cliFlag": "--yule",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "yuleLambdaPrior",
+        "yuleRootPrior",
+        "weightYuleLambda"
+      ],
+      "priority": 35,
+      "category": "tree-prior",
+      "description": "Pure-birth diversification prior.",
+      "displayName": "Yule (pure-birth)",
+      "doc": "**Pure-birth** diversification: every lineage splits at a constant rate λ, no extinction. [Yule (1925)](https://doi.org/10.2307/2341419).",
+      "specType": "yule",
+      "impliesTimeTreeMessage": "--yule implies --time-tree (Mode-2): the Yule prior scores node times.",
+      "outputs": [
+        "timed-tree"
+      ],
+      "parameters": [
+        {
+          "name": "yule.lambda",
+          "semanticType": "rate",
+          "displayName": "Birth rate λ",
+          "description": "Pure-birth diversification (speciation) rate; conjugate-Gamma resampled."
+        }
+      ],
+      "operators": [
+        {
+          "name": "yule.lambdaGibbs",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "timed-tree": "The dated tree + birth rate λ."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "birth-death-tree-prior",
+      "flagKey": "birthDeath",
+      "cliFlag": "--birth-death",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "bdDiversificationPrior",
+        "bdSamplingFraction",
+        "bdRootPrior",
+        "weightBdDiversification",
+        "weightBdTurnover"
+      ],
+      "priority": 34,
+      "category": "tree-prior",
+      "description": "Death-augmented diversification prior (net diversification + turnover).",
+      "displayName": "Constant-rate birth-death",
+      "doc": "Constant-rate **birth–death**: speciation λ and extinction μ, with present-day sampling. [Nee et al. (1994)](https://pubmed.ncbi.nlm.nih.gov/7938201/); [Stadler (2009)](https://doi.org/10.1016/j.jtbi.2009.07.018).",
+      "specType": "birthDeath",
+      "impliesTimeTreeMessage": "--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.",
+      "outputs": [
+        "timed-tree"
+      ],
+      "parameters": [
+        {
+          "name": "bd.diversification",
+          "semanticType": "positive-real",
+          "displayName": "Net diversification d=λ−μ",
+          "description": "Net diversification rate (birth minus death)."
+        },
+        {
+          "name": "bd.turnover",
+          "semanticType": "probability",
+          "displayName": "Turnover ε=μ/λ",
+          "description": "Extinction/speciation ratio ∈ [0,1)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "bd.diversificationSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bd.turnoverSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "timed-tree": "The dated tree + net diversification and turnover."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "fbd-tree-prior",
+      "flagKey": "fbd",
+      "cliFlag": "--fbd",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "fbdDiversificationPrior",
+        "fbdSerialRatePrior",
+        "fbdSamplingFraction",
+        "fbdRootPrior",
+        "fbdRemovalProb",
+        "weightFbdDiversification",
+        "weightFbdTurnover",
+        "weightFbdSerialRate",
+        "weightFbdSa"
+      ],
+      "requiresInput": [
+        "dates"
+      ],
+      "priority": 33,
+      "category": "tree-prior",
+      "description": "Serially-sampled birth-death: sampling through time at rate ψ (fossils / dated genomes).",
+      "displayName": "Fossilised birth-death (serial)",
+      "doc": "**Fossilised birth–death**: serial sampling through time at rate ψ (fossils / dated genomes). [Stadler (2010)](https://pubmed.ncbi.nlm.nih.gov/20851708/); [Heath et al. (2014)](https://pubmed.ncbi.nlm.nih.gov/25009181/).",
+      "impliesTimeTreeMessage": "--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).",
+      "outputs": [
+        "timed-tree"
+      ],
+      "parameters": [
+        {
+          "name": "bd.diversification",
+          "semanticType": "positive-real",
+          "displayName": "Net diversification d=λ−μ",
+          "description": "Net diversification rate (birth minus death)."
+        },
+        {
+          "name": "bd.turnover",
+          "semanticType": "probability",
+          "displayName": "Turnover ε=μ/λ",
+          "description": "Extinction/speciation ratio ∈ [0,1)."
+        },
+        {
+          "name": "fbd.serialRate",
+          "semanticType": "rate",
+          "displayName": "Serial sampling rate ψ",
+          "description": "Through-time (fossil / serial genome) sampling rate."
+        }
+      ],
+      "operators": [
+        {
+          "name": "bd.diversificationSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bd.turnoverSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "fbd.serialRateSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "fbd.sampledAncestorToggle",
+          "defaultWeight": 0
+        }
+      ],
+      "outputDocs": {
+        "timed-tree": "The dated tree (with serial/fossil tips) + diversification + sampling rate ψ."
+      },
+      "inputLeafAnnotations": {
+        "dates": "sampling.date"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "bdsky-tree-prior",
+      "flagKey": "bdsky",
+      "cliFlag": "--bdsky",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "bdskyIntervals",
+        "bdskyChangeTimes",
+        "bdskyRho",
+        "bdskyReSd",
+        "bdskyDeltaPrior",
+        "bdskyRootPrior",
+        "weightBdskyRe",
+        "weightBdskyDelta",
+        "weightBdskySamplingProportion"
+      ],
+      "requiresInput": [
+        "dates"
+      ],
+      "priority": 32,
+      "category": "tree-prior",
+      "description": "Piecewise-constant birth-death: the genomic-epidemiology R_e(t) estimator.",
+      "displayName": "Birth-death skyline (R_e(t))",
+      "doc": "**Birth–death skyline** — the piecewise-constant genomic-epidemiology estimator of *R_e(t)*. [Stadler et al. (2013)](https://pubmed.ncbi.nlm.nih.gov/23248286/).",
+      "impliesTimeTreeMessage": "--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).",
+      "outputs": [
+        "timed-tree",
+        "trajectory"
+      ],
+      "parameters": [
+        {
+          "name": "bdsky.Re",
+          "semanticType": "positive-real",
+          "displayName": "Effective reproduction number R_e(t)",
+          "description": "Per-interval effective reproduction number (skyline vector)."
+        },
+        {
+          "name": "bdsky.delta",
+          "semanticType": "rate",
+          "displayName": "Becoming-uninfectious rate δ",
+          "description": "Shared becoming-uninfectious rate δ=μ+ψ."
+        },
+        {
+          "name": "bdsky.s",
+          "semanticType": "probability",
+          "displayName": "Sampling proportion s",
+          "description": "Shared sampling proportion s=ψ/δ ∈ [0,1]."
+        }
+      ],
+      "operators": [
+        {
+          "name": "bdsky.ReSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdsky.deltaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdsky.sSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "trajectory": "Effective reproduction number R_e(t) through time."
+      },
+      "inputLeafAnnotations": {
+        "dates": "sampling.date"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "bdsir-tree-prior",
+      "flagKey": "bdsir",
+      "cliFlag": "--bdsir",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "bdsirIntervals",
+        "bdsirPopulation",
+        "bdsirSampleN",
+        "bdsirR0Mean",
+        "bdsirR0Sd",
+        "bdsirDeltaPrior",
+        "bdsirRho",
+        "bdsirRootPrior",
+        "weightBdsirR0",
+        "weightBdsirDelta",
+        "weightBdsirSamplingProportion",
+        "weightBdsirN"
+      ],
+      "requiresInput": [
+        "dates"
+      ],
+      "priority": 29,
+      "category": "tree-prior",
+      "description": "Mechanistic SIR-driven birth-death: R_0, population size, prevalence trajectory.",
+      "displayName": "Birth-death SIR",
+      "doc": "**Birth–death SIR**: R_e(t) driven by a deterministic SIR epidemic — recovers R₀, N, prevalence. [Kühnert et al. (2014)](https://pubmed.ncbi.nlm.nih.gov/24573331/).",
+      "impliesTimeTreeMessage": "--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).",
+      "outputs": [
+        "timed-tree",
+        "trajectory"
+      ],
+      "parameters": [
+        {
+          "name": "bdsir.R0",
+          "semanticType": "positive-real",
+          "displayName": "Basic reproduction number R_0",
+          "description": "SIR basic reproduction number."
+        },
+        {
+          "name": "bdsir.delta",
+          "semanticType": "rate",
+          "displayName": "Becoming-uninfectious rate δ",
+          "description": "Becoming-uninfectious rate δ."
+        },
+        {
+          "name": "bdsir.s",
+          "semanticType": "probability",
+          "displayName": "Sampling proportion s",
+          "description": "Sampling proportion s=ψ/δ ∈ [0,1]."
+        },
+        {
+          "name": "bdsir.N",
+          "semanticType": "positive-real",
+          "displayName": "Population size N",
+          "description": "Total (S+I) population size — fixed unless --bdsir-sample-n."
+        }
+      ],
+      "operators": [
+        {
+          "name": "bdsir.R0Slide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdsir.deltaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdsir.sSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdsir.NSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "trajectory": "R_e(t), prevalence I(t) and susceptibles S(t) from the SIR solve."
+      },
+      "inputLeafAnnotations": {
+        "dates": "sampling.date"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "phydyn-tree-prior",
+      "flagKey": "phydyn",
+      "cliFlag": "--phydyn",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "phydynPopulation",
+        "phydynSampleN",
+        "phydynR0Mean",
+        "phydynR0Sd",
+        "phydynGammaPrior",
+        "phydynOriginPrior",
+        "phydynSubsteps",
+        "weightPhydynR0",
+        "weightPhydynGamma",
+        "weightPhydynOrigin",
+        "weightPhydynN"
+      ],
+      "requiresInput": [
+        "dates"
+      ],
+      "priority": 28,
+      "category": "tree-prior",
+      "description": "Mechanistic SIR-driven coalescent (Volz): R_0, recovery rate γ, prevalence trajectory; the coalescent analog of BDSIR.",
+      "displayName": "PhyDyn ODE-structured SIR coalescent",
+      "doc": "**PhyDyn** — the ODE-structured SIR *coalescent* (Volz): Ne(t)=I²/2f from a deterministic SIR. [Volz (2012)](https://pubmed.ncbi.nlm.nih.gov/22042576/).",
+      "impliesTimeTreeMessage": "--phydyn implies --time-tree (Mode-2): the PhyDyn SIR coalescent scores node times (serial tip ages via --dates).",
+      "outputs": [
+        "timed-tree",
+        "trajectory"
+      ],
+      "parameters": [
+        {
+          "name": "phydyn.R0",
+          "semanticType": "positive-real",
+          "displayName": "Basic reproduction number R_0",
+          "description": "SIR basic reproduction number."
+        },
+        {
+          "name": "phydyn.gamma",
+          "semanticType": "rate",
+          "displayName": "Recovery rate γ",
+          "description": "Pure recovery rate γ (no sampling removal in the coalescent)."
+        },
+        {
+          "name": "phydyn.origin",
+          "semanticType": "positive-real",
+          "displayName": "Origin height above root",
+          "description": "Epidemic origin, sampled strictly above the root."
+        },
+        {
+          "name": "phydyn.N",
+          "semanticType": "positive-real",
+          "displayName": "Population size N",
+          "description": "Total (S+I) population size — fixed unless --phydyn-sample-n."
+        }
+      ],
+      "operators": [
+        {
+          "name": "phydyn.R0Slide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "phydyn.gammaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "phydyn.originSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "phydyn.NSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "trajectory": "Prevalence I(t) / effective size Ne(t) from the SIR coalescent."
+      },
+      "inputLeafAnnotations": {
+        "dates": "sampling.date"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "seir-phydyn-tree-prior",
+      "flagKey": "seirPhydyn",
+      "cliFlag": "--seir-phydyn",
+      "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography"
+      ],
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "seirPhydynDemeData",
+        "seirPhydynDemes",
+        "seirPhydynPopulation",
+        "seirPhydynSampleN",
+        "seirPhydynR0Mean",
+        "seirPhydynR0Sd",
+        "seirPhydynGammaPrior",
+        "seirPhydynOriginPrior",
+        "seirPhydynMigPrior",
+        "seirPhydynSubsteps",
+        "weightSeirPhydynR0",
+        "weightSeirPhydynGamma",
+        "weightSeirPhydynOrigin",
+        "weightSeirPhydynMig",
+        "weightSeirPhydynN"
+      ],
+      "requiredOptionKeys": [
+        "seirPhydynDemeData"
+      ],
+      "requiresInput": [
+        "dates"
+      ],
+      "priority": 0,
+      "category": "phylogeography",
+      "description": "Multi-deme SIR-structured coalescent (the structured sibling of --phydyn, coalescent analog of --bdmm): a deterministic per-deme SIR pins each deme's Ne_i(t); lineages carry a deme, coalesce within-deme, and migrate (MASCO-style). Delivers per-deme R_0, recovery rate γ, prevalence.",
+      "displayName": "Structured PhyDyn (multi-deme SIR coalescent)",
+      "impliesTimeTreeMessage": "--seir-phydyn implies --time-tree (Mode-2): the structured SIR coalescent scores node times (serial tip ages via --dates; per-leaf demes via --seir-phydyn-deme-data).",
+      "requiresBinaryTree": true,
+      "outputs": [
+        "timed-tree"
+      ],
+      "requiresLeafAnnotations": [
+        "phylogeography.deme"
+      ],
+      "parameters": [
+        {
+          "name": "seirphydyn.R0",
+          "semanticType": "positive-real",
+          "displayName": "Per-deme R_0",
+          "description": "Per-deme basic reproduction number (length-K vector)."
+        },
+        {
+          "name": "seirphydyn.gamma",
+          "semanticType": "rate",
+          "displayName": "Recovery rate γ",
+          "description": "Shared pure recovery rate γ (no sampling removal in the coalescent)."
+        },
+        {
+          "name": "seirphydyn.origin",
+          "semanticType": "positive-real",
+          "displayName": "Origin height above root",
+          "description": "Shared epidemic origin, sampled strictly above the root."
+        },
+        {
+          "name": "seirphydyn.migration",
+          "semanticType": "rate",
+          "displayName": "Between-deme migration",
+          "description": "Backward between-deme migration rates (K(K−1) off-diagonal)."
+        },
+        {
+          "name": "seirphydyn.N",
+          "semanticType": "positive-real",
+          "displayName": "Per-deme population N",
+          "description": "Per-deme total (S+I) size — fixed unless --seir-phydyn-sample-n."
+        }
+      ],
+      "operators": [
+        {
+          "name": "seirphydyn.R0Slide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "seirphydyn.gammaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "seirphydyn.originSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "seirphydyn.migSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "seirphydyn.NSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "groupNotes": [
+        {
+          "group": "phylogeography",
+          "whenActive": "Structured PhyDyn (multi-deme SIR coalescent) is selected under Trees.",
+          "always": "Mechanistic structured-coalescent phylogeography is under Trees (structured PhyDyn)."
+        }
+      ],
+      "inputLeafAnnotations": {
+        "dates": "sampling.date"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "epiinf-tree-prior",
+      "flagKey": "epiinf",
+      "cliFlag": "--epiinf",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "epiinfRho",
+        "epiinfSubsteps",
+        "epiinfReMean",
+        "epiinfReSd",
+        "epiinfDeltaPrior",
+        "epiinfRootPrior",
+        "weightEpiinfRe",
+        "weightEpiinfDelta",
+        "weightEpiinfSamplingProportion"
+      ],
+      "requiresInput": [
+        "dates"
+      ],
+      "priority": 0,
+      "category": "tree-prior",
+      "description": "Exact stochastic-epidemic tree likelihood (Vaughan et al.): the tractable linear birth-death limit, integrated by the EpiInf master-equation ODE scheme; delivers R_e, δ, sampling proportion.",
+      "displayName": "EpiInf (stochastic-epidemic tree likelihood)",
+      "impliesTimeTreeMessage": "--epiinf implies --time-tree (Mode-2): the EpiInf stochastic-epidemic prior scores node times (serial tip ages via --dates).",
+      "outputs": [
+        "timed-tree"
+      ],
+      "parameters": [
+        {
+          "name": "epiinf.Re",
+          "semanticType": "positive-real",
+          "displayName": "Effective reproduction number R_e",
+          "description": "Effective reproduction number R_e=λ/δ."
+        },
+        {
+          "name": "epiinf.delta",
+          "semanticType": "rate",
+          "displayName": "Becoming-uninfectious rate δ",
+          "description": "Becoming-uninfectious rate δ=μ+ψ."
+        },
+        {
+          "name": "epiinf.s",
+          "semanticType": "probability",
+          "displayName": "Sampling proportion s",
+          "description": "Sampling proportion s=ψ/δ ∈ [0,1]."
+        }
+      ],
+      "operators": [
+        {
+          "name": "epiinf.ReSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "epiinf.deltaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "epiinf.sSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "inputLeafAnnotations": {
+        "dates": "sampling.date"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "growth-coalescent-exp-tree-prior",
+      "flagKey": "growthCoalescentExp",
+      "cliFlag": "--growth-coalescent-exp",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "growthExpNePrior",
+        "growthExpRateSd",
+        "weightGrowthExpNe",
+        "weightGrowthExpRate"
+      ],
+      "priority": 31,
+      "category": "tree-prior",
+      "description": "Parametric coalescent with an exponentially growing/declining population Ne(t)=Ne0·e^{−g·t}.",
+      "displayName": "Exponential-growth coalescent",
+      "doc": "**Exponential-growth coalescent**: Ne(t)=Ne₀·e^(−g·t) — read a growth rate off dated genomes. [Griffiths & Tavaré (1994)](https://pubmed.ncbi.nlm.nih.gov/7800710/).",
+      "impliesTimeTreeMessage": "--growth-coalescent-exp implies --time-tree (Mode-2): the growth coalescent scores node times (serial tip ages via --dates).",
+      "outputs": [
+        "timed-tree",
+        "trajectory"
+      ],
+      "parameters": [
+        {
+          "name": "growth.Ne0",
+          "semanticType": "positive-real",
+          "displayName": "Present effective size Ne0",
+          "description": "Effective population size at the present; conjugate-Gibbs resampled."
+        },
+        {
+          "name": "growth.growthRate",
+          "semanticType": "real",
+          "displayName": "Growth rate g",
+          "description": "Signed exponential growth rate (g>0 growing, g<0 declining)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "growth.Ne0Gibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "growth.growthRateSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "trajectory": "Effective population size Ne(t) = Ne₀·e^(−g·t)."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "growth-coalescent-logistic-tree-prior",
+      "flagKey": "growthCoalescentLogistic",
+      "cliFlag": "--growth-coalescent-logistic",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "growthLogisticN0Prior",
+        "growthLogisticKPrior",
+        "growthLogisticRateSd",
+        "weightGrowthLogisticN0",
+        "weightGrowthLogisticK",
+        "weightGrowthLogisticRate"
+      ],
+      "priority": 30,
+      "category": "tree-prior",
+      "description": "Parametric coalescent with a logistic population Ne(t) (present size N0, carrying capacity K, growth rate g).",
+      "displayName": "Logistic-growth coalescent",
+      "doc": "**Logistic-growth coalescent**: a saturating population (present size N₀, capacity K, rate g). [Pybus et al. (2000)](https://doi.org/10.1126/science.1058321).",
+      "impliesTimeTreeMessage": "--growth-coalescent-logistic implies --time-tree (Mode-2): the logistic-growth coalescent scores node times (serial tip ages via --dates).",
+      "outputs": [
+        "timed-tree",
+        "trajectory"
+      ],
+      "parameters": [
+        {
+          "name": "growth.N0",
+          "semanticType": "positive-real",
+          "displayName": "Present size N0",
+          "description": "Effective population size at the present."
+        },
+        {
+          "name": "growth.K",
+          "semanticType": "positive-real",
+          "displayName": "Carrying capacity K",
+          "description": "Logistic carrying capacity."
+        },
+        {
+          "name": "growth.growthRate",
+          "semanticType": "real",
+          "displayName": "Growth rate g",
+          "description": "Signed logistic growth rate."
+        }
+      ],
+      "operators": [
+        {
+          "name": "growth.N0Slide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "growth.KSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "growth.growthRateSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "trajectory": "Logistic effective population size Ne(t)."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "bdmm-tree-prior",
+      "flagKey": "bdmm",
+      "cliFlag": "--bdmm",
+      "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography"
+      ],
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "bdmmDemeData",
+        "bdmmIntervals",
+        "bdmmChangeTimes",
+        "bdmmRho",
+        "bdmmReSd",
+        "bdmmDeltaPrior",
+        "bdmmMigPrior",
+        "bdmmRootPrior",
+        "bdmmSkylineDelta",
+        "bdmmSkylineS",
+        "bdmmSkylineMig",
+        "bdmmOriginFreq",
+        "bdmmOriginFreqAlpha",
+        "weightBdmmRe",
+        "weightBdmmDelta",
+        "weightBdmmSamplingProportion",
+        "weightBdmmMigration",
+        "weightBdmmOriginFreq"
+      ],
+      "requiredOptionKeys": [
+        "bdmmDemeData"
+      ],
+      "requiresInput": [
+        "dates"
+      ],
+      "priority": 27,
+      "category": "phylogeography",
+      "description": "Multi-type / structured birth-death-migration: per-type R_e + between-type migration (structured epidemics).",
+      "displayName": "BDMM (multi-type birth-death)",
+      "doc": "**BDMM** — multi-type birth–death-migration: per-type R_e + between-type migration (structured epidemics). [Kühnert et al. (2016)](https://pubmed.ncbi.nlm.nih.gov/27189573/).",
+      "impliesTimeTreeMessage": "--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).",
+      "requiresBinaryTree": true,
+      "outputs": [
+        "timed-tree",
+        "trajectory",
+        "node-label",
+        "scalar-posterior"
+      ],
+      "requiresLeafAnnotations": [
+        "phylogeography.deme"
+      ],
+      "parameters": [
+        {
+          "name": "bdmm.Re",
+          "semanticType": "positive-real",
+          "displayName": "Per-type R_e",
+          "description": "Per-type (and, with --bdmm-intervals L>1, per-interval time-skyline) effective reproduction number (length-L·K vector, interval-major)."
+        },
+        {
+          "name": "bdmm.delta",
+          "semanticType": "rate",
+          "displayName": "Becoming-uninfectious rate δ",
+          "description": "Shared becoming-uninfectious rate."
+        },
+        {
+          "name": "bdmm.s",
+          "semanticType": "probability",
+          "displayName": "Sampling proportion s",
+          "description": "Sampling proportion ∈ [0,1] (per-interval time-skyline with --bdmm-skyline-s)."
+        },
+        {
+          "name": "bdmm.migration",
+          "semanticType": "rate",
+          "displayName": "Between-type migration",
+          "description": "Forward between-type migration rates (K(K−1) off-diagonal; per-interval time-skyline with --bdmm-skyline-mig)."
+        },
+        {
+          "name": "bdmm.originFreq",
+          "semanticType": "probability",
+          "displayName": "Origin type-frequency π",
+          "description": "Sampled origin type-frequency simplex (K-vector; opt-in --bdmm-origin-freq, else fixed uniform 1/K)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "bdmm.ReSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdmm.deltaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdmm.sSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdmm.migSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "bdmm.originFreqSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "groupNotes": [
+        {
+          "group": "phylogeography",
+          "whenActive": "BDMM (multi-type birth-death) is selected under Trees.",
+          "always": "Structured birth-death phylogeography is under Trees (BDMM)."
+        }
+      ],
+      "outputDocs": {
+        "trajectory": "Per-type effective reproduction number R_e(t).",
+        "node-label": "Ancestral type / deme at each node.",
+        "scalar-posterior": "Per-type R_e, migration rates."
+      },
+      "inputLeafAnnotations": {
+        "dates": "sampling.date"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "masco-tree-prior",
+      "flagKey": "masco",
+      "cliFlag": "--masco",
+      "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography"
+      ],
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "mascoDemeData",
+        "mascoNe",
+        "mascoMigration",
+        "mascoNePrior",
+        "mascoMigPrior",
+        "mascoNeIntervals",
+        "mascoNeChangeTimes",
+        "weightMascoNe",
+        "weightMascoMigration"
+      ],
+      "requiredOptionKeys": [
+        "mascoDemeData"
+      ],
+      "priority": 26,
+      "category": "phylogeography",
+      "description": "Structured (multi-deme) coalescent with migration.",
+      "displayName": "MASCOT (structured coalescent)",
+      "doc": "**MASCOT** — the structured (multi-deme) coalescent with migration, marginalised over lineage demes. [Müller et al. (2017)](https://pubmed.ncbi.nlm.nih.gov/28666382/).",
+      "impliesTimeTreeMessage": "--masco implies --time-tree (Mode-2): the structured coalescent needs node times.",
+      "requiresBinaryTree": true,
+      "outputs": [
+        "timed-tree",
+        "node-label"
+      ],
+      "requiresLeafAnnotations": [
+        "phylogeography.deme"
+      ],
+      "parameters": [
+        {
+          "name": "mascot.Ne",
+          "semanticType": "positive-real",
+          "displayName": "Per-deme effective size Ne",
+          "description": "Per-deme effective population size (length-K vector)."
+        },
+        {
+          "name": "mascot.migration",
+          "semanticType": "rate",
+          "displayName": "Between-deme migration",
+          "description": "Backward between-deme migration rates (K(K−1) off-diagonal)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "mascot.NeSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mascot.migSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "groupNotes": [
+        {
+          "group": "phylogeography",
+          "whenActive": "MASCO (structured coalescent) is selected under Trees.",
+          "always": "Structured-coalescent phylogeography is under Trees (MASCO)."
+        }
+      ],
+      "outputDocs": {
+        "node-label": "Ancestral deme (geographic state) at each node."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "constant-coalescent",
+      "flagKey": "timeTree",
+      "cliFlag": "--time-tree",
+      "exclusiveGroup": "tree-prior",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "coalescentNe"
+      ],
+      "priority": 36,
+      "category": "tree-prior",
+      "description": "The default genealogy prior for a dated (time-calibrated) tree: a constant effective population size Ne (Kingman / serial coalescent).",
+      "displayName": "Constant-size coalescent",
+      "doc": "The neutral **coalescent** under a constant effective population size *Ne* — the standard neutral genealogy prior. [Kingman (1982)](https://doi.org/10.1016/0304-4149(82)90011-4).",
+      "specType": "constantCoalescent",
+      "outputs": [
+        "timed-tree"
+      ],
+      "parameters": [
+        {
+          "name": "coalescent.Ne",
+          "semanticType": "positive-real",
+          "displayName": "Effective population size Ne",
+          "description": "Constant coalescent effective population size (Gibbs-resampled from the conjugate Gamma)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "coalescent.NeGibbs",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "timed-tree": "The dated genealogy + effective population size Ne."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "gtr",
+      "flagKey": "gtr",
+      "cliFlag": "--gtr",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "weightGtrFreq",
+        "weightGtrExch"
+      ],
+      "ownsSubstitution": true,
+      "factorComposition": "folded-composable",
+      "priority": 25,
+      "category": "substitution",
+      "description": "General time-reversible substitution.",
+      "displayName": "GTR",
+      "doc": "**General time-reversible** substitution — the standard nucleotide/amino-acid reversible model. Tavaré (1986); [Lanave et al. (1984)](https://doi.org/10.1007/BF02101990).",
+      "specType": "gtrBlockGibbs",
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "gtr.frequencies",
+          "semanticType": "simplex",
+          "displayName": "Equilibrium frequencies π",
+          "description": "Stationary residue frequencies."
+        },
+        {
+          "name": "gtr.exchangeabilities",
+          "semanticType": "simplex",
+          "displayName": "Exchangeabilities",
+          "description": "Symmetric exchangeability rates (weakly identified for protein — off by default)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "freqBlockGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "exchBlockGibbs",
+          "defaultWeight": 0
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "Equilibrium frequencies π and exchangeability rates."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "c-mixture",
+      "flagKey": "sampleCmixture",
+      "cliFlag": "--sample-cmixture",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "weightCmixtureWeights",
+        "weightCmixtureProfiles",
+        "weightCmixtureExch"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "factorComposition": "folded-exclusive",
+      "priority": 24,
+      "category": "substitution",
+      "description": "Data-informed site-class substitution mixture.",
+      "displayName": "Site-class mixture",
+      "doc": "A data-informed **site-class mixture** of reversible substitution matrices.",
+      "specType": "cMixtureBlockGibbs",
+      "outputs": [
+        "site-label",
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "mix.frequencies",
+          "semanticType": "simplex",
+          "displayName": "Per-class frequencies",
+          "description": "Per-class equilibrium frequencies."
+        },
+        {
+          "name": "mix.exchangeabilities",
+          "semanticType": "simplex",
+          "displayName": "Per-class exchangeabilities",
+          "description": "Per-class exchangeability rates."
+        }
+      ],
+      "operators": [
+        {
+          "name": "mixWeightGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mixProfileGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mixExchGibbs",
+          "defaultWeight": 0
+        }
+      ],
+      "outputDocs": {
+        "site-label": "Per-site substitution-class assignment.",
+        "scalar-posterior": "Per-class frequencies / exchangeabilities."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "goldman-yang",
+      "flagKey": "sampleGyOmega",
+      "cliFlag": "--sample-gy-omega",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "sampleGyKappa",
+        "weightGyOmega",
+        "weightGyKappa"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "alphabetKinds": [
+        "codon"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 22,
+      "category": "substitution",
+      "description": "Codon dN/dS (ω) substitution.",
+      "displayName": "Goldman-Yang M0 (Ka/Ks)",
+      "doc": "**Goldman–Yang M0** codon model — a single genome-wide dN/dS ratio ω. [Goldman & Yang (1994)](https://pubmed.ncbi.nlm.nih.gov/7968486/).",
+      "specType": "goldmanYangKaKs",
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "codon.omega",
+          "semanticType": "positive-real",
+          "displayName": "dN/dS ratio ω",
+          "description": "Nonsynonymous/synonymous substitution-rate ratio."
+        },
+        {
+          "name": "codon.kappa",
+          "semanticType": "positive-real",
+          "displayName": "Transition/transversion κ",
+          "description": "Transition/transversion rate ratio (optional)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "omegaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "kappaSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "Genome-wide dN/dS ratio ω (and κ)."
+      },
+      "optionMasters": {
+        "weightGyKappa": "sampleGyKappa"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "codon-site-omega",
+      "flagKey": "sampleSiteOmega",
+      "cliFlag": "--sample-site-omega",
+      "exclusiveGroup": "substitution-factor",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "alphabetKinds": [
+        "codon"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 21,
+      "category": "substitution",
+      "description": "Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).",
+      "displayName": "Codon site-ω selection mixture",
+      "doc": "**Per-site** dN/dS: detect positively-selected sites (FUBAR-style empirical Bayes). [Murrell et al. (2013)](https://pubmed.ncbi.nlm.nih.gov/23420840/).",
+      "specType": "codonSiteOmega",
+      "outputs": [
+        "site-quantity",
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "siteOmega.weights",
+          "semanticType": "simplex",
+          "displayName": "ω-grid class weights",
+          "description": "Mixture weights over the fixed ω grid (conjugate Dirichlet)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "siteOmega.reassignGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "siteOmega.weightGibbs",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "site-quantity": "Per-site dN/dS (ω) posterior — positive-selection signal.",
+        "scalar-posterior": "ω-grid class weights."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "raser",
+      "flagKey": "sampleRaser",
+      "cliFlag": "--sample-raser",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "weightRaserNu",
+        "weightRaserAlpha"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 18,
+      "category": "substitution",
+      "description": "Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).",
+      "displayName": "RASER covarion (heterotachy)",
+      "doc": "**Covarion / SSRV** heterotachy — a hidden rate class switches along branches at rate ν. [Tuffley & Steel (1998)](https://pubmed.ncbi.nlm.nih.gov/9401352/); [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
+      "specType": "raser",
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "raser.nu",
+          "semanticType": "rate",
+          "displayName": "Switching rate ν",
+          "description": "Rate at which the hidden rate class switches along branches."
+        },
+        {
+          "name": "raser.gammaAlpha",
+          "semanticType": "positive-real",
+          "displayName": "Γ shape α",
+          "description": "Shape of the Γ rate classes tensored with the switch (optional)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "nuSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "alphaSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "Switching rate ν (heterotachy strength)."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "raser-persite",
+      "flagKey": "sampleRaserPersite",
+      "cliFlag": "--sample-raser-persite",
+      "exclusiveGroup": "substitution-factor",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 17,
+      "category": "substitution",
+      "description": "Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.",
+      "displayName": "RASER per-site rate shifts",
+      "doc": "**RASER per-site** rate-shift detection + a shift-branch report. [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
+      "specType": "raserPerSite",
+      "outputs": [
+        "site-quantity",
+        "node-label",
+        "node-quantity",
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "siteNu.weights",
+          "semanticType": "simplex",
+          "displayName": "ν-grid class weights",
+          "description": "Mixture weights over the fixed ν grid (conjugate Dirichlet)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "siteNu.reassignGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "siteNu.weightGibbs",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "site-quantity": "Per-site rate-shift propensity (P(ν>0)).",
+        "node-label": "The branches on which a site’s rate shifts.",
+        "node-quantity": "Expected number of rate switches per branch (Nielsen-2002 stochastic-mapping count).",
+        "scalar-posterior": "ν-grid class weights."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "branch-omega",
+      "flagKey": "branchOmega",
+      "cliFlag": "--branch-omega",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "weightBranchOmega"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "alphabetKinds": [
+        "codon"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 20,
+      "category": "substitution",
+      "description": "Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).",
+      "displayName": "Branch-site ω (lineage selection)",
+      "doc": "The PAML **two-ratio branch** model — a foreground clade with its own ω (lineage-specific selection). [Yang & Nielsen (1998)](https://pubmed.ncbi.nlm.nih.gov/9541535/).",
+      "specType": "branchOmega",
+      "outputs": [
+        "scalar-posterior",
+        "node-label"
+      ],
+      "parameters": [
+        {
+          "name": "branchSub.classParams",
+          "semanticType": "positive-real",
+          "displayName": "Per-class ω (bg, fg)",
+          "description": "Per-branch-class dN/dS ratios (length-C vector: background, foreground)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "omegaSlide0",
+          "defaultWeight": 1
+        },
+        {
+          "name": "omegaSlide1",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "Foreground vs background dN/dS (ω).",
+        "node-label": "Foreground vs background branch assignment."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "branch-site-omega",
+      "flagKey": "branchSiteOmega",
+      "cliFlag": "--branch-site-omega",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "weightBranchSiteOmega"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "alphabetKinds": [
+        "codon"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 19,
+      "category": "substitution",
+      "description": "Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).",
+      "displayName": "Branch-site ω (Yang-Nielsen model A)",
+      "doc": "**Branch-site model A** — site×branch positive selection on a foreground clade. [Zhang, Nielsen & Yang (2005)](https://pubmed.ncbi.nlm.nih.gov/16107592/).",
+      "specType": "branchSiteOmega",
+      "outputs": [
+        "site-quantity",
+        "scalar-posterior",
+        "node-label"
+      ],
+      "parameters": [
+        {
+          "name": "branchSite.omegas",
+          "semanticType": "positive-real",
+          "displayName": "ω pair (ω0, ω2)",
+          "description": "Purifying ω0 and positive-selection ω2≥1."
+        },
+        {
+          "name": "branchSite.weights",
+          "semanticType": "simplex",
+          "displayName": "Site-class weights",
+          "description": "Mixture weights over the 4 site-classes (conjugate Dirichlet)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "branchSite.reassignGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "branchSite.weightGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "omega0Slide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "omega2Slide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "site-quantity": "Per-site P(positive selection) on the foreground clade.",
+        "scalar-posterior": "ω₀, ω₂ and site-class weights.",
+        "node-label": "Foreground-clade membership per branch."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "mutsel",
+      "flagKey": "sampleMutsel",
+      "cliFlag": "--sample-mutsel",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "sampleMutselKappa",
+        "mutselKappa",
+        "mutselFitnessSd",
+        "mutselNucFreqs",
+        "mutselFitness",
+        "weightMutselFitness",
+        "weightMutselKappa"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "alphabetKinds": [
+        "codon"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 0,
+      "category": "substitution",
+      "description": "Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.",
+      "displayName": "MutSel (mutation-selection codon model)",
+      "specType": "mutSel",
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "mutsel.fitness",
+          "semanticType": "real",
+          "displayName": "Amino-acid / codon scaled fitnesses F",
+          "description": "Per-amino-acid (19 free) or per-codon (60 free) scaled selection coefficients, one reference pinned to 0."
+        },
+        {
+          "name": "mutsel.kappa",
+          "semanticType": "positive-real",
+          "displayName": "Mutation transition/transversion κ",
+          "description": "Nucleotide-mutation transition/transversion rate ratio (optional)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "fitnessSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "kappaSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "optionMasters": {
+        "weightMutselKappa": "sampleMutselKappa"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "mutsel-sites",
+      "flagKey": "sampleMutselSites",
+      "cliFlag": "--sample-mutsel-sites",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "mutselSitesKappa",
+        "mutselSitesFitnessSd",
+        "mutselSitesConc",
+        "mutselSitesNucFreqs",
+        "weightMutselSitesFitness",
+        "weightMutselSitesReassign",
+        "weightMutselSitesWeights"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "alphabetKinds": [
+        "codon"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 0,
+      "category": "substitution",
+      "description": "Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.",
+      "displayName": "MutSel-CAT (site-heterogeneous fitness)",
+      "specType": "mutSelSites",
+      "outputs": [
+        "site-quantity",
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "siteMutsel.fitness",
+          "semanticType": "real",
+          "displayName": "Per-class fitness profiles",
+          "description": "K amino-acid scaled-fitness profiles (each 19 free, one reference pinned to 0)."
+        },
+        {
+          "name": "siteMutsel.weights",
+          "semanticType": "simplex",
+          "displayName": "Profile-class weights",
+          "description": "Mixture weights over the K fitness profiles (conjugate Dirichlet)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "siteMutsel.reassignGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "siteMutsel.weightGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "siteMutsel.fitnessSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "version": "1.0.0"
+    },
+    {
+      "name": "tkfdp",
+      "flagKey": "sampleTkfdp",
+      "cliFlag": "--sample-tkfdp",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "tkfdpSigmaH",
+        "tkfdpAlphaz",
+        "tkfdpReassignSubsample",
+        "weightTkfdpTopology"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 16,
+      "category": "substitution",
+      "description": "Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).",
+      "displayName": "TKF-DP (Potts model)",
+      "doc": "The EvolMoves **TKF-DP** correlated-substitution model — alignment columns cluster into co-evolving groups (pairwise coupling) over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
+      "specType": "columnCRPCap2",
+      "intrinsicSampling": true,
+      "outputs": [
+        "coupling-matrix"
+      ],
+      "proposalMoveKeys": [
+        "weightTkfdpTopology"
+      ],
+      "parameters": [
+        {
+          "name": "potts.coupling",
+          "semanticType": "real",
+          "displayName": "Potts coupling",
+          "description": "Pairwise column-coupling strength."
+        },
+        {
+          "name": "crp.alphaZ",
+          "semanticType": "positive-real",
+          "displayName": "CRP concentration α",
+          "description": "Dirichlet-process concentration for the column partition."
+        }
+      ],
+      "operators": [
+        {
+          "name": "cluster.reassignColumns",
+          "defaultWeight": 1
+        },
+        {
+          "name": "cluster.pottsSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "cluster.alphaZSlice",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "coupling-matrix": "Column×column co-evolution coupling (pairwise)."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "dynfield",
+      "flagKey": "sampleDynfield",
+      "cliFlag": "--sample-dynfield",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "dynfieldClasses",
+        "dynfieldFields",
+        "dynfieldAlphaz",
+        "dynfieldRhoChain",
+        "dynfieldFieldRateBins",
+        "dynfieldFieldRateAlpha",
+        "dynfieldFieldRatePinv",
+        "dynfieldSiteRateBins",
+        "dynfieldSiteRateAlpha",
+        "dynfieldSiteRatePinv",
+        "weightDynfieldSplitMerge",
+        "weightDynfieldFieldRate",
+        "weightDynfieldSiteRate"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 15,
+      "category": "substitution",
+      "description": "Correlated-substitution model — co-evolving column groups via a latent field, capturing multi-column (not just pairwise) covariation.",
+      "displayName": "TKF-DP (dynamic latent field)",
+      "doc": "The EvolMoves **TKF-DP dynamic latent field** — an exact polynomial model of column co-evolution (multi-column groups, beyond pairwise) over the TKF92 process.",
+      "specType": "columnDynfield",
+      "intrinsicSampling": true,
+      "outputs": [
+        "coupling-matrix"
+      ],
+      "proposalMoveKeys": [
+        "weightDynfieldSplitMerge"
+      ],
+      "parameters": [
+        {
+          "name": "dynfield.piArch",
+          "semanticType": "simplex",
+          "displayName": "Archetype stationaries",
+          "description": "Shared vocabulary of archetype equilibrium distributions."
+        },
+        {
+          "name": "dynfield.rhoBetas",
+          "semanticType": "real",
+          "displayName": "Field flip-rate ρ",
+          "description": "Latent-field switching-rate parameters."
+        }
+      ],
+      "operators": [
+        {
+          "name": "dynfield.archReassignGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "dynfield.piClassGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "dynfield.rhoChainGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "dynfield.rhoArchTsbGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "dynfield.siteClassGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "dynfield.piArchBlockGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "dynfield.archSplitMerge",
+          "defaultWeight": 0
+        },
+        {
+          "name": "dynfield.fieldRateAlphaSlide",
+          "defaultWeight": 0
+        },
+        {
+          "name": "dynfield.fieldRatePinvSlide",
+          "defaultWeight": 0
+        },
+        {
+          "name": "dynfield.siteRateAlphaSlide",
+          "defaultWeight": 0
+        },
+        {
+          "name": "dynfield.siteRatePinvSlide",
+          "defaultWeight": 0
+        }
+      ],
+      "outputDocs": {
+        "coupling-matrix": "Column×column co-evolution coupling (latent field)."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "partition-rate",
+      "flagKey": "partition",
+      "cliFlag": "--partition",
+      "exclusiveGroup": "substitution-factor",
+      "optionKeys": [
+        "partitionConc",
+        "partitionModel",
+        "partitionFreqConc",
+        "partitionExchConc",
+        "weightPartitionRate",
+        "weightPartitionFreq",
+        "weightPartitionExch"
+      ],
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 0,
+      "category": "substitution",
+      "description": "Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model, OR (unlinked-gtr) its own full GTR model.",
+      "displayName": "Partitioned relative rates",
+      "specType": "partitionRate",
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "partition.rates",
+          "semanticType": "simplex",
+          "displayName": "Per-category rate mass",
+          "description": "Rate-mass simplex q (q_k = p_k·r_k); the per-category relative rate is r_k = q_k/p_k with Σ p_k r_k = 1."
+        },
+        {
+          "name": "partition.freqs",
+          "semanticType": "simplex",
+          "displayName": "Per-category frequencies",
+          "description": "Under unlinked-gtr: each category’s own equilibrium frequencies π_k."
+        },
+        {
+          "name": "partition.exch",
+          "semanticType": "simplex",
+          "displayName": "Per-category exchangeabilities",
+          "description": "Under unlinked-gtr: each category’s own GTR exchangeabilities ρ_k."
+        }
+      ],
+      "operators": [
+        {
+          "name": "partition.rateSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "partition.freqSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "partition.exchSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "version": "1.0.0"
+    },
+    {
+      "name": "cat",
+      "flagKey": "sampleCat",
+      "cliFlag": "--sample-cat",
+      "exclusiveGroup": "substitution-factor",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 23,
+      "category": "substitution",
+      "description": "Dirichlet-process site-profile mixture.",
+      "displayName": "CAT (PhyloBayes DP)",
+      "doc": "**CAT** (PhyloBayes) — a Dirichlet-process mixture of site-specific equilibrium profiles. [Lartillot & Philippe (2004)](https://pubmed.ncbi.nlm.nih.gov/15014145/).",
+      "specType": "catPoisson",
+      "outputs": [
+        "site-label"
+      ],
+      "parameters": [
+        {
+          "name": "cat.profiles",
+          "semanticType": "simplex",
+          "displayName": "Per-class profiles",
+          "description": "Per-class F81/Poisson equilibrium profiles."
+        },
+        {
+          "name": "cat.alphaZ",
+          "semanticType": "positive-real",
+          "displayName": "DP concentration α",
+          "description": "Dirichlet-process concentration for the site-class partition."
+        }
+      ],
+      "operators": [
+        {
+          "name": "cat.reassignGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "cat.profileSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "cat.alphaZSlice",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "site-label": "Per-site CAT profile-class assignment."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "mixdom",
+      "flagKey": "mixdom",
+      "cliFlag": "--mixdom",
+      "exclusiveGroup": "substitution-factor",
+      "sampledFlagKey": "sampleMixdom",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "ownsIndel": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 14,
+      "category": "substitution",
+      "description": "Domain-wise Phylo-HMM (owns substitution + indel).",
+      "displayName": "MixDom (mixture of TKF92 domains)",
+      "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",
+      "specType": "mixdom",
+      "sampledParamsLabel": "the per-domain profiles (equilibria, exchangeabilities)",
+      "outputs": [
+        "site-label"
+      ],
+      "parameters": [],
+      "operators": [],
+      "groupNotes": [
+        {
+          "group": "indel",
+          "whenActive": "MixDom owns the indel factor (it is selected under Substitution).",
+          "always": "MixDom supplies its own indel model — pick it under Substitution."
+        }
+      ],
+      "outputDocs": {
+        "site-label": "Per-column evolutionary-domain assignment."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "mixdom-sampled",
+      "flagKey": "sampleMixdom",
+      "cliFlag": "--sample-mixdom",
+      "exclusiveGroup": "substitution-factor",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites"
+      ],
+      "ownsSubstitution": true,
+      "ownsIndel": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 13,
+      "category": "substitution",
+      "description": "MixDom with resampled parameters.",
+      "displayName": "MixDom (sampled)",
+      "doc": "Domain-wise phylo-HMM (as *MixDom*) with its per-domain parameters **co-sampled** during MCMC.",
+      "specType": "mixdomTrain",
+      "variantOf": "mixdom",
+      "outputs": [
+        "site-label"
+      ],
+      "parameters": [
+        {
+          "name": "mixdom.freq",
+          "semanticType": "simplex",
+          "displayName": "Per-domain frequencies",
+          "description": "Per-domain equilibrium frequencies."
+        },
+        {
+          "name": "mixdom.exch",
+          "semanticType": "simplex",
+          "displayName": "Per-domain exchangeabilities",
+          "description": "Per-domain exchangeability rates."
+        }
+      ],
+      "operators": [
+        {
+          "name": "mixdomFreqGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mixdomExchGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mixdomKappaMainGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mixdomNuGibbs",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mixdomIndelKappaSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "site-label": "Per-column evolutionary-domain assignment."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "electric-monk",
+      "flagKey": "electricMonk",
+      "cliFlag": "--electric-monk",
+      "exclusiveGroup": "indel-factor",
+      "ownsIndel": true,
+      "disablesMoves": [
+        "alignSubtree",
+        "alignBranch",
+        "alignNode",
+        "alignBranchFull",
+        "alignNodeFull",
+        "pruneGraftAlign",
+        "nniAlign",
+        "slideNodeAlign",
+        "reattachMtm",
+        "batchReattach",
+        "tkfdpTopology",
+        "timeValidSlideMtm",
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 0,
+      "category": "indel",
+      "description": "Hold the input alignment fixed and IGNORE the indel part of the likelihood: gaps are treated as missing data and the indel model is switched OFF, so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). The tree and substitution parameters are still sampled; the alignment is not. Composes with any substitution model.",
+      "displayName": "Fixed alignment",
+      "specType": "electricMonk",
+      "ingestGapsAsMissing": true,
+      "parameters": [],
+      "operators": [],
+      "version": "1.0.0"
+    },
+    {
+      "name": "summed-out",
+      "flagKey": "summedOutMsa",
+      "cliFlag": "--summed-out-msa",
+      "exclusiveGroup": "indel-factor",
+      "ownsIndel": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 10,
+      "category": "indel",
+      "description": "Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
+      "displayName": "Marginalise indels; sample ancestral sequences",
+      "doc": "An **experimental / reference** indel scheme — the alignment (indels) is marginalised out, with ancestral sequences carried as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
+      "experimental": true,
+      "parameters": [],
+      "operators": [],
+      "version": "1.0.0"
+    },
+    {
+      "name": "mixfrag",
+      "flagKey": "mixfrag",
+      "cliFlag": "--mixfrag",
+      "exclusiveGroup": "indel-factor",
+      "sampledFlagKey": "sampleMixfrag",
+      "ownsIndel": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 12,
+      "category": "indel",
+      "description": "Fragment-mixture indel model.",
+      "displayName": "MixFrag (TKF92 with geometric mixture on fragment lengths)",
+      "doc": "**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments.",
+      "specType": "mixfrag",
+      "sampledParamsLabel": "the fragtype mixture (extension, weights)",
+      "parameters": [],
+      "operators": [],
+      "version": "1.0.0"
+    },
+    {
+      "name": "mixfrag-sampled",
+      "flagKey": "sampleMixfrag",
+      "cliFlag": "--sample-mixfrag",
+      "exclusiveGroup": "indel-factor",
+      "ownsIndel": true,
+      "disablesMoves": [
+        "sliceBranch"
+      ],
+      "factorComposition": "override-single-class",
+      "priority": 11,
+      "category": "indel",
+      "description": "MixFrag with resampled parameters.",
+      "displayName": "MixFrag (sampled)",
+      "doc": "MixFrag with its fragment parameters (extension, fragtype weights) **co-sampled** during MCMC.",
+      "specType": "mixfragSampling",
+      "variantOf": "mixfrag",
+      "parameters": [
+        {
+          "name": "mixfrag.ext",
+          "semanticType": "probability",
+          "displayName": "Fragment extension",
+          "description": "Per-fragtype extension probability."
+        },
+        {
+          "name": "mixfrag.weights",
+          "semanticType": "simplex",
+          "displayName": "Fragtype weights",
+          "description": "Mixture weights over fragment types."
+        }
+      ],
+      "operators": [
+        {
+          "name": "mixfragExtSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "mixfragWeightSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "indelRSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "MixFrag fragment-extension + fragtype weights."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "gamma-rate-mixture",
+      "flagKey": "gamma",
+      "cliFlag": "--gamma",
+      "optionKeys": [
+        "gamma",
+        "weightGammaAlpha"
+      ],
+      "priority": 9,
+      "category": "site-rate",
+      "description": "Among-site rate heterogeneity: a K-category discretised-Γ IID rate mixture (Yang 1994).",
+      "displayName": "+Γ (gamma rate variation)",
+      "doc": "**+Γ** among-site rate variation — a K-category discretised gamma. [Yang (1994)](https://pubmed.ncbi.nlm.nih.gov/7932792/).",
+      "specType": "gammaIidRateMixture",
+      "compositional": true,
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "rates.gammaAlpha",
+          "semanticType": "positive-real",
+          "displayName": "Γ shape α",
+          "description": "Gamma shape parameter — smaller α ⇒ more among-site rate heterogeneity."
+        }
+      ],
+      "operators": [
+        {
+          "name": "alphaSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "Γ shape α (among-site rate heterogeneity)."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "invariable-sites",
+      "flagKey": "invariable",
+      "cliFlag": "--invariable",
+      "optionKeys": [
+        "invariable",
+        "weightInvariablePinv"
+      ],
+      "priority": 8,
+      "category": "site-rate",
+      "description": "An invariable-sites class: a fraction p_inv of columns evolve at rate zero.",
+      "displayName": "+I (invariable sites)",
+      "doc": "**+I** — an invariable-sites class (a fraction of columns evolve at rate zero).",
+      "specType": "invariableSites",
+      "compositional": true,
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "rates.pInv",
+          "semanticType": "probability",
+          "displayName": "Invariable fraction p_inv",
+          "description": "Prior/posterior probability that a site is invariable (rate zero)."
+        }
+      ],
+      "operators": [
+        {
+          "name": "pInvSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "Invariable-sites fraction p_inv."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "indel-rates",
+      "flagKey": "sampleIndel",
+      "cliFlag": "--sample-indel",
+      "optionKeys": [
+        "sampleIndel",
+        "weightIndelKappa",
+        "weightIndelRate",
+        "weightIndelR",
+        "indelRatePriorMean"
+      ],
+      "priority": 7,
+      "category": "indel",
+      "description": "Resample the TKF92 insertion/deletion rates λ, μ and fragment-extension r under their priors.",
+      "displayName": "TKF92 indel rates (λ, μ, r)",
+      "doc": "Resample the **TKF92** insertion/deletion rates λ, μ and fragment-extension r. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
+      "specType": "indelRates",
+      "compositional": true,
+      "outputs": [
+        "scalar-posterior"
+      ],
+      "parameters": [
+        {
+          "name": "indel.lambda",
+          "semanticType": "rate",
+          "displayName": "Insertion rate λ",
+          "description": "TKF92 insertion rate."
+        },
+        {
+          "name": "indel.mu",
+          "semanticType": "rate",
+          "displayName": "Deletion rate μ",
+          "description": "TKF92 deletion rate."
+        },
+        {
+          "name": "indel.r",
+          "semanticType": "probability",
+          "displayName": "Fragment extension r",
+          "description": "TKF92 fragment-extension probability."
+        }
+      ],
+      "operators": [
+        {
+          "name": "indelKappaSlide",
+          "defaultWeight": 1
+        },
+        {
+          "name": "indelRateScale",
+          "defaultWeight": 1
+        },
+        {
+          "name": "indelRSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "scalar-posterior": "TKF92 indel rates λ, μ and fragment-extension r."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "trait-ctmc",
+      "flagKey": "traitCtmc",
+      "cliFlag": "--trait-ctmc",
+      "exclusiveGroups": [
+        "phylogeography"
+      ],
+      "optionKeys": [
+        "traitCtmc",
+        "traitData",
+        "traitKind",
+        "traitBssvs"
+      ],
+      "requiredOptionKeys": [
+        "traitData"
+      ],
+      "priority": 2,
+      "category": "phylogeography",
+      "description": "A discrete trait (e.g. sampling location) evolves down the tree under a reversible CTMC; ancestral-state reconstruction with optional BSSVS rate selection.",
+      "displayName": "Lemey phylogeography trait CTMC",
+      "doc": "**Bayesian phylogeography** — a discrete trait (e.g. location) evolves under a reversible CTMC; ancestral reconstruction + BSSVS. [Lemey et al. (2009)](https://pubmed.ncbi.nlm.nih.gov/19779555/).",
+      "specType": "traitCTMC",
+      "compositional": true,
+      "outputs": [
+        "node-label"
+      ],
+      "requiresLeafAnnotations": [
+        "phylogeography.deme"
+      ],
+      "parameters": [
+        {
+          "name": "trait.exch",
+          "semanticType": "simplex",
+          "displayName": "Exchangeabilities S",
+          "description": "Symmetric exchangeability rates (Dirichlet)."
+        },
+        {
+          "name": "trait.freq",
+          "semanticType": "simplex",
+          "displayName": "State frequencies φ",
+          "description": "Stationary trait-state frequencies (Dirichlet)."
+        },
+        {
+          "name": "trait.rate",
+          "semanticType": "rate",
+          "displayName": "Trait clock rate",
+          "description": "Per-trait overall CTMC rate."
+        }
+      ],
+      "operators": [
+        {
+          "name": "trait.exchMove",
+          "defaultWeight": 1
+        },
+        {
+          "name": "trait.freqMove",
+          "defaultWeight": 1
+        },
+        {
+          "name": "trait.rateSlide",
+          "defaultWeight": 1
+        }
+      ],
+      "outputDocs": {
+        "node-label": "Ancestral trait (e.g. sampling location) at each node."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "ucln-clock",
+      "flagKey": "timeTree",
+      "cliFlag": "--time-tree",
+      "exclusiveGroups": [
+        "clock"
+      ],
+      "optionKeys": [
+        "clockMean",
+        "clockSd"
+      ],
+      "requiresGroup": "tree-prior",
+      "priority": 6,
+      "category": "clock",
+      "description": "Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The default molecular clock for a dated tree.",
+      "displayName": "UCLN relaxed clock",
+      "doc": "**UCLN** uncorrelated-lognormal relaxed clock — per-branch rates i.i.d. lognormal. [Drummond et al. (2006)](https://doi.org/10.1371/journal.pbio.0040088).",
+      "specType": "uclnClock",
+      "compositional": true,
+      "outputs": [
+        "node-quantity"
+      ],
+      "parameters": [
+        {
+          "name": "tree.clockRates",
+          "semanticType": "positive-real",
+          "displayName": "Per-branch clock rates",
+          "description": "System-owned per-branch substitution-rate multipliers (scored i.i.d. lognormal)."
+        }
+      ],
+      "operators": [],
+      "outputDocs": {
+        "node-quantity": "Per-branch substitution rate (relaxed clock)."
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "strict-clock",
+      "flagKey": "strictClock",
+      "cliFlag": "--strict-clock",
+      "exclusiveGroups": [
+        "clock"
+      ],
+      "impliesTimeTree": true,
+      "optionKeys": [],
+      "requiresGroup": "tree-prior",
+      "priority": 5,
+      "category": "clock",
+      "description": "A single global substitution rate shared across all branches (the strict molecular clock).",
+      "displayName": "Strict clock",
+      "doc": "A **strict molecular clock** — one global substitution rate across all branches. [Zuckerkandl & Pauling (1965)](https://doi.org/10.1016/b978-1-4832-2734-4.50017-6).",
+      "specType": "strictClock",
+      "compositional": true,
+      "outputs": [],
+      "parameters": [],
+      "operators": [],
+      "version": "1.0.0"
+    },
+    {
+      "name": "exponential-branch-length",
+      "flagKey": "blPriorRate",
+      "cliFlag": "--bl-prior-rate",
+      "optionKeys": [
+        "blPriorRate"
+      ],
+      "priority": 1,
+      "category": "tree-prior",
+      "description": "Free-branch-length prior: i.i.d. Exp(rate) per branch (a fixed-rate regulariser, not sampled).",
+      "displayName": "Exponential branch-length prior",
+      "doc": "A free-branch-length i.i.d. **Exp(rate)** per-branch prior (a regulariser).",
+      "specType": "exponentialBranchLength",
+      "compositional": true,
+      "outputs": [],
+      "parameters": [],
+      "operators": [],
+      "version": "1.0.0"
+    },
+    {
+      "name": "node-age-calibration",
+      "flagKey": "calibrate",
+      "cliFlag": "--calibrate",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "calibrate"
+      ],
+      "priority": 4,
+      "category": "constraint",
+      "description": "A prior on the age of the MRCA of a taxon set (the set is simultaneously constrained monophyletic).",
+      "displayName": "Node-age calibration",
+      "doc": "A **node-age calibration** prior on the MRCA of a taxon set (which is held monophyletic). [Yang & Rannala (2006)](https://pubmed.ncbi.nlm.nih.gov/16177230/).",
+      "compositional": true,
+      "outputs": [],
+      "parameters": [],
+      "operators": [],
+      "version": "1.0.0"
+    },
+    {
+      "name": "monophyly-constraint",
+      "flagKey": "constraint",
+      "cliFlag": "--constraint",
+      "impliesTimeTree": true,
+      "optionKeys": [
+        "constraint"
+      ],
+      "priority": 3,
+      "category": "constraint",
+      "description": "Require a named taxon set to remain a clade throughout the run (enforced at proposal construction).",
+      "displayName": "Monophyly constraint",
+      "doc": "Force a named taxon set to remain a **clade** throughout the run.",
+      "compositional": true,
+      "outputs": [],
+      "parameters": [],
+      "operators": [],
+      "version": "1.0.0"
+    }
+  ]
+}

@@ -51,7 +51,8 @@
     "profile:forward": "node --import tsx ts/webgpu/scripts/run-profile-forward.ts",
     "test:wasm-tier": "node scripts/wasm-tier/verify.mjs",
     "wasm-provenance": "node scripts/wasm-tier/write-provenance.mjs",
-    "gen:options-spec": "node scripts/gen-options-spec.mjs"
+    "gen:options-spec": "node scripts/gen-options-spec.mjs",
+    "gen:web-registry": "node scripts/gen-web-registry.mjs"
   },
   "author": "",
   "license": "ISC",
