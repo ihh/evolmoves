@@ -186,4 +186,67 @@ mod tests {
         assert!(MersenneTwister::from_hex("deadbee").is_err()); // not a multiple of 8
         assert!(MersenneTwister::from_hex("00000000").is_err()); // 0 words
     }
+
+    /// ★★ **W12 port of `ts/__tests__/rng-checkpoint.test.ts` — the REFILL BOUNDARY and the
+    /// field-level round-trip.**
+    ///
+    /// ⛔ **The boundary.** `new()` sets `mti = N`, so the first draw triggers a twist and `mti` then
+    /// counts up to 624 before the next one. The test above saves after **137** draws — comfortably
+    /// mid-block. ✔ The reference deliberately advances **630**, crossing a refill, and no Rust test
+    /// did. That is the one place the codec can plausibly be wrong: `mti == N` is simultaneously the
+    /// "freshly twisted, nothing consumed" state and the "exhausted, twist before next draw" state,
+    /// and a codec that normalised one into the other would resume a *different* stream while every
+    /// mid-block test stayed green.
+    ///
+    /// ⛔ **The field round-trip.** The test above asserts only that the resumed STREAM continues. A
+    /// codec that round-tripped to a different-but-stream-equivalent state would pass it. The
+    /// reference pins `restored.mti` and `restored.mt` directly, so a state actually restored WRONG
+    /// but accidentally equivalent cannot hide.
+    #[test]
+    fn the_state_codec_round_trips_exactly_including_across_a_refill_boundary() {
+        // Advance past 624 draws so a twist has certainly occurred, plus several offsets AROUND the
+        // boundary — 623 (one before), 624 (exactly at it) and 625 (one after) are the three states a
+        // normalising codec would conflate.
+        for advance in [0usize, 623, 624, 625, 630, 1249] {
+            let mut straight = MersenneTwister::new(42);
+            for _ in 0..advance {
+                straight.random();
+            }
+            let (mt, mti) = straight.save_state();
+            let hex = straight.save_state_hex();
+
+            // FIELD-LEVEL: the decoded state must equal the saved one, word for word.
+            let restored = MersenneTwister::from_hex(&hex).expect("from_hex");
+            let (mt2, mti2) = restored.save_state();
+            assert_eq!(mti2, mti, "advance={advance}: mti did not round-trip ({mti} -> {mti2})");
+            assert_eq!(mt2, mt, "advance={advance}: the 624-word state did not round-trip");
+            assert_eq!(mt.len(), N, "advance={advance}: state length is not {N}");
+
+            // …and the stream still continues identically from BOTH reconstructions.
+            let mut r1 = MersenneTwister::from_state(&mt, mti);
+            let mut r2 = MersenneTwister::from_hex(&hex).expect("from_hex");
+            for k in 0..64 {
+                let want = straight.random();
+                assert_eq!(r1.random().to_bits(), want.to_bits(), "advance={advance} from_state draw {k}");
+                assert_eq!(r2.random().to_bits(), want.to_bits(), "advance={advance} from_hex draw {k}");
+            }
+        }
+
+        // ⛔ NON-VACUITY: the offsets above must straddle a real refill, i.e. the saved `mti` must
+        //    actually take different values across them. If `mti` were constant the loop would be six
+        //    copies of one case.
+        let mti_at = |advance: usize| {
+            let mut r = MersenneTwister::new(42);
+            for _ in 0..advance {
+                r.random();
+            }
+            r.save_state().1
+        };
+        let seen: std::collections::BTreeSet<usize> =
+            [0usize, 623, 624, 625, 630, 1249].iter().map(|&a| mti_at(a)).collect();
+        assert!(
+            seen.len() >= 3,
+            "the offsets collapse to {seen:?} distinct mti values — they no longer straddle a refill"
+        );
+    }
 }

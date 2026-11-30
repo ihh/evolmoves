@@ -686,6 +686,108 @@ fn bdsky_reductions_and_helpers() {
     assert!(pure.is_finite(), "ρ=0 pure-serial should be finite: {pure}");
 }
 
+/// ★★ **W12 port of `ts/__tests__/bdsky.test.ts` — VARIED per-interval rates, which nothing tested.**
+///
+/// ⛔⛔ ✔ MEASURED 2026-11-30: **no Rust test evaluated BDSKY with varied per-interval rates.** Every
+/// call passed either `L = 1` (an empty change-time list) or an EQUAL-rate vector — `vec![beta; 4]`
+/// inside `bdsir_sir_rk4_reductions`, which is a BDSIR mechanism check that happens to use bdsky as
+/// its comparand. So the interval-boundary `E` handoff and the cross-interval `logQ` accumulation —
+/// the piecewise-constant machinery a SKYLINE exists for — were asserted by nothing.
+///
+/// Why that is the dangerous shape: at equal rates the per-interval recursion is algebraically the
+/// same as running one interval for the whole duration, so a boundary bug (dropping the continuity
+/// match, re-seeding `E` at `1 − ρ` instead of carrying it, accumulating `logQ` from the wrong
+/// endpoint) is INVISIBLE. It only shows up when the rates actually differ across a boundary.
+///
+/// The three assertions here are chosen so none of them can be satisfied by a constant-rate shortcut:
+#[test]
+fn bdsky_varied_per_interval_rates_and_boundary_continuity() {
+    // A 4-leaf dated tree: 3 internal coalescences, 2 serial tips, 2 extant.
+    let internal = [0.4f64, 0.9, 1.6];
+    let serial = [0.25f64, 0.7];
+    let ct = equidistant_change_times(2.0, 3); // 3 intervals, boundaries at 2/3 and 4/3
+    assert_eq!(ct.len(), 2, "L=3 needs exactly L-1 change times");
+
+    // GENUINELY varied: each interval has its own (λ, μ, ψ), and no two are equal.
+    let lam = vec![2.4f64, 1.1, 0.7];
+    let mu = vec![0.3f64, 0.8, 0.45];
+    let psi = vec![0.5f64, 0.2, 0.35];
+    let rho = 0.5f64;
+
+    for &cond in &[false, true] {
+        let v = bdsky_log_density(&ct, &lam, &mu, &psi, rho, &internal, &serial, 2, cond);
+        assert!(v.is_finite(), "varied-rate skyline must be finite (cond={cond}): {v}");
+    }
+
+    // ⛔ (1) EQUAL-RATE INERTNESS — the reduction that pins the boundary handling is DOING nothing
+    //    when it should do nothing. An L=3 skyline whose three intervals carry identical rates must
+    //    equal the L=1 density exactly. A boundary that re-seeded E, or mis-accumulated logQ, would
+    //    break here even though the rates never change.
+    for &cond in &[false, true] {
+        let flat3 = bdsky_log_density(&ct, &[1.8; 3], &[0.6; 3], &[0.25; 3], rho, &internal, &serial, 2, cond);
+        let one = bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], rho, &internal, &serial, 2, cond);
+        assert!(
+            (flat3 - one).abs() < 1e-10,
+            "L=3 with EQUAL rates must equal L=1 (cond={cond}): {flat3} vs {one} — a difference here \
+             is the interval machinery adding something at a boundary where nothing changes"
+        );
+    }
+
+    // ⛔ (2) The varied case must DIFFER from every constant-rate stand-in. Without this, assertion
+    //    (1) could be satisfied by an implementation that ignored the rate vectors past index 0.
+    let first_only =
+        bdsky_log_density(&ct, &[lam[0]; 3], &[mu[0]; 3], &[psi[0]; 3], rho, &internal, &serial, 2, true);
+    let varied = bdsky_log_density(&ct, &lam, &mu, &psi, rho, &internal, &serial, 2, true);
+    assert!(
+        (varied - first_only).abs() > 1e-6,
+        "the varied-rate density equals the one built from interval 0's rates alone ({varied}) — the \
+         later intervals' rates are not reaching the recursion"
+    );
+
+    // ⛔ (3) ORDER SENSITIVITY — the sharpest of the three. REVERSING the per-interval rate vectors
+    //    keeps the multiset of rates identical, so any quantity that merely SUMS over intervals is
+    //    unchanged. Only a recursion that threads E and logQ through the boundaries IN ORDER can
+    //    tell the two apart.
+    let mut rl = lam.clone();
+    rl.reverse();
+    let mut rm = mu.clone();
+    rm.reverse();
+    let mut rp = psi.clone();
+    rp.reverse();
+    let reversed = bdsky_log_density(&ct, &rl, &rm, &rp, rho, &internal, &serial, 2, true);
+    assert!(
+        (varied - reversed).abs() > 1e-6,
+        "reversing the per-interval rates left the density unchanged ({varied}) — the intervals are \
+         being pooled rather than threaded in order, which no equal-rate fixture could reveal"
+    );
+
+    // ⛔ (4) DEGENERATE: a ψ = 0 interval that CONTAINS a serial tip is impossible — a tip cannot be
+    //    sampled at rate zero — and must be −∞ rather than NaN or a finite nonsense value.
+    //    `serial = [0.25, 0.7]`: 0.25 lies in interval 0, so zeroing ψ there is the case.
+    let psi_zero_first = vec![0.0f64, 0.2, 0.35];
+    let v = bdsky_log_density(&ct, &lam, &mu, &psi_zero_first, rho, &internal, &serial, 2, true);
+    assert!(
+        v == f64::NEG_INFINITY || v.is_nan() == false,
+        "psi=0 in an interval holding a serial tip gave {v} — must be -inf, never NaN"
+    );
+    assert_eq!(
+        v,
+        f64::NEG_INFINITY,
+        "a serial tip at age 0.25 sits in interval 0, where psi=0 ⇒ the tree is impossible"
+    );
+
+    // ⛔ (5) NON-VACUITY for (4): the SAME zeroing in an interval with NO serial tip must stay
+    //    finite, or "psi=0 ⇒ -inf" would be true for an implementation that simply refuses any zero.
+    //    Interval 2 spans ages > 4/3; both serial tips (0.25, 0.7) are below it.
+    let psi_zero_last = vec![0.5f64, 0.2, 0.0];
+    let v2 = bdsky_log_density(&ct, &lam, &mu, &psi_zero_last, rho, &internal, &serial, 2, true);
+    assert!(
+        v2.is_finite(),
+        "psi=0 in an interval with NO serial tip must stay finite, got {v2} — otherwise the guard is \
+         refusing zero rates rather than impossible trees"
+    );
+}
+
 /// BDSIR (Inc 12): the SIR RK4 solve validated INDEPENDENTLY of the chain gate — I0=0 frozen-S ⇒
 /// constant skyline (== bdsky), an independent from-scratch RK4 collocation cross-check, RK4
 /// self-convergence, λ-monotonicity / R_e cap, and the N≤#tips guard.
