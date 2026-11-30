@@ -767,4 +767,123 @@ mod tests {
              representable / {seen_overflowed_s} overflowed)"
         );
     }
+
+    /// ★★ **W12 port of `ts/__tests__/tkf-log-probs.test.ts` — the FOUR fields nothing asserted.**
+    ///
+    /// ⛔ ✔ MEASURED 2026-11-30: of the six log-form fields, only **γ** was tested. `log_alpha` and
+    /// `log_1m_alpha` appear exactly once in this module's tests — used to BUILD a ULP bound for
+    /// `log_1m_gamma`, never asserted — and `log_beta`/`log_1m_beta` not at all. The γ work was
+    /// thorough (the #193/#196 overflow batch), and it left two thirds of the struct unchecked.
+    ///
+    /// ⚠ These are not decorative fields: `log_alpha`/`log_beta` and their complements are the TKF92
+    /// pair-HMM's transition probabilities. A wrong one is a wrong indel model on every branch, and
+    /// the `log_gamma`-only tests cannot see it.
+    ///
+    /// Three regimes, chosen because each can fail differently:
+    #[test]
+    fn the_alpha_and_beta_log_forms_match_their_real_forms_and_their_limits() {
+        let (lambda, mu) = (0.01f64, 0.011f64);
+
+        // ── (1) MODERATE t: the log form must equal an ACCURATE real-form reference.
+        //
+        // ⚠⚠ **NOT `(1.0 - alpha).ln()` — my first version used it and the test FAILED against a
+        //    CORRECT implementation.** ✔ Measured at t = 1e-8 against 40-digit mpmath:
+        //      exact  -22.93054075019113198…
+        //      impl   -22.93054075019113      ✔ all 16 digits
+        //      naive  -22.930540667395764     ✘ wrong from the 9th
+        //    `1.0 - exp(-mu*t)` catastrophically cancels once `mu*t` is small — which is precisely
+        //    the defect the log forms exist to avoid, so using it as the REFERENCE would have
+        //    "fixed" the accurate side. (The #193 lesson, arriving from the other direction.)
+        //
+        //    `ln(-expm1(-x))` is accurate at every scale AND is a different expression from the
+        //    implementation's `log_1m_exp`, so it is still an independent check.
+        for &t in &[1.0f64, 0.1, 1e-3, 1e-5, 1e-8] {
+            let p = compute_tkf_indel_logs(lambda, mu, t);
+            let alpha = (-mu * t).dexp();
+            assert!(
+                (p.log_alpha - alpha.dln()).abs() < 1e-12,
+                "t={t}: log_alpha={} vs ln(alpha)={}",
+                p.log_alpha,
+                alpha.dln()
+            );
+            let ref_1m_alpha = (-((-mu * t).dexp_m1())).dln();
+            assert!(
+                (p.log_1m_alpha - ref_1m_alpha).abs() < 1e-12,
+                "t={t}: log_1m_alpha={} vs ln(-expm1(-mu t))={ref_1m_alpha}",
+                p.log_1m_alpha
+            );
+            // β and 1−β must be a probability pair: both ≤ 0 and exp-summing to 1.
+            let s = log_add_exp(p.log_beta, p.log_1m_beta);
+            assert!(p.log_beta <= 0.0 && p.log_1m_beta <= 0.0, "t={t}: beta logs are not <= 0");
+            assert!(s.abs() < 1e-9, "t={t}: beta + (1-beta) = exp({s}) != 1");
+        }
+
+        // ── (2) SMALL t: the ANALYTIC LIMITS. ⛔ This is the regime where a cancelling form silently
+        //        loses its leading term — agreement with `log(real form)` is useless here because the
+        //        real form has itself underflowed. The limits are what pin the answer.
+        for &t in &[1e-12f64, 1e-15, 1e-18] {
+            let p = compute_tkf_indel_logs(lambda, mu, t);
+            for (name, v) in [
+                ("log_alpha", p.log_alpha),
+                ("log_1m_alpha", p.log_1m_alpha),
+                ("log_beta", p.log_beta),
+                ("log_1m_beta", p.log_1m_beta),
+            ] {
+                assert!(v.is_finite(), "t={t}: {name} is not finite ({v})");
+            }
+            // α → 1 − μt  ⇒  log α → −μt
+            assert!((p.log_alpha - (-mu * t)).abs() < 1e-15, "t={t}: log_alpha limit");
+            // 1 − α → μt  ⇒  log(1−α) → ln μ + ln t
+            let want_1ma = mu.dln() + t.dln();
+            assert!(
+                (p.log_1m_alpha - want_1ma).abs() < 1e-9,
+                "t={t}: log_1m_alpha={} vs ln(mu)+ln(t)={want_1ma}",
+                p.log_1m_alpha
+            );
+            // β → λt  ⇒  log β → ln λ + ln t
+            let want_b = lambda.dln() + t.dln();
+            assert!(
+                (p.log_beta - want_b).abs() < 1e-9,
+                "t={t}: log_beta={} vs ln(lambda)+ln(t)={want_b}",
+                p.log_beta
+            );
+        }
+
+        // ── (3) t = 0: the DEGENERATE values. ⚠ An untested accepting branch — `log_gamma <= 0` is
+        //        satisfied by −∞, so even the γ spectrum test learns nothing at t = 0.
+        // ⚠ Note while here: `compute_tkf_indel_logs`'s `if mu * t == 0.0 { NEG_INF }` guard for
+        //    `log_1m_alpha` is REDUNDANT — `log_1m_exp(0.0)` already returns `NEG_INF`
+        //    (`numerics/math.rs:57`). ✔ Measured by removing the guard: no test changes. Recorded so a
+        //    reader does not take it for a load-bearing special case; it is a short-circuit.
+        let p0 = compute_tkf_indel_logs(lambda, mu, 0.0);
+        assert_eq!(p0.log_alpha, 0.0, "t=0: alpha must be exactly 1 ⇒ log_alpha == 0");
+        assert_eq!(p0.log_1m_alpha, f64::NEG_INFINITY, "t=0: 1-alpha must be exactly 0");
+        assert_eq!(p0.log_beta, f64::NEG_INFINITY, "t=0: beta must be exactly 0");
+        assert_eq!(p0.log_1m_beta, 0.0, "t=0: 1-beta must be exactly 1");
+        assert_eq!(p0.log_gamma, f64::NEG_INFINITY, "t=0: gamma must be exactly 0");
+        assert_eq!(p0.log_1m_gamma, 0.0, "t=0: 1-gamma must be exactly 1");
+
+        // ── (4) LARGE t: the EQUILIBRIUM. β → λ/μ = κ, which is the stationary insertion odds; a form
+        //        that drifted here would give the wrong long-branch indel model while looking fine at
+        //        t ≈ 1.
+        let t_big = 100.0 / (mu - lambda);
+        let pb = compute_tkf_indel_logs(lambda, mu, t_big);
+        let kappa = lambda / mu;
+        assert!(
+            (pb.log_beta - kappa.dln()).abs() < 1e-9,
+            "large t: log_beta={} vs ln(lambda/mu)={}",
+            pb.log_beta,
+            kappa.dln()
+        );
+        assert!(
+            (pb.log_1m_beta - (1.0 - kappa).dln()).abs() < 1e-9,
+            "large t: log_1m_beta={} vs ln(1-lambda/mu)={}",
+            pb.log_1m_beta,
+            (1.0 - kappa).dln()
+        );
+        assert!((pb.log_alpha - (-mu * t_big)).abs() < 1e-9, "large t: log_alpha == -mu*t");
+        assert!(pb.log_1m_alpha.abs() < 1e-9, "large t: alpha -> 0 ⇒ log(1-alpha) -> 0");
+        // NON-VACUITY: κ must be a non-degenerate probability, else the two β pins are trivial.
+        assert!(kappa > 0.05 && kappa < 0.995, "kappa={kappa} is degenerate for this fixture");
+    }
 }

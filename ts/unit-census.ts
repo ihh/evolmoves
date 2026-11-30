@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 13,
+  ported: 14,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 13,
+  d13Ported: 14,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3798,7 +3798,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⛔ MEASURED 2026-11-30 — PARTIAL, and "~60% ALREADY DISCHARGED" is OVERSTATED: the discharged part is GAMMA ONLY, i.e. 2 of 6 fields. ✔ FOUR of the six log-form fields have ZERO Rust assertion anywhere: grep inside tkf92.rs mod tests finds log_alpha/log_1m_alpha ONCE (tkf92.rs:500, used to BUILD a ULP bound for log1mgamma, never asserted) and log_beta/log_1m_beta not at all. Missing: the moderate-t rows (t = 1.0/0.1/1e-3/1e-5/1e-8) for alpha and beta; the small-t ANALYTIC LIMITS (log beta -> ln lambda + ln t, log gamma -> ln lambda + ln t - ln 2, log(1-alpha) -> ln mu + ln t); the t=0 DEGENERATE pins (⚠ log_gamma <= 0 passes for -inf, so t=0 is an untested accepting branch for gamma too); and the large-t equilibrium (log beta -> log(lambda/mu)). ORIGINAL ROUTING: rust/src/kernels/tkf92.rs::tests (existing mod, next to compute_tkf_indel_logs at :119). ~60% ALREADY DISCHARGED: log_gamma_is_a_log_probability_across_the_whole_t_spectrum (:471), log_gamma_is_finite_and_negative_straddling_both_failure_points (:707) and log_gamma_is_accurate_past_the_overflow_onset (:544) already cover the t-spectrum finiteness + the far-t asymptote. The RESIDUE to add: the t=0 degenerate values (logAlpha=0, log1mAlpha/logBeta/logGamma=-inf, log1mBeta/log1mGamma=0), the small-t ANALYTIC LIMITS (log beta -> ln(lambda)+ln t, log gamma -> ln(lambda)+ln t - ln 2, log(1-alpha) -> ln(mu)+ln t at t=1e-12/1e-15/1e-18), and the large-t equilibrium limits (log beta -> ln(lambda/mu), log(1-beta) -> ln(1-lambda/mu))',
     size: 'S',
     blockers: 'nothing. ⚠ ONE re-expression: the suite\'s "log-form matches log(real-form)" rows compare against TS\'s real-space alpha/beta/gamma fields, and Rust\'s TkfIndelLogs (tkf92.rs:45) deliberately exposes LOGS ONLY ("Real-space gamma is GONE", :124) — so the comparand must be recomputed inline in the test (exp(-mu*t), the beta quotient) rather than read off the struct. Under Decision 1 that is the right direction: the executable spec no longer carries a real-space gamma',
-    ported: 'no',
+    ported:
+      'rust/src/kernels/tkf92.rs::the_alpha_and_beta_log_forms_match_their_real_forms_and_their_limits,log_gamma_is_a_log_probability_across_the_whole_t_spectrum,log_gamma_is_finite_and_negative_straddling_both_failure_points,log_gamma_is_accurate_past_the_overflow_onset_not_merely_finite',
   },
   {
     suite: 'tkf-params-codec.test.ts',
