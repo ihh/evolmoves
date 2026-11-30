@@ -162,8 +162,75 @@ mod tests {
         assert_eq!(r.presence.len(), 1);
         assert_eq!(r.presence[0][4], true,  "AB ancestor should be present");
         assert_eq!(r.presence[0][5], false, "CD ancestor should be absent");
-        // Root can go either way; the TS impl picks PRESENT when ambiguous.
-        // Just check finite.
-        let _ = r.presence[0][6];
+        // ⚠ This line used to read `let _ = r.presence[0][6];` with the note *"Root can go either way;
+        //    the TS impl picks PRESENT when ambiguous. Just check finite."* — a DISCARD that asserted
+        //    nothing, on the one node whose value encodes the tie-break rule. The reference DOES pin it,
+        //    and so does the sibling fixture test; declining it here left the rule unstated in the file
+        //    that implements it.
+        assert!(r.presence[0][6], "root must be PRESENT — the top-down pass prefers the parent's state");
+    }
+
+    /// ★★ **W12 port of `ts/__tests__/fsa-fitch.test.ts` — the two cases the tests above do not reach.**
+    ///
+    /// The suite's own 4-leaf fixture runs THREE columns through ONE call, and the existing
+    /// `min_change_two_cherries` covers only the first. The other two are the cases a reader is most
+    /// likely to assume are trivial:
+    ///
+    /// * an **entirely-absent** column must leave every internal node absent — the degenerate input
+    ///   where a union/intersection rule can silently produce a spurious ancestral presence;
+    /// * an **ambiguous** column must resolve by PARENT PREFERENCE, which is the whole content of the
+    ///   top-down pass.
+    ///
+    /// ⚠ `rust/tests/fsa_parity.rs::fitch_two_cherries` also pins the ambiguity — but as a FROZEN
+    /// TS-derived fixture, so it would be re-baselined away rather than fail if someone regenerated it
+    /// from a changed implementation. These assert the RULE directly, which is what the executable spec
+    /// has to carry.
+    #[test]
+    fn an_all_absent_column_leaves_every_ancestor_absent_and_an_ambiguous_one_prefers_the_parent() {
+        let mut tree = Tree::default();
+        for (a, b) in [(0u32, 4u32), (1, 4), (4, 6), (2, 5), (3, 5), (5, 6)] {
+            tree.insert(make_branch_key(a, b));
+        }
+        let leaf_nodes: Vec<Node> = vec![0, 1, 2, 3];
+        let internal: Vec<Node> = vec![4, 5, 6]; // postorder: children before parent
+        let root: Node = 6;
+
+        // The reference's three columns, in one call — the same shape, because a per-column call could
+        // not expose a cross-column state leak.
+        let lp = vec![
+            vec![true, true, true, false],   // col 0: ambiguous at node 5, present at 4 and the root
+            vec![false, false, false, false], // col 1: entirely absent
+            vec![true, false, true, false],  // col 2: ambiguous at BOTH cherries
+        ];
+        let r = fitch_presence(&lp, &leaf_nodes, &internal, &tree, root);
+        assert_eq!(r.presence.len(), 3, "one presence row per column");
+
+        assert!(r.presence[0][4], "col 0: the (A,B) ancestor is unambiguously present");
+        assert!(r.presence[0][6], "col 0: the root is present");
+
+        // ⛔ The all-absent column. A rule that unioned where it should intersect would invent an
+        //    ancestral residue here — a column that exists in no leaf acquiring one in an ancestor.
+        for n in [4usize, 5, 6] {
+            assert!(!r.presence[1][n], "col 1 is absent in every leaf, so node {n} must be absent");
+        }
+
+        // ⛔ Parent preference. Both cherries are {present, absent}, so the bottom-up pass leaves the
+        //    root ambiguous and only the top-down tie-break decides. PRESENT is the reference's answer.
+        assert!(r.presence[2][6], "col 2: an ambiguous root resolves to PRESENT by parent preference");
+    }
+
+    /// The degenerate two-leaf tree — one internal node, one all-present column.
+    ///
+    /// ⚠ Worth its own case because the postorder has a single element and the top-down pass has no
+    /// parent to prefer: the paths that make the 4-leaf test interesting are all absent here, so a
+    /// special-case bug would hide behind them.
+    #[test]
+    fn a_two_leaf_tree_with_an_all_present_column_marks_its_only_ancestor_present() {
+        let mut tree = Tree::default();
+        tree.insert(make_branch_key(0, 2));
+        tree.insert(make_branch_key(1, 2));
+        let r = fitch_presence(&[vec![true, true]], &[0, 1], &[2], &tree, 2);
+        assert_eq!(r.presence.len(), 1);
+        assert!(r.presence[0][2], "both leaves present ⇒ their ancestor is present");
     }
 }

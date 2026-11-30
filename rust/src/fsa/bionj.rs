@@ -222,6 +222,118 @@ mod tests {
         }
     }
 
+    /// ★★ **W12 port of `ts/__tests__/fsa-bionj.test.ts` — the negative-length CLIPPING guard.**
+    ///
+    /// ⛔ `rust/tests/fsa_parity.rs` pins BioNJ by comparing the exact branch list against a committed
+    /// TS-derived fixture. That is a strong differential check and a WEAK property check: it asserts
+    /// *"equal to this frozen output"*, so a negative length frozen into the fixture would pass
+    /// forever. ✔ Measured — no Rust test fed a NON-ADDITIVE matrix, the only input that reaches the
+    /// clip at `bionj.rs:108-109`.
+    ///
+    /// ⚠⚠ **THE FIXTURE IS MEASURED, NOT DESIGNED — my first attempt was VACUOUS.** I hand-built three
+    /// "badly non-additive" matrices (triangle-inequality violations, near-degenerate, one-far-outlier)
+    /// and the test passed with `.max(0.0)` REMOVED: none of them actually drove a length negative.
+    /// ✔ A search then measured that a plain UNIFORM-RANDOM matrix does so in **3282 of 4000** trials —
+    /// which is why the reference uses `Math.random()`, and why reasoning about what "ought to" be
+    /// badly conditioned was the wrong move. The matrix below is one that was MEASURED to produce
+    /// `-0.1727` pre-clip.
+    ///
+    /// ⚠ Fixed values rather than live randomness: a cargo test that fails one run in fifty is worse
+    /// than none. The deterministic sweep after it restores the reference's coverage breadth.
+    #[test]
+    fn a_non_additive_matrix_still_yields_only_non_negative_branch_lengths() {
+        let names: Vec<String> = ["A", "B", "C", "D", "E", "F"].iter().map(|s| s.to_string()).collect();
+
+        // MEASURED to yield a branch length of -0.17272596393013373 with the clip removed.
+        let measured: Vec<Vec<Real>> = vec![
+            vec![0.0, 0.3327370937913656, 0.6608666586689651, 0.37458109064027667, 0.3810614515095949, 0.36256937542930245],
+            vec![0.3327370937913656, 0.0, 0.029090759344398975, 0.08945023454725742, 0.22175098350271583, 0.5424583083949983],
+            vec![0.6608666586689651, 0.029090759344398975, 0.0, 0.6558490199968219, 0.5135549982078373, 0.8542966921813786],
+            vec![0.37458109064027667, 0.08945023454725742, 0.6558490199968219, 0.0, 0.256735485047102, 0.2931836233474314],
+            vec![0.3810614515095949, 0.22175098350271583, 0.5135549982078373, 0.256735485047102, 0.0, 0.45317005971446633],
+            vec![0.36256937542930245, 0.5424583083949983, 0.8542966921813786, 0.2931836233474314, 0.45317005971446633, 0.0],
+        ];
+        check_non_negative(&measured, &names, "the measured negative-length matrix");
+
+        // …and a deterministic sweep of uniform-random matrices, mirroring the reference's
+        // `Math.random()` breadth without run-to-run flakiness. ✔ ~82% of these reach the clip.
+        let mut st: u64 = 12345;
+        let mut rnd = || {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((st >> 33) as f64) / 2147483648.0
+        };
+        for trial in 0..64 {
+            let n = 6;
+            let mut d = vec![vec![0.0f64; n]; n];
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let v = rnd();
+                    d[i][j] = v;
+                    d[j][i] = v;
+                }
+            }
+            check_non_negative(&d, &names, &format!("random trial {trial}"));
+        }
+    }
+
+    /// Shared assertion for the clipping test: every branch finite and >= 0, every taxon retained.
+    fn check_non_negative(dist: &[Vec<Real>], names: &[String], what: &str) {
+        let r = bionj(dist, names);
+        assert!(!r.tree.is_empty(), "{what}: BioNJ produced no tree");
+        for (br, bl) in r.branch_lengths.iter() {
+            assert!(bl.is_finite(), "{what}: branch {br:?} length is not finite ({bl})");
+            assert!(
+                *bl >= 0.0,
+                "{what}: branch {br:?} has NEGATIVE length {bl} — the clip at bionj.rs:108-109 did not \
+                 fire. A negative branch makes the initial likelihood -inf and the chain cannot start, \
+                 which is the failure this guard exists to prevent."
+            );
+        }
+        for nm in names {
+            assert!(r.node_names.name_to_node.contains_key(nm), "{what}: lost taxon {nm}");
+        }
+    }
+
+    /// The property `four_taxon_cherry` is named for but does not assert: the CHERRIES.
+    ///
+    /// ⚠ `tree.len() >= 4` holds for any tree at all on 4 taxa, so the existing test would pass against
+    /// an implementation that grouped (A,C) and (B,D) — the one thing a distance method is supposed to
+    /// get right.
+    #[test]
+    fn an_additive_cherry_matrix_groups_the_close_pairs_together() {
+        let dist = vec![
+            vec![0.0, 0.2, 0.6, 0.6],
+            vec![0.2, 0.0, 0.6, 0.6],
+            vec![0.6, 0.6, 0.0, 0.2],
+            vec![0.6, 0.6, 0.2, 0.0],
+        ];
+        let names: Vec<String> = ["A", "B", "C", "D"].iter().map(|s| s.to_string()).collect();
+        let r = bionj(&dist, &names);
+        let node = |n: &str| *r.node_names.name_to_node.get(n).expect("taxon present");
+
+        // The internal neighbour of a leaf, via the branch set — leaf ⟺ degree 1, so each has exactly one.
+        let parent = |leaf: Node| -> Node {
+            let mut found = None;
+            for &b in r.tree.iter() {
+                let (lo, hi) = crate::tree::parse_branch(b);
+                if lo == leaf {
+                    found = Some(hi);
+                } else if hi == leaf {
+                    found = Some(lo);
+                }
+            }
+            found.expect("every leaf has a parent")
+        };
+
+        let (pa, pb, pc, pd) = (parent(node("A")), parent(node("B")), parent(node("C")), parent(node("D")));
+        assert_eq!(pa, pb, "A and B are the close pair and must share an internal neighbour");
+        assert_eq!(pc, pd, "C and D are the close pair and must share an internal neighbour");
+        assert_ne!(pa, pc, "the two cherries must be DISTINCT internal nodes, not one star");
+        for bl in r.branch_lengths.values() {
+            assert!(bl.is_finite() && *bl >= 0.0, "additive input must give non-negative lengths");
+        }
+    }
+
     #[test]
     fn two_taxa_single_branch() {
         let dist = vec![vec![0.0, 0.3], vec![0.3, 0.0]];

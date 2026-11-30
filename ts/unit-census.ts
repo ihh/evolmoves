@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 5,
+  ported: 7,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 5,
+  d13Ported: 7,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1633,7 +1633,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-29 — PARTIAL. The in-src `four_taxon_cherry` asserts only tree.len() >= 4 and name membership; the real coverage is `rust/tests/fsa_parity.rs` (bionj_four_cherry/five_taxa/two_taxa) pinning the exact branch list against a committed fixture. GAP: TS block 2, the NON-ADDITIVE random matrix that exercises the negative-length CLIPPING guard — no Rust test feeds one, and the fixture tests assert equality with a frozen output rather than non-negativity, so a negative length there would pass. ORIGINAL ROUTING: rust/src/fsa/bionj.rs tests — MOSTLY ALREADY HOMED, and from two directions: bionj.rs has four_taxon_cherry + two_taxa_single_branch, and rust/tests/fsa_parity.rs run_bionj pins branches, branch LENGTHS and node NAMES against three committed fixtures (fsa_bionj__{four_cherry,five_taxa,two_taxa}.json), which subsumes both the additive-cherry recovery and the name round-trip. ONE residual with real content: the non-negativity property on RANDOM NON-ADDITIVE distance matrices (6 taxa, uniform random symmetric entries) — i.e. the negative-branch CLIPPING guard, which no Rust test exercises and which is exactly the path a real noisy distance matrix takes. ⚠ Do NOT transcribe the TS test\'s topology check as written: it brute-forces makeBranchKey over internal ids 4..10 with a comment admitting "we don\'t have parseBranch in scope" (parseBranch IS exported from ../tree), and `const idx = b as unknown as number;` is assigned and never read — dead code. Rust has parse_branch; write it directly.',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/fsa/bionj.rs::a_non_additive_matrix_still_yields_only_non_negative_branch_lengths,an_additive_cherry_matrix_groups_the_close_pairs_together,four_taxon_cherry,two_taxa_single_branch',
   },
   {
     suite: 'fsa-consensus.test.ts',
@@ -1677,7 +1678,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-29 — PARTIAL, and the starred claim below is WRONG IN THE OTHER DIRECTION: parent-preference IS pinned in Rust, by `fitch_two_cherries` whose fixture column 2 is ambiguous and pins node4/node5/root all true. (It is pinned as a frozen TS-derived fixture, so it would be re-baselined rather than fail if someone regenerated it.) The in-src `min_change_two_cherries` explicitly DECLINES the ambiguity assertion — `let _ = r.presence[0][6];` at fitch.rs:167. REAL GAPS: the all-absent column (Rust col1 is [F,F,T,T], not [F,F,F,F]) and the 2-leaf degenerate. ORIGINAL ROUTING: rust/src/fsa/fitch.rs `mod tests` — EXTEND the existing `min_change_two_cherries`. ★ The existing Rust test explicitly DECLINES the assertion the TS suite makes: it says "Root can go either way; the TS impl picks PRESENT when ambiguous. Just check finite." So the top-down PARENT-PREFERENCE tie-break — the rule that makes Fitch deterministic, hence the warm start byte-reproducible — is UNPINNED in Rust while TS pins it (col 2 → root present). Also unpinned: the all-absent column (expect every internal absent) and the 2-leaf all-present degenerate. The differential half is already discharged by rust/tests/fsa_parity.rs:375 fitch_two_cherries against a committed TS fixture (⇒ W3.C-1 re-provenancing).',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/fsa/fitch.rs::min_change_two_cherries,an_all_absent_column_leaves_every_ancestor_absent_and_an_ambiguous_one_prefers_the_parent,a_two_leaf_tree_with_an_all_present_column_marks_its_only_ancestor_present',
   },
   {
     suite: 'fsa-pair-fb.test.ts',
