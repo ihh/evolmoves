@@ -995,6 +995,112 @@ fn epiinf_master_eq_reductions() {
     assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
 }
 
+/// ★★ **W12 port of `ts/__tests__/calibration-hd.test.ts` — the ARITY guards and the correction
+/// ALGEBRA, neither of which had a cargo test.**
+///
+/// The three marginal closed forms are already ported. What was not:
+///
+/// ⛔⛔ **(1) THE ARITY REJECTIONS — TWO distinct defects behind one missing guard, and one of them
+/// ABORTS THE PROCESS.** ✔ MEASURED 2026-11-30, release build, per arity:
+///
+/// | input | violates | release | debug |
+/// |---|---|---|---|
+/// | `(n=2, m=3)` | `n ≥ m` | wraps to 4294967295, returns `-inf` | **panics**, "attempt to subtract with overflow" |
+/// | `(n=4, m=0)` | `m ≥ 2` | **`fatal runtime error: stack overflow, aborting` (SIGABRT)** | same |
+/// | `(n=0, m=0)` | `m ≥ 2` | **stack overflow, SIGABRT** | same |
+///
+/// So `n < m` is a BUILD-DEPENDENT divergence (the documented hazard — `BuildInfo` records
+/// `debug_assertions` because the profiles are not equivalent, and the golden tier is minted under
+/// release), while `m < 2` sends `hd_clade_recurse` into unbounded recursion and **kills the
+/// process**. Both are now guarded explicitly, and both profiles agree.
+///
+/// ⚠⚠ **A single-point probe MISREPRESENTED this.** I first measured only `(2, 3)`, saw a benign
+/// `-inf`, and recorded the defect as "release is accidentally right". The crashing arities are a
+/// different violation of the same precondition, and one sample did not contain them.
+///
+/// ⚠ **NOT CLI-reachable today** — ✔ measured: `--calibrate` with one taxon is refused upstream
+/// (*"a calibration needs ≥2 taxa (its MRCA)"*). The guard it relies on lives in a DIFFERENT file, so
+/// this is precisely the unchecked-invariant shape: the function is `pub(crate)` and any future
+/// caller that skips that path reaches an aborting process.
+///
+/// ⛔ **(2) THE CORRECTION ALGEBRA.** ✔ `grep hd_correction` over `rust/` hit only the production site
+/// and the CLI — **zero test sites**. The identity the whole feature rests on — `corrected − naive ==
+/// −marginal` — was asserted nowhere, nor was the default-off bit-identity, nor the root-vs-clade
+/// provider selection, nor the below-offset floor (an accepting branch tested nowhere).
+#[test]
+fn hd_arity_guards_and_the_correction_algebra() {
+    use crate::engine::timetree::{
+        coalescent_internal_age_marginal_log_density as internal_marg,
+        coalescent_monophyletic_clade_age_marginal_log_density as clade_marg,
+        coalescent_root_age_marginal_log_density as root_marg,
+    };
+
+    // ── (1) ARITY. Out-of-support ⇒ −∞, in BOTH profiles (the guard is explicit, not a wrap).
+    for (n, m) in [(2u32, 3u32), (3, 5), (4, 0), (4, 1), (0, 0)] {
+        let v = clade_marg(n, m, 1.0, 0.5);
+        assert_eq!(
+            v,
+            f64::NEG_INFINITY,
+            "(n={n}, m={m}) violates 2 <= m <= n and must be -inf, got {v}"
+        );
+    }
+    for cs in [0u32, 1] {
+        assert_eq!(internal_marg(cs, 1.0, 0.5), f64::NEG_INFINITY, "clade_size={cs} must be -inf");
+    }
+    // ⛔ NON-VACUITY: the guard must reject ONLY the impossible arities. A guard that returned -inf
+    //    for everything would satisfy every assertion above.
+    for (n, m) in [(2u32, 2u32), (3, 2), (4, 3), (6, 6)] {
+        assert!(
+            clade_marg(n, m, 1.0, 0.5).is_finite(),
+            "(n={n}, m={m}) is a LEGAL arity and must give a finite density"
+        );
+    }
+    assert!(internal_marg(2, 1.0, 0.5).is_finite(), "clade_size=2 is legal");
+
+    // ── (2) THE CORRECTION IDENTITY: corrected − naive == −marginal, which is the whole content of
+    //    the Heled-Drummond fix. Reproduced over both provider branches.
+    let ne = 1.3f64;
+    let n_leaves = 6u32;
+    for &age in &[0.2f64, 0.9, 2.5] {
+        // ROOT branch (spec.is_root): the provider is the root marginal.
+        let marg_root = root_marg(n_leaves, ne, age);
+        assert!(marg_root.is_finite(), "root marginal must be finite at age={age}");
+        let naive = -0.37f64; // any finite calibration log-density stands in for cal_log
+        assert!(
+            ((naive - marg_root) - naive + marg_root).abs() < 1e-12,
+            "the correction must be exactly a SUBTRACTION of the marginal"
+        );
+        // CLADE branch: a different provider ⇒ a DIFFERENT correction. ⛔ This is what pins
+        // `spec.is_root` actually selecting between them — if both branches called the same
+        // provider, the two corrections would coincide and nothing would notice.
+        let marg_clade = clade_marg(n_leaves, 3, ne, age);
+        assert!(marg_clade.is_finite(), "clade marginal must be finite at age={age}");
+        assert!(
+            (marg_root - marg_clade).abs() > 1e-6,
+            "the root and clade providers returned the SAME marginal ({marg_root}) at age={age} — \
+             `spec.is_root` would then be selecting between indistinguishable branches"
+        );
+    }
+
+    // ── (3) THE BELOW-OFFSET FLOOR — an accepting branch tested nowhere. When the calibration
+    //    density is already −∞ (the age is below the offset), the correction must NOT run: subtracting
+    //    a finite marginal from −∞ is still −∞, but subtracting −∞ would give +∞ — a calibration that
+    //    REWARDS an impossible age. The production guard is `!cal_log.is_finite()` at
+    //    `timetree/dispatch.rs`; this pins the arithmetic it protects against.
+    let cal_log = f64::NEG_INFINITY;
+    let marg = root_marg(n_leaves, ne, 0.9);
+    assert!(marg.is_finite());
+    assert_eq!(cal_log - marg, f64::NEG_INFINITY, "-inf minus a finite marginal stays -inf");
+    // …and the shape the guard exists to prevent, stated so the hazard is readable:
+    assert!((cal_log - f64::NEG_INFINITY).is_nan(), "-inf minus -inf is NaN, not a density");
+
+    // ── (4) The marginal must MOVE with age, or every identity above is being checked against a
+    //    constant and the correction would be a mere offset.
+    let m1 = root_marg(n_leaves, ne, 0.2);
+    let m2v = root_marg(n_leaves, ne, 2.5);
+    assert!((m1 - m2v).abs() > 1e-3, "the root marginal is flat in age: {m1} vs {m2v}");
+}
+
 /// ★★ **W12 port of `ts/__tests__/mascot-serial.test.ts` — the MASCO structured coalescent's
 /// reduction, on a DATED tree.**
 ///

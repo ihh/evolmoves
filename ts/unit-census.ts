@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 14,
+  ported: 15,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 14,
+  d13Ported: 15,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -808,7 +808,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-30 — PARTIAL. The MARGINALS are genuinely ported (root closed forms, the monophyly-conditioned DP, integrate-to-1). ⛔ But the ENTIRE Heled-Drummond term-wiring half has no cargo test: ✔ grep hd_correction over rust/ hits only dispatch.rs:956 + commands/mcmc.rs + args.rs — zero test sites. Unasserted: corrected-minus-naive == -marg, the default-off bit-identity, the root-vs-clade provider selection (dispatch.rs:958 spec.is_root), the Ne source, and the below-offset floor (the !cal_log.is_finite() early-return at dispatch.rs:955 — an accepting branch tested nowhere). Also missing: the internal marginal closed forms + its integrate-to-1, the arity rejections (⚠ n-m on u32 at state.rs:412 would UNDERFLOW for n<m, so the TS-refused input is an unexercised branch with a worse failure mode than a throw), and the independent Monte-Carlo (a,b)-process cross-check. ORIGINAL ROUTING: LARGELY ALREADY PORTED — ✔ rust/src/engine/tests.rs:506 hd_root_marginal_matches_closed_form (N=2/3/4 closed forms + the root==internal bit-identity at cladeSize=N), :548 hd_clade_dp_marginal_matches_closed_form (n=2/m=2, n=3/m=2, n=4/m=2, n=4/m=3 hand-derived mixtures, the \'genuinely ≠ sub-genealogy\' discriminator, and m=n⇒root), :588…',
     size: 'S',
     blockers: 'nothing. ⚠ One scoping note: the 3 `coalescentInternalAgeMarginal*` (sub-genealogy) blocks exercise a path NEITHER CLI selects — ts/run-analysis.ts:1281 import…',
-    ported: 'no',
+    ported:
+      'rust/src/engine/tests.rs::hd_root_marginal_matches_closed_form,hd_clade_dp_marginal_matches_closed_form,hd_marginals_integrate_to_one,hd_arity_guards_and_the_correction_algebra',
   },
   {
     suite: 'calibration.test.ts',

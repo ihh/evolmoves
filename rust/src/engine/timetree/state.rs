@@ -319,11 +319,17 @@ pub(crate) fn calibration_log_density(age: f64, offset: f64, family: &Calibratio
 /// λ_k = k(k−1)/(2Ne) (all distinct ⇒ hypoexponential, distinct-rate partial-fraction mixture).  The
 /// Heled-Drummond correction's own marginal.  det-math; EXACT f64 order preserved (canary — see comments).
 pub(crate) fn coalescent_internal_age_marginal_log_density(clade_size: u32, ne: f64, age: f64) -> f64 {
-    // clade_size ≥ 2 is a construction invariant (TS throws); NaN-safe guards (mirror `!(x>0)`).
+    // NaN-safe guards (mirror `!(x>0)`).
     if !(ne > 0.0) || !ne.is_finite() {
         return f64::NEG_INFINITY;
     }
     if !age.is_finite() || age < 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    // ⚠ `clade_size ≥ 2` was a COMMENTED construction invariant ("TS throws"). Now checked: an
+    // unchecked invariant is one a future caller can violate, and the loop below simply produces an
+    // EMPTY rate list at `clade_size < 2`, which is a silent wrong answer rather than a refusal.
+    if clade_size < 2 {
         return f64::NEG_INFINITY;
     }
     // lam[k−2] = (k*(k−1))/(2*Ne), k ASCENDING 2..=clade_size; numerator k*(k−1) first, denom 2*Ne first,
@@ -413,6 +419,21 @@ pub(crate) fn coalescent_monophyletic_clade_age_marginal_log_density(n: u32, m: 
         return f64::NEG_INFINITY;
     }
     if !age.is_finite() || age < 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    // ⛔ **ARITY: 2 ≤ m ≤ n. Guarded EXPLICITLY, because `n - m` below is `u32` subtraction and the
+    //    two build profiles disagreed about it.**
+    //
+    // ✔ MEASURED 2026-11-30 at (n=2, m=3): the RELEASE build wrapped to 4294967295 and returned
+    // `-inf`; the DEBUG build PANICKED with *"attempt to subtract with overflow"* at this line. That
+    // release answer was accidentally the right one, and the divergence is the documented hazard —
+    // `BuildInfo` records `debug_assertions` precisely because the two profiles are not equivalent,
+    // and this file's golden tier is minted under release.
+    //
+    // ⚠ The reference THROWS here (`/2≤m≤n/`); `-∞` is this function's own idiom for out-of-support
+    // (every guard above it returns `-∞`), so the local contract is preserved and only the signalling
+    // differs — stated rather than silently chosen.
+    if m < 2 || n < m {
         return f64::NEG_INFINITY;
     }
     let mut memo: FxHashMap<(u32, u32), Vec<(i64, f64)>> = FxHashMap::default();
