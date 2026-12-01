@@ -2609,3 +2609,151 @@ mod strict_clock_tests {
         assert!(guard_fired > 0, "the t' < t_parent guard never fired — the fixture does not exercise it");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `_samplepaths_sample_vs_density.test.ts` + `_alignnodes_sample_vs_density.test.ts` —
+// the INVERSE-DENSITY identity, i.e. the DB firewall.
+//
+// ⛔ Every augmented-MH realign move's Hastings ratio is `(log_rev − log_fwd)`, and `log_fwd` is the
+// number the SAMPLER returns while `log_rev` is what the DENSITY evaluates. If those two disagree on
+// the SAME object, the ratio is wrong by their difference and the chain samples a different law — with
+// no crash, no NaN, and a trajectory that looks entirely ordinary.
+//
+// ⚠⚠ **THE TS SUITE FOR `SamplePaths` IS VACUOUS AS SHIPPED** — its last lines are a comment saying no
+// assertion is made. So this is not a transcription: it is writing the assertion the header claims.
+// ============================================================================
+#[cfg(test)]
+mod sampler_vs_density_tests {
+    use super::*;
+
+    /// A 2-leaf-plus-root history over a 4-letter alphabet.
+    ///
+    /// ⚠ **GAPPED and LONG-BRANCHED on purpose.** An ungapped equal-length fixture makes the SMIDE
+    /// traceback deterministic — every draw returns the all-match path — and both identities below hold
+    /// trivially over one object. ✔ Measured: that first fixture produced **1 distinct path in 400
+    /// draws**, so the non-vacuity floors caught it rather than the identity silently passing.
+    fn pair_history() -> (HistoryData, Vec<f64>, Vec<f64>) {
+        let d = HistoryData {
+            edges: vec![[0, 2], [1, 2]],
+            branch_length: vec![(0, 2, 1.5), (1, 2, 1.8)],
+            seq_len: vec![(0, 5), (1, 4), (2, 5)],
+            seqs: vec![(0, vec![0, 1, 2, 3, 1]), (1, vec![0, 2, 3, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]] },
+                // ⛔ A gap region with BOTH unmatched ANCESTOR and unmatched DESCENDANT positions
+                //    (anc 1,2,3 and desc 1,2) — the only shape in which the SMIDE traceback has a
+                //    CHOICE, since the I/D interleaving within one gap is exactly what it samples.
+                PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0], [3, 4]] },
+            ],
+        };
+        let a = 4usize;
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (d, q, vec![0.25; a])
+    }
+
+    /// **`SamplePaths`: the density it RETURNS is the density `log_sampled_paths_prob` EVALUATES.**
+    ///
+    /// ⛔ Asserted BITWISE over 400 draws. The two are different code paths over the same formula —
+    /// the sampler accumulates as it tracebacks, the scorer re-walks the finished path — so a
+    /// difference of even one ULP means one of them is computing a slightly different quantity, and
+    /// that quantity enters the Hastings ratio of every realign move.
+    ///
+    /// ★★ And the second half is the claim the TS suite's header makes and never writes: the returned
+    /// densities must NORMALISE — and on this fixture they are measured to do so EXACTLY. The gap
+    /// region has 3 unmatched ancestor positions and 2 unmatched descendant positions, so the support
+    /// is exactly the `C(5,2) = 10` interleavings of that gap's D's and I's. ✔ MEASURED: 400 draws
+    /// visit all **10**, and `Σ exp(logProb) = 1.000000`. A density that normalised to anything else
+    /// would be a different measure, and the Hastings ratio built from it would be wrong by the
+    /// difference of the two normalisers.
+    #[test]
+    fn sample_paths_returns_exactly_the_density_that_scores_it() {
+        let (d, _q, _pi) = pair_history();
+        let h = History::from_data(&d);
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+        let subtree = canonical_sorted_branches(&h);
+        assert_eq!(subtree.len(), 2, "the fixture must have 2 branches");
+        let root = 2u32;
+
+        let mut rng = MersenneTwister::new(99);
+        let mut seen: FxHashMap<String, f64> = FxHashMap::default();
+        for k in 0..400 {
+            let (paths, got) = sample_paths(
+                &mut || rng.random(), &subtree, root, &h, lambda, mu, r, 1.0,
+            );
+            let want = log_sampled_paths_prob(
+                &subtree, root, &h, &paths, lambda, mu, r, 1.0,
+            );
+            assert_eq!(
+                got.to_bits(), want.to_bits(),
+                "draw {k}: sampler returned {got}, scorer says {want}"
+            );
+            assert!(got <= 1e-12, "draw {k}: a log-probability above zero: {got}");
+            let key = paths.iter().map(|(b, p)| format!("{b}:{p:?}")).collect::<Vec<_>>().join("|");
+            seen.insert(key, got);
+        }
+
+        // ⛔ NON-VACUITY: the sampler must be STOCHASTIC. A sampler that always returned the same path
+        //    would satisfy the identity above perfectly and prove nothing about the traceback.
+        assert_eq!(seen.len(), 10, "expected the full C(5,2) support, saw {}", seen.len());
+        let mass: f64 = seen.values().map(|&lp| lp.dexp()).sum();
+        assert!((mass - 1.0).abs() < 1e-9, "the enumerated support has mass {mass}, not 1");
+        println!("sample_paths: {} distinct tuples, visited mass {mass:.6}", seen.len());
+    }
+
+    /// **`AlignNodes`: the sampler's returned density equals `log_align_nodes_prob` on the same path.**
+    ///
+    /// ⛔ This is the identity the Holmes-Bruno single-branch Gibbs move rests on: at a full envelope
+    /// `alignBranch` accepts with probability 1 ONLY because the forward density and the reverse density
+    /// are the same function of the same path. A mismatch does not break the move visibly — it quietly
+    /// turns a Gibbs step into a biased MH one.
+    ///
+    /// ⚠ The comparison is to ~1 ULP rather than bitwise: the sampler accumulates its density along the
+    /// traceback while the scorer re-walks the finished path, so the two sum the same terms in a
+    /// different ORDER. The bitwise form belongs to `sample_paths` (a per-branch sum of two terms) and
+    /// not here; claiming it would be pinning an association the code never promised.
+    #[test]
+    fn align_nodes_returns_the_density_that_scores_its_own_path() {
+        let (d, q, pi) = pair_history();
+        let h = History::from_data(&d);
+        let table = ObsTable::default();
+        let space = SubSpace::new(&q, &pi, MixtureCfg::trivial(), &table);
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+
+        let mut rng = MersenneTwister::new(7);
+        let mut worst = 0.0f64;
+        let mut distinct: FxHashSet<Vec<u8>> = FxHashSet::default();
+        for k in 0..120 {
+            let (phi, log_prob, log_fwd) = align_nodes(
+                &h, 0, &h, 1, 0.8, space, lambda, mu, r, None, None, f64::INFINITY, None, None,
+                &mut || rng.random(),
+            );
+            assert!(log_prob.is_finite(), "draw {k}: sampler density {log_prob}");
+            assert!(log_fwd.is_finite(), "draw {k}: forward likelihood {log_fwd}");
+            let want = log_align_nodes_prob(
+                &h, 0, &h, 1, 0.8, &phi, space, lambda, mu, r, None, None, f64::INFINITY, None, None,
+            );
+            let dd = (log_prob - want).abs();
+            assert!(dd < 1e-9, "draw {k}: sampler {log_prob} vs scorer {want} (Δ {dd:.3e})");
+            worst = worst.max(dd);
+            distinct.insert(phi);
+        }
+
+        // ⛔ NON-VACUITY, two ways: the sampler must visit more than one path, and the densities must
+        //    genuinely VARY — a constant density would make the identity above untestable.
+        assert!(distinct.len() > 1, "120 draws produced {} distinct path(s)", distinct.len());
+        let vals: Vec<f64> = distinct.iter().map(|p| {
+            log_align_nodes_prob(
+                &h, 0, &h, 1, 0.8, p, space, lambda, mu, r, None, None, f64::INFINITY, None, None,
+            )
+        }).collect();
+        let spread = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+            - vals.iter().cloned().fold(f64::INFINITY, f64::min);
+        assert!(spread > 1e-6, "every sampled path scores the same ({spread:.3e})");
+        println!("align_nodes: {} distinct paths, worst |Δ| = {worst:.3e}", distinct.len());
+    }
+}

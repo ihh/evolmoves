@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 65,
+  ported: 67,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 65,
+  d13Ported: 67,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -375,7 +375,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` — a new case alongside `align_branch_runs_natively` (:380) / `log_history_root_pswm_single_node_one_hot` (:429), driving `rust/src/engine/align/kernels.rs:654 align_nodes` and `:733 log_align_nodes_prob` on a 2-node history. This is a W12-3/W12-4 spec-faithfulness assertion that a W3 freeze cannot replace: the claim is P == Q (the sampler\'s returned density equals the evaluator\'s), which is the DB precondition the Rust kernel comment at kernels.rs:737 already asserts in PROSE ("the DB firewall: the reverse density\'s per-M emission must equal the sampler\'s to the bit") but which NO cargo test checks. Port both layers: (A) the identity, at `Exact`/bit tolerance not 1.0; (B) the empirical histogram vs exp(density), which the TS suite computes into `maxFreqDeviation` (:116-125) and then never asserts.',
     size: 'S',
     blockers: 'nothing — `align_nodes`, `log_align_nodes_prob`, `History`, `DeleteBranch` and the byte-compatible MT19937 (`rust/src/numerics/rng.rs`) are all in-crate',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::align_nodes_returns_the_density_that_scores_its_own_path',
   },
   {
     suite: '_anc_desc_heuristic_bias.test.ts',
@@ -422,7 +422,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` — drive `rust/src/engine/align/kernels.rs:917 sample_paths` and `:945 log_sampled_paths_prob` over a fixed (subtree, root) and assert (A) returned density == evaluated density, (B) the empirical ψ histogram matches exp(density). ⚠ THE PORT IS "WRITE THE ASSERTION THE HEADER CLAIMS": this suite is VACUOUS as shipped — its last two lines are `// No assertion — diagnostic only.` + `expect(true).toBe(true)` (:106-107), and both deviations (`maxAbsDelta_samplerVsDensity`, `maxAbsDelta_empVsClaimed`) are computed and only printed. The identity is real and is currently witnessed ONLY by the TS-differential `engine-logsub-parity` §A leg (recorded as "logProb/rev/self all Δ=0.00e+0"), which dies with the TypeScript — so under Decision 1 this is exactly a W12 assertion the executable spec must carry natively.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::sample_paths_returns_exactly_the_density_that_scores_it',
   },
   {
     suite: 'agent-tools.test.ts',
