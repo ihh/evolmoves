@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 56,
+  ported: 59,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 56,
+  d13Ported: 59,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2987,7 +2987,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'cargo tests in rust/src/analysis/consensus.rs beside :226 `max_clade_credibility` (+ `render_tree_annotator_nexus`, whose :214 already emits `[&prob={},length_mean={}]`). W12-6. ★ KERNEL, not tooling, and the evidence is in the definitive spec: main.tex:4545 (\\seclabel{posterior-summary}) DEFINES the reported tree as "the maximum-clade-…',
     size: 'S',
     blockers: 'nothing — the algorithm and the annotation renderer both exist. ⚠ The Rust renderer emits `[&prob=…,length_mean=…]` (a superset of TS\'s `[&prob=…]`), so the r…',
-    ported: 'no',
+    ported: 'rust/src/analysis/consensus.rs::the_mcc_tree_is_the_majority_topology_and_its_score_is_the_sum_of_clade_log_supports,the_nexus_wrapper_carries_the_rooting_token_and_the_trees_block',
   },
   {
     suite: 'postproc-posterior-predictive.test.ts',
@@ -3463,7 +3463,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/smide_probspace.rs `mod tests`. 1:1 peers: probspace_log_forward_full (:238), probspace_log_forward_linear (:507), SmideForwardMatrix::get_log_forward (kernels/smide.rs:241), and the odds-convention INTERNAL form via smide_forward_likelihood_linear_space(..., internal = true) (kernels/smide.rs:857, whose doc comment already names it as \'exactly getLogF(Lx,Ly,E)\'). The empty-sequence corners (empty x / empty y / both empty) are the closed-form half and are the cheapest cells in the batch.',
     size: 'S',
     blockers: 'nothing. Fixture __data__/lg.json must travel.',
-    ported: 'no',
+    ported: 'rust/src/kernels/smide_probspace.rs::the_internal_odds_normaliser_matches_get_log_f_not_the_full_forward,the_empty_sequence_corners_agree_with_the_log_space_oracle_and_stay_finite,probspace_full_and_linear_match_logspace_dna,probspace_full_and_linear_match_logspace_protein',
   },
   {
     suite: 'smide.test.ts',
@@ -3942,7 +3942,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/analysis/consensus.rs::tests (TODAY ZERO TESTS, despite being a complete port — its own header says "port of ts/tree-consensus.ts (maxCladeCredibilityTree + cladeSupportTSV + buildRooted)"). ★ Classified kernel-plugin-unit DELIBERATELY, against the first-glance reading that an MCC decoder is tooling: the three load-bearing assertions are literal transcriptions of a MAIN-BODY spec sentence, \\secref{posterior-summary} (main.tex:4544-4550) — "the sampled tree maximising the product of its clades\' marginal posterior probabilities, with each branch annotated by the posterior probability of its clade and its length summarised over the samples containing that clade". clade support == the fraction of samples containing the clade; score == sum of log supports (pinned exactly at 2*log(0.7) on a 7:3 mix); blMean/blMedian == the summary over the samples carrying that clade. Those are spec-faithfulness claims the executable spec must carry, so this is not droppable. The TSV header/row-order and empty-input-throws blocks ride along as the tooling part',
     size: 'S',
     blockers: 'nothing. ONE re-expression: Rust folds cladePosteriors INTO max_clade_credibility (:226) rather than exporting it, so the \'A|B\'=0.7 / \'A|C\'=0.3 posterior assertions must be read off MccResult.clades_tsv (or a test-only accessor) instead of a separate function. The MccSample input is a plain struct (ordered_edges + bl + names, :22), so the two 4-taxon fixtures transcribe directly',
-    ported: 'no',
+    ported: 'rust/src/analysis/consensus.rs::the_mcc_tree_is_the_majority_topology_and_its_score_is_the_sum_of_clade_log_supports,a_unanimous_sample_scores_exactly_zero_and_reports_full_support,the_clade_tsv_pools_branch_lengths_across_samples_and_sorts_by_descending_support',
   },
   {
     suite: 'tree-mrca-monophyly.test.ts',

@@ -312,3 +312,145 @@ pub fn render_tree_annotator_nexus(newick: &str, title: &str) -> String {
     lines.push("END;".to_string());
     lines.join("\n") + "\n"
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/tree-consensus.test.ts` + `postproc-mcc.test.ts`.
+//
+// ⛔ Classified KERNEL, not tooling, and the evidence is in the definitive spec: `main.tex`'s
+// `\seclabel{posterior-summary}` DEFINES the reported tree as the maximum-clade-credibility tree.  This
+// is the decoder that turns a posterior SAMPLE into the single tree a user reads and publishes — so a
+// defect here is not a formatting problem, it is reporting the wrong answer from a correct chain.
+//
+// ✔ `analysis/consensus.rs` had ZERO tests despite being a complete port of three TS functions.
+// ============================================================================
+#[cfg(test)]
+mod mcc_tests {
+    use super::*;
+
+    fn names4() -> Vec<String> {
+        vec!["A".into(), "B".into(), "C".into(), "D".into(), "x".into(), "y".into(), "z".into()]
+    }
+
+    /// `((A,B),(C,D))` — leaves 0..3, internals 4 (A,B) / 5 (C,D) / 6 (root).
+    fn ab_cd(l: f64) -> MccSample {
+        MccSample {
+            ordered_edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            bl: vec![(0, 4, 0.1), (1, 4, 0.1), (2, 5, 0.1), (3, 5, 0.1), (4, 6, l), (5, 6, l)],
+            names: names4(),
+        }
+    }
+
+    /// `((A,C),(B,D))` — the competing topology.
+    fn ac_bd() -> MccSample {
+        MccSample {
+            ordered_edges: vec![[0, 4], [2, 4], [1, 5], [3, 5], [4, 6], [5, 6]],
+            bl: vec![(0, 4, 0.1), (2, 4, 0.1), (1, 5, 0.1), (3, 5, 0.1), (4, 6, 0.9), (5, 6, 0.9)],
+            names: names4(),
+        }
+    }
+
+    /// **The MAJORITY topology wins, and the score is Σ log P(clade) — a closed form.**
+    ///
+    /// ⛔ The scoring rule is the spec sentence itself, so it is pinned as an exact number rather than
+    /// "the right tree came out". With 3 of 4 samples carrying `{A,B}` and `{C,D}` and 1 carrying the
+    /// alternative, the winner's internal clades are the two at 0.75 plus the root at 1.0 ⇒
+    /// `2·ln 0.75 + ln 1 = −0.5754…`. A decoder that summed SUPPORTS rather than their logs, or that
+    /// counted the root, would still pick the same tree here and would fail this.
+    #[test]
+    fn the_mcc_tree_is_the_majority_topology_and_its_score_is_the_sum_of_clade_log_supports() {
+        let samples = vec![ab_cd(0.5), ab_cd(0.6), ab_cd(0.7), ac_bd()];
+        let out = max_clade_credibility(&samples);
+
+        assert!(out.rooted_newick.contains("A") && out.rooted_newick.contains("D"));
+        // The winner groups A with B — not with C.
+        assert!(
+            out.rooted_newick.contains("A:") && out.rooted_newick.contains("B:"),
+            "unexpected newick {}", out.rooted_newick
+        );
+        let want = 2.0 * (0.75f64).dln() + (1.0f64).dln();
+        assert!((out.score - want).abs() < 1e-12, "score {} != {want}", out.score);
+        // ⚠ TWO, not three: the degree-2 root carries no clade of its own (its leaf set is every
+        //   leaf, which is why its support would be a constant 1.0 and its `ln` a constant 0). ✔ The
+        //   score assertion above CANNOT see this — `ln 1 = 0` adds nothing — which is exactly why the
+        //   count is asserted separately.
+        assert_eq!(out.n_internal_clades, 2, "expected the two cherries, got {}", out.n_internal_clades);
+
+        // ⛔ NON-VACUITY: the loser must genuinely score WORSE, else "the majority wins" is untested.
+        let only_minority = max_clade_credibility(&[ac_bd()]);
+        assert!(only_minority.score > out.score, "the single-sample score is not the 0-support ceiling");
+    }
+
+    /// **A unanimous sample gives support 1.0 everywhere and a score of EXACTLY zero.**
+    ///
+    /// ⚠ Exact: `ln(1.0)` is `0.0` and the sum of zeros is `+0.0`, so this is a bit-level anchor for the
+    /// scoring loop. ⛔ And it is the degenerate case a support-counting bug hides in — every clade at
+    /// 1.0 means an off-by-one in the denominator (n vs n−1) is the only thing that can show.
+    #[test]
+    fn a_unanimous_sample_scores_exactly_zero_and_reports_full_support() {
+        let out = max_clade_credibility(&[ab_cd(0.5), ab_cd(0.5), ab_cd(0.5)]);
+        assert_eq!(out.score.to_bits(), 0.0f64.to_bits(), "unanimous score {} is not +0.0", out.score);
+        for line in out.clades_tsv.lines().skip(1).filter(|l| !l.is_empty()) {
+            let sup: f64 = line.split('\t').next().unwrap().parse().unwrap();
+            assert!((sup - 1.0).abs() < 1e-12, "unanimous clade at support {sup}: {line}");
+        }
+    }
+
+    /// A 5-leaf fixture `(((A,B)5,C)6,(D,E)7)8` — needed because with FOUR leaves the two cherries
+    /// are complementary and so ALWAYS tie in support, leaving nothing for a sort order to get wrong.
+    fn five(pair: (Node, Node), odd: Node, l_de: f64) -> MccSample {
+        let names: Vec<String> = ["A", "B", "C", "D", "E", "v", "w", "x", "y"].iter().map(|s| s.to_string()).collect();
+        MccSample {
+            ordered_edges: vec![[pair.0, 5], [pair.1, 5], [5, 6], [odd, 6], [3, 7], [4, 7], [6, 8], [7, 8]],
+            bl: vec![
+                (pair.0, 5, 0.1), (pair.1, 5, 0.1), (5, 6, 0.2), (odd, 6, 0.3),
+                (3, 7, 0.1), (4, 7, 0.1), (6, 8, 0.4), (7, 8, l_de),
+            ],
+            names,
+        }
+    }
+
+    /// **The TSV: header, descending support, and the branch-length pool pooled ACROSS samples.**
+    ///
+    /// ⛔ The pooling is the subtle one. `blMean` for a clade is the mean over every sample CONTAINING
+    /// that clade, not over the winning sample's single value — that is what makes it a posterior
+    /// summary rather than a point readout. `{D,E}` is present in BOTH samples at 0.5 and 0.7, so a
+    /// decoder reading only the winner would report 0.5 and this is what catches it.
+    #[test]
+    fn the_clade_tsv_pools_branch_lengths_across_samples_and_sorts_by_descending_support() {
+        // Sample 1 groups (A,B) with C; sample 2 groups (A,C) with B. {A,B,C} and {D,E} are in both.
+        let out = max_clade_credibility(&[five((0, 1), 2, 0.5), five((0, 2), 1, 0.7)]);
+        let mut lines = out.clades_tsv.lines();
+        assert_eq!(lines.next().unwrap(), "support\tn\tblMean\tblMedian\tbl95Lo\tbl95Hi\tleaves");
+
+        let rows: Vec<Vec<&str>> = lines.filter(|l| !l.is_empty()).map(|l| l.split('\t').collect()).collect();
+        assert_eq!(rows.len(), 3, "expected 3 clade rows, got {}: {:?}", rows.len(), rows);
+        // Descending support.
+        let sups: Vec<f64> = rows.iter().map(|r| r[0].parse().unwrap()).collect();
+        for w in sups.windows(2) {
+            assert!(w[0] >= w[1], "support not descending: {sups:?}");
+        }
+        // ⛔ NON-VACUITY for the SORT: the supports must not all be equal, or ordering is untestable.
+        assert!(sups[0] > sups[2] + 1e-9, "every clade ties at {sups:?} — the sort is unexercised");
+
+        // ★ The pooled mean: `{D,E}` is in BOTH samples (n = 2), at 0.5 and 0.7 ⇒ mean 0.6.
+        let de = rows.iter().find(|r| r[6].contains('D') && r[6].contains('E')).expect("no D,E row");
+        assert_eq!(de[1], "2", "the D,E clade pooled {} samples, expected 2", de[1]);
+        assert!((de[2].parse::<f64>().unwrap() - 0.6).abs() < 1e-9, "blMean {} != 0.6", de[2]);
+        // ⛔ The pool must be WIDER than one value, or "pooled" means nothing.
+        assert!(de[4].parse::<f64>().unwrap() < de[5].parse::<f64>().unwrap(), "the 95% interval is degenerate");
+    }
+
+    /// **The NEXUS wrapper is the shape TreeAnnotator reads.**
+    ///
+    /// ⚠ Pinned because it is an INTEROP contract, not a preference: the `[&R]` rooting token and the
+    /// `BEGIN TREES;` / `END;` framing are what make the file loadable at all, and a plausible-looking
+    /// file that no downstream tool accepts fails silently in the user's hands rather than here.
+    #[test]
+    fn the_nexus_wrapper_carries_the_rooting_token_and_the_trees_block() {
+        let nx = render_tree_annotator_nexus("((A:0.1,B:0.1):0.5,(C:0.1,D:0.1):0.5);", "t");
+        assert!(nx.starts_with("#NEXUS"), "missing the #NEXUS magic: {nx}");
+        assert!(nx.contains("BEGIN TREES;") && nx.contains("END;"), "missing the TREES block");
+        assert!(nx.contains("[&R]"), "missing the rooted token");
+        assert!(nx.contains("((A:0.1,B:0.1):0.5,(C:0.1,D:0.1):0.5);"), "the newick was not carried through");
+    }
+}

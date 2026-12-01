@@ -882,4 +882,85 @@ mod tests {
             log_ns / lin_ns
         );
     }
+
+    // ========================================================================
+    // ★★ W12 port of the RESIDUE of `ts/__tests__/smide-probspace.test.ts`: the two things the
+    // existing DNA/protein parity cases above do NOT reach — the ODDS-CONVENTION internal form, and
+    // the EMPTY-sequence corners.
+    // ========================================================================
+
+    /// **The `internal = true` odds normaliser must equal `getLogF(Lx, Ly, E)`, not `getLogForward()`.**
+    ///
+    /// ⛔ The two differ by `logDelTotal + logInsTotal`, and the proposal kernels DIVIDE by this one —
+    /// it is the normaliser in the odds-emission form. Returning the full Forward here instead would
+    /// shift every realign Hastings ratio by that constant, which is a WRONG STATIONARY LAW on a value
+    /// that still looks like a plausible log-probability. ✔ The existing parity cases pass
+    /// `internal: false` on every call, so this branch had no coverage at all.
+    #[test]
+    fn the_internal_odds_normaliser_matches_get_log_f_not_the_full_forward() {
+        let a = 4;
+        let mut worst = 0.0f64;
+        let mut saw_gap = false;
+        for (idx, &(lx, ly)) in [(3usize, 3usize), (12usize, 7usize), (40, 40), (7, 31)].iter().enumerate() {
+            let mut rng = Lcg(0x5EED_0001 + idx as u64);
+            let trans = rand_trans(&mut rng);
+            let (log_sub, log_ins, log_del) = rand_sub_ins_del(a, &mut rng);
+            let x = rand_profile(lx, a, &mut rng);
+            let y = rand_profile(ly, a, &mut rng);
+            let env = FullEnvelope::new(lx as u32, ly as u32, 5);
+            let oracle = SmideForwardMatrix::new(trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a);
+
+            let want = oracle.get_log_f(lx, ly, 4); // state 4 = E
+            let got = probspace_log_forward_linear(&trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, true);
+            assert!(want.is_finite(), "the oracle's internal forward is not finite at ({lx},{ly})");
+            let d = (want - got).abs();
+            assert!(d < 1e-9, "internal ({lx},{ly}): ref={want} got={got} d={d}");
+            worst = worst.max(d);
+
+            // ⛔ NON-VACUITY: the internal form must DIFFER from the full one, or this test is just the
+            //    existing parity case under another name.
+            let full = probspace_log_forward_linear(&trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, false);
+            if (full - want).abs() > 1e-6 {
+                saw_gap = true;
+            }
+        }
+        assert!(saw_gap, "the internal and full forwards never differed — the odds convention is unexercised");
+        println!("internal odds normaliser max|Δ| = {worst:.3e}");
+    }
+
+    /// **The empty-sequence corners: `Lx = 0`, `Ly = 0`, and both.**
+    ///
+    /// ⛔ These are reachable, not pathological: a realign over a branch whose descendant has lost
+    /// every residue produces exactly `Ly = 0`, and an all-insert branch gives `Lx = 0`. The DP's
+    /// boundary rows are the only code the generic interior never exercises, and a zero-length profile
+    /// is also where a `len − 1` index underflows.
+    ///
+    /// ⚠ All three must be FINITE — an empty-to-empty alignment is a perfectly ordinary event (the
+    /// S→E path) and `−∞` there would make the enclosing Hastings ratio NaN rather than reject.
+    #[test]
+    fn the_empty_sequence_corners_agree_with_the_log_space_oracle_and_stay_finite() {
+        let a = 4;
+        for (idx, &(lx, ly)) in [(0usize, 0usize), (0, 5), (5, 0), (0, 1), (1, 0)].iter().enumerate() {
+            let mut rng = Lcg(0xE0_0000 + idx as u64);
+            let trans = rand_trans(&mut rng);
+            let (log_sub, log_ins, log_del) = rand_sub_ins_del(a, &mut rng);
+            let x = rand_profile(lx, a, &mut rng);
+            let y = rand_profile(ly, a, &mut rng);
+            let env = FullEnvelope::new(lx as u32, ly as u32, 5);
+            let oracle = SmideForwardMatrix::new(trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a);
+            let want = oracle.get_log_forward();
+            assert!(want.is_finite(), "the ORACLE is not finite at ({lx},{ly}) — the fixture is degenerate");
+
+            let full = probspace_log_forward_full(&trans, &log_sub, &log_ins, &log_del, &x, &y, a, a);
+            let lin = probspace_log_forward_linear(&trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, false);
+            assert!(full.is_finite() && lin.is_finite(), "({lx},{ly}): full={full} lin={lin}");
+            assert!((want - full).abs() < 1e-9, "empty-corner full ({lx},{ly}): ref={want} got={full}");
+            assert!((want - lin).abs() < 1e-9, "empty-corner linear ({lx},{ly}): ref={want} got={lin}");
+
+            // The internal odds form must survive the corners too — it is what the proposal divides by.
+            let int_ref = oracle.get_log_f(lx, ly, 4);
+            let int_got = probspace_log_forward_linear(&trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, true);
+            assert!((int_ref - int_got).abs() < 1e-9, "empty-corner internal ({lx},{ly}): ref={int_ref} got={int_got}");
+        }
+    }
 }
