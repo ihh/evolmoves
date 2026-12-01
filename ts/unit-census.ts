@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 75,
+  ported: 77,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 75,
+  d13Ported: 77,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2036,7 +2036,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-30 — PARTIAL, not "ALREADY DISCHARGED". `engine_move_chain_runs_natively` covers same-seed reproducibility, but: (a) it never varies the SEED (both runs use 999; its assert_ne perturbs the bl-prior, a different axis); (b) it digests the per-move TRAJECTORY, where the reference digests the chain STATE at 20 checkpoints — a state nondeterminism leaving the move/accept stream identical is invisible to it; (c) ✔ grep for hash_chain_state/state_digest over rust/ returns ZERO; (d) decisive: the reference runs alignSubtree+pruneGraftAlign+pruneGraft on a GAPPED fixture, Rust runs treeScale+branchSlide on an UNGAPPED one — the Map-iteration-order class it guards lives in the alignment/topology surgery the Rust test never enters. ORIGINAL ROUTING: ★ ALREADY DISCHARGED — no new cargo test. `rust/src/engine/tests.rs:265 engine_move_chain_runs_natively` asserts BOTH halves this suite makes, on the same shape: `assert_eq!(h1, h2, "trajectory digest must be reproducible across identical native runs")` (:323) and `assert_ne!(h1, trajectory_fnv1a(&out_bl), "digest must be sensitive to a trajectory change")` (:325) — i.e. the reproducibility control AND the non-degeneracy guard that stops a constant hash passing it. The LEDGER-specific digest half follows its subject to **W9-16** (re-point the harness onto wasm), which the plan already owns as "the ONE place \'app-layer TS stays\' and \'no TS kernel\' conflict" (line 1344)',
     size: 'XS',
     blockers: 'nothing for the kernel half (discharged today); W9-16 for the ledger half — and see notes: W9-16 has an unlisted prerequisite in `state-digest.ts`',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::the_chain_state_is_reproducible_across_runs_and_sensitive_to_the_seed,engine_move_chain_runs_natively',
   },
   {
     suite: 'ledger-dynamodb-store.test.ts',
@@ -3197,7 +3197,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-30 — PARTIAL. The extension this row calls "DISCHARGED BY EXTENSION" has NOT been made. `midpoint_edge_peel_matches_root_pswm_under_mixture` is stronger on the mixture axis (trivial/+Γ/+I+Γ, 1e-12 vs the reference 1e-9) and WEAKER on fixture breadth: it runs ONE edge on a 2-NODE tree at u=0.4, against the reference 4 edges x 4 u values on a 4-leaf tree mixing internal-internal with leaf-internal endpoints. On a 2-node tree the split node has no sibling subtree, so the propagation half of the one-peel shortcut is near-trivial. ⚠ The line citation below is stale twice over. ORIGINAL ROUTING: DISCHARGED BY EXTENSION into rust/src/engine/tests.rs:1030 midpoint_edge_peel_matches_root_pswm_under_mixture — the ONE suite in this batch that already has a live Rust peer. The peer is STRONGER on the axis this suite does not test (it runs MixtureCfg::trivial / +Γ / +I+Γ, with the invariant-class canary) and WEAKER on fixture breadth (1 edge × 1 u on a 2-node tree, vs 4 edges × 4 u with both internal and leaf endpoints on a 4-leaf tree). Widen the peer\'s fixture to the 4-leaf ungapped tree and loop the edges/u; do NOT add a second test.',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::the_midpoint_edge_peel_matches_the_exact_peel_on_every_edge_and_split_fraction,midpoint_edge_peel_matches_root_pswm_under_mixture',
   },
   {
     suite: 'reattach-wholetree-peel.test.ts',

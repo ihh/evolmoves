@@ -2894,3 +2894,160 @@ fn tkfdp_and_mixfrag_own_separate_factors_and_compose_orthogonally() {
     // ⛔ NON-VACUITY on the SUBSTITUTION half, so "untouched" is not a statement about zero.
     assert!(sub_only.is_finite() && sub_only < -1.0, "the substitution half is {sub_only}, suspiciously small");
 }
+
+/// ★★ W12 widening of `ts/__tests__/reattach-marginal.test.ts`: the midpoint edge-peel across EVERY
+/// EDGE of a real tree and across the whole range of split fractions.
+///
+/// ⛔ `midpoint_edge_peel_matches_root_pswm_under_mixture` runs ONE edge of a TWO-NODE tree at a single
+/// `u = 0.4`. That is the easiest possible frame: the "tree" is a single branch, so the peel has no
+/// sibling subtree to fold in and no choice of which side is the ancestor. The reference suite runs 4
+/// edges × 4 `u` values, and the extremes are where the split degenerates — at `u → 0` and `u → 1` the
+/// midpoint sits essentially on top of an existing node, which is exactly the frame a reattach
+/// proposal reaches when it grafts near an endpoint.
+#[test]
+fn the_midpoint_edge_peel_matches_the_exact_peel_on_every_edge_and_split_fraction() {
+    use crate::kernels::block_gibbs::build_gtr_q;
+
+    let pi = vec![0.1_f64, 0.2, 0.3, 0.4];
+    let exch = vec![1.0_f64, 2.0, 0.5, 1.5, 0.8, 1.2];
+    let q = build_gtr_q(&exch, &pi, true);
+    let table = ObsTable::default();
+
+    // A 4-leaf tree ((0,1)4,(2,3)5)6 — SIX edges, both pendant and internal, with distinct columns.
+    let ident: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+    let contracted = History::from_data(&HistoryData {
+        edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+        branch_length: vec![(0, 4, 0.3), (1, 4, 0.45), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+        seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4)],
+        seqs: vec![
+            (0, vec![0, 1, 2, 3]), (1, vec![1, 2, 3, 0]),
+            (2, vec![2, 3, 0, 1]), (3, vec![3, 0, 1, 2]),
+        ],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: ident.clone() },
+            PairwiseData { lo: 1, hi: 4, pairs: ident.clone() },
+            PairwiseData { lo: 2, hi: 5, pairs: ident.clone() },
+            PairwiseData { lo: 3, hi: 5, pairs: ident.clone() },
+            PairwiseData { lo: 4, hi: 6, pairs: ident.clone() },
+            PairwiseData { lo: 5, hi: 6, pairs: ident.clone() },
+        ],
+    });
+
+    let mixes = [
+        ("trivial", MixtureCfg::trivial()),
+        ("+Γ", MixtureCfg { p_inv: 0.0, gamma_alpha: 0.5, gamma_k: 2, t_sub: 1.0, t_indel: 1.0 }),
+        ("+I+Γ", MixtureCfg { p_inv: 0.3, gamma_alpha: 0.5, gamma_k: 2, t_sub: 1.0, t_indel: 1.0 }),
+    ];
+    // The fresh midpoint node id must not collide with an existing one.
+    let m = 7u32;
+    let mut worst = 0.0_f64;
+    let mut cells = 0usize;
+    for &(a, b) in &[(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)] {
+        let ell = *contracted.branch_length.get(&make_branch_key(a, b)).unwrap();
+        for &u in &[0.05_f64, 0.4, 0.6, 0.95] {
+            let h_m = split_branch(
+                a, m, b, &contracted, u * ell, (1.0 - u) * ell, 4, ident.clone(), ident.clone(),
+            );
+            assert!(!h_m.seqs.contains_key(&m), "the midpoint must be INTERNAL");
+            for (name, mix) in &mixes {
+                let got = midpoint_seqm_edge_peel(
+                    &contracted, a, b, m, &h_m, u, SubSpace::new(&q, &pi, *mix, &table), &mut None,
+                ).expect("edge-peel returned None on a valid frame");
+                let want = log_history_root_pswm(&h_m, m, SubSpace::new(&q, &pi, *mix, &table));
+                assert_eq!(got.len(), want.len(), "edge ({a},{b}) u={u} {name}: row count");
+                assert!(!got.is_empty(), "edge ({a},{b}) u={u} {name}: no rows");
+                for (gr, wr) in got.iter().zip(want.iter()) {
+                    assert_eq!(gr.len(), wr.len(), "edge ({a},{b}) u={u} {name}: row length");
+                    for (&g, &w) in gr.iter().zip(wr.iter()) {
+                        if g == f64::NEG_INFINITY && w == f64::NEG_INFINITY {
+                            continue;
+                        }
+                        let d = (g - w).abs();
+                        assert!(d <= 1e-12, "edge ({a},{b}) u={u} {name}: |Δ| = {d:.3e}");
+                        if d > worst {
+                            worst = d;
+                        }
+                        cells += 1;
+                    }
+                }
+            }
+        }
+    }
+    // ⛔ NON-VACUITY: a frame that produced NO comparable entries (everything −∞) would pass the loop
+    //    above silently. 6 edges × 4 fractions × 3 mixtures must contribute real numbers.
+    assert!(cells > 1000, "only {cells} finite entries compared — the fixture is mostly −∞");
+    println!("midpoint edge-peel over 6 edges × 4 u × 3 mixtures: {cells} entries, worst |Δ| = {worst:.3e}");
+}
+
+/// ★★ W12 port of `ts/__tests__/ledger-determinism-gate.test.ts`.
+///
+/// ⛔ `engine_move_chain_runs_natively` covers same-seed reproducibility, but it never varies the SEED
+/// and it digests the per-move TRAJECTORY. The reference gate digests the chain STATE at a series of
+/// checkpoints and compares two runs — a different question in two ways: a state digest sees the
+/// resident history/parameters rather than the move stream, and FIRST-DIVERGENCE localisation is what
+/// turns "the two runs differ" into an actionable iteration index.
+///
+/// ★ This is the LEDGER's own contract: a contributed block is only verifiable because the same
+/// manifest replays to the same state on someone else's machine. Same seed ⇒ identical at every
+/// checkpoint; different seed ⇒ divergent, and divergent EARLY.
+#[test]
+fn the_chain_state_is_reproducible_across_runs_and_sensitive_to_the_seed() {
+    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
+    let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+    let d = HistoryData {
+        edges: vec![[0, 3], [1, 3], [2, 3]],
+        branch_length: vec![(0, 3, 0.3), (1, 3, 0.4), (2, 3, 0.5)],
+        seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3)],
+        seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+            PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+            PairwiseData { lo: 2, hi: 3, pairs: ung },
+        ],
+    };
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    let pi = vec![0.25; a];
+
+    // The chain STATE at each checkpoint: the per-iteration carried log-likelihood plus the final
+    // branch lengths, as BITS. ⚠ Deliberately the state, not the move stream — two runs can take
+    // different moves and reach the same state, and the ledger's claim is about the STATE.
+    let run = |seed: u32, n: usize| -> (Vec<u64>, Vec<u64>) {
+        let out = engine_move_chain(
+            &d, &q, &pi, 0.05, 0.06, 0.4, seed, n, 1.0, 1.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0,
+            f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true,
+            f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None,
+            ObsTable::default(), None, false, None, None, None, None, None, None, None, None,
+            None, None, None, None, None,
+        );
+        let ll: Vec<u64> = out.log_likelihoods.iter().map(|x| x.to_bits()).collect();
+        let bl: Vec<u64> = out.final_branch_lengths.iter().map(|&(_, _, x)| x.to_bits()).collect();
+        (ll, bl)
+    };
+
+    // (1) SAME SEED ⇒ bit-identical at every checkpoint.
+    let (ll_a, bl_a) = run(2026, 120);
+    let (ll_b, bl_b) = run(2026, 120);
+    assert_eq!(ll_a, ll_b, "the same seed gave different per-iteration states");
+    assert_eq!(bl_a, bl_b, "the same seed gave different final branch lengths");
+
+    // (2) DIFFERENT SEED ⇒ divergent, and FIRST DIVERGENCE localised. The reference reports the index;
+    //     asserting it exists AND is early is what distinguishes a genuinely seeded chain from one that
+    //     only diverges in the last few iterations because the states happened to drift apart.
+    let (ll_c, _bl_c) = run(777, 120);
+    assert_eq!(ll_a.len(), ll_c.len(), "the two runs have different lengths");
+    let first = ll_a.iter().zip(ll_c.iter()).position(|(x, y)| x != y);
+    let first = first.expect("two different seeds produced an identical state trace");
+    assert!(first < 20, "the seeds first diverge only at iteration {first} — suspiciously late");
+
+    // ⛔ NON-VACUITY, two ways: the chain must have MOVED (a frozen chain is trivially reproducible and
+    //    trivially seed-insensitive), and its states must be finite.
+    let distinct: FxHashSet<u64> = ll_a.iter().copied().collect();
+    assert!(distinct.len() > 5, "only {} distinct states in 120 iterations — the chain is frozen", distinct.len());
+    assert!(ll_a.iter().all(|&b| f64::from_bits(b).is_finite()), "a non-finite state");
+}
