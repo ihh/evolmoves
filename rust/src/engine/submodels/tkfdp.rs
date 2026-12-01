@@ -767,3 +767,157 @@ pub(crate) fn tkfdp_block_sizes(h: &History, partition: &FxHashMap<String, Strin
     }
     block_sizes
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/column-crp-moves.test.ts` (the TKF-DP cap-2 Potts moves).
+//
+// ✔ MEASURED 2026-12-01: `tkfdp.rs` has **no `#[cfg(test)]` module at all**, and `tkfdp_log_prior`,
+// `tkfdp_sub_logl`, `potts_to_slot`, `tkfdp_slot_to_potts` and `tkfdp_reassign_sweep` each have
+// **ZERO test callers** — every caller is production. The only test references anywhere are a wasm
+// NAME census and a CLI refusal cell, neither of which evaluates anything.
+//
+// ⚠ **SCOPE, stated rather than implied.** The two TS blocks are about the OPERATORS
+// (`cluster.pottsSlide`, `cluster.alphaZSlice`), which in Rust are inline `match` arms 110/111 inside
+// `EngineState::run_move` — not functions, and reachable only by driving a chain. What IS reachable
+// at unit level, and is what those operators MUTATE and SCORE, is the packed Potts slot codec and the
+// prior they are accepted against. ⇒ this ports the state they move and the density they move
+// against; the arms' rng/accept bookkeeping is NOT covered here and should not be read as such.
+// ============================================================================
+#[cfg(test)]
+mod tkfdp_prior_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    /// A 3-leaf, 4-column history.
+    fn fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3, 3]), (2, vec![1, 1, 2, 3])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    /// **The state `cluster.pottsSlide` mutates: the packed Potts slot.**
+    ///
+    /// ⛔ The slide picks ONE packed index and perturbs it. The pack/unpack pair is what turns that
+    /// single scalar into a SYMMETRIC `k×k` coupling matrix — so a codec that lost the symmetry, or
+    /// mis-ordered the upper triangle, would make the slide perturb a different coupling than the one
+    /// its Hastings ratio and adaptation were computed for.
+    #[test]
+    fn the_packed_potts_codec_round_trips_and_stays_symmetric() {
+        for k in 1..=20usize {
+            // A distinct value per upper-triangular cell, so a transposition or a mis-order is visible.
+            let mut h = [[0.0f64; 20]; 20];
+            let mut v = 0.5f64;
+            for i in 0..k {
+                for j in i..k {
+                    h[i][j] = v;
+                    h[j][i] = v;
+                    v += 1.25;
+                }
+            }
+            let slot = potts_to_slot(&h, k);
+            assert_eq!(slot.len(), k * (k + 1) / 2, "k={k}: packed length is wrong");
+
+            let full = tkfdp_slot_to_potts(&slot, k);
+            assert_eq!(full.len(), k * k);
+            for i in 0..k {
+                for j in 0..k {
+                    assert_eq!(full[i * k + j].to_bits(), h[i][j].to_bits(), "k={k}: entry ({i},{j})");
+                    assert_eq!(
+                        full[i * k + j].to_bits(),
+                        full[j * k + i].to_bits(),
+                        "k={k}: the unpacked matrix is NOT symmetric at ({i},{j})"
+                    );
+                }
+            }
+            // ⛔ NON-VACUITY: the values must be DISTINCT, or a codec that returned a constant matrix
+            //    would satisfy every assertion above.
+            let mut seen: Vec<u64> = slot.iter().map(|x| x.to_bits()).collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), slot.len(), "k={k}: the fixture has repeated values");
+        }
+        // ⚠ **A DECLARED NON-ASSERTION.** Whether `potts_to_slot` reads the UPPER or the LOWER
+        //    triangle is UNOBSERVABLE: ✔ measured, swapping `h[i][j]` for `h[j][i]` leaves both tests
+        //    green, and correctly so — the function is defined on SYMMETRIC matrices, where the two
+        //    triangles are identical by definition. Feeding an asymmetric matrix is outside its
+        //    contract, so no test here can pin the choice. (Same shape as the coalescent tie
+        //    convention: a property with no observable consequence cannot be asserted.)
+        //
+        // ⛔ What IS observable, and is asserted: perturbing ONE packed entry must move exactly TWO
+        //    matrix entries (the symmetric pair), or the slide is not perturbing a coupling.
+        let k = 4usize;
+        let base = tkfdp_slot_to_potts(&vec![0.0f64; k * (k + 1) / 2], k);
+        let mut slot = vec![0.0f64; k * (k + 1) / 2];
+        slot[1] = 3.0; // the (0,1) coupling
+        let moved = tkfdp_slot_to_potts(&slot, k);
+        let n_moved = (0..k * k).filter(|&i| moved[i] != base[i]).count();
+        assert_eq!(n_moved, 2, "one packed entry moved {n_moved} matrix entries, not the symmetric pair");
+    }
+
+    /// **The density `cluster.pottsSlide` and `cluster.alphaZSlice` are accepted against.**
+    ///
+    /// ⚠ The TS blocks assert "finite logProb after" and "α_z moves"; the accept ratio is what makes
+    /// those meaningful, so the properties worth pinning are that the prior is FINITE on an ordinary
+    /// state, RESPONDS to both quantities the operators move, and refuses out-of-support α_z.
+    #[test]
+    fn the_tkfdp_prior_is_finite_and_responds_to_both_quantities_the_operators_move() {
+        let h = History::from_data(&fixture());
+        let k = 20usize;
+        let slot = vec![0.0f64; k * (k + 1) / 2];
+        let partition: FxHashMap<String, String> = FxHashMap::default(); // all singletons
+
+        let at = |alpha_z: f64, s: &[f64], w: f64| {
+            tkfdp_log_prior(&h, &partition, s, alpha_z, 1.0, w, 2.0, 1.0, None)
+        };
+
+        let base = at(1.0, &slot, 0.0);
+        assert!(base.is_finite(), "the all-singleton prior is {base}");
+
+        // ⛔ RESPONDS TO α_z: the CRP density depends on it, so two values must score differently.
+        let hi = at(5.0, &slot, 0.0);
+        assert!(hi.is_finite() && (hi - base).abs() > 1e-6, "α_z does not reach the prior: {base} vs {hi}");
+
+        // ⛔ RESPONDS TO THE POTTS SLOT: the Gaussian term is Σ N(x; 0, σ_H), so a perturbed entry must
+        //    LOWER the density (it moves away from the mode at 0).
+        let mut perturbed = slot.clone();
+        perturbed[3] = 1.7;
+        let moved = at(1.0, &perturbed, 0.0);
+        assert!(moved.is_finite(), "the perturbed prior is {moved}");
+        assert!(moved < base, "moving a coupling off 0 did not lower the Gaussian prior: {moved} vs {base}");
+        // …and symmetrically: the same magnitude the other way must give the SAME density.
+        let mut mirrored = slot.clone();
+        mirrored[3] = -1.7;
+        assert!(
+            (at(1.0, &mirrored, 0.0) - moved).abs() < 1e-12,
+            "the Potts prior is not symmetric about 0 — the slide's logHR of 0 would then be wrong"
+        );
+
+        // **TS block: α_z is held FIXED by default (weight 0 ⇒ no Gamma term).**
+        // ⛔ With weight 0 the α_z Gamma prior must be ABSENT, not merely small: a run that is not
+        //    sampling α_z must not pay a density for it.
+        let with_gamma = at(1.0, &slot, 1.0);
+        assert!(with_gamma.is_finite());
+        assert!(
+            (with_gamma - base).abs() > 1e-9,
+            "the α_z Gamma term is not switched by alphaz_weight ({with_gamma} vs {base})"
+        );
+
+        // Out-of-support α_z must refuse rather than return a plausible number.
+        for bad in [0.0f64, -1.0] {
+            let v = at(bad, &slot, 1.0);
+            assert!(!v.is_finite(), "α_z = {bad} scored a finite {v}");
+        }
+        // ⛔ NON-VACUITY: an empty tree is the one case that legitimately returns 0.0, and it must not
+        //    be what the assertions above are measuring.
+        assert!(base.abs() > 1e-9, "the fixture's prior is 0.0 — the empty-tree early return fired");
+    }
+}

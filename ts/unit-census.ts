@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 39,
+  ported: 40,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 39,
+  d13Ported: 40,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1015,7 +1015,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/tkfdp.rs — arms 110 (pottsSlide) and 111 (alphaZSlice) are pushed at rust/src/engine/state.rs:2586/:2589 with the σ-adapt at :1911, and `tkfdp_slot_to_potts` (:342) / `potts_to_slot` (:332) give the packed-slot view the \'exactly one entry moved\' assertion needs. The α_z slice\'s positivity/exploration invarian…',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/tkfdp.rs::the_packed_potts_codec_round_trips_and_stays_symmetric,the_tkfdp_prior_is_finite_and_responds_to_both_quantities_the_operators_move',
   },
   {
     suite: 'column-crp-reassign.test.ts',
