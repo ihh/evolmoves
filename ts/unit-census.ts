@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 78,
+  ported: 79,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 78,
+  d13Ported: 79,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1519,7 +1519,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs (W12-5) — a new `fbd_process_functions_and_reductions` + `fbd_sa_density_and_toggle` pair, sitting alongside the existing `bdsky_reductions_and_helpers` / `bdsir_sir_rk4_reductions` / `phydyn_sir_coalescent_reductions` / `epiinf_master_eq_reductions`, which establish the shape. ⛔ MEASURED: `rust/src/engine/timetree/densities.rs` carries ZERO `#[test]`, and there is NO FBD-specific Rust test anywhere — FBD is reached today ONLY as BDSKY\'s L=1 reduction TARGET inside `bdsky_reductions_and_helpers`, i.e. as the thing being compared against, never as the thing being checked. Everything the port needs already exists: fbd_c1_c2:412, fbd_e:419, fbd_log_q:428, fbd_log_density:442, fbd_tree_stats:510, fbd_log_density_sa:544, fbd_tree_stats_sa:637, plus bd_p0:342 / bd_log_p1:349 / birth_death_log_density:362 / lambda_mu_from_diversification_turnover:403 / yule_tree_stats:173 / root_age_log_prior:211 for the crBD and Yule reduction anchors, and `fbd_sa_toggle_move` (engine/state.rs:5019) for the toggle. ★ The highest-value blocks are the three REDUCTION BIT-CHECKS (ψ=0,ρ=1 ⇒ fbdLogDensity == birthDeathLogDensity; +μ=0 ⇒ (N−1)logλ − λL; r=1 with no SAs ⇒ fbdLogDensitySA == fbdLogDensity) and the two hand-assembled density cross-checks of \\eqref{eq:fbdsadensity} — each has an exact answer, so each is an `Exact`-bound test with no chosen tolerance. The two numerical ODE cross-checks (E′ and the q integral, integrated from scratch in the test) are the independent-instrument half and must travel too',
     size: 'M',
     blockers: 'nothing. ⚠ One shape constraint: `--weight-fbd-sa > 0` is REFUSED from the native CLI (commands/mcmc.rs:283, mirroring the TS refusal), so the toggle block must drive `fbd_sa_toggle_move` as an engine function — a binary-spawning gate would assert the refusal, not the move',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_fbd_process_functions_satisfy_their_own_differential_equation,the_fbd_process_reduces_to_the_birth_death_one_without_serial_sampling,the_sampled_ancestor_density_reduces_to_the_ordinary_fbd_at_full_removal',
   },
   {
     suite: 'felsenstein-degenerate.test.ts',

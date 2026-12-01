@@ -2910,4 +2910,98 @@ mod tree_prior_density_tests {
             assert_eq!(growth_coalescent_exp_log_density(&ivs, &internal, n, bad, 1.0), f64::NEG_INFINITY);
         }
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/fbd.test.ts` — the largest row in the tree-prior batch (26 blocks).
+    // ========================================================================
+
+    /// **The FBD process functions against their own ODE, and `E(0) = 1 − ρ`.**
+    ///
+    /// ⛔ `E(τ)` is the probability a lineage at age τ leaves NO sampled descendant, so `E(0) = 1 − ρ`
+    /// is a definition, not a numerical coincidence: at the present, the only way to be unsampled is to
+    /// have been missed by the extant sampling. A sign error in `c2` moves it and nothing else here
+    /// would say so.
+    ///
+    /// ★ The independent check is the ODE itself — `E' = μ − (λ+μ+ψ)E + λE²` — evaluated by central
+    /// differences, which shares no algebra with the closed form.
+    #[test]
+    fn the_fbd_process_functions_satisfy_their_own_differential_equation() {
+        for &(lam, mu, psi, rho) in &[(1.6f64, 0.6f64, 0.4f64, 1.0f64), (2.0, 0.9, 0.2, 0.5), (1.1, 0.1, 0.05, 0.3)] {
+            // E(0) = 1 − ρ exactly.
+            let e0 = fbd_e(0.0, lam, mu, psi, rho);
+            assert!((e0 - (1.0 - rho)).abs() < 1e-12, "E(0) = {e0}, expected 1−ρ = {}", 1.0 - rho);
+            // E' = μ − (λ+μ+ψ)E + λE², by central differences.
+            let h = 1e-5;
+            for &t in &[0.2f64, 0.8, 1.7] {
+                let d_num = (fbd_e(t + h, lam, mu, psi, rho) - fbd_e(t - h, lam, mu, psi, rho)) / (2.0 * h);
+                let e = fbd_e(t, lam, mu, psi, rho);
+                let d_ode = mu - (lam + mu + psi) * e + lam * e * e;
+                assert!((d_num - d_ode).abs() < 1e-6, "E' at t={t}: numeric {d_num} vs ODE {d_ode}");
+                // d(log q)/dτ = 2λE − (λ+μ+ψ).
+                let lq = (fbd_log_q(t + h, lam, mu, psi, rho) - fbd_log_q(t - h, lam, mu, psi, rho)) / (2.0 * h);
+                let lq_ode = 2.0 * lam * e - (lam + mu + psi);
+                assert!((lq - lq_ode).abs() < 1e-6, "logq' at t={t}: numeric {lq} vs ODE {lq_ode}");
+            }
+            // ⛔ NON-VACUITY: E must genuinely VARY over the range, or the ODE check is a statement
+            //    about a constant.
+            let spread = fbd_e(1.7, lam, mu, psi, rho) - fbd_e(0.0, lam, mu, psi, rho);
+            assert!(spread.abs() > 1e-3, "E is essentially constant ({spread}) for λ={lam} μ={mu} ψ={psi}");
+        }
+    }
+
+    /// **ψ = 0 and ρ = 1 collapse FBD onto the constant-rate birth-death's own `p_0`/`p_1`.**
+    ///
+    /// ⛔ The reduction is the whole reason FBD and crBD can share a reparameterisation: with no
+    /// through-time sampling the two processes ARE the same, so `E` must become crBD's `p_0` and `q`
+    /// its `p_1`. ⚠ The two are written in completely different forms — crBD by Stadler's substitution,
+    /// FBD by the `c1`/`c2` pair — so this is a genuine cross-check and not a restatement.
+    #[test]
+    fn the_fbd_process_reduces_to_the_birth_death_one_without_serial_sampling() {
+        for &(lam, mu) in &[(1.6f64, 0.6f64), (2.5, 0.1), (1.05, 1.0)] {
+            for &t in &[0.1f64, 0.7, 2.0] {
+                let e = fbd_e(t, lam, mu, 0.0, 1.0);
+                let p0 = bd_p0(t, lam, mu, 1.0);
+                assert!((e - p0).abs() < 1e-10, "λ={lam} μ={mu} t={t}: E={e} vs p0={p0}");
+                let q = fbd_log_q(t, lam, mu, 0.0, 1.0).dexp();
+                let p1 = bd_log_p1(t, lam, mu, 1.0).dexp();
+                assert!((q - p1).abs() < 1e-10 * p1.abs().max(1.0), "λ={lam} μ={mu} t={t}: q={q} vs p1={p1}");
+            }
+        }
+        // ⛔ NON-VACUITY: at ψ > 0 the two must DIVERGE, or the reduction is a statement about a
+        //    parameter the function ignores.
+        let with_psi = fbd_e(0.7, 1.6, 0.6, 0.5, 1.0);
+        assert!((with_psi - bd_p0(0.7, 1.6, 0.6, 1.0)).abs() > 1e-3, "ψ=0.5 did not move E");
+    }
+
+    /// **The SA density at `r = 1` reduces to the ordinary FBD, and any SA at `r = 1` is `−∞`.**
+    ///
+    /// ⛔ `r` is the removal-on-sampling probability, so `r = 1` means every fossil is removed when
+    /// sampled — which makes a SAMPLED ANCESTOR (a degree-2 observed-internal node) impossible. Its
+    /// weight is `ψ(1−r)`, so `log 0 = −∞` is the support boundary, not a numerical accident.
+    /// ⚠ And with ZERO sampled ancestors the two must agree to 12 dp, which is the identity the `--fbd`
+    /// default path relies on: `fbd_term` still calls `fbd_log_density`, so a drift would split the
+    /// default from the `--fbd-removal-prob` one.
+    #[test]
+    fn the_sampled_ancestor_density_reduces_to_the_ordinary_fbd_at_full_removal() {
+        // ⚠ ONE extant tip, not two: a tree with N tips has N−1 internal nodes, so two internal ages
+        //   plus two serial tips leaves room for exactly one extant. ✔ Measured — n_extant = 2 makes
+        //   the density −∞, which is the shape refusing a malformed tree rather than a defect.
+        let internal = [0.6f64, 1.0];
+        let serial = [0.2f64, 0.45];
+        let (lam, mu, psi, rho) = (1.6f64, 0.6f64, 0.4f64, 1.0f64);
+        for &cond in &[false, true] {
+            let plain = fbd_log_density(&internal, &serial, 1, lam, mu, psi, rho, cond);
+            let sa = fbd_log_density_sa(&internal, &serial, &[], 1, lam, mu, psi, rho, 1.0, cond);
+            assert!(plain.is_finite(), "the plain FBD density is not finite");
+            assert!((plain - sa).abs() < 1e-12, "cond={cond}: SA r=1 {sa} != plain {plain}");
+            // A sampled ancestor at r = 1 is out of support.
+            let with_sa = fbd_log_density_sa(&internal, &serial, &[0.3], 1, lam, mu, psi, rho, 1.0, cond);
+            assert_eq!(with_sa, f64::NEG_INFINITY, "an SA at r=1 scored {with_sa}, not −∞");
+            // ⛔ NON-VACUITY: at r < 1 the SA is PERMITTED and finite — otherwise the −∞ above is a
+            //    statement about the SA argument being ignored.
+            let ok = fbd_log_density_sa(&internal, &serial, &[0.3], 1, lam, mu, psi, rho, 0.4, cond);
+            assert!(ok.is_finite(), "an SA at r=0.4 scored {ok}");
+            assert!((ok - plain).abs() > 1e-3, "an SA at r=0.4 did not move the density");
+        }
+    }
 }
