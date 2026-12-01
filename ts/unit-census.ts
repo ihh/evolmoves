@@ -1430,7 +1430,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     size: 'S',
     blockers: 'nothing',
     ported:
-      'rust/src/kernels/envelope.rs::the_banded_envelope_stays_connected_on_a_skewed_tail_and_an_empty_guide,full_envelope_visits_in_range,coord_envelope_d_state_extension,banded_envelope_diagonal_alignment,state_path_envelope_simple_match_path',
+      'rust/src/kernels/envelope.rs::the_local_envelope_dispatches_to_the_band_inside_the_box_and_the_path_outside,full_envelope_visits_in_range,coord_envelope_d_state_extension,banded_envelope_diagonal_alignment,state_path_envelope_simple_match_path,the_banded_envelope_stays_connected_on_a_skewed_tail_and_an_empty_guide,full_envelope_visits_in_range,coord_envelope_d_state_extension,banded_envelope_diagonal_alignment,state_path_envelope_simple_match_path',
   },
   {
     suite: 'epiinf.test.ts',

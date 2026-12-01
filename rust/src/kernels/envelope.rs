@@ -610,4 +610,121 @@ mod tests {
         assert!(!env.visits(1, 1, STATE_I));
         assert!(!env.visits(0, 0, STATE_M));
     }
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/envelope.test.ts`'s `LocalAlignmentEnvelope` block.
+    //
+    // ✔ MEASURED 2026-12-01: `LocalAlignmentEnvelope` has **ZERO test callers** anywhere under
+    // `rust/src` or `rust/tests`. The module's five existing tests cover `FullEnvelope`,
+    // `CoordEnvelope`, the banded builder and `StatePathEnvelope` — every envelope EXCEPT this one.
+    //
+    // ⛔ It is the envelope that makes a LOCAL realign possible: inside the box it defers to a band,
+    // outside it to the carried state path. A boundary error does not crash — it silently changes
+    // WHICH alignments the Forward can reach, which changes the proposal's support and therefore the
+    // reverse density that is supposed to match it.
+    // ========================================================================
+
+    /// A SMIDE state-path envelope over a pure-match path of the given length.
+    fn match_path_envelope(n: u32) -> StatePathEnvelope {
+        let mut path = vec![STATE_S];
+        path.extend(std::iter::repeat(STATE_M).take(n as usize));
+        path.push(STATE_E);
+        // index: S=0, M=1, I=2, D=3, E=4
+        StatePathEnvelope::new(
+            n,
+            n,
+            5,
+            &path,
+            &[false, true, false, false, false],
+            &[false, false, true, false, false],
+            &[false, false, false, true, false],
+        )
+    }
+
+    /// **TS block: "LocalAlignmentEnvelope visits and iterator".**
+    ///
+    /// ★ The property that actually matters is the DISPATCH: inside the half-open box `[x1,x2)×[y1,y2)`
+    /// the answer comes from the BAND (in box-local coordinates), outside it from the state path. The
+    /// coordinate SHIFT is the part a port gets wrong — and a test using `x1 = y1 = 0` cannot see it,
+    /// because then local and global coordinates coincide.
+    #[test]
+    fn the_local_envelope_dispatches_to_the_band_inside_the_box_and_the_path_outside() {
+        let (lx, ly) = (12u32, 12u32);
+        let (x1, y1, x2, y2) = (4u32, 4u32, 9u32, 9u32);
+
+        // A band over the BOX-LOCAL 5×5 region, built from a diagonal guide.
+        let guide_x: Vec<u32> = (1..=5).collect();
+        let guide_y: Vec<u32> = (1..=5).collect();
+        // ⚠ `CoordEnvelope` is not `Clone`, so the reference band is built twice from the same
+        //    arguments rather than cloned — the builder is deterministic, which the in-box comparison
+        //    below relies on and which the two existing banded tests already establish.
+        let band = make_alignment_banded_envelope(5, 5, 5, STATE_D, &guide_x, &guide_y, 3);
+        let band_ref = make_alignment_banded_envelope(5, 5, 5, STATE_D, &guide_x, &guide_y, 3);
+        let path = match_path_envelope(lx);
+        let env = LocalAlignmentEnvelope::new(lx, ly, 5, x1, y1, x2, y2, band, path);
+
+        // ⛔ NON-VACUITY FIRST: the box offset must be NON-ZERO, or local == global and the shift is
+        //    untested. ✔ This is why `x1 = y1 = 4` rather than 0.
+        assert!(x1 > 0 && y1 > 0, "the box starts at the origin — the coordinate shift is untested");
+
+        // INSIDE the box: the answer must equal the band's answer at the SHIFTED coordinate.
+        let mut inside_checked = 0usize;
+        for x in x1..x2 {
+            for y in y1..y2 {
+                for &st in &[STATE_M, STATE_I, STATE_D] {
+                    assert_eq!(
+                        env.visits(x, y, st),
+                        band_ref.visits(x - x1, y - y1, st),
+                        "inside the box at ({x},{y},{st}) the local envelope disagrees with the band at \
+                         ({},{},{st}) — the box-local coordinate shift is wrong",
+                        x - x1,
+                        y - y1
+                    );
+                    inside_checked += 1;
+                }
+            }
+        }
+        assert!(inside_checked > 50, "only {inside_checked} in-box cells checked");
+
+        // OUTSIDE the box: the answer must equal the state path's.
+        let outside = match_path_envelope(lx);
+        let mut outside_checked = 0usize;
+        let mut outside_visited = 0usize;
+        for x in 0..=lx {
+            for y in 0..=ly {
+                let in_box = x >= x1 && x < x2 && y >= y1 && y < y2;
+                if in_box {
+                    continue;
+                }
+                let got = env.visits(x, y, STATE_M);
+                assert_eq!(
+                    got,
+                    outside.visits(x, y, STATE_M),
+                    "outside the box at ({x},{y}) the local envelope disagrees with the state path"
+                );
+                outside_checked += 1;
+                if got {
+                    outside_visited += 1;
+                }
+            }
+        }
+        assert!(outside_checked > 100, "only {outside_checked} out-of-box cells checked");
+        // ⛔ NON-VACUITY: some out-of-box cell must be VISITED, or "it defers to the path" is being
+        //    confirmed by a path that visits nothing.
+        assert!(outside_visited > 0, "the state path visits NO out-of-box cell");
+
+        // ⛔ And the two halves must genuinely DISAGREE somewhere, or the dispatch is unobservable.
+        let differs = (x1..x2)
+            .flat_map(|x| (y1..y2).map(move |y| (x, y)))
+            .any(|(x, y)| band_ref.visits(x - x1, y - y1, STATE_M) != outside.visits(x, y, STATE_M));
+        assert!(
+            differs,
+            "the band and the state path agree on every in-box cell — the dispatch cannot be observed"
+        );
+
+        // An out-of-range state is refused regardless of position.
+        assert!(!env.visits(x1, y1, 5), "a state index at n_states was accepted");
+        assert_eq!(env.lx(), lx);
+        assert_eq!(env.ly(), ly);
+    }
+
 }
