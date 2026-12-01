@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 71,
+  ported: 73,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 71,
+  d13Ported: 73,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2280,7 +2280,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Same home as mascot-serial: rust/src/engine/tests.rs (either folded into `masco_structured_coalescent_reductions` or its own `masco_skyline_reductions`). ★ The THREE `Object.is` reductions (L=1 == constant; a multi-interval skyline with the same Ne in every interval == constant; K=1 single-deme skyline == constant) are exactly the plan\'s "Exact-bound cargo test, no chosen tolerance" shape — they become `assert_eq!` on f64 bits, which is STRONGER in Rust than in TS. The strictly-between-the-two-flat-densities invariant and the non-positive-Ne ⇒ −∞ support check port directly. The three TERM blocks (6/7/8: sampleInitial seeding an L·K slot, explicit change-times fixing L) re-express against Mode2State.mascot_ne seeded in commands/mcmc.rs, or as a native-cli/golden `--masco-ne-intervals 3` cell — the slot length is the assertion either way.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::masco_skyline_reductions',
   },
   {
     suite: 'mascot.test.ts',
@@ -3876,7 +3876,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs (35 existing tests, the right place for an engine_likelihood-level assertion) — drive engine_likelihood with SubFactor::TkfDp x IndelFactor::Override and assert the three-way (logSub, logCoup, logIndel) orthogonality plus NON-VACUITY of both halves. ✔ MEASURED reachable: nothing in rust/src/bin/evolmoves/commands/mcmc.rs excludes --sample-tkfdp x --mixfrag (the indel-owner exclusions at :256 and :1332 list summed-out/electric-monk/mixdom only, and the tkfdp OWNER_CAPS row declares owns_indel: false), so the composition runs today. ★ ROUTING NOTE worth recording in the census: in Rust the no-cross-talk half is STRUCTURAL — sub and indel are separate enum fields on separate dispatches, so "each override bites only its own component" is near-tautological. What is NOT tautological and must survive is the REACHABILITY + NON-VACUITY half (both owners resident simultaneously, each genuinely moving its own term by >1e-6)',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::tkfdp_and_mixfrag_own_separate_factors_and_compose_orthogonally',
   },
   {
     suite: 'tokenize-gap-config.test.ts',

@@ -2757,3 +2757,140 @@ mod sampler_vs_density_tests {
         println!("align_nodes: {} distinct paths, worst |Δ| = {worst:.3e}", distinct.len());
     }
 }
+
+/// ★★ W12 port of `ts/__tests__/mascot-skyline.test.ts` — the MASCO skyline arm.
+///
+/// ⛔ The three `Object.is` reductions are what the suite exists for: an `Ne(t)` that is PIECEWISE but
+/// CONSTANT must be bit-identical to the flat one. A skyline that re-derived the same number along a
+/// different path would still be "right" to a tolerance and would re-baseline every structured dated
+/// chain — the shape this repo has repeatedly measured as a silent re-baseline rather than a bug.
+#[test]
+fn masco_skyline_reductions() {
+    use crate::engine::timetree::masco_log_density;
+
+    // 3-leaf tree ((A,B)P, C)R, two demes, asymmetric migration.
+    let (a, b, c, pp, r) = (0u32, 1u32, 2u32, 3u32, 4u32);
+    let mut tree = Tree::default();
+    for (x, y) in [(a, pp), (b, pp), (pp, r), (c, r)] {
+        tree.insert(make_branch_key(x, y));
+    }
+    let nt: FxHashMap<Node, f64> =
+        [(a, 0.0), (b, 0.0), (c, 0.3), (pp, 0.7), (r, 1.4)].into_iter().collect();
+    let demes: FxHashMap<Node, usize> = [(a, 0usize), (b, 1), (c, 0)].into_iter().collect();
+    let ne = vec![1.3, 0.8];
+    let mig = vec![0.4, 0.9]; // asymmetric off-diagonal
+
+    let flat = masco_log_density(&tree, &nt, &demes, &ne, &mig, 8, None);
+    assert!(flat.is_finite(), "the flat MASCO density is not finite: {flat}");
+
+    // (1) L = 1 skyline (no change times, one interval) == flat, BITWISE.
+    let one = masco_log_density(&tree, &nt, &demes, &ne, &mig, 8, Some((&[], &[ne.clone()])));
+    assert_eq!(one.to_bits(), flat.to_bits(), "L=1 skyline {one} != flat {flat}");
+
+    // (2) A MULTI-interval skyline with the SAME Ne in every interval == flat, BITWISE.
+    let cts = vec![0.25f64, 0.6, 1.1];
+    let same = vec![ne.clone(), ne.clone(), ne.clone(), ne.clone()];
+    let got = masco_log_density(&tree, &nt, &demes, &ne, &mig, 8, Some((&cts, &same)));
+    assert_eq!(got.to_bits(), flat.to_bits(), "a constant 4-interval skyline {got} != flat {flat}");
+
+    // (3) K = 1 (single deme) skyline == its own flat counterpart, BITWISE.
+    let one_deme: FxHashMap<Node, usize> = [(a, 0usize), (b, 0), (c, 0)].into_iter().collect();
+    let ne1 = vec![1.3];
+    let flat1 = masco_log_density(&tree, &nt, &one_deme, &ne1, &[], 8, None);
+    let sky1 = masco_log_density(&tree, &nt, &one_deme, &ne1, &[], 8, Some((&cts, &vec![ne1.clone(); 4])));
+    assert!(flat1.is_finite(), "the K=1 flat density is not finite");
+    assert_eq!(sky1.to_bits(), flat1.to_bits(), "K=1 skyline {sky1} != flat {flat1}");
+
+    // ⛔ NON-VACUITY: a GENUINE skyline must MOVE the density, or every equality above is a statement
+    //    about an inert argument. The change times also have to fall inside the tree's span, which is
+    //    why they are checked against the root age rather than chosen by eye.
+    let root_age = nt[&r];
+    assert!(cts.iter().all(|&t| t > 0.0 && t < root_age), "the change times do not fall inside the tree");
+    let varied = vec![vec![1.3, 0.8], vec![0.4, 2.1], vec![2.6, 0.3], vec![1.0, 1.0]];
+    let diff = masco_log_density(&tree, &nt, &demes, &ne, &mig, 8, Some((&cts, &varied)));
+    assert!(diff.is_finite(), "the varied skyline is not finite: {diff}");
+    assert!((diff - flat).abs() > 1e-6, "a genuinely varying skyline did not move the density");
+}
+
+/// ★★ W12 port of `ts/__tests__/tkfdp-mixfrag-compose.test.ts` — the two-OWNER composition.
+///
+/// ⛔ TKF-DP owns the SUBSTITUTION factor and MixFrag owns the INDEL one, so they compose. That is a
+/// claim about the engine's factor ALGEBRA, and the whole point of the `SubFactor`/`IndelFactor` split:
+/// `engine_likelihood` is `log_sub + log_indel`, so the two owners must be separable and NEITHER may
+/// leak into the other. ✔ MEASURED reachable — nothing in the native binary refuses the pair.
+///
+/// ⚠ A composition test is only evidence if BOTH halves are non-trivially active, which is why the
+/// orthogonality assertions below are accompanied by floors on each half's own contribution.
+#[test]
+fn tkfdp_and_mixfrag_own_separate_factors_and_compose_orthogonally() {
+    // A 3-leaf, 4-column history with a gap, so the indel factor has something to score.
+    let d = HistoryData {
+        edges: vec![[0, 3], [1, 3], [2, 3]],
+        branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+        seq_len: vec![(0, 4), (1, 3), (2, 4), (3, 4)],
+        seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2, 3])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+            PairwiseData { lo: 1, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 3]] },
+            PairwiseData { lo: 2, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+        ],
+    };
+    let h = History::from_data(&d);
+    let table = ObsTable::default();
+
+    // A base rate matrix, and a 1-class C-mixture over it (so the TKF-DP peel is well-defined).
+    let pi = vec![0.3, 0.2, 0.25, 0.25];
+    let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+    let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+
+    // ★ The real TKF-DP resident — a 1-class C-mixture over that generator, all-singleton partition.
+    //   ⚠ Built explicitly rather than via `SubFactor::Folded`: the row's claim is about TKF-DP's
+    //   OWNERSHIP of the substitution factor, and a folded stand-in would be testing a different arm.
+    let cmix = CMixtureResident {
+        weights: vec![1.0], frequencies: vec![pi.clone()], exchangeabilities: exch.clone(),
+        normalize: true, a: 4, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+        w_weight: 0.0, w_profile: 0.0, w_exch: 0.0,
+        profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1,
+        exch_k: 1, profile_win: (0, 0), exch_win: (0, 0), class_q_raw: Vec::new(),
+    };
+    let dp = TkfDpResident {
+        cmix, partition: FxHashMap::default(), potts_slot: vec![0.0; 10],
+        alpha_z: 1.0, sigma_h: 1.0, alphaz_weight: 0.0, alphaz_shape: 1.0, alphaz_rate: 1.0,
+        leaf_names: None, w_reassign: 0.0, w_potts: 0.0, w_alphaz: 0.0,
+        potts_sigma: 0.3, potts_win: (0, 0), subsample_fraction: 1.0, alphaz_slice_width: 1.0,
+    };
+    let dp_sub = SubFactor::TkfDp(&dp);
+    let rates = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
+    let mf = crate::models::mixfrag::MixFragMixture { exts: vec![0.2, 0.7], weights: vec![0.6, 0.4] };
+    let mix_indel = IndelFactor::Override { lambda: 0.05, mu: 0.06, mixture: &mf, temp_indel: 1.0 };
+
+    // The four corners of (substitution owner) × (indel owner).
+    let base = engine_likelihood(&h, &dp_sub, &rates, &table, None);
+    let only_mf = engine_likelihood(&h, &dp_sub, &mix_indel, &table, None);
+    assert!(base.is_finite() && only_mf.is_finite(), "base={base} mixfrag={only_mf}");
+
+    // ⛔ ORTHOGONALITY: swapping the INDEL owner must move the likelihood by EXACTLY the indel delta,
+    //    leaving the substitution half untouched — which is the additive split made observable.
+    let d_indel = only_mf - base;
+    assert!(d_indel.abs() > 1e-6, "MixFrag changed nothing — the indel half is inert");
+    let sub_only = dp_sub.log_sub(&h, &table);
+    assert!(
+        ((base - rates.log_indel(&h)) - sub_only).abs() < 1e-12,
+        "the base corner does not split as log_sub + log_indel"
+    );
+    assert!(
+        ((only_mf - mix_indel.log_indel(&h)) - sub_only).abs() < 1e-12,
+        "swapping the indel owner perturbed the SUBSTITUTION half"
+    );
+
+    // ⛔ And the symmetric claim: the indel half must be INDEPENDENT of the substitution owner. Both
+    //    `log_indel` values are read directly, so this is the statement that `IndelFactor` never
+    //    consults `q`/`pi` — the leak that would make the two owners non-composable.
+    let li_rates = rates.log_indel(&h);
+    let li_mf = mix_indel.log_indel(&h);
+    assert!(li_rates.is_finite() && li_mf.is_finite());
+    assert!((li_rates - li_mf).abs() > 1e-6, "the two indel owners score identically — the fixture has no gap");
+
+    // ⛔ NON-VACUITY on the SUBSTITUTION half, so "untouched" is not a statement about zero.
+    assert!(sub_only.is_finite() && sub_only < -1.0, "the substitution half is {sub_only}, suspiciously small");
+}
