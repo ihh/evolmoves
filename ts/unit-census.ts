@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 31,
+  ported: 32,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 31,
+  d13Ported: 32,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1089,7 +1089,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the same NEW #[cfg(test)] mod tests in rust/src/analysis/consensus_alignment.rs — a 535-line fully-ported module with ZERO cargo tests, whose only current coverage is these TS suites plus a byte-freeze golden cell that cannot see a hang or an invalid MSA. ★ RE-EXPRESS the hang guard rather than transcribing it: the TS cells assert a WALL…',
     size: 'S',
     blockers: 'nothing.',
-    ported: 'no',
+    ported:
+      'rust/tests/consensus_decode.rs::an_all_singleton_trace_terminates_and_decodes_to_a_valid_alignment,a_diffuse_higher_sequence_count_trace_stays_bounded,the_decode_is_deterministic_on_a_diffuse_trace,a_peaked_posterior_is_decoded_exactly_and_at_full_reliability',
   },
   {
     suite: 'consensus.test.ts',
