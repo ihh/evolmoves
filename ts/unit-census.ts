@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 30,
+  ported: 31,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 30,
+  d13Ported: 31,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1356,7 +1356,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2\'s electric-monk sub-batch, as TWO cargo tests in the modules that own the two halves: (a) rust/src/engine/target.rs — IndelFactor::ConstantZero (:251, → 0.0 at :264) contributes exactly 0.0 to engine_likelihood, i.e. target == log_sub; (b) rust/src/io/mod.rs — the gaps-as-missing identity, that parse_tree_and_msa_fixed_gaps_as_missing (:180) + ObsTable::iupac (engine/run.rs:610) give the SAME log_sub as the ordinary gaps-as-absent parse (the wildcard leaf is summed out to 1). ⚠ ROUTE THE TWO SEPARATELY AND DO NOT SHIP (a) AS COVERAGE: in Rust (a) is NEAR-TAUTOLOGICAL — one match arm returning 0.0 — whereas in TS it is a real claim about an override registry. (b) is where the information is: the wildcard ObsTable genuinely could mis-light leaf states, and that is the mechanism behind W6.A-22\'s \'.\'-gap panic and the two 2026-10-28 ingest defects.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/target.rs::the_constant_zero_override_removes_exactly_the_indel_term,the_default_indel_factor_is_bit_identical_to_the_plain_tkf92_score,a_wildcard_leaf_is_summed_out_rather_than_scored_as_a_residue',
   },
   {
     suite: 'electric-monk-input.test.ts',

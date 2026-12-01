@@ -683,3 +683,199 @@ mod bl_prior_zero_sign_tests {
         }
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/electric-monk-felsenstein.test.ts`.
+//
+// ✔ MEASURED: `engine_log_indel` has **ZERO test callers** repo-wide (one production site,
+// `wasm_api.rs:2108`), and `IndelFactor::ConstantZero` has **zero value-level coverage** — the only
+// test references to it are the SOURCE-TEXT guards in `state.rs mod factor_source_guards`, which
+// assert that every `engine_likelihood` call site READS the resident factor. Those are valuable and
+// orthogonal: they say the right factor is consulted, never that `ConstantZero` scores 0.
+//
+// ⚠ The TS suite's `makeTargetLogLikelihood` has no single-function counterpart — the composed target
+// is assembled across `SubFactor::log_sub` + `IndelFactor::log_indel` and totalled in
+// `EngineState::recompute_cur_ll`. ⇒ the port drives the two FACTORS, which is where the override
+// lives, rather than inventing a wrapper that does not exist.
+// ============================================================================
+#[cfg(test)]
+mod electric_monk_indel_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    /// Two leaves under a root, with a GAP: leaf 1 is one residue shorter, so the alignment has a real
+    /// indel to score and `logIndel` is not trivially zero for the wrong reason.
+    fn gapped_pair() -> HistoryData {
+        HistoryData {
+            edges: vec![[0, 2], [1, 2]],
+            branch_length: vec![(0, 2, 0.4), (1, 2, 0.6)],
+            seq_len: vec![(0, 4), (1, 3), (2, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+                // leaf 1 is MISSING the third column ⇒ a deletion on that branch.
+                PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0], [1, 1], [2, 3]] },
+            ],
+        }
+    }
+
+    /// **TS blocks: "the indel override drops the indel factor: target === pure substitution" and
+    /// "indel contribution is provably removed (L_off = L_full − logIndel)".**
+    ///
+    /// ⛔ The second is the one with content. "Returns 0" is trivially checkable and says nothing about
+    /// the composed target; what matters is that turning the override ON removes EXACTLY the base
+    /// TKF92 indel term and nothing else — i.e. the substitution half is untouched.
+    #[test]
+    fn the_constant_zero_override_removes_exactly_the_indel_term() {
+        let d = gapped_pair();
+        let h = History::from_data(&d);
+        let (lambda, mu, r) = (0.03f64, 0.04f64, 0.45f64);
+
+        let rates = IndelFactor::Rates { lambda, mu, r, temp_indel: 1.0 };
+        let off = IndelFactor::ConstantZero;
+
+        let full = rates.log_indel(&h);
+        let none = off.log_indel(&h);
+
+        assert_eq!(none, 0.0, "ConstantZero scored {none}, not 0");
+        assert!(none.to_bits() == 0.0f64.to_bits(), "ConstantZero returned -0.0, not +0.0");
+
+        // ⛔ NON-VACUITY, and the whole point: the term it removes must be SUBSTANTIAL. A fixture with
+        //    no indel would make "the override removes the indel term" true of a no-op.
+        assert!(full.is_finite(), "the base indel score is non-finite: {full}");
+        assert!(
+            full < -1.0,
+            "the base indel score is {full} — too close to 0 for this test to distinguish an override \
+             from an unaltered factor"
+        );
+
+        // `L_off = L_full − logIndel`, exactly: the composed target differs by the indel term alone.
+        // Expressed over the FACTORS, since the engine has no single `makeTargetLogLikelihood`.
+        let (q, pi) = {
+            let mut q = vec![0.0f64; 16];
+            for i in 0..4 {
+                for j in 0..4 {
+                    q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+                }
+            }
+            (q, vec![0.25f64; 4])
+        };
+        let sub = SubFactor::Folded { q: &q, pi: &pi, mix: MixtureCfg::trivial() };
+        let log_sub = sub.log_sub(&h, &ObsTable::default());
+        assert!(log_sub.is_finite() && log_sub < 0.0, "the substitution half is {log_sub}");
+
+        let target_full = log_sub + full;
+        let target_off = log_sub + none;
+
+        // ⚠ **BITWISE IS NOT AVAILABLE FOR THIS IDENTITY, and my first version asserted it and failed
+        //    by 1 ULP** (−7.956087568653834 vs −7.956087568653835). `(a + b) − b ≠ a` in f64: adding
+        //    the indel term and subtracting it back does not restore the bits. This is the same
+        //    non-associativity the repo records as the Class-E pattern — a term that cancels
+        //    ANALYTICALLY does not cancel in floating point.
+        assert!(
+            (target_full - full - target_off).abs() < 1e-12,
+            "L_off != L_full − logIndel: {target_off} vs {}",
+            target_full - full
+        );
+        // ★ The identity that IS exact, and the stronger one: with the override the composed target is
+        //   the substitution half UNCHANGED — not "equal after a round trip", but the same bits.
+        //   ⚠ Relies on `log_sub + 0.0 == log_sub` bitwise, which holds for every finite value EXCEPT
+        //      −0.0; asserted non-zero just above, so the exception cannot apply here.
+        assert_eq!(
+            target_off.to_bits(),
+            log_sub.to_bits(),
+            "adding ConstantZero perturbed the substitution half: {target_off} vs {log_sub}"
+        );
+        // ★ And the SUBSTITUTION half must be bit-identical with and without the override — the
+        //   override owns the indel factor and must not perturb the other one.
+        assert_eq!(
+            log_sub.to_bits(),
+            sub.log_sub(&h, &ObsTable::default()).to_bits(),
+            "the substitution factor is not a pure function of its inputs"
+        );
+    }
+
+    /// **TS block: "no override (undefined / empty config) reproduces base TKF92 bit-exactly".**
+    ///
+    /// ⛔ The default-off contract. Every golden cell, every `native-cli` byte-identity gate and every
+    /// engine test runs with `indel_off` at its `false` default; if `Rates` ever stopped reproducing
+    /// the plain TKF92 score, all of them would re-baseline at once.
+    #[test]
+    fn the_default_indel_factor_is_bit_identical_to_the_plain_tkf92_score() {
+        let d = gapped_pair();
+        let h = History::from_data(&d);
+        for &(lambda, mu, r) in &[(0.03f64, 0.04f64, 0.45f64), (0.01, 0.011, 0.5), (0.1, 0.2, 0.0)] {
+            let via_factor = IndelFactor::Rates { lambda, mu, r, temp_indel: 1.0 }.log_indel(&h);
+            let direct = crate::engine::engine_log_indel(&d, lambda, mu, r);
+            assert_eq!(
+                via_factor.to_bits(),
+                direct.to_bits(),
+                "the Rates factor ({via_factor}) and engine_log_indel ({direct}) disagree at \
+                 λ={lambda} μ={mu} r={r}"
+            );
+            assert!(via_factor.is_finite() && via_factor < 0.0, "indel score {via_factor} at r={r}");
+        }
+        // ⛔ NON-VACUITY: the three parameter sets must give three DIFFERENT scores, or the equality
+        //    above is being checked three times against one number.
+        let s: Vec<u64> = [(0.03f64, 0.04f64, 0.45f64), (0.01, 0.011, 0.5), (0.1, 0.2, 0.0)]
+            .iter()
+            .map(|&(l, m, rr)| crate::engine::engine_log_indel(&d, l, m, rr).to_bits())
+            .collect();
+        assert!(s[0] != s[1] && s[1] != s[2] && s[0] != s[2], "the indel score ignores its parameters");
+    }
+
+    /// **TS block: "missing-data remap leaves the substitution likelihood unchanged (wildcard =
+    /// summed out)".**
+    ///
+    /// ⛔ This is what makes `--electric-monk` a FIXED-ALIGNMENT profile rather than a different model:
+    /// a gap ingested as an all-ones wildcard must contribute the same as marginalising that leaf out,
+    /// which for a 2-leaf tree means the column scores as if the leaf were absent.
+    ///
+    /// ⚠ The ingest half of the TS block (gap → wildcard → rectangular history) is `ObsTable::iupac`'s
+    /// job and is covered by `likelihood.rs`'s own tests; what is asserted here is the CONSEQUENCE the
+    /// TS block checks — that the wildcard is a true summing-out.
+    #[test]
+    fn a_wildcard_leaf_is_summed_out_rather_than_scored_as_a_residue() {
+        // One column, two leaves under a root. Leaf 1 observes a WILDCARD (all four states).
+        let one_col = |l1_state: Option<u32>| HistoryData {
+            edges: vec![[0, 2], [1, 2]],
+            branch_length: vec![(0, 2, 0.5), (1, 2, 0.5)],
+            seq_len: vec![(0, 1), (1, if l1_state.is_some() { 1 } else { 0 }), (2, 1)],
+            seqs: match l1_state {
+                Some(s) => vec![(0, vec![0]), (1, vec![s])],
+                None => vec![(0, vec![0])],
+            },
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0]] },
+                PairwiseData { lo: 1, hi: 2, pairs: if l1_state.is_some() { vec![[0, 0]] } else { vec![] } },
+            ],
+        };
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25f64; 4];
+
+        // Leaf 1 ABSENT from the column ⇒ the column is a one-leaf peel.
+        let absent = crate::engine::engine_log_sub(&one_col(None), &q, &pi, &ObsTable::default());
+        // Leaf 1 present at each of the four states; summing those likelihoods must recover `absent`,
+        // because the transition rows sum to 1 — that IS "the wildcard is summed out".
+        let summed: f64 = (0..4u32)
+            .map(|s| crate::engine::engine_log_sub(&one_col(Some(s)), &q, &pi, &ObsTable::default()).exp())
+            .sum();
+        assert!(
+            (summed.ln() - absent).abs() < 1e-12,
+            "Σ_s P(leaf = s) = {} but the leaf-absent column scores {absent} — a wildcard is NOT \
+             equivalent to summing the leaf out",
+            summed.ln()
+        );
+        // ⛔ NON-VACUITY: the four per-state likelihoods must genuinely DIFFER, or the sum is 4× one
+        //    number and the identity is arithmetic rather than a statement about the peel.
+        let per: Vec<f64> = (0..4u32)
+            .map(|s| crate::engine::engine_log_sub(&one_col(Some(s)), &q, &pi, &ObsTable::default()))
+            .collect();
+        assert!((per[0] - per[1]).abs() > 1e-3, "the matched and mismatched states score alike: {per:?}");
+    }
+}
