@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 34,
+  ported: 35,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 34,
+  d13Ported: 35,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -957,7 +957,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/adapt.rs — a new `mod tests` (the file has ZERO tests): `reweight_moves_by_esjd_members` (:15) takes `active_total` explicitly, so \'each class\'s raw total is preserved\' and the 0.1 ergodicity floor become EXACT unit assertions with no chain at all, and `adapt_move_class` (:182) is the class map. The C_class scaling hal…',
     size: 'S',
     blockers: 'nothing. ★ The Rust re-expression is STRICTLY STRONGER: test (a) is statistical in TS only because TS never exposes the effective weight vector — it infers w_i…',
-    ported: 'no',
+    ported:
+      'rust/src/engine/adapt.rs::the_within_class_reweight_preserves_the_class_raw_total,no_member_is_starved_below_the_ergodicity_floor,the_reweight_declines_rather_than_dividing_by_zero,every_adapting_move_is_filed_under_the_class_its_lever_names',
   },
   {
     suite: 'cluster-likelihood-nary.test.ts',

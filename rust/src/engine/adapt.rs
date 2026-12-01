@@ -432,3 +432,150 @@ pub(crate) fn parse_x5(x5_json: &str) -> X5Cfg {
     }
     serde_json::from_str(x5_json).expect("invalid x5_json")
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/class-move-weights.test.ts` (the `C_class` lever).
+//
+// ✔ MEASURED 2026-12-01: `adapt.rs` has **no `#[cfg(test)]` module at all**, and `parse_adapt`,
+// `reweight_boundary`, `reweight_moves_by_esjd_members` and `adapt_move_class` each have **ZERO test
+// callers** — one production call site apiece. This is the whole `--adapt-weights` controller plus the
+// move→class map the `--class-weight-*` levers key off.
+//
+// ⛔ The two invariants below are what make the product model `w_i = C_class · m_i` MEAN anything:
+// adaptation redistributes WITHIN a class and must not move mass ACROSS classes, or the user's
+// cross-class balance silently drifts away from what they asked for while the run still looks healthy.
+// ============================================================================
+#[cfg(test)]
+mod class_move_weight_tests {
+    use super::*;
+
+    /// **TS block (b): "adaptation redistributes WITHIN a class; each class's raw total is
+    /// preserved".**
+    ///
+    /// ⛔ THE load-bearing invariant. The reweight ends in `raw[m] = floor + reserve · share` with
+    /// `reserve = active_total − n·floor`, so the members' sum telescopes back to `active_total`
+    /// EXACTLY — by construction, not approximately. If it did not, `--adapt-weights` would quietly
+    /// re-balance the classes against the user's `--class-weight-*` settings.
+    #[test]
+    fn the_within_class_reweight_preserves_the_class_raw_total() {
+        // Three alignment moves, deliberately UNEQUAL in both ESJD and proposal count so the
+        // redistribution is real.
+        let members = [0usize, 1, 2];
+        let esjd = [30.0f64, 4.0, 11.0];
+        let prop = [10.0f64, 10.0, 10.0];
+        for &active_total in &[1.0f64, 5.0, 11.0] {
+            let mut raw = vec![active_total / 3.0; 3];
+            let before = raw.clone();
+            let retuned = reweight_moves_by_esjd_members(&members, &mut raw, &esjd, &prop, active_total, 0.5);
+            assert!(retuned, "the reweight declined to run at active_total={active_total}");
+
+            let after: f64 = members.iter().map(|&m| raw[m]).sum();
+            assert!(
+                (after - active_total).abs() < 1e-12,
+                "the class total moved: {after} vs {active_total} — adaptation is leaking mass across \
+                 classes, which silently overrides the user's --class-weight-* balance"
+            );
+            // ⛔ NON-VACUITY: the mix must have genuinely CHANGED, or "the total is preserved" is a
+            //    statement about a no-op.
+            let moved = members.iter().map(|&m| (raw[m] - before[m]).abs()).fold(0.0f64, f64::max);
+            assert!(moved > 1e-6, "no weight moved (max Δ {moved}) — nothing was redistributed");
+            // …and in the right DIRECTION: the highest-ESJD member must gain.
+            assert!(raw[0] > before[0], "the best-mixing move did not gain weight");
+            assert!(raw[1] < before[1], "the worst-mixing move did not lose weight");
+        }
+    }
+
+    /// The ERGODICITY FLOOR and the clamps, which are what stop the redistribution above from
+    /// starving a move entirely.
+    ///
+    /// ⛔ A controller with no floor converges to "always propose the single best-mixing move", which
+    /// is not an ergodic sampler. The floor is `0.1 · active_total / n` and survives renormalisation
+    /// by construction (it is added before the proportional reserve).
+    #[test]
+    fn no_member_is_starved_below_the_ergodicity_floor() {
+        let members = [0usize, 1, 2, 3];
+        // One move with essentially all the ESJD; the others ~0 but still PROPOSED.
+        let esjd = [1000.0f64, 1e-9, 1e-9, 1e-9];
+        let prop = [25.0f64, 25.0, 25.0, 25.0];
+        let active_total = 8.0f64;
+        let mut raw = vec![2.0f64; 4];
+        // Repeated application — the clamps bound each STEP, so starvation would arrive over many.
+        for _ in 0..50 {
+            assert!(reweight_moves_by_esjd_members(&members, &mut raw, &esjd, &prop, active_total, 1.0));
+        }
+        let floor = 0.1 * active_total / members.len() as f64;
+        for &m in &members {
+            assert!(
+                raw[m] >= floor - 1e-12,
+                "member {m} fell to {} , below the ergodicity floor {floor} — the sampler can no longer \
+                 reach the states that move needs",
+                raw[m]
+            );
+        }
+        let total: f64 = members.iter().map(|&m| raw[m]).sum();
+        assert!((total - active_total).abs() < 1e-12, "the total drifted to {total} over 50 rounds");
+        // ⛔ NON-VACUITY: the dominant move must actually have WON, or the floor is being "respected"
+        //    by a controller that did nothing.
+        assert!(raw[0] > 3.0 * raw[1], "the dominant move did not pull ahead: {raw:?}");
+    }
+
+    /// The refusal paths — each exercised ALONE, since one over-broad early return would otherwise
+    /// cover for the rest.
+    ///
+    /// ⚠ `total_esjd == 0` is the ordinary early-window case (no move has moved the target yet) and
+    /// MUST decline rather than divide by zero; a `false` return is what keeps `mwAdaptCount` from
+    /// incrementing on a window that taught it nothing.
+    #[test]
+    fn the_reweight_declines_rather_than_dividing_by_zero() {
+        let members = [0usize, 1];
+        let mut raw = vec![1.0f64, 1.0];
+        let ok_esjd = [5.0f64, 3.0];
+        let ok_prop = [4.0f64, 4.0];
+
+        assert!(!reweight_moves_by_esjd_members(&[], &mut raw, &ok_esjd, &ok_prop, 2.0, 0.5), "empty members ran");
+        assert!(!reweight_moves_by_esjd_members(&members, &mut raw, &ok_esjd, &ok_prop, 0.0, 0.5), "zero total ran");
+        assert!(!reweight_moves_by_esjd_members(&members, &mut raw, &[0.0, 0.0], &ok_prop, 2.0, 0.5), "zero ESJD ran");
+        assert!(
+            !reweight_moves_by_esjd_members(&members, &mut raw, &ok_esjd, &[0.0, 0.0], 2.0, 0.5),
+            "zero PROPOSALS ran — mean_of_means would be 0"
+        );
+        // Every decline must leave `raw` untouched: a controller that mutated and THEN declined would
+        // corrupt the weights on exactly the windows it says it ignored.
+        assert_eq!(raw, vec![1.0f64, 1.0], "a declined reweight still mutated the weights");
+        // ⛔ NON-VACUITY: the same call with valid inputs must SUCCEED, or the four assertions above
+        //    are satisfied by a function that always declines.
+        assert!(reweight_moves_by_esjd_members(&members, &mut raw, &ok_esjd, &ok_prop, 2.0, 0.5));
+    }
+
+    /// **TS block (a), the half that ports: the move→CLASS map.**
+    ///
+    /// ⚠ The product `w_i = C_class · m_i` itself is applied in the separate `[[bin]]` crate
+    /// (`commands/mcmc.rs`), so it is not reachable from here; what IS here, and is what block (a)
+    /// depends on, is which moves belong to which class. A mis-filed move would be scaled by the wrong
+    /// `--class-weight-*` lever — the user asks for more topology and gets more alignment.
+    #[test]
+    fn every_adapting_move_is_filed_under_the_class_its_lever_names() {
+        // alignment
+        for code in [5u8, 6, 7] {
+            assert_eq!(adapt_move_class(code), Some(0), "move {code} is not filed as alignment");
+        }
+        // topology
+        for code in [8u8, 9, 10, 11] {
+            assert_eq!(adapt_move_class(code), Some(1), "move {code} is not filed as topology");
+        }
+        // branch length
+        for code in [0u8, 1] {
+            assert_eq!(adapt_move_class(code), Some(2), "move {code} is not filed as branch-length");
+        }
+        // ⛔ Everything else is OUT of scope — `None`, not a silent default class. The v1 scope is
+        //    Mode-1 builtins; a dated or term-op move silently joining a class would be adapted by a
+        //    controller that never measured it.
+        for code in [2u8, 3, 4, 12, 54, 55, 56, 117, 200] {
+            assert_eq!(adapt_move_class(code), None, "move {code} was filed into a class");
+        }
+        // ⛔ NON-VACUITY: the three classes must be DISTINCT and all three populated.
+        let classes: std::collections::HashSet<u8> =
+            [5u8, 8, 0].iter().filter_map(|&c| adapt_move_class(c)).collect();
+        assert_eq!(classes.len(), 3, "the three levers do not map to three distinct classes");
+    }
+}
