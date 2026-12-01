@@ -165,4 +165,78 @@ mod tests {
         assert_eq!(degree(4, &t), 4);
         assert_eq!(degree(0, &t), 1);
     }
+
+    /// ★★ **W12 port of `felsenstein-order-invariance.test.ts` (issue #65 / task #12) — the pin that
+    /// fix shipped without.**
+    ///
+    /// # The defect, and why this is not the test the TypeScript wrote
+    ///
+    /// `computeDirectedTopology` built child order from `Set`-INSERTION order, so the same tree scored
+    /// differently depending on how it had been BUILT — a latent resume/platform nondeterminism, and
+    /// the cause of the D3 DNA-4 7e-15 residual. The fix was to sort the adjacency; ✔ measured
+    /// 2026-11-30, **`grep` finds no Rust test asserting the property that sort exists for.**
+    ///
+    /// ⛔ **The TypeScript test's SHAPE does not port, and that is a measured fact rather than a
+    /// preference.** It permutes insertion order and compares scores. In Rust `Tree` is an
+    /// `FxHashSet`, whose iteration order is *largely* content-determined: ✔ measured, a 5-edge star
+    /// iterates **identically under all 4 permutations tried**, with both canonicalisations removed.
+    /// So a permutation test is green against the very defect it is written for — it only bites when
+    /// the fixture happens to collide in a probe group (a 3-edge star did). A port of the TS shape
+    /// would be a test that cannot fail on purpose.
+    ///
+    /// ⇒ this asserts the INVARIANT directly — children ascending, i.e. content-canonical. ✔ Proven
+    /// to bite: with both sorts removed the same star yields `children[5] = [2, 1, 0, 4, 3]`.
+    ///
+    /// ⚠ And it records a second measured fact the doc comment above `directed_topology` does not:
+    /// the two canonicalisations (`branches.sort_unstable()` and the per-node `v.sort_unstable()`)
+    /// are **mutually redundant** — each alone produces ascending children, so removing either one
+    /// leaves every test green. Belt-and-braces is fine; believing a single-sort perturbation proves
+    /// anything is not.
+    #[test]
+    fn directed_topology_orders_children_by_node_id_not_by_set_iteration() {
+        // A 5-leaf star: one internal node with five children, so there is a real order to get wrong.
+        let mut t = Tree::default();
+        for i in 0..5u32 {
+            t.insert(make_branch_key(i, 5));
+        }
+
+        // ⛔ NON-VACUITY, and the whole reason this assertion carries information: the underlying set
+        //    does NOT iterate in ascending order, so "ascending children" is a property the sorts
+        //    create rather than one the container hands over for free. If this ever starts holding by
+        //    accident, the test below stops discriminating and must be re-fixtured.
+        let raw: Vec<BranchKey> = t.iter().copied().collect();
+        let mut sorted = raw.clone();
+        sorted.sort_unstable();
+        assert_ne!(
+            raw, sorted,
+            "the Tree set happens to iterate in sorted order for this fixture, so the assertion below \
+             would pass without any canonicalisation — pick a fixture whose hash order differs"
+        );
+
+        let dir = directed_topology(&t, 5);
+        let kids = dir.children.get(&5).expect("the root must have children").clone();
+        assert_eq!(
+            kids,
+            vec![0, 1, 2, 3, 4],
+            "children are in set-iteration order, not ascending node-id order — the same tree will \
+             score differently depending on how it was BUILT (issue #65)"
+        );
+
+        // The same invariant one level down, so this is not a property of root handling alone.
+        let mut t2 = Tree::default();
+        for (a, b) in [(0u32, 7u32), (1, 7), (2, 8), (3, 8), (4, 9), (5, 9), (6, 9), (7, 10), (8, 10), (9, 10)] {
+            t2.insert(make_branch_key(a, b));
+        }
+        let d2 = directed_topology(&t2, 10);
+        for (&p, kids) in &d2.children {
+            let mut want = kids.clone();
+            want.sort_unstable();
+            assert_eq!(kids, &want, "children of node {p} are not ascending: {kids:?}");
+        }
+        // Non-vacuity for the loop: it must actually have inspected a multi-child interior node.
+        assert!(
+            d2.children.values().filter(|k| k.len() >= 2).count() >= 3,
+            "the deeper fixture has fewer than three multi-child nodes — the loop asserts nothing"
+        );
+    }
 }

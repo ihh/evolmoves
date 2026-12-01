@@ -1464,6 +1464,7 @@ pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f6
 mod b3_obs_coherence_tests {
     use super::*;
 
+
     /// ★★ **W12 port of `ts/__tests__/felsenstein-degenerate.test.ts` — the IUPAC MARGINALISATION
     /// identity, which nothing in Rust asserted.**
     ///
