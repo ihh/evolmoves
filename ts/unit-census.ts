@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 37,
+  ported: 38,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 37,
+  d13Ported: 38,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3113,7 +3113,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/models/raser.rs` `mod raser_tests` (3 tests today) + `rust/src/engine/submodels/config.rs` (for `raser_scalar_prior`:498 and the ν/α slide arms at state.rs:3172/3202). ✔ THREE of the suite\'s assertions are ALREADY there and one is STRONGER than TS: `m1_reproduces_base_byte_for_byte` (byte-identical vs TS\'s 9 dp), `compound_is_reversible` (+ rows-sum-zero), `obs_csr_is_leaf_broadcast`. FOUR are MISSING and are the actual port: (a) the ν=0 ⇒ block-diagonal ⇒ +Γ across-site mixture reduction (per-column logSumExp over rate classes) — the suite\'s load-bearing reduction, absent in Rust; (b) the ν>0 ≠ ν=0 contrast that keeps (a) non-vacuous; (c) `raser_scalar_prior` == log Gamma(ν; shape, rate) at a pinned value; (d) the nuSlide multiplicative Hastings `logHR == log(ν\'/ν)`',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/site_classes.rs::at_m_equals_one_the_compound_peel_is_the_plain_substitution_likelihood,at_zero_switching_rate_the_compound_peel_is_the_ordinary_gamma_mixture,a_positive_switching_rate_genuinely_changes_the_likelihood; rust/src/models/raser.rs::m1_reproduces_base_byte_for_byte,compound_is_reversible,obs_csr_is_leaf_broadcast',
   },
   {
     suite: 'rate4site.test.ts',

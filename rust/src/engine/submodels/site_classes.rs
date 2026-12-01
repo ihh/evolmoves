@@ -949,3 +949,167 @@ mod site_omega_tests {
         assert_eq!(n3.len(), grid.len());
     }
 }
+
+// ============================================================================
+// ★★ W12 port of the LIKELIHOOD blocks of `ts/__tests__/raser.test.ts`.
+//
+// ✔ MEASURED 2026-12-01: `models/raser.rs`'s existing tests cover the compound GENERATOR (m=1
+// byte-identity, reversibility, the leaf-broadcast CSR) but **nothing reaches the PEEL**. The three
+// likelihood-level blocks — m=1 reduces to the base `computeLogSub`, ν=0 reduces to the ordinary +Γ
+// mixture, and ν>0 genuinely differs — have no Rust counterpart.
+//
+// ⛔ The ν=0 block is the one with real content, and it is a THEOREM rather than a fixture: at ν=0 the
+// switch generator `ν(F−I)⊗I` vanishes, so the compound m·A matrix is BLOCK-DIAGONAL with block `k`
+// equal to `r_k·Q_base` — which is exactly what the +Γ across-site mixture peels. A compound builder
+// that leaked ANY cross-class rate at ν=0, or that scaled the blocks wrongly, would still produce a
+// reversible generator and a plausible likelihood.
+// ============================================================================
+#[cfg(test)]
+mod raser_peel_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+    use crate::models::raser::build_raser_compound_q;
+
+    fn jc() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (q, vec![0.25; 4])
+    }
+
+    /// A 3-leaf history, 5 ungapped columns.
+    fn fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..5).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.55), (2, 3, 0.8)],
+            seq_len: vec![(0, 5), (1, 5), (2, 5), (3, 5)],
+            seqs: vec![
+                (0, vec![0, 1, 2, 3, 0]),
+                (1, vec![0, 1, 3, 3, 1]),
+                (2, vec![1, 2, 2, 3, 0]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    /// The compound peel at an arbitrary ν — including ν = 0, which the public
+    /// `raser_logsub_from_data` refuses by its `nu > 0` guard.
+    fn compound_log_sub(d: &HistoryData, q: &[f64], pi: &[f64], m: usize, nu: f64, alpha: f64) -> f64 {
+        let rates = crate::numerics::gamma::yang_gamma_rates(m, alpha);
+        let sw = vec![1.0 / m as f64; m];
+        let (cq, cpi) = build_raser_compound_q(q, pi, &rates, nu, &sw);
+        let obs = ObsTable::compound(m, pi.len());
+        crate::engine::likelihood::log_sub_history_mix(
+            &History::from_data(d),
+            &cq,
+            &cpi,
+            MixtureCfg::trivial(),
+            &obs,
+        )
+    }
+
+    /// **TS block: "m=1 REDUCTION: compound Q IS the base generator (ColumnLogProb == computeLogSub)".**
+    ///
+    /// ⚠ The generator-level half of this is already pinned in `models/raser.rs`
+    /// (`m1_reproduces_base_byte_for_byte`); what is NEW here is that the reduction survives the PEEL —
+    /// i.e. the m·A leaf-broadcast obs table degenerates correctly at m=1 too. A compound table that
+    /// mis-indexed at m=1 would leave the matrix byte-identical and the likelihood wrong.
+    #[test]
+    fn at_m_equals_one_the_compound_peel_is_the_plain_substitution_likelihood() {
+        let (q, pi) = jc();
+        let d = fixture();
+        let plain = crate::engine::engine_log_sub(&d, &q, &pi, &ObsTable::default());
+        for &nu in &[0.0f64, 0.7, 3.0] {
+            let compound = compound_log_sub(&d, &q, &pi, 1, nu, 0.5);
+            assert_eq!(
+                compound.to_bits(),
+                plain.to_bits(),
+                "m=1 at ν={nu}: compound peel {compound} != plain {plain}"
+            );
+        }
+        // ⛔ NON-VACUITY: the fixture must score a real likelihood, not the empty-tree 0.0.
+        assert!(plain.is_finite() && plain < -1.0, "the fixture scored {plain}");
+    }
+
+    /// **TS block: "ν=0 REDUCTION: block-diagonal ⇒ +Γ mixture (per-column logSumExp over rate
+    /// classes)".**
+    ///
+    /// ★ The theorem: at ν=0 the compound generator is block-diagonal with block `k` = `r_k·Q_base`,
+    /// so the m·A peel IS the ordinary discretised-Γ across-site mixture over the SAME rates.
+    #[test]
+    fn at_zero_switching_rate_the_compound_peel_is_the_ordinary_gamma_mixture() {
+        let (q, pi) = jc();
+        let d = fixture();
+        for &(m, alpha) in &[(2usize, 0.5f64), (4, 0.5), (4, 1.3), (6, 2.0)] {
+            let compound = compound_log_sub(&d, &q, &pi, m, 0.0, alpha);
+            let gamma = crate::engine::likelihood::log_sub_history_mix(
+                &History::from_data(&d),
+                &q,
+                &pi,
+                MixtureCfg { p_inv: 0.0, gamma_alpha: alpha, gamma_k: m, t_sub: 1.0, t_indel: 1.0 },
+                &ObsTable::default(),
+            );
+            assert!(compound.is_finite() && gamma.is_finite(), "m={m} α={alpha}: non-finite");
+            assert!(
+                (compound - gamma).abs() < 1e-9,
+                "m={m} α={alpha}: ν=0 compound peel {compound} != +Γ mixture {gamma} (Δ {:e}) — the \
+                 compound generator is not block-diagonal at ν=0, or its blocks are not r_k·Q_base",
+                compound - gamma
+            );
+        }
+        // ⛔ NON-VACUITY: the +Γ mixture must DIFFER from the single-class peel, or the equality above
+        //    is being satisfied by a mixture that collapsed to one class.
+        let plain = crate::engine::engine_log_sub(&d, &q, &pi, &ObsTable::default());
+        let gamma4 = crate::engine::likelihood::log_sub_history_mix(
+            &History::from_data(&d),
+            &q,
+            &pi,
+            MixtureCfg { p_inv: 0.0, gamma_alpha: 0.5, gamma_k: 4, t_sub: 1.0, t_indel: 1.0 },
+            &ObsTable::default(),
+        );
+        assert!((plain - gamma4).abs() > 1e-3, "the +Γ4 mixture equals the single-class peel");
+    }
+
+    /// **TS block: "ν>0 genuinely differs from ν=0 (the switch couples rate classes → heterotachy)".**
+    ///
+    /// ⛔ Without this the ν=0 reduction above is satisfied by a builder that IGNORES ν — which would
+    /// make RASER a very slow way to compute +Γ.
+    #[test]
+    fn a_positive_switching_rate_genuinely_changes_the_likelihood() {
+        let (q, pi) = jc();
+        let d = fixture();
+        let m = 4usize;
+        let base = compound_log_sub(&d, &q, &pi, m, 0.0, 0.5);
+        let mut prev = base;
+        for &nu in &[0.1f64, 0.5, 2.0, 8.0] {
+            let v = compound_log_sub(&d, &q, &pi, m, nu, 0.5);
+            assert!(v.is_finite(), "ν={nu} scored {v}");
+            assert!(
+                (v - base).abs() > 1e-6,
+                "ν={nu} scores the same as ν=0 ({v} vs {base}) — the switch rate is not reaching the \
+                 generator, and RASER degenerates to +Γ"
+            );
+            prev = v;
+        }
+        let _ = prev;
+        // ⛔ And the LIMIT has content: as ν → ∞ the classes mix so fast that every site sees the MEAN
+        //    rate, so the likelihood must approach the single-class peel at rate 1.
+        let plain = crate::engine::engine_log_sub(&d, &q, &pi, &ObsTable::default());
+        let fast = compound_log_sub(&d, &q, &pi, m, 5000.0, 0.5);
+        assert!(
+            (fast - plain).abs() < 1e-3,
+            "at ν=5000 the compound peel is {fast}, not approaching the single-class {plain} — the \
+             fast-switching limit of a covarion model is the rate-averaged process"
+        );
+        // …and that limit must be APPROACHED, not already true at ν=0.
+        assert!((base - plain).abs() > 1e-3, "ν=0 already equals the single-class peel");
+    }
+}
